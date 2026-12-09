@@ -204,7 +204,7 @@ async fn voice_schema_boundaries_precede_admin_denial_and_do_not_write_models() 
 #[tokio::test]
 async fn voice_bodies_above_axum_default_reach_the_handler() {
     let (pg, _, pool) = common::start_pg().await;
-    seed(&pool, true).await;
+    seed(&pool, false).await;
     let app = app(&pool, true);
     // 3 MiB of base64 audio: axum's 2 MiB default answered 413, Bun takes up to 128 MiB.
     let audio = "A".repeat(3 * 1024 * 1024);
@@ -212,7 +212,7 @@ async fn voice_bodies_above_axum_default_reach_the_handler() {
         (
             "POST",
             "/api/voice/transcribe",
-            json!({"audio": audio, "format": "wav"}),
+            json!({"audio": audio, "format": "wav", "model": "admin-only-engine"}),
         ),
         (
             "PUT",
@@ -221,7 +221,65 @@ async fn voice_bodies_above_axum_default_reach_the_handler() {
         ),
     ] {
         let (status, answer) = call(&app, method, path, true, body).await;
-        assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}: {answer}");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {answer}");
+        assert!(answer["error"].is_string(), "{path}: {answer}");
+    }
+    pool.close().await;
+    drop(pg);
+}
+
+/// No Content-Length: exercise the streamed-body limit, including its inclusive edge.
+#[tokio::test]
+async fn voice_streamed_bodies_enforce_the_exact_node_limit() {
+    const LIMIT: usize = 128 * 1024 * 1024;
+    const CHUNK: &[u8] = &[b'!'; 64 * 1024];
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool, true).await;
+    let app = app(&pool, true);
+    for (method, path, at_limit, over_limit) in [
+        (
+            "POST",
+            "/api/voice/transcribe",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+        (
+            "PUT",
+            "/api/voice/profiles/Big",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+        (
+            "POST",
+            "/api/voice/webhook/disabled",
+            StatusCode::OK,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "POST",
+            "/api/voice/webhook/disabled/status",
+            StatusCode::OK,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        for (extra, expected) in [(0, at_limit), (1, over_limit)] {
+            let chunks = (0..LIMIT / CHUNK.len())
+                .map(|_| Ok::<_, std::io::Error>(axum::body::Bytes::from_static(CHUNK)))
+                .chain((0..extra).map(|_| Ok(axum::body::Bytes::from_static(b"!"))));
+            let mut req = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("authorization", "Bearer voice-qa")
+                .body(Body::from_stream(futures_util::stream::iter(chunks)))
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+            let res = app.clone().oneshot(req).await.unwrap();
+            // JSON extractors and the webhook's raw reader both accept the
+            // inclusive edge, then reject one extra byte through their own errors.
+            assert_eq!(res.status(), expected, "{path}, extra bytes: {extra}");
+        }
     }
     pool.close().await;
     drop(pg);

@@ -189,3 +189,53 @@ Gates (from `rust/`): `cargo fmt --all --check` exit 0; `cargo clippy --all-targ
 - User decision (2026-12-09 11:57 UTC): close partial. Criterion 1 goes to c3815e7e, and c3815e7e becomes a dependency of c9764a53 (coordinator edit).
 - Gate rerun once at 9903fc44: `env CONFORMANCE_TARGET=rust CONFORMANCE_ONLY=voice-recording "CONFORMANCE_START_CMD=OCTIPUS_RUST_DARK_GROUPS=voice,gateway …/conformance/scripts/start-rust-front.sh" npm run compare` exit 1. 82 ✓, the only ✗ is `$.db.capabilities.sha`: baseline `8fd2d9533402e326`, run `204bbd2f06db8b03`. Worktree clean, current normalizer.
 - Correction to the QA rerun above: `204bbd2f…` now appears with the current normalizer too. The claim that the digest depends on the normalizer change `1f798e61` does not hold. The `capabilities` digest after scenario 47 varies from run to run (`594d3607…` three times earlier today, `204bbd2f…` twice), and neither value is the baseline's. For c3815e7e: look for a timing-dependent write to `capabilities` during the voice scenario (for example engine detection or a settle race) before you re-record.
+
+## Gate record — Testing after the recorded partial-close decision (2026-12-09)
+
+Input HEAD: `24e09ada3849f62e1cd5ab4fdea8f753164fb7f0`. Tested tree adds only the `voice_dark.rs` test changes described below; this handoff is documentation. Work remains on local lane branch `octipus/lane-bb22d6cb-50e30551`; nothing pushed.
+
+### Tests delivered
+
+- Strengthened `voice_bodies_above_axum_default_reach_the_handler`: both 3 MiB JSON requests must reach the member authorization response (403 with an error string). An unrelated 500 can no longer satisfy the test. No speech engine or ffmpeg is invoked.
+- Added `voice_streamed_bodies_enforce_the_exact_node_limit`: eight cases, streamed without Content-Length, using shared 64 KiB chunks. Exactly 128 MiB reaches JSON validation (422) or the disabled-provider webhook handler (200); one extra byte is rejected by JSON extraction (413) or the raw webhook reader (422). Covers transcribe, profile PUT, webhook and webhook-status routes. Disabled provider avoids vault configuration and external carrier calls. Each test owns a migrated disposable database.
+- Existing happy-path reads, schema/error boundaries, Node-fixture telephony signatures/parsing/call flow, stream-token isolation and ffmpeg whitelist regression all pass in the scoped gate. Observational benchmark from focused run: 20 authenticated call-list reads in 413.278937 ms; no timing threshold.
+
+### Commands and actual results
+
+Commands run from `rust/` unless marked `conformance/`. Long runs use `scripts/gate-run.sh`; run directories contain `log`, `exit` and `cleanup`. All five detached runs below finished with `cleanup=ok`.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `cargo nextest run -p octipus-api --no-fail-fast` (baseline, run `20261209T115911Z-4042905-27862`) | 100 | 461 passed, 42 failed, 2 skipped. Incorrectly inherited tool-owned scratch disappeared after detach; errors include `No such file or directory` for `/tmp/octipus-owned-temp-1000/run-ChY06s/files/.tmpmC0l85`. Subsequent runs use the documented runtime-created temp wrapper below. |
+| `cargo nextest run -p octipus-api --test voice_dark --no-fail-fast --success-output immediate` (run `20261209T120057Z-4113861-7093`) | 100 | 3 passed, 1 failed. Initial Twilio fixture returned 500 at the inclusive boundary; replaced with disabled provider to isolate body reading without vault setup. |
+| Same focused command (run `20261209T120145Z-4120042-13187`) | 0 | `4 tests run: 4 passed, 0 skipped`. |
+| `cargo fmt --all` | 0 | Formatted new test. |
+| `cargo fmt --all --check` (before and after final source edits) | 0 | No output. |
+| `cargo clippy --all-targets --all-features -- -D warnings` (first) | 101 | Two `items_after_statements` errors in new test; moved constants before statements. |
+| Same clippy command (corrected) | 0 | `Finished dev profile`. |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok`. |
+| `cargo nextest run --workspace --no-fail-fast` (run `20261209T120212Z-4125614-21362`) | 100 | `2017 tests run: 2016 passed (3 slow), 1 failed, 43 skipped`, 610.995 seconds. Existing narration-order failure below; not a green workspace gate. |
+| `cargo nextest run -p octipus-api -p octipus-models --no-fail-fast` (run `20261209T120548Z-128160-7170`) | 0 | `698 tests run: 698 passed, 5 skipped`, 159.699 seconds. Includes Node telephony fixture tests and ffmpeg input restriction test. |
+| `npm test` (`conformance/`) | 0 | 408 tests: 407 pass, 0 fail, 1 TODO. Prints the known TODO assertion from `qa-audit-labels.test.ts`; not a zero-TODO claim. |
+| `npm run lint` (`conformance/`) | 0 | 96 files checked. |
+| `npm run typecheck` (`conformance/`) | 0 | `tsc` completed. |
+| `npm run coverage` (`conformance/`) | 0 | HTTP 679/797 (85.2%); WS c2s 26/26, s2c 24/24; MCP 88/88. Voice evidence test covers 19/19 HTTP operations. Contract coverage, not Rust line/branch coverage; no Rust percentage collected. |
+| `git diff --check` (repository root) | 0 | No whitespace errors. |
+
+Exact detached launcher used for the last four runs (replace `<inner command>` with the command in the table):
+
+```sh
+scripts/gate-run.sh start -- env -u TMPDIR -u TMP -u TEMP python3 -c 'import os, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory(prefix="voice-qa-") as task_tmp:
+    code = subprocess.call(sys.argv[1:], env={**os.environ, "TMPDIR": task_tmp})
+sys.exit(code)' <inner command>
+```
+
+`scripts/gate-run.sh wait <id> 25` and `45` returned 124 while running; those are polling results, not test exits. Final wait for the full gate returned its actual exit 100. Read-only Docker checks for all five run labels returned no containers. `OCTIPUS_LANE_ID` is unset; run labels identify owned resources. Process-table check excluding its own ancestors returned `{"remaining_worktree_processes": []}`.
+
+### Existing gate blocker and coordinator handoff
+
+- Medium severity, existing owner `700073d6-b9ed-42c1-94ad-7fc62e3b8c65`: full workspace run fails `octipus-agent::agent_persist_pg::swarm_events_and_narration_reach_the_hub` at `rust/crates/octipus-agent/tests/agent_persist_pg.rs:915`. Actual `["general arm returned.", "Octipus dispatches a general arm. to handle this."]`; expected the reverse order. Reproduce with the full workspace command and durable temp wrapper above. Plan lookup confirms the pending owner names this exact assertion; no duplicate item or out-of-scope fix. The prior lane synchronization failure did not reproduce in this run; that does not resolve its owner.
+- Criteria 2 and 3 remain met. Criterion 1 stays transferred to `c3815e7e` under the recorded partial-close decision. No new differential compare was run: previous actual exit 1 and capability-digest evidence remain above; this stage changed only tests. No zero-diff claim.
+- Current plan lookup still shows `bb22d6cb` running and `c9764a53.dependsOn` missing `c3815e7e`. Coordinator must apply the recorded answer: close `bb22d6cb` partially and add `c3815e7e` to `c9764a53` prerequisites. Do not ask the settled question again.
+- Voice remains dark; native registry, conformance baselines, Node reference and deferred engine/session/media scope are unchanged. `59173bd0` retains that deferred runtime work.
