@@ -283,13 +283,21 @@ async fn gateway_login(addr: SocketAddr, token: &str) -> (Ws, String) {
     (ws, ok["connectionId"].as_str().unwrap().to_owned())
 }
 
-/// The next text frame matching `want`, skipping others, within 5 s.
+/// How long a socket test waits for an awaited frame. A liveness bound, not
+/// a speed check: the test's runtime and its Postgres stall for seconds when
+/// the whole workspace suite runs, and a 5 s bound then gave up on frames
+/// that were still on their way (`dark_room_frames_replay_the_node_recorded_socket`
+/// with its database paused 6 s failed exactly so). nextest's slow-timeout
+/// period, so a frame that never comes still fails well before termination.
+const FRAME_WAIT: Duration = Duration::from_mins(1);
+
+/// The next text frame matching `want`, skipping others, within [`FRAME_WAIT`].
 async fn next_frame(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + FRAME_WAIT;
     loop {
         match tokio::time::timeout_at(deadline, ws.next())
             .await
-            .expect("frame within 5 s")
+            .expect("frame within FRAME_WAIT")
         {
             Some(Ok(WsMessage::Text(t))) => {
                 let v: Value = serde_json::from_str(&t).unwrap();
@@ -860,7 +868,7 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
 #[tokio::test]
 #[allow(clippy::too_many_lines, clippy::items_after_statements)] // One recorded socket, step by step.
 async fn dark_room_frames_replay_the_node_recorded_socket() {
-    let (_pg, pool) = start().await;
+    let (pg, pool) = start().await;
     let state = Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
@@ -919,12 +927,26 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         ws.send(WsMessage::Text(out.to_string().into()))
             .await
             .unwrap();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        wait(ws, got, &out, until).await;
+    }
+    /// Read frames into `got` until one passes `until`; `after` names the
+    /// sent frame in the failure, with every frame read since.
+    async fn wait(
+        ws: &mut Ws,
+        got: &mut Vec<Value>,
+        after: &Value,
+        until: impl Fn(&Value) -> bool,
+    ) {
+        let deadline = tokio::time::Instant::now() + FRAME_WAIT;
+        let first = got.len();
         loop {
-            match tokio::time::timeout_at(deadline, ws.next())
-                .await
-                .expect("frame within 5 s")
-            {
+            let Ok(next) = tokio::time::timeout_at(deadline, ws.next()).await else {
+                panic!(
+                    "no awaited frame within {FRAME_WAIT:?} of {after}; frames since: {:?}; all: {got:?}",
+                    &got[first..]
+                );
+            };
+            match next {
                 Some(Ok(WsMessage::Text(t))) => {
                     let v: Value = serde_json::from_str(&t).unwrap();
                     let done = until(&v);
@@ -1010,7 +1032,26 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         kind("error"),
     )
     .await;
-    step(&mut ws, &mut got, json!({"type": "room.post", "roomId": room, "content": "Second post", "clientId": "gw-post-3"}), kind("room.posted")).await;
+    // Regression for the gate failure of 8 Dec: the database stalls longer
+    // than the old 5 s frame bound while a post is on its way. The post's
+    // reply must still come, after the stall, and nothing else may change.
+    // The stall length is the condition under test, not a synchronization:
+    // the paused database is what holds the reply back.
+    let post = json!({"type": "room.post", "roomId": room, "content": "Second post", "clientId": "gw-post-3"});
+    docker(&["pause", &pg.0]);
+    ws.send(WsMessage::Text(post.to_string().into()))
+        .await
+        .unwrap();
+    // The socket answers while the database is held: the post is waiting.
+    step(&mut ws, &mut got, json!({"type": "ping"}), kind("pong")).await;
+    // Released off the runtime, so the wait below spans the whole stall.
+    let paused = pg.0.clone();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(6));
+        docker(&["unpause", &paused]);
+    });
+    wait(&mut ws, &mut got, &post, kind("room.posted")).await;
+    release.join().unwrap();
     let second = got.last().unwrap()["messageId"]
         .as_str()
         .unwrap()
@@ -1029,9 +1070,13 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         kind("room.catchup"),
     )
     .await;
-    // The two room.presence frames (one per subscribe) come after their replies.
+    // The two room.presence frames (one per subscribe) come after their
+    // replies. Read, not pinged for: a ping per round trip ran into the
+    // 60-a-minute ping limit (`RATE_LIMITED`, no `pong`) whenever presence
+    // trailed by more round trips than that.
+    let resubscribe = json!({"type": "room.subscribe", "afterMessageId": first});
     while got.iter().filter(|f| event("room.presence")(f)).count() < 2 {
-        step(&mut ws, &mut got, json!({"type": "ping"}), kind("pong")).await;
+        wait(&mut ws, &mut got, &resubscribe, event("room.presence")).await;
     }
     ws.close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
         code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Normal,
@@ -1040,10 +1085,7 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
     .await
     .unwrap();
     let closed = loop {
-        match tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .unwrap()
-        {
+        match tokio::time::timeout(FRAME_WAIT, ws.next()).await.unwrap() {
             Some(Ok(WsMessage::Close(f))) => break f.map_or(1005, |f| u16::from(f.code)),
             Some(Ok(WsMessage::Text(t))) => got.push(serde_json::from_str(&t).unwrap()),
             Some(Ok(_)) => {}
@@ -1119,7 +1161,7 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         .filter(|f| f["dir"] == "in")
         .map(|f| f["data"].clone())
         .collect();
-    // The ping barriers are this replay's own (the recorder keeps no pong).
+    // The stall's ping is this replay's own (the recorder keeps no pong).
     got.retain(|f| f["type"] != "pong");
     assert_eq!(sorted(got), sorted(want));
     let close = recorded.iter().find(|f| f["dir"] == "close").unwrap();
