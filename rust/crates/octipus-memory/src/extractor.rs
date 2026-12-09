@@ -5,9 +5,10 @@
 //! which checks the heuristic before resolving a model and returns no facts
 //! when no model is bound or the call fails.
 //!
-//! Dates are the caller's: the owner's local `today` and the end-of-day
-//! reading of an `expires` date need the IANA zone handling of
-//! `src/core/tasks/rank.ts`, which this crate does not port.
+//! [`extract_facts_from_owner`] is Node's `extractFacts` end to end: the
+//! `background` model from the registry, the owner's zone for `Today` and for
+//! reading `expires` as the end of that day ([`crate::timezone`]), and the
+//! call itself, which the caller sends ([`crate::background`]).
 
 use std::fmt::Display;
 use std::future::Future;
@@ -17,8 +18,12 @@ use regress::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
+use sqlx::PgPool;
+
+use crate::background::{BackgroundCall, model_for};
 use crate::quote_basis::Cited;
 use crate::text::{js_len, js_slice, js_trim};
+use crate::timezone::{date_only_to_end_of_day, local_date, owner_timezone};
 
 /// `MAX_OWNER_MESSAGE_CHARS` (UTF-16 units shown per owner message).
 pub const MAX_OWNER_MESSAGE_CHARS: usize = 2000;
@@ -230,7 +235,7 @@ pub fn parse_extractor_response(
 
 /// The fence strip of `parseExtractorResponse`: a leading ```` ```json ````
 /// (any case) and a trailing ```` ``` ````, then trimmed.
-fn strip_fences(raw: &str) -> &str {
+pub(crate) fn strip_fences(raw: &str) -> &str {
     let mut s = raw;
     if let Some(rest) = s.strip_prefix("```") {
         let rest = if rest
@@ -324,6 +329,102 @@ where
             Vec::new()
         }
     }
+}
+
+/// `ExtractorInput`.
+#[derive(Debug, Clone, Default)]
+pub struct ExtractorInput {
+    /// The owner's messages, oldest first: the only citable evidence.
+    pub owner: Vec<OwnerTurn>,
+    /// Earlier turns `(role, content)`, oldest first; never citable.
+    pub context: Vec<(String, String)>,
+    pub user_id: String,
+    /// Epoch ms for `Today` and for dropping facts already past.
+    pub now_ms: i64,
+    /// The owner's zone; read from their preferences when `None`.
+    pub timezone: Option<String>,
+}
+
+/// Every `expires` string of a reply, read as the end of that day in `tz`.
+async fn expiries(
+    db: &PgPool,
+    reply: &str,
+    tz: &str,
+) -> Result<Vec<(String, Option<i64>)>, sqlx::Error> {
+    let Ok(obj) = serde_json::from_str::<Value>(strip_fences(reply)) else {
+        return Ok(Vec::new());
+    };
+    let mut out: Vec<(String, Option<i64>)> = Vec::new();
+    let facts = obj.get("facts").and_then(Value::as_array);
+    for raw in facts
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f.get("expires")?.as_str())
+    {
+        if !out.iter().any(|(s, _)| s == raw) {
+            out.push((raw.to_owned(), date_only_to_end_of_day(db, raw, tz).await?));
+        }
+    }
+    Ok(out)
+}
+
+/// `extractFacts`: no facts unless an owner message looks worth it (checked
+/// before the registry); none without a `background` model (`complete`
+/// never called); none when the call fails (logged). The call is the
+/// extractor prompt (`security_preamble` + [`EXTRACTOR_INSTRUCTIONS`]) and
+/// the payload, `maxTokens` 800.
+///
+/// # Errors
+/// A failed registry or zone query.
+pub async fn extract_facts_from_owner<C, CF, E>(
+    db: &PgPool,
+    input: &ExtractorInput,
+    security_preamble: &str,
+    complete: C,
+) -> Result<Vec<CandidateFact>, sqlx::Error>
+where
+    C: FnOnce(BackgroundCall) -> CF,
+    CF: Future<Output = Result<String, E>>,
+    E: Display,
+{
+    if !input
+        .owner
+        .iter()
+        .any(|m| looks_worth_extracting(&m.content))
+    {
+        return Ok(Vec::new());
+    }
+    let Some(model) = model_for(db, "background").await? else {
+        tracing::debug!("memory.extractor: no model bound to the \"background\" topic — skipping");
+        return Ok(Vec::new());
+    };
+    let tz = match &input.timezone {
+        Some(tz) => tz.clone(),
+        None => owner_timezone(db, &input.user_id).await,
+    };
+    let today = local_date(db, input.now_ms, &tz).await?;
+    let payload = build_extractor_payload(&input.owner, &input.context, &today, &tz);
+    let call = BackgroundCall::new(
+        &model,
+        extractor_system_prompt(security_preamble),
+        payload,
+        800,
+        &input.user_id,
+    );
+    let reply = match complete(call).await {
+        Ok(reply) => reply,
+        Err(err) => {
+            tracing::warn!(%err, "memory.extractor: LLM call failed — returning no facts");
+            return Ok(Vec::new());
+        }
+    };
+    let ends = expiries(db, &reply, &tz).await?;
+    let ids: Vec<String> = input.owner.iter().map(|m| m.id.clone()).collect();
+    Ok(parse_extractor_response(&reply, &ids, input.now_ms, |s| {
+        ends.iter()
+            .find(|(raw, _)| raw == s)
+            .and_then(|(_, ms)| *ms)
+    }))
 }
 
 #[cfg(test)]

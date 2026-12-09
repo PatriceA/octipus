@@ -1,0 +1,1458 @@
+//! `/api/artifacts/*`, dark (3j-3b-6): src/api/routes/artifacts.ts over the
+//! artifact tables and [`octipus_artifacts`].
+//!
+//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `artifacts`; the joint
+//! cutover (c9764a53) lists them in `native-routes.json`. The store is
+//! `contentRepos(principal).artifacts`: the request's workspace, `private`
+//! rows for their creator only, writes by the space role, nothing for a
+//! guest.
+//!
+//! Not ported here (each marked `ponytail:` where it would run):
+//! - building a version's JS bundle (esbuild in Node): a template with its
+//!   own script is saved with a warning and without a bundle;
+//! - fetching a source (`http`/`rss` with a URL, `tool`, `mcp`, `toolbox`):
+//!   a refresh records an error for it instead of a snapshot; the checks
+//!   Node makes before fetching (paused, archived, membership, missing
+//!   config) answer as in Node;
+//! - starting an agent refresh run (`startAgentRefresh` past its first
+//!   check) and the lifecycle bus (Node in-process listeners only).
+//!
+//! The hosted pages (`/a`, `/__artifacts__`) are 3j-3b-6c.
+
+#![allow(clippy::many_single_char_names)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{MethodRouter, delete as del, get, post};
+use octipus_artifacts::repository::{
+    ARTIFACT_COLUMNS, Artifact, assert_no_credential_templates, get_by_id, get_version,
+    list_share_links, list_versions, revoke_share_link,
+};
+use octipus_artifacts::slug::{is_valid_slug, public_slug_conflict};
+use octipus_artifacts::version_writer::{
+    WriteVersion, build_failed_warning, restore_version, write_version,
+};
+use octipus_artifacts::viewer_access::{ARTIFACT_ACCESS_CLOSE_CODE, ViewerRevocations};
+use octipus_models::js;
+use octipus_security::crypto::{generate_token, js_trim};
+use octipus_tools::artifacts::ArtifactUrls;
+use serde_json::{Map, Value, json};
+use sqlx::{AssertSqlSafe, PgPool};
+
+use super::spaces::{Out, Refusal, Sp, can, done, iso, literal, object, refuse, string};
+use crate::AppState;
+use crate::pipeline::workspace::is_uuid;
+use crate::pipeline::{Failure, Principal, Reply, Workspace};
+use crate::task_queue::{ScheduleOptions, schedule};
+
+/// `AGENT_REFRESH_MAX_INSTRUCTION_CHARS` (src/shared/artifacts.ts).
+const MAX_INSTRUCTION_CHARS: usize = 4000;
+/// `AGENT_REFRESH_MIN_INTERVAL_MINUTES` / `..._MAX_...`.
+const MIN_INTERVAL: f64 = 60.0;
+const MAX_INTERVAL: f64 = 7.0 * 24.0 * 60.0;
+/// `AGENT_REFRESH_TASK`.
+const AGENT_REFRESH_TASK: &str = "artifact:agent-refresh";
+/// `REFRESH_CLAIM_STALE_MS`, in seconds (`MAX_REFRESH_RUNTIME_MS` + 5 min).
+const CLAIM_STALE_SECONDS: i64 = 15 * 60;
+const TYPES: [&str; 5] = ["dashboard", "table", "rss", "news", "html"];
+const VISIBILITIES: [&str; 4] = ["private", "workspace", "signed", "public"];
+const SOURCE_KINDS: [&str; 5] = ["tool", "http", "rss", "mcp", "skill_query"];
+const NOT_OWNER_SEE: &str = "only the artifact's owner can see or change its agent refresh";
+
+/// The process-wide viewer revocation cutoffs (`revokedAt` in
+/// viewer-access.ts), shared with the hosted pages once they are ported.
+pub(crate) static VIEWER_REVOCATIONS: LazyLock<ViewerRevocations> =
+    LazyLock::new(ViewerRevocations::default);
+
+// ── the store ────────────────────────────────────────────────────────────
+
+/// `contentRepos(principal).artifacts` of one request.
+struct Store<'a> {
+    sp: Sp<'a>,
+    state: &'a AppState,
+    user: String,
+    workspace: String,
+    /// The member's space role and the space's archived flag; `None` personal.
+    space: Option<(String, bool)>,
+}
+
+/// `{ error: 'unauthenticated' }`, 401.
+fn unauthenticated() -> Refusal {
+    Refusal::Reply(Reply::status(
+        StatusCode::UNAUTHORIZED,
+        json!({ "error": "unauthenticated" }),
+    ))
+}
+
+fn not_found(what: &str) -> Refusal {
+    Refusal::Reply(Reply::status(
+        StatusCode::NOT_FOUND,
+        json!({ "error": what }),
+    ))
+}
+
+fn bad_request(body: Value) -> Refusal {
+    Refusal::Reply(Reply::status(StatusCode::BAD_REQUEST, body))
+}
+
+fn fail(e: impl std::fmt::Display) -> Refusal {
+    Refusal::Fail(Failure::internal(e.to_string()))
+}
+
+impl<'a> Store<'a> {
+    /// The user check, then `artifactStore(principal)` (no resolved workspace
+    /// throws, a 500 in Node).
+    async fn open(state: &'a AppState, p: &Principal) -> Out<Self> {
+        let user = p.user.as_ref().ok_or_else(unauthenticated)?;
+        let (workspace, space) = match &p.workspace {
+            Some(Workspace::Personal { id }) => (id.clone(), None),
+            Some(Workspace::Shared { id, role, archived }) => {
+                (id.clone(), Some((role.clone(), *archived)))
+            }
+            None => return Err(fail("workspace not resolved")),
+        };
+        Ok(Self {
+            sp: Sp::new(state).await?,
+            state,
+            user: user.id.clone(),
+            workspace,
+            space,
+        })
+    }
+
+    fn db(&self) -> &PgPool {
+        self.sp.db
+    }
+
+    /// A guest sees no artifact (S6).
+    fn hidden(&self) -> bool {
+        matches!(&self.space, Some((role, _)) if role == "guest")
+    }
+
+    /// `assertWrite`: `assertSpaceCan(space, 'write')`; a personal workspace
+    /// is always writable by its owner.
+    fn assert_write(&self) -> Out<()> {
+        let Some((role, archived)) = &self.space else {
+            return Ok(());
+        };
+        if *archived {
+            return refuse("archived", "This space is archived");
+        }
+        if !can(Some(role), "write") {
+            return refuse(
+                "forbidden_role",
+                format!("Your role ({role}) cannot write in this space"),
+            );
+        }
+        Ok(())
+    }
+
+    /// `visible()` as SQL over `artifacts`, binding `$1` workspace, `$2`
+    /// user, `$3` hidden.
+    const VISIBLE: &'static str = "workspace_id = $1::uuid AND deleted_at IS NULL \
+         AND (visibility IN ('workspace', 'signed', 'public') OR created_by_user_id = $2::uuid) \
+         AND NOT $3::bool";
+
+    async fn list(&self) -> Out<Vec<Artifact>> {
+        Ok(sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT {ARTIFACT_COLUMNS} FROM artifacts WHERE {} ORDER BY artifacts.updated_at DESC LIMIT 200",
+            Self::VISIBLE
+        )))
+        .bind(&self.workspace)
+        .bind(&self.user)
+        .bind(self.hidden())
+        .fetch_all(self.db())
+        .await?)
+    }
+
+    /// `findById`: `null` for an id that is not a uuid.
+    async fn find_by_id(&self, id: &str) -> Out<Option<Artifact>> {
+        if !is_uuid(id) {
+            return Ok(None);
+        }
+        Ok(sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT {ARTIFACT_COLUMNS} FROM artifacts WHERE id = $4::uuid AND {} LIMIT 1",
+            Self::VISIBLE
+        )))
+        .bind(&self.workspace)
+        .bind(&self.user)
+        .bind(self.hidden())
+        .bind(id)
+        .fetch_optional(self.db())
+        .await?)
+    }
+
+    /// `resolve`: a uuid-shaped key by id first, then by slug.
+    async fn resolve(&self, key: &str) -> Out<Option<Artifact>> {
+        if let Some(a) = self.find_by_id(key).await? {
+            return Ok(Some(a));
+        }
+        Ok(sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT {ARTIFACT_COLUMNS} FROM artifacts WHERE slug = $4 AND {} LIMIT 1",
+            Self::VISIBLE
+        )))
+        .bind(&self.workspace)
+        .bind(&self.user)
+        .bind(self.hidden())
+        .bind(key)
+        .fetch_optional(self.db())
+        .await?)
+    }
+
+    /// The artifact of `id` or the 404 every `/:id` route answers.
+    async fn require(&self, id: &str) -> Out<Artifact> {
+        self.find_by_id(id)
+            .await?
+            .ok_or_else(|| not_found("not found"))
+    }
+
+    /// `getArtifactsHostMode` + `publicLinkBase`. The front proxies every
+    /// request while `artifacts.host` is set (`node_pipeline`), so only the
+    /// `/__artifacts__` prefix mode reaches this.
+    fn urls(&self) -> ArtifactUrls {
+        ArtifactUrls {
+            public_base: self.sp.public_link_base(),
+            subdomain: None,
+        }
+    }
+
+    /// The row with Node's `embedUrl`/`outerUrl`/`appUrl`/`shareUrl`.
+    fn with_urls(&self, a: &Artifact) -> Out<Value> {
+        let urls = self.urls();
+        let mut v = serde_json::to_value(a).map_err(fail)?;
+        v["embedUrl"] = urls.embed(&a.slug).into();
+        v["outerUrl"] = urls.outer(&a.slug).into();
+        v["appUrl"] = urls.app(&a.id).into();
+        v["shareUrl"] = urls.shareable(&a.visibility, &a.slug, &a.id).into();
+        Ok(v)
+    }
+
+    /// `artifactsRepository.getById` as JSON (`null` once gone).
+    async fn row(&self, id: &str) -> Out<Value> {
+        let a = get_by_id(self.db(), id).await.map_err(fail)?;
+        serde_json::to_value(a).map_err(fail)
+    }
+
+    /// `resolveArtifactSettings().bundlesDir`.
+    fn bundles(&self) -> PathBuf {
+        self.sp
+            .setting("artifacts.bundlesDir")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || {
+                    std::env::current_dir()
+                        .unwrap_or_default()
+                        .join("data")
+                        .join("artifacts")
+                },
+                PathBuf::from,
+            )
+    }
+
+    /// `writeVersion` with the bundle step Node runs after it.
+    async fn write(&self, w: &WriteVersion<'_>) -> Out<(String, Vec<String>)> {
+        let written = write_version(self.db(), &self.bundles(), w)
+            .await
+            .map_err(fail)?;
+        let mut warnings = written.warnings;
+        if written.build_source.is_some() {
+            // ponytail: no esbuild in Rust yet; the page saves without its
+            // script. Upgrade with the bundler port (3j-3b-6c).
+            warnings.push(build_failed_warning(
+                "the bundler is not available on this server",
+            ));
+        }
+        Ok((written.version_id, warnings))
+    }
+
+    /// `announceVersion`: `artifact.version_updated` to the artifact's viewers.
+    fn announce_version(&self, artifact_id: &str, version_id: &str) {
+        publish(
+            self.state,
+            artifact_id,
+            "artifact.version_updated",
+            "artifact-api",
+            &json!({ "artifactId": artifact_id, "versionId": version_id }),
+        );
+    }
+}
+
+/// `publishToArtifact`: an event for the connections granted
+/// `artifact:<id>`.
+fn publish(state: &AppState, artifact_id: &str, kind: &str, source: &str, payload: &Value) {
+    let Some(gw) = state.gateway() else {
+        return;
+    };
+    let id = generate_token::<12>().unwrap_or_default();
+    gw.publish_to_resource(
+        &format!("artifact:{artifact_id}"),
+        &json!({ "type": "event", "event": {
+            "type": kind, "source": source, "payload": payload.clone(),
+            "id": id, "timestamp": chrono::Utc::now().timestamp_millis(),
+        }}),
+    );
+}
+
+/// `revokeArtifactViewers`: refuse every viewer token issued so far and
+/// close the artifact's viewer sockets.
+fn revoke_viewers(state: &AppState, artifact_id: &str, reason: &str) {
+    VIEWER_REVOCATIONS.revoke(artifact_id, chrono::Utc::now().timestamp());
+    if let Some(gw) = state.gateway() {
+        let closed = gw.close_artifact_viewers(artifact_id, ARTIFACT_ACCESS_CLOSE_CODE, reason);
+        if closed > 0 {
+            tracing::info!(
+                artifact_id,
+                closed,
+                reason,
+                "Closed artifact viewer connections"
+            );
+        }
+    }
+}
+
+fn parse(text: &str) -> Out<Value> {
+    serde_json::from_str(text).map_err(fail)
+}
+
+fn number(b: &Map<String, Value>, key: &str) -> Out<Option<f64>> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(Value::Number(n)) => Ok(n.as_f64()),
+        _ => Err(Refusal::Fail(Failure::Validation("body".into()))),
+    }
+}
+
+/// `t.Optional(t.Record(t.String(), t.Unknown()))`.
+fn record<'b>(b: &'b Map<String, Value>, key: &str) -> Out<Option<&'b Value>> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(v @ Value::Object(_)) => Ok(Some(v)),
+        _ => Err(Refusal::Fail(Failure::Validation("body".into()))),
+    }
+}
+
+#[allow(clippy::unnecessary_wraps)] // the `Out` every handler body returns
+fn ok(body: Value) -> Out<Reply> {
+    Ok(Reply::ok(body))
+}
+
+/// The routes `OCTIPUS_RUST_DARK_GROUPS=artifacts` mounts, behind the pipeline.
+pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
+    vec![
+        ("/api/artifacts", get(list).post(create)),
+        ("/api/artifacts/_meta", get(meta)),
+        ("/api/artifacts/spec/{slugOrId}", get(spec)),
+        (
+            "/api/artifacts/{id}",
+            get(get_one).put(update).delete(delete),
+        ),
+        ("/api/artifacts/{id}/versions", get(versions)),
+        (
+            "/api/artifacts/{id}/versions/{versionId}/restore",
+            post(restore),
+        ),
+        (
+            "/api/artifacts/{id}/data-sources",
+            get(list_sources).post(create_source),
+        ),
+        (
+            "/api/artifacts/{id}/data-sources/{sourceId}",
+            del(delete_source),
+        ),
+        ("/api/artifacts/{id}/data/{sourceName}", get(data)),
+        ("/api/artifacts/{id}/refresh", post(refresh)),
+        (
+            "/api/artifacts/{id}/agent-refresh",
+            get(agent_refresh).put(set_agent_refresh),
+        ),
+        (
+            "/api/artifacts/{id}/agent-refresh/run",
+            post(run_agent_refresh),
+        ),
+        (
+            "/api/artifacts/{id}/share-links",
+            get(share_links).post(create_share_link),
+        ),
+        (
+            "/api/artifacts/{id}/share-links/{linkId}",
+            del(delete_share_link),
+        ),
+        ("/api/artifacts/{id}/feed.rss", get(feed)),
+    ]
+}
+
+// ── list / create / meta ─────────────────────────────────────────────────
+
+/// `GET /api/artifacts/_meta`.
+pub(crate) async fn meta() -> Reply {
+    Reply::ok(json!({ "mode": { "mode": "path-prefix", "pathPrefix": "/__artifacts__" } }))
+}
+
+/// `GET /api/artifacts`.
+pub(crate) async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let items = s
+                .list()
+                .await?
+                .iter()
+                .map(|a| s.with_urls(a))
+                .collect::<Out<Vec<_>>>()?;
+            ok(json!({ "artifacts": items }))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/artifacts`.
+pub(crate) async fn create(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(async {
+        let b = object(
+            &bytes,
+            &["slug", "title", "type", "visibility", "htmlTemplate", "css", "createdByAgentId"],
+        )?;
+        let slug = string(&b, "slug", (0, usize::MAX), true)?.unwrap_or_default();
+        let title = string(&b, "title", (0, usize::MAX), true)?.unwrap_or_default();
+        let kind = literal(&b, "type", &TYPES, true)?.unwrap_or_default();
+        let visibility = literal(&b, "visibility", &VISIBILITIES, false)?.unwrap_or("workspace");
+        let template = string(&b, "htmlTemplate", (0, usize::MAX), false)?;
+        let css = string(&b, "css", (0, usize::MAX), false)?;
+        let agent = string(&b, "createdByAgentId", (0, usize::MAX), false)?;
+        let s = Store::open(&state, &p).await?;
+        if !is_valid_slug(slug) {
+            return Err(bad_request(
+                json!({ "error": "invalid slug (lowercase, digits, dashes, 1-64 chars)" }),
+            ));
+        }
+        let public = visibility == "public";
+        if public
+            && let Some(c) = public_slug_conflict(s.db(), &s.workspace, slug)
+                .await
+                .map_err(fail)?
+        {
+            return Ok(Reply::status(StatusCode::CONFLICT, serde_json::to_value(c).map_err(fail)?));
+        }
+        s.assert_write()?;
+        let created: Result<String, sqlx::Error> = sqlx::query_scalar(
+            "INSERT INTO artifacts (slug, created_by_agent_id, title, type, visibility, workspace_id, created_by_user_id)
+             VALUES ($1, $2, $3, $4::artifact_type, $5::artifact_visibility, $6::uuid, $7::uuid) RETURNING id::text",
+        )
+        .bind(slug)
+        .bind(agent)
+        .bind(title)
+        .bind(kind)
+        .bind(visibility)
+        .bind(&s.workspace)
+        .bind(&s.user)
+        .fetch_one(s.db())
+        .await;
+        // ponytail: Node answers a slug clash with 500 `create failed`: its
+        // `uniqueViolation` reads `constraint`, postgres.js sets
+        // `constraint_name` (known-issue candidate, docs/handoffs/e261bee9.md).
+        // Kept for parity; the fix answers `slugTakenConflict` (409).
+        let id = created.map_err(|e| create_failed(&e))?;
+        let mut warnings = vec![];
+        if template.is_some_and(|t| !t.is_empty()) || css.is_some_and(|c| !c.is_empty()) {
+            let w = WriteVersion {
+                artifact_id: &id,
+                template: template.unwrap_or(""),
+                css: css.unwrap_or(""),
+                change_summary: "initial",
+                user_id: &s.user,
+                previous_version_id: None,
+                template_provided: true,
+                script: None,
+            };
+            match s.write(&w).await {
+                Ok((_, w)) => warnings = w,
+                Err(Refusal::Fail(f)) => return Err(create_failed(&f)),
+                Err(r) => return Err(r),
+            }
+        }
+        Ok(Reply::status(
+            StatusCode::CREATED,
+            json!({ "artifact": s.row(&id).await?, "warnings": warnings }),
+        ))
+    }
+    .await)
+}
+
+/// The create route's catch-all: `artifacts.create.failed`, 500.
+fn create_failed(err: &dyn std::fmt::Display) -> Refusal {
+    tracing::error!(%err, "artifacts.create.failed");
+    Refusal::Reply(Reply::status(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": "create failed" }),
+    ))
+}
+
+// ── spec / single / update / delete ──────────────────────────────────────
+
+/// `GET /api/artifacts/spec/{slugOrId}`.
+pub(crate) async fn spec(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(key): Path<String>,
+) -> Result<Reply, Failure> {
+    done(async {
+        let s = Store::open(&state, &p).await?;
+        let Some(a) = s.resolve(&key).await? else {
+            return Err(not_found("not found"));
+        };
+        let urls = s.urls();
+        let version = match &a.current_version_id {
+            Some(v) => get_version(s.db(), v).await.map_err(fail)?.map(|v| {
+                json!({ "id": v.id, "html_template": v.html_template, "css": v.css,
+                    "change_summary": v.change_summary, "created_at": v.created_at })
+            }),
+            None => None,
+        };
+        let rows = |sql: String| json_rows(s.db(), sql, &a.id);
+        let sources = rows(format!(
+            "SELECT json_build_object('id', id, 'name', name, 'kind', kind, 'tool_id', tool_id,
+               'config', config_json, 'refresh_seconds', refresh_seconds, 'last_status', last_status,
+               'last_error', last_error, 'last_run_at', {})::text
+             FROM artifact_data_sources WHERE artifact_id = $1::uuid",
+            iso("last_run_at")
+        ))
+        .await?;
+        let transforms = rows(
+            "SELECT json_build_object('id', id, 'name', name, 'tool_id', tool_id, 'input_name', input_name,
+               'params', params_json, 'position', position)::text
+             FROM artifact_transforms WHERE artifact_id = $1::uuid ORDER BY position, created_at".into(),
+        )
+        .await?;
+        let widgets = rows(
+            "SELECT json_build_object('id', id, 'slot', slot, 'tool_id', tool_id, 'bind', bind_json,
+               'params', params_json, 'position', position)::text
+             FROM artifact_widgets WHERE artifact_id = $1::uuid ORDER BY position, created_at".into(),
+        )
+        .await?;
+        let exports = rows(
+            "SELECT json_build_object('id', id, 'export_id', export_id, 'tool_id', tool_id,
+               'bind', bind_json, 'params', params_json)::text
+             FROM artifact_exports WHERE artifact_id = $1::uuid ORDER BY created_at".into(),
+        )
+        .await?;
+        ok(json!({
+            "artifact": {
+                "id": a.id, "slug": a.slug, "title": a.title, "type": a.kind,
+                "visibility": a.visibility, "workspaceId": a.workspace_id,
+                "currentVersionId": a.current_version_id,
+                "embedUrl": urls.embed(&a.slug), "outerUrl": urls.outer(&a.slug),
+                "appUrl": urls.app(&a.id), "shareUrl": urls.shareable(&a.visibility, &a.slug, &a.id),
+                "createdAt": a.created_at, "updatedAt": a.updated_at,
+            },
+            "version": version,
+            "sources": sources,
+            "transforms": transforms,
+            "widgets": widgets,
+            "exports": exports,
+        }))
+    }
+    .await)
+}
+
+/// Rows of `sql` (one JSON text column, `$1` the artifact) as JSON.
+async fn json_rows(db: &PgPool, sql: String, artifact_id: &str) -> Out<Vec<Value>> {
+    let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(artifact_id)
+        .fetch_all(db)
+        .await?;
+    texts.iter().map(|t| parse(t)).collect()
+}
+
+/// `GET /api/artifacts/{id}`.
+pub(crate) async fn get_one(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            let version = match &a.current_version_id {
+                Some(v) => get_version(s.db(), v).await.map_err(fail)?,
+                None => None,
+            };
+            ok(json!({
+                "artifact": s.with_urls(&a)?,
+                "currentVersion": serde_json::to_value(version).map_err(fail)?,
+            }))
+        }
+        .await,
+    )
+}
+
+/// `PUT /api/artifacts/{id}`.
+pub(crate) async fn update(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(async {
+        let b = object(
+            &bytes,
+            &["title", "visibility", "htmlTemplate", "css", "changeSummary", "allowedEmbedOrigins"],
+        )?;
+        let title = string(&b, "title", (0, usize::MAX), false)?;
+        let visibility = literal(&b, "visibility", &VISIBILITIES, false)?;
+        let template = string(&b, "htmlTemplate", (0, usize::MAX), false)?;
+        let css = string(&b, "css", (0, usize::MAX), false)?;
+        let summary = string(&b, "changeSummary", (0, usize::MAX), false)?;
+        let origins: Option<Vec<String>> = match b.get("allowedEmbedOrigins") {
+            None => None,
+            Some(Value::Array(a)) => Some(
+                a.iter()
+                    .map(|o| o.as_str().map(str::to_owned))
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| Refusal::Fail(Failure::Validation("body".into())))?,
+            ),
+            Some(_) => return Err(Refusal::Fail(Failure::Validation("body".into()))),
+        };
+        let s = Store::open(&state, &p).await?;
+        let a = s.require(&id).await?;
+        s.assert_write()?;
+        if let Some(bad) = origins
+            .iter()
+            .flatten()
+            .find(|o| !octipus_artifacts::csp::is_embed_origin(o))
+        {
+            return Err(bad_request(json!({
+                "error": format!("allowedEmbedOrigins: \"{bad}\" is not an origin (https://host[:port] or https://*.host)")
+            })));
+        }
+        if visibility == Some("public")
+            && a.visibility != "public"
+            && let Some(c) = public_slug_conflict(s.db(), &a.workspace_id, &a.slug)
+                .await
+                .map_err(fail)?
+        {
+            return Ok(Reply::status(StatusCode::CONFLICT, serde_json::to_value(c).map_err(fail)?));
+        }
+        if title.is_some() || visibility.is_some() || origins.is_some() {
+            // `update`: `assertNoCredentialTemplates(patch)` throws (a 500).
+            let patch = json!({ "title": title, "visibility": visibility, "allowedEmbedOrigins": origins });
+            assert_no_credential_templates(title.into_iter().chain(visibility), Some(&patch))
+                .map_err(fail)?;
+            sqlx::query(
+                "UPDATE artifacts SET title = COALESCE($2, title),
+                   visibility = COALESCE($3::artifact_visibility, visibility),
+                   allowed_embed_origins = COALESCE($4::jsonb, allowed_embed_origins), updated_at = now()
+                 WHERE id = $1::uuid",
+            )
+            .bind(&a.id)
+            .bind(title)
+            .bind(visibility)
+            .bind(origins.as_ref().map(|o| json!(o).to_string()))
+            .execute(s.db())
+            .await?;
+            if visibility.is_some_and(|v| v != a.visibility) {
+                revoke_viewers(&state, &a.id, "Artifact visibility changed");
+            }
+        }
+        let mut warnings = vec![];
+        if template.is_some() || css.is_some() {
+            let prev = match &a.current_version_id {
+                Some(v) => get_version(s.db(), v).await.map_err(fail)?,
+                None => None,
+            };
+            let (version_id, w) = s
+                .write(&WriteVersion {
+                    artifact_id: &a.id,
+                    template: template
+                        .or(prev.as_ref().map(|p| p.html_template.as_str()))
+                        .unwrap_or(""),
+                    css: css.or(prev.as_ref().map(|p| p.css.as_str())).unwrap_or(""),
+                    change_summary: summary.unwrap_or(""),
+                    user_id: &s.user,
+                    previous_version_id: prev.as_ref().map(|p| p.id.as_str()),
+                    template_provided: template.is_some(),
+                    script: None,
+                })
+                .await?;
+            warnings = w;
+            s.announce_version(&a.id, &version_id);
+        }
+        ok(json!({ "artifact": s.row(&a.id).await?, "warnings": warnings }))
+    }
+    .await)
+}
+
+/// `DELETE /api/artifacts/{id}`: soft delete.
+pub(crate) async fn delete(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            s.assert_write()?;
+            sqlx::query("UPDATE artifacts SET deleted_at = now() WHERE id = $1::uuid")
+                .bind(&a.id)
+                .execute(s.db())
+                .await?;
+            revoke_viewers(&state, &a.id, "Artifact deleted");
+            ok(json!({ "ok": true }))
+        }
+        .await,
+    )
+}
+
+// ── versions ─────────────────────────────────────────────────────────────
+
+/// `GET /api/artifacts/{id}/versions`.
+pub(crate) async fn versions(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            let v = list_versions(s.db(), &a.id).await.map_err(fail)?;
+            ok(json!({ "versions": serde_json::to_value(v).map_err(fail)? }))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/artifacts/{id}/versions/{versionId}/restore`.
+pub(crate) async fn restore(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, version)): Path<(String, String)>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            s.assert_write()?;
+            // `getVersion` of a non-uuid fails in Postgres in Node (a 500).
+            let target = get_version(s.db(), &version).await.map_err(fail)?;
+            let Some(target) = target.filter(|t| t.artifact_id == a.id) else {
+                return Err(not_found("version not found"));
+            };
+            let version_id = restore_version(s.db(), &s.bundles(), &a.id, &target, &s.user)
+                .await
+                .map_err(fail)?;
+            s.announce_version(&a.id, &version_id);
+            ok(json!({ "artifact": s.row(&a.id).await?, "versionId": version_id }))
+        }
+        .await,
+    )
+}
+
+// ── data sources ─────────────────────────────────────────────────────────
+
+/// An `artifact_data_sources` row as Node's JSON.
+fn source_json() -> String {
+    format!(
+        "json_build_object('id', id, 'artifactId', artifact_id, 'name', name, 'kind', kind,
+           'toolId', tool_id, 'configJson', config_json, 'refreshSeconds', refresh_seconds,
+           'principalId', principal_id, 'lastRunAt', {}, 'lastStatus', last_status,
+           'lastError', last_error, 'pausedAt', {}, 'pausedReason', paused_reason,
+           'createdAt', {}, 'updatedAt', {})::text",
+        iso("last_run_at"),
+        iso("paused_at"),
+        iso("created_at"),
+        iso("updated_at")
+    )
+}
+
+async fn sources(db: &PgPool, artifact_id: &str) -> Out<Vec<Value>> {
+    let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {} FROM artifact_data_sources WHERE artifact_id = $1::uuid",
+        source_json()
+    )))
+    .bind(artifact_id)
+    .fetch_all(db)
+    .await?;
+    rows.iter().map(|r| parse(r)).collect()
+}
+
+/// `getLatestSnapshot` of the source named `name`; `Err` when there is no
+/// such source.
+async fn latest_data(db: &PgPool, artifact_id: &str, name: &str) -> Out<Value> {
+    let source: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM artifact_data_sources WHERE artifact_id = $1::uuid AND name = $2 LIMIT 1",
+    )
+    .bind(artifact_id)
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    let Some(source) = source else {
+        return Err(not_found("source not found"));
+    };
+    let snap: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT json_build_object('payload', payload_json, 'capturedAt', {}, 'snapshotId', id)::text
+         FROM artifact_data_snapshots WHERE source_id = $1::uuid ORDER BY captured_at DESC LIMIT 1",
+        iso("captured_at")
+    )))
+    .bind(&source)
+    .fetch_optional(db)
+    .await?;
+    match snap {
+        Some(s) => parse(&s),
+        None => Ok(json!({ "payload": null, "capturedAt": null })),
+    }
+}
+
+/// `GET /api/artifacts/{id}/data-sources`.
+pub(crate) async fn list_sources(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            ok(json!({ "sources": sources(s.db(), &a.id).await? }))
+        }
+        .await,
+    )
+}
+
+/// `spaceSourceRefusal`: personal-agent kinds are refused in a space.
+fn space_source_refusal(kind: &str, in_space: bool) -> Option<String> {
+    (in_space && matches!(kind, "tool" | "mcp")).then(|| {
+        format!(
+            "a {kind} data source runs as your personal agent, so it is not available on an artifact in a shared space"
+        )
+    })
+}
+
+/// `POST /api/artifacts/{id}/data-sources`.
+pub(crate) async fn create_source(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(async {
+        let b = object(&bytes, &["name", "kind", "config", "refreshSeconds"])?;
+        let name = string(&b, "name", (0, usize::MAX), true)?.unwrap_or_default();
+        let kind = literal(&b, "kind", &SOURCE_KINDS, true)?.unwrap_or_default();
+        let config = record(&b, "config")?.cloned().unwrap_or_else(|| json!({}));
+        let refresh = number(&b, "refreshSeconds")?.unwrap_or(300.0);
+        let s = Store::open(&state, &p).await?;
+        let a = s.require(&id).await?;
+        s.assert_write()?;
+        if let Some(refusal) = space_source_refusal(kind, s.space.is_some()) {
+            return Err(bad_request(json!({ "error": refusal })));
+        }
+        assert_no_credential_templates([name, kind], Some(&config)).map_err(fail)?;
+        // ponytail: a fractional refreshSeconds fails Postgres' integer cast
+        // in Node too (a 500); both answer through the error path.
+        let row: String = sqlx::query_scalar(AssertSqlSafe(format!(
+            "INSERT INTO artifact_data_sources (artifact_id, name, kind, config_json, refresh_seconds, principal_id)
+             VALUES ($1::uuid, $2, $3::artifact_source_kind, $4::jsonb, $5::text::integer, $6)
+             RETURNING {}",
+            source_json()
+        )))
+        .bind(&a.id)
+        .bind(name)
+        .bind(kind)
+        .bind(config.to_string())
+        .bind(js::number_to_string(refresh))
+        .bind(&s.user)
+        .fetch_one(s.db())
+        .await?;
+        Ok(Reply::status(StatusCode::CREATED, json!({ "source": parse(&row)? })))
+    }
+    .await)
+}
+
+/// `DELETE /api/artifacts/{id}/data-sources/{sourceId}`.
+pub(crate) async fn delete_source(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, source)): Path<(String, String)>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            s.assert_write()?;
+            let owner: Option<String> = sqlx::query_scalar(
+                "SELECT artifact_id::text FROM artifact_data_sources WHERE id = $1::uuid LIMIT 1",
+            )
+            .bind(&source)
+            .fetch_optional(s.db())
+            .await?;
+            if owner.as_deref() != Some(a.id.as_str()) {
+                return Err(not_found("source not found"));
+            }
+            sqlx::query("DELETE FROM artifact_data_sources WHERE id = $1::uuid")
+                .bind(&source)
+                .execute(s.db())
+                .await?;
+            ok(json!({ "ok": true }))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/artifacts/{id}/data/{sourceName}`.
+pub(crate) async fn data(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, name)): Path<(String, String)>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            ok(latest_data(s.db(), &a.id, &name).await?)
+        }
+        .await,
+    )
+}
+
+// ── refresh ──────────────────────────────────────────────────────────────
+
+/// JavaScript truthiness of a config value.
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Some(_) => true,
+    }
+}
+
+/// What `dispatch` throws before it fetches anything, or `None` when the
+/// source would fetch.
+fn dispatch_refusal(kind: &str, tool_id: Option<&str>, id: &str, cfg: &Value) -> Option<String> {
+    let has = |k: &str| truthy(cfg.get(k));
+    match kind {
+        "tool" if !has("tool") => Some("tool source: missing config.tool".into()),
+        "http" if !has("url") => Some("http source: missing config.url".into()),
+        "rss" if !has("url") => Some("rss source: missing config.url".into()),
+        "mcp" if !has("server") || !has("tool") => Some("mcp source: missing server/tool".into()),
+        "skill_query" if !has("skill") || !has("prompt") => {
+            Some("skill_query: missing skill/prompt".into())
+        }
+        "skill_query" => Some("skill_query refresh not yet enabled (rate limit pending)".into()),
+        "toolbox" if tool_id.is_none_or(str::is_empty) => {
+            Some(format!("toolbox source {id}: missing tool_id"))
+        }
+        "tool" | "http" | "rss" | "mcp" | "toolbox" => None,
+        other => Some(format!("unknown source kind: {other}")),
+    }
+}
+
+/// `refreshSource`: one source's refresh result.
+async fn refresh_source(state: &AppState, db: &PgPool, source_id: &str) -> Out<Value> {
+    type Row = (
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT s.artifact_id::text, s.name, s.kind::text, s.tool_id, s.config_json::text, s.principal_id,
+                s.paused_at::text, s.paused_reason
+         FROM artifact_data_sources s WHERE s.id = $1::uuid LIMIT 1",
+    )
+    .bind(source_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((artifact_id, name, kind, tool_id, config, principal, paused, reason)) = row else {
+        tracing::error!(source_id, "artifact.refresh.source_missing");
+        return Ok(json!({ "ok": false, "error": "source not found" }));
+    };
+    if paused.is_some() {
+        return Ok(
+            json!({ "ok": false, "error": format!("source paused ({})", reason.as_deref().unwrap_or("paused")) }),
+        );
+    }
+    let space: Option<(String, bool)> = sqlx::query_as(
+        "SELECT w.id::text, w.archived_at IS NOT NULL FROM artifacts a JOIN workspaces w ON w.id = a.workspace_id
+         WHERE a.id = $1::uuid AND w.kind = 'shared' LIMIT 1",
+    )
+    .bind(&artifact_id)
+    .fetch_optional(db)
+    .await?;
+    if space.as_ref().is_some_and(|(_, archived)| *archived) {
+        return Ok(json!({ "ok": false, "error": "This space is archived" }));
+    }
+    if let Some((space_id, _)) = &space {
+        let role: Option<String> = sqlx::query_scalar(
+            "SELECT role::text FROM workspace_members WHERE workspace_id = $1::uuid AND user_id::text = $2 LIMIT 1",
+        )
+        .bind(space_id)
+        .bind(&principal)
+        .fetch_optional(db)
+        .await?;
+        if !can(role.as_deref(), "write") {
+            // ponytail: Node also runs `syncDataSources` (pauses the
+            // principal's sources); that lands with the membership port.
+            return Ok(json!({ "ok": false, "error": "source paused (membership)" }));
+        }
+    }
+    let cfg = parse(&config)?;
+    let error = if space.is_some() && matches!(kind.as_str(), "tool" | "mcp") {
+        space_source_refusal(&kind, true)
+    } else {
+        dispatch_refusal(&kind, tool_id.as_deref(), source_id, &cfg)
+    }
+    // ponytail: no source fetch in Rust yet (http/rss/tool/mcp/toolbox);
+    // recorded as the source's error. Upgrade with the refresh engine port.
+    .unwrap_or_else(|| format!("{kind} sources are not refreshed by this server yet"));
+    tracing::error!(source_id, kind, error, "artifact.refresh.failed");
+    sqlx::query(
+        "UPDATE artifact_data_sources SET last_status = 'error', last_error = $2, last_run_at = now(), updated_at = now()
+         WHERE id = $1::uuid",
+    )
+    .bind(source_id)
+    .bind(&error)
+    .execute(db)
+    .await?;
+    publish(
+        state,
+        &artifact_id,
+        "artifact.source_error",
+        "artifact-refresh",
+        &json!({ "artifactId": artifact_id, "sourceName": name, "error": error }),
+    );
+    Ok(json!({ "ok": false, "error": error }))
+}
+
+/// `POST /api/artifacts/{id}/refresh`.
+pub(crate) async fn refresh(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            s.assert_write()?;
+            let ids: Vec<String> = sqlx::query_scalar(
+                "SELECT id::text FROM artifact_data_sources WHERE artifact_id = $1::uuid",
+            )
+            .bind(&a.id)
+            .fetch_all(s.db())
+            .await?;
+            let mut results = vec![];
+            for source in &ids {
+                results.push(refresh_source(&state, s.db(), source).await?);
+            }
+            ok(json!({ "refreshed": ids.len(), "results": results }))
+        }
+        .await,
+    )
+}
+
+// ── agent refresh ────────────────────────────────────────────────────────
+
+fn not_owner(message: &str) -> Refusal {
+    Refusal::Reply(Reply::status(
+        StatusCode::FORBIDDEN,
+        json!({ "error": message, "code": "not_owner" }),
+    ))
+}
+
+/// `toView` of the artifact's `artifact_agent_refresh` row, or `null`.
+async fn refresh_view(db: &PgPool, artifact_id: &str) -> Out<Value> {
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT json_build_object('instruction', instruction, 'instructionSetBy', instruction_set_by,
+           'intervalMinutes', interval_minutes, 'nextRunAt', {}, 'scheduleDisabledReason', schedule_disabled_reason,
+           'running', run_started_at IS NOT NULL AND now() - run_started_at < make_interval(secs => {CLAIM_STALE_SECONDS}),
+           'runStartedAt', {}, 'lastAttemptAt', {}, 'lastOutcome', last_outcome, 'lastError', last_error,
+           'lastSuccessAt', {}, 'consecutiveFailures', consecutive_failures)::text
+         FROM artifact_agent_refresh WHERE artifact_id = $1::uuid LIMIT 1",
+        iso("next_run_at"),
+        iso("run_started_at"),
+        iso("last_attempt_at"),
+        iso("last_success_at")
+    )))
+    .bind(artifact_id)
+    .fetch_optional(db)
+    .await?;
+    row.map_or(Ok(Value::Null), |r| parse(&r))
+}
+
+/// `GET /api/artifacts/{id}/agent-refresh`.
+pub(crate) async fn agent_refresh(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            if a.created_by_user_id != s.user {
+                return Err(not_owner(NOT_OWNER_SEE));
+            }
+            ok(json!({ "refresh": refresh_view(s.db(), &a.id).await? }))
+        }
+        .await,
+    )
+}
+
+/// `PUT /api/artifacts/{id}/agent-refresh`.
+pub(crate) async fn set_agent_refresh(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(async {
+        let b = object(&bytes, &["instruction", "intervalMinutes"])?;
+        let instruction = string(&b, "instruction", (0, usize::MAX), false)?;
+        // `t.Optional(t.Union([t.Number(), t.Null()]))`: absent, null or a number.
+        let interval: Option<Option<f64>> = match b.get("intervalMinutes") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::Number(n)) => Some(n.as_f64()),
+            Some(_) => return Err(Refusal::Fail(Failure::Validation("body".into()))),
+        };
+        let s = Store::open(&state, &p).await?;
+        let a = s.require(&id).await?;
+        s.assert_write()?;
+        if a.created_by_user_id != s.user {
+            return Err(not_owner(NOT_OWNER_SEE));
+        }
+        if s.space.is_some() {
+            return Err(bad_request(json!({
+                "error": "agent refresh runs as your personal agent, so it is not available on an artifact in a shared space",
+                "code": "refresh_unavailable",
+            })));
+        }
+        if let Some(Some(n)) = interval
+            && (n.fract() != 0.0 || !(MIN_INTERVAL..=MAX_INTERVAL).contains(&n))
+        {
+            return Err(bad_request(json!({
+                "error": "intervalMinutes must be a whole number from 60 to 10080, or null for manual refresh only"
+            })));
+        }
+        if let Some(raw) = instruction {
+            let text = js_trim(raw);
+            if text.is_empty() || js::utf16_len(text) > MAX_INSTRUCTION_CHARS {
+                return Err(bad_request(
+                    json!({ "error": "instruction must be 1-4000 characters" }),
+                ));
+            }
+            sqlx::query(
+                "INSERT INTO artifact_agent_refresh (artifact_id, owner_user_id, instruction, instruction_set_by, created_at, updated_at)
+                 VALUES ($1::uuid, $2::uuid, $3, 'owner', now(), now())
+                 ON CONFLICT (artifact_id) DO UPDATE SET instruction = $3, instruction_set_by = 'owner', updated_at = now()",
+            )
+            .bind(&a.id)
+            .bind(&s.user)
+            .bind(text)
+            .execute(s.db())
+            .await?;
+        }
+        let existing: Option<(Option<i32>, Option<String>)> = sqlx::query_as(
+            "SELECT interval_minutes, schedule_chain FROM artifact_agent_refresh WHERE artifact_id = $1::uuid",
+        )
+        .bind(&a.id)
+        .fetch_optional(s.db())
+        .await?;
+        match (existing, interval) {
+            (None, Some(Some(_))) => {
+                return Err(bad_request(json!({ "error": "set a refresh instruction first" })));
+            }
+            (Some(row), Some(next)) => set_schedule(s.db(), &a.id, row, next).await?,
+            _ => {}
+        }
+        ok(json!({ "refresh": refresh_view(s.db(), &a.id).await? }))
+    }
+    .await)
+}
+
+/// `setAgentRefreshSchedule`: on every `interval` minutes (a new chain and
+/// its first queued run one interval from now) or off; the interval it
+/// already runs at changes nothing.
+async fn set_schedule(
+    db: &PgPool,
+    artifact_id: &str,
+    (current, chain): (Option<i32>, Option<String>),
+    interval: Option<f64>,
+) -> Out<()> {
+    let Some(minutes) = interval else {
+        if current.is_some() || chain.is_some() {
+            sqlx::query(
+                "UPDATE artifact_agent_refresh SET interval_minutes = NULL, schedule_chain = NULL, next_run_at = NULL,
+                   schedule_set_at = NULL, schedule_disabled_reason = NULL, consecutive_failures = 0, updated_at = now()
+                 WHERE artifact_id = $1::uuid",
+            )
+            .bind(artifact_id)
+            .execute(db)
+            .await?;
+        }
+        return Ok(());
+    };
+    // Checked whole and in range above.
+    #[allow(clippy::cast_possible_truncation)]
+    let minutes = minutes as i32;
+    if current == Some(minutes) && chain.is_some() {
+        return Ok(());
+    }
+    let chain = generate_token::<16>().map_err(fail)?;
+    let delay_ms = i64::from(minutes) * 60_000;
+    sqlx::query(
+        "UPDATE artifact_agent_refresh SET interval_minutes = $2, schedule_chain = $3,
+           next_run_at = now() + make_interval(mins => $2), schedule_set_at = now(),
+           schedule_disabled_reason = NULL, consecutive_failures = 0, updated_at = now()
+         WHERE artifact_id = $1::uuid",
+    )
+    .bind(artifact_id)
+    .bind(minutes)
+    .bind(&chain)
+    .execute(db)
+    .await?;
+    schedule(
+        db,
+        &format!("artifact:{artifact_id}"),
+        AGENT_REFRESH_TASK,
+        json!({ "artifactId": artifact_id, "chain": chain }),
+        &ScheduleOptions {
+            max_attempts: Some(1),
+            delay_ms: delay_ms.max(1),
+            ..ScheduleOptions::default()
+        },
+    )
+    .await
+    .map_err(fail)?;
+    Ok(())
+}
+
+/// `POST /api/artifacts/{id}/agent-refresh/run`.
+pub(crate) async fn run_agent_refresh(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            s.assert_write()?;
+            if a.created_by_user_id != s.user {
+                return Err(not_owner(
+                    "only the artifact's owner can refresh it with an agent",
+                ));
+            }
+            let has_row: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM artifact_agent_refresh WHERE artifact_id = $1::uuid",
+            )
+            .bind(&a.id)
+            .fetch_optional(s.db())
+            .await?;
+            // ponytail: past this check Node claims the run and starts the
+            // owner's agent; the runner lands with 3j-3b-6c, until then the
+            // route refuses with the same code.
+            let error = if has_row.is_none() {
+                "This artifact has no refresh instruction"
+            } else {
+                "Agent refresh runs are not available on this server yet"
+            };
+            Err(bad_request(
+                json!({ "error": error, "code": "refresh_unavailable" }),
+            ))
+        }
+        .await,
+    )
+}
+
+// ── share links ──────────────────────────────────────────────────────────
+
+/// `POST /api/artifacts/{id}/share-links`.
+pub(crate) async fn create_share_link(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let b = object(&bytes, &["ttlSeconds", "scope"])?;
+            let ttl = number(&b, "ttlSeconds")?.unwrap_or(3600.0);
+            let scope = record(&b, "scope")?;
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            s.assert_write()?;
+            let minted =
+                octipus_artifacts::share_link::mint_share_link(s.db(), &a.id, &s.user, ttl, scope)
+                    .await
+                    .map_err(fail)?;
+            Ok(Reply::status(
+                StatusCode::CREATED,
+                json!({ "id": minted.id, "token": minted.token, "expiresAt": minted.expires_at }),
+            ))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/artifacts/{id}/share-links`.
+pub(crate) async fn share_links(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            let links = list_share_links(s.db(), &a.id).await.map_err(fail)?;
+            ok(json!({ "links": serde_json::to_value(links).map_err(fail)? }))
+        }
+        .await,
+    )
+}
+
+/// `DELETE /api/artifacts/{id}/share-links/{linkId}`.
+pub(crate) async fn delete_share_link(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, link)): Path<(String, String)>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = Store::open(&state, &p).await?;
+            let a = s.require(&id).await?;
+            s.assert_write()?;
+            let links = list_share_links(s.db(), &a.id).await.map_err(fail)?;
+            if !links.iter().any(|l| l.id == link) {
+                return Err(not_found("share link not found"));
+            }
+            if let Some(artifact) = revoke_share_link(s.db(), &link).await.map_err(fail)? {
+                revoke_viewers(&state, &artifact, "Share link revoked");
+            }
+            ok(json!({ "ok": true }))
+        }
+        .await,
+    )
+}
+
+// ── RSS export ───────────────────────────────────────────────────────────
+
+/// `GET /api/artifacts/{id}/feed.rss`: the items of every rss source's
+/// latest snapshot, deduplicated by link.
+pub(crate) async fn feed(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let out: Out<Response> = async {
+        let s = Store::open(&state, &p).await?;
+        let a = s.require(&id).await?;
+        let payloads: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT (SELECT n.payload_json::text FROM artifact_data_snapshots n WHERE n.source_id = s.id
+                     ORDER BY n.captured_at DESC LIMIT 1)
+             FROM artifact_data_sources s WHERE s.artifact_id = $1::uuid AND s.kind = 'rss'",
+        )
+        .bind(&a.id)
+        .fetch_all(s.db())
+        .await?;
+        let mut seen = std::collections::HashSet::new();
+        let mut items = vec![];
+        for payload in payloads.into_iter().flatten() {
+            let payload = parse(&payload)?;
+            for it in payload.get("items").and_then(Value::as_array).into_iter().flatten() {
+                // ponytail: an item that is not `{ title, link, … }` strings is
+                // skipped; Node would print `undefined` for it.
+                let Ok(item) =
+                    serde_json::from_value::<octipus_artifacts::render::RssItem>(it.clone())
+                else {
+                    continue;
+                };
+                if seen.insert(item.link.clone()) {
+                    items.push(item);
+                }
+            }
+        }
+        let xml = octipus_artifacts::render::render_rss_feed(
+            &a.title,
+            &format!("artifact:{}", a.id),
+            &items,
+        );
+        Ok(([(CONTENT_TYPE, "application/rss+xml; charset=utf-8")], xml).into_response())
+    }
+    .await;
+    match out {
+        Ok(r) => Ok(r),
+        Err(e) => done(Err(e)).map(IntoResponse::into_response),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_refusals_match_node() {
+        let none = json!({});
+        assert_eq!(
+            dispatch_refusal("rss", None, "s", &none).as_deref(),
+            Some("rss source: missing config.url")
+        );
+        assert_eq!(
+            dispatch_refusal("http", None, "s", &json!({ "url": "" })).as_deref(),
+            Some("http source: missing config.url")
+        );
+        assert_eq!(
+            dispatch_refusal("mcp", None, "s", &json!({ "server": "a" })).as_deref(),
+            Some("mcp source: missing server/tool")
+        );
+        assert_eq!(
+            dispatch_refusal(
+                "skill_query",
+                None,
+                "s",
+                &json!({ "skill": "a", "prompt": "b" })
+            )
+            .as_deref(),
+            Some("skill_query refresh not yet enabled (rate limit pending)")
+        );
+        assert_eq!(
+            dispatch_refusal("toolbox", Some(""), "s1", &none).as_deref(),
+            Some("toolbox source s1: missing tool_id")
+        );
+        assert_eq!(
+            dispatch_refusal("rss", None, "s", &json!({ "url": "https://x" })),
+            None
+        );
+        assert_eq!(
+            space_source_refusal("mcp", true).as_deref(),
+            Some(
+                "a mcp data source runs as your personal agent, so it is not available on an artifact in a shared space"
+            )
+        );
+        assert_eq!(space_source_refusal("rss", true), None);
+    }
+}

@@ -365,7 +365,7 @@ async fn run_rust(ops: &[Value]) -> Value {
                 }
             }
             "mark" => changes.mark_user_changed(op["user"].as_str().unwrap()),
-            "count" => {}
+            "count" | "list" => {}
             other => panic!("unknown op {other}"),
         }
         let mut frames = Map::new();
@@ -406,6 +406,14 @@ async fn run_rust(ops: &[Value]) -> Value {
         r.insert("closes".into(), Value::Object(closes));
         r.insert("audit".into(), Value::Array(audit.lock().unwrap().clone()));
         r.insert("count".into(), json!([total, active, pre]));
+        if op["op"] == "list" {
+            let ids: Vec<String> = gw
+                .active_connections()
+                .into_iter()
+                .map(|c| c.connection_id)
+                .collect();
+            r.insert("active".into(), json!(ids));
+        }
         results.push(Value::Object(r));
     }
     json!({ "results": results, "ids": ids })
@@ -480,6 +488,101 @@ async fn rust_matches_the_recorded_fixture() {
         &ops,
         "the fixture",
     );
+}
+
+/// `getActiveConnections` (`GET /api/gateway/connections`) lists in open
+/// order, not sign-in order, and a closed connection leaves no gap.
+fn order_ops() -> Vec<Value> {
+    vec![
+        open("x1", "3.3.3.1"),
+        open("x2", "3.3.3.2"),
+        open("x3", "3.3.3.3"),
+        open("x4", "3.3.3.4"),
+        auth("x4", "tok-admin"),
+        auth("x2", "tok-user"),
+        auth("x1", "tok-admin"),
+        auth("x3", "tok-user"),
+        json!({"op": "list"}),
+        json!({"op": "close", "conn": "x2", "code": 1000, "reason": ""}),
+        open("x5", "3.3.3.5"),
+        auth("x5", "tok-user"),
+        json!({"op": "list"}),
+    ]
+}
+
+fn listed(results: &[Value]) -> Vec<Value> {
+    results
+        .iter()
+        .filter_map(|r| r.get("active").cloned())
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn connection_list_keeps_open_order_like_node() {
+    let ops = order_ops();
+    let from_rust = normalized(&run_rust(&ops).await);
+    assert_eq!(
+        listed(&from_rust),
+        [
+            json!(["<conn:x1>", "<conn:x2>", "<conn:x3>", "<conn:x4>"]),
+            json!(["<conn:x1>", "<conn:x3>", "<conn:x4>", "<conn:x5>"]),
+        ]
+    );
+    assert_ops_equal(&from_rust, &normalized(&node(&ops)), &ops, "Node");
+}
+
+/// Pending and rejected sockets never enter the active list, and closing a
+/// user frees its budget without removing another user's connections.
+#[tokio::test(start_paused = true)]
+async fn connection_list_excludes_pending_refused_and_closed_sockets_like_node() {
+    let ops = vec![
+        json!({"op": "list"}),
+        open("pending", "4.4.4.1"),
+        open("bad", "4.4.4.2"),
+        auth("bad", "tok-bad"),
+        json!({"op": "list"}),
+        open("admin", "4.4.4.3"),
+        auth("admin", "tok-admin"),
+        open("first", "4.4.4.4"),
+        auth("first", "tok-user"),
+        open("second", "4.4.4.5"),
+        auth("second", "tok-user"),
+        // Two authenticated sockets fill this user's budget exactly.
+        open("excess", "4.4.4.6"),
+        auth("excess", "tok-user"),
+        json!({"op": "list"}),
+        json!({"op": "advance", "ms": 4999}),
+        json!({"op": "list"}),
+        json!({"op": "advance", "ms": 1}),
+        json!({"op": "list"}),
+        json!({"op": "closeUser", "user": "u2", "code": 4004, "reason": "Account changed"}),
+        json!({"op": "list"}),
+        // Closing the user releases the budget; surviving sockets keep order.
+        open("replacement", "4.4.4.7"),
+        auth("replacement", "tok-user"),
+        json!({"op": "list"}),
+        json!({"op": "closeUser", "user": "u1", "code": 4004, "reason": "Account changed"}),
+        json!({"op": "list"}),
+        json!({"op": "close", "conn": "replacement", "code": 1000, "reason": ""}),
+        json!({"op": "list"}),
+    ];
+    let from_rust = normalized(&run_rust(&ops).await);
+    let full = json!(["<conn:admin>", "<conn:first>", "<conn:second>"]);
+    assert_eq!(
+        listed(&from_rust),
+        [
+            json!([]),
+            json!([]),
+            full.clone(),
+            full.clone(),
+            full,
+            json!(["<conn:admin>"]),
+            json!(["<conn:admin>", "<conn:replacement>"]),
+            json!(["<conn:replacement>"]),
+            json!([]),
+        ]
+    );
+    assert_ops_equal(&from_rust, &normalized(&node(&ops)), &ops, "Node");
 }
 
 /// The fixture shows the cases it claims to.

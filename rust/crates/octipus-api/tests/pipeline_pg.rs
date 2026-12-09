@@ -283,13 +283,21 @@ async fn gateway_login(addr: SocketAddr, token: &str) -> (Ws, String) {
     (ws, ok["connectionId"].as_str().unwrap().to_owned())
 }
 
-/// The next text frame matching `want`, skipping others, within 5 s.
+/// How long a socket test waits for an awaited frame. A liveness bound, not
+/// a speed check: the test's runtime and its Postgres stall for seconds when
+/// the whole workspace suite runs, and a 5 s bound then gave up on frames
+/// that were still on their way (`dark_room_frames_replay_the_node_recorded_socket`
+/// with its database paused 6 s failed exactly so). nextest's slow-timeout
+/// period, so a frame that never comes still fails well before termination.
+const FRAME_WAIT: Duration = Duration::from_mins(1);
+
+/// The next text frame matching `want`, skipping others, within [`FRAME_WAIT`].
 async fn next_frame(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + FRAME_WAIT;
     loop {
         match tokio::time::timeout_at(deadline, ws.next())
             .await
-            .expect("frame within 5 s")
+            .expect("frame within FRAME_WAIT")
         {
             Some(Ok(WsMessage::Text(t))) => {
                 let v: Value = serde_json::from_str(&t).unwrap();
@@ -718,9 +726,16 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
     assert_eq!(messages[0]["content"], "Second post");
 
     // Unsubscribed for good: Alice gets no later room event, Bob still does.
+    // `ping` is answered inline and may overtake the room worker
+    // (`dark_room_pong_overtakes_a_held_unsubscribe`); the next room frame's
+    // answer is the barrier, as the worker runs one connection's frames in order.
     send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
-    send_frame(&mut a, json!({"type": "ping"})).await;
-    next_frame(&mut a, |f| f["type"] == "pong").await;
+    send_frame(
+        &mut a,
+        json!({"type": "room.read", "roomId": room, "messageId": missing}),
+    )
+    .await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "INVALID_INPUT");
     assert!(
         !gw.with_context(&a_id, |c| c.resources.contains(&format!("room:{room}")))
             .unwrap()
@@ -740,9 +755,14 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
     .await;
     assert!(leaked.is_err(), "unsubscribed Alice received {leaked:?}");
 
-    // Other c2s types keep Node's answer until d402553c.
+    // The other c2s types are the dispatcher's (d402553c): a room is never
+    // a personal chat, so `session.stop` on its session is refused as Node's
+    // `canActInSession(…, 'chat')` refuses it.
     send_frame(&mut a, json!({"type": "session.stop", "sessionId": room})).await;
-    assert_eq!(next_frame(&mut a, is_error).await["code"], "NO_HANDLER");
+    assert_eq!(
+        next_frame(&mut a, is_error).await["code"],
+        "SESSION_NOT_FOUND"
+    );
 
     // A real message in another room is neither a read marker nor a catch-up
     // cursor for this room. Even the owner must respect the room boundary.
@@ -860,7 +880,7 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
 #[tokio::test]
 #[allow(clippy::too_many_lines, clippy::items_after_statements)] // One recorded socket, step by step.
 async fn dark_room_frames_replay_the_node_recorded_socket() {
-    let (_pg, pool) = start().await;
+    let (pg, pool) = start().await;
     let state = Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
@@ -919,12 +939,26 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         ws.send(WsMessage::Text(out.to_string().into()))
             .await
             .unwrap();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        wait(ws, got, &out, until).await;
+    }
+    /// Read frames into `got` until one passes `until`; `after` names the
+    /// sent frame in the failure, with every frame read since.
+    async fn wait(
+        ws: &mut Ws,
+        got: &mut Vec<Value>,
+        after: &Value,
+        until: impl Fn(&Value) -> bool,
+    ) {
+        let deadline = tokio::time::Instant::now() + FRAME_WAIT;
+        let first = got.len();
         loop {
-            match tokio::time::timeout_at(deadline, ws.next())
-                .await
-                .expect("frame within 5 s")
-            {
+            let Ok(next) = tokio::time::timeout_at(deadline, ws.next()).await else {
+                panic!(
+                    "no awaited frame within {FRAME_WAIT:?} of {after}; frames since: {:?}; all: {got:?}",
+                    &got[first..]
+                );
+            };
+            match next {
                 Some(Ok(WsMessage::Text(t))) => {
                     let v: Value = serde_json::from_str(&t).unwrap();
                     let done = until(&v);
@@ -1010,7 +1044,26 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         kind("error"),
     )
     .await;
-    step(&mut ws, &mut got, json!({"type": "room.post", "roomId": room, "content": "Second post", "clientId": "gw-post-3"}), kind("room.posted")).await;
+    // Regression for the gate failure of 8 Dec: the database stalls longer
+    // than the old 5 s frame bound while a post is on its way. The post's
+    // reply must still come, after the stall, and nothing else may change.
+    // The stall length is the condition under test, not a synchronization:
+    // the paused database is what holds the reply back.
+    let post = json!({"type": "room.post", "roomId": room, "content": "Second post", "clientId": "gw-post-3"});
+    docker(&["pause", &pg.0]);
+    ws.send(WsMessage::Text(post.to_string().into()))
+        .await
+        .unwrap();
+    // The socket answers while the database is held: the post is waiting.
+    step(&mut ws, &mut got, json!({"type": "ping"}), kind("pong")).await;
+    // Released off the runtime, so the wait below spans the whole stall.
+    let paused = pg.0.clone();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(6));
+        docker(&["unpause", &paused]);
+    });
+    wait(&mut ws, &mut got, &post, kind("room.posted")).await;
+    release.join().unwrap();
     let second = got.last().unwrap()["messageId"]
         .as_str()
         .unwrap()
@@ -1029,9 +1082,13 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         kind("room.catchup"),
     )
     .await;
-    // The two room.presence frames (one per subscribe) come after their replies.
+    // The two room.presence frames (one per subscribe) come after their
+    // replies. Read, not pinged for: a ping per round trip ran into the
+    // 60-a-minute ping limit (`RATE_LIMITED`, no `pong`) whenever presence
+    // trailed by more round trips than that.
+    let resubscribe = json!({"type": "room.subscribe", "afterMessageId": first});
     while got.iter().filter(|f| event("room.presence")(f)).count() < 2 {
-        step(&mut ws, &mut got, json!({"type": "ping"}), kind("pong")).await;
+        wait(&mut ws, &mut got, &resubscribe, event("room.presence")).await;
     }
     ws.close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
         code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Normal,
@@ -1040,10 +1097,7 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
     .await
     .unwrap();
     let closed = loop {
-        match tokio::time::timeout(Duration::from_secs(5), ws.next())
-            .await
-            .unwrap()
-        {
+        match tokio::time::timeout(FRAME_WAIT, ws.next()).await.unwrap() {
             Some(Ok(WsMessage::Close(f))) => break f.map_or(1005, |f| u16::from(f.code)),
             Some(Ok(WsMessage::Text(t))) => got.push(serde_json::from_str(&t).unwrap()),
             Some(Ok(_)) => {}
@@ -1119,12 +1173,267 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
         .filter(|f| f["dir"] == "in")
         .map(|f| f["data"].clone())
         .collect();
-    // The ping barriers are this replay's own (the recorder keeps no pong).
+    // The stall's ping is this replay's own (the recorder keeps no pong).
     got.retain(|f| f["type"] != "pong");
     assert_eq!(sorted(got), sorted(want));
     let close = recorded.iter().find(|f| f["dir"] == "close").unwrap();
     assert_eq!(u64::from(closed), close["data"]["code"].as_u64().unwrap());
 
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// A replay assertion can unwind while Postgres is paused. Both normal and
+/// failing exits must remove that container, without waiting for an unpause.
+#[tokio::test]
+async fn dark_room_paused_database_cleanup_on_success_and_panic() {
+    for fail in [false, true] {
+        let (pg, pool) = start().await;
+        let name = pg.0.clone();
+        pool.close().await;
+        docker(&["pause", &name]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _owned_database = pg;
+            assert!(!fail, "intentional replay failure while database is paused");
+        }));
+        assert_eq!(result.is_err(), fail);
+        let remaining = docker(&[
+            "ps",
+            "-a",
+            "--filter",
+            &format!("name=^{name}$"),
+            "--format",
+            "{{.Names}}",
+        ]);
+        assert!(
+            remaining.trim().is_empty(),
+            "paused database leaked: {remaining}"
+        );
+    }
+}
+
+/// The ordering race behind the replay's gate failure of 8 Dec (c77ff4bb).
+/// `ping` is answered inline by the gateway (`route_message`), while a
+/// `room.subscribe` runs in the connection's room worker, and its
+/// `room.presence` frame follows only after more database work. So pongs overtake
+/// presence. The old replay polled for presence with one `ping` per round
+/// trip. Once presence trailed by more than 60 of them, the 61st ping got
+/// `RATE_LIMITED` instead of `pong`, and the poll timed out at
+/// `pipeline_pg.rs:926` ("frame within 5 s") however short the delay. The
+/// held database makes the trailing deterministic here; nothing waits on time.
+#[tokio::test]
+async fn dark_room_presence_trails_out_of_band_pings_into_the_ping_limit() {
+    let (pg, pool) = start().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    state
+        .gateway()
+        .unwrap()
+        .set_pending_snapshot_provider(Arc::new(|_| {
+            Box::pin(async { Ok(json!({"requests": [], "approvals": []})) })
+        }));
+    let w = World {
+        pool: pool.clone(),
+        app: app.clone(),
+    };
+    seed(&w).await;
+    w.session("race-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer race-admin")];
+    let made = w
+        .call_json("POST", "/api/spaces", &admin, &json!({"name": "Race"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let space = made.1["id"].as_str().unwrap().to_owned();
+    let created = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms"),
+            &admin,
+            &json!({"title": "Race room", "visibility": "space"}),
+        )
+        .await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    let room = created.1["id"].as_str().unwrap().to_owned();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    send_frame(
+        &mut ws,
+        json!({"type": "auth", "method": "session_token", "clientType": "webchat",
+        "clientVersion": "1.0.0", "credentials": {"token": "race-admin"}}),
+    )
+    .await;
+    next_frame(&mut ws, |f| f["type"] == "auth_ok").await;
+    send_frame(&mut ws, json!({"type": "subscribe", "patterns": ["*"]})).await;
+    next_frame(&mut ws, |f| f["type"] == "permission.pending").await;
+
+    // Hold the database: the subscribe's room work, and with it presence,
+    // cannot finish until the unpause.
+    docker(&["pause", &pg.0]);
+    send_frame(&mut ws, json!({"type": "room.subscribe", "roomId": room})).await;
+    // The old fixture's poll, verbatim in effect: one ping per round trip
+    // until presence is in. Every reply is recorded.
+    let mut seen: Vec<Value> = vec![];
+    let mut pongs = 0;
+    let limited = loop {
+        send_frame(&mut ws, json!({"type": "ping"})).await;
+        let reply = next_frame(&mut ws, |f| {
+            f["type"] == "pong" || f["type"] == "error" || is_event("room.presence")(f)
+        })
+        .await;
+        seen.push(reply.clone());
+        match reply["type"].as_str() {
+            Some("pong") => pongs += 1,
+            _ => break reply,
+        }
+    };
+    docker(&["unpause", &pg.0]);
+    // Ordering: 60 pongs overtook the pending subscribe, then the limit.
+    assert_eq!(pongs, 60, "replies: {seen:?}");
+    assert_eq!(limited["type"], "error", "{limited}");
+    assert_eq!(limited["code"], "RATE_LIMITED", "{limited}");
+    // Nothing was lost: the room frames follow, in the worker's order.
+    let subscribed = next_frame(&mut ws, |f| f["type"] == "subscribed").await;
+    assert_eq!(subscribed["resources"], json!([format!("room:{room}")]));
+    let presence = next_frame(&mut ws, is_event("room.presence")).await;
+    assert_eq!(presence["event"]["payload"]["roomId"], room, "{presence}");
+
+    drop(ws);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// Why `dark_room_frames_answer_like_node_room_handlers` may not use `pong`
+/// as an unsubscribe barrier: it failed in full workspace run
+/// 20261209T034322Z-107651-3762 at the `!resources.contains("room:<id>")`
+/// assertion after `room.unsubscribe`, `ping`, `pong`. `ping` is answered
+/// inline, room frames run in the connection's worker. With the database
+/// paused under an earlier room frame, the queued unsubscribe provably has
+/// not run when `pong` arrives; the worker's next answer is the real barrier.
+#[tokio::test]
+async fn dark_room_pong_overtakes_a_held_unsubscribe() {
+    // After initial presence, reject unexpected frames instead of filtering
+    // responses that could falsely satisfy a later barrier.
+    async fn exact_frame(ws: &mut Ws) -> Value {
+        match tokio::time::timeout(FRAME_WAIT, ws.next())
+            .await
+            .expect("frame within FRAME_WAIT")
+        {
+            Some(Ok(WsMessage::Text(text))) => serde_json::from_str(&text).unwrap(),
+            other => panic!("expected next text frame, got {other:?}"),
+        }
+    }
+    let (pg, pool) = start().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    let gw = Arc::clone(state.gateway().expect("dark gateway with a database"));
+    let w = World {
+        pool: pool.clone(),
+        app: app.clone(),
+    };
+    seed(&w).await;
+    w.session("held-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer held-alice")];
+    let made = w
+        .call_json("POST", "/api/spaces", &alice, &json!({"name": "Held"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let space = made.1["id"].as_str().unwrap().to_owned();
+    let created = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms"),
+            &alice,
+            &json!({"title": "Held room", "visibility": "space"}),
+        )
+        .await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    let room = created.1["id"].as_str().unwrap().to_owned();
+    let missing = "00000000-0000-4000-8000-00000000dead";
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut a, a_id) = gateway_login(addr, "held-alice").await;
+    send_frame(&mut a, json!({"type": "room.subscribe", "roomId": room})).await;
+    next_frame(&mut a, is_event("room.presence")).await;
+    let subscribed = || {
+        gw.with_context(&a_id, |c| c.resources.contains(&format!("room:{room}")))
+            .unwrap()
+    };
+    assert!(subscribed());
+
+    let invalid = json!({"type": "error", "code": "INVALID_INPUT", "message": "Unknown message"});
+    let read_missing = json!({"type": "room.read", "roomId": room, "messageId": missing});
+    // Held: the room.read blocks the worker on the paused database, the
+    // unsubscribe queues behind it, the ping does not.
+    docker(&["pause", &pg.0]);
+    send_frame(&mut a, read_missing.clone()).await;
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    // Duplicate unsubscribe is silent and idempotent, including while queued.
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    send_frame(&mut a, read_missing.clone()).await;
+    send_frame(&mut a, json!({"type": "ping"})).await;
+    assert_eq!(exact_frame(&mut a).await["type"], "pong");
+    let after_pong = subscribed();
+    docker(&["unpause", &pg.0]);
+    assert!(after_pong, "the held unsubscribe ran before pong");
+    assert_eq!(exact_frame(&mut a).await, invalid);
+    // The queued barrier answers only after both unsubscribes have run.
+    assert_eq!(exact_frame(&mut a).await, invalid);
+    assert!(!subscribed());
+
+    // Rejoining after a completed unsubscribe must restore the resource.
+    let began = Instant::now();
+    send_frame(&mut a, json!({"type": "room.subscribe", "roomId": room})).await;
+    assert_eq!(
+        exact_frame(&mut a).await,
+        json!({"type": "subscribed", "resources": [format!("room:{room}")]})
+    );
+    let presence = exact_frame(&mut a).await;
+    assert!(is_event("room.presence")(&presence), "{presence}");
+    assert!(subscribed());
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    send_frame(&mut a, read_missing).await;
+    assert_eq!(exact_frame(&mut a).await, invalid);
+    assert!(!subscribed());
+    // Observational benchmark: no machine-dependent latency threshold.
+    eprintln!(
+        "room resubscribe/unsubscribe barrier: {:?}",
+        began.elapsed()
+    );
+
+    drop(a);
     server.abort();
     let _ = server.await;
     pool.close().await;
@@ -8985,10 +9294,14 @@ async fn pair_redeem_validation_preserves_code_and_expiry_refuses_session() {
 /// A front with `OCTIPUS_RUST_DARK_GROUPS=<groups>`, and its state (the
 /// gateway's hub is built by `router` when `gateway` is dark).
 fn dark_world(pool: PgPool, groups: &[&str]) -> (World, Arc<AppState>) {
+    dark_world_env(pool, groups, Env::default())
+}
+
+fn dark_world_env(pool: PgPool, groups: &[&str], env: Env) -> (World, Arc<AppState>) {
     let state = Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
-            .with_native(Native::new(pool.clone(), Env::default()))
+            .with_native(Native::new(pool.clone(), env))
             .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect()),
     );
     let app = router(Arc::clone(&state));
@@ -10387,6 +10700,241 @@ async fn dark_task_writes_8b_role_disable_is_idempotent_and_owner_scoped() {
     );
 }
 
+/// 3j-3b-8c: the personal-scope notes merge, revision restore and proposal
+/// decisions, and the mounted-skill reload, answered by Rust behind the dark
+/// switch. Node publishes no gateway event for any of them (the notes routes
+/// refuse with 404 before any write in the personal scope; `reloadExternal`
+/// only rescans), so neither does Rust. A request in a space stays Node's,
+/// and without the switch every one of them is Node's.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One isolated world walks every dark op and both switch states.
+async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_switch() {
+    use std::sync::Mutex;
+    const NOTE: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const MISSING: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+    let home = tempfile::tempdir().unwrap();
+    let (_pg, pool) = start().await;
+    let env: Env = [("HOME".to_owned(), home.path().to_str().unwrap().to_owned())]
+        .into_iter()
+        .collect();
+    let (w, state) = dark_world_env(pool.clone(), &["notes", "skills", "gateway"], env);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, title, slug, body, body_sha256)
+         VALUES ('{NOTE}', '{ALICE}', '{WS_A}', 'Alpha', 'alpha', 'one', encode(sha256('one'::bytea), 'hex'));"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let admin = [("authorization", "Bearer tok-admin")];
+    let space = [alice[0], ("x-octipus-workspace", SPACE)];
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    let body_before = w
+        .scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+        .await;
+    let merge = format!("/api/notes/{NOTE}/merge");
+    let ops = [
+        merge.clone(),
+        format!("/api/notes/{NOTE}/revisions/{MISSING}/restore"),
+        format!("/api/notes/proposals/{MISSING}/accept"),
+        format!("/api/notes/proposals/{MISSING}/reject"),
+    ];
+    let edit = json!({ "base": "one\ntwo\n", "text": "one\ntwo\nthree\n" });
+
+    // Personal scope: the space-only 404, natively; anonymous: 401.
+    for uri in &ops {
+        let (s, body, kind) = w.call_json("POST", uri, &alice, &edit).await;
+        assert_eq!(
+            (s, kind, body),
+            (StatusCode::NOT_FOUND, None, json!({ "error": "Not found" })),
+            "{uri}"
+        );
+        let (s, _, kind) = w.call_json("POST", uri, &[], &edit).await;
+        assert_eq!((s, kind), (StatusCode::UNAUTHORIZED, None), "{uri}");
+    }
+    // Merge: the body schema answers first.
+    for bad in [
+        json!({ "base": "a" }),
+        json!({ "base": 1, "text": "b" }),
+        json!([]),
+    ] {
+        let (s, _, kind) = w.call_json("POST", &merge, &alice, &bad).await;
+        assert_eq!((s, kind), (StatusCode::UNPROCESSABLE_ENTITY, None), "{bad}");
+    }
+    // Empty strings, Unicode and extra properties are valid merge inputs.
+    // Personal notes never enter the collaborative merge or mutate a revision.
+    for valid in [
+        json!({ "base": "", "text": "" }),
+        json!({ "base": "😀\n", "text": "e\u{301}", "extra": true }),
+    ] {
+        let (s, body, kind) = w.call_json("POST", &merge, &alice, &valid).await;
+        assert_eq!(
+            (s, body, kind),
+            (StatusCode::NOT_FOUND, json!({ "error": "Not found" }), None),
+            "{valid}"
+        );
+    }
+    for bad in [
+        Value::Null,
+        json!(false),
+        json!({ "base": null, "text": "" }),
+        json!({ "base": "", "text": [] }),
+        json!({ "base": "", "text": {} }),
+    ] {
+        let (s, _, kind) = w.call_json("POST", &merge, &alice, &bad).await;
+        assert_eq!((s, kind), (StatusCode::UNPROCESSABLE_ENTITY, None), "{bad}");
+    }
+    // Restore and proposal decisions have no body schema in Node.
+    for uri in &ops[1..] {
+        for ignored in [Value::Null, json!([]), json!({ "text": false })] {
+            let (s, body, kind) = w.call_json("POST", uri, &alice, &ignored).await;
+            assert_eq!(
+                (s, body, kind),
+                (StatusCode::NOT_FOUND, json!({ "error": "Not found" }), None),
+                "{uri}: {ignored}"
+            );
+        }
+    }
+    // A body that is not JSON, and every request in a space, are Node's.
+    let (s, _, kind, _) = w
+        .call(
+            "POST",
+            &merge,
+            &[
+                alice[0],
+                ("content-type", "text/plain"),
+                ("content-length", "0"),
+            ],
+        )
+        .await;
+    assert_eq!(
+        (s, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+    for uri in &ops {
+        let (s, _, kind) = w.call_json("POST", uri, &space, &edit).await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{uri}"
+        );
+    }
+    assert_eq!(
+        w.scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+            .await,
+        body_before
+    );
+
+    // Mounted skills: admin only; a reload picks up a skill mounted since the first scan.
+    let id = "external:agents-user:qa-dark:SKILL";
+    let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let bundle = home.path().join(".agents/skills/qa-dark");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: QA dark\ndescription: Dark reload fixture\n---\nBody\n",
+    )
+    .unwrap();
+    let (s, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &alice).await;
+    assert_eq!((s, kind), (StatusCode::FORBIDDEN, None));
+    let (s, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &[]).await;
+    assert_eq!((s, kind), (StatusCode::UNAUTHORIZED, None));
+    let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "no rescan before the reload");
+    let (s, body, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!(
+        (s, kind, body),
+        (StatusCode::OK, None, json!({ "reloaded": true }))
+    );
+    let (s, body, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(
+        (s, body["name"].as_str()),
+        (StatusCode::OK, Some("QA dark"))
+    );
+    // Reload replaces the snapshot, including edits and removed mounts.
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: QA changed\ndescription: Changed fixture\n---\nChanged body\n",
+    )
+    .unwrap();
+    let (s, body, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(
+        (s, body["name"].as_str()),
+        (StatusCode::OK, Some("QA dark"))
+    );
+    let (s, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    let (s, body, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(
+        (s, body["name"].as_str()),
+        (StatusCode::OK, Some("QA changed"))
+    );
+    // Move the fixture outside every scan root; TempDir still owns cleanup.
+    std::fs::rename(&bundle, home.path().join("unmounted-skill")).unwrap();
+    let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+    assert_eq!(s, StatusCode::OK, "removal is invisible before reload");
+    for _ in 0..2 {
+        let (s, body, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+        assert_eq!(
+            (s, body, kind),
+            (StatusCode::OK, json!({ "reloaded": true }), None)
+        );
+        let (s, _, _, _) = w.call("GET", &format!("/api/skills/{id}"), &admin).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "reload must evict removed mounts");
+    }
+    // Observational benchmark, with no machine-dependent latency threshold.
+    let began = std::time::Instant::now();
+    for _ in 0..100 {
+        let (s, _, kind) = w.call_json("POST", &merge, &alice, &edit).await;
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None));
+    }
+    eprintln!(
+        "100 isolated personal merge refusals: {:?}",
+        began.elapsed()
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+            .await,
+        body_before
+    );
+    assert!(
+        events.lock().unwrap().is_empty(),
+        "Node publishes nothing here"
+    );
+
+    // Without the switch every one of these is Node's.
+    let (plain, _) = dark_world(pool, &[]);
+    for uri in ops
+        .iter()
+        .map(String::as_str)
+        .chain(["/api/skills/reload-mounted"])
+    {
+        let who = if uri.starts_with("/api/skills") {
+            &admin
+        } else {
+            &alice
+        };
+        let (s, _, kind) = plain.call_json("POST", uri, who, &edit).await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{uri}"
+        );
+    }
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // Isolated database exercises request boundaries and side effects together.
 async fn dark_task_write_boundaries_reject_invalid_inputs_without_side_effects() {
@@ -10629,4 +11177,238 @@ impl Parts3 for (StatusCode, Value, Option<RouteKind>, axum::http::HeaderMap) {
     fn into_parts3(self) -> (StatusCode, Value, Option<RouteKind>) {
         (self.0, self.1, self.2)
     }
+}
+
+/// Node's live push for a filed notification, run on the actual service and
+/// hub: how many hub events `publishStored` causes, and which `src/` files
+/// register an `onNotification` handler (the only way a push could reach a
+/// client). Returns `(events, registering_files)`.
+fn notification_node_push() -> (u64, Vec<String>) {
+    let script = r"
+        import { readdirSync, readFileSync } from 'node:fs';
+        import { join } from 'node:path';
+        import { getGatewayHub } from './src/core/gateway/hub.ts';
+        import { getNotificationService } from './src/core/notification-service.ts';
+        const hub = getGatewayHub();
+        let events = 0;
+        hub.eventBus.subscribe('*', () => { events++; });
+        getNotificationService().publishStored({
+            userId: 'owner', type: 'task_reminder', title: 'Follow-up: One', body: 'Due 2026-01-01', metadata: { taskId: 'task' },
+        });
+        const registering = readdirSync('src', { recursive: true })
+            .filter(f => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+            .filter(f => /\.onNotification\(/.test(readFileSync(join('src', f), 'utf8')))
+            .sort();
+        setImmediate(() => {
+            hub.eventBus.destroy();
+            process.stdout.write('PUSH=' + JSON.stringify({ events, registering }) + '\n');
+            process.exit(0);
+        });
+    ";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let out = Command::new("node")
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+        .env("NODE_ENV", "test")
+        .env("LOG_LEVEL", "silent")
+        .env("STORAGE_MODE", "external")
+        .env("DATABASE_URL", "postgresql://test:test@127.0.0.1:1/test")
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .args(["--import", "tsx", "--input-type=module", "-e", script])
+        .output()
+        .expect("Node reference needs node and root tsx dependencies");
+    assert!(
+        out.status.success(),
+        "Node notification reference exited {:?}: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let line = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("PUSH="))
+        .expect("Node reference printed its result");
+    let v: Value = serde_json::from_str(line).unwrap();
+    let files = v["registering"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap().to_owned())
+        .collect();
+    (v["events"].as_u64().unwrap(), files)
+}
+
+/// 3j-3b-8c notification live push: Node's `publishStored` reaches only
+/// `onNotification` handlers, no module registers one, and the gateway hub
+/// sees nothing. A notification Rust files (here a follow-up reminder) under
+/// the dark gateway must likewise publish nothing on the Rust hub.
+#[tokio::test]
+async fn dark_filed_notification_publishes_no_hub_event_like_node() {
+    use std::sync::Mutex;
+    const TASK: &str = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    const FUTURE: &str = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+    let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let (node_events, registering) = notification_node_push();
+    assert_eq!(
+        node_events, 0,
+        "Node's publishStored put an event on the hub"
+    );
+    assert!(
+        registering.is_empty(),
+        "Node registers onNotification handlers in {registering:?}: port their push"
+    );
+
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    w.exec(&format!(
+        "INSERT INTO tasks (id, user_id, title, remind_at) VALUES
+         ('{TASK}', '{ALICE}', 'One', '2026-01-01T12:00:00Z'),
+         ('{FUTURE}', '{BOB}', 'Future', '2026-01-01T12:00:00.001Z')"
+    ))
+    .await;
+    // Neither an empty batch nor a rejected batch may file or publish anything.
+    assert_eq!(
+        octipus_api::reminders::fire_due_reminders(&pool, now, 0)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        octipus_api::reminders::fire_due_reminders(&pool, now, -1)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notifications WHERE metadata->>'taskId' IN ('{TASK}', '{FUTURE}')"
+        ))
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    assert!(events.lock().unwrap().is_empty());
+    let filed = octipus_api::reminders::fire_due_reminders(
+        &pool,
+        now,
+        octipus_api::reminders::REMINDERS_PER_TICK,
+    )
+    .await
+    .unwrap();
+    assert_eq!(filed, 1);
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notifications WHERE user_id = '{ALICE}' AND type = 'task_reminder'"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    // Equality is due; one millisecond later is not. A repeated tick is a no-op.
+    assert_eq!(
+        octipus_api::reminders::fire_due_reminders(
+            &pool,
+            now,
+            octipus_api::reminders::REMINDERS_PER_TICK,
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM tasks WHERE id = '{FUTURE}' AND reminded_at IS NULL"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notifications WHERE metadata->>'taskId' IN ('{TASK}', '{FUTURE}')"
+        ))
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    let observed = events.lock().unwrap();
+    assert!(observed.is_empty(), "Rust published {observed:?}");
+}
+
+#[tokio::test]
+async fn dark_skill_reload_rechecks_expired_sessions_and_revoked_admin() {
+    let home = tempfile::tempdir().unwrap();
+    let (_pg, pool) = start().await;
+    let env: Env = [("HOME".to_owned(), home.path().to_str().unwrap().to_owned())]
+        .into_iter()
+        .collect();
+    let (w, _) = dark_world_env(pool, &["skills"], env);
+    seed(&w).await;
+    w.session("reload-admin", ADMIN, 3_600_000, 0).await;
+    w.session("reload-expired", ADMIN, -60_000, 0).await;
+    let admin = [("authorization", "Bearer reload-admin")];
+    let expired = [("authorization", "Bearer reload-expired")];
+    let bundle = home.path().join(".agents/skills/qa-recheck");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: Before\ndescription: Auth recheck fixture\n---\nBefore\n",
+    )
+    .unwrap();
+    let path = "/api/skills/external:agents-user:qa-recheck:SKILL";
+    let (status, body, kind, _) = w.call("GET", path, &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["name"], "Before");
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: After\ndescription: Auth recheck fixture\n---\nAfter\n",
+    )
+    .unwrap();
+
+    let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &expired).await;
+    assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    let (_, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(body["name"], "Before", "expired session must not rescan");
+
+    w.exec(&format!(
+        "UPDATE users SET is_admin = false WHERE id = '{ADMIN}'"
+    ))
+    .await;
+    let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+    let (_, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(body["name"], "Before", "revoked admin must not rescan");
+
+    w.exec(&format!(
+        "UPDATE users SET is_admin = true WHERE id = '{ADMIN}'"
+    ))
+    .await;
+    let (status, body, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!(
+        (status, body, kind),
+        (StatusCode::OK, json!({ "reloaded": true }), None)
+    );
+    let (status, body, kind, _) = w.call("GET", path, &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["name"], "After");
 }

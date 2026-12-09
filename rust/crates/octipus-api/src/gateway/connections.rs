@@ -54,9 +54,12 @@ impl Gateway {
             if count >= self.config.max_pre_auth {
                 None
             } else if let Some(id) = fresh {
+                let seq = reg.next_seq;
+                reg.next_seq += 1;
                 reg.conns.insert(
                     id.clone(),
                     Conn {
+                        seq,
                         tx,
                         open: true,
                         ip: ip.to_owned(),
@@ -554,12 +557,14 @@ impl Gateway {
     /// `getActiveConnections`.
     #[must_use]
     pub fn active_connections(&self) -> Vec<ConnectionContext> {
-        lock(&self.registry)
+        let reg = lock(&self.registry);
+        let mut active: Vec<&Conn> = reg
             .conns
             .values()
             .filter(|c| c.state == ConnState::Active)
-            .filter_map(|c| c.context.clone())
-            .collect()
+            .collect();
+        active.sort_unstable_by_key(|c| c.seq);
+        active.iter().filter_map(|c| c.context.clone()).collect()
     }
 
     /// `getConnectionCount`: `(total, authenticated, pre-auth)`.

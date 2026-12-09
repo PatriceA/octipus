@@ -1,0 +1,745 @@
+//! The dark `swarm` and `gateway` route groups (3j-3b-5) against a throwaway
+//! Postgres migrated with the repository's SQL migrations: access rules,
+//! the cancel cascade and the admin gate. Byte parity with Node is the
+//! conformance scenario `agents-recording` (docs/handoffs/7da3a509.md).
+//! Needs Docker; the container carries `octipus-rust-test=1` and is removed
+//! on drop.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{ConnectInfo, Request};
+use axum::http::StatusCode;
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, router};
+use octipus_core::config::Env;
+use octipus_security::tokens::session_cache_key;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const BOB: &str = "22222222-2222-4222-8222-222222222222";
+const ADMIN: &str = "33333333-3333-4333-8333-333333333333";
+const WS_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+const WS_B: &str = "aaaaaaaa-0000-4000-8000-00000000000b";
+const WS_ADMIN: &str = "aaaaaaaa-0000-4000-8000-00000000000c";
+const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
+const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
+const SPACE_CHAT: &str = "cccccccc-0000-4000-8000-000000000002";
+
+fn app(pool: &PgPool, groups: &[&str]) -> Router {
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect())
+        .with_native(Native::new(pool.clone(), Env::default()));
+    router(Arc::new(state))
+}
+
+async fn call(app: &Router, method: &str, uri: &str, token: Option<&str>) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let mut req = req.body(Body::empty()).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn exec(pool: &PgPool, sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// A session as `SessionManager.create` stores it.
+async fn session(pool: &PgPool, token: &str, user: &str, admin: bool) {
+    let now = chrono::Utc::now();
+    let iso =
+        |d: chrono::DateTime<chrono::Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let value = json!({
+        "userId": user, "username": "u", "isAdmin": admin, "createdAt": iso(now),
+        "expiresAt": iso(now + chrono::Duration::hours(1)), "lastActivityAt": iso(now),
+    });
+    sqlx::query(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')",
+    )
+    .bind(session_cache_key(token))
+    .bind(value.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed(pool: &PgPool) {
+    exec(
+        pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false), ('{BOB}', 'bob', false),
+               ('{ADMIN}', 'root', true);
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{WS_A}', '{ALICE}', 'default', 'Default', 'default', true, 'personal'),
+               ('{WS_B}', '{BOB}', 'default', 'Default', 'default', true, 'personal'),
+               ('{WS_ADMIN}', '{ADMIN}', 'default', 'Default', 'default', true, 'personal');
+             INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind) VALUES
+               ('{CHAT}', '{ALICE}', '{WS_A}', 'webchat', 'c1', 'chat'),
+               ('{SPACE_CHAT}', '{ALICE}', '{SPACE}', 'webchat', 'c2', 'chat');
+             INSERT INTO swarm_nodes (id, root_session_id, user_id, parent_node_id, depth, kind, role, topic_path,
+                 model, status, token_cap, wall_clock_cap_ms, fan_out_cap, brief_hash, result) VALUES
+               ('n-root', '{CHAT}', '{ALICE}', NULL, 0, 'root', 'general', 'everyday', 'm', 'running', 100, 1000, 6, 'h0', NULL),
+               ('n-a', '{CHAT}', '{ALICE}', 'n-root', 1, 'agent', 'coder', 'coding', 'm', 'running', 100, 1000, 6, 'h1', NULL),
+               ('n-b', '{CHAT}', '{ALICE}', 'n-a', 2, 'agent', 'coder', 'coding', 'm', 'completed', 100, 1000, 6, 'h2', '{{\"ok\": true}}'),
+               ('n-space', '{SPACE_CHAT}', '{ALICE}', NULL, 0, 'root', 'general', 'everyday', 'm', 'running', 100, 1000, 6, 'h3', NULL);
+             INSERT INTO agents (id, user_id, session_id, role, status, model) VALUES
+               ('n-a', '{ALICE}', '{CHAT}', 'coder', 'running', 'm');"
+        ),
+    )
+    .await;
+    session(pool, "alice", ALICE, false).await;
+    session(pool, "bob", BOB, false).await;
+    session(pool, "admin", ADMIN, true).await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: reads, refusals, then the cascade.
+async fn dark_swarm_reads_and_cancels_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["swarm"]);
+    let list = format!("/api/swarm/nodes?rootSessionId={CHAT}");
+
+    let (s, body) = call(&app, "GET", &list, Some("alice")).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let ids: Vec<&str> = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 3, "{body}");
+    let b = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "n-b")
+        .unwrap();
+    assert_eq!(b["result"], json!({ "ok": true }));
+    assert_eq!(b["parentNodeId"], "n-a");
+    assert!(b["createdAt"].as_str().unwrap().ends_with('Z'));
+
+    // Bob: not his session; the admin may read a personal chat, never a space's.
+    assert_eq!(
+        call(&app, "GET", &list, Some("bob")).await,
+        (StatusCode::NOT_FOUND, json!({ "error": "Not authorized" }))
+    );
+    assert_eq!(
+        call(&app, "GET", &list, Some("admin")).await.0,
+        StatusCode::OK
+    );
+    let space = format!("/api/swarm/nodes?rootSessionId={SPACE_CHAT}");
+    assert_eq!(
+        call(&app, "GET", &space, Some("admin")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/swarm/nodes?rootSessionId=nope",
+            Some("alice")
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/swarm/nodes?rootSessionId=",
+            Some("alice")
+        )
+        .await,
+        (
+            StatusCode::OK,
+            json!({ "error": "rootSessionId is required" })
+        )
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/swarm/nodes", Some("alice")).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(&app, "GET", &list, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let (s, one) = call(&app, "GET", "/api/swarm/nodes/n-b", Some("alice")).await;
+    assert_eq!((s, &one["node"]["id"]), (StatusCode::OK, &json!("n-b")));
+    assert_eq!(
+        call(&app, "GET", "/api/swarm/nodes/nope", Some("alice")).await,
+        (StatusCode::OK, json!({ "error": "Swarm node not found" }))
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/swarm/nodes/n-b", Some("bob"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&app, "POST", "/api/swarm/nodes/n-a/cancel", Some("bob"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (s, out) = call(
+        &app,
+        "POST",
+        "/api/swarm/nodes/n-root/cancel",
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    assert_eq!(
+        out,
+        json!({ "cancelled": true, "nodeId": "n-root", "descendantIds": ["n-a", "n-b"], "stoppedLive": 3 })
+    );
+    let statuses: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT id, status::text, error FROM swarm_nodes WHERE root_session_id = $1::uuid ORDER BY id")
+            .bind(CHAT)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    // Running nodes flip to cancelled; a finished node keeps its status.
+    assert_eq!(
+        statuses,
+        [
+            (
+                "n-a".into(),
+                "cancelled".into(),
+                Some("cancelled_by_user".into())
+            ),
+            ("n-b".into(), "completed".into(), None),
+            (
+                "n-root".into(),
+                "cancelled".into(),
+                Some("cancelled_by_user".into())
+            ),
+        ]
+    );
+    let agent: (String, Option<String>) =
+        sqlx::query_as("SELECT status::text, error FROM agents WHERE id = 'n-a'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        agent,
+        (
+            "stopped".into(),
+            Some("Stopped manually (not in memory)".into())
+        )
+    );
+
+    // Not dark: the routes stay with Node (nothing listens upstream: 502).
+    let off = self::app(&pool, &[]);
+    assert_eq!(
+        call(&off, "GET", &list, Some("alice")).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn dark_gateway_routes_read_the_rust_socket_layer() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["gateway"]);
+    for path in [
+        "/api/gateway/status",
+        "/api/gateway/connections",
+        "/api/gateway/events/stats",
+        "/api/gateway/adapters",
+    ] {
+        assert_eq!(
+            call(&app, "GET", path, None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+        assert_eq!(
+            call(&app, "GET", path, Some("alice")).await,
+            (
+                StatusCode::FORBIDDEN,
+                json!({ "error": "Admin access required" })
+            ),
+            "{path}"
+        );
+    }
+    let (s, status) = call(&app, "GET", "/api/gateway/status", Some("admin")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(status["started"], true);
+    assert_eq!(
+        status["connections"],
+        json!({ "total": 0, "authenticated": 0, "preAuth": 0 })
+    );
+    assert!(status["events"]["totalPublished"].is_u64(), "{status}");
+    assert_eq!(
+        call(&app, "GET", "/api/gateway/connections", Some("admin"))
+            .await
+            .1,
+        json!({ "connections": [], "total": 0 })
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/gateway/adapters", Some("admin"))
+            .await
+            .1,
+        json!({ "adapters": [{ "connected": true, "name": "Web Chat", "type": "webchat" }] })
+    );
+    pool.close().await;
+}
+
+/// The criterion-2 switch (all eight groups plus `gateway` named) mounts only
+/// swarm and gateway: the six groups deferred to e10bac8d answer exactly as
+/// with no dark group (still Node's), and each switch mounts only its own
+/// group's routes.
+#[tokio::test]
+async fn dark_switch_mounts_only_ported_groups() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let all = app(
+        &pool,
+        &[
+            "chat", "sessions", "agents", "swarm", "gateway", "roles", "tools", "topics",
+        ],
+    );
+    let off = app(&pool, &[]);
+    let nodes = format!("/api/swarm/nodes?rootSessionId={CHAT}");
+    for path in [
+        "/api/chat",
+        "/api/sessions",
+        "/api/agents",
+        "/api/roles",
+        "/api/tools",
+        "/api/topics",
+    ] {
+        assert_eq!(
+            call(&all, "GET", path, Some("admin")).await,
+            call(&off, "GET", path, Some("admin")).await,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        call(&all, "GET", &nodes, Some("admin")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&all, "GET", "/api/gateway/status", Some("admin"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    // Not dark: the other switch's routes stay with Node (nothing listens: 502).
+    let swarm = app(&pool, &["swarm"]);
+    let gateway = app(&pool, &["gateway"]);
+    assert_eq!(
+        call(&swarm, "GET", "/api/gateway/status", Some("admin"))
+            .await
+            .0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        call(&gateway, "GET", &nodes, Some("admin")).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn dark_swarm_list_caps_at_500_newest_and_keeps_detail() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "DELETE FROM swarm_nodes WHERE root_session_id = '{CHAT}';
+         INSERT INTO swarm_nodes (id, root_session_id, user_id, depth, kind, role, topic_path,
+             model, status, token_cap, wall_clock_cap_ms, fan_out_cap, brief_hash, created_at)
+         SELECT 'boundary-' || n, '{CHAT}', '{ALICE}', 0, 'root', 'general', 'everyday',
+             'm', 'running', 100, 1000, 6, 'h',
+             '2020-01-01T00:00:00Z'::timestamptz + n * interval '1 second'
+         FROM generate_series(0, 500) AS n;"
+        ),
+    )
+    .await;
+    let app = app(&pool, &["swarm"]);
+    let started = std::time::Instant::now();
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/swarm/nodes?rootSessionId={CHAT}"),
+        Some("alice"),
+    )
+    .await;
+    eprintln!(
+        "benchmark: list 501 seeded nodes: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let nodes = body["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 500);
+    for (index, node) in nodes.iter().enumerate() {
+        assert_eq!(node["id"], format!("boundary-{}", 500 - index));
+    }
+    // The limit applies only to the list, never the detail endpoint.
+    assert_eq!(
+        call(&app, "GET", "/api/swarm/nodes/boundary-0", Some("alice"))
+            .await
+            .1["node"]["id"],
+        "boundary-0"
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn dark_swarm_cancel_cycle_is_bounded_and_repeatable() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        "UPDATE swarm_nodes SET parent_node_id = 'n-b' WHERE id = 'n-root'",
+    )
+    .await;
+    let app = app(&pool, &["swarm"]);
+    let started = std::time::Instant::now();
+    for _ in 0..2 {
+        let (status, body) = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            call(
+                &app,
+                "POST",
+                "/api/swarm/nodes/n-root/cancel",
+                Some("alice"),
+            ),
+        )
+        .await
+        .expect("cyclic graph cancel must terminate");
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            json!({
+                "cancelled": true, "nodeId": "n-root",
+                "descendantIds": ["n-a", "n-b"], "stoppedLive": 3
+            })
+        );
+    }
+    eprintln!(
+        "benchmark: two cyclic tree cancels: {:?} (observational)",
+        started.elapsed()
+    );
+    let completed: (String, Option<String>) =
+        sqlx::query_as("SELECT status::text, error FROM swarm_nodes WHERE id = 'n-b'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(completed, ("completed".into(), None));
+    let untouched: String =
+        sqlx::query_scalar("SELECT status::text FROM swarm_nodes WHERE id = 'n-space'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(untouched, "running");
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn dark_swarm_refused_and_missing_cancels_leave_rows_unchanged() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let snapshot = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT row_to_json(n)::text FROM swarm_nodes n ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let before = snapshot().await;
+    let app = app(&pool, &["swarm"]);
+    for (id, token, status, error) in [
+        (
+            "n-root",
+            Some("bob"),
+            StatusCode::NOT_FOUND,
+            "Not authorized",
+        ),
+        (
+            "n-space",
+            Some("admin"),
+            StatusCode::NOT_FOUND,
+            "Not authorized",
+        ),
+        (
+            "missing",
+            Some("alice"),
+            StatusCode::OK,
+            "Swarm node not found",
+        ),
+        ("n-root", None, StatusCode::UNAUTHORIZED, "Unauthorized"),
+    ] {
+        let (actual, body) = call(
+            &app,
+            "POST",
+            &format!("/api/swarm/nodes/{id}/cancel"),
+            token,
+        )
+        .await;
+        assert_eq!(actual, status, "{body}");
+        // Anonymous errors belong to shared authentication middleware.
+        if token.is_some() {
+            assert_eq!(body, json!({ "error": error }));
+        }
+        assert_eq!(snapshot().await, before);
+    }
+    let agent: String = sqlx::query_scalar("SELECT status::text FROM agents WHERE id = 'n-a'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(agent, "running");
+    pool.close().await;
+    drop(pg);
+}
+
+/// The swarm parity script: every read and cancel answer, refusals included,
+/// with the tree as `seed` leaves it. Cancels run last-but-reads so the
+/// cascade, a repeated cancel and the admin bypass are all answered.
+fn swarm_ops() -> Vec<(&'static str, String, &'static str)> {
+    let list = |s: &str| format!("/swarm/nodes?rootSessionId={s}");
+    let node = |id: &str| format!("/swarm/nodes/{id}");
+    let cancel = |id: &str| format!("/swarm/nodes/{id}/cancel");
+    vec![
+        ("GET", list(CHAT), "alice"),
+        ("GET", list(CHAT), "admin"),
+        ("GET", list(CHAT), "bob"),
+        ("GET", list(SPACE_CHAT), "admin"),
+        ("GET", list("nope"), "alice"),
+        ("GET", list(""), "alice"),
+        ("GET", node("n-b"), "alice"),
+        ("GET", node("n-root"), "admin"),
+        ("GET", node("n-b"), "bob"),
+        ("GET", node("n-space"), "admin"),
+        ("GET", node("nope"), "alice"),
+        ("POST", cancel("n-a"), "bob"),
+        ("POST", cancel("n-space"), "admin"),
+        ("POST", cancel("nope"), "alice"),
+        ("POST", cancel("n-root"), "alice"),
+        ("POST", cancel("n-root"), "alice"),
+        ("POST", cancel("n-b"), "admin"),
+        ("GET", node("n-root"), "alice"),
+        ("GET", list(CHAT), "alice"),
+    ]
+}
+
+/// The swarm and agent rows a cancel touches; write stamps reduced to set/unset.
+async fn swarm_rows(pool: &PgPool) -> Value {
+    let text: String = sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+           'swarm', (SELECT jsonb_agg(jsonb_build_object('id', id, 'status', status, 'error', error,
+              'completedAt', completed_at IS NOT NULL) ORDER BY id) FROM swarm_nodes),
+           'agents', (SELECT jsonb_agg(jsonb_build_object('id', id, 'status', status, 'error', error) ORDER BY id) FROM agents))::text",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn swarm_peer(url: &str, ops: &[(&str, String, &str)]) -> Vec<Value> {
+    let users = |u: &str| match u {
+        "alice" => json!({ "id": ALICE, "username": "alice", "isAdmin": false }),
+        "bob" => json!({ "id": BOB, "username": "bob", "isAdmin": false }),
+        _ => json!({ "id": ADMIN, "username": "root", "isAdmin": true }),
+    };
+    let ops: Vec<Value> = ops
+        .iter()
+        .map(|(m, p, u)| json!({ "method": m, "path": p, "user": users(u) }))
+        .collect();
+    let root = common::repo();
+    let home = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(root.join("node_modules/.bin/tsx"))
+        .arg("--import")
+        .arg(root.join("scripts/md-loader.mjs"))
+        .arg(root.join("rust/crates/octipus-api/tests/swarm-peer.ts"))
+        .arg(Value::Array(ops).to_string())
+        .current_dir(&root)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", home.path())
+        .env("TMPDIR", "/tmp")
+        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env(
+            "SESSION_SECRET",
+            "test-only-session-secret-0123456789abcdef",
+        )
+        .env("NODE_ENV", "test")
+        .env("TZ", "UTC")
+        .env("LOG_LEVEL", "fatal")
+        .env("STORAGE_MODE", "external")
+        .env("DATABASE_URL", url)
+        .output()
+        .expect("the repository's node_modules (tsx) is required");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "swarm peer failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+}
+
+/// A fresh `completedAt` (the cancel's write stamp) becomes `<stamp>` when it
+/// has Node's `toISOString` shape; any other shape stays and differs.
+fn mask_stamps(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                let iso = x.as_str().is_some_and(|s| {
+                    chrono::DateTime::parse_from_rfc3339(s).is_ok()
+                        && s.len() == 24
+                        && s.ends_with('Z')
+                });
+                if k == "completedAt" && iso {
+                    *x = json!("<stamp>");
+                } else {
+                    mask_stamps(x);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(mask_stamps),
+        _ => {}
+    }
+}
+
+fn swarm_fixture() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/swarm.json")
+}
+
+#[test]
+fn swarm_stamp_mask_preserves_invalid_shapes_and_non_stamp_values() {
+    for stamp in [
+        json!(null),
+        json!(42),
+        json!(true),
+        json!(""),
+        json!("<stamp>"),
+        json!("2026-01-02T03:04:05Z"),
+        json!("2026-01-02T03:04:05.678901Z"),
+        json!("2026-01-02T03:04:05.678+00:00"),
+        json!("2026-99-02T03:04:05.678Z"),
+        json!("2026-01-02T03:04:99.678Z"),
+    ] {
+        let mut answer = json!({"node": {"completedAt": stamp}});
+        let before = answer.clone();
+        mask_stamps(&mut answer);
+        assert_eq!(answer, before, "invalid stamp must remain observable");
+    }
+}
+
+#[test]
+fn swarm_stamp_mask_changes_only_exact_completed_at_keys_recursively() {
+    let stamp = "2026-01-02T03:04:05.678Z";
+    let mut answer = json!({
+        "status": 200,
+        "answers": [{"node": {
+            "id": "n-root", "status": "cancelled", "error": "cancelled_by_user",
+            "completedAt": stamp, "createdAt": stamp, "completed_at": stamp
+        }}],
+        "rows": {"completedAt": true},
+        "unrelated": [stamp]
+    });
+    let mut expected = answer.clone();
+    expected["answers"][0]["node"]["completedAt"] = json!("<stamp>");
+    mask_stamps(&mut answer);
+    assert_eq!(answer, expected);
+    // Applying normalization twice must not hide another difference.
+    mask_stamps(&mut answer);
+    assert_eq!(answer, expected);
+}
+
+/// The Rust answers and resulting rows for `swarm_ops` on a fresh seed.
+async fn rust_swarm_run(pool: &PgPool) -> Value {
+    let app = app(pool, &["swarm"]);
+    let mut answers = vec![];
+    for (m, p, u) in swarm_ops() {
+        let (s, body) = call(&app, m, &format!("/api{p}"), Some(u)).await;
+        answers.push(json!({ "status": s.as_u16(), "body": body }));
+    }
+    let mut run = json!({ "answers": answers, "rows": swarm_rows(pool).await });
+    mask_stamps(&mut run);
+    run
+}
+
+/// Successful detail and cancel, refusals and the rows a cancel leaves, equal
+/// to Node's `swarmRoutes` on the same seeded database (restored in between).
+/// `fixtures/swarm.json` is Node's result (`RECORD_SWARM_FIXTURE=1`).
+#[tokio::test]
+async fn dark_swarm_answers_equal_node() {
+    let (pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        // Fixed stamps so the recorded fixture does not move with the clock.
+        "UPDATE swarm_nodes SET created_at = '2026-01-02T03:04:05.678Z';
+         CREATE TABLE snap_swarm AS SELECT * FROM swarm_nodes; CREATE TABLE snap_agents AS SELECT * FROM agents;",
+    )
+    .await;
+    let from_rust = rust_swarm_run(&pool).await;
+    exec(
+        &pool,
+        "DELETE FROM swarm_nodes; INSERT INTO swarm_nodes SELECT * FROM snap_swarm;
+         DELETE FROM agents; INSERT INTO agents SELECT * FROM snap_agents;",
+    )
+    .await;
+    let answers = swarm_peer(&url, &swarm_ops());
+    let mut from_node = json!({ "answers": answers, "rows": swarm_rows(&pool).await });
+    mask_stamps(&mut from_node);
+    pool.close().await;
+    drop(pg);
+    if std::env::var_os("RECORD_SWARM_FIXTURE").is_some() {
+        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
+        text.push('\n');
+        std::fs::write(swarm_fixture(), text).unwrap();
+    }
+    let ops = swarm_ops();
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(
+            from_rust["answers"][i], from_node["answers"][i],
+            "op {i} differs from Node: {op:?}"
+        );
+    }
+    assert_eq!(from_rust["rows"], from_node["rows"]);
+    let recorded: Value = serde_json::from_str(
+        &std::fs::read_to_string(swarm_fixture())
+            .expect("fixtures/swarm.json (record with RECORD_SWARM_FIXTURE=1)"),
+    )
+    .unwrap();
+    assert_eq!(
+        from_node, recorded,
+        "Node moved away from the recorded fixture"
+    );
+}

@@ -15,6 +15,7 @@
 mod backend;
 mod bridge;
 mod connections;
+pub mod handlers;
 pub mod protocol;
 mod rate_limiter;
 mod routing;
@@ -144,6 +145,8 @@ enum ConnState {
 }
 
 struct Conn {
+    /// Open order: Node's `connections` Map iterates in insertion order.
+    seq: u64,
     tx: UnboundedSender<Outbound>,
     /// `readyState === OPEN`: false once a close went out.
     open: bool,
@@ -187,6 +190,8 @@ struct Registry {
     /// User id → connection ids, in insertion order.
     by_user: HashMap<String, Vec<String>>,
     pre_auth_by_ip: HashMap<String, usize>,
+    /// Next `Conn::seq`.
+    next_seq: u64,
 }
 
 /// `user-change-marks.ts`: a process-wide counter of account changes, so a

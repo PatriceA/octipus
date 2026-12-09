@@ -252,6 +252,15 @@ impl Gateway {
         })
     }
 
+    /// `sendPendingSnapshot` for a handler (a `permission.respond` that
+    /// lost the race reconciles the client).
+    pub(crate) async fn send_pending_snapshot(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        match self.begin_snapshot(id) {
+            Some(snapshot) => snapshot.await,
+            None => Ok(()),
+        }
+    }
+
     fn finish_snapshot(&self, id: &str, user_id: &str, snapshot: Result<Value, String>) {
         // One lock: no event slips between the snapshot and the held ones.
         let mut reg = lock(&self.registry);

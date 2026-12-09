@@ -126,7 +126,8 @@ impl Native {
         // Elysia's loose paths: one trailing slash reaches the same route.
         let route = path.strip_suffix('/').unwrap_or(path);
         if route == "/api/skills/reload-mounted" && status == StatusCode::OK {
-            self.skills.reload(self).await;
+            // A failed rescan keeps the last snapshot, as Node's does.
+            let _ = self.skills.reload(self).await;
         }
         // `setOverride`/`clearOverride` drop the user's entry (admin.ts).
         // ponytail: drops every user's entry, which only refills from the

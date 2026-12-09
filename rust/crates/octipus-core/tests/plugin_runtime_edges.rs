@@ -1,0 +1,141 @@
+//! Public manifest-runtime contract boundaries; no filesystem or shared state.
+use std::time::Instant;
+
+use octipus_core::plugin_runtime::{PluginRuntime, runtime_problems};
+use serde_json::{Value, json};
+
+fn manifest(entry: &str) -> Value {
+    json!({
+        "runtime": "wasm", "name": "echo-wasm", "entry": entry,
+        "tools": {"echo": {"effect": "read", "description": "Echo"}},
+    })
+}
+
+#[test]
+fn wasm_entry_length_accepts_300_and_rejects_301_characters() {
+    for (length, expected) in [
+        (299, vec![]),
+        (300, vec![]),
+        (301, vec!["entry: at most 300 characters".to_owned()]),
+    ] {
+        let entry = format!("{}.wasm", "a".repeat(length - 5));
+        assert_eq!(runtime_problems(&manifest(&entry)), expected, "{length}");
+    }
+}
+
+#[test]
+fn wasm_entry_depth_accepts_ten_directories_and_rejects_eleven() {
+    for depth in [0, 1, 9, 10, 11] {
+        let entry = format!("{}echo.wasm", "dir/".repeat(depth));
+        let problems = runtime_problems(&manifest(&entry));
+        assert_eq!(problems.is_empty(), depth <= 10, "{depth}: {problems:?}");
+    }
+}
+
+#[test]
+fn wasm_refuses_unsafe_paths_and_non_component_extensions() {
+    for entry in [
+        "/echo.wasm",
+        "../echo.wasm",
+        "a/../echo.wasm",
+        "./echo.wasm",
+        "a//echo.wasm",
+        "a\\echo.wasm",
+        "C:/echo.wasm",
+        "%2e%2e/echo.wasm",
+        "echo.wasm\n",
+        "echo.wasm\0",
+        "echo.WASM",
+        "echo.wasm.js",
+        "echo.js",
+        "echo.mjs",
+        "echo.wasm/",
+        "",
+        "écho.wasm",
+    ] {
+        let problems = runtime_problems(&manifest(entry));
+        assert!(!problems.is_empty(), "accepted {entry:?}");
+        assert!(
+            problems.iter().all(|p| p.starts_with("entry:")),
+            "{problems:?}"
+        );
+    }
+}
+
+#[test]
+fn malformed_runtime_and_entry_types_return_field_errors() {
+    for value in [json!(false), json!(0), json!([]), json!({}), json!("WASM")] {
+        let mut m = manifest("echo.wasm");
+        m["runtime"] = value;
+        assert_eq!(PluginRuntime::of(&m), None);
+        assert_eq!(
+            runtime_problems(&m),
+            ["runtime: one of \"package\", \"in-process\", \"wasm\"",]
+        );
+    }
+    for value in [json!(false), json!(0), json!([]), json!({})] {
+        let mut m = manifest("echo.wasm");
+        m["entry"] = value;
+        // Field failure takes precedence over missing-tools/server checks.
+        m["tools"] = Value::Null;
+        m["server"] = json!({"command": "unused"});
+        assert_eq!(runtime_problems(&m), ["entry: expected a string"]);
+    }
+}
+
+#[test]
+fn missing_required_fields_report_both_errors_and_optional_fields_stay_allowed() {
+    let mut m = manifest("echo.wasm");
+    let o = m.as_object_mut().unwrap();
+    o.remove("entry");
+    o.remove("tools");
+    assert_eq!(
+        runtime_problems(&m),
+        [
+            "entry: required for runtime \"wasm\" (the .wasm component)",
+            "tools: required (declare at least one tool)",
+        ]
+    );
+    let mut m = manifest("dist/echo.wasm");
+    m["network"] = json!(["api.example.com"]);
+    m["maxProtection"] = json!(2);
+    m["settings"] = json!([{"key": "region"}]);
+    m["secrets"] = json!(["TOKEN"]);
+    assert!(runtime_problems(&m).is_empty());
+}
+
+#[test]
+fn explicit_null_runtime_and_entry_are_field_errors_not_absent() {
+    // zod's `.optional()` accepts a missing field but refuses `null`.
+    let mut m = manifest("echo.wasm");
+    m["runtime"] = Value::Null;
+    assert_eq!(PluginRuntime::of(&m), None);
+    assert_eq!(
+        runtime_problems(&m),
+        ["runtime: one of \"package\", \"in-process\", \"wasm\""]
+    );
+    m.as_object_mut().unwrap().remove("runtime");
+    assert_eq!(PluginRuntime::of(&m), Some(PluginRuntime::Package));
+
+    for runtime in ["package", "in-process", "wasm"] {
+        let mut m = manifest("echo.wasm");
+        m["runtime"] = json!(runtime);
+        m["entry"] = Value::Null;
+        assert_eq!(
+            runtime_problems(&m),
+            ["entry: expected a string"],
+            "{runtime}"
+        );
+    }
+}
+
+#[test]
+fn manifest_validation_benchmark() {
+    let m = manifest("dist/echo.wasm");
+    let start = Instant::now();
+    for _ in 0..10_000 {
+        assert!(runtime_problems(std::hint::black_box(&m)).is_empty());
+    }
+    // Informational measurement, no machine-dependent timing assertion.
+    eprintln!("10,000 wasm manifest validations: {:?}", start.elapsed());
+}

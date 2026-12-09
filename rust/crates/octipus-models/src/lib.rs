@@ -18,6 +18,7 @@ mod breaker;
 mod capabilities;
 mod client;
 mod cost;
+pub mod embed;
 mod failover;
 mod gemini_native;
 pub mod image_lane;
@@ -27,7 +28,9 @@ mod leak;
 pub mod media;
 mod prompt_cache;
 mod provider_settings;
+mod rate_limit;
 pub mod registry;
+pub mod resolve;
 pub mod ssrf;
 mod thinking;
 mod tokens;
@@ -63,6 +66,10 @@ pub use prompt_cache::{
 pub use provider_settings::{
     ProviderControls, ProviderSettings, apply_provider_settings, provider_controls, strict_schema,
     supports_claude_structured_output, uses_prompt_cache_options,
+};
+pub use rate_limit::{
+    Metrics, Priority, RateLimitConfig, RateLimitError, RateLimitManager, RateLimitOverrides,
+    RateLimitStats, RateLimitToken, RpmStats, provider_defaults, request_priority,
 };
 pub use thinking::{
     ThinkingBudget, ThinkingLevel, adjust_max_tokens_for_thinking, supports_thinking,

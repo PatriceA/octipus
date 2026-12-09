@@ -4,11 +4,14 @@
 //! `NoteRepository` (src/db/repositories/note-repository.ts) as SQL. The
 //! writes and the single-note reads are in [`super::notes_write`].
 //!
+//! Behind the dark switch (`OCTIPUS_RUST_DARK_GROUPS=notes`, 3j-3b-8c):
+//! merge, revision restore and proposal accept/reject, which in the personal
+//! scope are the same 404 as the other space-only routes.
+//!
 //! Node keeps (consistency audit, rust-port-consistency.md §4): every request
 //! acting in a space ([`node_scope`]: the live Yjs `DocHub` serves space
-//! notes), merge, revisions restore and proposals (space only), the to-dos
-//! route (task writes publish `tasks.changed`, 3j), and the requests
-//! [`to_node`] lists.
+//! notes), the to-dos route (task writes publish `tasks.changed`, 3j), and
+//! the requests [`to_node`] lists.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -76,7 +79,7 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     match *method {
         Method::POST => {
             matches!(rest, "" | "/query" | "/capture" | "/daily")
-                || one_id(rest).is_some_and(|tail| tail == "/move")
+                || one_id(rest).is_some_and(|tail| tail == "/move" || tail == "/merge")
         }
         Method::PATCH => rest.ends_with("/pin"),
         _ => false,
@@ -569,9 +572,27 @@ pub(crate) async fn proposals(
     Ok(space_only(&principal))
 }
 
-/// `GET /api/notes/{id}/revisions` and `…/revisions/{revisionId}`.
+/// `GET /api/notes/{id}/revisions` and `…/revisions/{revisionId}`; dark:
+/// `POST …/revisions/{revisionId}/restore` and
+/// `POST /api/notes/proposals/{proposalId}/accept|reject`.
 pub(crate) async fn revisions(Extension(principal): Extension<Principal>) -> Reply {
     space_only(&principal)
+}
+
+/// Dark `POST /api/notes/{id}/merge` `{ base, text }`: the body schema
+/// first (Elysia validates before the handler), then the space-only 404.
+pub(crate) async fn merge(
+    Extension(principal): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    if !["base", "text"]
+        .iter()
+        .all(|k| b.get(*k).is_some_and(Value::is_string))
+    {
+        return Err(Failure::Validation("body".into()));
+    }
+    Ok(space_only(&principal))
 }
 
 // ── PATCH /api/notes/{id}/pin ────────────────────────────────────────────
@@ -903,6 +924,59 @@ mod tests {
         assert!(!reads_body(&Method::POST, "/id/restore"));
         assert!(!reads_body(&Method::POST, "/id/a/move"));
         assert!(!reads_body(&Method::PATCH, "/id"));
+    }
+
+    #[test]
+    fn dark_note_parser_boundaries_keep_node_error_ownership() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "application/json".parse().unwrap());
+        let merge = "/id/merge";
+        for malformed in [b"".as_slice(), b"{", b"[", b"undefined"] {
+            assert!(shape_to_node(
+                &Method::POST,
+                merge,
+                None,
+                &headers,
+                malformed
+            ));
+        }
+        for valid_json in [b"null".as_slice(), b"[]", b"{}", b"false"] {
+            assert!(!shape_to_node(
+                &Method::POST,
+                merge,
+                None,
+                &headers,
+                valid_json
+            ));
+        }
+        for path in [
+            "/id/revisions/revision/restore",
+            "/proposals/id/accept",
+            "/proposals/id/reject",
+        ] {
+            // No body schema: malformed or absent JSON must not change ownership.
+            assert!(!reads_body(&Method::POST, path), "{path}");
+            assert!(
+                !shape_to_node(&Method::POST, path, None, &headers, b"{"),
+                "{path}"
+            );
+        }
+        assert!(!reads_body(&Method::GET, merge));
+        assert!(!reads_body(&Method::POST, "/id/merge/extra"));
+        assert!(shape_to_node(
+            &Method::POST,
+            "/id%2Fother/merge",
+            None,
+            &headers,
+            b"{}"
+        ));
+        assert!(shape_to_node(
+            &Method::POST,
+            merge,
+            Some("q=%FF"),
+            &headers,
+            b"{}"
+        ));
     }
 
     #[test]

@@ -401,7 +401,7 @@ impl<'a> Sp<'a> {
         })
     }
 
-    fn setting(&self, key: &str) -> Option<&Value> {
+    pub(crate) fn setting(&self, key: &str) -> Option<&Value> {
         self.settings.service.get(key)
     }
 
@@ -419,7 +419,7 @@ impl<'a> Sp<'a> {
     }
 
     /// `publicLinkBase()`.
-    fn public_link_base(&self) -> String {
+    pub(crate) fn public_link_base(&self) -> String {
         let raw = self
             .setting("oauth.publicUrl")
             .and_then(Value::as_str)

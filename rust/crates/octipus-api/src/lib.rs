@@ -25,6 +25,7 @@ pub mod oauth;
 pub mod pipeline;
 mod proxy;
 pub mod reminders;
+pub mod repo_graph;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
@@ -165,6 +166,8 @@ pub struct AppState {
     dark_groups: Vec<String>,
     /// The socket layer, built by [`router`] when a dark group needs it.
     gateway: std::sync::OnceLock<Arc<gateway::Gateway>>,
+    /// The gateway's c2s handler, installed with the gateway.
+    dispatcher: std::sync::OnceLock<Arc<gateway::handlers::Dispatcher>>,
     bridge: Arc<gateway::BrowserBridge>,
 }
 
@@ -189,6 +192,7 @@ impl AppState {
                 std::env::var(gateway::DARK_GROUPS_ENV).ok().as_deref(),
             ),
             gateway: std::sync::OnceLock::new(),
+            dispatcher: std::sync::OnceLock::new(),
             bridge: Arc::default(),
         })
     }
@@ -212,6 +216,13 @@ impl AppState {
     #[must_use]
     pub fn gateway(&self) -> Option<&Arc<gateway::Gateway>> {
         self.gateway.get()
+    }
+
+    /// The gateway's c2s handler, once [`router`] built the gateway over the
+    /// database (install the agent service on it for the chat frames).
+    #[must_use]
+    pub fn gateway_handler(&self) -> Option<&Arc<gateway::handlers::Dispatcher>> {
+        self.dispatcher.get()
     }
 
     /// The browser extension bridge of `/ws/browser-bridge`.
@@ -263,7 +274,37 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         path,
         group: Some("tasks"),
     };
+    let in_group = |method, path, group| NativeRoute {
+        method,
+        path,
+        group: Some(group),
+    };
     vec![
+        // Personal scope only: a request in a space is Node's (`notes::node_scope`).
+        (
+            in_group("POST", "/api/notes/{id}/merge", "notes"),
+            post(routes::notes::merge),
+        ),
+        (
+            in_group(
+                "POST",
+                "/api/notes/{id}/revisions/{revisionId}/restore",
+                "notes",
+            ),
+            post(routes::notes::revisions),
+        ),
+        (
+            in_group("POST", "/api/notes/proposals/{proposalId}/accept", "notes"),
+            post(routes::notes::revisions),
+        ),
+        (
+            in_group("POST", "/api/notes/proposals/{proposalId}/reject", "notes"),
+            post(routes::notes::revisions),
+        ),
+        (
+            in_group("POST", "/api/skills/reload-mounted", "skills"),
+            post(routes::skills::reload_mounted),
+        ),
         (
             route("POST", "/api/tasks/lists"),
             post(routes::tasks::create_list),
@@ -1111,9 +1152,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         };
         let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
         let gw = gateway::Gateway::new(hub, backend, config);
-        // Space and room frames (3j-3b-4); the other c2s types stay
-        // `NO_HANDLER` until the message-handler item (d402553c).
-        gw.set_message_handler(Arc::new(routes::rooms::RoomFrames::new(&state)));
+        // Every c2s type (d402553c), space and room frames through
+        // `RoomFrames` (3j-3b-4).
+        let _ = state
+            .dispatcher
+            .set(gateway::handlers::install(&state, &gw));
         let _ = state.gateway.set(gw);
     }
     let mut dark = Router::new();
@@ -1122,6 +1165,11 @@ pub fn router(state: Arc<AppState>) -> Router {
     }
     if dark_ws {
         dark = dark.route("/ws/browser-bridge", get(gateway::bridge_socket));
+    }
+    if state.is_dark("voice") {
+        dark = dark
+            .route("/voice", get(routes::voice::voice_socket))
+            .route("/voice/media/{provider}", get(routes::voice::media_socket));
     }
     for (path, handler) in dark_api_routes(&state) {
         let handler = handler
@@ -1252,6 +1300,29 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
                 "/api/spaces/{id}/memory/{entryId}",
                 delete(r::retract_memory),
             ),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("gateway") {
+        use routes::gateway_routes as g;
+        dark_api.extend([
+            ("/api/gateway/status", get(g::status)),
+            ("/api/gateway/connections", get(g::connections)),
+            ("/api/gateway/events/stats", get(g::event_stats)),
+            ("/api/gateway/adapters", get(g::adapters)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("voice") {
+        dark_api.extend(routes::voice::api_routes());
+    }
+    if state.native.is_some() && state.is_dark("artifacts") {
+        dark_api.extend(routes::artifacts::api_routes());
+    }
+    if state.native.is_some() && state.is_dark("swarm") {
+        use routes::swarm as s;
+        dark_api.extend([
+            ("/api/swarm/nodes", get(s::list)),
+            ("/api/swarm/nodes/{id}", get(s::get_one)),
+            ("/api/swarm/nodes/{id}/cancel", post(s::cancel)),
         ]);
     }
     dark_api

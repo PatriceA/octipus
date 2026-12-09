@@ -1205,7 +1205,7 @@ fn anthropic_body(req: &Request, stream: bool, first_party: bool) -> (Obj, bool)
 // ── Ollama native ───────────────────────────────────────────────────────
 
 /// Node's `estimatePromptTokens`: characters / 4 over text, calls and tools.
-fn estimate_prompt_tokens(req: &Request) -> usize {
+pub(crate) fn estimate_prompt_tokens(req: &Request) -> usize {
     let calls = |m: &Message| {
         if m.tool_calls.is_empty() {
             return 0;
