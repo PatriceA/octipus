@@ -10353,3 +10353,61 @@ async fn dark_filed_notification_publishes_no_hub_event_like_node() {
     let observed = events.lock().unwrap();
     assert!(observed.is_empty(), "Rust published {observed:?}");
 }
+
+#[tokio::test]
+async fn dark_skill_reload_rechecks_expired_sessions_and_revoked_admin() {
+    let home = tempfile::tempdir().unwrap();
+    let (_pg, pool) = start().await;
+    let env: Env = [("HOME".to_owned(), home.path().to_str().unwrap().to_owned())]
+        .into_iter()
+        .collect();
+    let (w, _) = dark_world_env(pool, &["skills"], env);
+    seed(&w).await;
+    w.session("reload-admin", ADMIN, 3_600_000, 0).await;
+    w.session("reload-expired", ADMIN, -60_000, 0).await;
+    let admin = [("authorization", "Bearer reload-admin")];
+    let expired = [("authorization", "Bearer reload-expired")];
+    let bundle = home.path().join(".agents/skills/qa-recheck");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: Before\ndescription: Auth recheck fixture\n---\nBefore\n",
+    )
+    .unwrap();
+    let path = "/api/skills/external:agents-user:qa-recheck:SKILL";
+    let (status, body, kind, _) = w.call("GET", path, &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["name"], "Before");
+    std::fs::write(
+        bundle.join("SKILL.md"),
+        "---\nname: After\ndescription: Auth recheck fixture\n---\nAfter\n",
+    )
+    .unwrap();
+
+    let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &expired).await;
+    assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    let (_, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(body["name"], "Before", "expired session must not rescan");
+
+    w.exec(&format!(
+        "UPDATE users SET is_admin = false WHERE id = '{ADMIN}'"
+    ))
+    .await;
+    let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+    let (_, body, _, _) = w.call("GET", path, &admin).await;
+    assert_eq!(body["name"], "Before", "revoked admin must not rescan");
+
+    w.exec(&format!(
+        "UPDATE users SET is_admin = true WHERE id = '{ADMIN}'"
+    ))
+    .await;
+    let (status, body, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
+    assert_eq!(
+        (status, body, kind),
+        (StatusCode::OK, json!({ "reloaded": true }), None)
+    );
+    let (status, body, kind, _) = w.call("GET", path, &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["name"], "After");
+}
