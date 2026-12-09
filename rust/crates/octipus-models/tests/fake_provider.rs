@@ -199,6 +199,19 @@ async fn assert_errors(p: &Provider, wire: Dialect, stream: bool) {
     }
 }
 
+/// Retries Node's `OpenAI` SDK adds to each of the three retryable scripted
+/// errors (429, 500, 503; no `Retry-After`): `maxRetries` on the `OpenAI`
+/// wire, none for the whole Gemini call and the native wires, which retry
+/// only a 429 that names a `Retry-After`.
+fn sdk_retries(name: &str, wire: Dialect, stream: bool) -> usize {
+    match wire {
+        Dialect::OpenAi if name == "gemini" && !stream => 0,
+        Dialect::OpenAi if name == "litellm" => 1,
+        Dialect::OpenAi => 2,
+        _ => 0,
+    }
+}
+
 /// The fake provider's name for the API a wire speaks.
 fn fake_api(wire: Dialect) -> &'static str {
     match wire {
@@ -327,7 +340,11 @@ async fn matrix_on(name: &str, dialect: Dialect, wire: Dialect) {
     let report = fake.finish().await;
     let api = fake_api(wire);
     let log = report["log"].as_array().unwrap();
-    assert_eq!(log.len(), 2 * (5 + ERRORS.len()));
+    let requests: usize = [false, true]
+        .into_iter()
+        .map(|stream| 5 + ERRORS.len() + 3 * sdk_retries(p.name(), wire, stream))
+        .sum();
+    assert_eq!(log.len(), requests, "{report}");
     assert!(
         log.iter().all(|e| e["api"] == api && !e["rule"].is_null()),
         "{report}"
