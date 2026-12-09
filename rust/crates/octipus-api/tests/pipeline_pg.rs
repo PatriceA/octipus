@@ -10935,6 +10935,127 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
     }
 }
 
+/// Concurrent `POST /api/tasks` for the same note line: one to-do wins the
+/// line, every other caller gets `anchor_taken` and leaves no to-do, link or
+/// `create` audit behind (`discardNew`). Relinking a note is idempotent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // One isolated database: the race, its leftovers and the relink.
+async fn dark_task_writes_8b_racing_line_creates_leave_one_todo() {
+    use std::sync::Mutex;
+    const NOTE: &str = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+    const RACERS: usize = 8;
+    let (_pg, pool) = start().await;
+    let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', NULL, 'race', 'Race', 'x', encode(sha256('x'), 'hex'));"
+    ))
+    .await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer tok-alice")];
+    let hub = Arc::clone(state.gateway().expect("a dark gateway").hub());
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&told);
+    hub.bus().subscribe(
+        "tasks.changed",
+        Arc::new(move |e| {
+            let e = e.to_json();
+            sink.lock().unwrap().push(
+                e["payload"]["taskId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
+        }),
+    );
+
+    let body = json!({ "title": "Racer", "noteId": NOTE, "noteAnchor": "line01" });
+    let replies = futures_util::future::join_all(
+        (0..RACERS).map(|_| w.call_json("POST", "/api/tasks", &alice, &body)),
+    )
+    .await;
+    let taken = json!({ "error": "That line of the note is already another to-do", "code": "anchor_taken" });
+    let mut winners = Vec::new();
+    for (s, got, kind) in replies {
+        assert_eq!(kind, None, "served natively: {got}");
+        match s {
+            StatusCode::OK => winners.push(got),
+            StatusCode::CONFLICT => assert_eq!(got, taken),
+            other => panic!("unexpected {other}: {got}"),
+        }
+    }
+    assert_eq!(winners.len(), 1, "exactly one racer owns the line");
+    let winner = winners[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        winners[0]["linkedNotes"],
+        json!([{ "id": NOTE, "title": "Race", "slug": "race", "noteKind": "note", "noteDate": null, "archived": false, "anchor": "line01" }])
+    );
+    let rows = format!(
+        "SELECT (SELECT count(*) FROM tasks WHERE user_id = '{ALICE}' AND title = 'Racer')::text || '/' ||
+                (SELECT count(*) FROM task_note_links WHERE note_id = '{NOTE}')::text || '/' ||
+                (SELECT count(*) FROM audit_log WHERE action = 'task_mutated' AND details->>'op' = 'create'
+                   AND user_id = '{ALICE}')::text"
+    );
+    assert_eq!(w.scalar(&rows).await.as_deref(), Some("1/1/1"));
+    // Every frame names the winner or a discarded to-do (told on make and on discard).
+    let frames = std::mem::take(&mut *told.lock().unwrap());
+    assert!(frames.contains(&winner), "{frames:?}");
+    for id in frames.iter().filter(|id| **id != winner) {
+        let left = w
+            .scalar(&format!(
+                "SELECT count(*)::text FROM tasks WHERE id = '{id}'"
+            ))
+            .await;
+        assert_eq!(left.as_deref(), Some("0"), "discarded {id} is gone");
+        assert_eq!(
+            frames.iter().filter(|f| *f == id).count(),
+            2,
+            "a discarded to-do is told when made and when taken back: {frames:?}"
+        );
+    }
+
+    // Relinking the same note keeps one link and its anchor; nobody is told.
+    for _ in 0..2 {
+        let (s, got, _) = w
+            .call_json(
+                "POST",
+                &format!("/api/tasks/{winner}/notes"),
+                &alice,
+                &json!({ "noteId": NOTE }),
+            )
+            .await;
+        assert_eq!(
+            (s, &got["note"]["anchor"]),
+            (StatusCode::OK, &json!("line01")),
+            "{got}"
+        );
+    }
+    assert_eq!(w.scalar(&rows).await.as_deref(), Some("1/1/1"));
+    assert!(told.lock().unwrap().is_empty(), "links tell nobody");
+    // Unlinking frees the line for a new to-do; the note stays.
+    let (s, _, _) = w
+        .call(
+            "DELETE",
+            &format!("/api/tasks/{winner}/notes/{NOTE}"),
+            &alice,
+        )
+        .await
+        .into_parts3();
+    assert_eq!(s, StatusCode::OK);
+    let (s, again, _) = w.call_json("POST", "/api/tasks", &alice, &body).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["linkedNotes"][0]["anchor"], "line01");
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM notes WHERE id = '{NOTE}'"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // Isolated database exercises request boundaries and side effects together.
 async fn dark_task_write_boundaries_reject_invalid_inputs_without_side_effects() {
