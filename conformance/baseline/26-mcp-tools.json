@@ -906,27 +906,27 @@
     },
     "cliExecutables": [
      {
-      "message": "CLI executable \"claude\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+      "message": "CLI executable \"claude\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
       "name": "claude",
       "status": "unhealthy"
      },
      {
-      "message": "CLI executable \"codex\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+      "message": "CLI executable \"codex\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
       "name": "codex",
       "status": "unhealthy"
      },
      {
-      "message": "CLI executable \"agy\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+      "message": "CLI executable \"agy\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
       "name": "agy",
       "status": "unhealthy"
      },
      {
-      "message": "CLI executable \"grok\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+      "message": "CLI executable \"grok\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
       "name": "grok",
       "status": "unhealthy"
      },
      {
-      "message": "CLI executable \"muse\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+      "message": "CLI executable \"muse\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
       "name": "muse",
       "status": "unhealthy"
      }
@@ -14146,27 +14146,27 @@
       },
       "cliExecutables": [
        {
-        "message": "CLI executable \"claude\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+        "message": "CLI executable \"claude\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
         "name": "claude",
         "status": "unhealthy"
        },
        {
-        "message": "CLI executable \"codex\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+        "message": "CLI executable \"codex\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
         "name": "codex",
         "status": "unhealthy"
        },
        {
-        "message": "CLI executable \"agy\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+        "message": "CLI executable \"agy\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
         "name": "agy",
         "status": "unhealthy"
        },
        {
-        "message": "CLI executable \"grok\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+        "message": "CLI executable \"grok\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
         "name": "grok",
         "status": "unhealthy"
        },
        {
-        "message": "CLI executable \"muse\" was not found or is not executable. Searched PATH=<work>/home/.local/bin:<work>/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/var/lib/flatpak/exports/bin:/usr/lib/jvm/default/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/opt/rocm/bin:/var/lib/snapd/snap/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
+        "message": "CLI executable \"muse\" was not found or is not executable. Searched PATH=<work>/bin:<work>/cli-fixture:conformance-relative:<work>/missing:<work>/home/.local/bin:<work>/home/.npm-global/bin. Configure cliModels binaryPath and cliModels.path, then restart Octipus.",
         "name": "muse",
         "status": "unhealthy"
        }

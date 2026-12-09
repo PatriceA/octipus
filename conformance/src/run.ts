@@ -12,12 +12,13 @@
  * still the caller's job), CONFORMANCE_KEEP=1 (leave the work dir for inspection).
  */
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareDirs } from './compare.ts';
 import { attachEmbedded, type Database, type DbState, PSQL_ENV, removeStrayContainers, snapshot, startDatabase } from './db.ts';
+import { pinExecutables, SYSTEM_PATH } from './executables.ts';
 import { type FakeProvider, type ProviderScript, startFakeProvider } from './fake-provider.ts';
 import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortRows, sortUnorderedArrays } from './normalize.ts';
 import { beginRecording, endRecording, installRecorder, unrecordedFetch } from './recorder.ts';
@@ -148,10 +149,10 @@ export async function startStack(label: string, extraEnv: Record<string, string>
   const command = peer ? NODE_START : startCommand();
   const work = join(tmpdir(), `octipus-${label}-${peer ? 'peer' : target}`);
   rmSync(work, { recursive: true, force: true });
-  for (const d of ['home', 'workspace', 'data', 'documents', 'bin']) mkdirSync(join(work, d), { recursive: true });
-  // PATH holds node and the system dirs only: agent CLIs installed for the user (claude, codex, …) would
-  // otherwise be detected by the backend and make the recording depend on the workstation.
-  symlinkSync(process.execPath, join(work, 'bin', 'node'));
+  for (const d of ['home', 'workspace', 'data', 'documents']) mkdirSync(join(work, d), { recursive: true });
+  // A fixed set of executables, so neither agent CLIs installed for the user (claude, codex, …) nor any other
+  // host program makes the recording depend on the workstation (executables.ts).
+  const executables = pinExecutables(work, SYSTEM_PATH, process.execPath);
   writeFileSync(join(work, 'empty.env'), '');
 
   // A run killed before its cleanup (SIGKILL, crash in startup) leaves its labelled database behind.
@@ -173,7 +174,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
     if (!ownDb) db = await startDatabase(`octipus-${label}-${peer ? 'peer' : target}-${process.pid}`);
     const port = await freePort();
     const env: Record<string, string> = {
-      PATH: `${join(work, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
+      ...executables,
       LANG: 'C.UTF-8',
       TZ: 'UTC',
       HOME: join(work, 'home'),
