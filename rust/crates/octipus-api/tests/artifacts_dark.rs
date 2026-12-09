@@ -90,10 +90,7 @@ async fn session(pool: &PgPool, token: &str, user: &str) {
     .unwrap();
 }
 
-#[tokio::test]
-#[allow(clippy::too_many_lines)] // One database: create, read, write refusals, versions, refresh.
-async fn dark_artifacts_follow_node_store_rules() {
-    let (_pg, _url, pool) = common::start_pg().await;
+async fn seed(pool: &PgPool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false), ('{BOB}', 'bob', false);
          INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
@@ -104,11 +101,18 @@ async fn dark_artifacts_follow_node_store_rules() {
            ('{SPACE}', '{ALICE}', 'owner'), ('{SPACE}', '{BOB}', 'viewer');
          INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"artifacts\"]', 'json', 'modules');"
     )))
-    .execute(&pool)
+    .execute(pool)
     .await
     .unwrap();
-    session(&pool, "alice", ALICE).await;
-    session(&pool, "bob", BOB).await;
+    session(pool, "alice", ALICE).await;
+    session(pool, "bob", BOB).await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: create, read, write refusals, versions, refresh.
+async fn dark_artifacts_follow_node_store_rules() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
     let app = app(&pool, &["artifacts"]);
     let a = "/api/artifacts";
 
@@ -371,4 +375,218 @@ async fn dark_artifacts_follow_node_store_rules() {
 
 fn app_not_dark(pool: &PgPool) -> Router {
     app(pool, &[])
+}
+
+async fn create_board(app: &Router, slug: &str, space: bool) -> String {
+    let (status, body) = call(
+        app,
+        "POST",
+        "/api/artifacts",
+        "alice",
+        space,
+        Some(json!({ "slug": slug, "title": slug, "type": "html" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body["artifact"]["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn credential_template_guard_checks_nested_values_and_keys() {
+    use octipus_artifacts::repository::assert_no_credential_templates;
+
+    for data in [
+        json!({ "nested": [{ "url": "${vault.secret}" }] }),
+        json!({ "nested": [{ "{{ Secret :key}}": "value" }] }),
+    ] {
+        assert!(assert_no_credential_templates([], Some(&data)).is_err());
+    }
+    assert!(assert_no_credential_templates(["prefix ${vault.secret}"], None).is_err());
+    for data in [
+        Value::Null,
+        json!({}),
+        json!({ "rows": ["{{data.title}}", 0, false] }),
+    ] {
+        assert!(assert_no_credential_templates(["{{title}}"], Some(&data)).is_ok());
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn refresh_boundaries_are_atomic_and_schedules_are_idempotent() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["artifacts"]);
+    let id = create_board(&app, "refresh-boundaries", false).await;
+    let path = format!("/api/artifacts/{id}/agent-refresh");
+
+    // JS counts UTF-16 code units: 2,000 astral characters = 4,000 units.
+    for instruction in [" ".to_owned(), "x".repeat(4001), "😀".repeat(2001)] {
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &path,
+            "alice",
+            false,
+            Some(json!({ "instruction": instruction })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (_, body) = call(&app, "GET", &path, "alice", false, None).await;
+    assert_eq!(body, json!({ "refresh": null }));
+
+    for minutes in [
+        json!(59),
+        json!(10081),
+        json!(60.5),
+        json!("60"),
+        json!(true),
+    ] {
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &path,
+            "alice",
+            false,
+            Some(json!({ "instruction": "must not persist", "intervalMinutes": minutes })),
+        )
+        .await;
+        assert!(status.is_client_error(), "{minutes}: {status}");
+        let (_, body) = call(&app, "GET", &path, "alice", false, None).await;
+        assert_eq!(body, json!({ "refresh": null }), "{minutes}");
+    }
+
+    for (index, minutes) in [60, 10080].into_iter().enumerate() {
+        let (status, body) = call(
+            &app,
+            "PUT",
+            &path,
+            "alice",
+            false,
+            Some(json!({ "instruction": "😀".repeat(2000), "intervalMinutes": minutes })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["refresh"]["intervalMinutes"], json!(minutes));
+        let schedule: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT schedule_chain, next_run_at::text FROM artifact_agent_refresh WHERE artifact_id = $1::uuid",
+        ).bind(&id).fetch_one(&pool).await.unwrap();
+        assert!(schedule.0.is_some() && schedule.1.is_some());
+        let (status, _) = call(
+            &app,
+            "PUT",
+            &path,
+            "alice",
+            false,
+            Some(json!({ "intervalMinutes": minutes })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let repeated: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT schedule_chain, next_run_at::text FROM artifact_agent_refresh WHERE artifact_id = $1::uuid",
+        ).bind(&id).fetch_one(&pool).await.unwrap();
+        assert_eq!(schedule, repeated);
+        let queued: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM kv_queue WHERE payload LIKE '%artifact:agent-refresh%'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(queued, i64::try_from(index + 1).unwrap());
+    }
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &path,
+        "alice",
+        false,
+        Some(json!({ "intervalMinutes": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let disabled: (Option<i32>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT interval_minutes, schedule_chain, next_run_at::text FROM artifact_agent_refresh WHERE artifact_id = $1::uuid",
+    ).bind(&id).fetch_one(&pool).await.unwrap();
+    assert_eq!(disabled, (None, None, None));
+}
+
+#[tokio::test]
+async fn share_link_revocation_is_scoped_to_its_artifact() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["artifacts"]);
+    let first = create_board(&app, "first", false).await;
+    let second = create_board(&app, "second", false).await;
+    let links = format!("/api/artifacts/{first}/share-links");
+    let (status, minted) = call(&app, "POST", &links, "alice", false, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{minted}");
+    let link = minted["id"].as_str().unwrap();
+    for (artifact, token) in [(&second, "alice"), (&first, "bob")] {
+        let (status, _) = call(
+            &app,
+            "DELETE",
+            &format!("/api/artifacts/{artifact}/share-links/{link}"),
+            token,
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, body) = call(&app, "GET", &links, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["links"].as_array().unwrap().len(), 1);
+    let listed = &body["links"][0];
+    assert!(listed.get("token").is_none());
+    assert_ne!(listed["tokenHash"], minted["token"]);
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("{links}/{link}"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "ok": true })));
+    let revoked: bool = sqlx::query_scalar(
+        "SELECT revoked_at IS NOT NULL FROM artifact_share_links WHERE id = $1::uuid",
+    )
+    .bind(link)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(revoked);
+}
+
+#[tokio::test]
+async fn archived_space_keeps_reads_and_refuses_writes() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["artifacts"]);
+    let id = create_board(&app, "archived", true).await;
+    sqlx::query("UPDATE workspaces SET archived_at = now() WHERE id = $1::uuid")
+        .bind(SPACE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let path = format!("/api/artifacts/{id}");
+    let start = std::time::Instant::now();
+    // Observational benchmark, no load-sensitive pass/fail threshold.
+    for _ in 0..100 {
+        let (status, _) = call(&app, "GET", &path, "bob", true, None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    eprintln!("100 isolated artifact reads: {:?}", start.elapsed());
+    for (method, body) in [
+        ("PUT", Some(json!({ "title": "changed" }))),
+        ("DELETE", None),
+    ] {
+        let (status, body) = call(&app, method, &path, "alice", true, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], json!("archived"));
+    }
+    let (_, body) = call(&app, "GET", &path, "alice", true, None).await;
+    assert_eq!(body["artifact"]["title"], json!("archived"));
 }
