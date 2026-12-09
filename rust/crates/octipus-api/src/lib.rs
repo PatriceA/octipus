@@ -1168,7 +1168,11 @@ pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
 pub fn router(state: Arc<AppState>) -> Router {
     let dark_gateway = state.is_dark("gateway");
     let dark_ws = state.is_dark("ws");
-    if (dark_gateway || dark_ws) && state.gateway.get().is_none() && state.native.is_some() {
+    if let Some(native) = state
+        .native
+        .as_ref()
+        .filter(|_| (dark_gateway || dark_ws) && state.gateway.get().is_none())
+    {
         let backend = Arc::new(gateway::PgBackend::new(&state));
         let max_frame_bytes = std::env::var("GATEWAY_MAX_FRAME_BYTES")
             .ok()
@@ -1184,7 +1188,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         // `RoomFrames` (3j-3b-4).
         let _ = state
             .dispatcher
-            .set(gateway::handlers::install(&state, &gw));
+            .set(gateway::handlers::install(&state, &gw, native.db.clone()));
         let _ = state.gateway.set(gw);
     }
     let mut dark = Router::new();

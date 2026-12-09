@@ -195,16 +195,19 @@ async fn apply_deactivation(
         DEACTIVATED_CLOSE_CODE,
         "Account deactivated",
     );
-    if let Some(dispatcher) = state.gateway_handler() {
-        let _stopped = dispatcher.agents().stop_user(user_id, None);
-    }
+    // The shared manager wakes the user's waiting agents and publishes
+    // `permission.resolved`; without a gateway there is neither to reach.
+    let permissions = match state.gateway_handler() {
+        Some(dispatcher) => {
+            let _stopped = dispatcher.agents().stop_user(user_id, None);
+            Arc::clone(dispatcher.permissions())
+        }
+        None => PermissionManager::new(db.clone()),
+    };
     settle(
         user_id,
         "expire permission requests",
-        PermissionManager::new(db.clone())
-            .expire_for_user(user_id)
-            .await
-            .is_ok(),
+        permissions.expire_for_user(user_id).await.is_ok(),
         &mut failed,
     );
     settle(

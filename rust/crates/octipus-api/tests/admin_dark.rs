@@ -20,6 +20,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
+use octipus_agent::permissions::ApprovalRequest;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
 use octipus_core::config::Env;
@@ -648,6 +649,98 @@ async fn dark_scim_deprovisions_through_the_lifecycle_and_stays_with_node_withou
                 "Account changed".to_owned()
             )
         ]
+    );
+
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review fix: the deactivation expires the user's pending requests through
+/// the process's shared manager, so the waiting agent is released and the
+/// Hub carries Node's `permission.resolved` frame.
+#[tokio::test]
+async fn dark_scim_deactivation_releases_pending_permission_waits_on_the_hub() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let (app, state) = app(&pool, &["scim", "gateway"]);
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    let pm = Arc::clone(state.gateway_handler().expect("a dispatcher").permissions());
+    let request = pm
+        .request_approval(ApprovalRequest {
+            user_id: ALICE.into(),
+            agent_id: "agent-1".into(),
+            tool_id: "shell".into(),
+            action: "execute".into(),
+            args: json!({"command": "pwd"}),
+            ..ApprovalRequest::default()
+        })
+        .await
+        .unwrap();
+    let waiter = {
+        let pm = Arc::clone(&pm);
+        let request = request.clone();
+        tokio::spawn(async move {
+            pm.wait_for_approval(&request, Some("agent-1"), None, None)
+                .await
+        })
+    };
+
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("/api/scim/v2/Users/{ALICE}"),
+        TOKEN,
+        Some(
+            json!({ "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{ "op": "replace", "path": "active", "value": false }] }),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), waiter)
+            .await
+            .expect("the wait was released")
+            .unwrap(),
+        (false, None)
+    );
+    let status: String =
+        sqlx::query_scalar("SELECT status::text FROM permission_requests WHERE id = $1::uuid")
+            .bind(&request)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "expired");
+    let resolved: Vec<(Value, Value, Value)> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == "permission.resolved")
+        .map(|e| {
+            (
+                e["source"].clone(),
+                e["userId"].clone(),
+                e["payload"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        resolved,
+        [(
+            json!("agent:agent-1"),
+            json!(ALICE),
+            json!({ "requestId": request, "status": "expired" })
+        )]
     );
 
     pool.close().await;
