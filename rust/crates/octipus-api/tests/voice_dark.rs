@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
@@ -264,21 +264,46 @@ async fn voice_bodies_node_accepts_reach_the_handler() {
             let mut body = vec![b'A'; size];
             body[..head.len()].copy_from_slice(head.as_bytes());
             body[size - tail.len()..].copy_from_slice(tail.as_bytes());
-            let mut req = Request::builder()
-                .method(method)
-                .uri(path)
-                .header("content-type", "application/json")
-                .header("authorization", "Bearer voice-qa")
-                .body(Body::from(body))
-                .unwrap();
-            req.extensions_mut()
-                .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
-            let res = app.clone().oneshot(req).await.unwrap();
-            assert_eq!(res.status(), expected, "{path}, {size} bytes");
-            checked += 1;
+            let bytes = Bytes::from(body);
+            for streamed in [false, true] {
+                // Exercise both a known-size body and an unknown-size stream.
+                // The latter must enforce limits across chunks, even without
+                // Content-Length or an exact body size hint.
+                let body = if streamed {
+                    Body::from_stream(futures_util::stream::unfold(
+                        bytes.clone(),
+                        |mut remaining| async move {
+                            if remaining.is_empty() {
+                                None
+                            } else {
+                                let len = remaining.len().min(64 * 1024);
+                                Some((Ok::<_, std::io::Error>(remaining.split_to(len)), remaining))
+                            }
+                        },
+                    ))
+                } else {
+                    Body::from(bytes.clone())
+                };
+                let mut req = Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer voice-qa")
+                    .body(body)
+                    .unwrap();
+                req.extensions_mut()
+                    .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+                let res = app.clone().oneshot(req).await.unwrap();
+                assert_eq!(
+                    res.status(),
+                    expected,
+                    "{path}, {size} bytes, streamed={streamed}"
+                );
+                checked += 1;
+            }
         }
     }
-    assert_eq!(checked, 4, "fixture lost its below-ceiling cases");
+    assert_eq!(checked, 8, "fixture lost its below-ceiling cases");
     pool.close().await;
     drop(pg);
 }
