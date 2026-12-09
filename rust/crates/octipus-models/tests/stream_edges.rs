@@ -328,9 +328,10 @@ async fn openai_no_choices_is_invalid_response() {
 
 #[tokio::test]
 async fn retry_after_is_kept() {
+    // `x-should-retry: false`: the SDK answers with the 429 instead of waiting it out.
     let (url, _) = serve(
         429,
-        "content-type: application/json\r\nretry-after: 3\r\n",
+        "content-type: application/json\r\nretry-after: 3\r\nx-should-retry: false\r\n",
         vec![br#"{"error":{"message":"slow down"}}"#.to_vec()],
     )
     .await;

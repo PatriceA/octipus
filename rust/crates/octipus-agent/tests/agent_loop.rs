@@ -346,7 +346,9 @@ async fn transient_errors_are_retried_and_fatal_ones_surface() {
             count("denied"),
             count("missing")
         ],
-        [3, 4, 4, 1]
+        // Node's loop retries x (1 + the SDK's maxRetries of 2) for a 503;
+        // the SDK does not retry a 401 or a 404.
+        [3, 12, 4, 1]
     );
 }
 
@@ -464,8 +466,9 @@ async fn failed_limit_summary_falls_back_to_last_tool_result() {
     assert!(out.text.ends_with("\n\nVerified: one file."));
     assert_eq!(seen.lock().unwrap().len(), 1);
     let log = fake.finish().await;
-    assert_eq!(log.len(), 2);
-    assert_eq!(log[1]["tools"], 0);
+    // The summary's 503 is sent once and retried twice by the SDK.
+    assert_eq!(log.len(), 4);
+    assert!(log[1..].iter().all(|e| e["tools"] == 0));
 }
 
 #[tokio::test]

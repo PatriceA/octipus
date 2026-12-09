@@ -246,8 +246,6 @@ pub struct Provider {
     request_timeout: Duration,
     idle_timeout: Duration,
     settings: Settings,
-    /// Retry like Node's client of the wire ([`Provider::with_node_retries`]).
-    node_retries: bool,
 }
 
 impl Provider {
@@ -304,7 +302,6 @@ impl Provider {
                 anthropic_native: anthropic_native_from_env(),
                 custom: None,
             },
-            node_retries: false,
         })
     }
 
@@ -454,16 +451,6 @@ impl Provider {
         })
     }
 
-    /// Retry failed requests as Node's client of the wire does before
-    /// answering (`fetchWithRetryAfter`, the `OpenAI` SDK's `maxRetries`).
-    /// Off by default: callers that count requests or retry on their own
-    /// (the agent loop) keep one request per call until they opt in.
-    #[must_use]
-    pub const fn with_node_retries(mut self) -> Self {
-        self.node_retries = true;
-        self
-    }
-
     /// Override the whole-request timeout and the per-chunk stream idle timeout.
     #[must_use]
     pub const fn with_timeouts(mut self, request: Duration, idle: Duration) -> Self {
@@ -496,11 +483,9 @@ impl Provider {
         for (name, value) in &headers {
             rb = rb.header(name.as_str(), value.as_str());
         }
-        let policy = if self.node_retries {
-            Retry::of(&self.name, built.wire, stream)
-        } else {
-            Retry::Never
-        };
+        // Retry as Node's client of the wire does before answering
+        // (`fetchWithRetryAfter`, the `OpenAI` SDK's `maxRetries`).
+        let policy = Retry::of(&self.name, built.wire, stream);
         let answer = async {
             let mut left = policy.retries();
             loop {
@@ -742,6 +727,7 @@ impl Provider {
             buf: Vec::new(),
             pending: VecDeque::new(),
             ended: false,
+            meter: None,
         })
     }
 }
@@ -859,6 +845,8 @@ pub struct ChunkStream {
     buf: Vec<u8>,
     pending: VecDeque<StreamChunk>,
     ended: bool,
+    /// The router's accounting, settled when the stream ends, fails or is dropped.
+    meter: Option<crate::failover::Meter>,
 }
 
 impl ChunkStream {
@@ -876,13 +864,41 @@ impl ChunkStream {
             buf: Vec::new(),
             pending: chunks.into(),
             ended: true,
+            meter: None,
         }
+    }
+
+    pub(crate) fn metered(mut self, meter: crate::failover::Meter) -> Self {
+        self.meter = Some(meter);
+        self
     }
 
     /// The next chunk; `None` once the stream ended. After an error the stream
     /// is over. A body that stops without its terminal marker simply ends, as
     /// in Node: what arrived is what the caller gets.
     pub async fn next(&mut self) -> Option<Result<StreamChunk, ClassifiedError>> {
+        let item = self.read().await;
+        match &item {
+            Some(Ok(chunk)) => {
+                if let Some(meter) = self.meter.as_mut() {
+                    meter.see(chunk);
+                }
+            }
+            Some(Err(e)) => {
+                if let Some(meter) = self.meter.take() {
+                    meter.failed(e);
+                }
+            }
+            None => {
+                if let Some(meter) = self.meter.take() {
+                    meter.succeeded();
+                }
+            }
+        }
+        item
+    }
+
+    async fn read(&mut self) -> Option<Result<StreamChunk, ClassifiedError>> {
         loop {
             if let Some(chunk) = self.pending.pop_front() {
                 return Some(Ok(chunk));
