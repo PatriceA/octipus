@@ -15,6 +15,7 @@ pub mod pool;
 pub mod pubsub;
 pub mod queue;
 pub mod seed;
+pub mod vector_indexes;
 
 pub use migrate::{
     MigrateError, MigrateReport, Migration, migrate, migrate_waiting, read_migrations,
