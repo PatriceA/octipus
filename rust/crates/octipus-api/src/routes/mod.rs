@@ -14,6 +14,7 @@ pub(crate) mod graph;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod notes;
+pub(crate) mod notes_space;
 pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod orgs;
@@ -303,7 +304,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
                 companion::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
             }
             Group::Spaces => {
-                spaces::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+                spaces::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
             }
         };
     let body = unread.unwrap_or_else(|| Body::from(bytes));

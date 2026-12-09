@@ -2239,6 +2239,7 @@ dependencies = [
 name = "octipus-api"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64 0.22.1",
  "chrono",
@@ -2250,6 +2251,7 @@ dependencies = [
  "ipnet",
  "octipus-agent",
  "octipus-artifacts",
+ "octipus-collab",
  "octipus-core",
  "octipus-db",
  "octipus-memory",
