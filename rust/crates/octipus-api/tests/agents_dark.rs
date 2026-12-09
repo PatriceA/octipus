@@ -582,6 +582,48 @@ fn swarm_fixture() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/swarm.json")
 }
 
+#[test]
+fn swarm_stamp_mask_preserves_invalid_shapes_and_non_stamp_values() {
+    for stamp in [
+        json!(null),
+        json!(42),
+        json!(true),
+        json!(""),
+        json!("<stamp>"),
+        json!("2026-01-02T03:04:05Z"),
+        json!("2026-01-02T03:04:05.678901Z"),
+        json!("2026-01-02T03:04:05.678+00:00"),
+        json!("2026-99-02T03:04:05.678Z"),
+        json!("2026-01-02T03:04:99.678Z"),
+    ] {
+        let mut answer = json!({"node": {"completedAt": stamp}});
+        let before = answer.clone();
+        mask_stamps(&mut answer);
+        assert_eq!(answer, before, "invalid stamp must remain observable");
+    }
+}
+
+#[test]
+fn swarm_stamp_mask_changes_only_exact_completed_at_keys_recursively() {
+    let stamp = "2026-01-02T03:04:05.678Z";
+    let mut answer = json!({
+        "status": 200,
+        "answers": [{"node": {
+            "id": "n-root", "status": "cancelled", "error": "cancelled_by_user",
+            "completedAt": stamp, "createdAt": stamp, "completed_at": stamp
+        }}],
+        "rows": {"completedAt": true},
+        "unrelated": [stamp]
+    });
+    let mut expected = answer.clone();
+    expected["answers"][0]["node"]["completedAt"] = json!("<stamp>");
+    mask_stamps(&mut answer);
+    assert_eq!(answer, expected);
+    // Applying normalization twice must not hide another difference.
+    mask_stamps(&mut answer);
+    assert_eq!(answer, expected);
+}
+
 /// The Rust answers and resulting rows for `swarm_ops` on a fresh seed.
 async fn rust_swarm_run(pool: &PgPool) -> Value {
     let app = app(pool, &["swarm"]);
