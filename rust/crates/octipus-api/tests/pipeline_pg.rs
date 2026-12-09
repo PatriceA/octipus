@@ -755,9 +755,14 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
     .await;
     assert!(leaked.is_err(), "unsubscribed Alice received {leaked:?}");
 
-    // Other c2s types keep Node's answer until d402553c.
+    // The other c2s types are the dispatcher's (d402553c): a room is never
+    // a personal chat, so `session.stop` on its session is refused as Node's
+    // `canActInSession(…, 'chat')` refuses it.
     send_frame(&mut a, json!({"type": "session.stop", "sessionId": room})).await;
-    assert_eq!(next_frame(&mut a, is_error).await["code"], "NO_HANDLER");
+    assert_eq!(
+        next_frame(&mut a, is_error).await["code"],
+        "SESSION_NOT_FOUND"
+    );
 
     // A real message in another room is neither a read marker nor a catch-up
     // cursor for this room. Even the owner must respect the room boundary.

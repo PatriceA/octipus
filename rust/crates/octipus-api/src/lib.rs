@@ -166,6 +166,8 @@ pub struct AppState {
     dark_groups: Vec<String>,
     /// The socket layer, built by [`router`] when a dark group needs it.
     gateway: std::sync::OnceLock<Arc<gateway::Gateway>>,
+    /// The gateway's c2s handler, installed with the gateway.
+    dispatcher: std::sync::OnceLock<Arc<gateway::handlers::Dispatcher>>,
     bridge: Arc<gateway::BrowserBridge>,
 }
 
@@ -190,6 +192,7 @@ impl AppState {
                 std::env::var(gateway::DARK_GROUPS_ENV).ok().as_deref(),
             ),
             gateway: std::sync::OnceLock::new(),
+            dispatcher: std::sync::OnceLock::new(),
             bridge: Arc::default(),
         })
     }
@@ -213,6 +216,13 @@ impl AppState {
     #[must_use]
     pub fn gateway(&self) -> Option<&Arc<gateway::Gateway>> {
         self.gateway.get()
+    }
+
+    /// The gateway's c2s handler, once [`router`] built the gateway over the
+    /// database (install the agent service on it for the chat frames).
+    #[must_use]
+    pub fn gateway_handler(&self) -> Option<&Arc<gateway::handlers::Dispatcher>> {
+        self.dispatcher.get()
     }
 
     /// The browser extension bridge of `/ws/browser-bridge`.
@@ -1095,9 +1105,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         };
         let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
         let gw = gateway::Gateway::new(hub, backend, config);
-        // Space and room frames (3j-3b-4); the other c2s types stay
-        // `NO_HANDLER` until the message-handler item (d402553c).
-        gw.set_message_handler(Arc::new(routes::rooms::RoomFrames::new(&state)));
+        // Every c2s type (d402553c), space and room frames through
+        // `RoomFrames` (3j-3b-4).
+        let _ = state
+            .dispatcher
+            .set(gateway::handlers::install(&state, &gw));
         let _ = state.gateway.set(gw);
     }
     let mut dark = Router::new();
