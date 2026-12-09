@@ -222,3 +222,72 @@ directories were removed after the final resource check.
 No route registry, Node source, baseline, or conformance coverage changes.
 No GitHub actions or pushes. Historical failing step remains unavailable;
 reviewers must not treat the reproduced stall as proof of that exact cause.
+
+## Retry: ordering race identified (criterion 1)
+
+QA failed criterion 1: the database pause showed only that a long stall can
+time out, not a missing frame or a readiness/ordering race. This retry
+identifies the race. It reproduces the historical message from a stall
+shorter than the old 5 s bound.
+
+### The race
+
+- `ping` is answered inline by the gateway (`gateway/routing.rs:92`,
+  `route_message`), after the per-connection rate limit
+  (`gateway/connections.rs:157`, 60 pings a minute,
+  `gateway/rate_limiter.rs`).
+- `room.subscribe` is queued to the connection's room worker
+  (`routes/rooms.rs` `RoomFrames` / `drain_frames`). Its `room.presence`
+  event goes out only after more database work (`set_presence_where` →
+  `publish_space_presence`, then `publish_room_presence`, `rooms.rs:2041`).
+- So pongs overtake `room.presence`. The c77ff4bb replay polled for the two
+  presence frames with one `ping` per round trip, each waited by
+  `step(.., kind("pong"))`. When presence trailed by more than 60 round
+  trips, the 61st ping was answered with `RATE_LIMITED` and no `pong`. The
+  step then waited until `frame within 5 s: Elapsed(())` at
+  `pipeline_pg.rs:926`, the gate's exact panic. A local ping round trip
+  takes milliseconds, so a database delay of a fraction of a second is
+  enough. A 5 s stall is not needed.
+
+No frame is lost and no product ordering contract is broken. Node also
+answers `ping` out of band of its per-connection room promise chain. The
+defect was in the fixture's synchronization.
+
+### Diagnostic evidence (temporary, reverted)
+
+The c77ff4bb presence poll was restored verbatim in effect (one ping per
+round trip, each waited with the old 5 s bound). Postgres was paused across
+the `room.subscribe` with `afterMessageId` and released after **1 s**. The
+command, from `rust/`, was
+`cargo nextest run -p octipus-api --test pipeline_pg dark_room_frames_replay --no-fail-fast`.
+It exited 100, with
+`FAIL [21.343s] octipus-api::pipeline_pg dark_room_frames_replay_the_node_recorded_socket`
+and
+
+```
+DIAG frame within 5 s: Elapsed; frames since: [{"type":"error","code":"RATE_LIMITED","message":"Rate limited. Retry after 54s"}, {"type":"subscribed",...}, {"type":"room.catchup",...}, ... room.presence ...]
+```
+
+Every room frame, `room.presence` included, arrived after the limit. Nothing
+was missing, but the poll waited for a `pong` that the limiter had refused.
+The diagnostic edit was removed with `git checkout`. It is not committed.
+
+This matches the gate's 57 s duration better than a single 5 s stall. The
+replay normally takes 10–17 s. Up to 60 ping round trips at the suite's load,
+plus the final 5 s wait, account for the rest. The original log is gone, so
+the frame list of that run cannot be shown. The mechanism above produces the
+same panic at the same line with a sub-5 s delay.
+
+### Repair and deterministic regression
+
+- Repair (already in `af183e5a`): the replay reads the two `room.presence`
+  frames instead of pinging for them. No sleep, no discarded frame, and
+  frame parity against `conformance/baseline/40-gateway-native.json` is
+  unchanged.
+- New regression
+  `dark_room_presence_trails_out_of_band_pings_into_the_ping_limit`
+  (`rust/crates/octipus-api/tests/pipeline_pg.rs`): with Postgres held, it
+  sends `room.subscribe`, then runs the old poll. It asserts exactly 60 pongs
+  overtake the pending subscribe, then `RATE_LIMITED`. After the unpause,
+  `subscribed` and then `room.presence` for the room still arrive. The held
+  database makes the ordering deterministic. No assertion depends on time.

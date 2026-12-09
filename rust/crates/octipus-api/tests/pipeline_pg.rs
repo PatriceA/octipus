@@ -1201,6 +1201,114 @@ async fn dark_room_paused_database_cleanup_on_success_and_panic() {
     }
 }
 
+/// The ordering race behind the replay's gate failure of 8 Dec (c77ff4bb).
+/// `ping` is answered inline by the gateway (`route_message`), while a
+/// `room.subscribe` runs in the connection's room worker, and its
+/// `room.presence` frame follows only after more database work. So pongs overtake
+/// presence. The old replay polled for presence with one `ping` per round
+/// trip. Once presence trailed by more than 60 of them, the 61st ping got
+/// `RATE_LIMITED` instead of `pong`, and the poll timed out at
+/// `pipeline_pg.rs:926` ("frame within 5 s") however short the delay. The
+/// held database makes the trailing deterministic here; nothing waits on time.
+#[tokio::test]
+async fn dark_room_presence_trails_out_of_band_pings_into_the_ping_limit() {
+    let (pg, pool) = start().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    state
+        .gateway()
+        .unwrap()
+        .set_pending_snapshot_provider(Arc::new(|_| {
+            Box::pin(async { Ok(json!({"requests": [], "approvals": []})) })
+        }));
+    let w = World {
+        pool: pool.clone(),
+        app: app.clone(),
+    };
+    seed(&w).await;
+    w.session("race-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer race-admin")];
+    let made = w
+        .call_json("POST", "/api/spaces", &admin, &json!({"name": "Race"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let space = made.1["id"].as_str().unwrap().to_owned();
+    let created = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms"),
+            &admin,
+            &json!({"title": "Race room", "visibility": "space"}),
+        )
+        .await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    let room = created.1["id"].as_str().unwrap().to_owned();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    send_frame(
+        &mut ws,
+        json!({"type": "auth", "method": "session_token", "clientType": "webchat",
+        "clientVersion": "1.0.0", "credentials": {"token": "race-admin"}}),
+    )
+    .await;
+    next_frame(&mut ws, |f| f["type"] == "auth_ok").await;
+    send_frame(&mut ws, json!({"type": "subscribe", "patterns": ["*"]})).await;
+    next_frame(&mut ws, |f| f["type"] == "permission.pending").await;
+
+    // Hold the database: the subscribe's room work, and with it presence,
+    // cannot finish until the unpause.
+    docker(&["pause", &pg.0]);
+    send_frame(&mut ws, json!({"type": "room.subscribe", "roomId": room})).await;
+    // The old fixture's poll, verbatim in effect: one ping per round trip
+    // until presence is in. Every reply is recorded.
+    let mut seen: Vec<Value> = vec![];
+    let mut pongs = 0;
+    let limited = loop {
+        send_frame(&mut ws, json!({"type": "ping"})).await;
+        let reply = next_frame(&mut ws, |f| {
+            f["type"] == "pong" || f["type"] == "error" || is_event("room.presence")(f)
+        })
+        .await;
+        seen.push(reply.clone());
+        match reply["type"].as_str() {
+            Some("pong") => pongs += 1,
+            _ => break reply,
+        }
+    };
+    docker(&["unpause", &pg.0]);
+    // Ordering: 60 pongs overtook the pending subscribe, then the limit.
+    assert_eq!(pongs, 60, "replies: {seen:?}");
+    assert_eq!(limited["type"], "error", "{limited}");
+    assert_eq!(limited["code"], "RATE_LIMITED", "{limited}");
+    // Nothing was lost: the room frames follow, in the worker's order.
+    let subscribed = next_frame(&mut ws, |f| f["type"] == "subscribed").await;
+    assert_eq!(subscribed["resources"], json!([format!("room:{room}")]));
+    let presence = next_frame(&mut ws, is_event("room.presence")).await;
+    assert_eq!(presence["event"]["payload"]["roomId"], room, "{presence}");
+
+    drop(ws);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
 fn docker(args: &[&str]) -> String {
     let mut cmd = Command::new("docker");
     if args.first() == Some(&"run") {
