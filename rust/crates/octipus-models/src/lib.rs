@@ -18,6 +18,7 @@ mod breaker;
 mod capabilities;
 mod client;
 mod cost;
+pub mod embed;
 mod failover;
 mod gemini_native;
 pub mod image_lane;

@@ -121,7 +121,7 @@ impl ModelConfigRow {
 }
 
 /// `/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i`.
-fn is_uuid(s: &str) -> bool {
+pub(crate) fn is_uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
