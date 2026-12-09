@@ -167,4 +167,8 @@ export const SCENARIOS: Scenario[] = [
   // the dark Rust routes when OCTIPUS_RUST_DARK_GROUPS names them (docs/handoffs/7da3a509.md). On voice-recording's
   // fresh stack after remaining-recording; last.
   { name: 'agents-recording', load: async () => [(await import('./agents-scenario.ts')).testAgentsRecording] },
+  // Record-only (3j-3b-6): every artifacts, a, __artifacts__ and pipelines operation, with a seeded shared space and
+  // seeded pipeline rows; served by the dark Rust routes when OCTIPUS_RUST_DARK_GROUPS names them
+  // (docs/handoffs/e261bee9.md). On voice-recording's fresh stack after agents-recording; last.
+  { name: 'artifacts-recording', load: async () => [(await import('./artifacts-scenario.ts')).testArtifactsRecording] },
 ];

@@ -1285,6 +1285,9 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
     if state.native.is_some() && state.is_dark("voice") {
         dark_api.extend(routes::voice::api_routes());
     }
+    if state.native.is_some() && state.is_dark("artifacts") {
+        dark_api.extend(routes::artifacts::api_routes());
+    }
     if state.native.is_some() && state.is_dark("swarm") {
         use routes::swarm as s;
         dark_api.extend([

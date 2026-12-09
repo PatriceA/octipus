@@ -383,6 +383,49 @@ pub async fn get_share_link(db: &PgPool, id: &str) -> Result<Option<ShareLink>> 
     .await?)
 }
 
+/// `listVersions`: newest first, at most 100.
+///
+/// # Errors
+/// Database failures.
+pub async fn list_versions(db: &PgPool, artifact_id: &str) -> Result<Vec<ArtifactVersion>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {VERSION_COLUMNS} FROM artifact_versions WHERE artifact_id = $1::uuid \
+         ORDER BY artifact_versions.created_at DESC LIMIT 100"
+    )))
+    .bind(artifact_id)
+    .fetch_all(db)
+    .await?)
+}
+
+/// `listShareLinks`: newest first.
+///
+/// # Errors
+/// Database failures.
+pub async fn list_share_links(db: &PgPool, artifact_id: &str) -> Result<Vec<ShareLink>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {SHARE_LINK_COLUMNS} FROM artifact_share_links WHERE artifact_id = $1::uuid \
+         ORDER BY artifact_share_links.created_at DESC"
+    )))
+    .bind(artifact_id)
+    .fetch_all(db)
+    .await?)
+}
+
+/// The row half of `revokeShareLink`: stamp `revoked_at`; the artifact of
+/// the revoked link, whose viewers the caller then revokes.
+///
+/// # Errors
+/// Database failures.
+pub async fn revoke_share_link(db: &PgPool, id: &str) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE artifact_share_links SET revoked_at = {AT_MS} WHERE id = $2::uuid RETURNING artifact_id::text"
+    )))
+    .bind(now_ms())
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
