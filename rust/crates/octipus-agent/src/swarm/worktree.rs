@@ -66,31 +66,58 @@ enum Mode {
 }
 
 /// `runGit`: never fails; a missing binary or a timeout reads as `ok: false`.
+///
+/// Git runs in its own process group: `worktree add` forks a checkout that
+/// holds the index lock, so a timeout kills the whole group and returns only
+/// once every member holding git's pipes has exited.
 async fn run_git(cwd: &Path, args: &[String], timeout: Duration) -> GitOut {
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
         .kill_on_drop(true);
-    match tokio::time::timeout(timeout, cmd.output()).await {
-        Ok(Ok(o)) => GitOut {
+    let out = match cmd.spawn() {
+        Ok(child) => {
+            let pid = child
+                .id()
+                .and_then(|p| rustix::process::Pid::from_raw(p.cast_signed()));
+            let mut out = std::pin::pin!(child.wait_with_output());
+            if let Ok(r) = tokio::time::timeout(timeout, &mut out).await {
+                Some(r)
+            } else {
+                // The leader is unreaped until `out` finishes, so its pid
+                // still names this group.
+                if let Some(pid) = pid {
+                    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+                }
+                let _ = out.await;
+                None
+            }
+        }
+        Err(e) => Some(Err(e)),
+    };
+    match out {
+        Some(Ok(o)) => GitOut {
             ok: o.status.success(),
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
             timed_out: false,
         },
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound && cwd.is_dir() => {
+        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound && cwd.is_dir() => {
             tracing::warn!("git binary not found; git-backed features unavailable");
             GitOut {
                 stderr: "git not found".to_owned(),
                 ..GitOut::default()
             }
         }
-        Ok(Err(e)) => GitOut {
+        Some(Err(e)) => GitOut {
             stderr: e.to_string(),
             ..GitOut::default()
         },
-        Err(_) => GitOut {
+        None => GitOut {
             timed_out: true,
             ..GitOut::default()
         },
@@ -448,9 +475,20 @@ pub async fn create_worktree(
         base_sha.clone(),
     ];
     let git_top = top.clone();
+    let wt = path_str(&path)?.to_owned();
     let (added, mut owner) = tokio::spawn(async move {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        (must(&git_top, &args, Mode::Mutate).await, owner)
+        let added = must(&git_top, &args, Mode::Mutate).await;
+        // git rolls back its own failures; a timed-out checkout is killed
+        // instead and leaves a half-written tree with a stale index lock.
+        // No handle was returned, so no child work can be in it.
+        if added.is_err() && Path::new(&wt).exists() {
+            let rm = ["worktree", "remove", "--force", "--force", wt.as_str()];
+            if let Err(e) = must(&git_top, &rm, Mode::Mutate).await {
+                tracing::warn!(%e, path = wt, "Swarm worktree: failed checkout not removed");
+            }
+        }
+        (added, owner)
     })
     .await
     .map_err(|e| format!("git worktree add task failed: {e}"))?;

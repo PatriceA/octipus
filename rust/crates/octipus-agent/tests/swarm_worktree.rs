@@ -795,3 +795,75 @@ async fn cancelled_create_releases_owner_when_checkout_fails() {
     assert!(!path.exists());
     assert!(!branch_exists(&repo, "octipus/cancel-failed"));
 }
+
+/// Is `pid` gone or a zombie, i.e. no longer able to write anything?
+#[cfg(target_os = "linux")]
+fn exited(pid: &str) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| {
+        s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z'))
+    })
+}
+
+/// A checkout that hangs past the mutate timeout: git's leader is killed, but
+/// its forked `reset --hard` (and the smudge filter under it) hold the index
+/// lock too. Ownership must outlive every one of them.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn timed_out_create_releases_ownership_only_after_checkout_dies() {
+    let (_t, repo, root) = setup();
+    let (started, release) = gate_checkout(&repo);
+    let pids = repo.parent().unwrap().join("pids");
+    let smudge = git(&repo, &["config", "--get", "filter.gate.smudge"]);
+    git(
+        &repo,
+        &[
+            "config",
+            "filter.gate.smudge",
+            &format!("echo \"$$ $PPID\" > '{}'; {smudge}", pids.display()),
+        ],
+    );
+    let id = "timeout1";
+    let mut fut = Box::pin(create_worktree(&repo, id, Some(&root), false, None));
+    let mut entered = tokio::task::spawn_blocking(move || std::fs::read(started));
+    tokio::select! {
+        r = &mut fut => panic!("create finished before the checkout gate: {r:?}"),
+        r = &mut entered => { r.unwrap().unwrap(); }
+    }
+    drop(fut);
+    let pids = std::fs::read_to_string(&pids).unwrap();
+    let pids: Vec<&str> = pids.split_whitespace().collect();
+    assert_eq!(pids.len(), 2, "filter and checkout pids: {pids:?}");
+    assert!(is_worktree_live(id));
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(901)).await;
+    tokio::time::resume();
+    // Wait for a state, not a duration: the timeout kills the group.
+    for _ in 0..6000 {
+        if !is_worktree_live(id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let released = !is_worktree_live(id);
+    let alive: Vec<&str> = pids.iter().copied().filter(|p| !exited(p)).collect();
+    // Unblock a surviving filter; O_RDWR never blocks on a reader-less FIFO.
+    if !alive.is_empty() {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&release)
+            .unwrap();
+        f.write_all(b"go\n").unwrap();
+    }
+    assert!(released, "{id} ownership never released after the timeout");
+    assert!(alive.is_empty(), "{id} released while {alive:?} still run");
+    assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
+    // The killed checkout is rolled back; its branch stays, as when git
+    // rolls back a failed checkout itself.
+    assert!(!root.join(id).exists() && !repo.join(".git/worktrees").join(id).exists());
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert!(out.pruned.is_empty() && out.reported.is_empty(), "{out:?}");
+    assert!(branch_exists(&repo, "octipus/timeout1"));
+}
