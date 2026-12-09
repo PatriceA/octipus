@@ -261,3 +261,16 @@ Review finding: the 128 MiB cap came from Bun's default `maxRequestBodySize`, bu
 ### Gates (from `rust/`)
 
 `cargo fmt --all --check` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo deny check` exit 0 (advisories, bans, licenses, sources ok); `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast` (run `20261209T122403Z-354929-25858`) exit 0, 504 passed, 2 skipped, cleanup ok. Node recorder: `TSX_TSCONFIG_PATH=tsconfig.json node_modules/.bin/tsx --import ./scripts/md-loader.mjs rust/crates/octipus-api/tests/voice_body_limit_record.ts` exit 0. Full workspace not rerun; the earlier exit-100 record (owner 700073d6) stands. Criterion 1 stays with c3815e7e.
+
+## Testing after Address Review 2 — 2026-12-09 (base 5bb69cc9)
+
+- **Edge-case check added.** `routes::voice::tests::body_limit_is_nodes_recorded_ceiling` now also checks the recorded statuses, not only the recorded number: for both body paths (`/json`, `/text`) the fixture case at `NODE_BODY_LIMIT` must be 200 and the case at `NODE_BODY_LIMIT + 1` must not be. A constant off by one, or one that does not match a recorded case, fails the test.
+- **Scoped run, first attempt** (`scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast`, run `20261209T124147Z-736403-17933`, at 5bb69cc9 before the edit): exit 100, 504 run, 503 passed, 1 failed, 2 skipped, cleanup ok. The failure is `cron_fire_interop::n8n_workflows_match_node`: the Node peer exited during startup with `listen EADDRINUSE: address already in use 127.0.0.1:40455`, a port race between parallel test binaries. It is not related to voice.
+- **Targeted rerun** (run `20261209T124358Z-824799-9076`, `-E 'test(n8n_workflows_match_node) | test(body_limit_is_nodes_recorded_ceiling) | binary(voice_dark)'`): exit 0, 5 passed, cleanup ok.
+- `cargo fmt --all --check` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo deny check` exit 0.
+- Cleanup: `docker ps -a --filter label=octipus-rust-test=1` and the lane label are empty; no test process references this worktree.
+- Criterion 1 stays with c3815e7e (recorded user decision, partial close). Node recorder not rerun (fixture unchanged since 5bb69cc9).
+
+### Parked follow-ups
+
+- `tests/common/mod.rs` Node peer startup: the chosen port can be taken by another binary before Node binds (`EADDRINUSE` in `cron_fire_interop::n8n_workflows_match_node`); retry on a fresh port.

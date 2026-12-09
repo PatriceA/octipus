@@ -1313,5 +1313,23 @@ mod tests {
             fixture["maxStringLength"].as_u64(),
             Some(super::NODE_BODY_LIMIT as u64)
         );
+        // The recorded statuses, not only the recorded number, must put the
+        // inclusive edge at the constant: limit and below reach the handler,
+        // limit + 1 does not, on both body paths.
+        let limit = super::NODE_BODY_LIMIT as u64;
+        let cases = fixture["cases"].as_array().expect("fixture cases");
+        for route in ["/json", "/text"] {
+            for bytes in [limit, limit + 1] {
+                let case = cases
+                    .iter()
+                    .find(|c| c["route"] == route && c["bytes"].as_u64() == Some(bytes))
+                    .unwrap_or_else(|| panic!("fixture lacks {route} at {bytes} bytes"));
+                assert_eq!(
+                    case["status"].as_u64() == Some(200),
+                    bytes <= limit,
+                    "{route} at {bytes} bytes"
+                );
+            }
+        }
     }
 }
