@@ -572,3 +572,43 @@ async fn benchmark_contended_claims_from_identical_snapshots() {
         "cron claim benchmark: 4 clients, 32 slots, 128 CAS attempts, 32 winners; slowest client {elapsed:?}"
     );
 }
+
+/// The "vector index ensure" sweep runs in Rust's cron loop: its first tick
+/// pins `embeddings.embedding` and builds the HNSW index (Node's cron tick,
+/// with workers off, runs no sweep at all; see the test above).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_cron_loop_runs_the_vector_index_ensure() {
+    let (_pg, _url, db) = start_pg().await;
+    sqlx::query(
+        "INSERT INTO embeddings (id, source_id, content, embedding, model, purpose, content_sha256, embedding_version)
+         VALUES (gen_random_uuid(), gen_random_uuid(), 'fixture', '[0.1,0.2,0.3]'::vector, 'test', 'document', md5('a'), 'test/3')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let cron = tokio::spawn(cron::run_loop(
+        db.clone(),
+        std::sync::Arc::new(octipus_core::config::Env::new()),
+        Duration::from_mins(1),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let built = loop {
+        let valid: Option<bool> = sqlx::query_scalar(
+            "SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+              WHERE c.relname = 'embeddings_vector_idx'",
+        )
+        .fetch_optional(&db)
+        .await
+        .unwrap();
+        if valid == Some(true) || Instant::now() > deadline {
+            break valid;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    cron.abort();
+    assert_eq!(built, Some(true), "first tick builds the HNSW index");
+    assert!(
+        !cron::SWEEPS_NOT_RUN.contains(&"vector index ensure"),
+        "the sweep has a Rust owner now"
+    );
+}
