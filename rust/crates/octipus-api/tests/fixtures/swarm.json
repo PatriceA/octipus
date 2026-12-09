@@ -1,0 +1,476 @@
+{
+  "answers": [
+    {
+      "status": 200,
+      "body": {
+        "nodes": [
+          {
+            "id": "n-root",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": null,
+            "depth": 0,
+            "kind": "root",
+            "role": "general",
+            "expertId": null,
+            "topicPath": "everyday",
+            "subtopic": null,
+            "model": "m",
+            "status": "running",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h0",
+            "taskBriefPreview": null,
+            "result": null,
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": null,
+            "error": null
+          },
+          {
+            "id": "n-a",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": "n-root",
+            "depth": 1,
+            "kind": "agent",
+            "role": "coder",
+            "expertId": null,
+            "topicPath": "coding",
+            "subtopic": null,
+            "model": "m",
+            "status": "running",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h1",
+            "taskBriefPreview": null,
+            "result": null,
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": null,
+            "error": null
+          },
+          {
+            "id": "n-b",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": "n-a",
+            "depth": 2,
+            "kind": "agent",
+            "role": "coder",
+            "expertId": null,
+            "topicPath": "coding",
+            "subtopic": null,
+            "model": "m",
+            "status": "completed",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h2",
+            "taskBriefPreview": null,
+            "result": {
+              "ok": true
+            },
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": null,
+            "error": null
+          }
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "nodes": [
+          {
+            "id": "n-root",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": null,
+            "depth": 0,
+            "kind": "root",
+            "role": "general",
+            "expertId": null,
+            "topicPath": "everyday",
+            "subtopic": null,
+            "model": "m",
+            "status": "running",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h0",
+            "taskBriefPreview": null,
+            "result": null,
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": null,
+            "error": null
+          },
+          {
+            "id": "n-a",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": "n-root",
+            "depth": 1,
+            "kind": "agent",
+            "role": "coder",
+            "expertId": null,
+            "topicPath": "coding",
+            "subtopic": null,
+            "model": "m",
+            "status": "running",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h1",
+            "taskBriefPreview": null,
+            "result": null,
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": null,
+            "error": null
+          },
+          {
+            "id": "n-b",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": "n-a",
+            "depth": 2,
+            "kind": "agent",
+            "role": "coder",
+            "expertId": null,
+            "topicPath": "coding",
+            "subtopic": null,
+            "model": "m",
+            "status": "completed",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h2",
+            "taskBriefPreview": null,
+            "result": {
+              "ok": true
+            },
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": null,
+            "error": null
+          }
+        ]
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "error": "rootSessionId is required"
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "node": {
+          "id": "n-b",
+          "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+          "parentNodeId": "n-a",
+          "depth": 2,
+          "kind": "agent",
+          "role": "coder",
+          "expertId": null,
+          "topicPath": "coding",
+          "subtopic": null,
+          "model": "m",
+          "status": "completed",
+          "tokenCap": 100,
+          "tokensUsed": 0,
+          "wallClockCapMs": 1000,
+          "fanOutCap": 6,
+          "fanOutUsed": 0,
+          "cacheHits": 0,
+          "briefHash": "h2",
+          "taskBriefPreview": null,
+          "result": {
+            "ok": true
+          },
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "completedAt": null,
+          "error": null
+        }
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "node": {
+          "id": "n-root",
+          "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+          "parentNodeId": null,
+          "depth": 0,
+          "kind": "root",
+          "role": "general",
+          "expertId": null,
+          "topicPath": "everyday",
+          "subtopic": null,
+          "model": "m",
+          "status": "running",
+          "tokenCap": 100,
+          "tokensUsed": 0,
+          "wallClockCapMs": 1000,
+          "fanOutCap": 6,
+          "fanOutUsed": 0,
+          "cacheHits": 0,
+          "briefHash": "h0",
+          "taskBriefPreview": null,
+          "result": null,
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "completedAt": null,
+          "error": null
+        }
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "error": "Swarm node not found"
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "status": 404,
+      "body": {
+        "error": "Not authorized"
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "error": "Swarm node not found"
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "cancelled": true,
+        "nodeId": "n-root",
+        "descendantIds": [
+          "n-a",
+          "n-b"
+        ],
+        "stoppedLive": 3
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "cancelled": true,
+        "nodeId": "n-root",
+        "descendantIds": [
+          "n-a",
+          "n-b"
+        ],
+        "stoppedLive": 3
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "cancelled": true,
+        "nodeId": "n-b",
+        "descendantIds": [],
+        "stoppedLive": 1
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "node": {
+          "id": "n-root",
+          "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+          "parentNodeId": null,
+          "depth": 0,
+          "kind": "root",
+          "role": "general",
+          "expertId": null,
+          "topicPath": "everyday",
+          "subtopic": null,
+          "model": "m",
+          "status": "cancelled",
+          "tokenCap": 100,
+          "tokensUsed": 0,
+          "wallClockCapMs": 1000,
+          "fanOutCap": 6,
+          "fanOutUsed": 0,
+          "cacheHits": 0,
+          "briefHash": "h0",
+          "taskBriefPreview": null,
+          "result": null,
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "completedAt": "<stamp>",
+          "error": "cancelled_by_user"
+        }
+      }
+    },
+    {
+      "status": 200,
+      "body": {
+        "nodes": [
+          {
+            "id": "n-b",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": "n-a",
+            "depth": 2,
+            "kind": "agent",
+            "role": "coder",
+            "expertId": null,
+            "topicPath": "coding",
+            "subtopic": null,
+            "model": "m",
+            "status": "completed",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h2",
+            "taskBriefPreview": null,
+            "result": {
+              "ok": true
+            },
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": null,
+            "error": null
+          },
+          {
+            "id": "n-root",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": null,
+            "depth": 0,
+            "kind": "root",
+            "role": "general",
+            "expertId": null,
+            "topicPath": "everyday",
+            "subtopic": null,
+            "model": "m",
+            "status": "cancelled",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h0",
+            "taskBriefPreview": null,
+            "result": null,
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": "<stamp>",
+            "error": "cancelled_by_user"
+          },
+          {
+            "id": "n-a",
+            "rootSessionId": "cccccccc-0000-4000-8000-000000000001",
+            "parentNodeId": "n-root",
+            "depth": 1,
+            "kind": "agent",
+            "role": "coder",
+            "expertId": null,
+            "topicPath": "coding",
+            "subtopic": null,
+            "model": "m",
+            "status": "cancelled",
+            "tokenCap": 100,
+            "tokensUsed": 0,
+            "wallClockCapMs": 1000,
+            "fanOutCap": 6,
+            "fanOutUsed": 0,
+            "cacheHits": 0,
+            "briefHash": "h1",
+            "taskBriefPreview": null,
+            "result": null,
+            "createdAt": "2026-01-02T03:04:05.678Z",
+            "completedAt": "<stamp>",
+            "error": "cancelled_by_user"
+          }
+        ]
+      }
+    }
+  ],
+  "rows": {
+    "swarm": [
+      {
+        "id": "n-a",
+        "error": "cancelled_by_user",
+        "status": "cancelled",
+        "completedAt": true
+      },
+      {
+        "id": "n-b",
+        "error": null,
+        "status": "completed",
+        "completedAt": false
+      },
+      {
+        "id": "n-root",
+        "error": "cancelled_by_user",
+        "status": "cancelled",
+        "completedAt": true
+      },
+      {
+        "id": "n-space",
+        "error": null,
+        "status": "running",
+        "completedAt": false
+      }
+    ],
+    "agents": [
+      {
+        "id": "n-a",
+        "error": "Stopped manually (not in memory)",
+        "status": "stopped"
+      }
+    ]
+  }
+}
