@@ -523,6 +523,7 @@ impl RateLimitManager {
             );
             (rx, id)
         };
+        let _dequeue = Dequeue(sh, provider, id);
         let mut rx = rx;
         let granted =
             if let Ok(Ok(token)) = tokio::time::timeout(wait_duration(timeout), &mut rx).await {
@@ -644,6 +645,25 @@ impl RateLimitManager {
         let mut st = self.shared.lock();
         st.global_max = global_max.unwrap_or(st.global_max);
         st.queue_timeout_ms = queue_timeout_ms.unwrap_or(st.queue_timeout_ms);
+    }
+}
+
+/// Removes a waiter (by id) from a provider's queue when `acquire` ends, also
+/// when it is cancelled: left queued, its token's `Arc<Shared>` would form a
+/// cycle that only a drain breaks, and a full limiter never drains. No-op once
+/// granted or timed out. Created after `rx`, so it drops first: a grant already
+/// sent is then released by the receiver's drop, outside this lock.
+struct Dequeue<'a>(&'a Shared, &'a str, u64);
+
+impl Drop for Dequeue<'_> {
+    fn drop(&mut self) {
+        let Self(shared, provider, id) = *self;
+        let mut st = shared.lock();
+        let l = st.limiter(provider);
+        if let Some(i) = l.queue.iter().position(|w| w.id == id) {
+            // Its token is unheld: dropping it does not lock.
+            l.queue.remove(i);
+        }
     }
 }
 
@@ -816,5 +836,31 @@ mod tests {
         let s = m.stats("p");
         assert_eq!((s.current_concurrency, s.queue_depth), (0, 0));
         assert!(m.acquire("p", Priority::Interactive).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn cancelled_waiter_on_a_full_limiter_frees_the_manager() {
+        let m = RateLimitManager::new(tokio_clock(), None, None);
+        m.update_provider_config(
+            "p",
+            RateLimitOverrides {
+                max_concurrency: Some(0),
+                adaptive: Some(false),
+                ..RateLimitOverrides::default()
+            },
+        );
+        let waiter = tokio::spawn({
+            let m = m.clone();
+            async move { m.acquire("p", Priority::Interactive).await.map(drop) }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(m.stats("p").queue_depth, 1);
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+        // No drain ever runs at zero capacity: only the cancellation dequeues.
+        assert_eq!(m.stats("p").queue_depth, 0);
+        let shared = Arc::downgrade(&m.shared);
+        drop(m);
+        assert!(shared.upgrade().is_none(), "limiter state leaked");
     }
 }
