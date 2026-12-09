@@ -1172,6 +1172,35 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
     pool.close().await;
 }
 
+/// A replay assertion can unwind while Postgres is paused. Both normal and
+/// failing exits must remove that container, without waiting for an unpause.
+#[tokio::test]
+async fn dark_room_paused_database_cleanup_on_success_and_panic() {
+    for fail in [false, true] {
+        let (pg, pool) = start().await;
+        let name = pg.0.clone();
+        pool.close().await;
+        docker(&["pause", &name]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _owned_database = pg;
+            assert!(!fail, "intentional replay failure while database is paused");
+        }));
+        assert_eq!(result.is_err(), fail);
+        let remaining = docker(&[
+            "ps",
+            "-a",
+            "--filter",
+            &format!("name=^{name}$"),
+            "--format",
+            "{{.Names}}",
+        ]);
+        assert!(
+            remaining.trim().is_empty(),
+            "paused database leaked: {remaining}"
+        );
+    }
+}
+
 fn docker(args: &[&str]) -> String {
     let mut cmd = Command::new("docker");
     if args.first() == Some(&"run") {
