@@ -762,3 +762,66 @@ async fn voice_on_racing_close_leaves_no_hold() {
     assert!(!handler.voice_mode(SESSION, ADMIN));
     ws.close(None).await.ok();
 }
+
+/// Queued voice frames from a closed socket cannot create a new hold or
+/// disturb a live peer's hold. Build the futures before closing so FIFO
+/// dispatch and the close hook run in a deterministic order.
+#[tokio::test]
+async fn queued_voice_switch_after_close_preserves_live_peer() {
+    use octipus_api::gateway::MessageHandler;
+    let (_pg, pool) = world().await;
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $2::uuid, 'webchat', 'second')")
+        .bind(MISSING).bind(ADMIN).execute(&pool).await.unwrap();
+    let f = front(&pool, &[("MODULES_ENABLED", "voice")]).await;
+    let handler = f.state.gateway_handler().unwrap();
+    let gateway = f.state.gateway().unwrap();
+    let mut got = vec![];
+    let mut first = open(&f, "admin-token", &mut got).await;
+    let mut second = open(&f, "admin-token", &mut got).await;
+    let contexts = gateway.connections_by_user(ADMIN);
+    assert_eq!(contexts.len(), 2);
+    for context in &contexts {
+        handler
+            .handle(
+                gateway,
+                &context.connection_id,
+                context,
+                json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+    }
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    let closing = &contexts[0];
+    let pending_on = handler
+        .handle(
+            gateway,
+            &closing.connection_id,
+            closing,
+            json!({"type": "voice.set", "sessionId": MISSING, "on": true}),
+        )
+        .unwrap();
+    let pending_off = handler
+        .handle(
+            gateway,
+            &closing.connection_id,
+            closing,
+            json!({"type": "voice.set", "sessionId": MISSING, "on": false}),
+        )
+        .unwrap();
+    gateway.handle_close(&closing.connection_id, Some(1000), Some("queued switch"));
+    pending_on.await.unwrap();
+    pending_off.await.unwrap();
+    assert!(!handler.voice_mode(MISSING, ADMIN));
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    let live = gateway.connections_by_user(ADMIN);
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].voice_session_id.as_deref(), Some(SESSION));
+    gateway.handle_close(&live[0].connection_id, Some(1000), Some("last holder"));
+    assert!(!handler.voice_mode(SESSION, ADMIN));
+    assert!(!handler.voice_mode(MISSING, ADMIN));
+    assert!(gateway.connections_by_user(ADMIN).is_empty());
+    first.close(None).await.ok();
+    second.close(None).await.ok();
+}
