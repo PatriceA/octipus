@@ -220,16 +220,6 @@ impl Dispatcher {
         lock(&self.voice).contains(&(session.to_owned(), user.to_owned()))
     }
 
-    fn set_voice_mode(&self, session: &str, user: &str, on: bool) {
-        let key = (session.to_owned(), user.to_owned());
-        let mut voice = lock(&self.voice);
-        if on {
-            voice.insert(key);
-        } else {
-            voice.remove(&key);
-        }
-    }
-
     fn db(&self) -> Result<(Arc<AppState>, PgPool), String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
         let db = state.db().map_err(|e| e.to_string())?.clone();
@@ -456,10 +446,6 @@ impl Dispatcher {
             );
             return Ok(());
         }
-        // Read the live context: an earlier frame may have moved voice.
-        let previous = gw
-            .with_context(id, |c| c.voice_session_id.clone())
-            .flatten();
         if on
             && !self
                 .settings()
@@ -478,23 +464,41 @@ impl Dispatcher {
             );
             return Ok(());
         }
+        // The awaits above let a close run first. The live context is read
+        // and changed under the voice lock (lock order: voice, then the
+        // registry), which the close hook also holds for its check, so a
+        // closed connection never turns voice mode on and a close never
+        // misses a hold set before it.
+        let user = &ctx.user_id;
+        let mut voice = lock(&self.voice);
         if !on {
-            if previous.as_deref() != Some(session) {
-                return Ok(());
-            }
-            gw.with_context(id, |c| c.voice_session_id = None);
-            if !voice_held_elsewhere(gw, &ctx.user_id, id, session) {
-                self.set_voice_mode(session, &ctx.user_id, false);
+            let cleared = gw
+                .with_context(id, |c| {
+                    let held = c.voice_session_id.as_deref() == Some(session);
+                    if held {
+                        c.voice_session_id = None;
+                    }
+                    held
+                })
+                .unwrap_or(false);
+            if cleared && !voice_held_elsewhere(gw, user, id, session) {
+                voice.remove(&voice_key(session, user));
             }
             return Ok(());
         }
+        // A connection closed during the awaits: Node's handler would not
+        // have run for it; nothing to activate.
+        let Some(previous) =
+            gw.with_context(id, |c| c.voice_session_id.replace(session.to_owned()))
+        else {
+            return Ok(());
+        };
         if let Some(prev) = previous.filter(|p| p != session)
-            && !voice_held_elsewhere(gw, &ctx.user_id, id, &prev)
+            && !voice_held_elsewhere(gw, user, id, &prev)
         {
-            self.set_voice_mode(&prev, &ctx.user_id, false);
+            voice.remove(&voice_key(&prev, user));
         }
-        self.set_voice_mode(session, &ctx.user_id, true);
-        gw.with_context(id, |c| c.voice_session_id = Some(session.to_owned()));
+        voice.insert(voice_key(session, user));
         Ok(())
     }
 
@@ -549,6 +553,10 @@ impl Dispatcher {
             }
         })
     }
+}
+
+fn voice_key(session: &str, user: &str) -> (String, String) {
+    (session.to_owned(), user.to_owned())
 }
 
 /// `voiceHeldElsewhere`: another connection of the user holds `session` in
@@ -761,10 +769,13 @@ pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>) -> Arc<Dispatche
 /// are their owners' (39d40ef0, e9093200).
 impl Dispatcher {
     fn connection_closed(&self, gw: &Arc<Gateway>, ctx: &ConnectionContext) {
-        if let Some(session) = &ctx.voice_session_id
-            && !voice_held_elsewhere(gw, &ctx.user_id, &ctx.connection_id, session)
-        {
-            self.set_voice_mode(session, &ctx.user_id, false);
+        if let Some(session) = &ctx.voice_session_id {
+            // Same lock as `voice_set`: no activation slips in between the
+            // check and the removal.
+            let mut voice = lock(&self.voice);
+            if !voice_held_elsewhere(gw, &ctx.user_id, &ctx.connection_id, session) {
+                voice.remove(&voice_key(session, &ctx.user_id));
+            }
         }
         let resources: Vec<String> = ctx
             .resources

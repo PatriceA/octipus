@@ -734,3 +734,31 @@ async fn ping_round_trip_benchmark() {
     assert!(samples[31] < WAIT);
     ws.close(None).await.unwrap();
 }
+
+/// A close that lands while `voice.set` awaits its session and settings
+/// checks leaves no voice hold behind (review finding on 8c503d55).
+#[tokio::test]
+async fn voice_on_racing_close_leaves_no_hold() {
+    use octipus_api::gateway::MessageHandler;
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[("MODULES_ENABLED", "voice")]).await;
+    let handler = f.state.gateway_handler().unwrap();
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    let context = gateway.connections_by_user(ADMIN).pop().unwrap();
+    // Built, not polled: the frame's awaits run only after the close.
+    let pending = handler
+        .handle(
+            gateway,
+            &context.connection_id,
+            &context,
+            json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+        )
+        .unwrap();
+    gateway.handle_close(&context.connection_id, Some(1000), Some("race"));
+    assert!(gateway.connections_by_user(ADMIN).is_empty());
+    pending.await.unwrap();
+    assert!(!handler.voice_mode(SESSION, ADMIN));
+    ws.close(None).await.ok();
+}
