@@ -517,3 +517,220 @@ async fn chat_frames_reach_the_installed_service() {
     let side = until(&mut ws, &mut got, |v| v["type"] == "chat.delivery").await;
     assert_eq!(side["seen"], json!({"interject": SESSION, "content": "q?"}));
 }
+
+#[tokio::test]
+async fn scoped_connection_refusal_preserves_chat_correlation() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let recorder = Arc::new(Recorder::default());
+    f.state
+        .gateway_handler()
+        .unwrap()
+        .set_chat(recorder.clone());
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    let connection = gateway.connections_by_user(ADMIN).pop().unwrap();
+    // Isolate WS6 dispatch policy from credential validation.
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:read".into()];
+    });
+    for turn in [Some("turn-1"), Some("t"), Some(""), None] {
+        let mut frame = json!({"type": "chat.send", "sessionId": SESSION, "content": "hello"});
+        if let Some(turn) = turn {
+            frame["turnId"] = json!(turn);
+        }
+        send(&mut ws, frame).await;
+        let error = until(&mut ws, &mut got, |v| v["type"] == "error").await;
+        let mut expected = json!({"type": "error", "code": "FORBIDDEN",
+            "message": "API token missing required scope \"api:chat\"", "sessionId": SESSION});
+        if turn == Some("") {
+            expected["code"] = json!("INVALID_MESSAGE");
+            expected["message"] = json!(
+                "Invalid message: turnId — Too small: expected string to have >=1 characters"
+            );
+        }
+        if let Some(turn) = turn {
+            expected["turnId"] = json!(turn);
+        }
+        assert_eq!(error, expected);
+    }
+    for kind in ["chat.steer", "chat.interject"] {
+        send(
+            &mut ws,
+            json!({"type": kind, "sessionId": SESSION, "content": "hello"}),
+        )
+        .await;
+        let error = until(&mut ws, &mut got, |v| v["type"] == "error").await;
+        assert_eq!(error["code"], "FORBIDDEN");
+        assert!(error.get("sessionId").is_none());
+        assert!(error.get("turnId").is_none());
+    }
+    assert!(recorder.0.lock().unwrap().is_empty());
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:chat".into()];
+    });
+    send(
+        &mut ws,
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "allowed"}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["type"] == "chat.delivery").await;
+    assert_eq!(recorder.0.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn voice_switch_and_close_preserve_another_connections_hold() {
+    let (_pg, pool) = world().await;
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $2::uuid, 'webchat', 'second')")
+        .bind(MISSING).bind(ADMIN).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $1::uuid, 'webchat', 'foreign')")
+        .bind(BOB).execute(&pool).await.unwrap();
+    let f = front(&pool, &[("MODULES_ENABLED", "voice")]).await;
+    let handler = f.state.gateway_handler().unwrap();
+    let mut got = vec![];
+    let mut first = open(&f, "admin-token", &mut got).await;
+    let mut second = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    for ws in [&mut first, &mut second] {
+        send(
+            ws,
+            json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+        )
+        .await;
+    }
+    eventually(|| {
+        gateway
+            .connections_by_user(ADMIN)
+            .iter()
+            .filter(|c| c.voice_session_id.as_deref() == Some(SESSION))
+            .count()
+            == 2
+    })
+    .await;
+    send(
+        &mut first,
+        json!({"type": "voice.set", "sessionId": MISSING, "on": true}),
+    )
+    .await;
+    eventually(|| handler.voice_mode(MISSING, ADMIN)).await;
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    // Switching and closing one socket cannot clear another socket's hold.
+    first.close(None).await.unwrap();
+    eventually(|| !handler.voice_mode(MISSING, ADMIN)).await;
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    // An off frame for another owned session must leave the active hold alone.
+    send(
+        &mut second,
+        json!({"type": "voice.set", "sessionId": MISSING, "on": false}),
+    )
+    .await;
+    send(
+        &mut second,
+        json!({"type": "voice.set", "sessionId": BOB, "on": true}),
+    )
+    .await;
+    let error = until(&mut second, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "SESSION_NOT_FOUND");
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    send(
+        &mut second,
+        json!({"type": "voice.set", "sessionId": SESSION, "on": false}),
+    )
+    .await;
+    eventually(|| !handler.voice_mode(SESSION, ADMIN)).await;
+    assert!(!handler.voice_mode(MISSING, ADMIN));
+    second.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn permission_response_enforces_owner_expiry_and_single_resolution() {
+    let (_pg, pool) = world().await;
+    let ids = [
+        "11111111-1111-4111-8111-111111111111",
+        "33333333-3333-4333-8333-333333333333",
+    ];
+    for (id, hours) in [(ids[0], 1), (ids[1], -1)] {
+        sqlx::query("INSERT INTO permission_requests (id, user_id, agent_id, session_id, skill_id, action, context, expires_at) VALUES ($1::uuid, $2::uuid, 'agent-test', $3::uuid, 'shell', 'execute', '{}'::jsonb, now() + make_interval(hours => $4))")
+            .bind(id).bind(ADMIN).bind(SESSION).bind(hours).execute(&pool).await.unwrap();
+    }
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut bob = open(&f, "bob-token", &mut got).await;
+    send(
+        &mut bob,
+        json!({"type": "permission.respond", "requestId": ids[0], "approved": true}),
+    )
+    .await;
+    let error = until(&mut bob, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "PERMISSION_ERROR");
+    until(&mut bob, &mut got, |v| v["type"] == "permission.pending").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(ids[0])
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "pending");
+    let mut admin = open(&f, "admin-token", &mut got).await;
+    send(
+        &mut admin,
+        json!({"type": "permission.respond", "requestId": ids[1], "approved": true}),
+    )
+    .await;
+    let error = until(&mut admin, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "PERMISSION_ERROR");
+    until(&mut admin, &mut got, |v| v["type"] == "permission.pending").await;
+    send(&mut admin, json!({"type": "permission.respond", "requestId": ids[0], "approved": true, "resolution": "once"})).await;
+    // Poll durable state: a pong does not wait for asynchronous permission work.
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let row: (String, Option<String>, Option<String>) = sqlx::query_as("SELECT status, resolved_by::text, resolution FROM permission_requests WHERE id = $1::uuid")
+                .bind(ids[0]).fetch_one(&pool).await.unwrap();
+            if row.0 == "approved" {
+                assert_eq!(row.1.as_deref(), Some(ADMIN));
+                assert_eq!(row.2.as_deref(), Some("once"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    send(
+        &mut admin,
+        json!({"type": "permission.respond", "requestId": ids[0], "approved": false}),
+    )
+    .await;
+    let error = until(&mut admin, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "PERMISSION_ERROR");
+    until(&mut admin, &mut got, |v| v["type"] == "permission.pending").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(ids[0])
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "approved");
+}
+
+#[tokio::test]
+async fn ping_round_trip_benchmark() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let mut samples = Vec::new();
+    for _ in 0..32 {
+        let start = std::time::Instant::now();
+        send(&mut ws, json!({"type": "ping"})).await;
+        until(&mut ws, &mut got, |v| v["type"] == "pong").await;
+        samples.push(start.elapsed());
+    }
+    samples.sort();
+    eprintln!(
+        "gateway ping RTT, 32 sequential samples: p50={:?}, p95={:?}, max={:?}",
+        samples[15], samples[30], samples[31]
+    );
+    // WAIT is a liveness bound, not a hardware-sensitive performance threshold.
+    assert!(samples[31] < WAIT);
+    ws.close(None).await.unwrap();
+}
