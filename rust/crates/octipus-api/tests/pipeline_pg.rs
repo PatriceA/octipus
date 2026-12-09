@@ -9622,6 +9622,104 @@ async fn dark_task_writes_8b_note_line_tick_and_role_turn_on() {
     }
 }
 
+/// Existing enabled hooks win over older disabled rows. Re-enabling after
+/// disabling all chooses the oldest row without overwriting its payload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dark_task_writes_8b_role_enable_selects_existing_hooks_without_crossing_owners() {
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    w.session("role-selection", ALICE, 3_600_000, 0).await;
+    let ids = [
+        "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1",
+        "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2",
+        "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3",
+    ];
+    for (i, id) in ids.iter().enumerate() {
+        w.exec(&format!(
+            "INSERT INTO hooks (id, user_id, name, trigger, trigger_config, action, action_config, is_enabled, created_at, next_run_at)
+             VALUES ('{id}', '{ALICE}', 'Existing {i}', 'heartbeat', '{{\"role\":\"coding\",\"keep\":{i}}}',
+                     'spawn_agent', '{{\"agentPrompt\":\"preserve {i}\"}}', {}, '2020-01-0{}', '2030-01-01')",
+            i != 0, i + 1
+        )).await;
+    }
+    w.exec(&format!(
+        "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, is_enabled)
+         VALUES ('{BOB}', 'Foreign', 'heartbeat', '{{\"role\":\"coding\"}}', 'spawn_agent', '{{}}', false)"
+    )).await;
+    let snapshot = format!(
+        "SELECT jsonb_agg(to_jsonb(h) ORDER BY h.id)::text FROM hooks h WHERE user_id IN ('{ALICE}', '{BOB}')"
+    );
+    let before = w.scalar(&snapshot).await;
+    for (body, expected) in [
+        (
+            json!({ "role": "coding", "enabled": "true" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": "x".repeat(201) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "role": "coding", "enabled": true, "pipelineTemplate": "does-not-exist" }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, _, kind) = role_put(&w, "Bearer role-selection", body).await;
+        assert_eq!((status, kind), (expected, None));
+        assert_eq!(w.scalar(&snapshot).await, before, "refusal mutated hooks");
+    }
+    for _ in 0..2 {
+        let (status, body, kind) = role_put(
+            &w,
+            "Bearer role-selection",
+            json!({ "role": "coding", "enabled": true }),
+        )
+        .await;
+        assert_eq!((status, kind), (StatusCode::OK, None));
+        assert_eq!(body["hookId"], ids[1]);
+        assert_eq!(
+            w.scalar(&snapshot).await,
+            before,
+            "enabled hook was rewritten"
+        );
+    }
+    let (status, _, _) = role_put(
+        &w,
+        "Bearer role-selection",
+        json!({ "role": "coding", "enabled": false }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body, _) = role_put(
+        &w,
+        "Bearer role-selection",
+        json!({ "role": "coding", "enabled": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["hookId"], ids[0]);
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM hooks WHERE user_id = '{ALICE}' AND is_enabled"
+        ))
+        .await
+        .as_deref(),
+        Some("1")
+    );
+    assert_eq!(w.scalar(&format!(
+        "SELECT concat_ws('|', name, action_config->>'agentPrompt', trigger_config->>'keep', next_run_at < '2030-01-01') FROM hooks WHERE id = '{}'", ids[0]
+    )).await.as_deref(), Some("Existing 0|preserve 0|0|t"));
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT is_enabled::text FROM hooks WHERE user_id = '{BOB}' AND name = 'Foreign'"
+        ))
+        .await
+        .as_deref(),
+        Some("false")
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)] // One database: every 3j-3b-8b write, its push, audit and hand-over.
 async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {

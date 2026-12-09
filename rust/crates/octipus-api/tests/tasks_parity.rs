@@ -13,8 +13,9 @@
 //!
 //! Deliberate differences are checked by Rust-only tests below: a database
 //! error answers `Task query failed.` (known issue #10), `dueToday` ends in
-//! the user's zone, and the unported paths (a space turn, `todos_from_note`,
-//! the note-line tick, which is recorded as owed) say so.
+//! the user's zone, and the unported paths (a space turn, `todos_from_note`)
+//! say so. Personal note-line ticks also run against
+//! Node below, including Markdown boundaries and unchanged lines.
 //!
 //! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
 //! comparison also needs the repository's `node_modules`.
@@ -1089,6 +1090,81 @@ async fn a_completed_line_todo_ticks_its_line() {
         state().await,
         ["- [ ] From a line ^todo-abc123 true", "- [ ] attached -"]
     );
+}
+
+/// Compare persisted note bodies as well as tool replies. A response-only
+/// comparison would miss a dropped tick, a changed fenced example or a
+/// pending tick that was never cleared. Both sides use isolated databases.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn note_line_close_and_reopen_match_node_at_markdown_boundaries() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let state_sql = "SELECT jsonb_build_object(
+        'body', body, 'sha', body_sha256, 'tags', tags,
+        'validSha', body_sha256 = encode(sha256(body::bytea), 'hex'),
+        'pending', (SELECT pending_checked FROM task_note_links
+                    WHERE task_id = $1::uuid AND note_id = notes.id))::text
+        FROM notes WHERE id = $2::uuid";
+    for (body, closed) in [
+        (
+            "# Grüße 🐙\n> 2) [ ] café ^todo-abc123\n- [ ] copy ^todo-abc123\n- [ ] stray ^todo-zzz999\n```\n- [ ] sample ^todo-abc123\n```",
+            "# Grüße 🐙\n> 2) [x] café ^todo-abc123\n- [ ] copy\n- [ ] stray\n```\n- [ ] sample ^todo-abc123\n```",
+        ),
+        ("- [ ] missing ^todo-def456", "- [ ] missing ^todo-def456"),
+        (
+            "~~~\n- [ ] example ^todo-abc123\n~~~",
+            "~~~\n- [ ] example ^todo-abc123\n~~~",
+        ),
+        (
+            "- [ ] CRLF ^todo-abc123\r\nplain",
+            "- [ ] CRLF ^todo-abc123\r\nplain",
+        ),
+    ] {
+        for db in [&node_db, &rust_db] {
+            sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex'), tags = '{keep}' WHERE id = $2::uuid")
+                .bind(body).bind(N1).execute(db).await.unwrap();
+            sqlx::query(
+                "UPDATE tasks SET status = 'open', completed_at = NULL WHERE id = $1::uuid",
+            )
+            .bind(t(2))
+            .execute(db)
+            .await
+            .unwrap();
+            sqlx::query("UPDATE task_note_links SET pending_checked = false WHERE task_id = $1::uuid AND note_id = $2::uuid")
+                .bind(t(2)).bind(N1).execute(db).await.unwrap();
+        }
+        for (status, expected) in [("done", closed), ("open", body), ("in_progress", body)] {
+            let call = op("update_task", json!({ "id": t(2), "status": status }));
+            let want = node(&node_url, std::slice::from_ref(&call));
+            let got = rust(&rust_db, std::slice::from_ref(&call)).await;
+            assert_eq!(mask(&json!(got)), mask(&json!(want)), "{status}: {body}");
+            let mut states = Vec::new();
+            for db in [&node_db, &rust_db] {
+                let raw = sqlx::query_scalar::<_, String>(state_sql)
+                    .bind(t(2))
+                    .bind(N1)
+                    .fetch_one(db)
+                    .await
+                    .unwrap();
+                states.push(serde_json::from_str::<Value>(&raw).unwrap());
+            }
+            assert_eq!(states[1], states[0], "{status}: {body}");
+            // After a real save duplicate and stray markers stay removed.
+            let expected = if status == "done" || body == closed {
+                expected.to_owned()
+            } else {
+                closed.replacen("[x]", "[ ]", 1)
+            };
+            assert_eq!(states[1]["body"], expected, "{status}: {body}");
+            assert_eq!(states[1]["validSha"], true);
+            assert_eq!(states[1]["tags"], json!(["keep"]));
+            assert_eq!(states[1]["pending"], Value::Null);
+        }
+    }
+    node_db.close().await;
+    rust_db.close().await;
 }
 
 /// Every public mutation must scope its lookup before writing or emitting
