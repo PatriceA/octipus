@@ -1,0 +1,42 @@
+{
+  "node": "v26.13.0",
+  "maxStringLength": 536870888,
+  "cases": [
+    {
+      "route": "/json",
+      "bytes": 134217729,
+      "status": 200,
+      "answer": "{\"audioLength\":134217717}"
+    },
+    {
+      "route": "/text",
+      "bytes": 134217729,
+      "status": 200,
+      "answer": "{\"length\":134217729}"
+    },
+    {
+      "route": "/json",
+      "bytes": 536870888,
+      "status": 200,
+      "answer": "{\"audioLength\":536870876}"
+    },
+    {
+      "route": "/text",
+      "bytes": 536870888,
+      "status": 200,
+      "answer": "{\"length\":536870888}"
+    },
+    {
+      "route": "/json",
+      "bytes": 536870889,
+      "status": 422,
+      "answer": "{\"error\":\"Internal server error\"}"
+    },
+    {
+      "route": "/text",
+      "bytes": 536870889,
+      "status": 500,
+      "answer": "{\"error\":\"Internal server error\"}"
+    }
+  ]
+}

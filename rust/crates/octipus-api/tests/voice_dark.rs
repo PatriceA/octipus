@@ -201,86 +201,84 @@ async fn voice_schema_boundaries_precede_admin_denial_and_do_not_write_models() 
     drop(pg);
 }
 
+/// Differential: every body size Node's HTTP layer handed to its route in
+/// `voice_body_limit_fixture.json` (recorded by `voice_body_limit_record.ts`)
+/// reaches the Rust voice handler too. Sizes at or above V8's string ceiling
+/// are left to the recording: half a GiB per request is too much for nextest.
 #[tokio::test]
-async fn voice_bodies_above_axum_default_reach_the_handler() {
+async fn voice_bodies_node_accepts_reach_the_handler() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("voice_body_limit_fixture.json")).unwrap();
+    let ceiling = fixture["maxStringLength"].as_u64().unwrap();
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool, false).await;
     let app = app(&pool, true);
-    // 3 MiB of base64 audio: axum's 2 MiB default answered 413, Bun takes up to 128 MiB.
-    let audio = "A".repeat(3 * 1024 * 1024);
-    for (method, path, body) in [
-        (
-            "POST",
-            "/api/voice/transcribe",
-            json!({"audio": audio, "format": "wav", "model": "admin-only-engine"}),
-        ),
-        (
-            "PUT",
-            "/api/voice/profiles/Big",
-            json!({"clip": {"data": audio, "mimeType": "audio/wav"}}),
-        ),
-    ] {
-        let (status, answer) = call(&app, method, path, true, body).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {answer}");
-        assert!(answer["error"].is_string(), "{path}: {answer}");
-    }
-    pool.close().await;
-    drop(pg);
-}
-
-/// No Content-Length: exercise the streamed-body limit, including its inclusive edge.
-#[tokio::test]
-async fn voice_streamed_bodies_enforce_the_exact_node_limit() {
-    const LIMIT: usize = 128 * 1024 * 1024;
-    const CHUNK: &[u8] = &[b'!'; 64 * 1024];
-    let (pg, _, pool) = common::start_pg().await;
-    seed(&pool, true).await;
-    let app = app(&pool, true);
-    for (method, path, at_limit, over_limit) in [
-        (
-            "POST",
-            "/api/voice/transcribe",
-            StatusCode::UNPROCESSABLE_ENTITY,
-            StatusCode::PAYLOAD_TOO_LARGE,
-        ),
-        (
-            "PUT",
-            "/api/voice/profiles/Big",
-            StatusCode::UNPROCESSABLE_ENTITY,
-            StatusCode::PAYLOAD_TOO_LARGE,
-        ),
-        (
-            "POST",
-            "/api/voice/webhook/disabled",
-            StatusCode::OK,
-            StatusCode::UNPROCESSABLE_ENTITY,
-        ),
-        (
-            "POST",
-            "/api/voice/webhook/disabled/status",
-            StatusCode::OK,
-            StatusCode::UNPROCESSABLE_ENTITY,
-        ),
-    ] {
-        for (extra, expected) in [(0, at_limit), (1, over_limit)] {
-            let chunks = (0..LIMIT / CHUNK.len())
-                .map(|_| Ok::<_, std::io::Error>(axum::body::Bytes::from_static(CHUNK)))
-                .chain((0..extra).map(|_| Ok(axum::body::Bytes::from_static(b"!"))));
+    let mut checked = 0;
+    for case in fixture["cases"].as_array().unwrap() {
+        let bytes = case["bytes"].as_u64().unwrap();
+        if bytes >= ceiling {
+            continue;
+        }
+        assert_eq!(case["status"], 200, "Node refused {case}");
+        let size = usize::try_from(bytes).unwrap();
+        // Each answer comes from the handler, not a size refusal (413):
+        // transcribe passes validation and stops at the member's admin denial,
+        // the profile clip exceeds Node's own `maxLength: 14_000_000` (422),
+        // the raw webhooks answer for the disabled provider.
+        let targets: &[(&str, &str, &str, &str, StatusCode)] = if case["route"] == "/json" {
+            &[
+                (
+                    "POST",
+                    "/api/voice/transcribe",
+                    r#"{"format":"wav","model":"admin-only-engine","audio":""#,
+                    r#""}"#,
+                    StatusCode::FORBIDDEN,
+                ),
+                (
+                    "PUT",
+                    "/api/voice/profiles/Big",
+                    r#"{"clip":{"mimeType":"audio/wav","data":""#,
+                    r#""}}"#,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ),
+            ]
+        } else {
+            &[
+                (
+                    "POST",
+                    "/api/voice/webhook/disabled",
+                    "",
+                    "",
+                    StatusCode::OK,
+                ),
+                (
+                    "POST",
+                    "/api/voice/webhook/disabled/status",
+                    "",
+                    "",
+                    StatusCode::OK,
+                ),
+            ]
+        };
+        for &(method, path, head, tail, expected) in targets {
+            let mut body = vec![b'A'; size];
+            body[..head.len()].copy_from_slice(head.as_bytes());
+            body[size - tail.len()..].copy_from_slice(tail.as_bytes());
             let mut req = Request::builder()
                 .method(method)
                 .uri(path)
                 .header("content-type", "application/json")
                 .header("authorization", "Bearer voice-qa")
-                .body(Body::from_stream(futures_util::stream::iter(chunks)))
+                .body(Body::from(body))
                 .unwrap();
             req.extensions_mut()
                 .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
             let res = app.clone().oneshot(req).await.unwrap();
-            // JSON extractors and the webhook's raw reader both accept the
-            // inclusive edge, then reject one extra byte through their own errors.
-            assert_eq!(res.status(), expected, "{path}, extra bytes: {extra}");
+            assert_eq!(res.status(), expected, "{path}, {size} bytes");
+            checked += 1;
         }
     }
+    assert_eq!(checked, 4, "fixture lost its below-ceiling cases");
     pool.close().await;
     drop(pg);
 }

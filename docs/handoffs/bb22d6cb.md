@@ -239,3 +239,25 @@ sys.exit(code)' <inner command>
 - Criteria 2 and 3 remain met. Criterion 1 stays transferred to `c3815e7e` under the recorded partial-close decision. No new differential compare was run: previous actual exit 1 and capability-digest evidence remain above; this stage changed only tests. No zero-diff claim.
 - Current plan lookup still shows `bb22d6cb` running and `c9764a53.dependsOn` missing `c3815e7e`. Coordinator must apply the recorded answer: close `bb22d6cb` partially and add `c3815e7e` to `c9764a53` prerequisites. Do not ask the settled question again.
 - Voice remains dark; native registry, conformance baselines, Node reference and deferred engine/session/media scope are unchanged. `59173bd0` retains that deferred runtime work.
+
+## Address Review 2 — body limit taken from Node, not Bun (2026-12-09, base 6b21f8df)
+
+Review finding: the 128 MiB cap came from Bun's default `maxRequestBodySize`, but the current Node reference runs on `@hono/node-server`, which sets no body limit.
+
+- **Node's real ceiling, recorded.** `rust/crates/octipus-api/tests/voice_body_limit_record.ts` serves Octipus's own HTTP layer (`src/api/http`, `listen` on `@hono/node-server`) with the two body paths the voice routes use: the global parse into a `t.Object` body (as `/transcribe` and `PUT /profiles/:name`) and `type: 'text'` with `request.text()` (as both carrier webhooks). It writes `voice_body_limit_fixture.json` (Node v26.13.0). Both paths read the body as one string, so V8's `buffer.constants.MAX_STRING_LENGTH` (536870888) is the ceiling, inclusive: 134217729 and 536870888 bytes reach the handler (200) on both paths; 536870889 bytes answer 422 on the parsed path and 500 on the text path.
+- **Rust limit** (`rust/crates/octipus-api/src/routes/voice/mod.rs`): `NODE_BODY_LIMIT` is now 536870888, used by the `DefaultBodyLimit` layer on every `/api/voice/*` route and by the webhook's raw read. Unit test `routes::voice::tests::body_limit_is_nodes_recorded_ceiling` asserts it equals the fixture's `maxStringLength`.
+- **Differential test** (`rust/crates/octipus-api/tests/voice_dark.rs`): `voice_bodies_node_accepts_reach_the_handler` replaces `voice_bodies_above_axum_default_reach_the_handler` and `voice_streamed_bodies_enforce_the_exact_node_limit` (both asserted the Bun number). For every fixture case below the ceiling it sends the same size to the Rust voice routes and expects the handler's answer, not 413: `transcribe` 403 (member admin denial after validation), profile PUT 422 (Node's own clip `maxLength: 14_000_000`), both webhooks 200 for the disabled provider. With the constant set back to 128 MiB the test fails: `/api/voice/transcribe, 134217729 bytes`, `left: 413`, `right: 403`.
+
+### Deviations
+
+- Above the ceiling Rust answers 413 on parsed routes (Node 422) and 422 on the webhooks (Node 500). Only bodies over 512 MiB are affected. Recorded, not aligned.
+- The Rust limit counts bytes; Node's ceiling counts UTF‑16 units after decoding, so a non-ASCII body slightly above 536870888 bytes still passes Node. Marked `ponytail:` at the constant. Base64 audio and carrier webhooks are ASCII.
+- The Rust test does not send bodies at or above the ceiling (half a GiB per request is too much under nextest); the inclusive edge is proven on the Node side by the fixture and on the Rust side by the constant check.
+
+### Parked follow-ups
+
+- `routes/voice/mod.rs`: answer 422/500 instead of 413/422 above V8's string ceiling, if a client ever relies on it.
+
+### Gates (from `rust/`)
+
+`cargo fmt --all --check` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo deny check` exit 0 (advisories, bans, licenses, sources ok); `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast` (run `20261209T122403Z-354929-25858`) exit 0, 504 passed, 2 skipped, cleanup ok. Node recorder: `TSX_TSCONFIG_PATH=tsconfig.json node_modules/.bin/tsx --import ./scripts/md-loader.mjs rust/crates/octipus-api/tests/voice_body_limit_record.ts` exit 0. Full workspace not rerun; the earlier exit-100 record (owner 700073d6) stands. Criterion 1 stays with c3815e7e.

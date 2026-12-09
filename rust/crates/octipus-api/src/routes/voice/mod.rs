@@ -63,15 +63,19 @@ pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
         ("/api/voice/calls", get(list_calls)),
         ("/api/voice/telephony/health", get(telephony_health)),
     ];
-    // axum's own 2 MiB default would refuse base64 recordings and clips Node takes.
+    // axum's own 2 MiB default would refuse base64 recordings Node takes.
     routes
         .into_iter()
         .map(|(path, r)| (path, r.layer(DefaultBodyLimit::max(NODE_BODY_LIMIT))))
         .collect()
 }
 
-/// Bun's default `maxRequestBodySize`; Node's server sets none of its own.
-const NODE_BODY_LIMIT: usize = 128 * 1024 * 1024;
+/// Node (`@hono/node-server`) sets no body limit; its HTTP layer reads every
+/// body as one string, so V8's `MAX_STRING_LENGTH` is the real ceiling,
+/// inclusive (recorded in `tests/voice_body_limit_fixture.json`).
+// ponytail: counted in bytes; Node counts UTF-16 units after decoding, so
+// non-ASCII bodies slightly above this still pass Node. Base64 audio is ASCII.
+const NODE_BODY_LIMIT: usize = 536_870_888;
 
 // ── request schemas (Elysia `t`) ────────────────────────────────────────
 
@@ -1296,4 +1300,18 @@ pub(crate) async fn media_socket(
     });
     res.extensions_mut().insert(RouteKind::Native);
     res
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn body_limit_is_nodes_recorded_ceiling() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/voice_body_limit_fixture.json"))
+                .expect("fixture parses");
+        assert_eq!(
+            fixture["maxStringLength"].as_u64(),
+            Some(super::NODE_BODY_LIMIT as u64)
+        );
+    }
 }
