@@ -264,7 +264,37 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         path,
         group: Some("tasks"),
     };
+    let in_group = |method, path, group| NativeRoute {
+        method,
+        path,
+        group: Some(group),
+    };
     vec![
+        // Personal scope only: a request in a space is Node's (`notes::node_scope`).
+        (
+            in_group("POST", "/api/notes/{id}/merge", "notes"),
+            post(routes::notes::merge),
+        ),
+        (
+            in_group(
+                "POST",
+                "/api/notes/{id}/revisions/{revisionId}/restore",
+                "notes",
+            ),
+            post(routes::notes::revisions),
+        ),
+        (
+            in_group("POST", "/api/notes/proposals/{proposalId}/accept", "notes"),
+            post(routes::notes::revisions),
+        ),
+        (
+            in_group("POST", "/api/notes/proposals/{proposalId}/reject", "notes"),
+            post(routes::notes::revisions),
+        ),
+        (
+            in_group("POST", "/api/skills/reload-mounted", "skills"),
+            post(routes::skills::reload_mounted),
+        ),
         (
             route("POST", "/api/tasks/lists"),
             post(routes::tasks::create_list),
