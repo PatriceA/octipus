@@ -11056,6 +11056,75 @@ async fn dark_task_writes_8b_racing_line_creates_leave_one_todo() {
     );
 }
 
+/// Anchor uniqueness belongs to one note, while unanchored links may repeat.
+#[tokio::test]
+async fn dark_task_writes_8b_anchor_uniqueness_is_scoped_to_its_note() {
+    const FIRST: &str = "d5d5d5d5-d5d5-4d5d-8d5d-d5d5d5d5d5d5";
+    const SECOND: &str = "d6d6d6d6-d6d6-4d6d-8d6d-d6d6d6d6d6d6";
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool, &["tasks"]);
+    seed(&w).await;
+    for (id, slug) in [(FIRST, "first"), (SECOND, "second")] {
+        w.exec(&format!(
+            "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256)
+             VALUES ('{id}', '{ALICE}', NULL, '{slug}', 'Anchor scope', 'x', encode(sha256('x'), 'hex'))"
+        ))
+        .await;
+    }
+    w.session("anchor-scope", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer anchor-scope")];
+    let mut ids = std::collections::BTreeSet::new();
+    for (note, anchor) in [
+        (FIRST, json!("line01")),
+        (SECOND, json!("line01")),
+        (FIRST, json!("line02")),
+        (FIRST, Value::Null),
+        (FIRST, Value::Null),
+    ] {
+        let mut request = json!({ "title": "Anchor scope", "noteId": note });
+        if !anchor.is_null() {
+            request["noteAnchor"] = anchor.clone();
+        }
+        let (status, body, kind) = w.call_json("POST", "/api/tasks", &auth, &request).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        assert_eq!(body["linkedNotes"][0]["id"], note);
+        assert_eq!(body["linkedNotes"][0]["anchor"], anchor);
+        assert!(ids.insert(body["id"].as_str().unwrap().to_owned()));
+    }
+    let snapshot = format!(
+        "SELECT (SELECT count(*) FROM tasks WHERE user_id = '{ALICE}')::text || '/' ||
+                (SELECT count(*) FROM task_note_links)::text || '/' ||
+                (SELECT count(*) FROM audit_log WHERE action = 'task_mutated'
+                 AND details->>'op' = 'create' AND user_id = '{ALICE}')::text"
+    );
+    assert_eq!(w.scalar(&snapshot).await.as_deref(), Some("5/5/5"));
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &auth,
+            &json!({ "title": "Duplicate", "noteId": FIRST, "noteAnchor": "line01" }),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+    assert_eq!(body["code"], "anchor_taken");
+    assert_eq!(w.scalar(&snapshot).await.as_deref(), Some("5/5/5"));
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &auth,
+            &json!({ "title": "Invalid anchor", "noteId": FIRST, "noteAnchor": null }),
+        )
+        .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::UNPROCESSABLE_ENTITY, None),
+        "{body}"
+    );
+    assert_eq!(w.scalar(&snapshot).await.as_deref(), Some("5/5/5"));
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // Isolated database exercises request boundaries and side effects together.
 async fn dark_task_write_boundaries_reject_invalid_inputs_without_side_effects() {
