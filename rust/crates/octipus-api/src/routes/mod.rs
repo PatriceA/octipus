@@ -31,6 +31,7 @@ pub(crate) mod tools;
 pub(crate) mod trajectories;
 pub(crate) mod vault;
 pub(crate) mod verification;
+pub(crate) mod voice;
 pub(crate) mod workspace;
 pub(crate) mod workspaces;
 

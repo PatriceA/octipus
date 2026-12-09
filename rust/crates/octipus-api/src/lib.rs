@@ -1107,6 +1107,11 @@ pub fn router(state: Arc<AppState>) -> Router {
     if dark_ws {
         dark = dark.route("/ws/browser-bridge", get(gateway::bridge_socket));
     }
+    if state.is_dark("voice") {
+        dark = dark
+            .route("/voice", get(routes::voice::voice_socket))
+            .route("/voice/media/{provider}", get(routes::voice::media_socket));
+    }
     for (path, handler) in dark_api_routes(&state) {
         let handler = handler
             .route_layer(middleware::from_fn_with_state(
@@ -1246,6 +1251,9 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             ("/api/gateway/events/stats", get(g::event_stats)),
             ("/api/gateway/adapters", get(g::adapters)),
         ]);
+    }
+    if state.native.is_some() && state.is_dark("voice") {
+        dark_api.extend(routes::voice::api_routes());
     }
     if state.native.is_some() && state.is_dark("swarm") {
         use routes::swarm as s;

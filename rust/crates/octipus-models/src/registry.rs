@@ -549,7 +549,14 @@ impl ModelRegistry {
     /// and every topic key (a cached topic row carries the changed flags).
     /// Node's in-process `notifyCapabilitiesChanged` has no cross-process
     /// equivalent yet.
-    async fn invalidate_node_cache(&self, name: &str, model_id: &str) -> Result<(), sqlx::Error> {
+    ///
+    /// # Errors
+    /// A `kv_store` delete failing.
+    pub async fn invalidate_node_cache(
+        &self,
+        name: &str,
+        model_id: &str,
+    ) -> Result<(), sqlx::Error> {
         for key in [
             format!("model:{name}"),
             format!("model:mid:{model_id}"),
