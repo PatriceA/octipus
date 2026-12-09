@@ -309,6 +309,63 @@ async fn dark_gateway_routes_read_the_rust_socket_layer() {
     pool.close().await;
 }
 
+/// The criterion-2 switch (all eight groups plus `gateway` named) mounts only
+/// swarm and gateway: the six groups deferred to e10bac8d answer exactly as
+/// with no dark group (still Node's), and each switch mounts only its own
+/// group's routes.
+#[tokio::test]
+async fn dark_switch_mounts_only_ported_groups() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let all = app(
+        &pool,
+        &[
+            "chat", "sessions", "agents", "swarm", "gateway", "roles", "tools", "topics",
+        ],
+    );
+    let off = app(&pool, &[]);
+    let nodes = format!("/api/swarm/nodes?rootSessionId={CHAT}");
+    for path in [
+        "/api/chat",
+        "/api/sessions",
+        "/api/agents",
+        "/api/roles",
+        "/api/tools",
+        "/api/topics",
+    ] {
+        assert_eq!(
+            call(&all, "GET", path, Some("admin")).await,
+            call(&off, "GET", path, Some("admin")).await,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        call(&all, "GET", &nodes, Some("admin")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&all, "GET", "/api/gateway/status", Some("admin"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    // Not dark: the other switch's routes stay with Node (nothing listens: 502).
+    let swarm = app(&pool, &["swarm"]);
+    let gateway = app(&pool, &["gateway"]);
+    assert_eq!(
+        call(&swarm, "GET", "/api/gateway/status", Some("admin"))
+            .await
+            .0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        call(&gateway, "GET", &nodes, Some("admin")).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn dark_swarm_list_caps_at_500_newest_and_keeps_detail() {
     let (pg, _url, pool) = common::start_pg().await;
