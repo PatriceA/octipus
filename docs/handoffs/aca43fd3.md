@@ -291,3 +291,25 @@ same panic at the same line with a sub-5 s delay.
   overtake the pending subscribe, then `RATE_LIMITED`. After the unpause,
   `subscribed` and then `room.presence` for the room still arrive. The held
   database makes the ordering deterministic. No assertion depends on time.
+
+## Gate record — retry
+
+Tested commit `914b691f` (regression and handoff above). This record follows
+it in a documentation-only commit. All commands ran from `rust/`:
+
+| Command | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo nextest run -p octipus-api --test pipeline_pg dark_room` | 0 | 5 passed, 69 skipped |
+| `scripts/gate-run.sh start` (`cargo nextest run --workspace --no-fail-fast`), run `20261209T021242Z-2991587-2843` | 0 | `1941 tests run: 1941 passed (3 slow), 43 skipped`; cleanup ok |
+
+The full gate ran with `TMPDIR`, `TEMP` and `TMP` set to a short scratch
+directory made by Python's `tempfile.mkdtemp`. The directory was removed
+afterwards. In that run the replay passed in 19.860 s and the new race
+regression in 14.395 s.
+
+After the run, `docker ps -a --filter label=octipus-rust-test=1` and the
+run's `octipus-gate-run` label each returned no containers. No process
+referencing the worktree remained apart from the agent session itself.
