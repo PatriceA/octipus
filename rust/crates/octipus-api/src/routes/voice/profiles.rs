@@ -144,6 +144,24 @@ fn audio_extension(mime: &str) -> String {
     known.to_owned()
 }
 
+/// Demuxers of real audio/video containers (`MEDIA_DEMUXERS`, src/voice/ffmpeg.ts).
+const MEDIA_DEMUXERS: &str = "wav,mp3,ogg,flac,aac,amr,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,asf,caf,aiff,au,w64,mpegts,mpeg,flv";
+
+/// `safeInput`: ffmpeg reads `path` and nothing else. The demuxer whitelist
+/// keeps a `.wav` that is really an HLS playlist from opening other files;
+/// the protocol whitelist keeps ffmpeg on the local file. `path` is absolute
+/// (temp dir), so it is never read as an option.
+fn safe_input(path: &std::path::Path) -> [&std::ffi::OsStr; 6] {
+    [
+        "-protocol_whitelist".as_ref(),
+        "file".as_ref(),
+        "-format_whitelist".as_ref(),
+        MEDIA_DEMUXERS.as_ref(),
+        "-i".as_ref(),
+        path.as_os_str(),
+    ]
+}
+
 /// `normalizeClip`: mono 16-bit WAV, at most 20 s, through ffmpeg; without
 /// ffmpeg a WAV is taken as it is.
 // ponytail: Node downmixes and cuts a WAV itself when ffmpeg is missing
@@ -172,8 +190,8 @@ async fn normalize_clip(data: &[u8], mime: &str) -> Result<Vec<u8>, String> {
             .await
             .map_err(|e| fail(&e))?;
         let status = tokio::process::Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
-            .arg(&source)
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
+            .args(safe_input(&source))
             .args([
                 "-t",
                 &MAX_CLIP_SECONDS.to_string(),
@@ -450,6 +468,29 @@ pub(crate) async fn clip(profile: &Profile) -> Result<Option<(Vec<u8>, String)>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffmpeg_reads_only_the_local_clip_through_media_demuxers() {
+        let args: Vec<_> = safe_input(std::path::Path::new("/tmp/x/in.wav"))
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args[..5],
+            [
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                MEDIA_DEMUXERS,
+                "-i"
+            ]
+        );
+        assert_eq!(args[5], "/tmp/x/in.wav");
+        let demuxers: Vec<_> = MEDIA_DEMUXERS.split(',').collect();
+        for refused in ["hls", "concat", "image2", "lavfi", "data", "tty"] {
+            assert!(!demuxers.contains(&refused), "{refused}");
+        }
+    }
 
     #[test]
     fn names_and_clip_files() {

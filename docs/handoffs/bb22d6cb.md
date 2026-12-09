@@ -165,3 +165,12 @@ Runtime API removes scratch on normal completion; gate-run kills its process tre
 Review six tests and scoped green gates; preserve literal failed conformance/full-workspace results. Keep item partial until c3815e7e reconciles baseline, and keep 59173bd0 before joint native flip. cc93f6de owns full-workspace synchronization failure. No baseline re-record or native-routes flip in this lane. No push or GitHub actions.
 
 Final teardown verification: all 13 detached runs report cleanup=ok. Docker query filtered to this stage's run labels returned "owned containers remaining: []"; process query returned "worktree processes remaining: []". OCTIPUS_LANE_ID was unset, so ownership was checked by octipus-gate-run labels. No arena containers touched.
+
+## Address Review
+
+Both review findings are fixed.
+
+- **FFmpeg input restrictions** (`rust/crates/octipus-api/src/routes/voice/profiles.rs`): clip normalisation now passes `safe_input` before the source file, as Node's `safeInput` in `src/voice/ffmpeg.ts` does: `-protocol_whitelist file -format_whitelist <MEDIA_DEMUXERS> -i <absolute path>`. The demuxer list is copied from Node. Regression test `ffmpeg_reads_only_the_local_clip_through_media_demuxers` checks the argument order and that `hls`, `concat`, `image2`, `lavfi`, `data` and `tty` are not allowed. The local ffmpeg build already refuses a disguised HLS playlist without the whitelist, so a behavioural test could not tell the two versions apart.
+- **Request body limit** (`rust/crates/octipus-api/src/routes/voice/mod.rs`): every `/api/voice/*` route carries `DefaultBodyLimit::max(NODE_BODY_LIMIT)`, which is 128 MiB, Bun's default `maxRequestBodySize`. Node does not set a limit of its own. Without it, axum's 2 MiB default answered 413 to base64 recordings and clips that Node accepts. The telephony webhook reads its raw body up to the same limit, where it previously used 16 MiB. Regression test `voice_bodies_above_axum_default_reach_the_handler` (`tests/voice_dark.rs`) sends 3 MiB to `transcribe` and `profiles/{name}`. Without the fix it failed with `left: 413`; with the fix it passes.
+
+Gates (from `rust/`): `cargo fmt --all --check` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo deny check` exit 0; `cargo nextest run -p octipus-api --no-fail-fast` exit 0, 503 passed, 2 skipped. The voice conformance compare was not rerun: neither change affects a recorded scenario. Criterion 1 status is unchanged and still belongs to c3815e7e.

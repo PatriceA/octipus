@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, Path, RawQuery, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -37,7 +38,7 @@ use crate::{AppState, RouteKind, proxy_fallback};
 
 /// The `/api/voice/*` routes, mounted dark under the pipeline.
 pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
-    vec![
+    let routes = vec![
         ("/api/voice/transcribe", post(transcribe)),
         ("/api/voice/speak", post(speak)),
         ("/api/voice/voices", get(voices)),
@@ -61,8 +62,16 @@ pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
         ("/api/voice/webhook/{provider}/status", post(webhook_status)),
         ("/api/voice/calls", get(list_calls)),
         ("/api/voice/telephony/health", get(telephony_health)),
-    ]
+    ];
+    // axum's own 2 MiB default would refuse base64 recordings and clips Node takes.
+    routes
+        .into_iter()
+        .map(|(path, r)| (path, r.layer(DefaultBodyLimit::max(NODE_BODY_LIMIT))))
+        .collect()
 }
+
+/// Bun's default `maxRequestBodySize`; Node's server sets none of its own.
+const NODE_BODY_LIMIT: usize = 128 * 1024 * 1024;
 
 // ── request schemas (Elysia `t`) ────────────────────────────────────────
 
@@ -975,7 +984,7 @@ async fn handle_webhook(
     req: Request,
 ) -> Result<Option<telephony::Reply>, Failure> {
     let (parts, body) = req.into_parts();
-    let raw = axum::body::to_bytes(body, 16 * 1024 * 1024)
+    let raw = axum::body::to_bytes(body, NODE_BODY_LIMIT)
         .await
         .map_err(|_| invalid("body"))?;
     let raw = String::from_utf8_lossy(&raw).into_owned();

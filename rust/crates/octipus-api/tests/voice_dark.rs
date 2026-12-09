@@ -200,3 +200,29 @@ async fn voice_schema_boundaries_precede_admin_denial_and_do_not_write_models() 
     pool.close().await;
     drop(pg);
 }
+
+#[tokio::test]
+async fn voice_bodies_above_axum_default_reach_the_handler() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool, true).await;
+    let app = app(&pool, true);
+    // 3 MiB of base64 audio: axum's 2 MiB default answered 413, Bun takes up to 128 MiB.
+    let audio = "A".repeat(3 * 1024 * 1024);
+    for (method, path, body) in [
+        (
+            "POST",
+            "/api/voice/transcribe",
+            json!({"audio": audio, "format": "wav"}),
+        ),
+        (
+            "PUT",
+            "/api/voice/profiles/Big",
+            json!({"clip": {"data": audio, "mimeType": "audio/wav"}}),
+        ),
+    ] {
+        let (status, answer) = call(&app, method, path, true, body).await;
+        assert_ne!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}: {answer}");
+    }
+    pool.close().await;
+    drop(pg);
+}
