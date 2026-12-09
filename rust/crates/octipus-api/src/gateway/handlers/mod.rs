@@ -129,10 +129,13 @@ fn mentions_octipus(content: &str) -> bool {
 /// Does a `room.post` ask Octipus (an answer to a view, or a non-command
 /// that is addressed or mentions it)?
 fn post_asks_octipus(m: &Value) -> bool {
-    let content = m["content"].as_str().unwrap_or_default();
+    // A `remote.frame` carries its frame unvalidated: non-string content
+    // never asks, as in Node's `typeof inner.content === 'string'`.
     m.get("inlineUi").is_some_and(|v| !v.is_null())
-        || (!content.trim().starts_with('/')
-            && (m["addressed"] == Value::Bool(true) || mentions_octipus(content)))
+        || m["content"].as_str().is_some_and(|content| {
+            !content.trim().starts_with('/')
+                && (m["addressed"] == Value::Bool(true) || mentions_octipus(content))
+        })
 }
 
 /// `frameScopeError`: why a connection signed in with a scoped API token may
@@ -869,6 +872,24 @@ mod tests {
             (
                 json!({"type": "remote.frame", "frame": {"type": "chat.send"}}),
                 None,
+            ),
+            // The carried frame is passthrough in zod: Node asks only when
+            // `content` is a string, or `inlineUi` is neither null nor absent.
+            (
+                json!({"type": "remote.frame", "frame": {"type": "room.post", "content": 1, "addressed": true}}),
+                None,
+            ),
+            (
+                json!({"type": "remote.frame", "frame": {"type": "room.post", "addressed": true}}),
+                None,
+            ),
+            (
+                json!({"type": "remote.frame", "frame": {"type": "room.post", "content": "hi", "inlineUi": null}}),
+                None,
+            ),
+            (
+                json!({"type": "remote.frame", "frame": {"type": "room.post", "content": 1, "inlineUi": {}}}),
+                err.clone(),
             ),
         ] {
             assert_eq!(frame_scope_error(&read, &m), want, "{m}");
