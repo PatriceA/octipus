@@ -299,3 +299,22 @@ All long commands used `scripts/gate-run.sh start -- <command>` and their real e
 Cleanup verified: all five gate runs report `cleanup=ok`; `docker ps -a --filter label=octipus-rust-test=1` returned no containers; process inspection found no remaining process referencing this worktree. `OCTIPUS_LANE_ID` was unset, so cleanup used exact gate-run ownership and the Rust-test label. Removed only this stage's persistent scratch directory after the run. Gate logs remain under `rust/target/gate-runs/` as evidence.
 
 Partial close remains unchanged: criterion 1 belongs to `c3815e7e`; coordinator must add it to `c9764a53.dependsOn`. Above-ceiling response/UTF-16 deviations and deferred runtime ownership remain as previously recorded. Voice stays dark; `native-routes.json`, baselines and `src/` unchanged. No push or GitHub actions.
+
+## Testing: lenient decoder edge cases (2026-12-09, from 2d6d95c3)
+
+Edge-case testing of the telephony signature helpers against real Node 26 found two parity defects, both fixed in `rust/crates/octipus-api/src/routes/voice/telephony.rs`:
+
+- `node_base64` (Telnyx public key, `telnyx-signature-ed25519`, `client_state`) stopped at the first character outside the base64 alphabet and dropped `=` anywhere. Node's `Buffer.from(s, 'base64')` skips foreign characters and ends the input at the first `=`. Example: `QUJD.QUJD` gave `414243` in Rust, `414243414243` in Node; `QUJD=RA==` gave `41424344` in Rust, `414243` in Node. Non-zero trailing bits are now accepted like Node (`QUJDRB` → `41424344`).
+- `decode_path` (Plivo v3 signature base URL) decoded the valid escapes of a path that also held a malformed one (`/a%20%zz` → `/a %zz`), and `u8::from_str_radix` accepted a sign (`%+1`). Node's `decodeURIComponent` throws on both, so the raw path is signed. Rust now returns the raw path.
+
+New test `routes::voice::telephony::tests::lenient_decoders_match_node` holds 18 base64 and 10 path cases, expected values recorded from Node 26 (`node -e`). The old code fails the cases above by inspection of its `take_while`/`filter` logic; the old code was not rerun against the new test.
+
+| Command (from `rust/`) | Exit | Evidence |
+| --- | --- | --- |
+| `cargo fmt --all --check` | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories, bans, licenses, sources ok |
+| `cargo nextest run -p octipus-api --lib voice::telephony` | 0 | 11 passed |
+| `scripts/gate-run.sh start -- cargo nextest run -p octipus-api --no-fail-fast` | 0 | run `20261209T131112Z-1453144-29366`: 505 passed, 2 skipped; cleanup ok |
+
+No conformance compare or full-workspace rerun (D11: implementation-scoped change, one crate). `docker ps -a --filter label=octipus.lane=` empty (`OCTIPUS_LANE_ID` unset). Partial close unchanged: criterion 1 belongs to `c3815e7e`. Voice stays dark; `native-routes.json`, baselines and `src/` unchanged. No push.

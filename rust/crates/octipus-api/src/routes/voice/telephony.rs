@@ -750,36 +750,30 @@ fn telnyx_verify(
         .is_ok()
 }
 
-/// `Buffer.from(s, 'base64')`: lenient (url-safe letters, no padding, stops
-/// at the first character outside the alphabet).
+/// `Buffer.from(s, 'base64')`: lenient. Url-safe letters count, any other
+/// character outside the alphabet is skipped, the first `=` ends the input,
+/// a dangling final character and non-zero trailing bits are ignored.
 fn node_base64(s: &str) -> Option<Vec<u8>> {
-    let clean: String = s
+    const LENIENT: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::GeneralPurposeConfig::new()
+            .with_decode_allow_trailing_bits(true)
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone),
+    );
+    let mut clean: String = s
         .chars()
-        .take_while(|c| {
-            c.is_ascii_alphanumeric()
-                || matches!(c, '+' | '/' | '-' | '_' | '=')
-                || c.is_whitespace()
-        })
-        .filter(|c| !c.is_whitespace() && *c != '=')
-        .map(|c| match c {
-            '-' => '+',
-            '_' => '/',
-            c => c,
+        .take_while(|&c| c != '=')
+        .filter_map(|c| match c {
+            '-' => Some('+'),
+            '_' => Some('/'),
+            c if c.is_ascii_alphanumeric() || c == '+' || c == '/' => Some(c),
+            _ => None,
         })
         .collect();
-    base64::engine::general_purpose::STANDARD_NO_PAD
-        .decode(&clean)
-        .or_else(|_| {
-            // A dangling final character carries no whole byte: Node drops it.
-            let cut = clean.len() - clean.len() % 4;
-            let keep = if clean.len() % 4 == 1 {
-                &clean[..cut]
-            } else {
-                &clean[..]
-            };
-            base64::engine::general_purpose::STANDARD_NO_PAD.decode(keep)
-        })
-        .ok()
+    if clean.len() % 4 == 1 {
+        clean.pop();
+    }
+    LENIENT.decode(&clean).ok()
 }
 
 fn telnyx_parse(fields: &Map<String, Value>) -> Event {
@@ -896,17 +890,21 @@ fn claim_nonce(nonce: &str, now: i64) -> bool {
     true
 }
 
-/// `decodeURIComponent` of a path; the raw path when it does not decode.
+/// `decodeURIComponent` of a path; the raw path when it does not decode
+/// (a `%` without two hex digits, or escapes that are not UTF-8: Node throws).
 fn decode_path(p: &str) -> String {
     let bytes = p.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(h) = p
+        if bytes[i] == b'%' {
+            let Some(h) = p
                 .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
+            else {
+                return p.to_owned();
+            };
             out.push(h);
             i += 3;
             continue;
@@ -1581,6 +1579,58 @@ fn uuid_like() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Expected values recorded from Node 26 (`Buffer.from(s, 'base64')`
+    /// as hex, `decodeURIComponent` with a throw mapped to the raw path).
+    #[test]
+    fn lenient_decoders_match_node() {
+        let hex = |b: Vec<u8>| {
+            b.iter().fold(String::new(), |mut s, x| {
+                let _ = write!(s, "{x:02x}");
+                s
+            })
+        };
+        for (input, node) in [
+            ("QUJD", "414243"),
+            ("QUJDRA", "41424344"),
+            ("QUJDRA==", "41424344"),
+            ("QU JD\nRA", "41424344"),
+            ("QUJD!RA==", "41424344"),
+            ("QUJD=RA==", "414243"),
+            ("QUJD==QUJD", "414243"),
+            ("QUJDRA=x", "41424344"),
+            ("QUJD.QUJD", "414243414243"),
+            ("QUJD\u{e9}QUJD", "414243414243"),
+            ("QUJD%QUJD", "414243414243"),
+            ("-_-_", "fbffbf"),
+            ("QUJDR", "414243"),
+            ("QUJDRB", "41424344"),
+            ("QR", "41"),
+            ("QUJ\tD", "414243"),
+            ("Q", ""),
+            ("", ""),
+        ] {
+            assert_eq!(
+                node_base64(input).map(hex).as_deref(),
+                Some(node),
+                "{input:?}"
+            );
+        }
+        for (path, node) in [
+            ("/a%20b", "/a b"),
+            ("/a%2fb", "/a/b"),
+            ("/%25", "/%"),
+            ("/%E2%82%AC", "/\u{20ac}"),
+            ("/a%2", "/a%2"),
+            ("/a%zz/b", "/a%zz/b"),
+            ("/a%20%zz", "/a%20%zz"),
+            ("/%41%", "/%41%"),
+            ("/%E2%82", "/%E2%82"),
+            ("/a%+1b", "/a%+1b"),
+        ] {
+            assert_eq!(decode_path(path), node, "{path:?}");
+        }
+    }
 
     #[test]
     fn locales_and_numbers() {
