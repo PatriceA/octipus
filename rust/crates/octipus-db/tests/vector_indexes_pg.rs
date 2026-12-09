@@ -218,3 +218,154 @@ async fn claim_and_invalid_index() {
     assert!(valid);
     db.close().await;
 }
+
+/// No extension means no attempt to claim or inspect application tables.
+#[tokio::test]
+async fn missing_pgvector_skips_before_accessing_application_tables() {
+    let pg = Pg::start();
+    let db = PgPool::connect(&pg.url).await.unwrap();
+    let installed: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert!(!installed, "fresh database must not install pgvector");
+    assert_eq!(ensure_vector_indexes(&db).await.unwrap(), None);
+    db.close().await;
+}
+
+/// A failed DDL operation must not hold the shared claim for its hour TTL.
+/// Restoring the missing table lets the very next call recover.
+#[tokio::test]
+async fn database_error_releases_claim_and_next_call_recovers() {
+    let pg = Pg::start();
+    let db = migrate(&pg.url).await;
+    sqlx::query("ALTER TABLE embeddings RENAME TO embeddings_unavailable")
+        .execute(&db)
+        .await
+        .unwrap();
+    let error = ensure_vector_indexes(&db).await.unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().code().as_deref(),
+        Some("42P01")
+    );
+    assert_eq!(kv::get(&db, CLAIM_KEY).await.unwrap(), None);
+    sqlx::query("ALTER TABLE embeddings_unavailable RENAME TO embeddings")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        rust_ensure(&db).await,
+        json!({"embeddings": "empty", "memories": "empty"})
+    );
+    db.close().await;
+}
+
+/// Minimum dimension, pinned empty column and rejected NULL memories keep the
+/// same schema as Node. Timings are observations, never flaky pass criteria.
+#[tokio::test]
+async fn minimum_dimension_invalid_null_and_pinned_empty_match_node() {
+    let pg = Pg::start();
+    let db = migrate(&pg.url).await;
+    let error = sqlx::query(
+        "INSERT INTO memories (user_id, fact_type, content) VALUES ($1::uuid, 'preference', 'no vector')",
+    )
+    .bind(USER)
+    .execute(&db)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().code().as_deref(),
+        Some("23502")
+    );
+    assert_eq!(
+        rust_ensure(&db).await,
+        json!({"embeddings": "empty", "memories": "empty"})
+    );
+    insert_embedding(&db, 1, "[1]").await;
+    let started = std::time::Instant::now();
+    assert_eq!(
+        rust_ensure(&db).await,
+        json!({"embeddings": "created", "memories": "empty"})
+    );
+    eprintln!("one-row HNSW ensure: {:?}", started.elapsed());
+    let indexed = schema(&db).await;
+    assert_eq!(
+        node_ensure(&pg.url),
+        json!({"embeddings": "exists", "memories": "empty"})
+    );
+    assert_eq!(schema(&db).await, indexed);
+    // Drop only the test-owned index: a pinned empty column still gets one.
+    sqlx::query("DELETE FROM embeddings")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("DROP INDEX embeddings_vector_idx")
+        .execute(&db)
+        .await
+        .unwrap();
+    let pinned_empty = schema(&db).await;
+    assert_eq!(
+        rust_ensure(&db).await,
+        json!({"embeddings": "created", "memories": "empty"})
+    );
+    assert_eq!(schema(&db).await, indexed);
+    sqlx::query("DROP INDEX embeddings_vector_idx")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(schema(&db).await, pinned_empty);
+    assert_eq!(
+        node_ensure(&pg.url),
+        json!({"embeddings": "created", "memories": "empty"})
+    );
+    assert_eq!(schema(&db).await, indexed);
+    db.close().await;
+}
+
+/// pgvector accepts vector(2001), but HNSW only accepts up to 2000.
+/// Rejecting the build must leave its claim free and its data intact.
+#[tokio::test]
+async fn hnsw_dimension_limit_preserves_rows_and_releases_claim() {
+    let pg = Pg::start();
+    let db = migrate(&pg.url).await;
+    let vector = format!("[{}]", vec!["1"; 2000].join(","));
+    insert_embedding(&db, 1, &vector).await;
+    let started = std::time::Instant::now();
+    assert_eq!(
+        rust_ensure(&db).await,
+        json!({"embeddings": "created", "memories": "empty"})
+    );
+    eprintln!("2000-dimension HNSW ensure: {:?}", started.elapsed());
+    let expected = schema(&db).await;
+    assert_eq!(
+        node_ensure(&pg.url),
+        json!({"embeddings": "exists", "memories": "empty"})
+    );
+    assert_eq!(schema(&db).await, expected);
+
+    sqlx::query("CREATE DATABASE oversized_vectors")
+        .execute(&db)
+        .await
+        .unwrap();
+    let oversized_url = pg.url.replace("/octipus", "/oversized_vectors");
+    let oversized = migrate(&oversized_url).await;
+    let vector = format!("[{}]", vec!["1"; 2001].join(","));
+    insert_embedding(&oversized, 1, &vector).await;
+    let error = ensure_vector_indexes(&oversized).await.unwrap_err();
+    assert!(
+        error
+            .as_database_error()
+            .unwrap()
+            .message()
+            .contains("2000")
+    );
+    assert_eq!(kv::get(&oversized, CLAIM_KEY).await.unwrap(), None);
+    let dimensions: Vec<i32> = sqlx::query_scalar("SELECT vector_dims(embedding) FROM embeddings")
+        .fetch_all(&oversized)
+        .await
+        .unwrap();
+    assert_eq!(dimensions, vec![2001]);
+    oversized.close().await;
+    db.close().await;
+}
