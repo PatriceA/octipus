@@ -2240,8 +2240,10 @@ name = "octipus-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "chrono",
  "futures-util",
+ "hmac 0.12.1",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2258,10 +2260,12 @@ dependencies = [
  "regex",
  "regress",
  "reqwest 0.12.28",
+ "ring",
  "rustix",
  "serde",
  "serde_json",
  "serde_urlencoded",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "subtle",
@@ -2273,6 +2277,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "url",
+ "uuid",
  "whoami",
  "yaml-rust2",
 ]
