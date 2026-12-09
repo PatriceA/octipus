@@ -163,6 +163,126 @@ const OPS: [(&str, &str); 6] = [
 ];
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn dark_scim_boundaries_isolate_tenants_and_replayed_changes() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let (app, _) = app(&pool, &["scim"]);
+    let users = "/api/scim/v2/Users";
+    let patch = |ops: Value| json!({ "schemas": [], "Operations": ops });
+
+    // Clamp negative bounds, preserve parseInt prefixes, and allow empty pages.
+    for (query, start, count) in [
+        ("startIndex=-1&count=-1", 1, 0),
+        ("startIndex=0&count=201", 1, 2),
+        ("startIndex=1x&count=1x", 1, 1),
+        ("startIndex=999&count=200", 999, 0),
+        ("count=0", 1, 0),
+    ] {
+        let (status, body) = call(&app, "GET", &format!("{users}?{query}"), TOKEN, None).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        assert_eq!(body["startIndex"], start, "{query}");
+        assert_eq!(body["itemsPerPage"], count, "{query}");
+        assert_eq!(body["totalResults"], count, "Node reports page size");
+        assert_eq!(
+            body["Resources"].as_array().unwrap().len(),
+            usize::try_from(count).unwrap()
+        );
+    }
+
+    // A real account outside this org is hidden exactly like an unknown id.
+    for id in [ADMIN, UNKNOWN] {
+        for method in ["GET", "PATCH", "DELETE"] {
+            let body = (method == "PATCH")
+                .then(|| patch(json!([{ "op": "replace", "path": "active", "value": false }])));
+            let (status, body) = call(&app, method, &format!("{users}/{id}"), TOKEN, body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method}: {body}");
+            assert_eq!(body["detail"], "User not found");
+        }
+    }
+
+    // A mixed PATCH must fail before removing a shared account's membership.
+    let (status, _) = call(
+        &app,
+        "PATCH",
+        &format!("{users}/{CAROL}"),
+        TOKEN,
+        Some(patch(json!([
+            { "op": "replace", "path": "active", "value": false },
+            { "op": "replace", "path": "userName", "value": "stolen" }
+        ]))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(&app, "GET", &format!("{users}/{CAROL}"), TOKEN, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["userName"], "carol");
+    assert_eq!(body["active"], true);
+
+    // Replayed deactivation/reactivation must not duplicate lifecycle audits.
+    for active in [false, false, true, true] {
+        let (status, body) = call(
+            &app,
+            "PATCH",
+            &format!("{users}/{ALICE}"),
+            TOKEN,
+            Some(patch(
+                json!([{ "op": "replace", "path": "active", "value": active }]),
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["active"], active);
+    }
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'user_updated' AND resource_id = $1",
+    )
+    .bind(ALICE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 2);
+
+    // More than 200 rows make the maximum page size observable.
+    exec(
+        &pool,
+        &format!(
+            "WITH added AS (
+                INSERT INTO users (username) SELECT 'bulk-' || n FROM generate_series(1, 205) n
+                RETURNING id
+             ) INSERT INTO org_members (org_id, user_id, role)
+               SELECT '{ORG}', id, 'member' FROM added"
+        ),
+    )
+    .await;
+    for (query, expected) in [("count=201", 200), ("startIndex=201&count=200", 7)] {
+        let (status, body) = call(&app, "GET", &format!("{users}?{query}"), TOKEN, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["Resources"].as_array().unwrap().len(), expected);
+        assert_eq!(body["itemsPerPage"], expected);
+    }
+
+    // Disabled provisioning revokes the existing bearer immediately.
+    exec(&pool, "UPDATE org_sso_config SET scim_enabled = false").await;
+    let (status, _) = call(&app, "GET", users, TOKEN, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    exec(&pool, "UPDATE org_sso_config SET scim_enabled = true").await;
+
+    // Observe authenticated read cost; no wall-clock threshold to make CI flaky.
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let (status, _) = call(&app, "GET", users, TOKEN, None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    println!(
+        "SCIM authenticated list: 20 reads in {:?}",
+        started.elapsed()
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // One database: auth, CRUD, lifecycle, close frames, proxying.
 async fn dark_scim_deprovisions_through_the_lifecycle_and_stays_with_node_without_the_switch() {
     let (pg, _url, pool) = common::start_pg().await;

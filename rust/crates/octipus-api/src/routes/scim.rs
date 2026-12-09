@@ -652,6 +652,31 @@ mod tests {
     }
 
     #[test]
+    fn email_patch_falls_back_and_clears_like_node() {
+        assert_eq!(patched_email(&[]).unwrap(), None);
+        assert_eq!(
+            patched_email(&[
+                json!({ "value": "first@example.test" }),
+                json!({ "primary": true, "value": null }),
+            ])
+            .unwrap(),
+            Some("first@example.test".to_owned())
+        );
+        for value in [json!(false), json!(0), json!("")] {
+            assert_eq!(
+                patched_email(&[
+                    json!({ "value": "fallback" }),
+                    json!({ "primary": true, "value": value })
+                ])
+                .unwrap(),
+                Some(js_string(&value)),
+                "false, zero and empty string are values, not nullish fallbacks"
+            );
+        }
+        assert!(patched_email(&[json!({ "value": "valid" }), Value::Null]).is_err());
+    }
+
+    #[test]
     fn values_convert_like_javascript() {
         assert!(local_username_error(" \u{feff}~bob").is_some());
         assert!(local_username_error("bob~").is_none());
