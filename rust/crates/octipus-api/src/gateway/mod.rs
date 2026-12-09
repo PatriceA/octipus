@@ -15,6 +15,7 @@
 mod backend;
 mod bridge;
 mod connections;
+pub mod handlers;
 pub mod protocol;
 mod rate_limiter;
 mod routing;
