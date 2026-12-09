@@ -183,3 +183,9 @@ Gates (from `rust/`): `cargo fmt --all --check` exit 0; `cargo clippy --all-targ
   - `8fd2d9533402e326` is the final `capabilities` digest in every other baseline that records it (00-boot through 53-agents). Only scenario 47 now ends at a different digest.
   - With the normalizer from before `1f798e61` ("Number tied DB ids canonically", recorded after f521484c), the Node-only control `CONFORMANCE_ONLY=voice-recording npm run compare` exits 1 at `$.db.capabilities.sha` with `204bbd2f06db8b03`, not the `594d3607968c7adb` that the current normalizer gives. `src/normalize.ts` was restored afterwards.
   - So the digest depends on tied-id numbering, and something in the voice scenario changes `capabilities` row content (the count stays 42). Neither normalizer reproduces the baseline. The next step is to diff the actual rows, not the digest.
+
+## Close — 2026-12-09 (user decision: close partial)
+
+- User decision (2026-12-09 11:57 UTC): close partial. Criterion 1 goes to c3815e7e, and c3815e7e becomes a dependency of c9764a53 (coordinator edit).
+- Gate rerun once at 9903fc44: `env CONFORMANCE_TARGET=rust CONFORMANCE_ONLY=voice-recording "CONFORMANCE_START_CMD=OCTIPUS_RUST_DARK_GROUPS=voice,gateway …/conformance/scripts/start-rust-front.sh" npm run compare` exit 1. 82 ✓, the only ✗ is `$.db.capabilities.sha`: baseline `8fd2d9533402e326`, run `204bbd2f06db8b03`. Worktree clean, current normalizer.
+- Correction to the QA rerun above: `204bbd2f…` now appears with the current normalizer too. The claim that the digest depends on the normalizer change `1f798e61` does not hold. The `capabilities` digest after scenario 47 varies from run to run (`594d3607…` three times earlier today, `204bbd2f…` twice), and neither value is the baseline's. For c3815e7e: look for a timing-dependent write to `capabilities` during the voice scenario (for example engine detection or a settle race) before you re-record.
