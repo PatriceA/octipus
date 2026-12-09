@@ -258,7 +258,12 @@ impl Reply {
 
 impl IntoResponse for Reply {
     fn into_response(self) -> Response {
-        let mut res = json_response(self.status.unwrap_or(StatusCode::OK), &self.body);
+        // `set.status = 204; return null`: no body, no content type.
+        let mut res = if self.status == Some(StatusCode::NO_CONTENT) && self.body.is_null() {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            json_response(self.status.unwrap_or(StatusCode::OK), &self.body)
+        };
         if let Some(s) = self.status {
             res.extensions_mut().insert(ExplicitStatus(s));
         }

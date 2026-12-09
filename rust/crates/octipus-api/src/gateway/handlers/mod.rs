@@ -212,6 +212,11 @@ impl Dispatcher {
         })
     }
 
+    /// The agents of this process (`getAgentManager()`).
+    pub(crate) fn agents(&self) -> &AgentManager {
+        &self.agents
+    }
+
     /// Install the process's agent service for the chat frames.
     pub fn set_chat(&self, chat: Arc<dyn ChatFrames>) {
         let _ = self.chat.set(chat);

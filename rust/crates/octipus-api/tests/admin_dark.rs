@@ -1,0 +1,535 @@
+//! The dark `scim` route group (3j-3b-8d) against a throwaway Postgres
+//! migrated with the repository's SQL migrations: the per-org bearer, the
+//! upsert and its 409, PATCH/DELETE deprovisioning with the user lifecycle
+//! of `setUserActive` (sessions revoked, impersonations ended, space work
+//! paused, the user's gateway connections closed with 4004), and every op
+//! proxied to Node without the switch. Byte parity with Node is the
+//! conformance scenario `admin-recording` (docs/handoffs/39d40ef0.md).
+//! Needs Docker; the container carries `octipus-rust-test=1` and is removed
+//! at the end (and by the reaper when the process dies).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{ConnectInfo, Request};
+use axum::http::StatusCode;
+use futures_util::{SinkExt, StreamExt};
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, router};
+use octipus_core::config::Env;
+use octipus_security::tokens::{session_cache_key, user_sessions_key};
+use octipus_security::vault::{VaultKeyRow, VaultKeys};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tower::ServiceExt;
+
+const MASTER: &str = "test-only-master-key-0123456789abcdef";
+const TOKEN: &str = "scim-bearer-0001";
+const ORG: &str = "0e0e0e0e-0000-4000-8000-000000000001";
+const OTHER_ORG: &str = "0e0e0e0e-0000-4000-8000-000000000002";
+const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const CAROL: &str = "33333333-3333-4333-8333-333333333333";
+const ADMIN: &str = "44444444-4444-4444-8444-444444444444";
+const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
+const UNKNOWN: &str = "99999999-9999-4999-8999-999999999999";
+
+fn app(pool: &PgPool, groups: &[&str]) -> (Router, Arc<AppState>) {
+    let env: Env = [("MASTER_KEY".to_owned(), MASTER.to_owned())].into();
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect())
+            .with_native(Native::new(pool.clone(), env)),
+    );
+    (router(Arc::clone(&state)), state)
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    bearer: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {bearer}"));
+    let body = match body {
+        Some(b) => {
+            req = req.header("content-type", "application/scim+json");
+            Body::from(b.to_string())
+        }
+        None => Body::empty(),
+    };
+    let mut req = req.body(body).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn exec(pool: &PgPool, sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// A login session of `user`, listed in the user's session index.
+async fn session(pool: &PgPool, token: &str, user: &str) {
+    let now = chrono::Utc::now();
+    let iso =
+        |d: chrono::DateTime<chrono::Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let value = json!({
+        "userId": user, "username": "u", "isAdmin": false, "createdAt": iso(now),
+        "expiresAt": iso(now + chrono::Duration::hours(1)), "lastActivityAt": iso(now),
+    });
+    let key = session_cache_key(token);
+    let hash = key.strip_prefix("session:").unwrap().to_owned();
+    for (k, v) in [
+        (key, value.to_string()),
+        (user_sessions_key(user), json!([hash]).to_string()),
+    ] {
+        sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')")
+            .bind(k)
+            .bind(v)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+async fn seed(pool: &PgPool) {
+    exec(pool, &format!(
+        "INSERT INTO users (id, username, is_admin, password_hash) VALUES
+           ('{ALICE}', 'alice', false, NULL), ('{CAROL}', 'carol', false, NULL), ('{ADMIN}', 'admin', true, 'x');
+         INSERT INTO organizations (id, slug, name) VALUES ('{ORG}', 'acme', 'Acme'), ('{OTHER_ORG}', 'other', 'Other');
+         INSERT INTO org_members (org_id, user_id, role) VALUES
+           ('{ORG}', '{ALICE}', 'member'), ('{ORG}', '{CAROL}', 'org_admin'), ('{OTHER_ORG}', '{CAROL}', 'member');
+         INSERT INTO org_sso_config (org_id, scim_enabled, scim_token_vault_ref) VALUES ('{ORG}', true, 'scim_tok');
+         INSERT INTO workspaces (id, slug, name, files_dir, kind, sponsor_user_id) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared', '{ALICE}');
+         INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind) VALUES ('{ALICE}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{ALICE}', 'owner');
+         INSERT INTO background_jobs (kind, title, status, user_id, workspace_id) VALUES ('test', 'Job', 'queued', '{ALICE}', '{SPACE}');
+         INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
+           VALUES ('{ADMIN}', '{ALICE}', 'h', now() + interval '1 hour');"
+    ))
+    .await;
+    let keys = VaultKeys::new(MASTER).unwrap();
+    let ct = keys
+        .encrypt_for_row(
+            VaultKeyRow {
+                scope: "system",
+                user_id: "system",
+                workspace_id: None,
+            },
+            TOKEN,
+        )
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO vault (user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag, key_version)
+         VALUES ('system', 'system', 'scim_tok', 'api_key', $1, $2, $3, $4)",
+    )
+    .bind(ct.encrypted_value)
+    .bind(ct.encryption_iv)
+    .bind(ct.encryption_auth_tag)
+    .bind(ct.key_version)
+    .execute(pool)
+    .await
+    .unwrap();
+    session(pool, "alice", ALICE).await;
+}
+
+const OPS: [(&str, &str); 6] = [
+    ("GET", "/api/scim/v2/Users"),
+    ("POST", "/api/scim/v2/Users"),
+    ("GET", "/api/scim/v2/Users/x"),
+    ("PATCH", "/api/scim/v2/Users/x"),
+    ("DELETE", "/api/scim/v2/Users/x"),
+    ("GET", "/api/scim/v2/Groups"),
+];
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: auth, CRUD, lifecycle, close frames, proxying.
+async fn dark_scim_deprovisions_through_the_lifecycle_and_stays_with_node_without_the_switch() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+
+    // Without the switch every op is Node's (502: no upstream here).
+    let (off, _) = app(&pool, &[]);
+    for (method, path) in OPS {
+        let (st, _) = call(
+            &off,
+            method,
+            path,
+            TOKEN,
+            (method != "GET" && method != "DELETE").then(|| json!({})),
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::BAD_GATEWAY,
+            "{method} {path} without the switch"
+        );
+    }
+
+    let (app, state) = app(&pool, &["scim", "gateway"]);
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    let u = "/api/scim/v2/Users";
+
+    // The bearer.
+    let (st, body) = call(&app, "GET", u, "nope", None).await;
+    assert_eq!(
+        (st, body["detail"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("Invalid bearer token"))
+    );
+    let (st, body) = call(&app, "GET", u, TOKEN, None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["totalResults"], 2);
+    assert_eq!(body["startIndex"], 1);
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("{u}?startIndex=2&count=5"),
+        TOKEN,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (page["totalResults"].as_i64(), page["startIndex"].as_i64()),
+        (Some(1), Some(2))
+    );
+    let (st, _) = call(&app, "GET", &format!("{u}?count=abc"), TOKEN, None).await;
+    assert_eq!(
+        st,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "NaN limit is Postgres' error in Node"
+    );
+
+    // Body schemas run before the bearer check (Elysia), then 400/409/201/200.
+    let (st, _) = call(&app, "POST", u, "nope", Some(json!({ "schemas": [] }))).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let new = |name: &str| {
+        json!({ "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"], "userName": name,
+        "emails": [{ "value": "e@x" }, { "value": "p@x", "primary": true }] })
+    };
+    let (st, body) = call(&app, "POST", u, TOKEN, Some(new(" ~remote"))).await;
+    assert_eq!(
+        (st, body["scimType"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalidValue"))
+    );
+    let (st, body) = call(&app, "POST", u, TOKEN, Some(new("admin"))).await;
+    assert_eq!(
+        (st, body["scimType"].as_str()),
+        (StatusCode::CONFLICT, Some("uniqueness"))
+    );
+    let (st, erin) = call(&app, "POST", u, TOKEN, Some(new("erin"))).await;
+    assert_eq!(st, StatusCode::CREATED, "{erin}");
+    assert_eq!(erin["emails"], json!([{ "value": "p@x", "primary": true }]));
+    let erin_id = erin["id"].as_str().unwrap().to_owned();
+    let (st, again) = call(&app, "POST", u, TOKEN, Some(new("erin"))).await;
+    assert_eq!((st, &again["id"]), (StatusCode::OK, &erin["id"]));
+    let (st, got) = call(&app, "GET", &format!("{u}/{erin_id}"), TOKEN, None).await;
+    assert_eq!((st, got), (StatusCode::OK, erin.clone()));
+    let (st, _) = call(&app, "GET", &format!("{u}/{UNKNOWN}"), TOKEN, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // PATCH: rename only the org's own account; carol is also in another org.
+    let patch = |ops: Value| json!({ "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"], "Operations": ops });
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{u}/{erin_id}"),
+        TOKEN,
+        Some(patch(
+            json!([{ "op": "Replace", "path": "userName", "value": "erin2" }]),
+        )),
+    )
+    .await;
+    assert_eq!(
+        (st, body["userName"].as_str()),
+        (StatusCode::OK, Some("erin2"))
+    );
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &format!("{u}/{CAROL}"),
+        TOKEN,
+        Some(patch(
+            json!([{ "op": "replace", "path": "emails", "value": [{ "value": "c@x" }] }]),
+        )),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &format!("{u}/{erin_id}"),
+        TOKEN,
+        Some(json!({ "Operations": "x" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Alice holds a gateway connection; her deactivation closes it (4004).
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let front = app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            front.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    ws.send(WsMessage::Text(
+        json!({"type": "auth", "method": "session_token", "clientType": "webchat",
+            "clientVersion": "1.0.0", "credentials": {"token": "alice"}})
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(WsMessage::Text(t)))
+                if serde_json::from_str::<Value>(&t).unwrap()["type"] == "auth_ok" =>
+            {
+                break;
+            }
+            Some(Ok(_)) => {}
+            other => panic!("no auth_ok: {other:?}"),
+        }
+    }
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{u}/{ALICE}"),
+        TOKEN,
+        Some(patch(
+            json!([{ "op": "replace", "path": "active", "value": false }]),
+        )),
+    )
+    .await;
+    assert_eq!(
+        (st, &body["active"]),
+        (StatusCode::OK, &json!(false)),
+        "{body}"
+    );
+    let close = loop {
+        match tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(WsMessage::Close(f))) => {
+                break f.map(|f| (u16::from(f.code), f.reason.to_string()));
+            }
+            Some(Ok(_)) => {}
+            other => panic!("socket ended without a close frame: {other:?}"),
+        }
+    };
+    assert_eq!(close, Some((4004, "Account changed".to_owned())));
+    server.abort();
+
+    // The consequences in the database, as Node's `applyDeactivation` leaves them.
+    let one = |sql: &str| {
+        let sql = sql.to_owned();
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        one(&format!(
+            "SELECT is_active::text || coalesce(deactivated_by, '') FROM users WHERE id = '{ALICE}'"
+        ))
+        .await,
+        format!("falsescim:{ORG}")
+    );
+    assert_eq!(
+        one(&format!(
+            "SELECT count(*)::text FROM kv_store WHERE key IN ('{}', '{}')",
+            session_cache_key("alice"),
+            user_sessions_key(ALICE)
+        ))
+        .await,
+        "0"
+    );
+    assert_eq!(
+        one("SELECT ended_reason FROM impersonation_sessions").await,
+        "target_inactive"
+    );
+    assert_eq!(
+        one("SELECT status::text FROM background_jobs").await,
+        "cancelled"
+    );
+    assert_eq!(one("SELECT string_agg(action::text || ':' || resource_type || ':' || user_id, ',' ORDER BY created_at)
+         FROM audit_log WHERE resource_type IN ('user', 'impersonation_session', 'space')").await,
+        // Node's order: the flag's row, then the impersonation, then the space.
+        format!("user_updated:user:{ALICE},logout:impersonation_session:{ADMIN},space_updated:space:{ALICE}"));
+    assert_eq!(
+        one("SELECT details->>'reason' FROM audit_log WHERE action = 'space_updated'").await,
+        "sponsor_deactivated"
+    );
+    // The membership stays while the account is the org's alone.
+    assert_eq!(
+        one(&format!(
+            "SELECT count(*)::text FROM org_members WHERE user_id = '{ALICE}'"
+        ))
+        .await,
+        "1"
+    );
+
+    // Re-activation by the same org's SCIM token is allowed; an admin's
+    // deactivation is not undone by SCIM (409).
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{u}/{ALICE}"),
+        TOKEN,
+        Some(patch(
+            json!([{ "op": "add", "path": "active", "value": true }]),
+        )),
+    )
+    .await;
+    assert_eq!(
+        (st, &body["active"]),
+        (StatusCode::OK, &json!(true)),
+        "{body}"
+    );
+    exec(
+        &pool,
+        &format!(
+            "UPDATE users SET is_active = false, deactivated_by = 'admin' WHERE id = '{ALICE}'"
+        ),
+    )
+    .await;
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &format!("{u}/{ALICE}"),
+        TOKEN,
+        Some(patch(
+            json!([{ "op": "replace", "path": "active", "value": true }]),
+        )),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+
+    // Carol belongs to another org: deactivation only removes this membership.
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{u}/{CAROL}"),
+        TOKEN,
+        Some(patch(
+            json!([{ "op": "replace", "path": "active", "value": 0 }]),
+        )),
+    )
+    .await;
+    assert_eq!(
+        (st, &body["active"]),
+        (StatusCode::OK, &json!(false)),
+        "{body}"
+    );
+    assert_eq!(
+        one(&format!(
+            "SELECT is_active::text FROM users WHERE id = '{CAROL}'"
+        ))
+        .await,
+        "true"
+    );
+
+    // Groups, then DELETE: 204 without a body, the user row stays.
+    let (st, groups) = call(&app, "GET", "/api/scim/v2/Groups", TOKEN, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        groups["Resources"][0]["id"],
+        json!(format!("{ORG}:org_admin"))
+    );
+    assert_eq!(
+        groups["Resources"][0]["members"],
+        json!([]),
+        "carol left the org"
+    );
+    let (st, body) = call(&app, "DELETE", &format!("{u}/{erin_id}"), TOKEN, None).await;
+    assert_eq!((st, body), (StatusCode::NO_CONTENT, Value::Null));
+    let (st, _) = call(&app, "DELETE", &format!("{u}/{erin_id}"), TOKEN, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(
+        one(&format!(
+            "SELECT is_active::text FROM users WHERE id = '{erin_id}'"
+        ))
+        .await,
+        "false"
+    );
+
+    // SCIM itself publishes nothing on the hub (Node: no `publishEvent` on
+    // this path); the hub only carries the gateway's own audit of the
+    // connection: its auth, then its close by `onUserChanged`.
+    let seen: Vec<(String, String)> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            assert_eq!(
+                (e["type"].as_str(), e["source"].as_str()),
+                (Some("audit"), Some("gateway")),
+                "{e}"
+            );
+            (
+                e["payload"]["originalType"].as_str().unwrap().to_owned(),
+                e["payload"]["reason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("gateway.auth.success".to_owned(), String::new()),
+            (
+                "gateway.connection.close".to_owned(),
+                "Account changed".to_owned()
+            )
+        ]
+    );
+
+    pool.close().await;
+    drop(pg);
+}
