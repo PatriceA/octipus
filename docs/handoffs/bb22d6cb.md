@@ -70,3 +70,98 @@ In the dark runs, 5–6 requests are counted as proxied with status 502. They ar
 - `rust/crates/octipus-api/tests/`: there is no Docker-Postgres integration test for the dark voice routes. The conformance compare covers all 80 recorded exchanges.
 - `routes/voice/telephony.rs`: no Telnyx call-flow fixture, because Telnyx flows need a fake Call Control API. The test hook `OCTIPUS_TELNYX_API_BASE` exists; the fixture belongs to 3j-3b-7b.
 - The Node capability cache (`notifyCapabilitiesChanged`) is not told about Rust engine writes. It is in-process only; the item that ports it should cover voice too.
+
+## Testing stage — 2026-12-09
+
+Tests committed locally as 1222371127f41bb72507c2bc9609d6d01ca7a0d6 on the assigned lane branch; nothing pushed. Production implementation, src/, native-routes.json and conformance baselines are unchanged. The later handoff-only commit does not change tested source.
+
+### Tests added
+
+- rust/crates/octipus-api/src/routes/voice/telephony.rs: four unit tests for single-use/call-bound/expired media tokens, invalid Plivo signatures not consuming a nonce before valid retry, exact retention cutoffs and one millisecond beyond, and verified inbound caller matching with malformed entries. Nonces/tokens are unique per test; retention uses fixed time and local rows.
+- rust/crates/octipus-api/tests/voice_dark.rs: two real-router integration tests, each with its own migrated disposable PostgreSQL database and explicit teardown. Cover dark-by-default proxy behavior, anonymous refusal, authenticated admin call-list reads, schema validation before member admin denial, UTF-16 limits, inclusive sample-rate limits, array limits, null/type errors, installer invalid inputs and unchanged model-row count after refusals. Includes a 20-request observational benchmark without a timing threshold.
+
+Existing voice tests ran first: 14 passed. Final voice suite: 18 unit tests plus 2 integration tests pass. No production bug fix was needed for these assertions. Initial integration failures were corrected test setup, not product changes.
+
+### Acceptance assessment
+
+1. UNMET LITERALLY: dark voice/gateway compare and Node-only control both exit 1 solely at $.db.capabilities.sha: baseline 8fd2d9533402e326, actual 594d3607968c7adb. All recorded voice exchanges pass. Matching control drift does not prove its cause or constitute a green conformance gate. Added prerequisite c3815e7e-09d9-4536-bb60-be3158bb501a after checking existing plan owners. It owns actual capability-row inspection and narrowly reconciling baseline. Do not mask mismatch.
+2. MET: Node-fixture signature, webhook parsing and call-flow parity tests pass in voice unit suite and changed-crate gate. This does not claim engine/session/media behavior delegated to 59173bd0.
+3. MET for item's specified changed-crate gates: fmt/clippy/deny and nextest for octipus-api + octipus-models exit 0. Broader full-workspace gate remains red, as detailed below.
+
+Engine/live-session/install/phone-reply/media scope remains with 59173bd0. Coordinator must enforce that prerequisite before c9764a53. Proxy table unchanged: voice remains Node-owned unless explicitly dark-enabled.
+
+## Gate record — Testing
+
+Input HEAD: 83be1c1553bfdeed9dc0420f8f0671520927742c. Tested source plus six tests committed as 1222371127f41bb72507c2bc9609d6d01ca7a0d6; only this handoff changes afterward. Commands run from rust/ unless another cwd is stated. Detached run files are rust/target/gate-runs/<id>/{cmd,log,exit,cleanup}; exit records command status separately from cleanup.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| cargo nextest run -p octipus-api --lib voice (baseline) | 0 | 14 passed, 285 skipped |
+| cargo nextest run -p octipus-api --lib voice --success-output immediate | 0 | 18 passed, 285 skipped; three Node parity tests pass |
+| cargo nextest run -p octipus-api --test voice_dark --no-fail-fast (first) | 100 | 0 passed, 2 failed: disabled module returned 404; relation "model_configs" does not exist |
+| Same command (second) | 100 | 0 passed, 2 failed: missing default workspace delegated to dead upstream, 502 |
+| Same command (corrected harness) | 0 | 2 passed |
+| cargo nextest run -p octipus-api --test voice_dark --success-output immediate | 0 | 2 passed; benchmark: 20 authenticated voice call-list requests: 1.012515658s (observational) |
+| cargo fmt --all (during setup edit) | 1 | Rust string quoting error in new SQL setup, corrected |
+| cargo fmt --all --check (final source) | 0 | no output |
+| cargo clippy --all-targets --all-features -- -D warnings (first new-test run, 20261209T110411Z-2995520-4994) | 101 | doc_markdown: PostgreSQL needed backticks in new test documentation; corrected |
+| cargo clippy --all-targets --all-features -- -D warnings (corrected) | 0 | Finished dev profile |
+| cargo deny check | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| cargo nextest run -p octipus-api -p octipus-models --no-fail-fast (20261209T111020Z-3251637-8134, short-temp wrapper below) | 0 | 695 tests run: 695 passed (30 slow), 5 skipped; cleanup ok |
+| cargo nextest run --workspace --no-fail-fast (20261209T110536Z-3039340-16376, workspace TMPDIR) | 100 | 2014 tests run: 1988 passed (34 slow), 26 failed, 43 skipped; cleanup ok |
+| npm test (conformance/) | 0 | 408 tests, 407 pass, 0 fail, 1 todo. Output also prints known TODO assertion from qa-audit-labels.test.ts; not a zero-todo claim |
+| npm run lint (conformance/) | 0 | 96 files checked |
+| npm run typecheck (conformance/) | 0 | tsc completed |
+| npm run coverage (conformance/) | 0 | HTTP 679/797 (85.2%); WS c2s 26/26, s2c 24/24; MCP 88/88 |
+
+Compare commands were launched from rust/ through gate-run with npm --prefix ../conformance run compare. Exact commands:
+
+    scripts/gate-run.sh start -- env CONFORMANCE_TARGET=node CONFORMANCE_ONLY=voice-recording npm --prefix ../conformance run compare
+
+Run 20261209T105920Z-2876451-338, real command exit 1, cleanup ok; sole capability hash mismatch above.
+
+    scripts/gate-run.sh start -- env CONFORMANCE_TARGET=rust CONFORMANCE_ONLY=voice-recording "CONFORMANCE_START_CMD=OCTIPUS_RUST_DARK_GROUPS=voice,gateway /home/patrice/.octipus/worktrees/lane-bb22d6cb-50e30551/conformance/scripts/start-rust-front.sh" npm --prefix ../conformance run compare
+
+Run 20261209T105644Z-2796317-24369, real command exit 1, cleanup ok; same sole mismatch, all exchanges pass. Native response metrics include five WS upgrades. Release binary already existed from implementation and production source did not change here.
+
+Contract coverage is not Rust line/branch coverage; no Rust line/branch percentage collected. Existing conformance test explicitly verifies 19/19 voice HTTP operations.
+
+### Full gate failures and recovery
+
+Do not report full suite as passing. One of 26 failures is known lane synchronization defect; other 25 were recovered by specific environment repairs and targeted reruns, without production changes.
+
+- Known gate blocker, medium severity: octipus-agent::pipeline_lanes failed_rollback_stops_queued_merges, pipeline_lanes.rs:651, "B never queued for the merge", 39.115 seconds. Existing owner cc93f6de-9712-4151-ae34-0a9b9d6e696b already names exact caller/error. No duplicate item, no random-green full rerun, no out-of-scope change. Reproduce using full workspace nextest under load.
+- Harness/environment: workspace TMPDIR made Chromium fail with "Socket path too long" and tsx with "listen EINVAL: invalid argument". Non-git fixture directories under checkout inherited parent Git repository, changing filesystem/Git/repo results. Use short runtime directory wrapper below.
+- Reference prerequisite: CLI peers reported "CLI tool bridge is not built. Run npm run build --prefix mcp-server." npm run build in mcp-server/ initially exited 2 with missing @modelcontextprotocol/sdk modules. npm ci --ignore-scripts exited 0 (97 packages, 0 vulnerabilities), then npm run build exited 0. Only ignored dependencies/build output populated; tracked reference unchanged.
+
+Two early workspace attempts (20261209T105636Z-2793415-21825, 20261209T110411Z-2995467-27767), each cargo nextest run --workspace --no-fail-fast, and one early cargo nextest run -p octipus-api -p octipus-models --no-fail-fast (20261209T105908Z-2861182-2383) were interrupted after proving inherited tool-owned TMPDIR disappears following detach. All command exits 143, cleanup ok; no completed-suite counts claimed. Passing env argument to shell__run did not override managed scratch; put temp wrapper inside detached command.
+
+Targeted recovery runs below use short-temp wrapper. Exact inner commands:
+
+1. cargo nextest run -p octipus-tools -E 'test(browser::) | binary(browser_parity) | binary(cli_agent_parity) | test(indexes_a_plain_directory)' --no-fail-fast
+   Run 20261209T111038Z-3269558-12509: exit 100, 26 passed, 1 failed, 578 skipped; browser/symbol checks pass; missing CLI bridge remained.
+2. cargo nextest run -p octipus-tools -E 'binary(cli_agent_run_parity) | binary(cli_agent_worker_parity) | binary(repos_parity) | binary(filesystem_parity) | binary(git_parity)' --no-fail-fast
+   Run 20261209T111224Z-3371792-27536: exit 100, 29 passed, 3 failed, 3 skipped; filesystem/repo/Git pass; missing CLI bridge remained.
+3. cargo nextest run -p octipus-tools -E 'binary(cli_agent_parity) | binary(cli_agent_run_parity) | binary(cli_agent_worker_parity)' --no-fail-fast
+   Run 20261209T111425Z-3462162-18132 after reference build: exit 0, 21 passed, 2 skipped.
+4. cargo nextest run -p octipus-tools --test visual_parity --no-fail-fast
+   Run 20261209T111610Z-3483811-23927: exit 0, 6 passed.
+5. cargo nextest run -p octipus-tools --test websearch_parity --no-fail-fast
+   Run 20261209T111706Z-3489060-707: exit 0, 10 passed.
+
+All recovery runs cleanup ok. Together these reruns cover all 25 environmental failures; known lane-test failure remains uncorrected with existing owner.
+
+Runtime temp wrapper (append exact inner command as arguments):
+
+    scripts/gate-run.sh start -- env -u TMPDIR -u TMP -u TEMP python3 -c 'import os, subprocess, sys, tempfile
+    with tempfile.TemporaryDirectory(prefix="voice-qa-") as task_tmp:
+        code = subprocess.call(sys.argv[1:], env={**os.environ, "TMPDIR": task_tmp})
+    sys.exit(code)' cargo nextest run -p octipus-api -p octipus-models --no-fail-fast
+
+Runtime API removes scratch on normal completion; gate-run kills its process tree and removes only its own labelled Docker resources. Owned workspace scratch rust/target/qa-bb22d6cb-tmp removed after full run completed.
+
+### Next stage
+
+Review six tests and scoped green gates; preserve literal failed conformance/full-workspace results. Keep item partial until c3815e7e reconciles baseline, and keep 59173bd0 before joint native flip. cc93f6de owns full-workspace synchronization failure. No baseline re-record or native-routes flip in this lane. No push or GitHub actions.
+
+Final teardown verification: all 13 detached runs report cleanup=ok. Docker query filtered to this stage's run labels returned "owned containers remaining: []"; process query returned "worktree processes remaining: []". OCTIPUS_LANE_ID was unset, so ownership was checked by octipus-gate-run labels. No arena containers touched.
