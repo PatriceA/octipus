@@ -760,13 +760,15 @@ fn node_base64(s: &str) -> Option<Vec<u8>> {
             .with_decode_allow_trailing_bits(true)
             .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone),
     );
-    let mut clean: String = s
-        .chars()
-        .take_while(|&c| c != '=')
+    // Buffer's base64 decoder consumes the low byte of each UTF-16 code unit.
+    let mut clean: Vec<u8> = s
+        .encode_utf16()
+        .map(|unit| unit.to_le_bytes()[0])
+        .take_while(|&c| c != b'=')
         .filter_map(|c| match c {
-            '-' => Some('+'),
-            '_' => Some('/'),
-            c if c.is_ascii_alphanumeric() || c == '+' || c == '/' => Some(c),
+            b'-' => Some(b'+'),
+            b'_' => Some(b'/'),
+            c if c.is_ascii_alphanumeric() || c == b'+' || c == b'/' => Some(c),
             _ => None,
         })
         .collect();
@@ -890,21 +892,18 @@ fn claim_nonce(nonce: &str, now: i64) -> bool {
     true
 }
 
-/// `decodeURIComponent` of a path; the raw path when it does not decode
-/// (a `%` without two hex digits, or escapes that are not UTF-8: Node throws).
-fn decode_path(p: &str) -> String {
+/// `decodeURIComponent` of a path. Node throws on malformed escapes or
+/// invalid UTF-8; represent that error as `None` so verification refuses it.
+fn decode_path(p: &str) -> Option<String> {
     let bytes = p.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let Some(h) = p
+            let h = p
                 .get(i + 1..i + 3)
                 .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-            else {
-                return p.to_owned();
-            };
+                .and_then(|h| u8::from_str_radix(h, 16).ok())?;
             out.push(h);
             i += 3;
             continue;
@@ -912,7 +911,7 @@ fn decode_path(p: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| p.to_owned())
+    String::from_utf8(out).ok()
 }
 
 /// `plivoV3Signature(authToken, url, params, nonce)`.
@@ -953,7 +952,7 @@ pub(crate) fn plivo_v3_signature(
         Some(p) => format!("{}:{p}", u.host_str().unwrap_or_default()),
         None => u.host_str().unwrap_or_default().to_owned(),
     };
-    let mut base = format!("{}://{host}{}", u.scheme(), decode_path(u.path()));
+    let mut base = format!("{}://{host}{}", u.scheme(), decode_path(u.path())?);
     if !query.is_empty() || !posted.is_empty() {
         base.push('?');
         base.push_str(&query);
@@ -1617,18 +1616,96 @@ mod tests {
             );
         }
         for (path, node) in [
-            ("/a%20b", "/a b"),
-            ("/a%2fb", "/a/b"),
-            ("/%25", "/%"),
-            ("/%E2%82%AC", "/\u{20ac}"),
-            ("/a%2", "/a%2"),
-            ("/a%zz/b", "/a%zz/b"),
-            ("/a%20%zz", "/a%20%zz"),
-            ("/%41%", "/%41%"),
-            ("/%E2%82", "/%E2%82"),
-            ("/a%+1b", "/a%+1b"),
+            ("/a%20b", Some("/a b")),
+            ("/a%2fb", Some("/a/b")),
+            ("/%25", Some("/%")),
+            ("/%E2%82%AC", Some("/\u{20ac}")),
+            ("/a%2", None),
+            ("/a%zz/b", None),
+            ("/a%20%zz", None),
+            ("/%41%", None),
+            ("/%E2%82", None),
+            ("/a%+1b", None),
         ] {
-            assert_eq!(decode_path(path), node, "{path:?}");
+            assert_eq!(decode_path(path).as_deref(), node, "{path:?}");
+        }
+    }
+
+    /// Recorded from Node 26 Buffer.from(input, "base64").
+    #[test]
+    fn base64_unicode_uses_low_utf16_bytes() {
+        for (input, expected) in [
+            ("QUJD\u{0141}RA==", vec![0x41, 0x42, 0x43, 0x01, 0x10]),
+            ("QUJD😀RA==", vec![0x41, 0x42, 0x43]),
+            ("QUJD\u{013d}RA==", vec![0x41, 0x42, 0x43]),
+            ("\u{0151}\u{0151}==", vec![0x41]),
+            ("====", vec![]),
+            ("A=QQ", vec![]),
+            ("QQ===RA", vec![0x41]),
+        ] {
+            assert_eq!(node_base64(input), Some(expected), "{input:?}");
+        }
+    }
+
+    /// Recorded from Node's TelnyxProvider.parseWebhook, not only the decoder.
+    #[test]
+    fn telnyx_spoken_actions_use_lenient_client_state() {
+        for kind in ["call.speak.ended", "call.playback.ended"] {
+            for (state, expected) in [
+                ("b2N0.aXB1czpsaXN0ZW4=QUJD", Some("listen")),
+                ("b2N0aXB1czpoYW5ndXA=AAAA", Some("hangup")),
+                ("b2N0aXB1czpzdHJlYW0", Some("stream")),
+                ("=b2N0aXB1czpzdHJlYW0=", None),
+                ("", None),
+            ] {
+                let fields = json!({"data": {"event_type": kind, "payload": {
+                    "call_control_id": "qa", "client_state": state
+                }}});
+                let event = telnyx_parse(fields.as_object().unwrap());
+                assert_eq!(event.after, expected, "{kind}: {state}");
+            }
+        }
+    }
+
+    /// Node's `plivoV3Signature` throws `URIError` rather than signing malformed paths.
+    #[test]
+    fn plivo_malformed_paths_cannot_produce_signatures() {
+        for path in [
+            "/a%20%zz",
+            "/a%+1b",
+            "/%C0%AF",
+            "/%ED%A0%80",
+            "/%F4%90%80%80",
+        ] {
+            assert_eq!(
+                plivo_v3_signature(
+                    "qa-public-test-key",
+                    &format!("https://example.test{path}"),
+                    "CallUUID=qa",
+                    "qa-fixed-nonce",
+                ),
+                None,
+                "{path}"
+            );
+        }
+        for (path, expected) in [
+            (
+                "/%F0%9F%98%80",
+                "OHMIbvkD3M8VNVInCIa8tD+C5cJweoTdeG9oAQnVAkE=",
+            ),
+            ("/a%252fb", "oSOp1CIZUEUtrG1uPzBr6M+YQMqUu4VlRU69S+XGiwQ="),
+        ] {
+            assert_eq!(
+                plivo_v3_signature(
+                    "qa-public-test-key",
+                    &format!("https://example.test{path}"),
+                    "CallUUID=qa",
+                    "qa-fixed-nonce",
+                )
+                .as_deref(),
+                Some(expected),
+                "{path}"
+            );
         }
     }
 
