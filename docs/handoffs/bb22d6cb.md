@@ -174,3 +174,12 @@ Both review findings are fixed.
 - **Request body limit** (`rust/crates/octipus-api/src/routes/voice/mod.rs`): every `/api/voice/*` route carries `DefaultBodyLimit::max(NODE_BODY_LIMIT)`, which is 128 MiB, Bun's default `maxRequestBodySize`. Node does not set a limit of its own. Without it, axum's 2 MiB default answered 413 to base64 recordings and clips that Node accepts. The telephony webhook reads its raw body up to the same limit, where it previously used 16 MiB. Regression test `voice_bodies_above_axum_default_reach_the_handler` (`tests/voice_dark.rs`) sends 3 MiB to `transcribe` and `profiles/{name}`. Without the fix it failed with `left: 413`; with the fix it passes.
 
 Gates (from `rust/`): `cargo fmt --all --check` exit 0; `cargo clippy --all-targets --all-features -- -D warnings` exit 0; `cargo deny check` exit 0; `cargo nextest run -p octipus-api --no-fail-fast` exit 0, 503 passed, 2 skipped. The voice conformance compare was not rerun: neither change affects a recorded scenario. Criterion 1 status is unchanged and still belongs to c3815e7e.
+
+## QA rerun — 2026-12-09 (HEAD 785f454e)
+
+- `cargo fmt --all --check` exit 0. `cargo nextest run -p octipus-api -E 'test(voice_bodies_above_axum_default_reach_the_handler) | test(ffmpeg_reads_only_the_local_clip_through_media_demuxers)'`: 2 passed. clippy, deny and the full `-p octipus-api` run are reused from the previous QA record at the same HEAD.
+- Criterion 1 stays unmet. Owner c3815e7e is still pending and has not landed on `rust-port`. This lane may not re-record baselines, so retrying the item cannot close it.
+- Evidence for c3815e7e:
+  - `8fd2d9533402e326` is the final `capabilities` digest in every other baseline that records it (00-boot through 53-agents). Only scenario 47 now ends at a different digest.
+  - With the normalizer from before `1f798e61` ("Number tied DB ids canonically", recorded after f521484c), the Node-only control `CONFORMANCE_ONLY=voice-recording npm run compare` exits 1 at `$.db.capabilities.sha` with `204bbd2f06db8b03`, not the `594d3607968c7adb` that the current normalizer gives. `src/normalize.ts` was restored afterwards.
+  - So the digest depends on tied-id numbering, and something in the voice scenario changes `capabilities` row content (the count stays 42). Neither normalizer reproduces the baseline. The next step is to diff the actual rows, not the digest.
