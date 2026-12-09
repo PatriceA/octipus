@@ -1758,3 +1758,107 @@ mod tests {
         assert!(diffs.is_empty(), "{}", diffs.join("\n"));
     }
 }
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+
+    #[test]
+    fn stream_tokens_are_call_bound_single_use_and_reject_empty_or_expired() {
+        let token = mint_stream_token("qa-call");
+        assert_eq!(token.len(), 32);
+        assert!(token.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(redeem_stream_token(None), None);
+        assert_eq!(redeem_stream_token(Some("")), None);
+        assert_eq!(redeem_stream_token(Some("missing-qa-token")), None);
+        assert_eq!(
+            redeem_stream_token(Some(&token)).as_deref(),
+            Some("qa-call")
+        );
+        assert_eq!(redeem_stream_token(Some(&token)), None);
+        let expired = uuid::Uuid::new_v4().to_string();
+        MEDIA_TOKENS
+            .lock()
+            .unwrap()
+            .insert(expired.clone(), ("qa-expired".into(), 0));
+        assert_eq!(redeem_stream_token(Some(&expired)), None);
+        assert!(!MEDIA_TOKENS.lock().unwrap().contains_key(&expired));
+    }
+
+    #[test]
+    fn invalid_plivo_signature_cannot_consume_valid_requests_nonce() {
+        let url = "https://example.test/voice";
+        let body = "CallUUID=qa";
+        let nonce = uuid::Uuid::new_v4().to_string();
+        let mut headers = HashMap::from([
+            ("x-plivo-signature-v3".into(), "invalid".into()),
+            ("x-plivo-signature-v3-nonce".into(), nonce.clone()),
+        ]);
+        let now = Utc::now().timestamp_millis();
+        assert!(!plivo_verify("test-only", &headers, body, url, now));
+        headers.insert(
+            "x-plivo-signature-v3".into(),
+            plivo_v3_signature("test-only", url, body, &nonce).unwrap(),
+        );
+        assert!(plivo_verify("test-only", &headers, body, url, now));
+        assert!(!plivo_verify("test-only", &headers, body, url, now));
+    }
+
+    #[test]
+    fn call_retention_keeps_exact_boundary_and_sweeps_one_ms_past_it() {
+        let now = 100_000_000;
+        let make = |id: &str, started_at, ended_at| Call {
+            id: id.into(),
+            provider: "twilio".into(),
+            provider_call_id: id.into(),
+            direction: "inbound",
+            from: "+1".into(),
+            to: "+2".into(),
+            status: "active",
+            started_at,
+            answered_at: None,
+            ended_at,
+            metadata: Map::new(),
+        };
+        let mut rows = vec![
+            make("ended-boundary", 0, Some(now - ENDED_RETENTION_MS)),
+            make("ended-old", 0, Some(now - ENDED_RETENTION_MS - 1)),
+            make("active-boundary", now - STALE_MS, None),
+            make("active-old", now - STALE_MS - 1, None),
+        ];
+        sweep(&mut rows, now);
+        assert_eq!(
+            rows.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["ended-boundary", "active-boundary"]
+        );
+        sweep(&mut rows, now + 1);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn caller_mapping_requires_verified_inbound_identity_and_valid_entries() {
+        let entries = call_assistant_entries(&json!([
+            {"number": "+49 (123)", "user": " alice "},
+            {"number": "", "user": "bob"}, {"number": 12, "user": "bob"},
+            {"number": "+2", "user": " "}, null
+        ]));
+        assert_eq!(entries, [("+49123".into(), "alice".into())]);
+        assert!(call_assistant_entries(&json!("broken json")).is_empty());
+        assert!(call_assistant_entries(&json!({})).is_empty());
+        let mut event = Event::of(
+            "qa".into(),
+            Some("inbound"),
+            "+49 123".into(),
+            "+2".into(),
+            false,
+        );
+        assert_eq!(listed_caller(&event, &entries), None);
+        event.caller_verified = true;
+        assert_eq!(listed_caller(&event, &entries).as_deref(), Some("alice"));
+        event.direction = Some("outbound");
+        assert_eq!(listed_caller(&event, &entries), None);
+        event.direction = Some("inbound");
+        event.from = "+999".into();
+        assert_eq!(listed_caller(&event, &entries), None);
+    }
+}
