@@ -1325,6 +1325,17 @@ async fn dark_room_presence_trails_out_of_band_pings_into_the_ping_limit() {
 /// not run when `pong` arrives; the worker's next answer is the real barrier.
 #[tokio::test]
 async fn dark_room_pong_overtakes_a_held_unsubscribe() {
+    // After initial presence, reject unexpected frames instead of filtering
+    // responses that could falsely satisfy a later barrier.
+    async fn exact_frame(ws: &mut Ws) -> Value {
+        match tokio::time::timeout(FRAME_WAIT, ws.next())
+            .await
+            .expect("frame within FRAME_WAIT")
+        {
+            Some(Ok(WsMessage::Text(text))) => serde_json::from_str(&text).unwrap(),
+            other => panic!("expected next text frame, got {other:?}"),
+        }
+    }
     let (pg, pool) = start().await;
     let state = Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
@@ -1377,28 +1388,45 @@ async fn dark_room_pong_overtakes_a_held_unsubscribe() {
     };
     assert!(subscribed());
 
+    let invalid = json!({"type": "error", "code": "INVALID_INPUT", "message": "Unknown message"});
     let read_missing = json!({"type": "room.read", "roomId": room, "messageId": missing});
     // Held: the room.read blocks the worker on the paused database, the
     // unsubscribe queues behind it, the ping does not.
     docker(&["pause", &pg.0]);
     send_frame(&mut a, read_missing.clone()).await;
     send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    // Duplicate unsubscribe is silent and idempotent, including while queued.
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    send_frame(&mut a, read_missing.clone()).await;
     send_frame(&mut a, json!({"type": "ping"})).await;
-    next_frame(&mut a, |f| f["type"] == "pong").await;
+    assert_eq!(exact_frame(&mut a).await["type"], "pong");
     let after_pong = subscribed();
     docker(&["unpause", &pg.0]);
     assert!(after_pong, "the held unsubscribe ran before pong");
-    assert_eq!(
-        next_frame(&mut a, |f| f["type"] == "error").await["code"],
-        "INVALID_INPUT"
-    );
-    // The barrier: the frame after the unsubscribe is answered only once it ran.
-    send_frame(&mut a, read_missing).await;
-    assert_eq!(
-        next_frame(&mut a, |f| f["type"] == "error").await["code"],
-        "INVALID_INPUT"
-    );
+    assert_eq!(exact_frame(&mut a).await, invalid);
+    // The queued barrier answers only after both unsubscribes have run.
+    assert_eq!(exact_frame(&mut a).await, invalid);
     assert!(!subscribed());
+
+    // Rejoining after a completed unsubscribe must restore the resource.
+    let began = Instant::now();
+    send_frame(&mut a, json!({"type": "room.subscribe", "roomId": room})).await;
+    assert_eq!(
+        exact_frame(&mut a).await,
+        json!({"type": "subscribed", "resources": [format!("room:{room}")]})
+    );
+    let presence = exact_frame(&mut a).await;
+    assert!(is_event("room.presence")(&presence), "{presence}");
+    assert!(subscribed());
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    send_frame(&mut a, read_missing).await;
+    assert_eq!(exact_frame(&mut a).await, invalid);
+    assert!(!subscribed());
+    // Observational benchmark: no machine-dependent latency threshold.
+    eprintln!(
+        "room resubscribe/unsubscribe barrier: {:?}",
+        began.elapsed()
+    );
 
     drop(a);
     server.abort();
