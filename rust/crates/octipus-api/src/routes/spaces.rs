@@ -1616,7 +1616,7 @@ fn follow_up(what: &str, result: Out<()>) -> Option<String> {
 }
 
 /// `cancelQueuedJobs`.
-async fn cancel_queued_jobs(db: &PgPool, ws: &str, user: Option<&str>) -> Out<()> {
+pub(crate) async fn cancel_queued_jobs(db: &PgPool, ws: &str, user: Option<&str>) -> Out<()> {
     sqlx::query(
         "UPDATE background_jobs SET status = 'cancelled', error = 'Space access changed before the job started',
            finished_at = now(), updated_at = now()
@@ -1631,7 +1631,7 @@ async fn cancel_queued_jobs(db: &PgPool, ws: &str, user: Option<&str>) -> Out<()
 
 /// `syncDataSources`: pause or resume `user`'s data sources on the space's
 /// artifacts as their write access goes or comes back.
-async fn sync_data_sources(sp: &Sp<'_>, ws: &str, user: &str) -> Out<()> {
+pub(crate) async fn sync_data_sources(sp: &Sp<'_>, ws: &str, user: &str) -> Out<()> {
     let m = membership_of(sp, user, ws).await?;
     let may_write = can(m.as_ref().map(|m| m.role.as_str()), "write");
     let sql = if may_write {

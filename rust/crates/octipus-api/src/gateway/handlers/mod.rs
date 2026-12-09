@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use octipus_agent::agent_manager::{AgentManager, AgentStatus};
 use octipus_agent::hub::NewEvent;
-use octipus_agent::permissions::PermissionManager;
+use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::service::{
     AgentService, ChatConnection, ChatSend, RootAgentFactory, SessionTurns,
 };
@@ -166,6 +166,10 @@ pub struct Dispatcher {
     /// The agents and turns of this process (shared with the
     /// [`AgentService`] once one is installed).
     agents: AgentManager,
+    /// The process's one `PermissionManager`, bridged onto the Hub and the
+    /// agents: a resolution here wakes the waiting agent and publishes
+    /// `permission.resolved`.
+    permissions: Arc<PermissionManager>,
     turns: SessionTurns,
     chat: OnceLock<Arc<dyn ChatFrames>>,
     /// `(session, user)` pairs in voice mode (`AgentService.setVoiceMode`).
@@ -198,6 +202,7 @@ impl Dispatcher {
     pub(crate) fn new(
         state: &Arc<AppState>,
         agents: AgentManager,
+        permissions: Arc<PermissionManager>,
         turns: SessionTurns,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
@@ -205,11 +210,23 @@ impl Dispatcher {
             me: me.clone(),
             rooms: RoomFrames::new(state),
             agents,
+            permissions,
             turns,
             chat: OnceLock::new(),
             voice: Mutex::default(),
             voice_tail: Mutex::default(),
         })
+    }
+
+    /// The agents of this process (`getAgentManager()`).
+    pub(crate) fn agents(&self) -> &AgentManager {
+        &self.agents
+    }
+
+    /// The process's permission manager (`getPermissionManager()`).
+    #[must_use]
+    pub fn permissions(&self) -> &Arc<PermissionManager> {
+        &self.permissions
     }
 
     /// Install the process's agent service for the chat frames.
@@ -397,18 +414,13 @@ impl Dispatcher {
     ) {
         let request = m["requestId"].as_str().unwrap_or_default();
         let resolution = m["resolution"].as_str();
-        let resolved = match self.db() {
-            Ok((_, db)) => {
-                let pm = PermissionManager::new(db);
-                if m["approved"] == Value::Bool(true) {
-                    pm.approve(request, &ctx.user_id, resolution).await
-                } else {
-                    pm.deny(request, &ctx.user_id, None).await
-                }
-                .map_err(|e| e.to_string())
-            }
-            Err(e) => Err(e),
-        };
+        let pm = &self.permissions;
+        let resolved = if m["approved"] == Value::Bool(true) {
+            pm.approve(request, &ctx.user_id, resolution).await
+        } else {
+            pm.deny(request, &ctx.user_id, None).await
+        }
+        .map_err(|e| e.to_string());
         match resolved {
             Ok(true) => {}
             Ok(false) => {
@@ -746,14 +758,13 @@ fn pending_request(r: &octipus_agent::permissions::PendingRequest) -> Value {
 
 /// `wireMessageHandler`: install the dispatcher, the pending snapshot and
 /// the close hook on `gw`.
-pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>) -> Arc<Dispatcher> {
+pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> Arc<Dispatcher> {
     // ponytail: the dark process runs no agents of its own; c9764a53 passes
     // the AgentService's manager and turn queue here instead.
-    let dispatcher = Dispatcher::new(
-        state,
-        AgentManager::new(MAX_AGENTS),
-        SessionTurns::default(),
-    );
+    let agents = AgentManager::new(MAX_AGENTS);
+    let permissions = PermissionManager::new(db);
+    bridge_permissions(&permissions, gw.hub(), Some(&agents));
+    let dispatcher = Dispatcher::new(state, agents, permissions, SessionTurns::default());
     gw.set_message_handler(Arc::clone(&dispatcher) as Arc<dyn MessageHandler>);
     gw.set_pending_snapshot_provider(pending_snapshot(Arc::downgrade(state)));
     let weak = Arc::downgrade(&dispatcher);

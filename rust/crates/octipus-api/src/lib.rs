@@ -268,6 +268,8 @@ pub struct NativeRoute {
 /// Routes Rust serves only while `OCTIPUS_RUST_DARK_GROUPS` names their group
 /// (the joint cutover c9764a53 moves them into [`native_routes`]). Not in
 /// `native-routes.json`: without the switch Node answers them.
+// One entry per route, like [`native_routes`].
+#[allow(clippy::too_many_lines)]
 fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let route = |method, path| NativeRoute {
         method,
@@ -338,6 +340,32 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::tasks::comment),
         ),
         (route("POST", "/api/tasks"), post(routes::tasks::create)),
+        // SCIM provisioning: deactivation closes the user's sockets on the
+        // Rust gateway and stops their agents here (`setUserActive`).
+        (
+            in_group("GET", "/api/scim/v2/Users", "scim"),
+            get(routes::scim::list_users),
+        ),
+        (
+            in_group("POST", "/api/scim/v2/Users", "scim"),
+            post(routes::scim::create_user),
+        ),
+        (
+            in_group("GET", "/api/scim/v2/Users/{id}", "scim"),
+            get(routes::scim::get_user),
+        ),
+        (
+            in_group("PATCH", "/api/scim/v2/Users/{id}", "scim"),
+            patch(routes::scim::patch_user),
+        ),
+        (
+            in_group("DELETE", "/api/scim/v2/Users/{id}", "scim"),
+            delete(routes::scim::delete_user),
+        ),
+        (
+            in_group("GET", "/api/scim/v2/Groups", "scim"),
+            get(routes::scim::list_groups),
+        ),
         (
             route("PATCH", "/api/tasks/{id}"),
             patch(routes::tasks::update),
@@ -1140,7 +1168,11 @@ pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
 pub fn router(state: Arc<AppState>) -> Router {
     let dark_gateway = state.is_dark("gateway");
     let dark_ws = state.is_dark("ws");
-    if (dark_gateway || dark_ws) && state.gateway.get().is_none() && state.native.is_some() {
+    if let Some(native) = state
+        .native
+        .as_ref()
+        .filter(|_| (dark_gateway || dark_ws) && state.gateway.get().is_none())
+    {
         let backend = Arc::new(gateway::PgBackend::new(&state));
         let max_frame_bytes = std::env::var("GATEWAY_MAX_FRAME_BYTES")
             .ok()
@@ -1156,7 +1188,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         // `RoomFrames` (3j-3b-4).
         let _ = state
             .dispatcher
-            .set(gateway::handlers::install(&state, &gw));
+            .set(gateway::handlers::install(&state, &gw, native.db.clone()));
         let _ = state.gateway.set(gw);
     }
     let mut dark = Router::new();
