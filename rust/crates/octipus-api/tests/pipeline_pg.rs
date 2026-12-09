@@ -726,9 +726,16 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
     assert_eq!(messages[0]["content"], "Second post");
 
     // Unsubscribed for good: Alice gets no later room event, Bob still does.
+    // `ping` is answered inline and may overtake the room worker
+    // (`dark_room_pong_overtakes_a_held_unsubscribe`); the next room frame's
+    // answer is the barrier, as the worker runs one connection's frames in order.
     send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
-    send_frame(&mut a, json!({"type": "ping"})).await;
-    next_frame(&mut a, |f| f["type"] == "pong").await;
+    send_frame(
+        &mut a,
+        json!({"type": "room.read", "roomId": room, "messageId": missing}),
+    )
+    .await;
+    assert_eq!(next_frame(&mut a, is_error).await["code"], "INVALID_INPUT");
     assert!(
         !gw.with_context(&a_id, |c| c.resources.contains(&format!("room:{room}")))
             .unwrap()
@@ -1304,6 +1311,96 @@ async fn dark_room_presence_trails_out_of_band_pings_into_the_ping_limit() {
     assert_eq!(presence["event"]["payload"]["roomId"], room, "{presence}");
 
     drop(ws);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// Why `dark_room_frames_answer_like_node_room_handlers` may not use `pong`
+/// as an unsubscribe barrier: it failed in full workspace run
+/// 20261209T034322Z-107651-3762 at the `!resources.contains("room:<id>")`
+/// assertion after `room.unsubscribe`, `ping`, `pong`. `ping` is answered
+/// inline, room frames run in the connection's worker. With the database
+/// paused under an earlier room frame, the queued unsubscribe provably has
+/// not run when `pong` arrives; the worker's next answer is the real barrier.
+#[tokio::test]
+async fn dark_room_pong_overtakes_a_held_unsubscribe() {
+    let (pg, pool) = start().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    let gw = Arc::clone(state.gateway().expect("dark gateway with a database"));
+    let w = World {
+        pool: pool.clone(),
+        app: app.clone(),
+    };
+    seed(&w).await;
+    w.session("held-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer held-alice")];
+    let made = w
+        .call_json("POST", "/api/spaces", &alice, &json!({"name": "Held"}))
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    let space = made.1["id"].as_str().unwrap().to_owned();
+    let created = w
+        .call_json(
+            "POST",
+            &format!("/api/spaces/{space}/rooms"),
+            &alice,
+            &json!({"title": "Held room", "visibility": "space"}),
+        )
+        .await;
+    assert_eq!(created.0, StatusCode::CREATED, "{}", created.1);
+    let room = created.1["id"].as_str().unwrap().to_owned();
+    let missing = "00000000-0000-4000-8000-00000000dead";
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut a, a_id) = gateway_login(addr, "held-alice").await;
+    send_frame(&mut a, json!({"type": "room.subscribe", "roomId": room})).await;
+    next_frame(&mut a, is_event("room.presence")).await;
+    let subscribed = || {
+        gw.with_context(&a_id, |c| c.resources.contains(&format!("room:{room}")))
+            .unwrap()
+    };
+    assert!(subscribed());
+
+    let read_missing = json!({"type": "room.read", "roomId": room, "messageId": missing});
+    // Held: the room.read blocks the worker on the paused database, the
+    // unsubscribe queues behind it, the ping does not.
+    docker(&["pause", &pg.0]);
+    send_frame(&mut a, read_missing.clone()).await;
+    send_frame(&mut a, json!({"type": "room.unsubscribe", "roomId": room})).await;
+    send_frame(&mut a, json!({"type": "ping"})).await;
+    next_frame(&mut a, |f| f["type"] == "pong").await;
+    let after_pong = subscribed();
+    docker(&["unpause", &pg.0]);
+    assert!(after_pong, "the held unsubscribe ran before pong");
+    assert_eq!(
+        next_frame(&mut a, |f| f["type"] == "error").await["code"],
+        "INVALID_INPUT"
+    );
+    // The barrier: the frame after the unsubscribe is answered only once it ran.
+    send_frame(&mut a, read_missing).await;
+    assert_eq!(
+        next_frame(&mut a, |f| f["type"] == "error").await["code"],
+        "INVALID_INPUT"
+    );
+    assert!(!subscribed());
+
+    drop(a);
     server.abort();
     let _ = server.await;
     pool.close().await;
