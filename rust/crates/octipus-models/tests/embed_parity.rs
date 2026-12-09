@@ -373,3 +373,63 @@ async fn rust_matches_node() {
     // Every success logged one row; refusals reached no provider.
     assert_eq!(node_log.as_array().unwrap().len(), 5, "{node_log}");
 }
+
+/// Each call has fresh billing state; both sides use private fake servers and
+/// ephemeral ports. Timings are informational, never pass/fail thresholds.
+#[tokio::test(flavor = "multi_thread")]
+async fn boundary_inputs_selection_and_billing_match_node() {
+    let openai =
+        json!({ "name": "oai", "provider": "openai", "modelId": "text-embedding-3-small" });
+    let ollama = json!({ "name": "local", "provider": "ollama", "modelId": "nomic-embed-text", "endpoint": "FAKE/local" });
+    let personal = json!({ "name": "personal", "provider": "ollama", "modelId": "nomic-embed-text", "endpoint": "FAKE/personal", "ownerUserId": USER });
+    let cases = json!([
+        { "name": "empty batch", "texts": [], "topic": "oai", "rows": [openai], "envs": { "OPENAI_API_KEY": "test-fixture" } },
+        { "name": "empty string unicode and duplicates", "texts": ["", "Grüße 世界 🦑", "same", "same"], "topic": "oai", "rows": [openai], "envs": { "OPENAI_API_KEY": "test-fixture" } },
+        { "name": "explicit model beats topic", "texts": ["local"], "model": "nomic-embed-text", "topic": "oai", "rows": [openai, ollama] },
+        { "name": "empty explicit model falls back", "texts": ["local"], "model": "", "topic": "local", "rows": [ollama] },
+        { "name": "missing named row falls back", "texts": ["local"], "model": "nomic-embed-text", "rows": [ollama], "context": { "modelConfigName": "missing" } },
+        { "name": "named provider unavailable", "texts": ["a"], "model": "nomic-embed-text", "rows": [ollama, { "name": "unknown", "provider": "not-registered", "modelId": "nomic-embed-text" }], "context": { "modelConfigName": "unknown" } },
+        { "name": "another unsupported provider", "texts": ["a"], "topic": "a", "rows": [{ "name": "a", "provider": "anthropic", "modelId": "test-model" }] },
+        { "name": "empty topic model", "texts": ["a"], "topic": "empty", "rows": [{ "name": "empty", "provider": "openai", "modelId": "" }] },
+        { "name": "personal row billed to owner", "texts": ["mine"], "model": "nomic-embed-text", "rows": [ollama, personal], "context": { "userId": USER, "modelConfigName": "personal" } },
+        { "name": "personal row billed to sponsor", "texts": ["theirs"], "model": "nomic-embed-text", "rows": [ollama, personal], "context": { "userId": SESSION, "modelConfigName": "personal" } },
+        { "name": "invalid user billed unattributed", "texts": ["a"], "topic": "local", "rows": [ollama], "context": { "userId": "not-a-uuid", "accountingMetadata": { "purpose": "qa", "provider": "wrong", "actualModel": "wrong", "requestId": "drop" } } },
+        { "name": "gemini missing key", "texts": ["a"], "topic": "g", "rows": [{ "name": "g", "provider": "gemini", "modelId": "test-gemini" }] },
+        { "name": "mistral missing key", "texts": ["a"], "topic": "m", "rows": [{ "name": "m", "provider": "mistral", "modelId": "test-mistral" }] },
+        { "name": "zai missing key", "texts": ["a"], "topic": "z", "rows": [{ "name": "z", "provider": "zai", "modelId": "test-zai" }] },
+        { "name": "batch benchmark", "texts": (0..64).map(|i| format!("text {i}")).collect::<Vec<_>>(), "topic": "local", "rows": [ollama] },
+    ]);
+    let started = std::time::Instant::now();
+    let (node_answers, node_log) = node(&cases).await;
+    let node_time = started.elapsed();
+    let started = std::time::Instant::now();
+    let (rust_answers, rust_log) = rust(&cases).await;
+    eprintln!(
+        "embedding boundary/64-text batch benchmark: Node {node_time:?}, Rust {:?} (includes fixture startup)",
+        started.elapsed()
+    );
+    assert_eq!(node_answers.as_array().unwrap().len(), 15);
+    assert_eq!(f64s(node_answers.clone()), f64s(rust_answers));
+    assert_eq!(node_log, rust_log);
+    for (i, c) in cases.as_array().unwrap().iter().enumerate() {
+        let answer = &node_answers[i];
+        if let Some(vectors) = answer["vectors"].as_array() {
+            assert_eq!(vectors.len(), c["texts"].as_array().unwrap().len());
+            assert_eq!(answer["costRows"].as_array().unwrap().len(), 1);
+        } else {
+            assert!(answer["error"].is_string(), "{answer}");
+            assert_eq!(answer["costRows"], json!([]));
+        }
+    }
+    assert_eq!(
+        node_answers[5]["error"],
+        "Configured embedding provider is unavailable"
+    );
+    assert_eq!(node_answers[7]["error"], NO_EMBEDDING_MODEL);
+    assert_eq!(node_answers[8]["costRows"][0]["funding"], "own");
+    assert_eq!(node_answers[9]["costRows"][0]["funding"], "sponsor");
+    assert_eq!(
+        node_answers[10]["costRows"][0]["metadata"]["unattributed"],
+        true
+    );
+}

@@ -412,9 +412,17 @@ fn vectors_by_index(data: &Value, inputs: usize, model: &str) -> Result<Vec<Vec<
     let mut out: Vec<Option<Vec<f64>>> = vec![None; inputs];
     for d in items {
         let index = d.get("index");
+        // JSON has one number type in Node: 1.0 and -0.0 are integer
+        // indices too. Bounds are checked before converting to usize.
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
         let slot = index
-            .and_then(Value::as_u64)
-            .and_then(|i| usize::try_from(i).ok())
+            .and_then(Value::as_f64)
+            .filter(|i| i.is_finite() && i.fract() == 0.0 && *i >= 0.0 && *i < inputs as f64)
+            .map(|i| i as usize)
             .filter(|i| *i < inputs && out[*i].is_none());
         let Some(i) = slot else {
             // `String(i)`.
@@ -435,6 +443,64 @@ fn vectors_by_index(data: &Value, inputs: usize, model: &str) -> Result<Vec<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integer_indices_accept_json_decimal_and_negative_zero() {
+        let data: Value = serde_json::from_str(
+            r#"[{"index":1.0,"embedding":[2]},{"index":-0.0,"embedding":[1]}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            vectors_by_index(&data, 2, "m"),
+            Ok(vec![vec![1.0], vec![2.0]])
+        );
+    }
+
+    #[test]
+    fn empty_inputs_and_invalid_indices_have_exact_boundaries() {
+        assert_eq!(vectors_by_index(&json!([]), 0, "m"), Ok(vec![]));
+        for (index, shown) in [
+            (json!(-1), "-1"),
+            (json!(1), "1"),
+            (json!(0.5), "0.5"),
+            (json!("0"), "0"),
+            (Value::Null, "null"),
+            (json!(true), "true"),
+            (json!(9_007_199_254_740_991_u64), "9007199254740991"),
+        ] {
+            assert_eq!(
+                vectors_by_index(&json!([{ "index": index, "embedding": [1] }]), 1, "m"),
+                Err(format!(
+                    "Embedding response from m has a missing, repeated or out-of-range index ({shown})"
+                )),
+            );
+        }
+    }
+
+    #[test]
+    fn direct_replies_keep_list_order_and_reject_non_numeric_vectors() {
+        assert_eq!(
+            in_list_order(&json!([
+                { "index": 1, "embedding": [2, -3.5] },
+                { "index": 0, "embedding": [] },
+            ])),
+            Ok(vec![vec![2.0, -3.5], vec![]]),
+        );
+        for data in [
+            json!([{}]),
+            json!([{ "embedding": null }]),
+            json!([{ "embedding": ["1"] }]),
+        ] {
+            assert_eq!(
+                in_list_order(&data),
+                Err("Embedding response holds a vector that is not a list of numbers".into())
+            );
+        }
+        assert_eq!(
+            in_list_order(&Value::Null),
+            Err("Cannot read properties of undefined (reading 'map')".into())
+        );
+    }
 
     #[test]
     fn vectors_land_at_their_index_and_bad_replies_are_refused() {
