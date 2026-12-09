@@ -10,7 +10,6 @@
 //! map and AGENTS.md); without one it records the repo for the catch-up as
 //! Node does.
 
-use std::collections::HashSet;
 use std::path::Path as FsPath;
 use std::sync::Arc;
 
@@ -21,14 +20,17 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use octipus_models::js;
 use octipus_tools::paths::resolve;
 use octipus_tools::repos::{
-    Dependency, Edge, GraphNode, build_repo_edges, dependencies_of, dependents_of,
-    find_ambiguous_packages, find_repo_roots, index_repo_symbols, redact_remote_url, scan_roots,
+    Dependency, GraphNode, dependencies_of, dependents_of, index_repo_symbols, redact_remote_url,
+    scan_roots,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
 use crate::pipeline::{Failure, Native, Principal, Reply, Workspace};
+use crate::repo_graph::{
+    RepoGraph, WorkspacePaths as Paths, data_root, load_stored, scan_roots_of,
+};
 
 /// System directories never used as workspace paths (`DENIED_PATHS`).
 const DENIED_PATHS: [&str; 16] = [
@@ -119,12 +121,6 @@ fn native(state: &AppState) -> Result<&Native, Failure> {
         .ok_or_else(|| Failure::internal("native route without a database"))
 }
 
-/// The install's `workspace.*` paths as `getConfig()` has them.
-struct Paths {
-    root: String,
-    additional: Vec<String>,
-}
-
 async fn config_paths(native: &Native) -> Result<Paths, Failure> {
     let snap = native
         .settings()
@@ -149,15 +145,6 @@ async fn config_paths(native: &Native) -> Result<Paths, Failure> {
         })
         .unwrap_or_default();
     Ok(Paths { root, additional })
-}
-
-/// `configuredDataRoot`.
-fn data_root(paths: &Paths) -> String {
-    resolve(&[if paths.root.is_empty() {
-        "./workspace"
-    } else {
-        &paths.root
-    }])
 }
 
 /// The personal files root of the request (`WorkspaceFS.forPrincipal`):
@@ -543,104 +530,6 @@ pub(crate) async fn create_repository(
 
 // ── repo registry ────────────────────────────────────────────────────────
 
-/// One `workspace_repos` row (`WorkspaceRepo`).
-struct Repo {
-    id: String,
-    name: String,
-    root_path: String,
-    remote_url: Option<String>,
-    default_branch: Option<String>,
-    kind: String,
-    languages: Vec<String>,
-    package_name: Option<String>,
-    dependencies: Vec<Dependency>,
-    map_text: Option<String>,
-    has_agents_md: bool,
-    last_scanned_at: Option<String>,
-}
-
-impl Repo {
-    fn node(&self) -> GraphNode {
-        GraphNode {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            package_name: self.package_name.clone(),
-            dependencies: self.dependencies.clone(),
-        }
-    }
-}
-
-/// The scan roots of a personal workspace (`userScanRoots`): its files root
-/// and every additional path.
-fn scan_roots_of(root: &str, paths: &Paths) -> Vec<String> {
-    let mut roots = vec![root.to_owned()];
-    roots.extend(paths.additional.iter().map(|a| resolve(&[a])));
-    roots
-}
-
-/// The registry as one workspace sees it: repos, nodes, edges, ambiguous packages.
-type Graph = (Vec<Repo>, Vec<GraphNode>, Vec<Edge>, Vec<String>);
-
-/// `loadRepoGraph`: the user's stored repos (newest first) still
-/// discoverable under the roots, their nodes and edges.
-async fn load_graph(db: &PgPool, user: &str, roots: &[String]) -> Result<Graph, Failure> {
-    let discoverable: HashSet<String> = find_repo_roots(roots).into_iter().collect();
-    let rows: Vec<String> = sqlx::query_scalar(
-        r#"SELECT json_build_object('id', id, 'name', name, 'rootPath', root_path, 'remoteUrl', remote_url,
-             'defaultBranch', default_branch, 'kind', kind, 'languages', languages, 'packageName', package_name,
-             'dependencies', dependencies, 'repoMap', repo_map, 'hasAgentsMd', has_agents_md,
-             'lastScannedAt', to_char(last_scanned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text
-           FROM workspace_repos WHERE user_id = $1::uuid ORDER BY updated_at DESC"#,
-    )
-    .bind(user)
-    .fetch_all(db)
-    .await?;
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-    let mut repos = Vec::new();
-    for row in rows {
-        let v: Value = serde_json::from_str(&row).map_err(|e| Failure::internal(e.to_string()))?;
-        let root_path = text(&v, "rootPath").unwrap_or_default();
-        let found = std::fs::canonicalize(&root_path)
-            .is_ok_and(|p| discoverable.contains(p.to_string_lossy().as_ref()));
-        if !found {
-            continue;
-        }
-        repos.push(Repo {
-            id: text(&v, "id").unwrap_or_default(),
-            name: text(&v, "name").unwrap_or_default(),
-            root_path,
-            remote_url: text(&v, "remoteUrl"),
-            default_branch: text(&v, "defaultBranch"),
-            kind: text(&v, "kind").unwrap_or_default(),
-            languages: v["languages"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            package_name: text(&v, "packageName"),
-            dependencies: v["dependencies"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|d| Dependency {
-                    name: d["name"].as_str().unwrap_or_default().to_owned(),
-                    version: d["version"].as_str().unwrap_or_default().to_owned(),
-                    manifest: d["manifest"].as_str().unwrap_or_default().to_owned(),
-                })
-                .collect(),
-            map_text: text(&v, "repoMap"),
-            has_agents_md: v["hasAgentsMd"].as_bool().unwrap_or(false),
-            last_scanned_at: text(&v, "lastScannedAt"),
-        });
-    }
-    let nodes: Vec<GraphNode> = repos.iter().map(Repo::node).collect();
-    let edges = build_repo_edges(&nodes);
-    let ambiguous = find_ambiguous_packages(&nodes);
-    Ok((repos, nodes, edges, ambiguous))
-}
-
 /// `GET /api/workspace/repos`: the registry as summaries with its edges.
 pub(crate) async fn repos(
     State(state): State<Arc<AppState>>,
@@ -652,8 +541,12 @@ pub(crate) async fn repos(
     let native = native(&state)?;
     let paths = config_paths(native).await?;
     let root = files_root(&native.db, &paths, &user.id, &p).await?;
-    let (repos, _, edges, ambiguous) =
-        load_graph(&native.db, &user.id, &scan_roots_of(&root, &paths)).await?;
+    let RepoGraph {
+        repos,
+        edges,
+        ambiguous_packages: ambiguous,
+        ..
+    } = load_stored(&native.db, &user.id, &scan_roots_of(&root, &paths)).await?;
     let summaries: Vec<Value> = repos
         .iter()
         .map(|r| {
@@ -701,8 +594,12 @@ pub(crate) async fn repo(
     let native = native(&state)?;
     let paths = config_paths(native).await?;
     let root = files_root(&native.db, &paths, &user.id, &p).await?;
-    let (repos, nodes, edges, ambiguous) =
-        load_graph(&native.db, &user.id, &scan_roots_of(&root, &paths)).await?;
+    let RepoGraph {
+        repos,
+        nodes,
+        edges,
+        ambiguous_packages: ambiguous,
+    } = load_stored(&native.db, &user.id, &scan_roots_of(&root, &paths)).await?;
     let Some(r) = repos.iter().find(|r| r.id == id) else {
         return Ok(status(StatusCode::NOT_FOUND, "Repo not found"));
     };
@@ -807,7 +704,7 @@ pub(crate) async fn scan(
         roots = roots.len(),
         "repo registry scan complete"
     );
-    let (repos, ..) = load_graph(db, &user.id, &roots).await?;
+    let repos = load_stored(db, &user.id, &roots).await?.repos;
     let list: Vec<Value> = repos
         .iter()
         .map(|r| json!({ "id": r.id, "name": r.name, "kind": r.kind }))
