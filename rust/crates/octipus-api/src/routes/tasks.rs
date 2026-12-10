@@ -239,7 +239,7 @@ macro_rules! scope_or_reply {
     };
 }
 
-mod note_lines;
+pub(crate) mod note_lines;
 mod upsert;
 mod write;
 pub(crate) use upsert::{create, link_note, role_agents, unlink_note, update};

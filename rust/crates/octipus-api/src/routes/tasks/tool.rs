@@ -13,8 +13,9 @@
 //! reopen ticks the note lines of the to-do ([`super::note_lines`]).
 //!
 //! Not ported (docs/handoffs/770527e1.md): a turn in a shared space (the
-//! space repos), `todos_from_note` (it writes the note through
-//! `NoteService`), the in-process close listeners (`notifyTaskClosed`), and
+//! space repos), `todos_from_note` while an embedding model is configured
+//! (the note's re-index is Node's), the in-process close listeners
+//! (`notifyTaskClosed`), and
 //! the in-memory session protection level and flow label
 //! (`observeTaskProvenance`; the stored ones are read).
 //!
@@ -42,11 +43,14 @@ use super::{
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, js_trim};
 use crate::reminders::{self, Orphan, Repeat};
+use crate::routes::knowledge::embedding_on;
 use crate::routes::notes::{js_ws, rows};
+use crate::routes::notes_write::{self, text};
 use crate::task_wakeups::{self, Cause, WakeTask};
 use octipus_agent::hub::Hub;
 use std::sync::Arc;
 
+use super::note_lines;
 use super::write::changed_event;
 use octipus_models::js;
 
@@ -55,7 +59,7 @@ const QUERY_FAILED: &str = "Task query failed.";
 const NO_USER: &str =
     "Agent context has no userId: a tool reading user data needs the user it works for";
 const IN_SPACE: &str = "The tasks tool is not ported for a shared space yet; Node answers it";
-const FROM_NOTE: &str = "todos_from_note is not ported yet: it writes the note (NoteService, plan item 3e-5c); Node answers it";
+const FROM_NOTE: &str = "todos_from_note writes the note, whose re-index needs the configured embedding model; Node answers it";
 /// `TASK_CHECKOUT_TTL_MS` in seconds.
 const LEASE_SECONDS: i64 = 1800;
 /// `RETRACT_WINDOW_MS`.
@@ -538,7 +542,11 @@ impl Tasks {
             "complete_task" => complete_task(&s, args, ctx).await.map_err(thrown),
             "checkout_task" => checkout_task(&s, args, ctx).await.map_err(thrown),
             "add_task_comment" => add_task_comment(&s, args, ctx).await.map_err(thrown),
-            "todos_from_note" => Err(ToolError::NotExecuted(FROM_NOTE.into())),
+            // Unknown capability state: Node decides.
+            "todos_from_note" if embedding_on(&self.db).await.unwrap_or(true) => {
+                Err(ToolError::NotExecuted(FROM_NOTE.into()))
+            }
+            "todos_from_note" => todos_from_note(&s, args, ctx).await.map_err(thrown),
             other => Err(ToolError::Failed(format!("Unknown tool: {other}"))),
         }
     }
@@ -2426,6 +2434,138 @@ async fn link_note(s: &Scope<'_>, task: &str, note: &str) -> R<()> {
     .execute(s.db)
     .await?;
     Ok(())
+}
+
+/// `todos_from_note` (`makeTodosFromNote` in the caller's personal scope):
+/// a to-do of each task line that is not one yet, each line marked and
+/// linked. Lines that cannot be marked leave the to-dos linked as
+/// attachments, with a notice.
+async fn todos_from_note(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolContext) -> R<Value> {
+    // `Math.trunc(Number(n))`, finite and not negative.
+    #[allow(clippy::cast_possible_truncation)]
+    let wanted: Option<HashSet<i64>> = match args.get("lines") {
+        Some(Value::Array(lines)) => Some(
+            lines
+                .iter()
+                .filter_map(js_number)
+                .map(f64::trunc)
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .map(|n| n as i64)
+                .collect(),
+        ),
+        _ => None,
+    };
+    let source_ref = if ctx.session_id.is_empty() {
+        None
+    } else {
+        Some(s.source_ref(&ctx.session_id).await?)
+    };
+    let note_id = args.get("noteId").map(js_string).unwrap_or_default();
+    let scope = notes_write::Scope {
+        user: s.user,
+        ws: s.ws,
+    };
+    let Some(note) = notes_write::note_by_id(s.db, scope, &note_id).await? else {
+        return Ok(json!({ "error": "Note not found" }));
+    };
+    let note_id = text(&note, "id");
+    let known = note_lines::anchors_of(s.db, note_id).await?;
+    let lines = note_lines::candidates(text(&note, "body"), &known, wanted.as_ref());
+    let mut tasks = vec![];
+    let mut made = vec![];
+    for line in &lines {
+        let title = note_lines::title_from_line(&line.text)?;
+        if title.is_empty() {
+            continue;
+        }
+        let mut data = Map::new();
+        data.insert("title".into(), title.into());
+        let (status, done) = if line.checked {
+            ("done", json!(now_iso()))
+        } else {
+            ("open", Value::Null)
+        };
+        data.insert("status".into(), status.into());
+        data.insert("completedAt".into(), done);
+        data.insert("source".into(), "agent".into());
+        if let Some(r) = &source_ref {
+            data.insert("sourceRef".into(), r.clone());
+        }
+        tasks.push(s.create(data).await?);
+        made.push((line.line, note_lines::new_anchor()));
+    }
+    let reason = if tasks.is_empty() {
+        None
+    } else {
+        mark_lines(s, scope, note_id, &known, &tasks, &made, &lines).await?
+    };
+    let change = ["title".to_owned(), "status".to_owned()];
+    for task in &tasks {
+        s.audit(
+            ctx,
+            str_of(task, "id").unwrap_or_default(),
+            "create",
+            &change,
+        )
+        .await;
+    }
+    let ids: Vec<&str> = tasks.iter().filter_map(|t| str_of(t, "id")).collect();
+    let notes = s.linked_notes(&ids).await?;
+    let mut out = json!({
+        "created": tasks.len(),
+        "tasks": tasks.iter().map(|t| summarize(t, Some(&notes))).collect::<Vec<_>>(),
+        "linesMarked": reason.is_none(),
+    });
+    if let Some(why) = reason {
+        out["notice"] = format!("The note's lines were not marked: {why}").into();
+    }
+    Ok(out)
+}
+
+/// The links and marks of the to-dos [`todos_from_note`] made (`made`:
+/// each one's line and anchor): why the lines were not marked, if they
+/// were not (the links are then attachments).
+async fn mark_lines(
+    s: &Scope<'_>,
+    scope: notes_write::Scope<'_>,
+    note_id: &str,
+    known: &HashSet<String>,
+    tasks: &[Value],
+    made: &[(usize, String)],
+    lines: &[note_lines::Candidate],
+) -> R<Option<String>> {
+    for (task, (_, anchor)) in tasks.iter().zip(made) {
+        // `putLink`: a taken anchor is left as it is, as Node's (its answer unread).
+        sqlx::query(
+            "INSERT INTO task_note_links (task_id, note_id, anchor, created_by)
+             VALUES ($1::uuid, $2::uuid, $3, $4::uuid) ON CONFLICT DO NOTHING",
+        )
+        .bind(str_of(task, "id"))
+        .bind(note_id)
+        .bind(anchor)
+        .bind(s.user)
+        .execute(s.db)
+        .await?;
+    }
+    let wrote = note_lines::write_marks(s.db, scope, note_id, |body| {
+        note_lines::mark(body, known, made, lines)
+    })
+    .await;
+    let why = match wrote {
+        Ok(true) => return Ok(None),
+        Ok(false) => "the note changed and the lines were not found".to_owned(),
+        Err(err) => err.to_string(),
+    };
+    tracing::warn!(note_id, reason = %why, "To-dos made from a note: its lines could not be marked; linked as attachments");
+    let ids: Vec<&str> = tasks.iter().filter_map(|t| str_of(t, "id")).collect();
+    sqlx::query(
+        "UPDATE task_note_links SET anchor = NULL WHERE note_id = $1::uuid AND task_id = ANY($2::uuid[])",
+    )
+    .bind(note_id)
+    .bind(&ids)
+    .execute(s.db)
+    .await?;
+    Ok(Some(why))
 }
 
 /// One backlog item (`BacklogItem`).

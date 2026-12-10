@@ -5113,12 +5113,16 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     assert_eq!(body["linkedTasks"], json!([]));
     let (_, _, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    // A note owed to-do ticks is read (healed) by Node.
+    // A note owed to-do ticks is read (healed) by Node while an embedding
+    // model is configured (the heal's save re-indexes the note).
     w.exec(&format!(
-        "INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
+        "UPDATE notes SET body = '- [ ] t ^todo-abcdef12', body_sha256 = encode(sha256('- [ ] t ^todo-abcdef12'::bytea), 'hex') WHERE id = '{n}';
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
          INSERT INTO task_note_links (task_id, note_id, anchor, pending_checked, created_by)
-           VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{}', 'abcdef12', true, '{ALICE}');",
-        ids[0]
+           VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{n}', 'abcdef12', true, '{ALICE}');
+         INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
+           VALUES ('emb', 'openai', 'e', ARRAY['embedding'], true);",
+        n = ids[0]
     ))
     .await;
     // Every spelling Postgres reads as the same uuid is owed the same ticks;
@@ -5134,6 +5138,106 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     }
     let (_, _, kind, _) = w.call("GET", "/api/notes/not-a-uuid", &alice).await;
     assert_eq!(kind, None);
+    // Without one the read is native and makes the owed tick first
+    // (`healNoteLines`): the line is ticked and nothing is owed any more.
+    w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
+    // A reader the note is not found for (another user, another workspace
+    // of its owner) gets a 404 and leaves line and owed tick alone.
+    for headers in [
+        vec![("authorization", "Bearer tok-bob")],
+        vec![alice[0], ("x-octipus-workspace", WS_A2)],
+    ] {
+        let (status, _, kind, _) = w
+            .call("GET", &format!("/api/notes/{}", ids[0]), &headers)
+            .await;
+        assert_eq!((status, kind), (StatusCode::NOT_FOUND, None), "{headers:?}");
+        let state: (String, Option<bool>) = sqlx::query_as(
+            "SELECT n.body, l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
+        )
+        .bind(ids[0])
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            state,
+            ("- [ ] t ^todo-abcdef12".to_owned(), Some(true)),
+            "{headers:?}"
+        );
+    }
+    let (status, body, kind, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["body"], "- [x] t ^todo-abcdef12", "{body}");
+    let owed: Option<bool> = sqlx::query_scalar(
+        "SELECT pending_checked FROM task_note_links WHERE task_id = 'c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(owed, None);
+    // Heal owes both directions. Missing, fenced and already-correct lines
+    // clear the debt too; a second read must leave body and sha untouched.
+    for (before, checked, expected) in [
+        ("- [x] t ^todo-abcdef12", false, "- [ ] t ^todo-abcdef12"),
+        ("- [x] t ^todo-abcdef12", true, "- [x] t ^todo-abcdef12"),
+        ("- [ ] no marker", true, "- [ ] no marker"),
+        (
+            "```\n- [ ] example ^todo-abcdef12\n```",
+            true,
+            "```\n- [ ] example ^todo-abcdef12\n```",
+        ),
+    ] {
+        sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex') WHERE id = $2::uuid")
+            .bind(before).bind(ids[0]).execute(&w.pool).await.unwrap();
+        sqlx::query("UPDATE task_note_links SET pending_checked = $1 WHERE note_id = $2::uuid")
+            .bind(checked)
+            .bind(ids[0])
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..2 {
+            let (status, body, kind, _) = w
+                .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+                .await;
+            assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+            assert_eq!(body["body"], expected, "{before}");
+            let state: (String, bool, Option<bool>) = sqlx::query_as(
+                "SELECT n.body, n.body_sha256 = encode(sha256(n.body::bytea), 'hex'), l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
+            )
+            .bind(ids[0]).fetch_one(&w.pool).await.unwrap();
+            assert_eq!(state, (expected.to_owned(), true, None));
+        }
+        eprintln!(
+            "native owed-tick heal plus repeat read: {:?}",
+            started.elapsed()
+        );
+    }
+    // Node's 36-character guard reads a compact uuid without healing it.
+    w.exec(&format!(
+        "UPDATE notes SET body = '- [ ] t ^todo-abcdef12' WHERE id = '{n}';
+         UPDATE task_note_links SET pending_checked = true WHERE note_id = '{n}';",
+        n = ids[0]
+    ))
+    .await;
+    let compact = ids[0].replace('-', "");
+    let (status, body, kind, _) = w
+        .call("GET", &format!("/api/notes/{compact}"), &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["body"], "- [ ] t ^todo-abcdef12");
+    let owed: Option<bool> =
+        sqlx::query_scalar("SELECT pending_checked FROM task_note_links WHERE note_id = $1::uuid")
+            .bind(ids[0])
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!(owed, Some(true));
+    let (_, body, _, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!(body["body"], "- [x] t ^todo-abcdef12");
     // With an embedding model, indexing writes and suggestions are Node's.
     w.exec(
         "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
