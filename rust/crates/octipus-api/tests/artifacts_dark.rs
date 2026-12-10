@@ -1016,7 +1016,7 @@ async fn failed_http_refresh_preserves_snapshot_and_paused_source_status() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn http_and_rss_refresh_store_payloads_and_prune_history() {
-    let (_pg, _url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = common::start_pg().await;
     seed(&pool).await;
     let net = common::PublicNet::create(237);
     let listener = tokio::net::TcpListener::bind((net.gateway, 0))
@@ -1127,6 +1127,37 @@ async fn http_and_rss_refresh_store_payloads_and_prune_history() {
         data["payload"],
         json!({"items": [{"title": "A & B", "link": "https://example.invalid/a", "pubDate": null, "summary": "summary"}]})
     );
+    // Compare the successful guarded fetches with the live Node reference,
+    // not only expected parser shapes. Snapshot IDs are intentionally fresh.
+    let node = common::Node::start(&url, Some("off"));
+    let response = reqwest::Client::new()
+        .post(format!(
+            "http://127.0.0.1:{}/api/artifacts/{id}/refresh",
+            node.port
+        ))
+        .bearer_auth("alice")
+        .send()
+        .await
+        .unwrap();
+    let node_status = response.status();
+    let node_body: Value = response.json().await.unwrap();
+    assert_eq!(node_status, StatusCode::OK, "{node_body}");
+    assert_eq!(node_body["refreshed"], body["refreshed"]);
+    let payloads = |value: &Value| {
+        let mut rows: Vec<String> = value["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                assert_eq!(r["ok"], json!(true), "{r}");
+                r["payload"].to_string()
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(payloads(&node_body), payloads(&body));
+    drop(node);
     let _ = shutdown.send(());
     server.await.unwrap().unwrap();
     drop(app);
