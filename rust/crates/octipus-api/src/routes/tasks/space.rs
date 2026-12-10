@@ -423,6 +423,38 @@ mod tests {
     }
 
     #[test]
+    fn note_marker_uses_top_level_keys_and_exact_write_paths() {
+        // Even a null link must reach Node's validator; nested keys must not.
+        for body in [br#"{"noteId":null}"#.as_slice(), br#"{"noteAnchor":""}"#] {
+            assert!(matches!(
+                touches_note(&Method::POST, "", body),
+                Some(TouchesNote::Yes)
+            ));
+        }
+        for body in [
+            b"".as_slice(),
+            b"{",
+            b"null",
+            b"[]",
+            br#"{"metadata":{"noteId":"x","status":"done"}}"#,
+        ] {
+            assert!(touches_note(&Method::POST, "", body).is_none());
+            assert!(touches_note(&Method::PATCH, "/task", body).is_none());
+        }
+        for (method, path) in [
+            (Method::GET, "/task"),
+            (Method::PUT, "/task"),
+            (Method::PATCH, "/task/comments"),
+            (Method::POST, "/task/notes-extra"),
+        ] {
+            assert!(touches_note(&method, path, br#"{"noteId":"x","status":"done"}"#).is_none());
+        }
+        assert!(
+            matches!(touches_note(&Method::PATCH, "/task", br#"{"status":null}"#), Some(TouchesNote::Status(id)) if id == "task")
+        );
+    }
+
+    #[test]
     fn note_touching_writes_are_marked() {
         let post = Method::POST;
         assert!(matches!(

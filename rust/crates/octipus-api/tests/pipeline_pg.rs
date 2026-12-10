@@ -12385,12 +12385,46 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
     );
 
     // An edit that keeps the assignee tells nobody new; a reassignment does.
+    // A rejected reassignment must roll back other fields and create no notice.
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            &task_uri,
+            &bob,
+            &json!({ "title": "Must not persist", "assigneeKind": "user", "assigneeRef": GUEST }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_input"))
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT title FROM tasks WHERE id = '{id}'"))
+            .await
+            .as_deref(),
+        Some("Team job")
+    );
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
     let (s, body, _) = w
         .call_json("PATCH", &task_uri, &alice, &json!({ "priority": 2 }))
         .await;
     assert_eq!(
         (s, &body["priority"], &body["important"]),
         (StatusCode::OK, &json!(2), &json!(false))
+    );
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let (s, body, kind) = w
+            .call_json("PATCH", &task_uri, &alice, &json!({ "priority": 2 }))
+            .await;
+        assert_eq!((s, kind), (StatusCode::OK, None));
+        assert_eq!(body["title"], "Team job");
+        assert_eq!(body["priority"], 2);
+    }
+    eprintln!(
+        "10 native space task patches: {:?} (observational)",
+        started.elapsed()
     );
     assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
     let (s, _, _) = w
