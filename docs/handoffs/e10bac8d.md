@@ -1,6 +1,6 @@
 # Handoff e10bac8d — 3j-3b-5b Dark route groups chat, sessions, agents, roles, tools, topics
 
-Status: **in progress, stopped after the first group.** `topics` is ported dark and verified. chat, sessions, agents, roles and tools have no Rust handlers yet. The acceptance criteria are not met. This stage reports `stopped`, so the next run continues with the remaining groups.
+Status: **in progress — topics, roles and tools are ported dark and verified; sessions, agents and chat have no Rust handlers yet.** The acceptance criteria are not met. A user decision on how to finish the remaining three groups is requested (see "Decision requested" below).
 
 ## What landed (commit `15e04c32`)
 
@@ -102,3 +102,131 @@ None found.
 ## Parked follow-ups
 
 - `rust/crates/octipus-api/src/routes/voice/speech.rs`: the Rust speech-lane bindings write `topic_roles` and invalidate the kv keys but do not publish `capabilities:changed`. This is the same gap the topics port fixes. Check it under the voice dark items.
+
+## Second run (2026-12-10): roles and tools (commit `95da80a2`)
+
+### `rust/crates/octipus-api/src/routes/roles.rs`
+
+This file ports `src/api/routes/roles.ts` together with the parts of the role registry it reads: `role-registry.ts`, `role-rules.ts`, `roleDefinitionOfRow` and `retired-tools.ts`. The routes are mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `roles`.
+
+- **The registry is derived, not held.** Node keeps `ROLE_CONFIGS` in memory. The Rust side rebuilds it on every request from the `roles` table:
+  - the 16 role folders, recorded in `contract/seeds.json`, with their row laid over them, as `loadRolesFromDb` does;
+  - every operator row (`is_system = false`) that passes the registry checks.
+  - A row that fails the checks is "not loaded" and is listed with its problems. A system row without a folder (for example `orchestrator`) is neither registered nor listed.
+- **The zod schema `roleDefinitionSchema` is ported with zod 4.6.7's messages.** These cover type mismatches, trimmed string bounds in UTF-16 units, the array rule (`max` reports alone; otherwise the items, then `min`), integer checks, and unrecognised keys in schema order. The messages were checked against zod in Node.
+- **Checks follow Node's order.**
+  - `POST` checks in this order: registered (409), stored row (409), reserved id or lane name (400 with problems), prompt and tools (400), `unknownToolIds` against the recorded manifests (400), then the registry check (400, or 409 for a clash with a built-in id such as `companion`).
+  - `PATCH` gives 404 `Role row not found` for a built-in without a row and 404 `Unknown role` for an unknown id or a retired system row. It refuses the runtime-only fields on a built-in. The core set is re-intersected with the tools in force. An operator row is re-checked before the write, and an unloaded row can be repaired by an edit.
+  - `DELETE` refuses system rows.
+- **List order matches `localeCompare`** (ICU root: `_` < `-` < digits < letters).
+
+### `rust/crates/octipus-api/src/routes/tool_registry.rs` and `tool_registry.json`
+
+- `tool_registry.json` is recorded from Node by `tests/tool-registry-peer.ts`. It holds:
+  - the 40 registered manifests in registration order, with their handlers;
+  - which manifests override `checkAvailability`;
+  - the module that owns each tool (`MODULES`);
+  - Playwright's Chromium path under its browsers directory.
+- **Availability checks ported:**
+  - browser: Chromium exists under `$PLAYWRIGHT_BROWSERS_PATH`, or under `~/.cache/ms-playwright`;
+  - docker: `docker info` succeeds within 5 s;
+  - github: `gh auth status` succeeds within 5 s;
+  - google-workspace and microsoft365: the `system` vault has the OAuth client id. It is read through `vault::get_by_name`, so the access is counted as in Node;
+  - email-processor: either of the two OAuth client ids is set;
+  - visual: `resolveMedia('see')` finds a model, and Chromium exists;
+  - voice: a provider is configured in `voice.telephonyProvider`.
+- **`isToolOn`** reads `modules.enabled`, with dependencies.
+- **Dark routes:**
+  - `GET /api/tools`: the admin inventory with status and reason, including the environment rule; non-admins get only the tools `general` may run;
+  - `GET /api/tools/all`;
+  - `GET /api/tools/role-map`;
+  - `GET`, `PUT` and `DELETE` on `/api/tools/permissions`: `skill_permissions`, the scope rules, the 409 when a denial is in force, and update-else-insert;
+  - `POST /api/tools/reload`;
+  - `GET /api/tools/{id}`.
+- **The execute route is unchanged** (`routes/tools.rs`). filesystem and shell run natively. Every other tool id goes to Node until its tool group's executor is ported (g12, 15/36 done).
+- `topics.rs` gains `see_none`, which `visual` uses.
+
+### Tests
+
+`tests/agents_dark.rs` gains two tests and updates one:
+
+- `dark_roles_read_and_write_like_node` (new): every branch above against a throwaway Postgres;
+- `dark_tools_read_and_write_like_node` (new): inventory, module gate, status, role map, permission rules, reload gate;
+- `dark_switch_mounts_only_ported_groups` (updated): roles, tools and topics are native when dark and proxied (502) when not.
+
+Unit tests are in `routes/roles.rs` (zod messages, id rules, retired tools, sort order) and in `routes/tool_registry.rs` (snapshot and modules).
+
+### Parity evidence: run-vs-run
+
+- Setup:
+  - `TMPDIR=/home/patrice/octi-qa-e10bac8d-aaaaaaaaaaaaaa` (45 characters, not hidden; removed afterwards);
+  - `CONFORMANCE_ONLY=health,auth,model-setup,models,tools,browser-ext,messaging,knowledge,mcp-tools,shell-native,agents-recording,artifacts-recording`. These are every scenario that calls `/api/roles`, `/api/tools*` (other than execute) or `/api/topics`, plus their setup.
+- Runs:
+  - Node: `CONFORMANCE_TARGET=node npm run record -- runs/e10b-node` (exit 0);
+  - Rust: `CONFORMANCE_TARGET=rust CONFORMANCE_START_CMD="OCTIPUS_RUST_DARK_GROUPS=roles,tools,topics …/scripts/start-rust-front.sh" npm run record -- runs/e10b-rust` (exit 0).
+  - Both runs report the same scenarios with failing assertions: health, tools, messaging, mcp-tools, shell-native, agents-recording, artifacts-recording. These are subset effects, identical on both sides.
+- `compareDirs(runs/e10b-node, runs/e10b-rust)`:
+  - 13 of 14 files are equal, including `08-tools`, `53-agents-recording`, `20`, `21`, `22`, `26` and `42`.
+  - The one difference is in `54-artifacts-recording`, `$.tests[52].error`: the docker container name (`-node-…` vs `-rust-…`) inside a setup error, the same class of difference as in the first run.
+
+This is not yet the whole-run comparison that criterion 2 requires. That comparison is owed once sessions, agents and chat are dark.
+
+### Deviations (roles, tools)
+
+- Rust role writes do not reach Node's `ROLE_CONFIGS` (no notify channel exists), so Node's spawner keeps the roles it booted with until the cutover (c9764a53). The same holds for a `PATCH` that clears a built-in's core set: Node's registry has none until restart, while the Rust side reads the folder's set again (marked `ponytail:`).
+- The order of `ROLE_CONFIGS` for operator roles is approximated by `created_at`. Node orders roles loaded at boot by id, then roles created at runtime by creation time.
+- Roles contributed by plugins, and tools registered by plugins or extensions, are not listed. The plugin runtime is still Node's (P3–P8).
+- The MCP bridge's tools are not in `/api/tools/all`, because the connected servers are Node's.
+- `POST /api/tools/reload` counts the extensions Node would discover. The TypeScript extensions are not loaded.
+- Availability is probed on every request; Node caches it for 60 s. The visual tool's Playwright check tests that Chromium exists instead of launching it. Telephony health is not asked.
+- `PUT /api/tools/permissions` accepts RFC 3339 and bare dates for `expiresAt`. V8's `Date` also accepts looser forms.
+
+### Cargo.lock
+
+- `lettre` 0.11.24 → 0.11.26 (RUSTSEC-2026-0665 to 0669) and `serde`, `serde_core` and `serde_derive` 1.0.229 → 1.0.230 (1.0.229 was yanked).
+- The advisories were published after the last gate. Without this change `cargo deny check` exits 1 on any tree, so it blocks this item's criterion 3.
+- Only `Cargo.lock` changed.
+
+### Verification for this run (D11: changed crate only), HEAD `95da80a2`
+
+| Command (from `rust/`) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished |
+| `cargo deny check` (after the lock bump; before it, 1 on the lettre advisories and the yanked serde) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo nextest run -p octipus-api --no-fail-fast` (gate-run `20261210T085650Z-4114496-8708`) | 0 | 564 passed, 2 skipped; cleanup ok |
+| `cargo build --release --bin octipus` | 0 | |
+
+`docker ps -a --filter label=octipus-rust-test=1` is empty, and no conformance containers are left. No baseline, `native-routes.json`, `src/` or contract file changed. No push and no GitHub action.
+
+## Remaining scope: sessions, agents, chat
+
+These three groups cannot reach zero diff by porting handlers alone:
+
+- **chat.** `POST /api/chat` is called 286 times across recordings 18–54. Its turns run tool calls through the fake provider, and in Rust every tool group without a native executor answers `Tool "<name>" is not available on this backend yet.` (c9da4a2d deviation; 15 of 36 groups are ported). A dark chat therefore differs from Node in every recording that runs a tool. Approvals need the live `PermissionManager` of the agent that asked.
+- **agents.** These routes need:
+  - the live agents in `AgentManager`: list, get, message, stop, delete and events. While chat is Node's, those agents are Node's;
+  - mission control (`overview`, `pulse`), `roster`, `triggers`, run detail and `activity` (src/core/mission-control.ts, roster.ts, triggers-overview.ts, run-detail.ts, activity-tools);
+  - spawn, which starts a Rust agent run with the same tool gap as chat.
+- **sessions (31 operations).** Most are backed by the database, but several read Node's in-process state:
+  - the running-agent check of execution-environment;
+  - monitors;
+  - inline UI;
+  - distill nudges;
+  - the learning queue;
+  - context, which reads the context fill of the live turn.
+
+Suggested order once decided: sessions (database-backed operations first), then agents reads, then chat with agents spawn/message, after the tool groups g12 needs.
+
+## Decision requested
+
+This item has now taken two runs for three groups. Finishing it needs either several more runs, or a cut that moves chat and agent spawn/message behind the remaining tool-group ports. That is the user's call; the coordinator raises it as a decision.
+
+## Known-issue candidates (second run)
+
+None.
+
+## Parked follow-ups (second run)
+
+- `rust/crates/octipus-api/src/routes/tool_registry.rs`: an availability cache (60 s) like Node's, if probing `docker info` and `gh auth status` per request is too slow.
+- `conformance/README.md`: the run-vs-run `compareDirs` call needs `< /dev/null` with `tsx` (`tsx -e` waits on stdin).
