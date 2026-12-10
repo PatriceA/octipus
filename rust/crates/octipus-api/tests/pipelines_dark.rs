@@ -613,3 +613,70 @@ async fn pipeline_read_benchmark_returns_complete_owner_scoped_responses() {
     pool.close().await;
     drop(pg);
 }
+
+#[tokio::test]
+async fn recipe_import_rejects_malformed_parameters_without_insert_and_strips_unknown_keys() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let recipe = |param: Value| {
+        json!({ "recipe": json!({
+            "octipusRecipe": 1, "name": "Imported",
+            "steps": [{ "name": "S", "topic": "general", "promptTemplate": "{{param.goal}}" }],
+            "parameters": [param],
+        }).to_string() })
+    };
+    let def = || json!({ "key": "goal", "inputType": "string", "requirement": "required" });
+    for (field, bad) in [
+        ("description", json!(1)),
+        ("description", Value::Null),
+        ("default", json!(true)),
+        ("options", json!("a")),
+        ("options", json!([1])),
+    ] {
+        let mut p = def();
+        p[field] = bad.clone();
+        let (st, body) = call(
+            &app,
+            "POST",
+            "/api/pipelines/templates/import",
+            "alice",
+            Some(recipe(p)),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{field}={bad}: {body}");
+        assert!(
+            body["error"].as_str().unwrap_or_default().contains(field),
+            "{body}"
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM pipeline_templates")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0, "a refused import must not insert");
+
+    let mut p = def();
+    p["extra"] = json!("dropped");
+    let (st, body) = call(
+        &app,
+        "POST",
+        "/api/pipelines/templates/import",
+        "alice",
+        Some(recipe(p)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let stored: String =
+        sqlx::query_scalar("SELECT parameters::text FROM pipeline_templates WHERE id = $1::uuid")
+            .bind(body["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap(),
+        json!([def()])
+    );
+    pool.close().await;
+    drop(pg);
+}

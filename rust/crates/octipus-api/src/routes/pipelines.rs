@@ -1668,7 +1668,8 @@ async fn role_errors(db: &PgPool, steps: &[Map<String, Value>]) -> Out<Vec<Strin
 // ponytail: a definition zod refuses is reported in one line, not as zod's
 // JSON issue list; the refusal (status, field) is the same. Upgrade path:
 // render the zod v4 issues if a client ever parses them.
-fn parameter_errors(steps: &[Map<String, Value>], defs: &[Value]) -> Result<(), String> {
+// Returns the definitions as zod outputs them: unknown keys dropped.
+fn parameter_errors(steps: &[Map<String, Value>], defs: &[Value]) -> Result<Vec<Value>, String> {
     static KEY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
             .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
@@ -1678,13 +1679,21 @@ fn parameter_errors(steps: &[Map<String, Value>], defs: &[Value]) -> Result<(), 
             .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
     });
     let mut keys: Vec<&str> = vec![];
+    let mut out = Vec::with_capacity(defs.len());
     for (i, d) in defs.iter().enumerate() {
-        let field = |k: &str| d.get(k).and_then(Value::as_str);
+        let Some(o) = d.as_object() else {
+            return Err(format!("[{i}]: Invalid input: expected object"));
+        };
+        let field = |k: &str| o.get(k).and_then(Value::as_str);
+        let wrong = |k: &str, ok: fn(&Value) -> bool| o.get(k).is_some_and(|v| !ok(v));
         let key = field("key").unwrap_or_default();
         if !KEY.is_match(key) {
             return Err(format!(
                 "[{i}].key: key must be a valid identifier (letters, digits, underscore)"
             ));
+        }
+        if wrong("description", Value::is_string) {
+            return Err(format!("[{i}].description: Invalid input: expected string"));
         }
         if !matches!(
             field("inputType"),
@@ -1697,6 +1706,16 @@ fn parameter_errors(steps: &[Map<String, Value>], defs: &[Value]) -> Result<(), 
             Some("required" | "optional" | "user_prompt")
         ) {
             return Err(format!("[{i}].requirement: Invalid option"));
+        }
+        if wrong("default", Value::is_string) {
+            return Err(format!("[{i}].default: Invalid input: expected string"));
+        }
+        if wrong("options", |v| {
+            v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
+        }) {
+            return Err(format!(
+                "[{i}].options: Invalid input: expected array of strings"
+            ));
         }
         if field("inputType") == Some("select")
             && d.get("options")
@@ -1711,6 +1730,19 @@ fn parameter_errors(steps: &[Map<String, Value>], defs: &[Value]) -> Result<(), 
             return Err(format!("duplicate recipe parameter key: {key}"));
         }
         keys.push(key);
+        out.push(Value::Object(
+            [
+                "key",
+                "description",
+                "inputType",
+                "requirement",
+                "default",
+                "options",
+            ]
+            .into_iter()
+            .filter_map(|k| o.get(k).map(|v| (k.to_owned(), v.clone())))
+            .collect(),
+        ));
     }
     for s in steps {
         for field in ["promptTemplate", "verifyCommand"] {
@@ -1728,7 +1760,7 @@ fn parameter_errors(steps: &[Map<String, Value>], defs: &[Value]) -> Result<(), 
             }
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 /// The checks of a recipe write, in Node's order: stages and roles, then
@@ -1740,6 +1772,7 @@ async fn recipe_errors(db: &PgPool, r: &RecipeBody) -> Out<Result<(), String>> {
         return Ok(Err(errors.join(" ")));
     }
     Ok(parameter_errors(&r.steps, &r.parameters)
+        .map(drop)
         .map_err(|e| format!("Invalid recipe parameters: {e}")))
 }
 
@@ -1935,7 +1968,7 @@ fn parse_recipe(text: &str) -> Result<Recipe, String> {
         Some(Value::Array(a)) => a.clone(),
         Some(_) => return Err("[]: expected array".to_owned()),
     };
-    parameter_errors(&maps, &parameters)?;
+    let parameters = parameter_errors(&maps, &parameters)?;
     let description = o.get("description").cloned().unwrap_or(Value::Null);
     Ok((name.to_owned(), description, maps, parameters))
 }
@@ -2037,12 +2070,31 @@ mod tests {
         let s = steps(json!([{ "name": "Plan", "promptTemplate": "Do {{ param.goal }}" }]));
         let def =
             |key: &str| json!({ "key": key, "inputType": "string", "requirement": "required" });
-        assert_eq!(parameter_errors(&s, &[def("goal")]), Ok(()));
+        assert_eq!(parameter_errors(&s, &[def("goal")]), Ok(vec![def("goal")]));
         assert_eq!(
             parameter_errors(&s, &[def("goal"), def("goal")]),
             Err("duplicate recipe parameter key: goal".into())
         );
         assert!(parameter_errors(&s, &[def("Bad Key")]).is_err());
+        let with = |k: &str, v: Value| {
+            let mut d = def("goal");
+            d[k] = v;
+            d
+        };
+        for (k, v) in [
+            ("description", json!(1)),
+            ("default", json!(false)),
+            ("options", json!("a")),
+            ("options", json!([1])),
+            ("description", Value::Null),
+        ] {
+            assert!(parameter_errors(&s, &[with(k, v)]).is_err(), "{k}");
+        }
+        assert!(parameter_errors(&s, &[json!("goal")]).is_err());
+        assert_eq!(
+            parameter_errors(&s, &[with("extra", json!(1))]),
+            Ok(vec![def("goal")])
+        );
         assert_eq!(
             parameter_errors(&s, &[]),
             Err("stage \"Plan\" references undeclared recipe parameter \"{{param.goal}}\"; declare it in the recipe's parameters or fix the typo".into())
