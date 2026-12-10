@@ -226,3 +226,64 @@ Only `rust/crates/octipus-api/tests/artifacts_dark.rs` changed since code commit
 | `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `Finished dev profile` |
 | `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
 | `TMPDIR=/home/patrice/octi-qa-e1e63bfa cargo nextest run -p octipus-api --test artifacts_dark` | 0 | **12 passed, 0 skipped** |
+
+## QA recheck — mixed-source failure isolation (10 December 2026)
+
+Baseline HEAD: `2dc8c76460076c2d0fc922730a1a6adc7c6965fd`. Extended
+`null_http_payload_fails_like_node` in `rust/crates/octipus-api/tests/artifacts_dark.rs`
+with a valid HTTP sibling alongside each failing source (missing JSON path and
+JSON null body). Both runtimes answer the same 500; the failing source keeps its
+status and has no snapshots, while the valid sibling stores the exact JSON
+payload and appends one snapshot per invocation. Node's Promise.all can answer
+before the sibling write finishes, so the test uses bounded state polling.
+Each case uses its own artifact and sources in a disposable database.
+
+No production change or new product defect. The first mixed-source assertion
+read Node's state too early; polling fixes the test's timing assumption without
+changing backend behavior. Existing tests also exercise successful HTTP/RSS
+refresh, pruning at 50 snapshots, successful delegated agent refresh, page and
+viewer-token isolation/revocation, permissions, invalid inputs, and rate limits.
+
+### Gate record — QA recheck
+
+All commands below run from `rust/`. Detached runs use `scripts/gate-run.sh
+start -- <command>` and retained results, not the supervisor launch exit.
+
+| Command | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo nextest run -p octipus-api --test artifacts_dark --no-fail-fast --success-output immediate` with TMPDIR supplied through shell tool env | 100 | Run `20261210T215306Z-2267428-23909`: 8 passed, 4 failed, cleanup ok; tool replaced TMPDIR with per-command scratch removed before detached Node fixtures used it (`No such file or directory`, `tests/common/mod.rs:129`) |
+| `env TMPDIR=/home/patrice/octi-qa-e1e63bfa OCTIPUS_LANE_ID=lane-e1e63bfa-a088c7ff cargo nextest run -p octipus-api --test artifacts_dark --no-fail-fast --success-output immediate` | 0 | Corrected baseline run `20261210T215343Z-2281745-13090`: 12 passed, 0 skipped, cleanup ok |
+| Same command after initial test edit | 101 | Run `20261210T215446Z-2296770-20810`: compilation failed because sqlx has no Value decoder enabled; test now compares JSONB equality in SQL, cleanup ok |
+| `cargo fmt --all --check` after initial edit | 1 | New JSON expression needed wrapping; corrected |
+| `cargo clippy --all-targets --all-features -- -D warnings` after initial edit | 101 | Same sqlx Value decoder compile error; corrected |
+| Same nextest command after compile correction | 100 | Run `20261210T215524Z-2298544-5912`: 11 passed, 1 failed, cleanup ok; Node sibling snapshot was still pending when checked; added bounded polling |
+| Same nextest command, final test state | 0 | Run `20261210T215620Z-2315433-20616`: **12 passed, 0 failed, 0 skipped**, 20.249 s, cleanup ok |
+| `cargo fmt --all --check`, final state | 0 | No output |
+| `cargo clippy --all-targets --all-features -- -D warnings`, final state | 0 | Finished dev profile |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok; dependencies unchanged by later test corrections |
+
+Final benchmark excerpt: `100 isolated artifact reads: 2.588224595s`.
+This remains observational, with no flaky timing threshold or Node performance
+comparison claim.
+
+Per the preceding stage's explicit reuse instruction, no full-workspace or
+conformance rerun: only Rust test code changed. Retained production-code parity
+evidence is Address Review run `20261210T205846Z-2088804-4860`: recording 54 zero
+diff, whole compare exit 1 on recordings 24–46. Historical conformance gates:
+`npm test` exit 0 (428 passed, 1 TODO), `npm run lint` exit 0, `npm run typecheck`
+exit 0, `npm run coverage` exit 0 (HTTP 712/797, 89.3%; WS 26/26 + 24/24;
+MCP 88/88). These are reused records, not new runs. No instrumented Rust
+line/branch coverage was collected. Full-stack web E2E and evals were not rerun.
+
+Frozen-path comparison against `fad03b42519db0aad3cadf7095dbc836cd9d3ec1`
+for `rust/crates/octipus-api/native-routes.json`, `src`, `mcp-server/src`,
+`web`, and `conformance/baseline` exited 0, empty output. No push or GitHub
+action. Remaining ownership is unchanged: whole-run gateway parity `c9764a53`,
+scanner ordering `35f1444c`, native artifact engines and scheduler wake-gate
+`528f474a`. Agent tools/MCP writes inside Node still affect only Node viewer
+cutoffs until the runtime becomes native.
+
+Final cleanup: lane-labelled container query exited 0 with empty output;
+current process audit returned `[]` (exit 0), checking worktree cwd and command
+references while excluding inspector ancestors. All five detached runs report
+cleanup ok. Empty owned scratch parent was removed with `rmdir` (exit 0).

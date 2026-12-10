@@ -1258,7 +1258,7 @@ async fn null_http_payload_fails_like_node() {
             before,
             "{slug}: Rust wrote a snapshot or status"
         );
-        let node = node_refresh(id).await;
+        let node = node_refresh(id.clone()).await;
         assert_eq!(
             state().await,
             before,
@@ -1271,6 +1271,70 @@ async fn null_http_payload_fails_like_node() {
             rust.1
         );
         assert_eq!(rust, node, "{slug}");
+
+        // A failed snapshot must not short-circuit the remaining sources.
+        // Use the same database and fixture for both runtimes, then compare
+        // the successful sibling's payload and number of appended snapshots.
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/data-sources"),
+            "alice",
+            false,
+            Some(
+                json!({"name": "valid", "kind": "http", "config": {"url": format!("{base}/json")}}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let sibling = body["source"]["id"].as_str().unwrap();
+        let sibling_state = || async {
+            sqlx::query_as::<_, (Option<String>, i64, bool)>(
+                "SELECT s.last_status::text,
+                        (SELECT count(*) FROM artifact_data_snapshots WHERE source_id = s.id),
+                        (SELECT payload_json = '{\"rows\": []}'::jsonb FROM artifact_data_snapshots WHERE source_id = s.id
+                         ORDER BY captured_at DESC LIMIT 1)
+                 FROM artifact_data_sources s WHERE s.id = $1::uuid",
+            )
+            .bind(sibling)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let rust = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/refresh"),
+            "alice",
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(rust.0, StatusCode::INTERNAL_SERVER_ERROR, "{rust:?}");
+        assert_eq!(state().await, before, "failed source changed: {slug}");
+        assert_eq!(
+            sibling_state().await,
+            (Some("ok".to_owned()), 1, true),
+            "Rust did not refresh the valid sibling: {slug}"
+        );
+        let node = node_refresh(id).await;
+        assert_eq!(rust, node, "mixed source result: {slug}");
+        assert_eq!(state().await, before, "failed source changed: {slug}");
+        // Node's Promise.all rejects before its successful sibling finishes.
+        // Wait for that write rather than depending on request timing.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while sibling_state().await.1 < 2 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "Node did not finish the valid sibling: {slug}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            sibling_state().await,
+            (Some("ok".to_owned()), 2, true),
+            "Node did not refresh the valid sibling: {slug}"
+        );
     }
     drop(node);
     let _ = shutdown.send(());
