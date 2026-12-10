@@ -178,3 +178,27 @@ Final checks exited **0** with empty output for `docker ps -a --filter label=oct
 `git diff --exit-code fad03b42519db0aad3cadf7095dbc836cd9d3ec1 -- rust/crates/octipus-api/native-routes.json src mcp-server/src web conformance/baseline` exited **0**, empty output. No push, issue, pull request or merge was performed.
 
 For future detached runs, recreate the scratch parent before starting. Use `/home/patrice/octi-qa-e1e63bfa` for Rust tests; conformance requires the **45-character** `/home/patrice/octi-qa-e1e63bfa-aaaaaaaaaaaaaa`, and dark switches must be placed inside `CONFORMANCE_START_CMD`. Both directories are intentionally absent after cleanup.
+
+## Address Review — viewer revocation across hand-over, null refresh payloads
+
+Code commit **`21b6ae0d`** fixes both findings of the read-only review at `2b3f2943`.
+
+- **Viewer revocation after a handed-over update** (`rust/crates/octipus-api/src/pipeline/mod.rs`, `routes/artifacts.rs` `before_handed_update`/`after_handed_update`). A `PUT /api/artifacts/{id}` whose template carries a script is answered by Node, and Node's `revokeArtifactViewers` moves only Node's in-process cutoffs. With the `artifacts` group dark, the pipeline now reads the artifact's visibility and deletion state before the hand-over and, when Node answers 2xx and that state changed (or could not be read), applies Rust's `revoke_viewers` (cutoff + gateway viewer close). Title/template-only updates keep tokens, as in Node. Remaining gap, parked: artifact writes made inside Node by agent tools or MCP (not through the Rust front) still move only Node's cutoffs; they vanish when the agent runtime is native (owner `c9764a53` / cutover).
+- **Null refresh payload** (`routes/artifacts.rs` `record_snapshot`, `refresh`). A `jsonpath` that misses or a JSON `null` body now fails like Node's NOT NULL `payload_json` insert: 500, no snapshot, source status unchanged. The refresh loop now runs every source before answering with the first failure, matching `Promise.all`.
+
+Regressions in `rust/crates/octipus-api/tests/artifacts_dark.rs`, both against the live Node reference on the same database: `null_http_payload_fails_like_node` (missing path and null body; equal status and body, no writes on either side) and `handed_over_visibility_change_revokes_rust_viewers` (a Rust-issued anonymous viewer token gets 401 after a script-bearing visibility change answered by Node; a title-only script update keeps it). With the fixes reverted, run `20261210T205342Z-1943750-555` exited **100**: both fail (`left: 200, right: 401`; `left: (Some("ok"), 1), right: (Some("pending"), 0)`).
+
+### Gate record — Address Review
+
+`HEAD` code commit `21b6ae0d`. From `rust/`:
+
+| Command | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo fmt --all --check` | 0 | No output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `Finished dev profile` |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `env TMPDIR=… OCTIPUS_LANE_ID=lane-e1e63bfa-a088c7ff cargo nextest run -p octipus-api --test artifacts_dark --no-fail-fast` | 0 | Run `20261210T205248Z-1929050-13789`: **11 passed**, cleanup ok |
+| `env TMPDIR=… OCTIPUS_LANE_ID=lane-e1e63bfa-a088c7ff cargo nextest run -p octipus-api -p octipus-artifacts --no-fail-fast` | 0 | Run `20261210T205444Z-1949089-18903`: **650 passed, 3 skipped**, cleanup ok |
+| Dark compare (command of the final Testing record, `OCTIPUS_RUST_DARK_GROUPS=artifacts,gateway,a,__artifacts__` in `CONFORMANCE_START_CMD`) | 1 | Run `20261210T205846Z-2088804-4860`, cleanup ok: **32/55 match; `54-artifacts-recording` zero diff**; 24–46 differ as before (gateway `NO_HANDLER`/counters, owner `c9764a53`) |
+
+The full workspace suite was not rerun in this stage: the change touches only `octipus-api`, whose full test set ran above. A first compare with `CONFORMANCE_ONLY=artifacts-recording` (run `20261210T205807Z-2085709-30189`, exit 1) is invalid evidence: `CONFORMANCE_ONLY` also limits recording, so the scenario ran without the users earlier scenarios create (`POST /api/modules/enable: 401`). Use the full compare.
