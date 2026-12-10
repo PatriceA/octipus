@@ -333,11 +333,14 @@ async fn phone_model(sp: &Speech<'_>) -> Result<ModelConfigRow, String> {
 }
 
 /// The `voice` topic's temperature and max tokens over the phone defaults
-/// (`applyTopicParamOverrides`).
+/// (`applyTopicParamOverrides(…, getTopicConfig('voice'))`, which reads the
+/// canonical row: `voice` is a retired alias of `everyday`). `real` goes
+/// through `numeric` so 0.2 stays 0.2, as Node's pg parser reads it.
 async fn topic_params(sp: &Speech<'_>) -> Result<(f64, u32), String> {
     let row: Option<(Option<f64>, Option<i32>)> = sqlx::query_as(
-        "SELECT temperature::float8, max_tokens FROM topics_config WHERE topic = 'voice'",
+        "SELECT temperature::numeric::float8, max_tokens FROM topics_config WHERE topic = $1",
     )
+    .bind(octipus_models::resolve::canonical_topic("voice"))
     .fetch_optional(sp.db)
     .await
     .map_err(|e| e.to_string())?;

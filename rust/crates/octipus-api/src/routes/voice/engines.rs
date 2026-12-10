@@ -317,8 +317,13 @@ struct Scratch(std::path::PathBuf);
 
 impl Scratch {
     fn new(prefix: &str) -> Result<Self, String> {
+        use std::os::unix::fs::DirBuilderExt;
         let dir = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        // Owner-only: the recording is user audio.
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| e.to_string())?;
         Ok(Self(dir))
     }
 }
@@ -348,8 +353,7 @@ async fn ffmpeg_tool(tool: &str, args: &[&std::ffi::OsStr]) -> Result<String, St
         })?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let tail = stderr.trim();
-        let tail = &tail[tail.len().saturating_sub(300)..];
+        let tail = last_chars(stderr.trim(), 300);
         return Err(format!(
             "{tool} failed (exit {}): {}",
             out.status.code().unwrap_or(-1),
@@ -361,6 +365,15 @@ async fn ffmpeg_tool(tool: &str, args: &[&std::ffi::OsStr]) -> Result<String, St
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The last `max` chars of `s` (`.slice(-300)`), never splitting a char.
+// ponytail: counts chars, Node counts UTF-16 units; differs only for astral chars.
+fn last_chars(s: &str, max: usize) -> &str {
+    s.char_indices()
+        .rev()
+        .nth(max.saturating_sub(1))
+        .map_or(s, |(i, _)| &s[i..])
 }
 
 /// `toWhisperWav`: 16 kHz mono s16 WAV, through ffmpeg unless it already is.
@@ -1523,6 +1536,15 @@ mod tests {
             "hi there ok"
         );
         assert_eq!(js_head("a😀b", 2), "a");
+        assert_eq!(last_chars("abcäöü", 3), "äöü");
+        assert_eq!(last_chars("äö", 300), "äö");
+        assert_eq!(last_chars(&"é".repeat(400), 300).chars().count(), 300);
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let scratch = Scratch::new("octipus-test-").unwrap();
+            let mode = std::fs::metadata(&scratch.0).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
         let wav = pcm16k_mono_to_wav(&[0, 0, 1, 0]);
         assert_eq!(wav.len(), 48);
         assert!(conformant_wav(&wav));

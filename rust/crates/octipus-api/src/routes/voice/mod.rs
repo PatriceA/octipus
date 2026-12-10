@@ -1484,8 +1484,15 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
             })))
             .await;
     }
-    // Wait for the client's close reply (or give up after a second).
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), reader).await;
+    // Wait for the client's close reply; after a second stop reading, so a
+    // peer that never closes does not keep the socket half alive.
+    let mut reader = reader;
+    if tokio::time::timeout(std::time::Duration::from_secs(1), &mut reader)
+        .await
+        .is_err()
+    {
+        reader.abort();
+    }
 }
 
 /// `GET /voice`.

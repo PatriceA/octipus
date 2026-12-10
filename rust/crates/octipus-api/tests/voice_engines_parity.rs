@@ -204,6 +204,14 @@ async fn seed(pool: &PgPool, fake: SocketAddr) {
     .execute(pool)
     .await
     .unwrap();
+    // The phone reply reads the canonical topic row (`voice` → `everyday`);
+    // 0.2 as `real` also checks the temperature is not widened to 0.2000000029.
+    sqlx::query(
+        "INSERT INTO topics_config (topic, temperature, max_tokens) VALUES ('everyday', 0.2, 64)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     let endpoint = format!("http://{fake}/v1");
     for (name, model_id, roles, speech) in [
         (

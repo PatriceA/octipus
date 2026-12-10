@@ -181,7 +181,9 @@ async fn normalize_clip(data: &[u8], mime: &str) -> Result<Vec<u8>, String> {
         format!("The reference clip could not be converted to WAV: {e}")
     };
     let run = async {
-        tokio::fs::create_dir_all(&dir)
+        tokio::fs::DirBuilder::new()
+            .mode(0o700) // owner-only: the clip is user audio
+            .create(&dir)
             .await
             .map_err(|e| fail(&e))?;
         let source = dir.join(format!("in.{}", audio_extension(mime)));
