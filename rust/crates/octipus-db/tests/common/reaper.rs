@@ -8,7 +8,10 @@
 //! the test (how nextest and Octipus stop a run) does not reach the reaper.
 //! [`Reaper::remove`] is the normal teardown: it disarms (writes a line, so
 //! the reaper exits without a second `docker rm`) only after its own
-//! `docker rm` succeeded, and fires the reaper when it failed. The reaper
+//! `docker rm` succeeded, and fires the reaper when it failed, then waits for
+//! the reaper to exit and reports its exit status. A fired reaper retries
+//! `docker rm` (a loaded daemon, e.g. under a full gate run, can fail or
+//! stall single calls) and exits 0 only once removal succeeded. The reaper
 //! only ever touches the one container it was armed for; other runs'
 //! containers and `octipus-arena-*` are never listed.
 //!
@@ -20,7 +23,7 @@
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 pub struct Reaper {
@@ -33,7 +36,12 @@ impl Reaper {
         let child = Command::new("sh")
             .args([
                 "-c",
-                r#"read -r _ || exec docker rm -f -v "$1" >/dev/null 2>&1"#,
+                // `docker rm -f` of a missing container exits 0.
+                r#"read -r _ && exit 0
+i=0
+until docker rm -f -v "$1" >/dev/null 2>&1; do
+  i=$((i + 1)); [ "$i" -ge 5 ] && exit 1; sleep 2
+done"#,
                 "octipus-test-reaper",
                 container,
             ])
@@ -50,7 +58,7 @@ impl Reaper {
     }
 
     /// Removes the container and its anonymous volumes. `false` when
-    /// `docker rm` failed; the reaper then retries once on its own.
+    /// `docker rm` failed; the reaper then removes it on its own.
     pub fn remove(self) -> bool {
         let mut rm = Command::new("docker");
         rm.args(["rm", "-f", "-v", &self.container]);
@@ -59,9 +67,8 @@ impl Reaper {
 
     /// [`Self::remove`] with the removal command given, so a test can make
     /// it fail. Disarms only on success (`docker rm -f` of a missing
-    /// container exits 0); otherwise closes the pipe so the reaper runs its
-    /// own `docker rm`, and waits up to 30 s for it.
-    pub fn remove_with(mut self, rm: &mut Command) -> bool {
+    /// container exits 0); otherwise fires the reaper via [`Self::fire`].
+    pub fn remove_with(self, rm: &mut Command) -> bool {
         let error = match rm.output() {
             Ok(out) if out.status.success() => {
                 self.disarm();
@@ -75,14 +82,30 @@ impl Reaper {
             self.container,
             error.trim()
         );
-        drop(self.child.stdin.take());
-        // ponytail: bounded wait; a hung daemon leaves the reaper running in
-        // its own process group, which is still the best available cleanup.
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let container = self.container.clone();
+        eprintln!("reaper for {container} exited: {:?}", self.fire());
         false
+    }
+
+    /// Closes the pipe so the reaper runs its `docker rm` loop, and waits
+    /// for it to exit. Returns the reaper's exit status (0 = removed),
+    /// `None` when it was still running at the deadline.
+    pub fn fire(mut self) -> Option<ExitStatus> {
+        drop(self.child.stdin.take());
+        // ponytail: bounded wait, far above the reaper's own retry budget
+        // (5 tries, 2 s apart) but below nextest's terminate-after (600 s);
+        // a hung daemon leaves the reaper running in its own process group,
+        // which is still the best available cleanup.
+        let deadline = Instant::now() + Duration::from_mins(5);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) | Err(_) => return None,
+            }
+        }
     }
 
     /// The container is gone or being removed by the caller: let the reaper
