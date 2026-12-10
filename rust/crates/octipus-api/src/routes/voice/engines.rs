@@ -1560,3 +1560,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "engines_qa.rs"]
+mod qa_tests;

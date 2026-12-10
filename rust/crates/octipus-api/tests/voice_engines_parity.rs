@@ -133,6 +133,31 @@ async fn fake_server() -> (SocketAddr, Seen) {
     (addr, seen)
 }
 
+/// Node `reprompt()` uses `Promise.all` for these two independent stock clips.
+/// Normalize only that pair; greeting and every subsequent turn stay ordered.
+fn phone_requests(seen: &Seen) -> Vec<Value> {
+    let mut requests = drain(seen);
+    assert!(requests.len() >= 3, "{requests:?}");
+    let pair = &mut requests[1..3];
+    for request in pair.iter() {
+        assert_eq!(request["path"], "/v1/audio/speech");
+    }
+    pair.sort_by_key(Value::to_string);
+    let mut inputs: Vec<_> = pair
+        .iter()
+        .map(|r| r["body"]["input"].as_str().unwrap())
+        .collect();
+    inputs.sort_unstable();
+    assert_eq!(
+        inputs,
+        [
+            "Go ahead, I'm listening.",
+            "I didn't catch that. Are you still there?"
+        ]
+    );
+    requests
+}
+
 fn drain(seen: &Seen) -> Vec<Value> {
     std::mem::take(&mut *seen.lock().unwrap())
 }
@@ -362,8 +387,8 @@ async fn twilio_call(base: &str) -> Vec<Value> {
     out
 }
 
-/// `/voice` dictation: 2.5 s of PCM in pieces, then `stop`; every frame and the close.
-async fn dictation(host: &str) -> Vec<Value> {
+/// `/voice` dictation: zero, partial or multiple windows, then `stop`.
+async fn dictation(host: &str, chunks: usize) -> Vec<Value> {
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{host}/voice?token={TOKEN}"))
         .await
         .unwrap();
@@ -375,7 +400,7 @@ async fn dictation(host: &str) -> Vec<Value> {
             break;
         }
     }
-    for _ in 0..8 {
+    for _ in 0..chunks {
         ws.send(Message::Binary(vec![1u8; 10_000].into()))
             .await
             .unwrap();
@@ -454,6 +479,20 @@ async fn dark_voice_engines_answer_like_node() {
             "/api/voice/speak",
             Some(json!({ "text": "No profile", "profile": "missing" })),
         ),
+        ("POST", "/api/voice/speak", Some(json!({}))),
+        ("POST", "/api/voice/speak", Some(json!({ "text": "" }))),
+        ("POST", "/api/voice/speak", Some(json!({ "text": 42 }))),
+        ("POST", "/api/voice/transcribe", Some(json!({}))),
+        (
+            "POST",
+            "/api/voice/transcribe",
+            Some(json!({ "audio": "" })),
+        ),
+        (
+            "POST",
+            "/api/voice/transcribe",
+            Some(json!({ "audio": 42 })),
+        ),
         ("GET", "/api/voice/voices", None),
     ];
     let mut diffs = vec![];
@@ -475,24 +514,30 @@ async fn dark_voice_engines_answer_like_node() {
         eprintln!("{method} {path}: {n}");
     }
 
-    let n = dictation(&format!("127.0.0.1:{}", node.port)).await;
-    let n_up = drain(&seen);
-    let r = dictation(&rust.to_string()).await;
-    let r_up = drain(&seen);
-    eprintln!("dictation: {n:?}");
-    if n != r {
-        diffs.push(format!("/voice dictation\n  node: {n:?}\n  rust: {r:?}"));
-    }
-    if n_up != r_up {
-        diffs.push(format!(
-            "/voice dictation upstream\n  node: {n_up:?}\n  rust: {r_up:?}"
-        ));
+    for chunks in [0, 1, 8] {
+        let n = dictation(&format!("127.0.0.1:{}", node.port), chunks).await;
+        let n_up = drain(&seen);
+        let r = dictation(&rust.to_string(), chunks).await;
+        let r_up = drain(&seen);
+        eprintln!("dictation {chunks} chunks: {n:?}");
+        assert_eq!(n.last().unwrap()["close"], json!([1000, "done"]), "{n:?}");
+        assert_eq!(r.last().unwrap()["close"], json!([1000, "done"]), "{r:?}");
+        if n != r {
+            diffs.push(format!(
+                "/voice dictation {chunks} chunks\n  node: {n:?}\n  rust: {r:?}"
+            ));
+        }
+        if n_up != r_up {
+            diffs.push(format!(
+                "/voice dictation {chunks} chunks upstream\n  node: {n_up:?}\n  rust: {r_up:?}"
+            ));
+        }
     }
 
     let n = twilio_call(&node_base).await;
-    let n_up = drain(&seen);
+    let n_up = phone_requests(&seen);
     let r = twilio_call(&rust_base).await;
-    let r_up = drain(&seen);
+    let r_up = phone_requests(&seen);
     eprintln!("twilio: {}", serde_json::to_string_pretty(&n).unwrap());
     if n != r {
         diffs.push(format!(
