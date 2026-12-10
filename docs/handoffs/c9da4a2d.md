@@ -242,7 +242,7 @@ started with `50000` was terminated with SIGTERM; only its waiter PID was killed
 The detached test supervisor continued. Subsequent status reads were short; no
 test cancellation or lost test exit is inferred from that monitor's SIGTERM.
 
-## Gate record
+## Superseded Gate record (06fbd055, failed on 30ca53b4)
 
 Implementation HEAD: `612bb77c4d22bcec3ed73894c3cb53c0ac3b590a` plus the staged
 test changes in `agent_service_pg.rs` and `root_composition_edges.rs`. No test or
@@ -308,3 +308,25 @@ the failed full-workspace record and prerequisite `30ca53b4`; require a green
 workspace gate after its fix before merge/cutover. Keep earlier narration-order
 evidence with `700073d6`. Do not change the native registry, re-record fixtures,
 weaken comparisons, push branches or perform GitHub actions.
+
+## Gate record
+
+HEAD `cd0f29bb`: lane commits `612bb77c` and `06fbd055` with `rust-port` at
+`509a1e99` merged in. That merge brings the prerequisite `30ca53b4` reaper fix
+into the lane, so the gate runs on the tree the lane will land on. The merge
+was clean and changed no file of this item. All commands ran from `rust/` with
+`OCTIPUS_LANE_ID=c9da4a2d`.
+
+| Command | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `scripts/gate-run.sh start` (`cargo nextest run --workspace --no-fail-fast`), run `20261210T060355Z-2251940-32478` | 0 | `2089 tests run: 2089 passed (3 slow), 44 skipped`, cleanup=ok |
+
+In that run, `octipus-db::cancellation failed_removal_falls_back_to_reaper`
+passed, along with every `agent_service_pg` and `root_composition_edges` test.
+The workspace gate failure that blocked the merge is gone, so the superseded
+record above no longer applies. Afterwards,
+`docker ps -a --filter label=octipus.lane=c9da4a2d` was empty and the worktree
+was clean.
