@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use octipus_agent::service::{ChatConnection, ChatSend};
+use octipus_agent::work_plan::{PlanUpdate, WorkPlanState, format_work_plan, revise_work_plan};
 use octipus_api::gateway::BoxFut;
 use octipus_api::gateway::handlers::ChatFrames;
 use octipus_api::pipeline::Native;
@@ -436,15 +437,317 @@ async fn voice_off_scoped_tokens_and_unported_frames() {
     .await;
     let refused = until(&mut ws, &mut got, |v| v["type"] == "remote.event").await;
     assert_eq!(refused["event"]["code"], "FORBIDDEN");
-    // No chat service installed yet, and the command registry is unported.
-    for t in ["chat.interject", "command"] {
-        send(
-            &mut ws,
-            json!({"type": t, "sessionId": SESSION, "content": "x", "name": "help"}),
-        )
-        .await;
-        let e = until(&mut ws, &mut got, |v| v["type"] == "error").await;
-        assert_eq!(e["code"], "NO_HANDLER", "{t}: {e}");
+    // No chat service installed yet.
+    send(
+        &mut ws,
+        json!({"type": "chat.interject", "sessionId": SESSION, "content": "x"}),
+    )
+    .await;
+    let e = until(&mut ws, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(e["code"], "NO_HANDLER", "{e}");
+}
+
+/// Every `command` frame a Node-recorded socket of `scenario` sent, and
+/// the `command.result` frames it received.
+fn baseline_commands(scenario: &str) -> Vec<(Vec<Value>, Vec<Value>)> {
+    let path = common::repo().join(format!("conformance/baseline/{scenario}.json"));
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    v["ws"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|socket| {
+            let frames = socket["frames"].as_array().unwrap();
+            let of = |dir: &str, kind: &str| -> Vec<Value> {
+                frames
+                    .iter()
+                    .filter(|f| f["dir"] == dir && f["data"]["type"] == kind)
+                    .map(|f| f["data"].clone())
+                    .collect()
+            };
+            (of("out", "command"), of("in", "command.result"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn baseline_command_frames_replay_like_node() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut replayed = 0;
+    for scenario in ["27-expert-routing-flow", "28-expert-registry-parity"] {
+        for (sent, want) in baseline_commands(scenario) {
+            assert!(!sent.is_empty(), "{scenario}: a socket without a command");
+            let mut got = vec![];
+            let mut ws = open(&f, "admin-token", &mut got).await;
+            got.clear();
+            for frame in sent {
+                send(&mut ws, frame).await;
+                until(&mut ws, &mut got, |v| v["type"] == "command.result").await;
+                replayed += 1;
+            }
+            settle(&mut ws, &mut got).await;
+            let norm = Norm::new(1);
+            assert_eq!(kept(&got, &norm), sorted(want), "{scenario}");
+        }
+    }
+    assert_eq!(replayed, 10);
+}
+
+/// One `command` frame's `command.result`.
+async fn command(ws: &mut Ws, frame: Value) -> Value {
+    let mut got = vec![];
+    let mut m = json!({"type": "command"});
+    m.as_object_mut()
+        .unwrap()
+        .extend(frame.as_object().unwrap().clone());
+    send(ws, m).await;
+    until(ws, &mut got, |v| v["type"] == "command.result").await
+}
+
+fn result(v: &Value) -> &str {
+    v["result"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no result: {v}"))
+}
+
+#[tokio::test]
+async fn commands_answer_with_node_texts() {
+    let (_pg, pool) = world().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO sessions (id, user_id, channel_type, channel_id, title) VALUES
+           ('{MISSING}', '{BOB}', 'webchat', 'b', 'Bob');
+         INSERT INTO messages (session_id, role, content, created_at) VALUES
+           ('{SESSION}', 'user', 'first   question', now() - interval '2 minutes'),
+           ('{SESSION}', 'assistant', 'an answer', now() - interval '1 minute'),
+           ('{SESSION}', 'assistant', '   ', now());
+         UPDATE sessions SET message_count = 3 WHERE id = '{SESSION}';
+         INSERT INTO cost_log (user_id, session_id, model_name, input_tokens, output_tokens, total_cost)
+           VALUES ('{ADMIN}', '{SESSION}', 'm', 1200, 34, 0.5);"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|e| panic!("seed: {e}"));
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut admin = open(&f, "admin-token", &mut got).await;
+    let mut bob = open(&f, "bob-token", &mut got).await;
+
+    // Unknown, empty and alias names; the frame's own name is echoed.
+    let r = command(&mut admin, json!({"name": "Expert"})).await;
+    assert_eq!(
+        r,
+        json!({"type": "command.result", "name": "Expert",
+               "result": "Unknown command: /expert. Use /help to see available commands."})
+    );
+    let r = command(&mut admin, json!({"name": " "})).await;
+    assert_eq!(
+        r,
+        json!({"type": "command.result", "name": " ", "result": null, "error": "Unknown command"})
+    );
+    let help = command(&mut admin, json!({"name": "?"})).await;
+    assert!(result(&help).starts_with("Available commands:\n  /skills — List or select skills"));
+    assert!(result(&help).contains("  /help (/h, /?) — List available commands"));
+    assert!(result(&help).contains("/reload-extensions (/reload)"));
+    // Admin-only commands are hidden and refused for others.
+    let help = command(&mut bob, json!({"name": "help"})).await;
+    assert!(!result(&help).contains("/reload-extensions"));
+    let r = command(&mut bob, json!({"name": "reload"})).await;
+    assert_eq!(
+        result(&r),
+        "Insufficient permissions for /reload-extensions."
+    );
+    let r = command(&mut bob, json!({"name": "mcp"})).await;
+    assert_eq!(
+        result(&r),
+        "MCP server status and reconnects need an admin account."
+    );
+    let r = command(&mut admin, json!({"name": "mcp"})).await;
+    assert_eq!(
+        result(&r),
+        "No MCP servers configured. Add one on the MCP page."
+    );
+
+    // No session yet.
+    let r = command(&mut admin, json!({"name": "work-plan-status"})).await;
+    assert_eq!(r["result"], Value::Null);
+    assert!(r.get("error").is_none());
+    for name in ["work-plan", "model", "plan", "clear", "history", "cost"] {
+        let r = command(&mut admin, json!({"name": name})).await;
+        assert_eq!(result(&r), "No active session.", "{name}");
+    }
+    let r = command(&mut admin, json!({"name": "compact"})).await;
+    assert_eq!(result(&r), "No active session to compact.");
+    let r = command(&mut admin, json!({"name": "status"})).await;
+    assert_eq!(result(&r), "Session: none\nAgents: 0 running / 0 total");
+    let r = command(&mut admin, json!({"name": "abort"})).await;
+    assert_eq!(result(&r), "No running agents to stop.");
+
+    // A foreign session is refused and not adopted.
+    let r = command(&mut admin, json!({"name": "status", "sessionId": MISSING})).await;
+    assert_eq!(
+        r,
+        json!({"type": "command.result", "name": "status", "result": null, "error": "Session not found"})
+    );
+    // The own session is adopted for this and later commands.
+    let r = command(&mut admin, json!({"name": "s", "sessionId": SESSION})).await;
+    assert_eq!(result(&r), "Session: 44444444\nAgents: 0 running / 0 total");
+    let r = command(&mut admin, json!({"name": "work-plan"})).await;
+    assert_eq!(result(&r), "No plan published yet.");
+    let r = command(
+        &mut admin,
+        json!({"name": "plan-feedback", "args": {"t": "more"}}),
+    )
+    .await;
+    assert_eq!(result(&r), "No plan published yet.");
+    // A published plan takes feedback once per revision, and its clients hear of it.
+    let parsed = PlanUpdate::parse(
+        &json!({"revision": 0, "title": "T", "goal": "G", "summary": "S",
+        "steps": [{"id": "a", "title": "A", "status": "pending", "evidence": ""}]}),
+    )
+    .unwrap();
+    let plan = revise_work_plan(
+        &WorkPlanState::default(),
+        parsed,
+        "2026-01-01T00:00:00.000Z",
+        || "p1".into(),
+    )
+    .unwrap();
+    sqlx::query("UPDATE sessions SET metadata = jsonb_build_object('workPlan', $1::jsonb) WHERE id = $2::uuid")
+        .bind(serde_json::to_string(&plan).unwrap())
+        .bind(SESSION)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let r = command(&mut admin, json!({"name": "work-plan-status"})).await;
+    assert_eq!(
+        r["result"].as_str(),
+        Some(format_work_plan(&plan, true).as_str())
+    );
+    let r = command(
+        &mut admin,
+        json!({"name": "plan-feedback", "args": {"t": "${vault.x}"}}),
+    )
+    .await;
+    assert!(
+        result(&r).starts_with("Vault interpolation is disabled"),
+        "{r}"
+    );
+    // Saved, then published, then answered (Node's order).
+    let mut seen = vec![];
+    send(
+        &mut admin,
+        json!({"type": "command", "name": "plan-feedback", "args": {"t": "please", "u": "also tests"}}),
+    )
+    .await;
+    let r = until(&mut admin, &mut seen, |v| v["type"] == "command.result").await;
+    assert!(result(&r).starts_with("Feedback saved as pending."), "{r}");
+    let ev = seen
+        .iter()
+        .find(|v| v["type"] == "event")
+        .expect("plan_updated event");
+    assert_eq!(ev["event"]["type"], "session.plan_updated");
+    assert_eq!(ev["event"]["payload"]["revision"], plan.revision + 1);
+    let stored: String =
+        sqlx::query_scalar("SELECT (metadata->'workPlan')::text FROM sessions WHERE id = $1::uuid")
+            .bind(SESSION)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let stored = WorkPlanState::from_stored(Some(&serde_json::from_str(&stored).unwrap())).unwrap();
+    let feedback = &stored.current.unwrap().feedback;
+    assert_eq!(feedback.len(), 1);
+    assert_eq!(feedback[0].text, "please also tests");
+
+    let r = command(&mut admin, json!({"name": "history"})).await;
+    assert_eq!(result(&r), "❯ first   question\n\n  an answer");
+    assert_eq!(r["data"].as_array().unwrap().len(), 2);
+    assert_eq!(r["data"][0]["role"], "user");
+    let r = command(&mut admin, json!({"name": "cost"})).await;
+    assert_eq!(
+        result(&r),
+        "📊 Session token usage:\n  Input: 1,200 tokens\n  Output: 34 tokens\n  Total: 1,234 tokens\n  Requests: 1\n  Cost: $0.5000"
+    );
+    let r = command(&mut admin, json!({"name": "sessions"})).await;
+    let line = result(&r);
+    assert!(line.starts_with(" 1  44444444  "), "{line}");
+    assert!(line.ends_with("  3 msg  first question"), "{line}");
+    assert_eq!(r["data"][0]["title"], "first question");
+    assert_eq!(r["data"][0]["channel"], "webchat");
+
+    let r = command(&mut admin, json!({"name": "plan", "args": {"m": "on"}})).await;
+    assert!(result(&r).starts_with("Plan mode ON"));
+    let r = command(&mut admin, json!({"name": "plan"})).await;
+    assert!(result(&r).starts_with("Plan mode OFF"));
+    let on: bool = sqlx::query_scalar(
+        "SELECT (context->>'planMode')::boolean FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(SESSION)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!on);
+    let r = command(&mut admin, json!({"name": "cls"})).await;
+    assert_eq!(result(&r), "[clear]");
+    let cleared: bool = sqlx::query_scalar(
+        "SELECT context ? 'clearedAt' AND context ? 'conversationGeneration' FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(SESSION)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(cleared);
+
+    let r = command(&mut admin, json!({"name": "model"})).await;
+    assert_eq!(
+        result(&r),
+        "No session override set. Root agent will use the configured default. Use `/model <id>` to switch."
+    );
+    assert_eq!(r["data"], json!({"current": null, "models": []}));
+    let r = command(&mut admin, json!({"name": "model", "args": {"a": "list"}})).await;
+    assert_eq!(
+        result(&r),
+        "No models configured. Add models in the Models page."
+    );
+    let r = command(&mut admin, json!({"name": "model", "args": {"a": "nope"}})).await;
+    assert_eq!(
+        result(&r),
+        "No model named `nope`. Use `/model list` to see available models."
+    );
+    let r = command(&mut admin, json!({"name": "model", "args": {"a": "clear"}})).await;
+    assert_eq!(result(&r), "No session override was active.");
+
+    let r = command(
+        &mut admin,
+        json!({"name": "persona", "args": {"a": "tone", "b": "loud"}}),
+    )
+    .await;
+    assert_eq!(
+        result(&r),
+        "Unknown tone \"loud\". Valid: dry | playful | neutral | professional | terse | verbose."
+    );
+    let r = command(&mut admin, json!({"name": "persona"})).await;
+    assert_eq!(
+        result(&r),
+        "**Active persona**: Octipus (octipus)\nTone: dry   Narration: minimal   Pronouns: it/we"
+    );
+    let r = command(
+        &mut admin,
+        json!({"name": "persona", "args": {"a": "arm", "b": "nobody", "c": "x"}}),
+    )
+    .await;
+    assert!(
+        result(&r).starts_with("Unknown role \"nobody\". Valid roles: "),
+        "{r}"
+    );
+
+    // Not ported yet: Node's text for a handler that failed.
+    for name in ["skills", "proposals", "changes", "compact"] {
+        let r = command(&mut admin, json!({"name": name})).await;
+        assert_eq!(
+            result(&r),
+            format!("Error executing /{name}: not available on this server yet")
+        );
     }
 }
 
