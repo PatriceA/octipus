@@ -829,3 +829,307 @@ async fn dark_pages_serve_embeds_and_viewer_reads() {
     .await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
 }
+
+/// A share link grants anonymous embeds, but neither a different artifact's
+/// data nor continued access after revocation. Each test owns its database.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn page_share_tokens_isolate_artifacts_and_revoke_live_reads() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
+        .execute(&pool).await.unwrap();
+    let app = app(&pool, &["artifacts", "a", "__artifacts__"]);
+    let first = create_board(&app, "shared-first", false).await;
+    let second = create_board(&app, "private-second", false).await;
+    for id in [&first, &second] {
+        let (status, body) = call(
+            &app, "POST", &format!("/api/artifacts/{id}/data-sources"), "alice", false,
+            Some(json!({"name": "rows", "kind": "http", "config": {"url": "https://example.invalid/"}})),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let links = format!("/api/artifacts/{first}/share-links");
+    let (status, link) = call(&app, "POST", &links, "alice", false, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{link}");
+    let share = link["token"].as_str().unwrap();
+    let viewer = |html: &str| {
+        html.split("name=\"octipus-artifact-token\" content=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let (_, owner_html, _) = page(&app, "/a/private-second/embed", Some("alice"), false).await;
+    let other_viewer = viewer(&owner_html);
+    let mut issued = Vec::new();
+    for prefix in ["/a", "/__artifacts__/a"] {
+        let (status, html, _) = page(
+            &app,
+            &format!("{prefix}/shared-first/embed?t={share}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let vt = viewer(&html);
+        let (status, body, _) = page(
+            &app,
+            &format!("{prefix}/shared-first/data/rows?vt={vt}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"payload": null, "capturedAt": null})
+        );
+        for uri in [
+            format!("{prefix}/private-second/data/rows?vt={vt}"),
+            format!("{prefix}/shared-first/data/rows?vt={other_viewer}"),
+            format!("{prefix}/shared-first/data/rows"),
+            format!("{prefix}/shared-first/data/rows?vt={vt}&vt={vt}"),
+        ] {
+            let (status, body, _) = page(&app, &uri, None, false).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}: {body}");
+        }
+        issued.push((prefix, vt));
+    }
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("{links}/{}", link["id"].as_str().unwrap()),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (prefix, vt) in issued {
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/shared-first/data/rows?vt={vt}"),
+                None,
+                false
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/shared-first/embed?t={share}"),
+                None,
+                false
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/private-second/data/rows?vt={other_viewer}"),
+                None,
+                false
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn failed_http_refresh_preserves_snapshot_and_paused_source_status() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["artifacts"]);
+    let id = create_board(&app, "http-failure", false).await;
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/data-sources"),
+        "alice",
+        false,
+        Some(json!({"name": "rows", "kind": "http", "config": {"url": "http://127.0.0.1:9/"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let source = body["source"]["id"].as_str().unwrap();
+    sqlx::query("INSERT INTO artifact_data_snapshots (source_id, payload_json) VALUES ($1::uuid, '{\"saved\":false}')")
+        .bind(source).execute(&pool).await.unwrap();
+    let path = format!("/api/artifacts/{id}/refresh");
+    let (status, body) = call(&app, "POST", &path, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["refreshed"], json!(1));
+    assert_eq!(body["results"][0]["ok"], json!(false));
+    let error = body["results"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("URL blocked (SSRF guard)"), "{error}");
+    let recorded: (String, String, String) = sqlx::query_as(
+        "SELECT last_status::text, last_error, last_run_at::text FROM artifact_data_sources WHERE id = $1::uuid",
+    ).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(recorded.0, "error");
+    assert_eq!(recorded.1, error);
+    sqlx::query("UPDATE artifact_data_sources SET paused_at = now(), paused_reason = 'membership' WHERE id = $1::uuid")
+        .bind(source).execute(&pool).await.unwrap();
+    let (status, body) = call(&app, "POST", &path, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"refreshed": 1, "results": [{"ok": false, "error": "source paused (membership)"}]})
+    );
+    let unchanged: (String, String, String) = sqlx::query_as(
+        "SELECT last_status::text, last_error, last_run_at::text FROM artifact_data_sources WHERE id = $1::uuid",
+    ).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(unchanged, recorded);
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM artifact_data_snapshots WHERE source_id = $1::uuid",
+    )
+    .bind(source)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/artifacts/{id}/data/rows"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["payload"], json!({"saved": false}));
+    pool.close().await;
+}
+
+/// Exercise the real guarded transport without external network access. The
+/// test bridge is public-addressed so both backends' SSRF guards permit it.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn http_and_rss_refresh_store_payloads_and_prune_history() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let net = common::PublicNet::create(237);
+    let listener = tokio::net::TcpListener::bind((net.gateway, 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let sources = Router::new()
+        .route("/json", axum::routing::get(|| async {
+            ([("content-type", "application/json; charset=utf-8")], r#"{"rows":[{"value":false}]}"#)
+        }))
+        .route("/rss", axum::routing::get(|| async {
+            ([("content-type", "application/rss+xml")], "<rss><channel><item><title><![CDATA[ A & B ]]></title><link>https://example.invalid/a</link><description> summary </description></item></channel></rss>")
+        }));
+    // Dropping the sender on panic also shuts down the listener.
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, sources)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let app = app(&pool, &["artifacts"]);
+    let id = create_board(&app, "source-success", false).await;
+    let (status, body) = call(
+        &app, "POST", &format!("/api/artifacts/{id}/data-sources"), "alice", false,
+        Some(json!({"name": "rows", "kind": "http", "config": {"url": format!("{base}/json"), "jsonpath": "rows.0"}})),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let source = body["source"]["id"].as_str().unwrap();
+    sqlx::query("INSERT INTO artifact_data_snapshots (source_id, payload_json, captured_at) SELECT $1::uuid, '{}'::jsonb, now() - make_interval(secs => n) FROM generate_series(1, 50) n")
+        .bind(source).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE artifact_data_sources SET last_status = 'error', last_error = 'old failure' WHERE id = $1::uuid")
+        .bind(source).execute(&pool).await.unwrap();
+    let refresh = format!("/api/artifacts/{id}/refresh");
+    let (status, body) = call(&app, "POST", &refresh, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["refreshed"], json!(1));
+    assert_eq!(body["results"][0]["ok"], json!(true));
+    assert_eq!(body["results"][0]["payload"], json!({"value": false}));
+    let snapshot = body["results"][0]["snapshotId"].clone();
+    let recorded: (String, Option<String>, bool) = sqlx::query_as(
+        "SELECT last_status::text, last_error, last_run_at IS NOT NULL FROM artifact_data_sources WHERE id = $1::uuid",
+    ).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(recorded, ("ok".into(), None, true));
+    let (status, data) = call(
+        &app,
+        "GET",
+        &format!("/api/artifacts/{id}/data/rows"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["payload"], json!({"value": false}));
+    assert_eq!(data["snapshotId"], snapshot);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM artifact_data_snapshots WHERE source_id = $1::uuid",
+        )
+        .bind(source)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if count == 50 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "history not pruned: {count}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/data-sources"),
+        "alice",
+        false,
+        Some(json!({"name": "feed", "kind": "rss", "config": {"url": format!("{base}/rss")}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = call(&app, "POST", &refresh, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["refreshed"], json!(2));
+    assert!(
+        body["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["ok"] == true),
+        "{body}"
+    );
+    let (status, data) = call(
+        &app,
+        "GET",
+        &format!("/api/artifacts/{id}/data/feed"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(
+        data["payload"],
+        json!({"items": [{"title": "A & B", "link": "https://example.invalid/a", "pubDate": null, "summary": "summary"}]})
+    );
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    drop(app);
+    pool.close().await;
+    drop(net);
+}

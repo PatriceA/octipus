@@ -1215,6 +1215,12 @@ async fn fetch_http(cfg: &Value) -> Result<Value, String> {
         &octipus_models::ssrf::system_resolve,
     )
     .await?;
+    decode_http_source(res, cfg).await
+}
+
+/// Decode a guarded response independently of transport, preserving Node's
+/// content-type selection and missing-jsonpath result.
+async fn decode_http_source(res: reqwest::Response, cfg: &Value) -> Result<Value, String> {
     let status = res.status();
     if !status.is_success() {
         // ponytail: the canonical reason phrase; Node shows the server's own.
@@ -1649,6 +1655,94 @@ pub(crate) async fn feed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn response(status: u16, content_type: Option<&str>, body: &[u8]) -> reqwest::Response {
+        let mut builder = axum::http::Response::builder().status(status);
+        if let Some(content_type) = content_type {
+            builder = builder.header(CONTENT_TYPE, content_type);
+        }
+        builder.body(body.to_vec()).unwrap().into()
+    }
+
+    #[tokio::test]
+    async fn http_source_json_paths_preserve_values_and_missing_paths() {
+        let body = b"\xef\xbb\xbf{\"rows\":[{\"zero\":0,\"flag\":false,\"nil\":null}]}";
+        for (path, expected) in [
+            ("rows.0.zero", json!(0)),
+            ("rows.0.flag", json!(false)),
+            ("rows.0.nil", Value::Null),
+            ("rows.1.zero", Value::Null),
+            ("rows.0.missing", Value::Null),
+            ("rows.0.zero.child", Value::Null),
+        ] {
+            let res = response(200, Some("application/json; charset=utf-8"), body);
+            assert_eq!(
+                decode_http_source(res, &json!({"jsonpath": path})).await,
+                Ok(expected),
+                "{path}"
+            );
+        }
+        for cfg in [
+            json!({}),
+            json!({"jsonpath": ""}),
+            json!({"jsonpath": null}),
+        ] {
+            let res = response(200, Some("application/json"), body);
+            assert_eq!(
+                decode_http_source(res, &cfg).await,
+                Ok(json!({"rows": [{"zero": 0, "flag": false, "nil": null}]}))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn http_source_content_type_and_errors_match_fetch_contract() {
+        for content_type in [None, Some("text/plain"), Some("application/problem+json")] {
+            let res = response(200, content_type, b"{\"value\":1}");
+            assert_eq!(
+                decode_http_source(res, &json!({})).await,
+                Ok(json!("{\"value\":1}"))
+            );
+        }
+        let res = response(200, Some("text/plain"), b"\xef\xbb\xbfa\xffb");
+        assert_eq!(
+            decode_http_source(res, &json!({})).await,
+            Ok(json!("a\u{fffd}b"))
+        );
+        let res = response(200, Some("text/plain"), b"{\"value\":1}");
+        assert_eq!(
+            decode_http_source(res, &json!({"jsonpath": "value"})).await,
+            Ok(Value::Null)
+        );
+        for body in [b"".as_slice(), b"{bad", b"{\"value\":1} trailing"] {
+            let res = response(200, Some("application/json"), body);
+            assert!(decode_http_source(res, &json!({})).await.is_err());
+        }
+        let res = response(503, Some("application/json"), b"not JSON");
+        assert_eq!(
+            decode_http_source(res, &json!({})).await,
+            Err("http 503: Service Unavailable".into())
+        );
+        let res = response(204, None, b"");
+        assert_eq!(decode_http_source(res, &json!({})).await, Ok(json!("")));
+    }
+
+    #[tokio::test]
+    async fn benchmark_isolated_http_source_decoding() {
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            let res = response(
+                200,
+                Some("application/json"),
+                b"{\"rows\":[{\"value\":42}]}",
+            );
+            assert_eq!(
+                decode_http_source(res, &json!({"jsonpath": "rows.0.value"})).await,
+                Ok(json!(42))
+            );
+        }
+        eprintln!("1000 isolated HTTP source decodes: {:?}", start.elapsed());
+    }
 
     #[test]
     fn refresh_refusals_match_node() {

@@ -468,4 +468,29 @@ mod tests {
         assert_eq!(rl.check("k", 2.0, 1.0, 0), Err(1));
         assert!(rl.check("k", 2.0, 1.0, 1000).is_ok());
     }
+
+    #[test]
+    fn buckets_refill_at_exact_boundaries_and_keep_route_and_ip_isolation() {
+        let rl = RateLimiter::default();
+        for _ in 0..30 {
+            assert_eq!(rl.check("embed:alice", 30.0, 1.0, 0), Ok(()));
+        }
+        assert_eq!(rl.check("embed:alice", 30.0, 1.0, 0), Err(1));
+        assert_eq!(rl.check("embed:alice", 30.0, 1.0, 999), Err(1));
+        assert_eq!(rl.check("embed:alice", 30.0, 1.0, 1000), Ok(()));
+        assert_eq!(rl.check("embed:alice", 30.0, 1.0, 1000), Err(1));
+        assert_eq!(rl.check("embed:bob", 30.0, 1.0, 1000), Ok(()));
+        assert_eq!(rl.check("a:alice", 30.0, 1.0, 1000), Ok(()));
+        // Long idle periods refill only to capacity.
+        for _ in 0..30 {
+            assert_eq!(rl.check("embed:alice", 30.0, 1.0, 100_000), Ok(()));
+        }
+        assert_eq!(rl.check("embed:alice", 30.0, 1.0, 100_000), Err(1));
+        for _ in 0..60 {
+            assert_eq!(rl.check("data:alice", 60.0, 2.0, 0), Ok(()));
+        }
+        assert_eq!(rl.check("data:alice", 60.0, 2.0, 499), Err(1));
+        assert_eq!(rl.check("data:alice", 60.0, 2.0, 500), Ok(()));
+        assert_eq!(rl.check("data:alice", 60.0, 2.0, 500), Err(1));
+    }
 }
