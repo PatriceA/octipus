@@ -1368,6 +1368,13 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
     if state.native.is_some() && state.is_dark("artifacts") {
         dark_api.extend(routes::artifacts::api_routes());
     }
+    // The hosted pages, at both mounts (`a`, `__artifacts__`).
+    if state.native.is_some() && state.is_dark("a") {
+        dark_api.extend(routes::artifact_pages::routes("/a"));
+    }
+    if state.native.is_some() && state.is_dark("__artifacts__") {
+        dark_api.extend(routes::artifact_pages::routes("/__artifacts__/a"));
+    }
     if state.native.is_some() && state.is_dark("pipelines") {
         dark_api.extend(routes::pipelines::api_routes());
     }

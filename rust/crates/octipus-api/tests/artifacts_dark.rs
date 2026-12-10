@@ -55,8 +55,12 @@ async fn call(
     }
     let body = match body {
         Some(b) => {
-            req = req.header("content-type", "application/json");
-            Body::from(b.to_string())
+            // A body without a length goes to Node (`hand_over` buffers only sized bodies).
+            let b = b.to_string();
+            req = req
+                .header("content-type", "application/json")
+                .header("content-length", b.len());
+            Body::from(b)
         }
         None => Body::empty(),
     };
@@ -589,4 +593,239 @@ async fn archived_space_keeps_reads_and_refuses_writes() {
     }
     let (_, body) = call(&app, "GET", &path, "alice", true, None).await;
     assert_eq!(body["artifact"]["title"], json!("archived"));
+}
+
+/// A page request: status, body text and the response's CSP.
+async fn page(
+    app: &Router,
+    uri: &str,
+    token: Option<&str>,
+    entry: bool,
+) -> (StatusCode, String, String) {
+    let mut req = Request::builder().uri(uri);
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    if entry {
+        req = req.header("x-octipus-artifact-entry", "1");
+    }
+    let mut req = req.body(Body::empty()).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let csp = res
+        .headers()
+        .get("content-security-policy")
+        .map(|v| v.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap(), csp)
+}
+
+/// The hosted pages (3j-3b-6c): who sees an artifact, the embed's data bus
+/// and viewer token, its revocation, and the requests that stay with Node.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: pages, data reads, revocation, hand-over.
+async fn dark_pages_serve_embeds_and_viewer_reads() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    // Node generates the signing secret at first boot.
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, &["artifacts", "a", "__artifacts__"]);
+    let (st, body) = call(
+        &app,
+        "POST",
+        "/api/artifacts",
+        "alice",
+        false,
+        Some(json!({
+            "slug": "board", "title": "Board <1>", "type": "dashboard",
+            "htmlTemplate": "<h1>{{title}}</h1><p>{{data.feed.items.0.title}}</p>",
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    let id = body["artifact"]["id"].as_str().unwrap().to_owned();
+    let (_, body) = call(&app, "POST", &format!("/api/artifacts/{id}/data-sources"), "alice", false,
+        Some(json!({ "name": "feed", "kind": "rss", "config": { "url": "http://127.0.0.1:9/feed" } }))).await;
+    let source = body["source"]["id"].as_str().unwrap().to_owned();
+
+    // A loopback feed is refused by the SSRF guard, recorded on the source.
+    let (_, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/refresh"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    let error = body["results"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("URL blocked (SSRF guard)"), "{body}");
+
+    sqlx::query("INSERT INTO artifact_data_snapshots (source_id, payload_json) VALUES ($1::uuid, '{\"items\":[{\"title\":\"First & <b>\"}]}')")
+        .bind(&source).execute(&pool).await.unwrap();
+
+    for prefix in ["/a", "/__artifacts__/a"] {
+        let (st, html, csp) = page(&app, &format!("{prefix}/board"), Some("alice"), false).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(
+            html.contains(&format!("src=\"{prefix}/board/embed\"")),
+            "{html}"
+        );
+        assert!(csp.starts_with("default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'"));
+        let (st, html, csp) =
+            page(&app, &format!("{prefix}/board/embed"), Some("alice"), false).await;
+        assert_eq!(st, StatusCode::OK, "{html}");
+        assert!(
+            html.contains("<h1>Board&#32;&lt;1&gt;</h1><p>First&#32;&amp;&#32;&lt;b&gt;</p>"),
+            "{html}"
+        );
+        assert!(csp.ends_with("; sandbox allow-scripts"));
+        let vt = html
+            .split("name=\"octipus-artifact-token\" content=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        let (st, data, _) = page(
+            &app,
+            &format!("{prefix}/board/data/feed?vt={vt}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{data}");
+        let data: Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(data["payload"]["items"][0]["title"], json!("First & <b>"));
+        let (st, _, _) = page(
+            &app,
+            &format!("{prefix}/board/data/none?vt={vt}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = page(
+            &app,
+            &format!("{prefix}/board/data/feed?vt=a.b.c"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+        // Anonymous: the entry page, then (retried) nothing; bob is not a member.
+        let (st, html, _) = page(&app, &format!("{prefix}/board"), None, false).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(html.contains("Open artifact") && !html.contains("Board"));
+        assert_eq!(
+            page(&app, &format!("{prefix}/board"), None, true).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            page(&app, &format!("{prefix}/board/embed"), Some("bob"), false)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/board/export/csv"),
+                Some("alice"),
+                false
+            )
+            .await
+            .1,
+            "Export not found"
+        );
+    }
+    let mut viewed = false;
+    for _ in 0..50 {
+        viewed = sqlx::query_scalar(
+            "SELECT last_viewed_at IS NOT NULL FROM artifacts WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if viewed {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(viewed, "the embed view is recorded");
+
+    // A visibility change revokes every viewer token issued so far.
+    let (_, html, _) = page(&app, "/a/board/embed", Some("alice"), false).await;
+    let vt = html
+        .split("name=\"octipus-artifact-token\" content=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let (st, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({ "visibility": "public" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        page(&app, &format!("/a/board/data/feed?vt={vt}"), None, false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    // Public now: anyone gets the embed.
+    assert_eq!(
+        page(&app, "/a/board/embed", None, false).await.0,
+        StatusCode::OK
+    );
+
+    // A widget needs the toolbox: the embed goes to Node (unreachable here).
+    sqlx::query("INSERT INTO artifact_widgets (artifact_id, slot, tool_id) VALUES ($1::uuid, 'w', 'art_widget_table')")
+        .bind(&id).execute(&pool).await.unwrap();
+    assert_eq!(
+        page(&app, "/a/board/embed", Some("alice"), false).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        page(&app, "/a/board", Some("alice"), false).await.0,
+        StatusCode::OK
+    );
+    // So do a script to bundle and an agent refresh run.
+    let (st, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({ "htmlTemplate": "<p>x</p><script>1</script>" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    let (st, _) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/agent-refresh/run"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
 }

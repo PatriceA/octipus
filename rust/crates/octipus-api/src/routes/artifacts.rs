@@ -240,21 +240,8 @@ impl<'a> Store<'a> {
         serde_json::to_value(a).map_err(fail)
     }
 
-    /// `resolveArtifactSettings().bundlesDir`.
     fn bundles(&self) -> PathBuf {
-        self.sp
-            .setting("artifacts.bundlesDir")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || {
-                    std::env::current_dir()
-                        .unwrap_or_default()
-                        .join("data")
-                        .join("artifacts")
-                },
-                PathBuf::from,
-            )
+        bundles_root(&self.sp)
     }
 
     /// `writeVersion` with the bundle step Node runs after it.
@@ -283,6 +270,22 @@ impl<'a> Store<'a> {
             &json!({ "artifactId": artifact_id, "versionId": version_id }),
         );
     }
+}
+
+/// `resolveArtifactSettings().bundlesDir`.
+pub(crate) fn bundles_root(sp: &Sp<'_>) -> PathBuf {
+    sp.setting("artifacts.bundlesDir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || {
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .join("data")
+                    .join("artifacts")
+            },
+            PathBuf::from,
+        )
 }
 
 /// `publishToArtifact`: an event for the connections granted
@@ -342,6 +345,78 @@ fn record<'b>(b: &'b Map<String, Value>, key: &str) -> Out<Option<&'b Value>> {
 #[allow(clippy::unnecessary_wraps)] // the `Out` every handler body returns
 fn ok(body: Value) -> Out<Reply> {
     Ok(Reply::ok(body))
+}
+
+// ── hand-over to Node ────────────────────────────────────────────────────
+
+/// One path segment after `/api/artifacts`: `/{id}`.
+fn single(rest: &str) -> bool {
+    rest.strip_prefix('/')
+        .is_some_and(|r| !r.is_empty() && !r.contains('/'))
+}
+
+/// Whether the hand-over reads the body: a create or update, whose
+/// template may carry a script to bundle.
+pub(crate) fn reads_body(method: &axum::http::Method, rest: &str) -> bool {
+    (*method == axum::http::Method::POST && rest.is_empty())
+        || (*method == axum::http::Method::PUT && single(rest))
+}
+
+/// Requests Node answers until their engines are ported: a create or update
+/// whose template carries JS (esbuild builds its bundle), a refresh with a
+/// `tool`/`mcp`/`toolbox` source or under an active egress policy (the tool
+/// registry, MCP bridge, toolbox collectors and policy judge are Node's),
+/// and an agent refresh run (the research worker).
+pub(crate) async fn to_node(
+    native: &crate::pipeline::Native,
+    method: &axum::http::Method,
+    rest: &str,
+    body: &[u8],
+) -> bool {
+    if reads_body(method, rest) {
+        let template = serde_json::from_slice::<Value>(body).ok().and_then(|b| {
+            b.get("htmlTemplate")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        return template.is_some_and(|t| {
+            !js_trim(&octipus_artifacts::render::extract_interactive_script(&t).source).is_empty()
+        });
+    }
+    if *method != axum::http::Method::POST {
+        return false;
+    }
+    if rest.ends_with("/agent-refresh/run") {
+        return true;
+    }
+    let Some(id) = rest
+        .strip_prefix('/')
+        .and_then(|r| r.strip_suffix("/refresh"))
+    else {
+        return false;
+    };
+    if !is_uuid(id) {
+        return false;
+    }
+    let policy = native.settings().current().await.and_then(|s| {
+        s.service
+            .get("security.egressPolicy")
+            .map(super::settings_host::egress_policy_active)
+    });
+    if policy.unwrap_or(true) {
+        return true;
+    }
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM artifact_data_sources
+           WHERE artifact_id = $1::uuid AND kind::text NOT IN ('http', 'rss', 'skill_query'))",
+    )
+    .bind(id)
+    .fetch_one(&native.db)
+    .await
+    .unwrap_or_else(|err| {
+        tracing::error!(%err, artifact_id = id, "Artifact refresh hand-over check failed; Node answers");
+        true
+    })
 }
 
 /// The routes `OCTIPUS_RUST_DARK_GROUPS=artifacts` mounts, behind the pipeline.
@@ -1019,14 +1094,27 @@ async fn refresh_source(state: &AppState, db: &PgPool, source_id: &str) -> Out<V
         }
     }
     let cfg = parse(&config)?;
-    let error = if space.is_some() && matches!(kind.as_str(), "tool" | "mcp") {
+    let refused = if space.is_some() && matches!(kind.as_str(), "tool" | "mcp") {
         space_source_refusal(&kind, true)
     } else {
         dispatch_refusal(&kind, tool_id.as_deref(), source_id, &cfg)
-    }
-    // ponytail: no source fetch in Rust yet (http/rss/tool/mcp/toolbox);
-    // recorded as the source's error. Upgrade with the refresh engine port.
-    .unwrap_or_else(|| format!("{kind} sources are not refreshed by this server yet"));
+    };
+    let fetched = match (refused, kind.as_str()) {
+        (Some(e), _) => Err(e),
+        (None, "http") => fetch_http(&cfg).await,
+        (None, "rss") => fetch_rss(&cfg).await,
+        // ponytail: tool/mcp/toolbox refreshes are Node's (`to_node`); only a
+        // source added after that check reaches this.
+        (None, _) => Err(format!(
+            "{kind} sources are not refreshed by this server yet"
+        )),
+    };
+    let error = match fetched {
+        Ok(payload) => {
+            return record_snapshot(state, db, source_id, &artifact_id, &name, payload).await;
+        }
+        Err(e) => e,
+    };
     tracing::error!(source_id, kind, error, "artifact.refresh.failed");
     sqlx::query(
         "UPDATE artifact_data_sources SET last_status = 'error', last_error = $2, last_run_at = now(), updated_at = now()
@@ -1044,6 +1132,154 @@ async fn refresh_source(state: &AppState, db: &PgPool, source_id: &str) -> Out<V
         &json!({ "artifactId": artifact_id, "sourceName": name, "error": error }),
     );
     Ok(json!({ "ok": false, "error": error }))
+}
+
+/// `createSnapshot` + `updateSourceStatus(ok)` + `artifact.data_updated`,
+/// then the history pruned to the newest 50 (not awaited).
+async fn record_snapshot(
+    state: &AppState,
+    db: &PgPool,
+    source_id: &str,
+    artifact_id: &str,
+    name: &str,
+    payload: Value,
+) -> Out<Value> {
+    // `assertNoCredentialTemplates(record)`: thrown, a 500 as in Node.
+    let record = json!({ "sourceId": source_id, "payloadJson": payload });
+    assert_no_credential_templates(std::iter::empty::<&str>(), Some(&record)).map_err(fail)?;
+    let (snapshot_id, captured): (String, String) = sqlx::query_as(AssertSqlSafe(format!(
+        "INSERT INTO artifact_data_snapshots (source_id, payload_json) VALUES ($1::uuid, $2::jsonb)
+         RETURNING id::text, {}",
+        iso("captured_at")
+    )))
+    .bind(source_id)
+    .bind(payload.to_string())
+    .fetch_one(db)
+    .await?;
+    sqlx::query(
+        "UPDATE artifact_data_sources SET last_status = 'ok', last_error = NULL, last_run_at = now(), updated_at = now()
+         WHERE id = $1::uuid",
+    )
+    .bind(source_id)
+    .execute(db)
+    .await?;
+    publish(
+        state,
+        artifact_id,
+        "artifact.data_updated",
+        "artifact-refresh",
+        &json!({ "artifactId": artifact_id, "sourceName": name, "snapshotId": snapshot_id, "capturedAt": captured }),
+    );
+    let (db2, sid) = (db.clone(), source_id.to_owned());
+    tokio::spawn(async move {
+        let pruned = sqlx::query(
+            "DELETE FROM artifact_data_snapshots WHERE id IN (
+               SELECT id FROM artifact_data_snapshots WHERE source_id = $1::uuid
+               ORDER BY captured_at DESC OFFSET 50)",
+        )
+        .bind(&sid)
+        .execute(&db2)
+        .await;
+        if let Err(err) = pruned {
+            tracing::error!(source_id = sid, %err, "artifact.refresh.prune_failed");
+        }
+    });
+    tracing::info!(source_id, snapshot_id, "artifact.refresh.ok");
+    Ok(json!({ "ok": true, "snapshotId": snapshot_id, "payload": payload }))
+}
+
+/// `runHttp`: the configured request through the SSRF guard; JSON when the
+/// response says so, else text, then the optional dotted `jsonpath`.
+async fn fetch_http(cfg: &Value) -> Result<Value, String> {
+    let url = js_string_of(cfg.get("url"));
+    let mut headers = vec![];
+    if let Some(h) = cfg.get("headers").and_then(Value::as_object) {
+        // `resolveVaultHeaders`: artifact fetches are never credential sinks.
+        assert_no_credential_templates(std::iter::empty::<&str>(), Some(&Value::Object(h.clone())))
+            .map_err(|e| e.to_string())?;
+        headers.extend(h.iter().map(|(k, v)| (k.clone(), js_string_of(Some(v)))));
+    }
+    let req = octipus_models::ssrf::Request {
+        method: cfg
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("GET")
+            .to_owned(),
+        headers,
+        body: cfg.get("body").map(|b| b.to_string().into_bytes()),
+    };
+    let res = octipus_models::ssrf::fetch_guarded_response(
+        &url,
+        &req,
+        5,
+        &octipus_models::ssrf::system_resolve,
+    )
+    .await?;
+    let status = res.status();
+    if !status.is_success() {
+        // ponytail: the canonical reason phrase; Node shows the server's own.
+        return Err(format!(
+            "http {}: {}",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("")
+        ));
+    }
+    let json_type = res
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("application/json"));
+    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
+    let text = octipus_models::ssrf::body_text(&bytes);
+    let data = if json_type {
+        serde_json::from_str::<Value>(&text)
+            .map_err(|e| crate::schedule_fire::json_parse_error(&text, &e))?
+    } else {
+        Value::String(text)
+    };
+    Ok(
+        match cfg
+            .get("jsonpath")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+        {
+            Some(path) => octipus_artifacts::source::apply_json_path(&data, path)
+                .cloned()
+                .unwrap_or(Value::Null),
+            None => data,
+        },
+    )
+}
+
+/// `runRss`: `{ items }` of the feed at `config.url`.
+async fn fetch_rss(cfg: &Value) -> Result<Value, String> {
+    let url = js_string_of(cfg.get("url"));
+    let req = octipus_models::ssrf::Request {
+        method: "GET".into(),
+        headers: vec![(
+            "accept".into(),
+            "application/rss+xml, application/xml".into(),
+        )],
+        body: None,
+    };
+    let res =
+        octipus_models::ssrf::fetch_guarded(&url, &req, 5, &octipus_models::ssrf::system_resolve)
+            .await?;
+    if !res.ok() {
+        return Err(format!("rss {}", res.status));
+    }
+    Ok(json!({ "items": octipus_artifacts::source::parse_rss(&res.body) }))
+}
+
+/// `String(value)` of a config value (`undefined` for a missing one).
+fn js_string_of(v: Option<&Value>) -> String {
+    match v {
+        None => "undefined".into(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::Object(_)) => "[object Object]".into(),
+        Some(other) => other.to_string(),
+    }
 }
 
 /// `POST /api/artifacts/{id}/refresh`.
