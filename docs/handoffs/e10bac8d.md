@@ -1,6 +1,6 @@
-# Handoff e10bac8d — 3j-3b-5b Dark route groups chat, sessions, agents, roles, tools, topics
+# Handoff e10bac8d — 3j-3b-5b Dark route groups topics, roles, tools (closed partial)
 
-Status: **in progress — topics, roles and tools are ported dark and verified; sessions, agents and chat have no Rust handlers yet.** The acceptance criteria are not met. A user decision on how to finish the remaining three groups is requested (see "Decision requested" below).
+Status: **closed as partial (user decision 2026-12-10, "5b 2").** The item's scope is topics, roles and tools, all three ported dark (commits `15e04c32`, `95da80a2`) with run-vs-run parity against Node. sessions move to **3j-3b-5c**; agents and chat move to **3j-3b-5d**, which runs after the remaining tool-group executor items (g12). See "Partial close" at the end.
 
 ## What landed (commit `15e04c32`)
 
@@ -220,7 +220,7 @@ Suggested order once decided: sessions (database-backed operations first), then 
 
 ## Decision requested
 
-This item has now taken two runs for three groups. Finishing it needs either several more runs, or a cut that moves chat and agent spawn/message behind the remaining tool-group ports. That is the user's call; the coordinator raises it as a decision.
+Answered by the user on 2026-12-10 ("5b 2"): close this item as partial. See "Partial close" below.
 
 ## Known-issue candidates (second run)
 
@@ -230,3 +230,33 @@ None.
 
 - `rust/crates/octipus-api/src/routes/tool_registry.rs`: an availability cache (60 s) like Node's, if probing `docker info` and `gh auth status` per request is too slow.
 - `conformance/README.md`: the run-vs-run `compareDirs` call needs `< /dev/null` with `tsx` (`tsx -e` waits on stdin).
+
+## Partial close (2026-12-10)
+
+The user decided on 2026-12-10 ("5b 2") to close this item as partial. Its scope is now only topics, roles and tools; nothing is left to implement here.
+
+### Closed scope
+
+| Group | Commit | Dark switch | Parity evidence |
+|---|---|---|---|
+| topics | `15e04c32` (handoff `95bde966`) | `OCTIPUS_RUST_DARK_GROUPS=topics` | "Parity evidence (topics only)" above: all HTTP exchanges equal; 53-agents-recording equal |
+| roles | `95da80a2` (handoff `5d6c3eff`) | `…=roles` | "Parity evidence: run-vs-run" above: 13 of 14 recordings equal |
+| tools (all `/api/tools*` routes except execute) | `95da80a2` | `…=tools` | same run as roles, with `roles,tools,topics` dark |
+
+In both runs the only remaining difference is the docker container name (`-node-…` vs `-rust-…`) inside a setup-error text that both sides hit. That is a harness artefact of the scenario subset, not a route difference. `native-routes.json` is unchanged, so none of the three groups is native; that flip belongs to cutover c9764a53.
+
+### Owners of the rest
+
+- **3j-3b-5c** — sessions (31 operations), dark. Database-backed operations first; the operations that read Node's in-process state (execution-environment running-agent check, monitors, inline UI, distill nudges, learning queue, live context) are listed under "Remaining scope: sessions, agents, chat" above.
+- **3j-3b-5d** — agents (14 operations) and chat (4 operations), dark, after the remaining tool-group executor items (g12). Chat turns and agent spawn/message run tools, and Rust answers "not available on this backend yet" for every unported tool group, so zero diff is impossible before those land.
+- The whole-run Node/Rust comparison that the original criterion 2 asked for moves with them: it is owed once all six groups are dark, at the end of 3j-3b-5d.
+
+### Verification at close (D11: changed crate only), HEAD `5d6c3eff`
+
+| Command (from `rust/`) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished |
+| `cargo nextest run -p octipus-api --no-fail-fast` (gate-run `20261210T103432Z-139629-31054`) | 0 | 564 tests run: 564 passed, 2 skipped; cleanup ok |
+
+No code changed in this close; only this handoff. `docker ps -a --filter label=octipus-rust-test=1` is empty. No push and no GitHub action.
