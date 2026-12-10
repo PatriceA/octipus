@@ -164,14 +164,32 @@ impl GatewayBackend for PgBackend {
 
     fn authorize_artifact_viewer<'a>(
         &'a self,
-        _token: &'a str,
-        _artifact_id: &'a str,
+        token: &'a str,
+        artifact_id: &'a str,
     ) -> BoxFut<'a, Result<Option<i64>, String>> {
-        // ponytail: viewer tokens are verified by octipus-artifacts, which the
-        // artifacts item (3j-3b-6) wires into this crate; until then a viewer
-        // sign-in fails as an internal error rather than being let in.
-        Box::pin(async {
-            Err("artifact viewer sign-in is wired by the artifacts cutover".to_owned())
+        Box::pin(async move {
+            let (_, db) = self.native()?;
+            let settings = self.settings().await?;
+            let key = octipus_security::artifact_token::ArtifactTokenKey::resolve(
+                settings
+                    .service
+                    .get("artifacts.tokenSecret")
+                    .and_then(Value::as_str),
+                std::env::var("JWT_SECRET").ok().as_deref(),
+            )
+            .map_err(|e| e.to_string())?;
+            // The same revocation cutoffs the dark artifacts routes move.
+            let authorized = octipus_artifacts::viewer_access::authorize_artifact_viewer_token(
+                &db,
+                &crate::routes::artifacts::VIEWER_REVOCATIONS,
+                &key,
+                token,
+                artifact_id,
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(authorized.and_then(|(payload, _)| payload.get("exp").and_then(Value::as_i64)))
         })
     }
 

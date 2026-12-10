@@ -320,7 +320,25 @@ pub(crate) async fn node_pipeline(
     // A route group keeps some requests with Node; decided before any step.
     let req = match crate::routes::hand_over(native, req).await {
         Ok(req) => req,
-        Err(req) => return crate::proxy_fallback(State(state), req).await,
+        Err(req) => {
+            let handed = if state.is_dark("artifacts") {
+                crate::routes::artifacts::before_handed_update(
+                    &native.db,
+                    req.method(),
+                    req.uri().path(),
+                )
+                .await
+            } else {
+                None
+            };
+            let res = crate::proxy_fallback(State(state.clone()), req).await;
+            if let Some(handed) = handed
+                && res.status().is_success()
+            {
+                crate::routes::artifacts::after_handed_update(&state, &native.db, handed).await;
+            }
+            return res;
+        }
     };
     let started = Instant::now();
     // No snapshot since start: Node answers from the settings it holds.

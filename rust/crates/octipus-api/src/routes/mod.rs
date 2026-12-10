@@ -2,6 +2,7 @@
 
 pub(crate) mod admin_lifecycle;
 pub(crate) mod artifact_client;
+pub(crate) mod artifact_pages;
 pub(crate) mod artifacts;
 pub(crate) mod audit;
 pub(crate) mod cases;
@@ -81,6 +82,8 @@ enum Group {
     Spaces,
     /// `/api/pipelines/**`, mounted only dark (3j-3b-6b).
     Pipelines,
+    /// `/api/artifacts/**`, mounted only dark (3j-3b-6).
+    Artifacts,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -89,6 +92,15 @@ enum Group {
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, Request> {
     let path = req.uri().path();
+    // The hosted pages (dark, 3j-3b-6c): never a body.
+    if path.starts_with("/a/") || path.starts_with("/__artifacts__/a/") {
+        let path = path.to_owned();
+        return if artifact_pages::to_node(&native.db, &path).await {
+            Err(req)
+        } else {
+            Ok(req)
+        };
+    }
     let (group, rest) = if let Some(rest) = path.strip_prefix("/api/notifications") {
         (Group::Notifications, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/settings") {
@@ -173,6 +185,11 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         .filter(|r| r.is_empty() || r.starts_with('/'))
     {
         (Group::Pipelines, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/artifacts")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Artifacts, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/verification/") {
         (Group::Verification, format!("/{rest}"))
     } else {
@@ -207,6 +224,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Records => records::reads_body(&parts.method, &rest),
         Group::Spaces => spaces::reads_body(&parts.method, &rest),
         Group::Pipelines => pipelines::reads_body(&parts.method, &rest),
+        Group::Artifacts => artifacts::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -322,6 +340,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Pipelines => {
                 pipelines::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
             }
+            Group::Artifacts => artifacts::to_node(native, &parts.method, &rest, &bytes).await,
         };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);
