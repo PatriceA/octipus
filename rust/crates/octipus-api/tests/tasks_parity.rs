@@ -13,8 +13,9 @@
 //!
 //! Deliberate differences are checked by Rust-only tests below: a database
 //! error answers `Task query failed.` (known issue #10), `dueToday` ends in
-//! the user's zone, and the unported paths (a space turn, `todos_from_note`)
-//! say so. Personal note-line ticks also run against
+//! the user's zone, and the unported paths (a space turn, `todos_from_note`
+//! with an embedding model) say so. `todos_from_note` runs against Node
+//! below, note body and links included. Personal note-line ticks also run against
 //! Node below, including Markdown boundaries and unchanged lines.
 //!
 //! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
@@ -882,12 +883,13 @@ async fn unported_paths_refuse_before_acting() {
     let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
     db.close().await;
     let group: Arc<dyn ToolGroup> = Arc::new(Tasks::new(db));
+    // Capability state unknown (the database is gone): Node decides.
     let from_note = op("todos_from_note", json!({ "noteId": N1 }));
     let answer = run_one(Arc::clone(&group), &from_note, context(&from_note["ctx"])).await;
     assert!(
         answer["error"]
             .as_str()
-            .is_some_and(|e| e.starts_with("todos_from_note is not ported yet")),
+            .is_some_and(|e| e.starts_with("todos_from_note writes the note")),
         "{answer}"
     );
     let list = op("list_tasks", json!({}));
@@ -1436,4 +1438,127 @@ async fn benchmark_create_checkout_complete() {
     .await
     .unwrap();
     assert_eq!(count, 20);
+}
+
+/// The note body `todos_from_note` runs on: unticked lines, a line already a
+/// to-do (`abc123`, seeded), a ticked line, a marker without a link here, a
+/// fenced example, emphasis and a wikilink, an empty task line, a plain item.
+const FROM_NOTE_BODY: &str = "# Shop\n- [ ] eggs\n- [ ] milk ^todo-abc123\n- [x] bread\n- [ ] stray ^todo-zzz999\n```\n- [ ] fenced\n```\n- [ ] **cheese** [[Deli|deli]]\n- [ ]   \n* plain\n- [ ] eggs";
+
+/// The note, its links and the task rows, with each new anchor numbered by
+/// its first appearance in the note (`<anchor N>`): anchors are random.
+async fn note_state(db: &PgPool) -> Value {
+    let (body, valid): (String, bool) = sqlx::query_as(
+        "SELECT body, body_sha256 = encode(sha256(body::bytea), 'hex') FROM notes WHERE id = $1::uuid",
+    )
+    .bind(N1)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let mut rows = rows(db).await;
+    rows["note"] = json!([body, valid]);
+    let mut text = rows.to_string();
+    let mut n = 0;
+    let mut at = 0;
+    while let Some(i) = body[at..].find("^todo-") {
+        let start = at + i + "^todo-".len();
+        let len = body[start..]
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(body.len() - start);
+        let anchor = &body[start..start + len];
+        if !["abc123", "zzz999"].contains(&anchor) && !anchor.starts_with('<') {
+            n += 1;
+            text = text.replace(anchor, &format!("<anchor {n}>"));
+        }
+        at = start + len;
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+/// `makeTodosFromNote` through the tool: answers, the note's body and
+/// sha, links (anchors) and task rows equal Node's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn todos_from_note_matches_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    for db in [&node_db, &rust_db] {
+        sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex'), tags = '{keep}' WHERE id = $2::uuid")
+            .bind(FROM_NOTE_BODY)
+            .bind(N1)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let session = json!({ "userId": U1, "sessionId": S1 });
+    let ops = vec![
+        op_as(session, "todos_from_note", json!({ "noteId": N1 })),
+        // A ticked line becomes a done to-do; linked lines, plain items and
+        // bad numbers make nothing.
+        op(
+            "todos_from_note",
+            json!({ "noteId": N1, "lines": [3, 2, 10, -1, "x", 1.7, null] }),
+        ),
+        op("todos_from_note", json!({ "noteId": N1 })),
+        op("todos_from_note", json!({ "noteId": N1, "lines": [] })),
+        op("todos_from_note", json!({ "noteId": ABSENT })),
+        op("todos_from_note", json!({ "noteId": N3 })),
+        op("todos_from_note", json!({})),
+        op("list_tasks", json!({ "status": "all" })),
+    ];
+    let node_answers = node(&node_url, &ops);
+    let want = snapshot(node_answers, note_state(&node_db).await);
+    let rust_answers = rust(&rust_db, &ops).await;
+    let got = snapshot(rust_answers, note_state(&rust_db).await);
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(got["answers"][i], want["answers"][i], "op {i}: {op}");
+    }
+    for table in want["rows"].as_object().unwrap().keys() {
+        assert_eq!(
+            got["rows"][table], want["rows"][table],
+            "the {table} rows differ"
+        );
+    }
+    // The run is not degenerate: lines were made and marked.
+    assert_eq!(want["answers"][0]["result"]["created"], json!(4), "{want}");
+    assert_eq!(want["answers"][1]["result"]["created"], json!(1), "{want}");
+    let body = want["rows"]["note"][0].as_str().unwrap();
+    assert!(body.contains("- [ ] eggs ^todo-<anchor 1>"), "{body}");
+    assert!(body.ends_with("- [ ] eggs ^todo-<anchor 5>"), "{body}");
+    assert!(body.contains("- [x] bread ^todo-<anchor"), "{body}");
+    node_db.close().await;
+    rust_db.close().await;
+}
+
+/// A line made a to-do here and then completed ticks its line in the note
+/// (no owed tick left), as a line linked by hand does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_made_here_ticks_when_completed() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username, preferences) VALUES ('{U1}', 'u1', '{{}}');
+         INSERT INTO notes (id, user_id, slug, title, body, body_sha256) VALUES
+           ('{N1}', '{U1}', 'n', 'N', '- [ ] call mum', 'x');"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let made = rust(&db, &[op("todos_from_note", json!({ "noteId": N1 }))]).await;
+    assert_eq!(made[0]["result"]["linesMarked"], json!(true), "{made:?}");
+    let id = made[0]["result"]["tasks"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let done = rust(&db, &[op("complete_task", json!({ "id": id }))]).await;
+    assert_eq!(done[0]["result"]["completed"], json!(true), "{done:?}");
+    let (body, owed): (String, Option<bool>) = sqlx::query_as(
+        "SELECT n.body, l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
+    )
+    .bind(N1)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(body.starts_with("- [x] call mum ^todo-"), "{body}");
+    assert_eq!(owed, None);
 }

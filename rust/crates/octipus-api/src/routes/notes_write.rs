@@ -12,9 +12,10 @@
 //! client: the index, the ghost-link guess and suggestions need one); a
 //! save or capture that touches to-do markers (`^todo-`: a tick reconciles
 //! the note's to-dos, a task write that publishes `tasks.changed` through
-//! Node's gateway, 3j); `GET /notes/{id}` of a note owed to-do ticks (the
-//! heal writes the note); writes carrying a credential template (Node's
-//! policy refusal).
+//! Node's gateway, 3j); `GET /notes/{id}` of a note owed to-do ticks while
+//! an embedding model is configured (the heal's save re-indexes the note;
+//! without one the heal is native, [`note_lines::heal`]); writes carrying a
+//! credential template (Node's policy refusal).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,6 +39,7 @@ use super::notes::{
     opt_str, personal, rows, utf16_len,
 };
 use super::notifications::query_map;
+use super::tasks::note_lines;
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
 
@@ -140,7 +142,7 @@ pub(crate) async fn to_node(
         && !id.contains('/')
         && !STATIC_GETS.contains(&id)
     {
-        return owed_ticks(db, id).await.unwrap_or(true);
+        return owed_ticks(db, id).await.unwrap_or(true) && embedding_on(db).await.unwrap_or(true);
     }
     false
 }
@@ -605,9 +607,9 @@ async fn reindex(db: &PgPool, note: &Value) -> bool {
 /// `spaces.docReindexMinutes`). Tags not derived from `previous` are kept.
 /// The body indexed, or None when the note is gone.
 ///
-/// ponytail: no `healNoteLines` (owed to-do ticks, 5d658c67) and no
-/// ghost-link binding in the space scope; both stay with Node until the
-/// space note writes are native.
+/// ponytail: no `healNoteLines` (owed to-do ticks) and no ghost-link
+/// binding in the space scope; both stay with Node until the space note
+/// writes (`writeSpaceBody`) are native.
 pub(crate) async fn refresh_space_note(
     db: &PgPool,
     id: &str,
@@ -1594,6 +1596,8 @@ pub(crate) async fn one(
 ) -> Result<Reply, Failure> {
     let s = scope_or_reply!(principal);
     let db = state.db()?;
+    // Ticks the note's lines are owed by their to-dos are made first.
+    note_lines::heal(db, s, &id).await;
     let Some(note) = note_by_id(db, s, &id).await? else {
         return Ok(not_found());
     };

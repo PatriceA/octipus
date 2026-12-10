@@ -5113,12 +5113,16 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     assert_eq!(body["linkedTasks"], json!([]));
     let (_, _, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    // A note owed to-do ticks is read (healed) by Node.
+    // A note owed to-do ticks is read (healed) by Node while an embedding
+    // model is configured (the heal's save re-indexes the note).
     w.exec(&format!(
-        "INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
+        "UPDATE notes SET body = '- [ ] t ^todo-abcdef12', body_sha256 = encode(sha256('- [ ] t ^todo-abcdef12'::bytea), 'hex') WHERE id = '{n}';
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
          INSERT INTO task_note_links (task_id, note_id, anchor, pending_checked, created_by)
-           VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{}', 'abcdef12', true, '{ALICE}');",
-        ids[0]
+           VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{n}', 'abcdef12', true, '{ALICE}');
+         INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
+           VALUES ('emb', 'openai', 'e', ARRAY['embedding'], true);",
+        n = ids[0]
     ))
     .await;
     // Every spelling Postgres reads as the same uuid is owed the same ticks;
@@ -5134,6 +5138,21 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     }
     let (_, _, kind, _) = w.call("GET", "/api/notes/not-a-uuid", &alice).await;
     assert_eq!(kind, None);
+    // Without one the read is native and makes the owed tick first
+    // (`healNoteLines`): the line is ticked and nothing is owed any more.
+    w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
+    let (status, body, kind, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["body"], "- [x] t ^todo-abcdef12", "{body}");
+    let owed: Option<bool> = sqlx::query_scalar(
+        "SELECT pending_checked FROM task_note_links WHERE task_id = 'c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(owed, None);
     // With an embedding model, indexing writes and suggestions are Node's.
     w.exec(
         "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
