@@ -376,4 +376,32 @@ mod tests {
         assert!(!note_in_guest_scope("x", &[]));
         assert!(!note_in_guest_scope("x", &["/".to_owned()]));
     }
+
+    #[test]
+    fn guest_scope_checks_each_folder_without_widening_prefixes() {
+        let folders = vec![
+            String::new(),
+            "/".to_owned(),
+            "Projects/Acme".to_owned(),
+            "Other".to_owned(),
+        ];
+        for slug in [
+            "projects/acme",
+            "projects/acme/plan",
+            "other",
+            "other/nested/plan",
+        ] {
+            assert!(note_in_guest_scope(slug, &folders), "{slug}");
+        }
+        for slug in [
+            "",
+            "projects",
+            "projects/acme-other",
+            "projects/acme2/plan",
+            "others",
+            "private/other",
+        ] {
+            assert!(!note_in_guest_scope(slug, &folders), "{slug}");
+        }
+    }
 }

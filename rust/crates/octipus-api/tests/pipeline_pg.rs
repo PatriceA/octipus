@@ -11687,6 +11687,19 @@ async fn dark_space_notes_live_documents_follow_node() {
     send_frame(&mut tab_b, json!({"type": "doc.join", "noteId": note})).await;
     next_frame(&mut tab_b, |f| f["type"] == "doc.sync").await;
 
+    // A malformed Yjs payload must leave the document usable. The following
+    // valid update and saved revision also prove that it did not alter state.
+    send_frame(
+        &mut tab_a,
+        json!({"type": "doc.update", "noteId": note, "epoch": epoch, "update": B64.encode([255_u8])}),
+    )
+    .await;
+    assert_eq!(
+        next_frame(&mut tab_a, doc_error).await["code"],
+        "INVALID_UPDATE"
+    );
+
+    let edit_started = std::time::Instant::now();
     let update = client.replace_text(&format!("{body}live line\n")).unwrap();
     send_frame(
         &mut tab_a,
@@ -11708,6 +11721,10 @@ async fn dark_space_notes_live_documents_follow_node() {
     let saved = next_frame(&mut tab_a, |f| f["type"] == "doc.saved").await;
     next_frame(&mut tab_b, |f| f["type"] == "doc.saved").await;
     let live = format!("{body}live line\n");
+    eprintln!(
+        "live document edit through broadcast and persistence: {:?} (observational; includes debounce)",
+        edit_started.elapsed()
+    );
     assert_eq!(saved["sha256"], json!(octipus_collab::hub::sha256(&live)));
     assert_eq!(
         w.scalar(&format!(
@@ -11762,6 +11779,19 @@ async fn dark_space_notes_live_documents_follow_node() {
             next_frame(&mut tab_b, |f| f["type"] == "doc.status").await,
             status
         );
+        if read_only {
+            send_frame(
+                &mut tab_a,
+                json!({"type": "doc.update", "noteId": note, "epoch": epoch, "update": B64.encode(&update)}),
+            )
+            .await;
+            assert_eq!(next_frame(&mut tab_a, doc_error).await["code"], "ARCHIVED");
+            assert_eq!(
+                w.scalar(&format!("SELECT body FROM notes WHERE id = '{note}'"))
+                    .await,
+                Some(live.clone())
+            );
+        }
     }
 
     // The editor's merge, history and restore of a closed note, natively.
