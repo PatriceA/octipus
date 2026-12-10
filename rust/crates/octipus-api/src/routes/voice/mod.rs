@@ -10,7 +10,9 @@
 //! carrier media stream) answers [`speech::NOT_PORTED`]: the engines, the
 //! phone reply and the media bridge are 3j-3b-7b's.
 
+mod engines;
 mod profiles;
+mod reply;
 mod speech;
 mod speech_text;
 pub(crate) mod telephony;
@@ -227,6 +229,14 @@ fn error(status: StatusCode, msg: impl Into<String>) -> Reply {
     Reply::status(status, json!({ "error": msg.into() }))
 }
 
+fn error_response(status: StatusCode, msg: impl Into<String>) -> Response {
+    error(status, msg).into_response()
+}
+
+fn reply_response(status: StatusCode, body: Value) -> Response {
+    Reply::status(status, body).into_response()
+}
+
 /// `canActInSession(findById(id), user, 'voice')`: the caller's own,
 /// non-room session. A non-uuid id finds nothing.
 // ponytail: Node's lookup throws a database error for a non-uuid id
@@ -295,26 +305,37 @@ pub(crate) async fn transcribe(
         return Ok(error(StatusCode::NOT_FOUND, "Session not found"));
     }
     let hosted = allow_hosted(&sp, &user.id).await?;
-    let rows = match sp
-        .candidates(Dir::Stt, model.filter(|m| !m.is_empty()), hosted)
-        .await?
-    {
-        Ok(r) => r,
-        Err(e) => return Ok(Reply::ok(json!({ "error": e }))),
+    let audio = telephony::node_base64(b.get("audio").and_then(Value::as_str).unwrap_or_default())
+        .unwrap_or_default();
+    let req = engines::SpeechReq {
+        user: Some(&user.id),
+        session: session.filter(|s| !s.is_empty()),
+        overriding: model.filter(|m| !m.is_empty()),
+        allow_hosted: hosted,
     };
-    if rows.is_empty() {
-        if !hosted {
-            return Ok(Reply::ok(
-                json!({ "error": "Hosted transcription uses the install's keys, which this account may not use; bind a local engine for it." }),
-            ));
-        }
-        return Ok(Reply::status(
-            StatusCode::CONFLICT,
-            json!({ "error": Dir::Stt.not_configured(), "code": "capability_not_configured", "capability": Dir::Stt.capability() }),
-        ));
-    }
-    tracing::error!("Voice transcription failed: engine not served here");
-    Ok(Reply::ok(json!({ "error": speech::NOT_PORTED })))
+    let format = b
+        .get("format")
+        .and_then(Value::as_str)
+        .filter(|f| !f.is_empty())
+        .unwrap_or("webm");
+    Ok(
+        match sp
+            .transcribe_with_lane(&audio, &req, Some(format), false)
+            .await?
+        {
+            Ok(h) => Reply::ok(
+                json!({ "text": h.text, "model": h.model, "language": h.language, "duration": h.duration }),
+            ),
+            Err(engines::LaneError::NotConfigured) => Reply::status(
+                StatusCode::CONFLICT,
+                json!({ "error": Dir::Stt.not_configured(), "code": "capability_not_configured", "capability": Dir::Stt.capability() }),
+            ),
+            Err(engines::LaneError::Failed(e)) => {
+                tracing::error!(error = %e, "Voice transcription failed");
+                Reply::ok(json!({ "error": e }))
+            }
+        },
+    )
 }
 
 /// `POST /api/voice/speak`.
@@ -322,7 +343,7 @@ pub(crate) async fn speak(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     body: Bytes,
-) -> Result<Reply, Failure> {
+) -> Result<Response, Failure> {
     let b = object(&body)?;
     let text = req_str(&b, "text", 1, 5000)?;
     for (k, max) in [
@@ -339,7 +360,10 @@ pub(crate) async fn speak(
     let raw = opt_bool(&b, "raw")?;
     one_of(&b, "format", &["mp3", "wav", "pcm", "flac", "opus"])?;
     let Some(user) = p.user.as_ref() else {
-        return Ok(error(StatusCode::UNAUTHORIZED, "Not authenticated"));
+        return Ok(error_response(
+            StatusCode::UNAUTHORIZED,
+            "Not authenticated",
+        ));
     };
     let sp = Speech::new(&state)?;
     if let Some(s) = b
@@ -348,7 +372,7 @@ pub(crate) async fn speak(
         .filter(|s| !s.is_empty())
         && !may_speak_in(sp.db, &user.id, s).await?
     {
-        return Ok(error(StatusCode::NOT_FOUND, "Session not found"));
+        return Ok(error_response(StatusCode::NOT_FOUND, "Session not found"));
     }
     let said = if raw == Some(true) {
         text.to_owned()
@@ -356,7 +380,7 @@ pub(crate) async fn speak(
         speech_text::for_speech(text)
     };
     if said.is_empty() {
-        return Ok(error(
+        return Ok(error_response(
             StatusCode::BAD_REQUEST,
             "Nothing to say: the text is only markup, code or sources.",
         ));
@@ -366,15 +390,43 @@ pub(crate) async fn speak(
         .and_then(Value::as_str)
         .filter(|m| !m.is_empty());
     if model.is_some() && !user.is_admin {
-        return Ok(error(
+        return Ok(error_response(
             StatusCode::FORBIDDEN,
             "Only an admin may choose the speech engine.",
         ));
     }
     let hosted = allow_hosted(&sp, &user.id).await?;
-    let rows = match sp.candidates(Dir::Tts, model, hosted).await? {
-        Ok(r) => r,
-        Err(e) => {
+    let str_field = |k: &str| b.get(k).and_then(Value::as_str);
+    let req = engines::SpeechReq {
+        user: Some(&user.id),
+        session: str_field("sessionId").filter(|s| !s.is_empty()),
+        overriding: model,
+        allow_hosted: hosted,
+    };
+    let format = str_field("format");
+    let speak = engines::SpeakReq {
+        // `body.voice ?? body.voice_id`.
+        voice: str_field("voice").or_else(|| str_field("voice_id")),
+        profile: str_field("profile"),
+        instructions: str_field("instructions"),
+        speed: b.get("speed").and_then(Value::as_f64),
+        format,
+        strict_format: format.is_some_and(|f| !f.is_empty()),
+    };
+    Ok(match sp.synthesize_with_lane(&said, &req, &speak).await? {
+        Ok(spoken) => bytes_response(
+            &spoken.content_type,
+            spoken.audio,
+            &[(
+                header::HeaderName::from_static("x-speech-model"),
+                octipus_models::js::encode_uri_component(&spoken.model),
+            )],
+        ),
+        Err(engines::LaneError::NotConfigured) => reply_response(
+            StatusCode::CONFLICT,
+            json!({ "error": Dir::Tts.not_configured(), "code": "capability_not_configured", "capability": Dir::Tts.capability() }),
+        ),
+        Err(engines::LaneError::Failed(e)) => {
             let status = if regex::Regex::new(
                 r"writes .* only|may not use|No voice profile|not a text-to-speech engine",
             )
@@ -384,23 +436,10 @@ pub(crate) async fn speak(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            return Ok(error(status, e));
+            tracing::error!(error = %e, "Voice synthesis failed");
+            error_response(status, e)
         }
-    };
-    if rows.is_empty() {
-        if !hosted {
-            return Ok(error(
-                StatusCode::BAD_REQUEST,
-                "Speech synthesis here uses the install's keys, which this account may not use; bind a local engine for it.",
-            ));
-        }
-        return Ok(Reply::status(
-            StatusCode::CONFLICT,
-            json!({ "error": Dir::Tts.not_configured(), "code": "capability_not_configured", "capability": Dir::Tts.capability() }),
-        ));
-    }
-    tracing::error!("Voice synthesis failed: engine not served here");
-    Ok(error(StatusCode::INTERNAL_SERVER_ERROR, speech::NOT_PORTED))
+    })
 }
 
 /// `GET /api/voice/voices`.
@@ -424,17 +463,15 @@ pub(crate) async fn voices(
     } else {
         None
     };
-    let mut out = match sp.pick(Dir::Tts, overriding, hosted).await? {
-        // ponytail: Node asks the engine (`getVoices`); until the engines are
-        // ported (3j-3b-7b) the row's configured voices answer.
-        Ok(row) => {
-            let voices = speech::speech_config(&row)
-                .get("voices")
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-            json!({ "model": row.name, "voices": voices })
-        }
-        Err((reason, _)) => json!({ "model": null, "voices": [], "reason": reason }),
+    let req = engines::SpeechReq {
+        user: Some(&user.id),
+        session: None,
+        overriding,
+        allow_hosted: hosted,
+    };
+    let mut out = match sp.speech_voices(&req).await? {
+        Ok((model, voices)) => json!({ "model": model, "voices": voices }),
+        Err(reason) => json!({ "model": null, "voices": [], "reason": reason }),
     };
     let c = ctx(&state).await?;
     out["active"] = profiles::active_name(&c).await?.into();
@@ -942,12 +979,23 @@ pub(crate) async fn telephony_health(
     Ok(Reply::ok(out))
 }
 
-/// `GET /api/voice/webhook/audio/{id}`.
-// ponytail: lines are read by the carrier's voice until the engines are
-// ported (3j-3b-7b), so this process holds no call audio.
-pub(crate) async fn webhook_audio(Path(id): Path<String>) -> Result<Reply, Failure> {
+/// `GET /api/voice/webhook/audio/{id}`: a spoken line the carrier fetches.
+pub(crate) async fn webhook_audio(Path(id): Path<String>) -> Result<Response, Failure> {
     param(&id, 64)?;
-    Ok(error(StatusCode::NOT_FOUND, "Not found"))
+    Ok(match reply::call_audio(&id) {
+        Some((audio, content_type)) => {
+            let len = audio.len().to_string();
+            bytes_response(
+                &content_type,
+                audio,
+                &[
+                    (header::CONTENT_LENGTH, len),
+                    (header::CACHE_CONTROL, "no-store".into()),
+                ],
+            )
+        }
+        None => error_response(StatusCode::NOT_FOUND, "Not found"),
+    })
 }
 
 /// The webhook's fields: a form (Twilio, Plivo) or JSON (Telnyx).
@@ -1049,7 +1097,12 @@ async fn handle_webhook(
         None => None,
     };
     let streaming = get("voice.streaming").await?;
+    let host = reply::Host {
+        state,
+        audio_base: reply::audio_base(&public_base, &url),
+    };
     let flow = telephony::Flow {
+        host: Some(&host),
         provider: &carrier,
         callback_url: url,
         public_base,
@@ -1165,17 +1218,27 @@ async fn upgrade(
     }
 }
 
-/// What `/voice` answers before any audio: the refusal frames and close.
-async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> (Vec<Value>, u16, String) {
+/// A refused `/voice` socket: the frames to send, then the close.
+type Refusal = (Vec<Value>, u16, String);
+
+/// A dictation socket let in: the Transcription row that listens and whose.
+struct Dictation {
+    row: octipus_models::registry::ModelConfigRow,
+    user: String,
+}
+
+/// What `/voice` answers before any audio: a dictation to run, or the
+/// refusal frames and close.
+async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<Dictation, Refusal> {
     let Some(token) = query_param(query, "token").filter(|t| !t.is_empty()) else {
-        return (vec![], 4001, "Authentication required".into());
+        return Err((vec![], 4001, "Authentication required".into()));
     };
     let user = match PgBackend::new(state).validate_session(&token).await {
         Ok(Some(u)) => u,
-        Ok(None) => return (vec![], 4001, "Invalid or expired token".into()),
+        Ok(None) => return Err((vec![], 4001, "Invalid or expired token".into())),
         Err(err) => {
             tracing::error!(%err, "voice-ws: session check failed");
-            return (vec![], 1011, "Internal error".into());
+            return Err((vec![], 1011, "Internal error".into()));
         }
     };
     let refuse = |message: String, code: u16| {
@@ -1196,13 +1259,14 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> (Vec<Val
         };
         let conversation = query_param(query, "mode").as_deref() == Some("conversation");
         let session = query_param(query, "session");
+        let engine = overriding("engine");
         if conversation {
             let id = session.unwrap_or_default();
             if !is_uuid(&id) {
-                return Ok(refuse(
+                return Ok(Err(refuse(
                     "A conversation needs the chat session it belongs to (?session=).".into(),
                     4002,
-                ));
+                )));
             }
             // A session that does not exist yet is a fresh chat: allowed.
             let exists: bool =
@@ -1211,37 +1275,215 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> (Vec<Val
                     .fetch_one(sp.db)
                     .await?;
             if exists && !may_speak_in(sp.db, &user.id, &id).await? {
-                return Ok(refuse("Session not found".into(), 4002));
+                return Ok(Err(refuse("Session not found".into(), 4002)));
             }
-            let message = match sp
-                .pick(Dir::Stt, overriding("engine").as_deref(), hosted)
-                .await?
-            {
-                Err((e, _)) => e,
-                Ok(_) => speech::NOT_PORTED.into(),
+            let req = engines::SpeechReq {
+                user: Some(&user.id),
+                session: exists.then_some(id.as_str()),
+                overriding: engine.as_deref(),
+                allow_hosted: hosted,
             };
-            return Ok(refuse(message, 4002));
+            // ponytail: the live conversation (session.ts: endpointer, narrator,
+            // spoken replies) is not ported; a conversation that could start
+            // is refused with this message. Port it with the conversation item.
+            let message = match sp.pick_for(Dir::Stt, &req).await? {
+                Err((e, _)) => e,
+                Ok(_) => CONVERSATION_NOT_SERVED.into(),
+            };
+            return Ok(Err(refuse(message, 4002)));
         }
-        if let Some(s) = session.filter(|s| !s.is_empty())
-            && !may_speak_in(sp.db, &user.id, &s).await?
+        let session = session.filter(|s| !s.is_empty());
+        if let Some(s) = session.as_deref()
+            && !may_speak_in(sp.db, &user.id, s).await?
         {
             let (frames, _, _) = refuse("Session not found".into(), 4002);
-            return Ok((frames, 4002, "No STT engine".into()));
+            return Ok(Err((frames, 4002, "No STT engine".into())));
         }
-        let message = match sp
-            .pick(Dir::Stt, overriding("engine").as_deref(), hosted)
-            .await?
-        {
-            Err((e, _)) => e,
-            Ok(_) => speech::NOT_PORTED.into(),
+        let req = engines::SpeechReq {
+            user: Some(&user.id),
+            session: session.as_deref(),
+            overriding: engine.as_deref(),
+            allow_hosted: hosted,
         };
-        let (frames, _, _) = refuse(message, 4002);
-        Ok::<_, Failure>((frames, 4002, "No STT engine".into()))
+        Ok(match sp.pick_for(Dir::Stt, &req).await? {
+            Ok(row) => Ok(Dictation {
+                row,
+                user: user.id.clone(),
+            }),
+            Err((e, _)) => {
+                let (frames, _, _) = refuse(e, 4002);
+                Err((frames, 4002, "No STT engine".into()))
+            }
+        })
     };
-    res.await.unwrap_or_else(|err| {
-        tracing::error!(%err, "voice-ws: admission failed");
-        refuse(err.to_string(), 4002)
-    })
+    match res.await {
+        Ok(admitted) => admitted,
+        Err::<_, Failure>(err) => {
+            tracing::error!(%err, "voice-ws: admission failed");
+            Err(refuse(err.to_string(), 4002))
+        }
+    }
+}
+
+/// What a conversation that could start answers until the live voice
+/// session is ported.
+const CONVERSATION_NOT_SERVED: &str =
+    "Voice conversations are not served by this process yet; Node serves them.";
+
+/// 16 kHz mono s16le bytes per second.
+const PCM_BYTES_PER_SECOND: usize = 32_000;
+
+/// voice-ws.ts `appendTranscript` for a windowed engine: whole windows,
+/// trimmed and space-joined.
+fn append_transcript(full: &str, piece: &str) -> String {
+    let t = piece.trim();
+    if t.is_empty() {
+        full.to_owned()
+    } else if full.is_empty() {
+        t.to_owned()
+    } else {
+        format!("{full} {t}")
+    }
+}
+
+/// The dictation of voice-ws.ts: PCM in, the running transcript out, a
+/// final transcript when the client says `stop`, then close 1000.
+#[allow(clippy::too_many_lines)] // reader, transcriber and close in one place, as voice-ws.ts
+async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
+    use futures_util::{SinkExt, StreamExt};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    // A slow engine more than 10 s behind sheds frames (Node's
+    // ByteLengthQueuingStrategy high-water mark).
+    const MAX_BUFFERED: usize = PCM_BYTES_PER_SECOND * 10;
+    // `streamWindowSeconds` unset: two-second windows.
+    const WINDOW: usize = PCM_BYTES_PER_SECOND * 2;
+    let (mut tx, mut rx) = socket.split();
+    let kind = speech::engine_kind(&d.row).map_or("", Kind::as_str);
+    let send = |v: Value| Message::Text(v.to_string().into());
+    if tx
+        .send(send(json!({ "type": "ready", "engine": kind })))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let buffered = Arc::new(AtomicUsize::new(0));
+    let heard = Arc::new(AtomicUsize::new(0));
+    let closed = Arc::new(AtomicBool::new(false));
+    let (chunks, mut pcm) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let reader = {
+        let (buffered, heard, closed) = (buffered.clone(), heard.clone(), closed.clone());
+        tokio::spawn(async move {
+            while let Some(msg) = rx.next().await {
+                match msg {
+                    Ok(Message::Binary(b)) => {
+                        if buffered.load(Ordering::SeqCst) >= MAX_BUFFERED {
+                            continue; // shed load
+                        }
+                        buffered.fetch_add(b.len(), Ordering::SeqCst);
+                        heard.fetch_add(b.len(), Ordering::SeqCst);
+                        let _ = chunks.send(b.to_vec());
+                    }
+                    Ok(Message::Text(t)) => {
+                        let stop =
+                            serde_json::from_str::<Value>(&t).is_ok_and(|c| c["type"] == "stop");
+                        if stop {
+                            break; // the stream ends: the tail is flushed
+                        }
+                    }
+                    Ok(Message::Close(_)) | Err(_) => {
+                        closed.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    Ok(_) => {}
+                }
+            }
+            // Keep reading after `stop` so a close is still noticed.
+            while let Some(msg) = rx.next().await {
+                if matches!(msg, Ok(Message::Close(_)) | Err(_)) {
+                    break;
+                }
+            }
+            closed.store(true, Ordering::SeqCst);
+        })
+    };
+    let outcome = async {
+        let sp = Speech::new(&state).map_err(|e| e.to_string())?;
+        let mut full = String::new();
+        let mut acc: Vec<u8> = Vec::new();
+        let mut ended = false;
+        while !ended {
+            match pcm.recv().await {
+                Some(chunk) => {
+                    buffered.fetch_sub(chunk.len(), Ordering::SeqCst);
+                    acc.extend_from_slice(&chunk);
+                }
+                None => ended = true,
+            }
+            let mut windows: Vec<Vec<u8>> = Vec::new();
+            while acc.len() >= WINDOW {
+                windows.push(acc.drain(..WINDOW).collect());
+            }
+            if ended && !acc.is_empty() {
+                windows.push(std::mem::take(&mut acc));
+            }
+            for w in windows {
+                let text = sp.transcribe_window(&d.row, &w).await?;
+                if text.is_empty() {
+                    continue;
+                }
+                if closed.load(Ordering::SeqCst) {
+                    return Ok(full);
+                }
+                full = append_transcript(&full, &text);
+                let _ = tx
+                    .send(send(
+                        json!({ "type": "transcript", "text": full, "final": false }),
+                    ))
+                    .await;
+            }
+        }
+        Ok::<_, String>(full)
+    }
+    .await;
+    match outcome {
+        Ok(full) => {
+            let _ = tx
+                .send(send(
+                    json!({ "type": "transcript", "text": full, "final": true }),
+                ))
+                .await;
+        }
+        Err(message) => {
+            tracing::error!(error = %message, engine = kind, "voice-ws stream transcription failed");
+            let _ = tx
+                .send(send(json!({ "type": "error", "message": message })))
+                .await;
+        }
+    }
+    // Counted against the bound row by what was heard.
+    if let Ok(sp) = Speech::new(&state) {
+        let mut units = Map::new();
+        // `Math.round(bytes / 32000)`.
+        let seconds =
+            (heard.load(Ordering::SeqCst) + PCM_BYTES_PER_SECOND / 2) / PCM_BYTES_PER_SECOND;
+        units.insert("seconds".into(), seconds.into());
+        let req = engines::SpeechReq {
+            user: Some(&d.user),
+            ..engines::SpeechReq::default()
+        };
+        sp.record_usage(&d.row, true, &req, units, false).await;
+    }
+    if !closed.load(Ordering::SeqCst) {
+        let _ = tx
+            .send(Message::Close(Some(CloseFrame {
+                code: 1000,
+                reason: "done".into(),
+            })))
+            .await;
+    }
+    // Wait for the client's close reply (or give up after a second).
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), reader).await;
 }
 
 /// `GET /voice`.
@@ -1252,8 +1494,10 @@ pub(crate) async fn voice_socket(State(state): State<Arc<AppState>>, req: Reques
     };
     let query = parts.uri.query().map(str::to_owned);
     let mut res = up.on_upgrade(move |socket| async move {
-        let (frames, code, reason) = voice_admission(&state, query.as_deref()).await;
-        answer_and_close(socket, frames, code, reason).await;
+        match voice_admission(&state, query.as_deref()).await {
+            Ok(d) => dictate(state, socket, d).await,
+            Err((frames, code, reason)) => answer_and_close(socket, frames, code, reason).await,
+        }
     });
     res.extensions_mut().insert(RouteKind::Native);
     res

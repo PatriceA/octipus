@@ -753,7 +753,7 @@ fn telnyx_verify(
 /// `Buffer.from(s, 'base64')`: lenient. Url-safe letters count, any other
 /// character outside the alphabet is skipped, the first `=` ends the input,
 /// a dangling final character and non-zero trailing bits are ignored.
-fn node_base64(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn node_base64(s: &str) -> Option<Vec<u8>> {
     const LENIENT: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
         &base64::alphabet::STANDARD,
         base64::engine::GeneralPurposeConfig::new()
@@ -1270,7 +1270,29 @@ pub(crate) struct FlowSettings {
     pub(crate) streaming: bool,
 }
 
+/// `PhoneReply`: what is said, and whether it ends the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PhoneReply {
+    pub(crate) text: String,
+    pub(crate) end_call: bool,
+}
+
+/// What the flow asks of the install (`ctx.line`, `ctx.reply`).
+pub(crate) trait FlowHost: Send + Sync {
+    /// `prepareSpokenLine(text, audioBase, stock)`.
+    fn line<'a>(&'a self, text: &'a str, stock: bool) -> futures_util::future::BoxFuture<'a, Line>;
+    /// `generatePhoneReply(call, speech)`.
+    fn reply<'a>(
+        &'a self,
+        call_id: &'a str,
+        speech: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<PhoneReply, String>>;
+}
+
 pub(crate) struct Flow<'a> {
+    /// The install's lines and replies; none: lines in the carrier's voice
+    /// and no reply (every speech turn takes the failure path).
+    pub(crate) host: Option<&'a dyn FlowHost>,
     pub(crate) provider: &'a Provider,
     pub(crate) callback_url: String,
     pub(crate) public_base: String,
@@ -1329,7 +1351,80 @@ pub(crate) fn listed_caller(event: &Event, entries: &[(String, String)]) -> Opti
     Some(user.clone())
 }
 
+// ── the call's conversation (reply.ts) ──────────────────────────────────
+
+/// `PHONE_HISTORY_LIMIT`.
+const PHONE_HISTORY_LIMIT: usize = 40;
+
+/// `recordCallerTurn` / `recordAssistantTurn` on the held call.
+pub(crate) fn record_turn(call_id: &str, role: &str, text: &str) {
+    if role == "assistant" && text.is_empty() {
+        return;
+    }
+    let mut all = calls();
+    let Some(c) = all.iter_mut().find(|c| c.id == call_id) else {
+        return;
+    };
+    let history = c
+        .metadata
+        .entry("conversationHistory")
+        .or_insert_with(|| json!([]));
+    if !history.is_array() {
+        *history = json!([]);
+    }
+    let Some(turns) = history.as_array_mut() else {
+        return;
+    };
+    match turns.last_mut() {
+        Some(prev) if role == "user" && prev["role"] == "user" => {
+            let joined = format!("{} {text}", prev["content"].as_str().unwrap_or_default());
+            prev["content"] = joined.into();
+        }
+        _ => turns.push(json!({ "role": role, "content": text })),
+    }
+    if turns.len() > PHONE_HISTORY_LIMIT {
+        let cut = turns.len() - PHONE_HISTORY_LIMIT;
+        turns.drain(..cut);
+    }
+}
+
+/// The held call's history and own prompt (`metadata.expertPrompt`).
+pub(crate) fn conversation(call_id: &str) -> (Vec<(String, String)>, Option<String>) {
+    let all = calls();
+    let Some(c) = all.iter().find(|c| c.id == call_id) else {
+        return (vec![], None);
+    };
+    let history = c
+        .metadata
+        .get("conversationHistory")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            (
+                t["role"].as_str().unwrap_or("user").to_owned(),
+                t["content"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let prompt = c
+        .metadata
+        .get("expertPrompt")
+        .and_then(Value::as_str)
+        .filter(|p| !p.trim().is_empty())
+        .map(str::to_owned);
+    (history, prompt)
+}
+
 impl Flow<'_> {
+    /// `ctx.line(text, stock)`: the host's, else the carrier's voice.
+    async fn say(&self, text: &str, stock: bool) -> Line {
+        match self.host {
+            Some(h) => h.line(text, stock).await,
+            None => Self::line(text),
+        }
+    }
+
     /// A line read by the carrier's voice (`prepareSpokenLine` without an engine).
     fn line(text: &str) -> Line {
         let spoken = super::speech_text::for_speech(text);
@@ -1347,19 +1442,19 @@ impl Flow<'_> {
         self.settings.language.as_deref()
     }
 
-    fn reprompt(&self) -> (Line, Line) {
+    async fn reprompt(&self) -> (Line, Line) {
         (
-            Self::line(phrase("stillThere", self.lang())),
-            Self::line(phrase("listening", self.lang())),
+            self.say(phrase("stillThere", self.lang()), true).await,
+            self.say(phrase("listening", self.lang()), true).await,
         )
     }
 
-    fn listen(&self, locale: &str) -> Instruction {
+    async fn listen(&self, locale: &str) -> Instruction {
         Instruction {
             then: "listen",
             callback_url: Some(self.callback_url.clone()),
             locale: locale.to_owned(),
-            reprompt: Some(self.reprompt()),
+            reprompt: Some(self.reprompt().await),
             ..Instruction::default()
         }
     }
@@ -1382,6 +1477,7 @@ impl Flow<'_> {
     }
 
     /// `handleCallEvent(event, ctx)`.
+    #[allow(clippy::too_many_lines)] // one match over the event kinds, as call-flow.ts
     pub(crate) async fn handle(&self, event: &Event) -> Result<Reply, String> {
         let p = self.provider;
         let call = find_call(event);
@@ -1413,15 +1509,57 @@ impl Flow<'_> {
             }
             EventType::Answered => self.opening(&call, &loc).await,
             EventType::Speech => {
-                // ponytail: the phone reply (reply.ts) is an agent turn; until
-                // it is ported (3j-3b-7b) every turn takes the failure path.
-                tracing::error!(callId = %call.id, "Phone reply failed: not served by this process");
-                let say = Self::line(phrase("trouble", self.lang()));
+                let speech = event.speech.clone().unwrap_or_default();
+                tracing::info!(callId = %call.id, speech = %speech.chars().take(200).collect::<String>(), "Voice speech received");
+                let listen = self.listen(&loc).await;
+                let reply = match self.host {
+                    Some(h) => h.reply(&call.id, &speech).await,
+                    None => Err("no reply engine".into()),
+                };
+                let reply = match reply {
+                    Ok(r) => r,
+                    Err(err) => {
+                        tracing::error!(callId = %call.id, %err, "Phone reply failed");
+                        let say = self.say(phrase("trouble", self.lang()), true).await;
+                        return p
+                            .instruct(
+                                &call.provider_call_id,
+                                &Instruction {
+                                    say: Some(say),
+                                    ..listen
+                                },
+                            )
+                            .await;
+                    }
+                };
+                if reply.end_call {
+                    let say = if reply.text.is_empty() {
+                        None
+                    } else {
+                        Some(self.say(&reply.text, false).await)
+                    };
+                    return p
+                        .instruct(
+                            &call.provider_call_id,
+                            &Instruction {
+                                say,
+                                then: "hangup",
+                                locale: loc.clone(),
+                                ..Instruction::default()
+                            },
+                        )
+                        .await;
+                }
+                let say = if reply.text.is_empty() {
+                    self.say(phrase("didNotCatch", self.lang()), true).await
+                } else {
+                    self.say(&reply.text, false).await
+                };
                 p.instruct(
                     &call.provider_call_id,
                     &Instruction {
                         say: Some(say),
-                        ..self.listen(&loc)
+                        ..listen
                     },
                 )
                 .await
@@ -1520,7 +1658,12 @@ impl Flow<'_> {
         };
         let conversation =
             call.metadata.get("mode").and_then(Value::as_str) == Some("conversation");
-        let say = (!pending.is_empty()).then(|| Self::line(&pending));
+        let say = if pending.is_empty() {
+            None
+        } else {
+            let stock = pending == phrase("greeting", self.lang());
+            Some(self.say(&pending, stock).await)
+        };
         if call.direction == "inbound"
             && conversation
             && !self.public_base.is_empty()
@@ -1556,7 +1699,7 @@ impl Flow<'_> {
             &Instruction {
                 say,
                 opening: true,
-                ..self.listen(loc)
+                ..self.listen(loc).await
             },
         )
         .await
@@ -1840,6 +1983,7 @@ mod tests {
             let set = &c["settings"];
             let streaming = &set["voice.streaming"];
             let flow = Flow {
+                host: None,
                 provider: &p,
                 callback_url: format!("https://octipus.example/api/voice/webhook/{name}"),
                 public_base: str_of(&c["publicBase"]).to_owned(),
