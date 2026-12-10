@@ -1274,6 +1274,7 @@ pub async fn flush_documents(state: &AppState) {
 /// The API groups `OCTIPUS_RUST_DARK_GROUPS` turns on (3j-3b-4), served
 /// behind the pipeline like the native routes; listed in
 /// `native-routes.json` only at the cutover (c9764a53).
+#[allow(clippy::too_many_lines)] // one block per dark group
 fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     let mut dark_api: Vec<(&'static str, MethodRouter<Arc<AppState>>)> = vec![];
     if state.native.is_some() && state.is_dark("spaces") {
@@ -1373,6 +1374,40 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             ("/api/swarm/nodes", get(s::list)),
             ("/api/swarm/nodes/{id}", get(s::get_one)),
             ("/api/swarm/nodes/{id}/cancel", post(s::cancel)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("roles") {
+        use routes::roles as r;
+        dark_api.extend([
+            ("/api/roles", get(r::list_roles).post(r::create)),
+            ("/api/roles/{role}", patch(r::update).delete(r::remove)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("tools") {
+        use routes::tool_registry as t;
+        dark_api.extend([
+            ("/api/tools", get(t::list)),
+            ("/api/tools/all", get(t::list_all)),
+            ("/api/tools/role-map", get(t::role_map)),
+            (
+                "/api/tools/permissions",
+                get(t::permissions).put(t::set_permission),
+            ),
+            (
+                "/api/tools/permissions/{toolId}/{action}",
+                delete(t::delete_permission),
+            ),
+            ("/api/tools/reload", post(t::reload)),
+            ("/api/tools/{id}", get(t::get_one)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("topics") {
+        use routes::topics as t;
+        dark_api.extend([
+            ("/api/topics", get(t::list)),
+            ("/api/topics/{topic}/config", patch(t::set_config)),
+            ("/api/topics/{topic}/binding", put(t::set_binding)),
+            ("/api/topics/assign-all", post(t::assign_all)),
         ]);
     }
     dark_api

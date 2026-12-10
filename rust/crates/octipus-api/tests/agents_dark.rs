@@ -1,4 +1,4 @@
-//! The dark `swarm` and `gateway` route groups (3j-3b-5) against a throwaway
+//! The dark `swarm`, `gateway` (3j-3b-5), `topics`, `roles` and `tools` (3j-3b-5b) route groups against a throwaway
 //! Postgres migrated with the repository's SQL migrations: access rules,
 //! the cancel cascade and the admin gate. Byte parity with Node is the
 //! conformance scenario `agents-recording` (docs/handoffs/7da3a509.md).
@@ -325,14 +325,7 @@ async fn dark_switch_mounts_only_ported_groups() {
     );
     let off = app(&pool, &[]);
     let nodes = format!("/api/swarm/nodes?rootSessionId={CHAT}");
-    for path in [
-        "/api/chat",
-        "/api/sessions",
-        "/api/agents",
-        "/api/roles",
-        "/api/tools",
-        "/api/topics",
-    ] {
+    for path in ["/api/chat", "/api/sessions", "/api/agents"] {
         assert_eq!(
             call(&all, "GET", path, Some("admin")).await,
             call(&off, "GET", path, Some("admin")).await,
@@ -349,6 +342,27 @@ async fn dark_switch_mounts_only_ported_groups() {
             .0,
         StatusCode::OK
     );
+    assert_eq!(
+        call(&all, "GET", "/api/topics", Some("admin")).await.0,
+        StatusCode::OK
+    );
+    for path in [
+        "/api/topics",
+        "/api/roles",
+        "/api/tools",
+        "/api/tools/role-map",
+    ] {
+        assert_eq!(
+            call(&all, "GET", path, Some("admin")).await.0,
+            StatusCode::OK,
+            "{path}"
+        );
+        assert_eq!(
+            call(&off, "GET", path, Some("admin")).await.0,
+            StatusCode::BAD_GATEWAY,
+            "{path}"
+        );
+    }
 
     // Not dark: the other switch's routes stay with Node (nothing listens: 502).
     let swarm = app(&pool, &["swarm"]);
@@ -742,4 +756,887 @@ async fn dark_swarm_answers_equal_node() {
         from_node, recorded,
         "Node moved away from the recorded fixture"
     );
+}
+
+// ── topics (3j-3b-5b) ───────────────────────────────────────────────────
+
+async fn call_json(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: &Value,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn roles_of(pool: &PgPool, name: &str) -> Value {
+    let text: String =
+        sqlx::query_scalar("SELECT topic_roles::text FROM model_config WHERE name = $1")
+            .bind(name)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: reads, refusals, then the writes.
+async fn dark_topics_read_and_write_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "DELETE FROM model_config;
+             INSERT INTO model_config (name, provider, model_id, topic_roles, is_enabled, is_default, supports_vision) VALUES
+               ('chatty', 'openai', 'gpt-x', '{{\"everyday\": \"primary\"}}', true, true, true),
+               ('cheap', 'anthropic', 'claude-x', '{{\"everyday\": \"backup\", \"build\": \"primary\"}}', true, false, false),
+               ('off', 'openai', 'gpt-off', '{{}}', false, false, false),
+               ('ears', 'local-audio', 'whisper.cpp:base', '{{}}', true, false, false);
+             INSERT INTO model_config (name, provider, model_id, owner_user_id) VALUES ('mine', 'openai', 'gpt-mine', '{ALICE}');
+             INSERT INTO topics_config (topic, temperature, max_tokens) VALUES ('coding', 0.2, 10), ('verify', 0.7, NULL);"
+        ),
+    )
+    .await;
+    let app = app(&pool, &["topics"]);
+
+    let (s, body) = call(&app, "GET", "/api/topics", None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "{body}");
+    let (s, body) = call(&app, "GET", "/api/topics", Some("alice")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["topics"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        body["topics"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["value", "label", "description", "kind"]
+    );
+
+    let (s, body) = call(&app, "GET", "/api/topics", Some("admin")).await;
+    assert_eq!(s, StatusCode::OK);
+    let topic = |v: &str| {
+        body["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["value"] == v)
+            .unwrap()
+            .clone()
+    };
+    let everyday = topic("everyday");
+    assert_eq!(
+        (
+            everyday["primaryModel"].clone(),
+            everyday["backupModel"].clone()
+        ),
+        (json!("chatty"), json!("cheap"))
+    );
+    // A legacy row folds into its lane; `real` reads as node-postgres parses it.
+    assert_eq!(
+        (
+            topic("build")["temperature"].clone(),
+            topic("build")["maxTokens"].clone()
+        ),
+        (json!(0.2), json!(10))
+    );
+    assert_eq!(topic("verify")["temperature"], json!(0.7));
+    // Vision unbound: the default model reads images; OCR goes the same way.
+    assert_eq!(
+        topic("vision")["effectiveModel"],
+        "chatty (default model reads images)"
+    );
+    assert_eq!(
+        topic("ocr")["effectiveModel"],
+        "chatty (default model reads images)"
+    );
+    let speech = topic("speech");
+    assert_eq!(speech["effectiveModel"], Value::Null);
+    assert_eq!(speech["offReason"], "No model is bound to the Speech lane.");
+    assert_eq!(
+        speech.as_object().unwrap().keys().next().unwrap(),
+        "effectiveModel"
+    );
+    assert!(topic("build").get("effectiveModel").is_none());
+
+    // PATCH config.
+    let (s, _) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/everyday/config",
+        "alice",
+        &json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/nope/config",
+        "admin",
+        &json!({}),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Unknown topic: nope" })
+        )
+    );
+    let (s, _) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/everyday/config",
+        "admin",
+        &json!({ "temperature": "hot" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, body) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/everyday/config",
+        "admin",
+        &json!({ "executorModel": "mine" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    let (s, body) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/coding/config",
+        "admin",
+        &json!({ "maxTokens": 99 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "topic": "build", "executorModel": null, "temperature": 0.2, "maxTokens": 99 })
+    );
+    let (s, _) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/build/config",
+        "admin",
+        &json!({ "maxTokens": 1.5 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+
+    // PUT binding refusals.
+    let put = |t: &str| format!("/api/topics/{t}/binding");
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("everyday"),
+        "admin",
+        &json!({ "primaryModel": "ghost" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Unknown model: ghost" })
+        )
+    );
+    let (s, _) = call_json(
+        &app,
+        "PUT",
+        &put("everyday"),
+        "admin",
+        &json!({ "primaryModel": "mine" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("everyday"),
+        "admin",
+        &json!({ "primaryModel": "cheap", "backupModel": "cheap" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "primaryModel and backupModel must differ" })
+        )
+    );
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("embedding"),
+        "admin",
+        &json!({ "primaryModel": "cheap" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("its provider ('anthropic') does not implement embeddings. Use a model from a provider that does: ollama, openai, gemini, mistral, zai, voyage, local-engine."), "{body}");
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("speech"),
+        "admin",
+        &json!({ "primaryModel": "ears" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Model \"ears\" is not a text-to-speech engine"),
+        "{body}"
+    );
+    let (s, _) = call_json(
+        &app,
+        "PUT",
+        &put("transcription"),
+        "admin",
+        &json!({ "primaryModel": "ears" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        roles_of(&pool, "ears").await,
+        json!({ "transcription": "primary" })
+    );
+
+    // Binding: primary moves, the omitted backup stays.
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("chat"),
+        "admin",
+        &json!({ "primaryModel": "cheap" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::OK,
+            json!({ "topic": "everyday", "primaryModel": "cheap", "backupModel": null })
+        )
+    );
+    assert_eq!(roles_of(&pool, "chatty").await, json!({}));
+    assert_eq!(
+        roles_of(&pool, "cheap").await,
+        json!({ "everyday": "primary", "build": "primary" })
+    );
+
+    // assign-all.
+    let (s, body) = call_json(
+        &app,
+        "POST",
+        "/api/topics/assign-all",
+        "admin",
+        &json!({ "model": "off" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    let (s, _) = call_json(&app, "POST", "/api/topics/assign-all", "admin", &json!({})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, body) = call_json(
+        &app,
+        "POST",
+        "/api/topics/assign-all",
+        "admin",
+        &json!({ "model": "chatty" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["topics"],
+        json!(["build", "everyday", "verify", "research", "background"])
+    );
+    assert_eq!(
+        roles_of(&pool, "chatty").await,
+        json!({ "build": "primary", "everyday": "primary", "verify": "primary", "research": "primary", "background": "primary" })
+    );
+    assert_eq!(roles_of(&pool, "cheap").await, json!({}));
+    let default: String = sqlx::query_scalar("SELECT name FROM model_config WHERE is_default")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(default, "chatty");
+    pool.close().await;
+}
+
+// ── roles and tools (3j-3b-5b) ──────────────────────────────────────────
+
+/// The built-in rows `seedRoles` writes, for the roles the tests read.
+async fn seed_roles(pool: &PgPool) {
+    exec(
+        pool,
+        "INSERT INTO roles (role, tool_ids, core_tool_ids, critical_rules, description, default_topic,
+             system_prompt_template, is_system) VALUES
+           ('general', '[\"filesystem\", \"shell\", \"gitlab\", \"mail\", \"mcp\"]', '[\"filesystem\"]', '[\"r1\"]',
+            'everything', 'general', 'G', true),
+           ('research', '[\"websearch\", \"filesystem\"]', '[]', '[]', 'research', 'research', 'R', true),
+           ('orchestrator', '[\"filesystem\"]', '[]', '[]', NULL, 'general', 'O', true),
+           ('broken', '[\"filesystem\"]', '[]', '[]', NULL, 'image_generation', 'B', false);",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: reads, refusals, then the writes.
+async fn dark_roles_read_and_write_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    seed_roles(&pool).await;
+    let app = app(&pool, &["roles"]);
+
+    // Listed: the built-ins with a row, and the operator row that does not
+    // load (with why); never the retired system row.
+    let (s, body) = call(&app, "GET", "/api/roles", Some("alice")).await;
+    assert_eq!(s, StatusCode::OK);
+    let roles = body["roles"].as_array().unwrap();
+    let ids: Vec<&str> = roles.iter().map(|r| r["role"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["broken", "general", "research"]);
+    assert!(roles[1].get("systemPromptTemplate").is_none());
+    assert_eq!(
+        roles[1]["toolIds"],
+        json!(["filesystem", "shell", "mail", "mcp"])
+    );
+    assert_eq!(roles[1]["lane"], "everyday");
+    assert_eq!(roles[1]["source"], "builtin");
+    assert_eq!(roles[0]["loaded"], false);
+    assert_eq!(
+        roles[0]["problems"],
+        json!(["lane must resolve to a text lane (got 'image_generation')"])
+    );
+    let (_, body) = call(&app, "GET", "/api/roles", Some("admin")).await;
+    assert_eq!(body["roles"][1]["systemPromptTemplate"], "G");
+    assert_eq!(body["roles"][1]["criticalRules"], json!(["r1"]));
+
+    // Refusals, in Node's order.
+    let post = |b: Value| {
+        let app = app.clone();
+        async move { call_json(&app, "POST", "/api/roles", "admin", &b).await }
+    };
+    let (s, body) = call_json(
+        &app,
+        "POST",
+        "/api/roles",
+        "alice",
+        &json!({ "role": "x1", "toolIds": ["filesystem"], "systemPromptTemplate": "x" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Admin access required" })
+        )
+    );
+    let (s, body) = post(json!({ "role": "conf-role" })).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "error": "Invalid request data" })
+        )
+    );
+    let (s, body) =
+        post(json!({ "role": "Research", "toolIds": ["filesystem"], "systemPromptTemplate": "x" }))
+            .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(
+        body["error"],
+        "Role already exists: research (registered by Octipus (a built-in role))"
+    );
+    let (s, body) = post(
+        json!({ "role": "orchestrator", "toolIds": ["filesystem"], "systemPromptTemplate": "x" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body["error"].clone()),
+        (
+            StatusCode::CONFLICT,
+            json!("A stored role already has the id orchestrator; edit or delete it")
+        )
+    );
+    let (s, body) =
+        post(json!({ "role": "agent", "toolIds": ["filesystem"], "systemPromptTemplate": "x" }))
+            .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "role id 'agent' is reserved", "problems": ["role id 'agent' is reserved"] })
+        )
+    );
+    let (s, body) =
+        post(json!({ "role": "conf-role", "toolIds": [" "], "systemPromptTemplate": "x" })).await;
+    assert_eq!(
+        (s, body["error"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!("systemPromptTemplate and at least one toolId are required")
+        )
+    );
+    let (s, body) =
+        post(json!({ "role": "conf-role", "toolIds": ["nope"], "systemPromptTemplate": "x" }))
+            .await;
+    assert_eq!(
+        (s, body["error"].clone()),
+        (StatusCode::BAD_REQUEST, json!("unknown toolIds: nope"))
+    );
+    let (s, body) = post(
+        json!({ "role": "companion", "toolIds": ["filesystem"], "systemPromptTemplate": "x" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(
+        body["problems"],
+        json!(["role id 'companion' is a built-in role and cannot be redefined"])
+    );
+    let (s, body) = post(json!({ "role": "conf-role", "toolIds": ["filesystem"], "systemPromptTemplate": "x", "displayName": "d".repeat(61) })).await;
+    assert_eq!(
+        (s, body["problems"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!(["displayName: Too big: expected string to have <=60 characters"])
+        )
+    );
+
+    // Create, edit, list, delete.
+    let (s, body) = post(json!({
+        "role": " Conf-Role ", "toolIds": ["filesystem", "shell", "filesystem"], "coreToolIds": ["shell", "git"],
+        "criticalRules": ["Be brief", ""], "description": " D ", "displayName": " Conf ", "defaultTopic": "coding",
+        "systemPromptTemplate": " p ", "spawns": [], "limits": { "maxTokens": 5000 }
+    })).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::OK,
+            json!({ "role": "conf-role", "lane": "build" })
+        )
+    );
+    let stored: (String, String, String, Option<String>) = sqlx::query_as(
+        "SELECT tool_ids::text, core_tool_ids::text, system_prompt_template, spawns::text FROM roles WHERE role = 'conf-role'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        (
+            r#"["filesystem", "shell"]"#.into(),
+            r#"["shell"]"#.into(),
+            "p".into(),
+            Some("[]".into())
+        )
+    );
+    let (s, body) = post(
+        json!({ "role": "conf-role", "toolIds": ["filesystem"], "systemPromptTemplate": "x" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body["error"].clone()),
+        (
+            StatusCode::CONFLICT,
+            json!("Role already exists: conf-role (registered by an operator (Topics page))")
+        )
+    );
+
+    let patch = |role: &'static str, b: Value| {
+        let app = app.clone();
+        async move { call_json(&app, "PATCH", &format!("/api/roles/{role}"), "admin", &b).await }
+    };
+    let (s, body) = patch(
+        "conf-role",
+        json!({ "toolIds": ["filesystem"], "readOnly": true, "limits": null }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::OK,
+            json!({ "role": "conf-role", "toolIds": ["filesystem"], "lane": "build", "customized": true })
+        )
+    );
+    let core: String =
+        sqlx::query_scalar("SELECT core_tool_ids::text FROM roles WHERE role = 'conf-role'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(core, "[]", "the core set follows the tools in force");
+    for (b, want) in [
+        (
+            json!({ "defaultTopic": "image_generation" }),
+            "defaultTopic must resolve to a text lane (got 'image_generation')",
+        ),
+        (
+            json!({ "toolIds": [] }),
+            "toolIds must not be empty — a role with no tools cannot run",
+        ),
+        (
+            json!({ "systemPromptTemplate": " " }),
+            "systemPromptTemplate must not be empty",
+        ),
+    ] {
+        let (s, body) = patch("conf-role", b).await;
+        assert_eq!(
+            (s, body["error"].clone()),
+            (StatusCode::BAD_REQUEST, json!(want))
+        );
+    }
+    let (s, body) = patch("conf-role", json!({ "limits": { "maxTokens": 1 } })).await;
+    assert_eq!(
+        (s, body["problems"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!(["limits.maxTokens: Too small: expected number to be >=1000"])
+        )
+    );
+    let (s, body) = patch("general", json!({ "spawns": [] })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body["error"],
+        "'general' is a built-in role: spawns, spawnedBy, limits and displayName apply to runtime roles only"
+    );
+    let (s, body) = patch("general", json!({ "toolIds": ["shell", "gitlab"] })).await;
+    assert_eq!(
+        (s, body["toolIds"].clone()),
+        (StatusCode::OK, json!(["shell"]))
+    );
+    let (s, body) = patch("coding", json!({})).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Role row not found: coding" })
+        )
+    );
+    let (s, body) = patch("orchestrator", json!({})).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Unknown role: orchestrator" })
+        )
+    );
+    // The unloaded row is repaired by an edit.
+    let (s, _) = patch("broken", json!({ "defaultTopic": "everyday" })).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, body) = call(&app, "GET", "/api/roles", Some("admin")).await;
+    let conf = body["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["role"] == "conf-role")
+        .unwrap()
+        .clone();
+    assert_eq!(conf["displayName"], "Conf");
+    assert_eq!(conf["spawns"], json!([]));
+    assert_eq!(conf["limits"], Value::Null);
+    assert_eq!(conf["readOnly"], true);
+    assert_eq!(body["roles"][0]["loaded"], true);
+
+    let delete = |role: &'static str| {
+        let app = app.clone();
+        async move { call(&app, "DELETE", &format!("/api/roles/{role}"), Some("admin")).await }
+    };
+    assert_eq!(
+        delete("general").await,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "'general' ships with Octipus and cannot be deleted — edit it instead" })
+        )
+    );
+    assert_eq!(
+        delete("conf-role").await,
+        (StatusCode::OK, json!({ "deleted": "conf-role" }))
+    );
+    assert_eq!(
+        delete("conf-role").await,
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Unknown role: conf-role" })
+        )
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: the inventory, then the permission writes.
+async fn dark_tools_read_and_write_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    seed_roles(&pool).await;
+    let app = app(&pool, &["tools"]);
+
+    // A non-admin sees what `general` may run, names and schemas only.
+    let (s, body) = call(&app, "GET", "/api/tools", Some("alice")).await;
+    assert_eq!(s, StatusCode::OK);
+    let ids: Vec<&str> = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["filesystem", "shell"], "mail's module is off");
+    assert!(body["tools"][0].get("status").is_none());
+    let (s, body) = call(&app, "GET", "/api/tools/all", Some("alice")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["toolId"] == "filesystem" || t["toolId"] == "shell")
+    );
+
+    // The admin inventory: every tool whose module is on, with its status.
+    let (_, body) = call(&app, "GET", "/api/tools", Some("admin")).await;
+    let tools = body["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .all(|t| t["id"] != "mail" && t["id"] != "cases")
+    );
+    let fs = tools.iter().find(|t| t["id"] == "filesystem").unwrap();
+    assert_eq!(fs["status"], "active");
+    assert!(fs.get("statusReason").is_none());
+    let google = tools
+        .iter()
+        .find(|t| t["id"] == "google-workspace")
+        .unwrap();
+    assert_eq!(
+        (google["status"].clone(), google["statusReason"].clone()),
+        (
+            json!("inactive"),
+            json!("Google OAuth credentials not configured")
+        )
+    );
+    let (_, body) = call(&app, "GET", "/api/tools/filesystem", Some("admin")).await;
+    assert_eq!(body["id"], "filesystem");
+    assert!(body["tools"][0].get("name").is_some());
+    let (s, body) = call(&app, "GET", "/api/tools/mail", Some("admin")).await;
+    assert_eq!(
+        (s, body),
+        (StatusCode::OK, json!({ "error": "Tool not found" }))
+    );
+    let (s, body) = call(&app, "GET", "/api/tools/filesystem", Some("alice")).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Admin access required" })
+        )
+    );
+
+    // The role map: the registered roles, off tools dropped.
+    let (s, body) = call(&app, "GET", "/api/tools/role-map", Some("admin")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        body["byTool"]["filesystem"],
+        json!(
+            [
+                "ai",
+                "architecture",
+                "automation",
+                "coding",
+                "communication",
+                "data",
+                "design",
+                "devops",
+                "finance",
+                "general",
+                "pm",
+                "qa",
+                "research",
+                "review",
+                "security",
+                "writing"
+            ]
+            .iter()
+            .filter(|r| body["roles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["role"] == **r
+                    && x["toolIds"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("filesystem"))))
+            .collect::<Vec<_>>()
+        )
+    );
+    let general = body["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["role"] == "general")
+        .unwrap();
+    assert_eq!(general["toolIds"], json!(["filesystem", "shell", "mcp"]));
+    assert_eq!(general["defaultTopic"], "general");
+
+    // Permissions: scope rules, upsert, delete.
+    let put = |b: Value| {
+        let app = app.clone();
+        async move { call_json(&app, "PUT", "/api/tools/permissions", "alice", &b).await }
+    };
+    let (s, _) = put(json!({ "toolId": "filesystem", "action": "read", "level": "allow" })).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, body) = put(json!({ "toolId": "filesystem", "action": "read", "level": "DENY" })).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::OK,
+            json!({ "permission": { "toolId": "filesystem", "action": "read", "level": "DENY" } })
+        )
+    );
+    let later = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+    let (s, body) = put(json!({ "toolId": "filesystem", "action": "read", "level": "ALLOW", "scope": { "expiresAt": later } })).await;
+    assert_eq!(
+        (s, body["error"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!(
+                "A scoped permission needs a future expiry and a session, workspace, path, or command scope."
+            )
+        )
+    );
+    let (s, body) = put(json!({ "toolId": "filesystem", "action": "read", "level": "ALLOW", "scope": { "expiresAt": later, "pathPattern": "/x/*" } })).await;
+    assert_eq!(
+        (s, body["error"].clone()),
+        (
+            StatusCode::CONFLICT,
+            json!(
+                "This action is denied. Review and change the denial before granting unattended access."
+            )
+        )
+    );
+    let (s, _) = put(json!({ "toolId": "filesystem", "action": "read", "level": "ASK", "reason": "r", "scope": { "expiresAt": later, "pathPattern": "/x/*" } })).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, body) = call(&app, "GET", "/api/tools/permissions", Some("alice")).await;
+    let p = &body["permissions"][0];
+    assert_eq!(
+        (
+            p["level"].clone(),
+            p["reason"].clone(),
+            p["conditions"].clone()
+        ),
+        (
+            json!("ASK"),
+            json!("r"),
+            json!([{ "type": "path_pattern", "value": "/x/*" }])
+        )
+    );
+    assert!(p["expiresAt"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(body["permissions"].as_array().unwrap().len(), 1);
+    // An update without a reason keeps the stored one, as drizzle skips `undefined`.
+    let (s, _) = put(json!({ "toolId": "filesystem", "action": "read", "level": "ALLOW" })).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, body) = call(&app, "GET", "/api/tools/permissions", Some("alice")).await;
+    assert_eq!(
+        (
+            body["permissions"][0]["level"].clone(),
+            body["permissions"][0]["reason"].clone()
+        ),
+        (json!("ALLOW"), json!("r"))
+    );
+    let (s, body) = call(
+        &app,
+        "DELETE",
+        "/api/tools/permissions/filesystem/read",
+        Some("alice"),
+    )
+    .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "deleted": true })));
+    let (_, body) = call(
+        &app,
+        "DELETE",
+        "/api/tools/permissions/filesystem/read",
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(body, json!({ "deleted": false }));
+
+    // Reload: admins only; the test HOME holds no extensions.
+    let (s, _) = call(&app, "POST", "/api/tools/reload", Some("alice")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    pool.close().await;
+}
+
+/// A role PATCH that waits on another writer's row lock merges onto the
+/// committed row instead of writing back the fields it read before.
+#[tokio::test]
+async fn dark_role_patch_keeps_a_concurrent_write() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    seed_roles(&pool).await;
+    let app = app(&pool, &["roles"]);
+
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM roles WHERE role = 'general' FOR UPDATE")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let patch = tokio::spawn({
+        let app = app.clone();
+        async move {
+            call_json(
+                &app,
+                "PATCH",
+                "/api/roles/general",
+                "admin",
+                &json!({ "description": "patched" }),
+            )
+            .await
+        }
+    });
+    // Wait until the PATCH blocks on the lock, then commit the other write.
+    let mut waited = 0;
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE wait_event_type = 'Lock' AND datname = current_database()",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            break;
+        }
+        waited += 1;
+        assert!(waited < 500, "the PATCH never waited on the row lock");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    sqlx::query("UPDATE roles SET read_only = true WHERE role = 'general'")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    other.commit().await.unwrap();
+
+    let (s, _) = patch.await.unwrap();
+    assert_eq!(s, StatusCode::OK);
+    let (description, read_only): (Option<String>, bool) =
+        sqlx::query_as("SELECT description, read_only FROM roles WHERE role = 'general'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((description.as_deref(), read_only), (Some("patched"), true));
+    pool.close().await;
 }
