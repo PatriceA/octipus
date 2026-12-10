@@ -20,6 +20,7 @@
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use regress::Regex;
 use serde_json::Value;
@@ -494,15 +495,21 @@ pub(crate) async fn heal(db: &PgPool, scope: Scope<'_>, note_id: &str) {
         return;
     }
     for (task, anchor, checked) in owed {
+        // Set when the reader's scope finds the note (`write_body` reads it).
+        let seen = AtomicBool::new(false);
         let made = match write_body(db, scope, note_id, |body| {
+            seen.store(true, Ordering::Relaxed);
             set_anchored_checked(body, &anchor, checked)
         })
         .await
         {
-            // Cleared whether or not a line was found, as Node's.
-            Ok(_) => set_pending(db, &task, note_id, None)
+            // Cleared whether or not a line was found, as Node's, but only
+            // by a reader who found the note: a 404 leaves the debt alone.
+            // Deviation: Node's `healNoteLines` clears it on any read.
+            Ok(_) if seen.load(Ordering::Relaxed) => set_pending(db, &task, note_id, None)
                 .await
                 .map_err(Failure::from),
+            Ok(_) => return,
             Err(err) => Err(err),
         };
         if let Err(err) = made {

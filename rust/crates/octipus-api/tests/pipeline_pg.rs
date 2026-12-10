@@ -5141,6 +5141,29 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     // Without one the read is native and makes the owed tick first
     // (`healNoteLines`): the line is ticked and nothing is owed any more.
     w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
+    // A reader the note is not found for (another user, another workspace
+    // of its owner) gets a 404 and leaves line and owed tick alone.
+    for headers in [
+        vec![("authorization", "Bearer tok-bob")],
+        vec![alice[0], ("x-octipus-workspace", WS_A2)],
+    ] {
+        let (status, _, kind, _) = w
+            .call("GET", &format!("/api/notes/{}", ids[0]), &headers)
+            .await;
+        assert_eq!((status, kind), (StatusCode::NOT_FOUND, None), "{headers:?}");
+        let state: (String, Option<bool>) = sqlx::query_as(
+            "SELECT n.body, l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
+        )
+        .bind(ids[0])
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            state,
+            ("- [ ] t ^todo-abcdef12".to_owned(), Some(true)),
+            "{headers:?}"
+        );
+    }
     let (status, body, kind, _) = w
         .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
         .await;
