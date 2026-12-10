@@ -1,0 +1,1130 @@
+//! `/api/notes` in a space under the dark switch (3j-3b-8e), when both
+//! `notes` and `gateway` are dark (the live document hub is this front's):
+//! revisions (list, one, restore), the editor's merge, edit proposals (list,
+//! accept, reject) and archive/delete. src/api/routes/notes.ts over
+//! `NoteService.writeSpaceBody` / `archive` / `remove`
+//! (src/core/knowledge/notes.ts), `edit-proposals.ts` and
+//! `live-documents.ts`.
+//!
+//! Node keeps ([`super::notes::node_scope`], [`to_node`]): every other
+//! request in a space, and these when the note, the written text, the
+//! revision or the proposal carries a to-do marker (`normalizeMarkers` and
+//! `reconcileNoteTasks` are not ported, 5d658c67).
+
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::StatusCode;
+use octipus_collab::hub::{self, Origin, RevisionKind};
+use octipus_collab::text_merge::merge3;
+use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, PgPool};
+
+use super::notes::{ROW_JSON, rows};
+use super::notes_write::{MARKER, carries_template, text};
+use super::spaces::{self, Membership, Out, Refusal, Sp, done, iso, refuse};
+use crate::AppState;
+use crate::collab_host::Docs;
+use crate::pipeline::workspace::is_uuid;
+use crate::pipeline::{Failure, Principal, Reply, Workspace};
+
+/// The request's space note scope (`noteRepos(principal).noteScope`).
+pub(crate) struct Space {
+    ws: String,
+    user: String,
+    role: String,
+    archived: bool,
+    /// A guest's folders (slug form); None for a member.
+    folders: Option<Vec<String>>,
+}
+
+/// `n.slug` in the scope's folders, `$2` the folder list (null: everyone's).
+const IN_FOLDERS: &str = "($2::text[] IS NULL OR EXISTS (SELECT 1 FROM unnest($2::text[]) f
+     WHERE n.slug = f OR starts_with(n.slug, f || '/')))";
+
+/// Space requests these routes answer, when the hub is this front's.
+#[must_use]
+pub(crate) fn serves(method: &axum::http::Method, rest: &str) -> bool {
+    use axum::http::Method;
+    let parts: Vec<&str> = rest.split('/').skip(1).collect();
+    match (method, parts.as_slice()) {
+        (&Method::GET, ["proposals"] | [_, "revisions"] | [_, "revisions", _])
+        | (
+            &Method::POST,
+            ["proposals", _, "accept" | "reject"] | [_, "revisions", _, "restore"] | [_, "merge"],
+        ) => true,
+        (&Method::DELETE, [id]) => !id.is_empty() && *id != "proposals",
+        _ => false,
+    }
+}
+
+/// The content half of the hand-over: a to-do marker in what these routes
+/// would write, or in the note they would write over, is Node's.
+pub(crate) async fn to_node(
+    db: &PgPool,
+    method: &axum::http::Method,
+    rest: &str,
+    json: Option<&Value>,
+) -> bool {
+    if *method != axum::http::Method::POST {
+        return false;
+    }
+    let parts: Vec<&str> = rest.split('/').skip(1).collect();
+    let marked = |s: Option<&str>| s.is_some_and(|t| t.contains(MARKER));
+    let sql = match parts.as_slice() {
+        [id, "merge"] => {
+            let body = json.and_then(Value::as_object);
+            if marked(body.and_then(|b| b.get("text")).and_then(Value::as_str))
+                || marked(body.and_then(|b| b.get("base")).and_then(Value::as_str))
+            {
+                return true;
+            }
+            (
+                "SELECT bool_or(position($2 in body) > 0) FROM notes WHERE id::text = $1",
+                *id,
+                None,
+            )
+        }
+        [id, "revisions", rid, "restore"] => (
+            "SELECT bool_or(position($2 in body) > 0) FROM (
+               SELECT body FROM notes WHERE id::text = $1
+               UNION ALL SELECT body FROM note_revisions WHERE id::text = $3) b",
+            *id,
+            Some(*rid),
+        ),
+        ["proposals", pid, "accept"] => (
+            "SELECT bool_or(position($2 in body) > 0) FROM (
+               SELECT body FROM note_edit_proposals WHERE id::text = $1
+               UNION ALL SELECT n.body FROM notes n JOIN note_edit_proposals p ON p.note_id = n.id
+               WHERE p.id::text = $1) b",
+            *pid,
+            None,
+        ),
+        _ => return false,
+    };
+    let marked: Result<Option<bool>, _> = sqlx::query_scalar(sql.0)
+        .bind(sql.1)
+        .bind(MARKER)
+        .bind(sql.2)
+        .fetch_one(db)
+        .await;
+    // Unknown: Node decides.
+    marked.map_or(true, |m| m.unwrap_or(false))
+}
+
+fn not_authenticated() -> Reply {
+    Reply::status(
+        StatusCode::UNAUTHORIZED,
+        json!({ "error": "Not authenticated" }),
+    )
+}
+
+fn status(code: StatusCode, error: &str) -> Reply {
+    Reply::status(code, json!({ "error": error }))
+}
+
+/// The request's space scope: None for a personal request (the route's
+/// own space-only answer).
+async fn scope(sp: &Sp<'_>, p: &Principal) -> Out<Option<Space>> {
+    let (Some(user), Some(Workspace::Shared { id, role, archived })) = (&p.user, &p.workspace)
+    else {
+        return Ok(None);
+    };
+    let folders = if role == "guest" {
+        let m = spaces::membership_of(sp, &user.id, id).await?;
+        let mut folders: Vec<String> = vec![];
+        for f in m
+            .and_then(|m| m.scope)
+            .map(|s| s.folders)
+            .unwrap_or_default()
+        {
+            let f = octipus_rag::slugify(&f);
+            if !f.is_empty() && !folders.contains(&f) {
+                folders.push(f);
+            }
+        }
+        Some(folders)
+    } else {
+        None
+    };
+    Ok(Some(Space {
+        ws: id.clone(),
+        user: user.id.clone(),
+        role: role.clone(),
+        archived: *archived,
+        folders,
+    }))
+}
+
+/// `assertNoteAccess`.
+fn access(s: &Space, action: &str) -> Out<()> {
+    if s.archived && action != "read" {
+        return refuse("archived", "This space is archived");
+    }
+    spaces::require_can(
+        Some(Membership {
+            role: s.role.clone(),
+            scope: None,
+            remote: None,
+        }),
+        action,
+    )
+    .map(|_| ())
+}
+
+/// `store(scope).getById`: the scope's note, archived ones included.
+async fn note(db: &PgPool, s: &Space, id: &str) -> Result<Option<Value>, Failure> {
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {ROW_JSON} FROM notes n WHERE n.id = $3::uuid AND n.workspace_id = $1::uuid
+           AND {IN_FOLDERS} LIMIT 1"
+    )))
+    .bind(&s.ws)
+    .bind(&s.folders)
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(rows(&row.into_iter().collect::<Vec<_>>())?.pop())
+}
+
+/// `NoteService.getById` in a space: an open note reads as its live text.
+async fn live_note(
+    db: &PgPool,
+    docs: &Docs,
+    s: &Space,
+    id: &str,
+) -> Result<Option<Value>, Failure> {
+    let Some(mut n) = note(db, s, id).await? else {
+        return Ok(None);
+    };
+    if let Some(live) = docs.read_live(id).await {
+        n["body"] = json!(live.text);
+        n["bodySha256"] = json!(live.sha256);
+    }
+    Ok(Some(n))
+}
+
+/// What a space body write did (`SpaceBodyWriteResult`).
+struct Written {
+    changed: bool,
+    merged: bool,
+    sha256: String,
+    revision_id: Option<String>,
+}
+
+/// A write refused by the hub, or a space refusal / failure.
+enum WriteError {
+    Hub(hub::Error),
+    Out(Refusal),
+}
+
+impl From<hub::Error> for WriteError {
+    fn from(e: hub::Error) -> Self {
+        Self::Hub(e)
+    }
+}
+
+impl From<Refusal> for WriteError {
+    fn from(e: Refusal) -> Self {
+        Self::Out(e)
+    }
+}
+
+impl From<Failure> for WriteError {
+    fn from(e: Failure) -> Self {
+        Self::Out(Refusal::Fail(e))
+    }
+}
+
+/// `liveWriteError`: the hub's refusals as replies; anything else fails.
+fn refused(e: WriteError) -> Out<Reply> {
+    match e {
+        WriteError::Out(r) => Err(r),
+        WriteError::Hub(e) => {
+            let error = e.to_string();
+            match e {
+                hub::Error::Stale { reason, sha256 } => {
+                    let (code, status) = if reason == "missing_base" {
+                        ("base_required", StatusCode::BAD_REQUEST)
+                    } else {
+                        ("stale", StatusCode::CONFLICT)
+                    };
+                    Ok(Reply::status(
+                        status,
+                        json!({ "error": error, "code": code, "currentSha256": sha256 }),
+                    ))
+                }
+                hub::Error::TooLarge { .. } => Ok(Reply::status(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    json!({ "error": error, "code": "too_large" }),
+                )),
+                _ => Err(Refusal::Fail(Failure::internal(error))),
+            }
+        }
+    }
+}
+
+fn normalize(t: &str) -> String {
+    t.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn host(e: impl std::fmt::Display) -> hub::Error {
+    hub::Error::Host(e.to_string())
+}
+
+/// `spaces.noteMaxBytes`.
+fn max_bytes(sp: &Sp<'_>) -> usize {
+    // A whole number of bytes; a negative setting refuses everything.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let max = sp.number("spaces.noteMaxBytes", 114_688.0).max(0.0) as usize;
+    max
+}
+
+/// `writeSpaceBody`: through the hub when the note is open, else one
+/// conditional update on its sha with a revision, both under the note's
+/// lock. `base_text` is what the writer read when it sends it.
+#[allow(clippy::too_many_arguments)]
+async fn write_body(
+    sp: &Sp<'_>,
+    docs: &Docs,
+    s: &Space,
+    id: &str,
+    base_sha: &str,
+    base_text: Option<&str>,
+    next: &str,
+    title: Option<&str>,
+    origin: &Origin,
+) -> Result<Written, WriteError> {
+    access(s, "write")?;
+    let next = normalize(next);
+    let max = max_bytes(sp);
+    if next.len() > max {
+        return Err(hub::Error::TooLarge {
+            bytes: next.len(),
+            max_bytes: max,
+        }
+        .into());
+    }
+    let db = sp.db;
+    // The note opens or closes between the two attempts at most a few times.
+    for _ in 0..3 {
+        let closed = docs
+            .write_closed(id, || {
+                closed_write(db, s, id, base_sha, base_text, &next, title, origin, max)
+            })
+            .await?;
+        if let Some(w) = closed {
+            return Ok(w);
+        }
+        if note(db, s, id).await?.is_none() {
+            return Err(host(format!("Note {id} not found for this user")).into());
+        }
+        if let Some(w) = docs
+            .apply_external(id, base_sha, base_text, &next, origin)
+            .await?
+        {
+            if let Some(title) = title {
+                sqlx::query("UPDATE notes SET title = $2, updated_at = now() WHERE id = $1::uuid")
+                    .bind(id)
+                    .bind(title)
+                    .execute(db)
+                    .await
+                    .map_err(host)?;
+            }
+            return Ok(Written {
+                changed: w.changed,
+                merged: w.merged,
+                sha256: w.sha256,
+                revision_id: w.revision_id,
+            });
+        }
+    }
+    Err(host("The note kept opening and closing during the write").into())
+}
+
+/// The closed-note half of [`write_body`], under the hub's note lock.
+#[allow(clippy::too_many_arguments)]
+async fn closed_write(
+    db: &PgPool,
+    s: &Space,
+    id: &str,
+    base_sha: &str,
+    base_text: Option<&str>,
+    next: &str,
+    title: Option<&str>,
+    origin: &Origin,
+    max: usize,
+) -> Result<Written, hub::Error> {
+    let row = note(db, s, id)
+        .await
+        .map_err(|f| host(format!("{f:?}")))?
+        .ok_or_else(|| host(format!("Note {id} not found for this user")))?;
+    let (body, sha) = (text(&row, "body"), text(&row, "bodySha256"));
+    let base = base_text
+        .filter(|t| hub::sha256(t) == base_sha)
+        .or_else(|| (base_sha == sha).then_some(body))
+        .ok_or_else(|| hub::Error::Stale {
+            reason: "unknown_base",
+            sha256: sha.to_owned(),
+        })?;
+    // A stored body from before line endings were normalized merges as `\n`.
+    let merged =
+        merge3(&normalize(base), &normalize(body), next).ok_or_else(|| hub::Error::Stale {
+            reason: "conflict",
+            sha256: sha.to_owned(),
+        })?;
+    if merged.len() > max {
+        return Err(hub::Error::TooLarge {
+            bytes: merged.len(),
+            max_bytes: max,
+        });
+    }
+    if merged == body {
+        if let Some(title) = title {
+            sqlx::query("UPDATE notes SET title = $2, updated_at = now() WHERE id = $1::uuid")
+                .bind(id)
+                .bind(title)
+                .execute(db)
+                .await
+                .map_err(host)?;
+        }
+        return Ok(Written {
+            changed: false,
+            merged: merged != next,
+            sha256: sha.to_owned(),
+            revision_id: None,
+        });
+    }
+    if carries_template(&Value::String(merged.clone()))
+        || title.is_some_and(|t| carries_template(&json!(t)))
+    {
+        return Err(host("A note may not carry a credential template"));
+    }
+    let new_sha = hub::sha256(&merged);
+    let mut tx = db.begin().await.map_err(host)?;
+    let written = sqlx::query(
+        "UPDATE notes SET body = $4, body_sha256 = $5, title = COALESCE($6, title), updated_at = now()
+         WHERE id = $1::uuid AND workspace_id = $2::uuid AND body_sha256 = $3",
+    )
+    .bind(id)
+    .bind(&s.ws)
+    .bind(sha)
+    .bind(&merged)
+    .bind(&new_sha)
+    .bind(title)
+    .execute(&mut *tx)
+    .await
+    .map_err(host)?;
+    // Every writer of this front holds the note lock: a miss is Node's
+    // write, or the row's deletion.
+    if written.rows_affected() == 0 {
+        return Err(hub::Error::Stale {
+            reason: "unknown_base",
+            sha256: sha.to_owned(),
+        });
+    }
+    let kind = match origin.kind {
+        RevisionKind::Live | RevisionKind::External => "external",
+        RevisionKind::Restore => "restore",
+        RevisionKind::Proposal => "proposal",
+    };
+    let revision: String = sqlx::query_scalar(
+        "INSERT INTO note_revisions (note_id, workspace_id, body, body_sha256, authors,
+           on_behalf_of_user_id, origin, restored_from)
+         VALUES ($1::uuid, $2::uuid, $3, $4, ARRAY[$5::uuid], $6::uuid, $7, $8::uuid)
+         RETURNING id::text",
+    )
+    .bind(id)
+    .bind(&s.ws)
+    .bind(&merged)
+    .bind(&new_sha)
+    .bind(&origin.user_id)
+    .bind(&origin.on_behalf_of_user_id)
+    .bind(kind)
+    .bind(&origin.restored_from)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(host)?;
+    tx.commit().await.map_err(host)?;
+    Ok(Written {
+        changed: true,
+        merged: merged != next,
+        sha256: new_sha,
+        revision_id: Some(revision),
+    })
+}
+
+/// The hub of a space request, or its reply: 401 anonymous.
+macro_rules! space_or {
+    ($state:expr, $p:expr) => {{
+        if $p.user.is_none() {
+            return Ok(not_authenticated());
+        }
+        let Some(docs) = crate::collab_host::docs(&$state).await else {
+            return Err(Failure::internal(
+                "space note route without a live document hub",
+            ));
+        };
+        docs
+    }};
+}
+
+/// `GET /api/notes/{id}/revisions` in a space.
+pub(crate) async fn revisions(state: &AppState, p: &Principal, id: &str) -> Result<Reply, Failure> {
+    space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Not found"));
+            };
+            if note(sp.db, &s, id).await?.is_none() {
+                return Ok(status(StatusCode::NOT_FOUND, "Note not found"));
+            }
+            let named = |col: &str| {
+                format!("json_build_object('userId', {col}, 'username', (SELECT u.username FROM users u WHERE u.id = {col}))")
+            };
+            let list: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT json_build_object('id', r.id, 'createdAt', {created}, 'origin', r.origin,
+                   'bodySha256', r.body_sha256, 'size', octet_length(r.body),
+                   'authors', COALESCE((SELECT json_agg({author} ORDER BY x.ord)
+                     FROM unnest(r.authors) WITH ORDINALITY x(a, ord)), '[]'::json),
+                   'onBehalfOf', CASE WHEN r.on_behalf_of_user_id IS NULL THEN NULL ELSE {behalf} END,
+                   'restoredFrom', r.restored_from)::text
+                 FROM note_revisions r WHERE r.workspace_id = $1::uuid AND r.note_id = $2::uuid
+                 ORDER BY r.created_at DESC LIMIT 100",
+                created = iso("r.created_at"),
+                author = named("x.a"),
+                behalf = named("r.on_behalf_of_user_id"),
+            )))
+            .bind(&s.ws)
+            .bind(id)
+            .fetch_all(sp.db)
+            .await?;
+            Ok(Reply::ok(json!({ "revisions": rows(&list)? })))
+        }
+        .await,
+    )
+}
+
+/// `getRevision`: the full row, or None for an id that is no uuid.
+async fn revision(db: &PgPool, ws: &str, id: &str, rid: &str) -> Result<Option<Value>, Failure> {
+    if !is_uuid(rid) {
+        return Ok(None);
+    }
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT json_build_object('id', r.id, 'noteId', r.note_id, 'workspaceId', r.workspace_id,
+           'body', r.body, 'bodySha256', r.body_sha256, 'authors', r.authors,
+           'onBehalfOfUserId', r.on_behalf_of_user_id, 'origin', r.origin,
+           'restoredFrom', r.restored_from, 'tick', r.tick, 'createdAt', {})::text
+         FROM note_revisions r
+         WHERE r.id = $1::uuid AND r.workspace_id = $2::uuid AND r.note_id = $3::uuid LIMIT 1",
+        iso("r.created_at")
+    )))
+    .bind(rid)
+    .bind(ws)
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(rows(&row.into_iter().collect::<Vec<_>>())?.pop())
+}
+
+/// `GET /api/notes/{id}/revisions/{revisionId}` in a space.
+pub(crate) async fn one_revision(
+    state: &AppState,
+    p: &Principal,
+    id: &str,
+    rid: &str,
+) -> Result<Reply, Failure> {
+    space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Not found"));
+            };
+            if note(sp.db, &s, id).await?.is_none() {
+                return Ok(status(StatusCode::NOT_FOUND, "Note not found"));
+            }
+            Ok(match revision(sp.db, &s.ws, id, rid).await? {
+                Some(r) => Reply::ok(json!({ "revision": r })),
+                None => status(StatusCode::NOT_FOUND, "Revision not found"),
+            })
+        }
+        .await,
+    )
+}
+
+/// `POST /api/notes/{id}/revisions/{revisionId}/restore` in a space:
+/// written as a new revision over the current (live) text.
+pub(crate) async fn restore(
+    state: &AppState,
+    p: &Principal,
+    id: &str,
+    rid: &str,
+) -> Result<Reply, Failure> {
+    let docs = space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Not found"));
+            };
+            let Some(rev) = revision(sp.db, &s.ws, id, rid).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Revision not found"));
+            };
+            let origin = Origin {
+                user_id: s.user.clone(),
+                kind: RevisionKind::Restore,
+                on_behalf_of_user_id: None,
+                restored_from: Some(text(&rev, "id").to_owned()),
+            };
+            let mut attempt = 0;
+            loop {
+                let Some(current) = live_note(sp.db, &docs, &s, id).await? else {
+                    return Ok(status(StatusCode::NOT_FOUND, "Note not found"));
+                };
+                let (sha, body) = (text(&current, "bodySha256"), text(&current, "body"));
+                match write_body(
+                    &sp,
+                    &docs,
+                    &s,
+                    id,
+                    sha,
+                    Some(body),
+                    text(&rev, "body"),
+                    None,
+                    &origin,
+                )
+                .await
+                {
+                    Ok(w) => {
+                        return Ok(Reply::ok(json!({
+                            "revisionId": w.revision_id, "changed": w.changed, "sha256": w.sha256,
+                        })));
+                    }
+                    // Someone typed into the same lines between the read and
+                    // the write: read again (a restore always means "this text").
+                    Err(WriteError::Hub(hub::Error::Stale { .. })) if attempt < 2 => attempt += 1,
+                    Err(e) => return refused(e),
+                }
+            }
+        }
+        .await,
+    )
+}
+
+/// `POST /api/notes/{id}/merge` in a space (body already validated).
+pub(crate) async fn merge(
+    state: &AppState,
+    p: &Principal,
+    id: &str,
+    base: &str,
+    next: &str,
+) -> Result<Reply, Failure> {
+    let docs = space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Not found"));
+            };
+            if note(sp.db, &s, id).await?.is_none() {
+                return Ok(status(StatusCode::NOT_FOUND, "Note not found"));
+            }
+            if base.len() > max_bytes(&sp) {
+                return Ok(Reply::status(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    json!({ "error": "The base text is larger than a space note can be", "code": "too_large" }),
+                ));
+            }
+            let origin = Origin {
+                user_id: s.user.clone(),
+                kind: RevisionKind::External,
+                on_behalf_of_user_id: None,
+                restored_from: None,
+            };
+            match write_body(&sp, &docs, &s, id, &hub::sha256(base), Some(base), next, None, &origin).await {
+                Ok(w) => Ok(Reply::ok(json!({
+                    "changed": w.changed, "merged": w.merged, "sha256": w.sha256, "revisionId": w.revision_id,
+                }))),
+                Err(e) => refused(e),
+            }
+        }
+        .await,
+    )
+}
+
+/// A `note_edit_proposals` (`p`) row as Drizzle selects it.
+fn proposal_json() -> String {
+    format!(
+        "json_build_object('id', p.id, 'noteId', p.note_id, 'workspaceId', p.workspace_id,
+           'userId', p.user_id, 'sessionId', p.session_id, 'proposerKey', p.proposer_key,
+           'agentId', p.agent_id, 'action', p.action, 'title', p.title, 'baseBody', p.base_body,
+           'baseSha256', p.base_sha256, 'body', p.body, 'status', p.status,
+           'decidedBy', p.decided_by, 'decidedAt', {}, 'createdAt', {}, 'updatedAt', {})::text",
+        iso("p.decided_at"),
+        iso("p.created_at"),
+        iso("p.updated_at")
+    )
+}
+
+/// `GET /api/notes/proposals?noteId&status` in a space (query validated).
+pub(crate) async fn proposals(
+    state: &AppState,
+    p: &Principal,
+    note_id: Option<&str>,
+    status_filter: Option<&str>,
+) -> Result<Reply, Failure> {
+    space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Not found"));
+            };
+            access(&s, "read")?;
+            // A guest: the proposals of the notes their folders hold.
+            let list: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT {} FROM note_edit_proposals p
+                 WHERE p.workspace_id = $1::uuid
+                   AND ($3::uuid IS NULL OR p.note_id = $3::uuid)
+                   AND ($4::text IS NULL OR p.status = $4)
+                   AND ($2::text[] IS NULL OR p.note_id IN (SELECT n.id FROM notes n
+                        WHERE n.workspace_id = $1::uuid AND {IN_FOLDERS}))
+                 ORDER BY p.updated_at DESC LIMIT 100",
+                proposal_json()
+            )))
+            .bind(&s.ws)
+            .bind(&s.folders)
+            .bind(note_id)
+            .bind(status_filter)
+            .fetch_all(sp.db)
+            .await?;
+            Ok(Reply::ok(json!({ "proposals": rows(&list)? })))
+        }
+        .await,
+    )
+}
+
+async fn get_proposal(db: &PgPool, ws: &str, pid: &str) -> Result<Option<Value>, Failure> {
+    if !is_uuid(pid) {
+        return Ok(None);
+    }
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {} FROM note_edit_proposals p WHERE p.id = $1::uuid AND p.workspace_id = $2::uuid LIMIT 1",
+        proposal_json()
+    )))
+    .bind(pid)
+    .bind(ws)
+    .fetch_optional(db)
+    .await?;
+    Ok(rows(&row.into_iter().collect::<Vec<_>>())?.pop())
+}
+
+/// `pendingIn`.
+async fn pending_in(db: &PgPool, ws: &str, pid: &str) -> Out<Value> {
+    let Some(p) = get_proposal(db, ws, pid).await? else {
+        return refuse("not_found", "Proposal not found");
+    };
+    if text(&p, "status") != "pending" {
+        return refuse(
+            "invalid_input",
+            format!("This proposal is already {}", text(&p, "status")),
+        );
+    }
+    Ok(p)
+}
+
+/// `decide`: conditional on the proposal still saying what was read.
+async fn decide(db: &PgPool, s: &Space, p: &Value, to: &str) -> Out<Value> {
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "UPDATE note_edit_proposals p SET status = $3, decided_by = $4::uuid,
+           decided_at = date_trunc('milliseconds', clock_timestamp()),
+           updated_at = date_trunc('milliseconds', clock_timestamp())
+         WHERE p.id = $1::uuid AND p.workspace_id = $2::uuid AND p.status = 'pending'
+           AND p.action = $5 AND p.title IS NOT DISTINCT FROM $6 AND p.base_sha256 = $7 AND p.body = $8
+         RETURNING {}",
+        proposal_json()
+    )))
+    .bind(text(p, "id"))
+    .bind(&s.ws)
+    .bind(to)
+    .bind(&s.user)
+    .bind(text(p, "action"))
+    .bind(p["title"].as_str())
+    .bind(text(p, "baseSha256"))
+    .bind(text(p, "body"))
+    .fetch_optional(db)
+    .await?;
+    if let Some(decided) = rows(&row.into_iter().collect::<Vec<_>>())?.pop() {
+        return Ok(decided);
+    }
+    let now = get_proposal(db, &s.ws, text(p, "id")).await?;
+    if now.is_some_and(|n| text(&n, "status") == "pending") {
+        return refuse(
+            "invalid_input",
+            "The agent updated this proposal meanwhile; review it again",
+        );
+    }
+    refuse("invalid_input", "This proposal was decided meanwhile")
+}
+
+/// `proposalsChanged`: members with the note open hear how many of its
+/// proposals are pending (`doc.proposals`). Never fails the decision.
+async fn proposals_changed(sp: &Sp<'_>, ws: &str, note_id: &str) {
+    let pending: Result<i64, _> = sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT 1 FROM note_edit_proposals
+           WHERE workspace_id = $1::uuid AND note_id = $2::uuid AND status = 'pending' LIMIT 100) x",
+    )
+    .bind(ws)
+    .bind(note_id)
+    .fetch_one(sp.db)
+    .await;
+    match pending {
+        Ok(pending) => {
+            if let Some(gw) = sp.gateway() {
+                gw.publish_to_resource(
+                    &format!("doc:{note_id}"),
+                    &json!({ "type": "doc.proposals", "noteId": note_id, "spaceId": ws, "pending": pending }),
+                );
+            }
+        }
+        Err(err) => {
+            tracing::error!(%err, workspace_id = ws, note_id, "Publishing an edit proposal change failed");
+        }
+    }
+}
+
+/// `POST /api/notes/proposals/{proposalId}/accept` in a space.
+pub(crate) async fn accept(state: &AppState, p: &Principal, pid: &str) -> Result<Reply, Failure> {
+    let docs = space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Not found"));
+            };
+            access(&s, "write")?;
+            // ponytail: Node's (note, session) lock is in-process; the agent
+            // proposing here still runs in Node, so the decision's conditional
+            // update is what keeps an unreviewed body from being accepted.
+            pending_in(sp.db, &s.ws, pid).await?;
+            let proposal = pending_in(sp.db, &s.ws, pid).await?;
+            let note_id = text(&proposal, "noteId").to_owned();
+            let reply = accept_pending(&sp, &docs, &s, &proposal, &note_id).await;
+            if reply.is_ok() {
+                proposals_changed(&sp, &s.ws, &note_id).await;
+            }
+            reply
+        }
+        .await,
+    )
+}
+
+fn stale_view(decided: &Value, p: &Value, current: Option<&Value>) -> Reply {
+    Reply::status(
+        StatusCode::CONFLICT,
+        json!({
+            "status": "stale", "proposal": decided, "base": text(p, "baseBody"),
+            "current": current.map_or("", |c| text(c, "body")), "proposed": text(p, "body"),
+        }),
+    )
+}
+
+async fn accept_pending(
+    sp: &Sp<'_>,
+    docs: &Docs,
+    s: &Space,
+    p: &Value,
+    note_id: &str,
+) -> Out<Reply> {
+    if text(p, "action") == "archive" {
+        // Archived only while the note still says what the agent read.
+        let archived = archive(sp, docs, s, note_id, Some(text(p, "baseSha256"))).await?;
+        let decided = decide(sp.db, s, p, if archived { "accepted" } else { "stale" }).await?;
+        if archived {
+            return Ok(Reply::ok(json!({
+                "status": "accepted", "proposal": decided, "revisionId": null, "merged": false,
+            })));
+        }
+        let current = live_note(sp.db, docs, s, note_id).await?;
+        return Ok(stale_view(&decided, p, current.as_ref()));
+    }
+    // A closed note's links, tags and index are refreshed here (an open
+    // one's by the hub, on last leave).
+    let before = if docs.is_open(note_id).await {
+        None
+    } else {
+        live_note(sp.db, docs, s, note_id).await?
+    };
+    let origin = Origin {
+        user_id: s.user.clone(),
+        kind: RevisionKind::Proposal,
+        on_behalf_of_user_id: Some(text(p, "userId").to_owned()),
+        restored_from: None,
+    };
+    let title = p["title"].as_str().filter(|t| !t.is_empty());
+    let write = write_body(
+        sp,
+        docs,
+        s,
+        note_id,
+        text(p, "baseSha256"),
+        Some(text(p, "baseBody")),
+        text(p, "body"),
+        title,
+        &origin,
+    )
+    .await;
+    match write {
+        Ok(w) => {
+            let decided = decide(sp.db, s, p, "accepted").await?;
+            if let Some(before) = before
+                && w.changed
+                && !docs.is_open(note_id).await
+                && let Err(err) = super::notes_write::refresh_space_note(
+                    sp.db,
+                    note_id,
+                    &s.user,
+                    text(&before, "body"),
+                )
+                .await
+            {
+                tracing::error!(
+                    ?err,
+                    note_id,
+                    "Accepted edit proposal saved, but refreshing the note links and index failed"
+                );
+            }
+            Ok(Reply::ok(json!({
+                "status": "accepted", "proposal": decided, "revisionId": w.revision_id, "merged": w.merged,
+            })))
+        }
+        Err(WriteError::Hub(hub::Error::Stale { .. })) => {
+            let current = live_note(sp.db, docs, s, note_id).await?;
+            let decided = decide(sp.db, s, p, "stale").await?;
+            Ok(stale_view(&decided, p, current.as_ref()))
+        }
+        Err(e) => refused(e),
+    }
+}
+
+/// `POST /api/notes/proposals/{proposalId}/reject` in a space.
+pub(crate) async fn reject(state: &AppState, p: &Principal, pid: &str) -> Result<Reply, Failure> {
+    space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Ok(status(StatusCode::NOT_FOUND, "Not found"));
+            };
+            access(&s, "write")?;
+            pending_in(sp.db, &s.ws, pid).await?;
+            let proposal = pending_in(sp.db, &s.ws, pid).await?;
+            let decided = decide(sp.db, &s, &proposal, "rejected").await?;
+            proposals_changed(&sp, &s.ws, text(&decided, "noteId")).await;
+            Ok(Reply::ok(json!({ "proposal": decided })))
+        }
+        .await,
+    )
+}
+
+/// `NoteService.archive` in a space: pending edits saved first, editors
+/// told; with `base_sha` only while the note still says that text.
+async fn archive(
+    sp: &Sp<'_>,
+    docs: &Docs,
+    s: &Space,
+    id: &str,
+    base_sha: Option<&str>,
+) -> Out<bool> {
+    access(s, "write")?;
+    let db = sp.db;
+    let archived = docs
+        .flushed(id, || async {
+            if let Some(base) = base_sha {
+                let row = note(db, s, id).await.map_err(|f| host(format!("{f:?}")))?;
+                if row.is_none_or(|r| text(&r, "bodySha256") != base) {
+                    return Ok(false);
+                }
+            }
+            let done = sqlx::query(AssertSqlSafe(format!(
+                "UPDATE notes n SET archived_at = date_trunc('milliseconds', clock_timestamp()),
+                   updated_at = date_trunc('milliseconds', clock_timestamp()),
+                   frontmatter = CASE WHEN n.note_kind = 'lesson' THEN n.frontmatter - 'archivedBy' - 'mergedInto' ELSE n.frontmatter END
+                 WHERE n.id = $3::uuid AND n.workspace_id = $1::uuid AND {IN_FOLDERS} AND n.archived_at IS NULL"
+            )))
+            .bind(&s.ws)
+            .bind(&s.folders)
+            .bind(id)
+            .execute(db)
+            .await
+            .map_err(host)?;
+            Ok(done.rows_affected() > 0)
+        })
+        .await
+        .map_err(|e| Refusal::Fail(Failure::internal(e.to_string())))?;
+    if archived {
+        docs.close_note(id, false)
+            .await
+            .map_err(|e| Refusal::Fail(Failure::internal(e.to_string())))?;
+    }
+    Ok(archived)
+}
+
+/// `DELETE /api/notes/{id}?hard` in a space: archive, or (`hard=true`)
+/// close the document and delete the note with its chunks and edges.
+pub(crate) async fn remove(
+    state: &AppState,
+    p: &Principal,
+    id: &str,
+    hard: bool,
+) -> Result<Reply, Failure> {
+    let docs = space_or!(state, p);
+    done(
+        async {
+            let sp = Sp::new(state).await?;
+            let Some(s) = scope(&sp, p).await? else {
+                return Err(Refusal::Fail(Failure::internal("space remove without a space")));
+            };
+            let ok = if hard {
+                access(&s, "write")?;
+                match note(sp.db, &s, id).await? {
+                    None => false,
+                    Some(n) => {
+                        docs.close_note(id, true)
+                            .await
+                            .map_err(|e| Refusal::Fail(Failure::internal(e.to_string())))?;
+                        super::notes_write::delete_chunks(sp.db, &n).await?;
+                        super::notes_write::delete_edges(sp.db, id).await?;
+                        sqlx::query(AssertSqlSafe(format!(
+                            "DELETE FROM notes n WHERE n.id = $3::uuid AND n.workspace_id = $1::uuid AND {IN_FOLDERS}"
+                        )))
+                        .bind(&s.ws)
+                        .bind(&s.folders)
+                        .bind(id)
+                        .execute(sp.db)
+                        .await?
+                        .rows_affected()
+                            > 0
+                    }
+                }
+            } else {
+                archive(&sp, &docs, &s, id, None).await?
+            };
+            if !ok {
+                return Ok(status(StatusCode::NOT_FOUND, "Note not found"));
+            }
+            Ok(Reply::ok(json!({ "deleted": true, "hard": hard })))
+        }
+        .await,
+    )
+}
+
+/// Is this request a space request these routes answer?
+pub(crate) fn in_space(p: &Principal) -> bool {
+    matches!(p.workspace, Some(Workspace::Shared { .. }))
+}
+
+/// Route adapters, for [`crate::lib`]'s registrations.
+pub(crate) mod handlers {
+    use super::{
+        AppState, Arc, Bytes, Extension, Failure, Path, Principal, RawQuery, Reply, State,
+    };
+
+    pub(crate) async fn restore(
+        State(state): State<Arc<AppState>>,
+        Extension(p): Extension<Principal>,
+        Path((id, rid)): Path<(String, String)>,
+    ) -> Result<Reply, Failure> {
+        if super::in_space(&p) {
+            return super::restore(&state, &p, &id, &rid).await;
+        }
+        Ok(crate::routes::notes::revisions(&p))
+    }
+
+    pub(crate) async fn accept(
+        State(state): State<Arc<AppState>>,
+        Extension(p): Extension<Principal>,
+        Path(pid): Path<String>,
+    ) -> Result<Reply, Failure> {
+        if super::in_space(&p) {
+            return super::accept(&state, &p, &pid).await;
+        }
+        Ok(crate::routes::notes::revisions(&p))
+    }
+
+    pub(crate) async fn reject(
+        State(state): State<Arc<AppState>>,
+        Extension(p): Extension<Principal>,
+        Path(pid): Path<String>,
+    ) -> Result<Reply, Failure> {
+        if super::in_space(&p) {
+            return super::reject(&state, &p, &pid).await;
+        }
+        Ok(crate::routes::notes::revisions(&p))
+    }
+
+    pub(crate) async fn revisions(
+        State(state): State<Arc<AppState>>,
+        Extension(p): Extension<Principal>,
+        Path(id): Path<String>,
+    ) -> Result<Reply, Failure> {
+        if super::in_space(&p) {
+            return super::revisions(&state, &p, &id).await;
+        }
+        Ok(crate::routes::notes::revisions(&p))
+    }
+
+    pub(crate) async fn one_revision(
+        State(state): State<Arc<AppState>>,
+        Extension(p): Extension<Principal>,
+        Path((id, rid)): Path<(String, String)>,
+    ) -> Result<Reply, Failure> {
+        if super::in_space(&p) {
+            return super::one_revision(&state, &p, &id, &rid).await;
+        }
+        Ok(crate::routes::notes::revisions(&p))
+    }
+
+    pub(crate) async fn proposals(
+        State(state): State<Arc<AppState>>,
+        Extension(p): Extension<Principal>,
+        RawQuery(raw): RawQuery,
+    ) -> Result<Reply, Failure> {
+        let q = crate::routes::notifications::query_map(raw.as_deref());
+        if super::in_space(&p) {
+            // The query schema first, as for the personal scope.
+            crate::routes::notes::proposals(&p, raw.as_deref())?;
+            return super::proposals(
+                &state,
+                &p,
+                q.get("noteId").map(String::as_str),
+                q.get("status").map(String::as_str),
+            )
+            .await;
+        }
+        crate::routes::notes::proposals(&p, raw.as_deref())
+    }
+
+    pub(crate) async fn merge(
+        State(state): State<Arc<AppState>>,
+        Extension(p): Extension<Principal>,
+        Path(id): Path<String>,
+        bytes: Bytes,
+    ) -> Result<Reply, Failure> {
+        let personal = crate::routes::notes::merge(&p, &bytes)?;
+        if !super::in_space(&p) {
+            return Ok(personal);
+        }
+        let b = crate::routes::notes::body_object(&bytes)?;
+        let s = |k: &str| {
+            b.get(k)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+        };
+        super::merge(&state, &p, &id, s("base"), s("text")).await
+    }
+}

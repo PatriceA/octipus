@@ -1106,6 +1106,9 @@ pub(crate) async fn archive(
             {
                 summary["warning"] = json!(warning);
             }
+            if changed {
+                crate::collab_host::space_archived(sp.state, &id, true).await;
+            }
             Ok(Reply::ok(summary))
         }
         .await,
@@ -1122,7 +1125,7 @@ pub(crate) async fn unarchive(
         async {
             let actor = actor(&p)?;
             let sp = Sp::new(&state).await?;
-            let (summary, _) = update_space(&sp, &actor, &id, |space| {
+            let (summary, changed) = update_space(&sp, &actor, &id, |space| {
                 Ok(space.archived_at.is_some().then(|| {
                     (
                         "archived_at = NULL".to_owned(),
@@ -1132,6 +1135,9 @@ pub(crate) async fn unarchive(
                 }))
             })
             .await?;
+            if changed {
+                crate::collab_host::space_archived(sp.state, &id, false).await;
+            }
             Ok(Reply::ok(summary))
         }
         .await,
@@ -1681,6 +1687,7 @@ async fn after_membership_change(sp: &Sp<'_>, ws: &str, user: &str, what: &str) 
     {
         failed.push("rooms");
     }
+    crate::collab_host::membership_changed(sp.state, ws, user).await;
     if failed.is_empty() {
         return vec![];
     }
@@ -2491,6 +2498,7 @@ pub(crate) async fn accept_invite(
         if sync_data_sources(&sp, &ws, &actor).await.is_err() {
             tracing::error!(workspace_id = ws, "Resuming data sources after a join failed");
         }
+        crate::collab_host::membership_changed(sp.state, &ws, &actor).await;
         Ok(Reply::ok(json!({ "workspaceId": ws, "role": role, "alreadyMember": false })))
     }
     .await)
@@ -2765,9 +2773,11 @@ fn path_in_folders(rel: &str, folders: &[String]) -> bool {
 /// Whether Node answers a `/api/spaces/**` or `/api/invites/**` request:
 /// a percent escape in the path (Node decodes the parameter), a body that is
 /// not plain JSON, lease writes (Node's path locks), archive and unarchive
-/// (its document hub), a purge that would run, and the rooms' requests [`super::rooms::to_node`] keeps with Node.
+/// (its document hub, unless this front's owns the live documents), a purge
+/// that would run, and the rooms' requests [`super::rooms::to_node`] keeps
+/// with Node.
 pub(crate) async fn to_node(
-    db: &PgPool,
+    native: &crate::pipeline::Native,
     method: &Method,
     rest: &str,
     headers: &HeaderMap,
@@ -2781,11 +2791,14 @@ pub(crate) async fn to_node(
         return true;
     }
     match (method, segments.as_slice()) {
-        // Lease writes: Node's path locks. Archive and unarchive: `freezeSpace`
-        // turns live documents read-only through Node's document hub.
-        (&Method::POST | &Method::DELETE, [_, "file-leases"])
-        | (&Method::POST, [_, "archive" | "unarchive"]) => true,
-        (&Method::DELETE, [id]) => purge_would_run(db, id).await,
+        // Lease writes: Node's path locks.
+        (&Method::POST | &Method::DELETE, [_, "file-leases"]) => true,
+        // Archive and unarchive: `freezeSpace` turns live documents
+        // read-only through the document hub, Node's unless this front's.
+        // ponytail: with this front's hub, Node's running agents in the
+        // space are not stopped (`stopWorkspace`); they move here at c9764a53.
+        (&Method::POST, [_, "archive" | "unarchive"]) => native.space_notes.get().is_none(),
+        (&Method::DELETE, [id]) => purge_would_run(&native.db, id).await,
         // Extension models live in Node's memory (`getExtensionModel`).
         (&Method::PUT, [_, "funding"]) => super::settings::json_body(headers, body)
             .and_then(|b| b.get("sponsorModels").cloned())

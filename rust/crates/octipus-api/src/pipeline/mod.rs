@@ -57,6 +57,10 @@ pub struct Native {
     vault: tokio::sync::OnceCell<Arc<VaultKeys>>,
     /// The mounted-skill snapshot and usage ticks (Node's skill registry).
     skills: crate::routes::skill_registry::Registry,
+    /// Set when this front's live document hub owns space notes (`notes`
+    /// and `gateway` dark): their revisions, merge, proposals and deletes
+    /// are served here ([`crate::routes::notes::node_scope`]).
+    pub(crate) space_notes: std::sync::OnceLock<()>,
 }
 
 impl Native {
@@ -74,6 +78,7 @@ impl Native {
             quotas: QuotaCache::default(),
             vault: tokio::sync::OnceCell::new(),
             skills: crate::routes::skill_registry::Registry::default(),
+            space_notes: std::sync::OnceLock::new(),
         }
     }
 
@@ -403,7 +408,7 @@ async fn before(
         }
     }
     // A route group whose requests in this workspace Node still owns.
-    if crate::routes::notes::node_scope(&facts.path, principal)
+    if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal)
         || crate::routes::tasks::node_scope(&facts.path, principal)
         || crate::routes::knowledge::node_scope(&facts.path, principal)
         || crate::routes::cases::node_scope(&facts.path, principal)

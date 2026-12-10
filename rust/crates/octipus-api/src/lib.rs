@@ -15,6 +15,7 @@
 //! guards, rate limits, error shapes and audit shadow; without a database
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
+pub mod collab_host;
 pub mod cron;
 pub mod data_host;
 pub mod gateway;
@@ -282,10 +283,11 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         group: Some(group),
     };
     vec![
-        // Personal scope only: a request in a space is Node's (`notes::node_scope`).
+        // A request in a space is Node's (`notes::node_scope`) unless the
+        // live document hub is this front's (`gateway` dark too).
         (
             in_group("POST", "/api/notes/{id}/merge", "notes"),
-            post(routes::notes::merge),
+            post(routes::notes_space::handlers::merge),
         ),
         (
             in_group(
@@ -293,15 +295,15 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
                 "/api/notes/{id}/revisions/{revisionId}/restore",
                 "notes",
             ),
-            post(routes::notes::revisions),
+            post(routes::notes_space::handlers::restore),
         ),
         (
             in_group("POST", "/api/notes/proposals/{proposalId}/accept", "notes"),
-            post(routes::notes::revisions),
+            post(routes::notes_space::handlers::accept),
         ),
         (
             in_group("POST", "/api/notes/proposals/{proposalId}/reject", "notes"),
-            post(routes::notes::revisions),
+            post(routes::notes_space::handlers::reject),
         ),
         (
             in_group("POST", "/api/skills/reload-mounted", "skills"),
@@ -933,15 +935,15 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (
             route("GET", "/api/notes/proposals", notes),
-            get(routes::notes::proposals),
+            get(routes::notes_space::handlers::proposals),
         ),
         (
             route("GET", "/api/notes/{id}/revisions", notes),
-            get(routes::notes::revisions),
+            get(routes::notes_space::handlers::revisions),
         ),
         (
             route("GET", "/api/notes/{id}/revisions/{revisionId}", notes),
-            get(routes::notes::revisions),
+            get(routes::notes_space::handlers::one_revision),
         ),
         (
             route("PATCH", "/api/notes/{id}/pin", notes),
@@ -1191,6 +1193,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             .set(gateway::handlers::install(&state, &gw, native.db.clone()));
         let _ = state.gateway.set(gw);
     }
+    if dark_gateway
+        && state.is_dark("notes")
+        && let Some(native) = state.native.as_ref()
+    {
+        let _ = native.space_notes.set(());
+    }
     let mut dark = Router::new();
     if dark_gateway {
         dark = dark.route("/gateway", get(gateway::gateway_socket));
@@ -1251,6 +1259,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .method_not_allowed_fallback(proxy_fallback)
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)
+}
+
+/// Save every open live document (`flushAll` at shutdown). Failures are
+/// logged; the edits stay in memory until the process exits.
+pub async fn flush_documents(state: &AppState) {
+    if let Some(docs) = state.gateway_handler().and_then(|d| d.built_docs())
+        && let Err(err) = docs.flush_all().await
+    {
+        tracing::error!(%err, "Saving open live documents at shutdown failed");
+    }
 }
 
 /// The API groups `OCTIPUS_RUST_DARK_GROUPS` turns on (3j-3b-4), served
