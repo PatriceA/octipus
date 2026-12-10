@@ -12570,6 +12570,11 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         w.scalar("SELECT string_agg(name || ':' || coalesce(workspace_id::text, '-'), ',' ORDER BY name) FROM task_lists").await.unwrap_or_default(),
         format!("Next:{SPACE},Sprint:{WS_A}")
     );
+    // Drain the claim/list frames for `id`: every write above broadcast before
+    // its reply, so a pong queued now comes after them, and the next
+    // `task.changed` for `id` can only be the delete's.
+    send_frame(&mut sockets[0], json!({"type": "ping"})).await;
+    next_frame(&mut sockets[0], |f| f["type"] == "pong").await;
     let (s, body, _) = w.call("DELETE", &task_uri, &bob).await.into_parts3();
     assert_eq!((s, body), (StatusCode::OK, json!({ "deleted": true })));
     let gone = next_frame(&mut sockets[0], changed(id.clone())).await;
