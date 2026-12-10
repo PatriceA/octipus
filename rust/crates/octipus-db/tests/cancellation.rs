@@ -15,6 +15,7 @@
 mod common;
 
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -197,6 +198,102 @@ fn fired_reaper_reports_removal() {
         status.success(),
         "reaper for missing {name} exited {status}"
     );
+}
+
+/// A command that cannot start must take the same fallback path as exit 1.
+#[test]
+fn unspawnable_removal_falls_back_to_reaper() {
+    let name = format!("octipus-rust-db-test-rmspawn-{}", std::process::id());
+    let reaper = Reaper::arm(&name);
+    let volumes = start_sleeper(&name);
+    let scratch = tempfile::tempdir().unwrap();
+    assert!(!reaper.remove_with(&mut Command::new(scratch.path().join("missing-command"))));
+    assert!(!exists("container", &name), "{name} left behind");
+    for volume in volumes {
+        assert!(!exists("volume", &volume), "volume {volume} left behind");
+    }
+}
+
+/// Isolate PATH in a child, so parallel real-Docker tests never see the fakes.
+/// Exercise first success, transient failure, last allowed success, exhaustion,
+/// and disarming. Fake sleep records backoff without a wall-clock dependency.
+#[test]
+fn reaper_retry_budget_and_exit_status() {
+    for failures in [0, 1, 4, 5, -1] {
+        let scratch = tempfile::tempdir().unwrap();
+        for (name, script) in [
+            (
+                "docker",
+                r#"#!/bin/sh
+printf '%s\n' "$*" >> "$0.calls"
+i=0
+while IFS= read -r line; do i=$((i + 1)); done < "$0.calls"
+[ "$i" -gt "$OCTIPUS_REAPER_PROBE_FAILURES" ]
+"#,
+            ),
+            (
+                "sleep",
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.calls\"\n",
+            ),
+        ] {
+            let path = scratch.path().join(name);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut paths = vec![scratch.path().to_path_buf()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "reaper_retry_probe", "--ignored", "--nocapture"])
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .env("OCTIPUS_REAPER_PROBE_FAILURES", failures.to_string())
+            .env("OCTIPUS_REAPER_PROBE_DIR", scratch.path())
+            .output()
+            .unwrap();
+        eprintln!("retry probe failures={failures}: {}", output.status);
+        assert!(
+            output.status.success(),
+            "probe failures={failures}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+#[ignore = "isolated child of reaper_retry_budget_and_exit_status"]
+fn reaper_retry_probe() {
+    let Ok(failures) = std::env::var("OCTIPUS_REAPER_PROBE_FAILURES") else {
+        return;
+    };
+    let failures: i32 = failures.parse().unwrap();
+    let scratch = std::path::PathBuf::from(std::env::var_os("OCTIPUS_REAPER_PROBE_DIR").unwrap());
+    let name = format!("octipus-reaper-probe-{}", std::process::id());
+    let reaper = Reaper::arm(&name);
+    if failures < 0 {
+        reaper.disarm();
+        assert!(!scratch.join("docker.calls").exists());
+        assert!(!scratch.join("sleep.calls").exists());
+        return;
+    }
+    let status = reaper.fire().expect("reaper did not exit");
+    assert_eq!(status.code(), Some(i32::from(failures >= 5)));
+    let calls = std::fs::read_to_string(scratch.join("docker.calls")).unwrap();
+    let calls: Vec<_> = calls.lines().collect();
+    assert_eq!(calls.len(), usize::try_from((failures + 1).min(5)).unwrap());
+    for call in calls {
+        assert_eq!(call, format!("rm -f -v {name}"));
+    }
+    let sleeps = scratch.join("sleep.calls");
+    if failures == 0 {
+        assert!(!sleeps.exists());
+    } else {
+        let sleeps = std::fs::read_to_string(sleeps).unwrap();
+        assert_eq!(
+            sleeps.lines().count(),
+            usize::try_from(failures.min(4)).unwrap()
+        );
+        assert!(sleeps.lines().all(|seconds| seconds == "2"));
+    }
 }
 
 #[test]
