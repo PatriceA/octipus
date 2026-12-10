@@ -315,7 +315,7 @@ impl FlowHost for Host<'_> {
 async fn phone_model(sp: &Speech<'_>) -> Result<ModelConfigRow, String> {
     if let Some(row) = sp
         .registry
-        .get_model_for_topic("voice")
+        .get_model_for_topic(octipus_models::resolve::canonical_topic("voice"))
         .await
         .map_err(|e| e.to_string())?
     {

@@ -1398,7 +1398,9 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
                     Ok(_) => {}
                 }
             }
-            // Keep reading after `stop` so a close is still noticed.
+            // The stream ends here (the transcriber flushes the tail); keep
+            // reading after `stop` so a close is still noticed.
+            drop(chunks);
             while let Some(msg) = rx.next().await {
                 if matches!(msg, Ok(Message::Close(_)) | Err(_)) {
                     break;
