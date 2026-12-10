@@ -1164,3 +1164,210 @@ async fn http_and_rss_refresh_store_payloads_and_prune_history() {
     pool.close().await;
     drop(net);
 }
+
+/// Review fix: a `jsonpath` that misses (and a JSON `null` body) makes Node's
+/// snapshot insert fail (`payload_json` NOT NULL): a 500, no snapshot and an
+/// unchanged source status. Compared with the live Node reference.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn null_http_payload_fails_like_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let net = common::PublicNet::create(238);
+    let listener = tokio::net::TcpListener::bind((net.gateway, 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let sources = Router::new()
+        .route(
+            "/json",
+            axum::routing::get(|| async {
+                ([("content-type", "application/json")], r#"{"rows":[]}"#)
+            }),
+        )
+        .route(
+            "/null",
+            axum::routing::get(|| async { ([("content-type", "application/json")], "null") }),
+        );
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, sources)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let app = app(&pool, &["artifacts"]);
+    let node = common::Node::start(&url, Some("off"));
+    let node_refresh = |id: String| {
+        let port = node.port;
+        async move {
+            let res = reqwest::Client::new()
+                .post(format!(
+                    "http://127.0.0.1:{port}/api/artifacts/{id}/refresh"
+                ))
+                .bearer_auth("alice")
+                .send()
+                .await
+                .unwrap();
+            let status = res.status();
+            (status, res.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    for (slug, config) in [
+        (
+            "missing-path",
+            json!({"url": format!("{base}/json"), "jsonpath": "rows.0.value"}),
+        ),
+        ("null-body", json!({"url": format!("{base}/null")})),
+    ] {
+        let id = create_board(&app, slug, false).await;
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/data-sources"),
+            "alice",
+            false,
+            Some(json!({"name": "rows", "kind": "http", "config": config})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let source = body["source"]["id"].as_str().unwrap().to_owned();
+        let state = || async {
+            sqlx::query_as::<_, (Option<String>, i64)>(
+                "SELECT s.last_status::text, (SELECT count(*) FROM artifact_data_snapshots WHERE source_id = s.id)
+                 FROM artifact_data_sources s WHERE s.id = $1::uuid",
+            )
+            .bind(&source)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let before = state().await;
+        let rust = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/refresh"),
+            "alice",
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(
+            state().await,
+            before,
+            "{slug}: Rust wrote a snapshot or status"
+        );
+        let node = node_refresh(id).await;
+        assert_eq!(
+            state().await,
+            before,
+            "{slug}: Node wrote a snapshot or status"
+        );
+        assert_eq!(
+            rust.0,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{slug}: {}",
+            rust.1
+        );
+        assert_eq!(rust, node, "{slug}");
+    }
+    drop(node);
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    drop(app);
+    pool.close().await;
+    drop(net);
+}
+
+/// Review fix: an update whose template carries a script is handed to Node;
+/// its visibility change must still refuse viewer tokens the dark pages
+/// issued (Node's revocation cutoffs live in Node's process only).
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn handed_over_visibility_change_revokes_rust_viewers() {
+    let (_pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
+        .execute(&pool).await.unwrap();
+    let node = common::Node::start(&url, Some("off"));
+    let state = AppState::new(
+        None,
+        &format!("http://127.0.0.1:{}", node.port).parse().unwrap(),
+        None,
+    )
+    .unwrap()
+    .with_dark_groups(
+        ["artifacts", "a", "__artifacts__"]
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect(),
+    )
+    .with_native(Native::new(pool.clone(), Env::default()));
+    let app = router(Arc::new(state));
+    let id = create_board(&app, "handed-public", false).await;
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/data-sources"),
+        "alice",
+        false,
+        Some(
+            json!({"name": "rows", "kind": "http", "config": {"url": "https://example.invalid/"}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // Public without a revocation cutoff in this second.
+    sqlx::query("UPDATE artifacts SET visibility = 'public' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, html, _) = page(&app, "/a/handed-public/embed", None, false).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let vt = html
+        .split("name=\"octipus-artifact-token\" content=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    let data = format!("/a/handed-public/data/rows?vt={vt}");
+    assert_eq!(page(&app, &data, None, false).await.0, StatusCode::OK);
+    // A title-only script update keeps the token.
+    let script =
+        "<div id=\"x\"></div><script>document.getElementById('x').textContent = 'hi';</script>";
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({"title": "renamed", "htmlTemplate": script})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page(&app, &data, None, false).await.0, StatusCode::OK);
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({"visibility": "private", "htmlTemplate": script})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["artifact"]["visibility"], json!("private"), "{body}");
+    assert_eq!(
+        page(&app, "/a/handed-public/embed", None, false).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, body, _) = page(&app, &data, None, false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    drop(app);
+    drop(node);
+    pool.close().await;
+}

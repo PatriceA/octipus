@@ -419,6 +419,50 @@ pub(crate) async fn to_node(
     })
 }
 
+/// A `PUT /api/artifacts/{id}` handed to Node: the artifact id and its
+/// visibility and deletion state before Node answers. Node's
+/// `revokeArtifactViewers` only moves Node's in-process cutoffs, while the
+/// dark pages and gateway check Rust's, so [`after_handed_update`] applies
+/// the same revocation here.
+pub(crate) async fn before_handed_update(
+    db: &PgPool,
+    method: &axum::http::Method,
+    path: &str,
+) -> Option<(String, Option<(String, bool)>)> {
+    let id = path.strip_prefix("/api/artifacts/")?;
+    if *method != axum::http::Method::PUT || !is_uuid(id) {
+        return None;
+    }
+    let before = visibility_state(db, id).await;
+    Some((id.to_owned(), before))
+}
+
+async fn visibility_state(db: &PgPool, id: &str) -> Option<(String, bool)> {
+    sqlx::query_as(
+        "SELECT visibility::text, deleted_at IS NOT NULL FROM artifacts WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .unwrap_or_else(|err| {
+        tracing::error!(%err, artifact_id = id, "Artifact visibility read failed");
+        None
+    })
+}
+
+/// After Node answered a handed-over update with success: revoke viewers
+/// when the visibility changed (or the read failed: refusing is safe).
+pub(crate) async fn after_handed_update(
+    state: &AppState,
+    db: &PgPool,
+    (id, before): (String, Option<(String, bool)>),
+) {
+    let after = visibility_state(db, &id).await;
+    if before.is_none() || after.is_none() || before != after {
+        revoke_viewers(state, &id, "Artifact visibility changed");
+    }
+}
+
 /// The routes `OCTIPUS_RUST_DARK_GROUPS=artifacts` mounts, behind the pipeline.
 pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     vec![
@@ -1144,6 +1188,14 @@ async fn record_snapshot(
     name: &str,
     payload: Value,
 ) -> Out<Value> {
+    // `payload_json` is NOT NULL and drizzle binds a JS `null`/`undefined`
+    // (a `null` body, or a `jsonpath` that misses) as SQL NULL: Node's
+    // `createSnapshot` throws before any status update, a 500.
+    if payload.is_null() {
+        return Err(fail(format!(
+            "artifact.refresh: null payload for source {source_id} violates not-null constraint"
+        )));
+    }
     // `assertNoCredentialTemplates(record)`: thrown, a 500 as in Node.
     let record = json!({ "sourceId": source_id, "payloadJson": payload });
     assert_no_credential_templates(std::iter::empty::<&str>(), Some(&record)).map_err(fail)?;
@@ -1305,10 +1357,13 @@ pub(crate) async fn refresh(
             .bind(&a.id)
             .fetch_all(s.db())
             .await?;
+            // `Promise.all`: every source refreshes even when one throws;
+            // the first failure then answers.
             let mut results = vec![];
             for source in &ids {
-                results.push(refresh_source(&state, s.db(), source).await?);
+                results.push(refresh_source(&state, s.db(), source).await);
             }
+            let results = results.into_iter().collect::<Out<Vec<_>>>()?;
             ok(json!({ "refreshed": ids.len(), "results": results }))
         }
         .await,
