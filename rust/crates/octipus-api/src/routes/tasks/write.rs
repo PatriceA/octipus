@@ -12,8 +12,9 @@
 //! through the Rust hub.
 //!
 //! `POST /`, `PATCH /{id}`, the note links and turning a role agent off
-//! are in [`super::upsert`]. Node keeps every request in a space
-//! ([`super::node_scope`]) and the in-process close listeners
+//! are in [`super::upsert`]. In a space these run in the space's scope
+//! ([`super::space`]): its rows, the role's `can()`, `task.changed` to its
+//! subscribers. Node keeps the in-process close listeners
 //! (`notifyTaskClosed`) of a delete.
 
 use std::sync::Arc;
@@ -26,13 +27,15 @@ use octipus_agent::hub::NewEvent;
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
-use super::tool::{Claim, NOW_MS, Scope, is_active, slice16};
-use super::{IN_WORKSPACE, ROW_JSON, list_rows, not_found, scope};
+use super::space::SpaceScope;
+use super::tool::{Claim, Fail, NOW_MS, Scope, is_active, slice16};
+use super::{ROW_JSON, list_rows, not_found, scope};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
 use crate::reminders::Carry;
 use crate::routes::notes::{body_object, rows, utf16_len};
+use crate::routes::spaces::{self, Refusal};
 use crate::task_wakeups::Cause;
 
 /// The column list of a returned `task_comments` row, as Drizzle names it.
@@ -42,17 +45,9 @@ const COMMENT_JSON: &str = "json_build_object('id', c.id, 'taskId', c.task_id, '
 
 // ── the live push and the audit row ─────────────────────────────────────
 
-/// `publishPersonalTaskChanged`: `tasks.changed { taskId }` to the owner's
-/// own connections. Ids only; without a Rust gateway nobody listens (the
-/// sockets are Node's until the cutover), as a failed publish in Node is
-/// only logged.
-pub(crate) fn publish_changed(state: &AppState, user: &str, task: &str) {
-    if let Some(gateway) = state.gateway() {
-        gateway.hub().publish_event(changed_event(user, task));
-    }
-}
-
-/// The event `publishPersonalTaskChanged` publishes.
+/// The event `publishPersonalTaskChanged` publishes: `tasks.changed
+/// { taskId }` to the owner's own connections (the repository writes of
+/// [`Scope`] publish it on the hub; without a Rust gateway nobody listens).
 pub(crate) fn changed_event(user: &str, task: &str) -> NewEvent {
     NewEvent::new(
         "tasks.changed",
@@ -61,13 +56,6 @@ pub(crate) fn changed_event(user: &str, task: &str) -> NewEvent {
         None,
         json!({ "taskId": task }),
     )
-}
-
-/// `afterWrite` / `changed` of a personal task row: its owner hears it.
-pub(super) fn publish_row(state: &AppState, row: &Value) {
-    if let (Some(user), Some(id)) = (str_of(row, "userId"), str_of(row, "id")) {
-        publish_changed(state, user, id);
-    }
 }
 
 /// `auditUserTaskMutation`: filed under the task's owner; the actor is the
@@ -163,14 +151,19 @@ pub(crate) async fn create_list(
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
     let name = bounded(b.get("name"), 1, 100)?;
-    let (user, ws, _) = scope_or_reply!(principal);
-    let db = state.db()?;
+    let scoped = scope_or_reply!(principal);
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = s.can("write") {
+        return refused(f);
+    }
+    let (db, user, ws) = (s.db, s.user, s.ws);
     let clean = list_name(name);
     if clean.is_empty() {
         return Ok(bad_request("A list needs a name"));
     }
     let lower = clean.to_lowercase();
-    if list_rows(db, (user, ws))
+    if list_rows(db, s.space, (user, ws))
         .await?
         .iter()
         .any(|(n, _)| n.to_lowercase() == lower)
@@ -192,33 +185,32 @@ pub(crate) async fn create_list(
 }
 
 /// The scope's rows (`rows(tasks)`, no by-id reach) moved by `sets`, each
-/// told to its owner and audited as a list move; the ids moved.
+/// told (`afterWrite(row, row)`) and audited as a list move; the ids moved.
 async fn move_rows(
-    state: &AppState,
-    (user, ws): (&str, Option<&str>),
+    s: &Scope<'_>,
     filter: &str,
     category: Option<&str>,
     arg: Value,
 ) -> Result<Vec<String>, Failure> {
-    let db = state.db()?;
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "UPDATE tasks t SET category = $3, updated_at = {NOW_MS}
-          WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND {filter}
-         RETURNING {ROW_JSON}"
+          WHERE {} AND {filter}
+         RETURNING {ROW_JSON}",
+        s.rows("t")
     )))
-    .bind(user)
-    .bind(ws)
+    .bind(s.user)
+    .bind(s.ws)
     .bind(category)
     .bind(arg.to_string())
-    .fetch_all(db)
+    .fetch_all(s.db)
     .await?;
     let moved = rows(&texts)?;
     for row in &moved {
-        publish_row(state, row);
+        s.after_write(row, Some(row)).await;
     }
     // `auditListMove`: the moved rows, read back in the by-id scope.
     for row in &moved {
-        audit(db, user, row, "update", &["category"]).await;
+        audit(s.db, s.user, row, "update", &["category"]).await;
     }
     Ok(moved
         .iter()
@@ -237,27 +229,32 @@ pub(crate) async fn rename_list(
     let b = body_object(&bytes)?;
     let name = bounded(b.get("name"), 1, 100)?;
     let new_name = bounded(b.get("newName"), 1, 100)?;
-    let (user, ws, _) = scope_or_reply!(principal);
+    let scoped = scope_or_reply!(principal);
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = s.can("write") {
+        return refused(f);
+    }
     let to = list_name(new_name);
     if to.is_empty() {
         return Ok(bad_request("A list needs a name"));
     }
     let ids = move_rows(
-        &state,
-        (user, ws),
+        &s,
         "t.category = ($4::jsonb #>> '{}')",
         Some(to),
         json!(name),
     )
     .await?;
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE task_lists t SET name = $3 WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND t.name = $4"
+        "UPDATE task_lists t SET name = $3 WHERE {} AND t.name = $4",
+        s.list_rows()
     )))
-    .bind(user)
-    .bind(ws)
+    .bind(s.user)
+    .bind(s.ws)
     .bind(to)
     .bind(name)
-    .execute(state.db()?)
+    .execute(s.db)
     .await?;
     Ok(Reply::ok(
         json!({ "name": js_trim(new_name), "taskIds": ids }),
@@ -279,22 +276,21 @@ pub(crate) async fn delete_list(
         (Some(n), None) if (1..=100).contains(&utf16_len(n)) => n.clone(),
         _ => return Err(Failure::Validation("query".into())),
     };
-    let (user, ws, _) = scope_or_reply!(principal);
-    let ids = move_rows(
-        &state,
-        (user, ws),
-        "t.category = ($4::jsonb #>> '{}')",
-        None,
-        json!(name),
-    )
-    .await?;
+    let scoped = scope_or_reply!(principal);
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = s.can("write") {
+        return refused(f);
+    }
+    let ids = move_rows(&s, "t.category = ($4::jsonb #>> '{}')", None, json!(name)).await?;
     sqlx::query(AssertSqlSafe(format!(
-        "DELETE FROM task_lists t WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND t.name = $3"
+        "DELETE FROM task_lists t WHERE {} AND t.name = $3",
+        s.list_rows()
     )))
-    .bind(user)
-    .bind(ws)
+    .bind(s.user)
+    .bind(s.ws)
     .bind(&name)
-    .execute(state.db()?)
+    .execute(s.db)
     .await?;
     Ok(Reply::ok(json!({ "taskIds": ids })))
 }
@@ -319,7 +315,12 @@ pub(crate) async fn move_to_list(
         v @ Some(_) => Some(bounded(v, 1, 100)?),
         None => return Err(invalid()),
     };
-    let (user, ws, _) = scope_or_reply!(principal);
+    let scoped = scope_or_reply!(principal);
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = s.can("write") {
+        return refused(f);
+    }
     let mut valid: Vec<&str> = vec![];
     for id in ids.into_iter().filter(|i| is_uuid(i)) {
         if !valid.contains(&id) {
@@ -332,8 +333,7 @@ pub(crate) async fn move_to_list(
     // `name?.trim().slice(0, 100) || null`.
     let category = name.map(list_name).filter(|n| !n.is_empty());
     let ids = move_rows(
-        &state,
-        (user, ws),
+        &s,
         "t.id IN (SELECT jsonb_array_elements_text($4::jsonb)::uuid)",
         category,
         json!(valid),
@@ -345,20 +345,33 @@ pub(crate) async fn move_to_list(
 // ── one task ─────────────────────────────────────────────────────────────
 
 /// The by-id scope of a request: the caller, their workspace, an admin's
-/// reach, the zone it reported, and the hub its writes are told on.
+/// reach (never in a space), the zone it reported, the space it acts in,
+/// and where its writes are told.
 pub(super) fn by_id<'a>(
     state: &'a AppState,
     (user, ws, admin): (&'a str, Option<&'a str>, bool),
+    space: Option<&'a SpaceScope>,
     tz: Option<&'a str>,
 ) -> Result<Scope<'a>, Failure> {
     Ok(Scope {
         db: state.db()?,
         user,
         ws,
-        admin,
+        admin: admin && space.is_none(),
         tz,
         hub: state.gateway().map(|g| g.hub().as_ref()),
+        space,
+        gateway: state.gateway().map(AsRef::as_ref),
     })
+}
+
+/// A refusal of the scope: a `SpaceError` keeps its status as
+/// `{ error, code }` (the routes' error handler); anything else is Node's 500.
+pub(super) fn refused(f: Fail) -> Result<Reply, Failure> {
+    match f {
+        Fail::Space(code, message) => spaces::done(Err(Refusal::Space(code, message))),
+        other => Err(fail(other)),
+    }
 }
 
 /// `DELETE /api/tasks/{id}`.
@@ -368,12 +381,16 @@ pub(crate) async fn delete(
     Path(id): Path<String>,
 ) -> Result<Reply, Failure> {
     let scoped = scope_or_reply!(principal);
-    let s = by_id(&state, scoped, None)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
     let db = s.db;
     // Read first: the audit row is filed under the task's owner.
     let Some(existing) = s.find(&id).await.map_err(fail)? else {
         return Ok(not_found());
     };
+    if let Err(f) = s.can("write") {
+        return refused(f);
+    }
     // A repeating occurrence's note links go with its row: read first, so
     // the next one can take them on (by id alone, as Node).
     let carry: Vec<Carry> = if is_uuid(&id) {
@@ -386,13 +403,9 @@ pub(crate) async fn delete(
     } else {
         vec![]
     };
-    let owner = if scoped.2 {
-        "TRUE"
-    } else {
-        "t.user_id = $1::uuid"
-    };
     let gone: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "DELETE FROM tasks t WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE} RETURNING {ROW_JSON}"
+        "DELETE FROM tasks t WHERE t.id = $3::uuid AND {} RETURNING {ROW_JSON}",
+        s.reach("t")
     )))
     .bind(scoped.0)
     .bind(scoped.1)
@@ -421,7 +434,7 @@ pub(crate) async fn delete(
         );
         s.wake_after(&closed, &status, Cause::Deleted).await;
     }
-    publish_row(&state, &gone);
+    s.changed_gone(&gone).await;
     audit(db, scoped.0, &existing, "delete", &[]).await;
     Ok(Reply::ok(json!({ "deleted": true })))
 }
@@ -449,39 +462,42 @@ pub(crate) async fn checkout(
     let actor = given.map_or_else(|| format!("user:{}", scoped.0), str::to_owned);
     // The user claiming it themselves, or a runner told so, may take a future occurrence now.
     let early = early.unwrap_or(given.is_none());
-    let s = by_id(&state, scoped, None)?;
-    Ok(
-        match s.checkout(&id, &actor, run, early).await.map_err(fail)? {
-            // The scope told the owner (`changed`).
-            Claim::Ok(task) => Reply::ok(task),
-            Claim::NotFound | Claim::Unheld(_) => not_found(),
-            Claim::Blocked((blockers, open_children)) => Reply::status(
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    let claim = match s.checkout(&id, &actor, run, early).await {
+        Ok(claim) => claim,
+        Err(f) => return refused(f),
+    };
+    Ok(match claim {
+        // The scope told the owner (`changed`).
+        Claim::Ok(task) => Reply::ok(task),
+        Claim::NotFound | Claim::Unheld(_) => not_found(),
+        Claim::Blocked((blockers, open_children)) => Reply::status(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "Task is blocked",
+                "reason": "blocked",
+                "waiting": {
+                    "blockers": blockers.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
+                    "openChildren": open_children,
+                },
+            }),
+        ),
+        Claim::NotDue(due) => Reply::status(
+            StatusCode::CONFLICT,
+            json!({ "error": "This occurrence is not due yet", "reason": "not_due", "dueAt": due }),
+        ),
+        Claim::Conflict(holder, status) => {
+            let error = match &holder {
+                Value::String(h) if !h.is_empty() => format!("Task is checked out by {h}"),
+                _ => format!("Task is {status}"),
+            };
+            Reply::status(
                 StatusCode::CONFLICT,
-                json!({
-                    "error": "Task is blocked",
-                    "reason": "blocked",
-                    "waiting": {
-                        "blockers": blockers.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
-                        "openChildren": open_children,
-                    },
-                }),
-            ),
-            Claim::NotDue(due) => Reply::status(
-                StatusCode::CONFLICT,
-                json!({ "error": "This occurrence is not due yet", "reason": "not_due", "dueAt": due }),
-            ),
-            Claim::Conflict(holder, status) => {
-                let error = match &holder {
-                    Value::String(h) if !h.is_empty() => format!("Task is checked out by {h}"),
-                    _ => format!("Task is {status}"),
-                };
-                Reply::status(
-                    StatusCode::CONFLICT,
-                    json!({ "error": error, "reason": "conflict", "holder": holder, "status": status }),
-                )
-            }
-        },
-    )
+                json!({ "error": error, "reason": "conflict", "holder": holder, "status": status }),
+            )
+        }
+    })
 }
 
 /// `POST /api/tasks/{id}/release` `{ actor?, force? }`: the holder gives the
@@ -500,29 +516,28 @@ pub(crate) async fn release(
         .map(js_trim)
         .filter(|a| !a.is_empty())
         .map_or_else(|| format!("user:{}", scoped.0), str::to_owned);
-    let s = by_id(&state, scoped, None)?;
-    Ok(
-        match s
-            .release(&id, &actor, force == Some(true))
-            .await
-            .map_err(fail)?
-        {
-            // The scope told the owner; releasing a task nobody holds
-            // writes nothing and tells nobody.
-            Claim::Ok(task) | Claim::Unheld(task) => Reply::ok(task),
-            Claim::Conflict(holder, _) => {
-                let shown = match &holder {
-                    Value::String(h) => h.clone(),
-                    _ => "null".into(),
-                };
-                Reply::status(
-                    StatusCode::CONFLICT,
-                    json!({ "error": format!("Task is checked out by {shown}"), "reason": "conflict", "holder": holder }),
-                )
-            }
-            _ => not_found(),
-        },
-    )
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    let claim = match s.release(&id, &actor, force == Some(true)).await {
+        Ok(claim) => claim,
+        Err(f) => return refused(f),
+    };
+    Ok(match claim {
+        // The scope told the owner; releasing a task nobody holds
+        // writes nothing and tells nobody.
+        Claim::Ok(task) | Claim::Unheld(task) => Reply::ok(task),
+        Claim::Conflict(holder, _) => {
+            let shown = match &holder {
+                Value::String(h) => h.clone(),
+                _ => "null".into(),
+            };
+            Reply::status(
+                StatusCode::CONFLICT,
+                json!({ "error": format!("Task is checked out by {shown}"), "reason": "conflict", "holder": holder }),
+            )
+        }
+        _ => not_found(),
+    })
 }
 
 /// `POST /api/tasks/{id}/comments` `{ body }`: a comment by the user, filed
@@ -536,22 +551,33 @@ pub(crate) async fn comment(
     let b = body_object(&bytes)?;
     let body = bounded(b.get("body"), 1, 10_000)?;
     let scoped = scope_or_reply!(principal);
-    let s = by_id(&state, scoped, None)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
     let db = s.db;
     let Some(task) = s.find(&id).await.map_err(fail)? else {
         return Ok(not_found());
+    };
+    if let Err(f) = s.can("comment") {
+        return refused(f);
+    }
+    // A personal comment is filed under the task's owner; in a space the
+    // commenting member is its `user_id` (its author, D4).
+    let filed = if s.space.is_some() {
+        Some(s.user)
+    } else {
+        str_of(&task, "userId")
     };
     let text: String = sqlx::query_scalar(AssertSqlSafe(format!(
         "INSERT INTO task_comments AS c (task_id, user_id, author_kind, author_ref, body)
          VALUES ($1::uuid, $2::uuid, 'user', $3, $4) RETURNING {COMMENT_JSON}"
     )))
     .bind(str_of(&task, "id"))
-    .bind(str_of(&task, "userId"))
+    .bind(filed)
     .bind(scoped.0)
     .bind(body)
     .fetch_one(db)
     .await?;
-    publish_row(&state, &task);
+    s.changed_row(&task).await;
     let row = rows(&[text])?.pop().unwrap_or(Value::Null);
     Ok(Reply::ok(row))
 }

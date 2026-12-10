@@ -9414,7 +9414,8 @@ fn dark_world_env(pool: PgPool, groups: &[&str], env: Env) -> (World, Arc<AppSta
 
 fn personal_task_node_event() -> Value {
     // Execute the actual Node publisher and hub, with test-only config and no database operations.
-    let script = r"
+    node_reference(
+        r"
         import { getGatewayHub } from './src/core/gateway/hub.ts';
         import { publishPersonalTaskChanged } from './src/core/tasks/live.ts';
         const hub = getGatewayHub();
@@ -9427,7 +9428,30 @@ fn personal_task_node_event() -> Value {
             process.exit(0);
         });
         publishPersonalTaskChanged('owner', 'task');
-    ";
+    ",
+        "TASK_EVENT=",
+    )
+}
+
+/// The frame Node's `taskChanged` (src/core/tasks/team.ts) broadcasts to a
+/// space's subscribers, built by Node's own `eventMessage`; id and time
+/// normalized.
+fn space_task_node_frame() -> Value {
+    node_reference(
+        r"
+        import { eventMessage } from './src/core/rooms/events.ts';
+        const m = eventMessage('task.changed', { taskId: 'task', workspaceId: 'space' });
+        const normalized = { ...m, event: { ...m.event, id: '<id>', timestamp: 0 } };
+        process.stdout.write('TASK_FRAME=' + JSON.stringify(normalized) + '\n');
+        process.exit(0);
+    ",
+        "TASK_FRAME=",
+    )
+}
+
+/// Runs `script` under the repository's Node with test-only config and no
+/// database; the JSON it prints after `marker`.
+fn node_reference(script: &str, marker: &str) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let out = Command::new("node")
         .current_dir(&root)
@@ -9449,15 +9473,15 @@ fn personal_task_node_event() -> Value {
         .expect("Node reference needs node and root tsx dependencies");
     assert!(
         out.status.success(),
-        "Node tasks.changed reference exited {:?}: {}",
+        "Node reference exited {:?}: {}",
         out.status.code(),
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8(out.stdout).unwrap();
     let frame = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("TASK_EVENT="))
-        .expect("Node publisher emitted a frame");
+        .find_map(|line| line.strip_prefix(marker))
+        .expect("Node reference printed its frame");
     serde_json::from_str(frame).unwrap()
 }
 
@@ -12177,4 +12201,445 @@ async fn dark_space_note_accept_excludes_reject_and_close_outlasts_queued_joins(
     }
     server.abort();
     drop(front);
+}
+
+/// Task writes in a shared space under the dark switch (3j-3b-8f): the
+/// space's scope and roles, `task.changed` to `space:<id>` in Node's frame
+/// (Node's own `eventMessage`), `notifyAssigned` rows, a guest's rooms, an
+/// archived space, and the writes Node keeps there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One space: every write, its frames and rows, then the hand-overs.
+async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
+    const ROOM: &str = "e8e8e8e8-e8e8-4e8e-8e8e-e8e8e8e8e8e8";
+    const ROOM_TASK: &str = "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1";
+    const PLAIN: &str = "e2e2e2e2-e2e2-4e2e-8e2e-e2e2e2e2e2e2";
+    const MINE: &str = "e3e3e3e3-e3e3-4e3e-8e3e-e3e3e3e3e3e3";
+    const LINE: &str = "e4e4e4e4-e4e4-4e4e-8e4e-e4e4e4e4e4e4";
+    const NOTE: &str = "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5";
+    const GUEST: &str = "e6e6e6e6-e6e6-4e6e-8e6e-e6e6e6e6e6e6";
+    const WS_G: &str = "e7e7e7e7-e7e7-4e7e-8e7e-e7e7e7e7e7e7";
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool.clone(), &["tasks", "gateway", "spaces", "rooms"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO users (id, username, is_admin) VALUES ('{GUEST}', 'gail', false);
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+           ('{WS_G}', '{GUEST}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES
+           ('{SPACE}', '{BOB}', 'editor', NULL), ('{SPACE}', '{ADMIN}', 'viewer', NULL),
+           ('{SPACE}', '{GUEST}', 'guest', '{{\"rooms\": [\"{ROOM}\"], \"folders\": []}}');
+         INSERT INTO tasks (id, user_id, workspace_id, title, source_ref) VALUES
+           ('{ROOM_TASK}', '{ALICE}', '{SPACE}', 'From the room', '{{\"sessionId\": \"{ROOM}\"}}'),
+           ('{PLAIN}', '{ALICE}', '{SPACE}', 'Plain', NULL),
+           ('{LINE}', '{ALICE}', '{SPACE}', 'A line', NULL),
+           ('{MINE}', '{ALICE}', NULL, 'Personal', NULL);
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '- [ ] a line ^todo-abc123', 'x');
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES ('{LINE}', '{NOTE}', 'abc123', '{ALICE}');"
+    ))
+    .await;
+    for (token, user) in [
+        ("s-alice", ALICE),
+        ("s-bob", BOB),
+        ("s-viewer", ADMIN),
+        ("s-guest", GUEST),
+    ] {
+        w.session(token, user, 3_600_000, 0).await;
+    }
+    let as_ = |token: &'static str| [("authorization", token), ("x-octipus-workspace", SPACE)];
+    let (alice, bob, viewer, guest) = (
+        as_("Bearer s-alice"),
+        as_("Bearer s-bob"),
+        as_("Bearer s-viewer"),
+        as_("Bearer s-guest"),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = w.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let mut sockets = vec![];
+    for token in ["s-alice", "s-bob", "s-guest"] {
+        let (mut ws, _) = gateway_login(addr, token).await;
+        send_frame(
+            &mut ws,
+            json!({"type": "space.subscribe", "spaceId": SPACE}),
+        )
+        .await;
+        next_frame(&mut ws, |f| f["type"] == "subscribed").await;
+        sockets.push(ws);
+    }
+    let node = space_task_node_frame();
+    let changed = |task: String| {
+        move |f: &Value| is_event("task.changed")(f) && f["event"]["payload"]["taskId"] == task
+    };
+    let normalized = |f: &Value| {
+        let mut n = f.clone();
+        n["event"]["id"] = json!("<id>");
+        n["event"]["timestamp"] = json!(0);
+        n["event"]["payload"]["taskId"] = json!("task");
+        assert_eq!(n["event"]["payload"]["workspaceId"], SPACE, "{f}");
+        n["event"]["payload"]["workspaceId"] = json!("space");
+        n
+    };
+
+    // A member's create: the space's row, the author stamped; members hear
+    // it in Node's frame; the assignee is told.
+    let (s, made, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &bob,
+            &json!({ "title": "Team job", "assigneeKind": "user", "assigneeRef": ALICE }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{made}");
+    let id = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (
+            made["userId"].as_str(),
+            made["workspaceId"].as_str(),
+            &made["linkedNotes"],
+            &made["important"]
+        ),
+        (Some(BOB), Some(SPACE), &json!([]), &json!(false))
+    );
+    for ws in &mut sockets[..2] {
+        let frame = next_frame(ws, changed(id.clone())).await;
+        assert_eq!(normalized(&frame), node, "Node's taskChanged frame");
+    }
+    let notice = w
+        .scalar(&format!(
+            "SELECT json_build_object('w', workspace_id, 't', title, 'b', body, 'm', metadata)::text
+               FROM notifications WHERE user_id = '{ALICE}' AND type = 'task_assigned'"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&notice).unwrap(),
+        json!({ "w": SPACE, "t": "bob assigned you a task in Team", "b": "Team job",
+                "m": { "taskId": id, "assignedBy": BOB } })
+    );
+
+    // The assignee rule of a space, and no notice to oneself.
+    for (body, error) in [
+        (
+            json!({ "title": "x", "assigneeKind": "role", "assigneeRef": "coder" }),
+            "A space task is assigned to a member, never to a role or a node",
+        ),
+        (
+            json!({ "title": "x", "assigneeKind": "user", "assigneeRef": GUEST }),
+            "The assignee is not a member of this space",
+        ),
+        (
+            json!({ "title": "x", "assigneeKind": "user", "assigneeRef": WS_A }),
+            "The assignee is not a member of this space",
+        ),
+    ] {
+        let (s, body, _) = w.call_json("POST", "/api/tasks", &bob, &body).await;
+        assert_eq!(
+            (s, body),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": error, "code": "invalid_input" })
+            )
+        );
+    }
+    let (s, own, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &bob,
+            &json!({ "title": "Mine to do", "assigneeKind": "user", "assigneeRef": BOB }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{own}");
+    let notices = "SELECT count(*)::text FROM notifications WHERE type = 'task_assigned'";
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
+
+    // A viewer: no field write, but their own star.
+    let task_uri = format!("/api/tasks/{id}");
+    let (s, body, _) = w
+        .call_json("PATCH", &task_uri, &viewer, &json!({ "title": "No" }))
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json("PATCH", &task_uri, &viewer, &json!({ "important": true }))
+        .await;
+    assert_eq!(
+        (s, &body["important"], &body["title"]),
+        (StatusCode::OK, &json!(true), &json!("Team job"))
+    );
+
+    // An edit that keeps the assignee tells nobody new; a reassignment does.
+    let (s, body, _) = w
+        .call_json("PATCH", &task_uri, &alice, &json!({ "priority": 2 }))
+        .await;
+    assert_eq!(
+        (s, &body["priority"], &body["important"]),
+        (StatusCode::OK, &json!(2), &json!(false))
+    );
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &task_uri,
+            &bob,
+            &json!({ "assigneeKind": "user", "assigneeRef": ADMIN }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM notifications WHERE user_id = '{ADMIN}' AND type = 'task_assigned' AND workspace_id = '{SPACE}'")).await.unwrap_or_default(),
+        "1"
+    );
+    // A personal task is not in the space's reach.
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{MINE}"),
+            &alice,
+            &json!({ "title": "x" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Comments: a viewer may not; a guest only on their rooms' tasks, as its author.
+    let comment = |task: &str| format!("/api/tasks/{task}/comments");
+    let (s, body, _) = w
+        .call_json("POST", &comment(&id), &viewer, &json!({ "body": "x" }))
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("forbidden_role"))
+    );
+    let (s, _, _) = w
+        .call_json("POST", &comment(PLAIN), &guest, &json!({ "body": "x" }))
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &comment(ROOM_TASK),
+            &guest,
+            &json!({ "body": "hello" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["userId"].as_str(), body["authorRef"].as_str()),
+        (StatusCode::OK, Some(GUEST), Some(GUEST))
+    );
+    // The guest heard nothing before: their first task.changed is their room's task.
+    let first = next_frame(&mut sockets[2], is_event("task.changed")).await;
+    assert_eq!(first["event"]["payload"]["taskId"], ROOM_TASK);
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{ROOM_TASK}"),
+            &guest,
+            &json!({ "title": "x" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("Your role (guest) cannot write in this space")
+        )
+    );
+
+    // Claims, lists and a delete in the space.
+    let (s, body, _) = w
+        .call_json("POST", &format!("{task_uri}/checkout"), &bob, &json!({}))
+        .await;
+    assert_eq!(
+        (s, body["status"].as_str()),
+        (StatusCode::OK, Some("in_progress")),
+        "{body}"
+    );
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("{task_uri}/release"),
+            &alice,
+            &json!({ "force": true }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &bob,
+            &json!({ "name": "Sprint" }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "name": "Sprint" })));
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &guest,
+            &json!({ "name": "Nope" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let personal = [("authorization", "Bearer s-alice")];
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &personal,
+            &json!({ "name": "Sprint" }),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::OK,
+        "a personal list of the same name is apart"
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &alice,
+            &json!({ "taskIds": [id, MINE], "name": "Sprint" }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [id] })));
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            "/api/tasks/lists",
+            &bob,
+            &json!({ "name": "Sprint", "newName": "Next" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (StatusCode::OK, json!({ "name": "Next", "taskIds": [id] }))
+    );
+    assert_eq!(
+        w.scalar("SELECT string_agg(name || ':' || coalesce(workspace_id::text, '-'), ',' ORDER BY name) FROM task_lists").await.unwrap_or_default(),
+        format!("Next:{SPACE},Sprint:{WS_A}")
+    );
+    let (s, body, _) = w.call("DELETE", &task_uri, &bob).await.into_parts3();
+    assert_eq!((s, body), (StatusCode::OK, json!({ "deleted": true })));
+    let gone = next_frame(&mut sockets[0], changed(id.clone())).await;
+    assert_eq!(normalized(&gone), node);
+
+    // Node keeps the reads and every write touching a note in a space.
+    let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
+    let (s, _, kind, _) = w.call("GET", "/api/tasks", &bob).await;
+    assert_eq!((s, kind), proxied);
+    for (method, uri, body) in [
+        (
+            "POST",
+            "/api/tasks/parse".to_owned(),
+            json!({ "text": "x" }),
+        ),
+        (
+            "POST",
+            "/api/tasks".to_owned(),
+            json!({ "title": "x", "noteId": NOTE }),
+        ),
+        (
+            "POST",
+            format!("/api/tasks/{PLAIN}/notes"),
+            json!({ "noteId": NOTE }),
+        ),
+        (
+            "PATCH",
+            format!("/api/tasks/{LINE}"),
+            json!({ "status": "done" }),
+        ),
+    ] {
+        let (s, _, kind) = w.call_json(method, &uri, &bob, &body).await;
+        assert_eq!((s, kind), proxied, "{method} {uri}");
+    }
+    let (s, _, kind, _) = w
+        .call("DELETE", &format!("/api/tasks/{LINE}/notes/{NOTE}"), &bob)
+        .await;
+    assert_eq!((s, kind), proxied);
+    // A status change of a to-do not made from a line is this front's.
+    let (s, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{PLAIN}"),
+            &bob,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind, body["status"].as_str()),
+        (StatusCode::OK, None, Some("done"))
+    );
+
+    // An archived space reads only; the caller's own layer still moves.
+    w.exec(&format!(
+        "UPDATE workspaces SET archived_at = now() WHERE id = '{SPACE}'"
+    ))
+    .await;
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{PLAIN}"),
+            &bob,
+            &json!({ "title": "x" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::CONFLICT,
+            json!({ "error": "This space is archived", "code": "archived" })
+        )
+    );
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{PLAIN}"),
+            &bob,
+            &json!({ "important": true }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Without the switch every one of these is Node's.
+    let (plain, _) = dark_world(pool.clone(), &[]);
+    for (method, uri) in [
+        ("POST", "/api/tasks".to_owned()),
+        ("PATCH", format!("/api/tasks/{PLAIN}")),
+        ("DELETE", format!("/api/tasks/{PLAIN}")),
+        ("POST", format!("/api/tasks/{PLAIN}/comments")),
+        ("POST", format!("/api/tasks/{PLAIN}/checkout")),
+        ("POST", "/api/tasks/lists".to_owned()),
+    ] {
+        let (s, _, kind) = plain
+            .call_json(
+                method,
+                &uri,
+                &bob,
+                &json!({ "title": "x", "body": "x", "name": "x" }),
+            )
+            .await;
+        assert_eq!((s, kind), proxied, "{method} {uri}");
+    }
+    drop(sockets);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
 }

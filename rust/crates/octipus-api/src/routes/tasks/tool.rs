@@ -51,7 +51,9 @@ use octipus_agent::hub::Hub;
 use std::sync::Arc;
 
 use super::note_lines;
+use super::space::SpaceScope;
 use super::write::changed_event;
+use crate::gateway::Gateway;
 use octipus_models::js;
 
 const ID: &str = "tasks";
@@ -90,6 +92,9 @@ const PERMISSIONS: &[Permission] = &[
 pub(super) enum Fail {
     Msg(String),
     Db(String),
+    /// A `SpaceError` (code, message): its own status through the routes'
+    /// error handler ([`super::space`]).
+    Space(&'static str, String),
 }
 
 impl From<sqlx::Error> for Fail {
@@ -111,7 +116,7 @@ impl Fail {
 
     pub(super) fn message(self) -> String {
         match self {
-            Self::Msg(m) => m,
+            Self::Msg(m) | Self::Space(_, m) => m,
             Self::Db(e) => {
                 tracing::error!(error = %e, "tasks tool: query failed");
                 QUERY_FAILED.to_owned()
@@ -531,6 +536,8 @@ impl Tasks {
             admin: false,
             tz: None,
             hub: self.hub.as_deref(),
+            space: None,
+            gateway: None,
         };
         let thrown = |f: Fail| ToolError::Failed(f.message());
         let caught = |f: Fail| json!({ "error": f.message() });
@@ -678,6 +685,11 @@ pub(super) struct Scope<'a> {
     pub(super) tz: Option<&'a str>,
     /// Where the writes' `tasks.changed` go; none: nobody listens.
     pub(super) hub: Option<&'a Hub>,
+    /// The space a request acts in ([`super::space`]); none: the personal
+    /// scope. In a space `ws` is the space and `admin` is false.
+    pub(super) space: Option<&'a SpaceScope>,
+    /// The sockets a space's `task.changed` goes to.
+    pub(super) gateway: Option<&'a Gateway>,
 }
 
 /// `IN_WORKSPACE` on another alias of `tasks`.
@@ -695,10 +707,97 @@ impl Scope<'_> {
         }
     }
 
-    /// [`Self::changed`] for a returned row: its owner hears it.
-    pub(super) fn changed_row(&self, row: &Value) {
-        if let (Some(user), Some(id)) = (str_of(row, "userId"), str_of(row, "id")) {
+    /// [`Self::changed`] for a returned row: its owner hears it; in a space
+    /// the space's subscribers (`changed(task)`, a write that cannot change
+    /// the assignee).
+    pub(super) async fn changed_row(&self, row: &Value) {
+        if let Some(space) = self.space {
+            let id = str_of(row, "id").unwrap_or_default();
+            space.changed(self.db, self.gateway, id, None).await;
+        } else if let (Some(user), Some(id)) = (str_of(row, "userId"), str_of(row, "id")) {
             self.changed(user, id);
+        }
+    }
+
+    /// `changed(row, true)`: a row gone; in a space guests are matched on
+    /// its `sourceRef`.
+    pub(super) async fn changed_gone(&self, row: &Value) {
+        match self.space {
+            Some(space) => {
+                let id = str_of(row, "id").unwrap_or_default();
+                let source = row.get("sourceRef").unwrap_or(&Value::Null);
+                space.changed(self.db, self.gateway, id, Some(source)).await;
+            }
+            None => {
+                if let (Some(user), Some(id)) = (str_of(row, "userId"), str_of(row, "id")) {
+                    self.changed(user, id);
+                }
+            }
+        }
+    }
+
+    /// `afterWrite(task, previous)`: personally its owner hears it; in a
+    /// space its subscribers, and a new assignee is notified.
+    pub(super) async fn after_write(&self, row: &Value, previous: Option<&Value>) {
+        match self.space {
+            Some(space) => {
+                space
+                    .after_write(self.db, self.gateway, (row, previous), self.user)
+                    .await;
+            }
+            None => self.changed_row(row).await,
+        }
+    }
+
+    /// [`Self::after_write`] of a row known by id only (a series' next
+    /// occurrence): in a space read back, as Node has the row.
+    async fn after_write_id(&self, owner: &str, id: &str) {
+        if self.space.is_none() {
+            self.changed(owner, id);
+            return;
+        }
+        match self.find(id).await {
+            Ok(Some(row)) => self.after_write(&row, None).await,
+            Ok(None) => {}
+            Err(err) => {
+                tracing::error!(err = %err.message(), task_id = id, "Space task follow-up failed");
+            }
+        }
+    }
+
+    /// `taskScope.can(action)`: the personal scope allows everything.
+    pub(super) fn can(&self, action: &str) -> R<()> {
+        self.space.map_or(Ok(()), |s| s.can(action))
+    }
+
+    /// `rows(t)` on alias `a`, no by-id reach (a list by name): personally
+    /// the caller's in the workspace rule; in a space its rows.
+    pub(super) fn rows(&self, a: &str) -> String {
+        match self.space {
+            Some(space) => space.rows(a),
+            None => format!("{a}.user_id = $1::uuid AND {}", in_workspace(a)),
+        }
+    }
+
+    /// `listRows()`: the scope's `task_lists` on alias `t`.
+    pub(super) fn list_rows(&self) -> String {
+        match self.space {
+            Some(space) => space.lists("t"),
+            None => format!("t.user_id = $1::uuid AND {IN_WORKSPACE}"),
+        }
+    }
+
+    /// The rows a by-id read or write reaches on alias `a` (`scope(t)`):
+    /// personally the owner (an admin anyone) and the workspace rule; in a
+    /// space its rows (`rows(t)`).
+    pub(super) fn reach(&self, a: &str) -> String {
+        match self.space {
+            Some(space) => space.rows(a),
+            None => format!(
+                "{} AND {}",
+                self.by_id_owner().replace("t.", &format!("{a}.")),
+                in_workspace(a)
+            ),
         }
     }
 
@@ -714,16 +813,12 @@ impl Scope<'_> {
     /// `taskNotWaiting` read through the by-id scope (`this.scope(t)`): an
     /// admin's blockers and children count whoever owns them.
     fn not_waiting(&self) -> String {
-        let (b, c) = (in_workspace("b"), in_workspace("c"));
-        let (ob, oc) = (
-            self.by_id_owner().replace("t.", "b."),
-            self.by_id_owner().replace("t.", "c."),
-        );
+        let (b, c) = (self.reach("b"), self.reach("c"));
         format!(
             "NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(t.blocked_by) AND b.id <> t.id
-            AND b.status IN ('open', 'in_progress') AND {ob} AND {b})
+            AND b.status IN ('open', 'in_progress') AND {b})
          AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id AND c.id <> t.id
-            AND c.status IN ('open', 'in_progress') AND {oc} AND {c})"
+            AND c.status IN ('open', 'in_progress') AND {c})"
         )
     }
 
@@ -758,9 +853,9 @@ impl Scope<'_> {
         if !is_uuid(id) {
             return Ok(None);
         }
-        let owner = self.by_id_owner();
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT {ROW_JSON} FROM tasks t WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}"
+            "SELECT {ROW_JSON} FROM tasks t WHERE t.id = $3::uuid AND {}",
+            self.reach("t")
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -780,8 +875,8 @@ impl Scope<'_> {
             return Ok(HashSet::new());
         }
         let found: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT t.id::text FROM tasks t WHERE t.id = ANY($3::uuid[]) AND {} AND {IN_WORKSPACE}",
-            self.by_id_owner()
+            "SELECT t.id::text FROM tasks t WHERE t.id = ANY($3::uuid[]) AND {}",
+            self.reach("t")
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -898,7 +993,7 @@ impl Scope<'_> {
     /// names them (`noteRef`), oldest link first.
     async fn linked_notes(&self, ids: &[&str]) -> R<HashMap<String, Vec<Value>>> {
         let mut stubs: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
-        with_linked_notes(self.db, (self.user, self.ws), &mut stubs).await?;
+        with_linked_notes(self.db, self.space, (self.user, self.ws), &mut stubs).await?;
         Ok(stubs
             .into_iter()
             .filter_map(|s| {
@@ -1419,8 +1514,20 @@ impl Scope<'_> {
         Ok(())
     }
 
-    /// `stampRow` → `writeWorkspace` → `assertPersonalWorkspace`.
+    /// `checkAssignee`: the personal rule, or the space's ([`super::space`]).
+    async fn assignee_ok(&self, kind: Option<&str>, reference: Option<&str>, owner: &str) -> R<()> {
+        match self.space {
+            Some(space) => space.check_assignee(self.db, kind, reference).await,
+            None => Self::check_assignee(kind, reference, owner),
+        }
+    }
+
+    /// `stampRow` → `writeWorkspace` → `assertPersonalWorkspace`; in a
+    /// space, always the space.
     async fn write_workspace(&self) -> R<()> {
+        if self.space.is_some() {
+            return Ok(());
+        }
         let Some(ws) = self.ws else { return Ok(()) };
         if !is_uuid(ws) {
             return Err(Fail::msg(format!("Not a workspace id: {ws}")));
@@ -1440,6 +1547,7 @@ impl Scope<'_> {
 
     /// `TaskRepo.create`: the row, stamped with the caller and workspace.
     pub(super) async fn create(&self, mut data: Map<String, Value>) -> R<Value> {
+        self.can("write")?;
         self.check_structure(&data, None).await?;
         self.write_workspace().await?;
         if let Some(rule) = data.get("repeat").filter(|r| !r.is_null()).cloned() {
@@ -1447,11 +1555,12 @@ impl Scope<'_> {
             let stamped = self.stamp_series(&rule, due.as_deref(), self.user).await?;
             data.insert("repeat".into(), stamped);
         }
-        Self::check_assignee(
+        self.assignee_ok(
             data.get("assigneeKind").and_then(Value::as_str),
             data.get("assigneeRef").and_then(Value::as_str),
             self.user,
-        )?;
+        )
+        .await?;
         let (cols, exprs): (Vec<&str>, Vec<&str>) = data.keys().filter_map(|k| column(k)).unzip();
         let sep = if cols.is_empty() { "" } else { ", " };
         let text: String = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -1469,7 +1578,7 @@ impl Scope<'_> {
         let row = rows(&[text])?
             .pop()
             .ok_or_else(|| Fail::Db("insert returned no row".into()))?;
-        self.changed_row(&row);
+        self.after_write(&row, None).await;
         Ok(row)
     }
 
@@ -1489,9 +1598,9 @@ impl Scope<'_> {
         };
         let row: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE tasks t SET {sets}, updated_at = {NOW_MS} FROM (SELECT $3::jsonb AS p) v
-              WHERE t.id = $4::uuid AND {} AND {IN_WORKSPACE}{holder}{extra}
+              WHERE t.id = $4::uuid AND {}{holder}{extra}
              RETURNING {ROW_JSON}, (SELECT pre.status FROM tasks pre WHERE pre.id = t.id)",
-            self.by_id_owner()
+            self.reach("t")
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -1525,11 +1634,12 @@ impl Scope<'_> {
                 safe.get(k)
                     .map_or_else(|| str_of(&current, k), Value::as_str)
             };
-            Self::check_assignee(
+            self.assignee_ok(
                 pick("assigneeKind"),
                 pick("assigneeRef"),
                 str_of(&current, "userId").unwrap_or_default(),
-            )?;
+            )
+            .await?;
         }
         let status = safe
             .get("status")
@@ -1601,13 +1711,15 @@ impl Scope<'_> {
         if !is_uuid(id) {
             return Ok(None);
         }
+        self.can("write")?;
         let new_status = patch
             .get("status")
             .and_then(Value::as_str)
             .map(str::to_owned);
         let reopening = new_status.as_deref().is_some_and(is_active);
         let touches_series = patch.contains_key("repeat") || patch.contains_key("dueAt");
-        let previous = if reopening || touches_series {
+        // In a space the row before the write tells whether the assignee changed.
+        let previous = if self.space.is_some() || reopening || touches_series {
             self.find(id).await?
         } else {
             None
@@ -1646,12 +1758,13 @@ impl Scope<'_> {
         } else if reopening
             && let Some(prev) = previous.as_ref().filter(|_| !was_active)
             && let Some(next) = str_of(prev, "repeatNextId")
-            && self.retract_next(id, next).await?
+            && let Some(source) = self.retract_next(id, next).await?
         {
-            self.changed(str_of(&row, "userId").unwrap_or(self.user), next);
+            let gone = json!({ "id": next, "userId": row["userId"], "sourceRef": source });
+            self.changed_gone(&gone).await;
             row["repeatNextId"] = Value::Null;
         }
-        self.changed_row(&row);
+        self.after_write(&row, previous.as_ref()).await;
         let row_active = str_of(&row, "status").is_some_and(is_active);
         let ticked = if closed_from.is_some() && str_of(&row, "status") == Some("done") {
             Some(true)
@@ -1685,7 +1798,8 @@ impl Scope<'_> {
         .await;
         let id = str_of(&finished, "id").unwrap_or_default().to_owned();
         if let Ok(Some(next)) = &made {
-            self.changed(str_of(&finished, "userId").unwrap_or(self.user), next);
+            self.after_write_id(str_of(&finished, "userId").unwrap_or(self.user), next)
+                .await;
         }
         match made {
             Ok(_) => match self.find(&id).await {
@@ -1711,7 +1825,7 @@ impl Scope<'_> {
         }
         .await;
         match made {
-            Ok(Some(next)) => self.changed(owner, &next),
+            Ok(Some(next)) => self.after_write_id(owner, &next).await,
             Ok(None) => {}
             Err(err) => {
                 tracing::error!(%err, task_id = str_of(gone, "id"), "Repeating to-do: next occurrence not made now; the sweep retries");
@@ -1741,17 +1855,18 @@ impl Scope<'_> {
             assignee_kind: s("assigneeKind"),
             assignee_ref: s("assigneeRef"),
         };
-        if let Err(err) = task_wakeups::dispatch(self.db, &task, previous, cause, None).await {
+        let space = self.space.map(|s| s.id.as_str());
+        if let Err(err) = task_wakeups::dispatch(self.db, &task, previous, cause, space).await {
             tracing::error!(%err, task_id = task.id, "Task wakeups failed");
         }
     }
 
     /// `retractNextOccurrence`: take back `next_id` while it is provably
-    /// untouched. Whether it went.
-    async fn retract_next(&self, predecessor: &str, next_id: &str) -> R<bool> {
+    /// untouched. When it went, its `sourceRef`.
+    async fn retract_next(&self, predecessor: &str, next_id: &str) -> R<Option<Value>> {
         let mut tx = self.db.begin().await?;
-        let fresh: Option<bool> = sqlx::query_scalar(
-            "SELECT clock_timestamp() - created_at <= $2 * interval '1 millisecond' FROM tasks
+        let fresh: Option<(bool, Option<String>)> = sqlx::query_as(
+            "SELECT clock_timestamp() - created_at <= $2 * interval '1 millisecond', source_ref::text FROM tasks
               WHERE id = $1::uuid AND status = 'open' AND checked_out_by IS NULL AND updated_at = created_at
               FOR UPDATE",
         )
@@ -1759,9 +1874,9 @@ impl Scope<'_> {
         .bind(RETRACT_WINDOW_MS)
         .fetch_optional(&mut *tx)
         .await?;
-        if fresh != Some(true) {
-            return Ok(false);
-        }
+        let Some((true, source)) = fresh else {
+            return Ok(None);
+        };
         // Steps and states made with the occurrence share its creation
         // millisecond and were never updated; no comment on any of them.
         let touched: bool = sqlx::query_scalar(
@@ -1779,7 +1894,7 @@ impl Scope<'_> {
         .fetch_one(&mut *tx)
         .await?;
         if touched {
-            return Ok(false);
+            return Ok(None);
         }
         for statement in [
             "DELETE FROM tasks WHERE parent_id = $1::uuid",
@@ -1793,7 +1908,11 @@ impl Scope<'_> {
                 .await?;
         }
         tx.commit().await?;
-        Ok(true)
+        Ok(Some(
+            source
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(Value::Null),
+        ))
     }
 
     /// `waitingOnFor`: what `task` waits on, read in the scope.
@@ -1808,8 +1927,8 @@ impl Scope<'_> {
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {ROW_JSON} FROM tasks t
               WHERE (t.parent_id = $3::uuid OR t.id = ANY($4::uuid[])) AND t.status IN ('open', 'in_progress')
-                AND {} AND {IN_WORKSPACE}",
-            self.by_id_owner()
+                AND {}",
+            self.reach("t")
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -1893,6 +2012,7 @@ impl Scope<'_> {
         let Some(existing) = self.find(id).await? else {
             return Ok(Claim::NotFound);
         };
+        self.can("write")?;
         let conflict = |t: &Value| {
             Claim::Conflict(
                 t["checkedOutBy"].clone(),
@@ -1908,11 +2028,11 @@ impl Scope<'_> {
             ));
         }
         let started = if early { "TRUE" } else { OCCURRENCE_STARTED };
-        let owner = self.by_id_owner();
+        let reach = self.reach("t");
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE tasks t SET checked_out_by = $4, checked_out_at = now(), checkout_run_id = $5,
                     status = 'in_progress', updated_at = {NOW_MS}
-              WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}
+              WHERE t.id = $3::uuid AND {reach}
                 AND t.status IN ('open', 'in_progress') AND {started}
                 AND (t.checked_out_by = $4 OR ({} AND {}))
              RETURNING {ROW_JSON}",
@@ -1927,7 +2047,7 @@ impl Scope<'_> {
         .fetch_optional(self.db)
         .await?;
         if let Some(text) = text {
-            return self.claimed(&text);
+            return self.claimed(&text).await;
         }
         let Some(current) = self.find(id).await? else {
             return Ok(Claim::NotFound);
@@ -1948,7 +2068,8 @@ impl Scope<'_> {
         if !is_uuid(id) {
             return Ok(Claim::NotFound);
         }
-        let owner = self.by_id_owner();
+        self.can("write")?;
+        let reach = self.reach("t");
         let holder = if force {
             ""
         } else {
@@ -1957,7 +2078,7 @@ impl Scope<'_> {
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE tasks t SET status = CASE WHEN t.status = 'in_progress' THEN 'open' ELSE t.status END,
                     checked_out_by = NULL, checked_out_at = NULL, checkout_run_id = NULL, updated_at = {NOW_MS}
-              WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}
+              WHERE t.id = $3::uuid AND {reach}
                 AND t.checked_out_by IS NOT NULL{holder}
              RETURNING {ROW_JSON}"
         )))
@@ -1968,7 +2089,7 @@ impl Scope<'_> {
         .fetch_optional(self.db)
         .await?;
         if let Some(text) = text {
-            return self.claimed(&text);
+            return self.claimed(&text).await;
         }
         let Some(current) = self.find(id).await? else {
             return Ok(Claim::NotFound);
@@ -1983,10 +2104,10 @@ impl Scope<'_> {
     }
 
     /// A claim or release that wrote: its owner hears it (`changed`).
-    fn claimed(&self, text: &str) -> R<Claim> {
+    async fn claimed(&self, text: &str) -> R<Claim> {
         let row = rows(&[text.to_owned()])?.pop();
         if let Some(r) = &row {
-            self.changed_row(r);
+            self.changed_row(r).await;
         }
         Ok(row.map_or(Claim::NotFound, Claim::Ok))
     }
@@ -3078,7 +3199,7 @@ async fn add_task_comment(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCo
     .bind(body)
     .fetch_one(s.db)
     .await?;
-    s.changed_row(&task);
+    s.changed_row(&task).await;
     Ok(json!({ "commented": true, "comment": { "id": cid, "body": text, "createdAt": at } }))
 }
 

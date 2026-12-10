@@ -195,7 +195,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     } else {
         return Ok(req);
     };
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     let reads_body = match group {
         Group::Settings => settings::reads_body(&parts.method, &rest),
         Group::Persona => persona::reads_body(&parts.method, &rest),
@@ -342,6 +342,13 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             }
             Group::Artifacts => artifacts::to_node(native, &parts.method, &rest, &bytes).await,
         };
+    // What decides, once the workspace is known, whether a task write in a
+    // space is Node's (`tasks::node_scope`).
+    if matches!(group, Group::Tasks)
+        && let Some(touches) = tasks::space::touches_note(&parts.method, &rest, &bytes)
+    {
+        parts.extensions.insert(touches);
+    }
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);
     if node { Err(req) } else { Ok(req) }

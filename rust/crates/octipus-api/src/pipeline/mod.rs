@@ -427,7 +427,14 @@ async fn before(
     }
     // A route group whose requests in this workspace Node still owns.
     if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal)
-        || crate::routes::tasks::node_scope(&facts.path, principal)
+        || crate::routes::tasks::node_scope(
+            &native.db,
+            &facts.method,
+            &facts.path,
+            principal,
+            req.extensions().get::<crate::routes::tasks::TouchesNote>(),
+        )
+        .await
         || crate::routes::knowledge::node_scope(&facts.path, principal)
         || crate::routes::cases::node_scope(&facts.path, principal)
         || crate::routes::records::node_scope(&facts.path, principal)
