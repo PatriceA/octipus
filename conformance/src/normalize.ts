@@ -323,9 +323,17 @@ const MARKER = /<(uuid|id|anchor):\d+>/g;
  * `known` holds the labels of earlier snapshots of the same recording; they are kept, so an unchanged table keeps
  * its rows. New ids are numbered in a canonical order computed by colour refinement: an id's colour is refined from
  * the (table, row) contexts it appears in, with other ids replaced by their colours, until the partition is stable;
- * rows are then visited by table name and canonical form, and new ids numbered by first appearance.
- * Ceiling: ids that refinement cannot tell apart (structurally symmetric) are numbered in row order; for truly
- * symmetric ids that is invisible, for the rare non-symmetric ones colour refinement misses it can still flake.
+ * ids that still share a colour and occur more than once are then individualised one at a time (first id of the
+ * smallest tied colour gets its own colour, then refinement reruns), and only then are rows visited by table name and
+ * canonical form and new ids numbered by first appearance. Without that step tied rows were taken in physical order
+ * class by class, so two symmetric ids tied in several row classes (a deleted note's 200 and 404 audit rows) could
+ * pair up differently when the physical row order changed.
+ * Ids occurring once are not individualised: rows tied on them differ only by those ids and are interchangeable.
+ * Ceiling: the individualised id is the first in row order, canonical only when tied ids are symmetric (true for the
+ * 34-notes-native snapshots, which number the same under shuffled row orders); graphs colour refinement cannot split
+ * (CFI-like) could still flake.
+ * Labels carried in `known` are fixed: ids symmetric when first seen and told apart only in a later snapshot keep
+ * their first labels.
  */
 export function normalizeTables(raw: Record<string, Array<Record<string, unknown>>>, ctx: NormalizeContext, known: ReadonlyMap<string, string> = new Map()): { tables: Record<string, unknown[]>; ids: Map<string, string> } {
   const marks = new Map<string, string>(); // id value → per-call marker `<kind:n>`
@@ -335,18 +343,31 @@ export function normalizeTables(raw: Record<string, Array<Record<string, unknown
   const kind = (m: string) => m.slice(1, m.indexOf(':'));
   let colour = new Map([...valueOf].map(([m, v]) => [m, known.get(v) ?? `<${kind(m)}>`]));
   const render = (tpl: string, self?: string) => tpl.replace(MARKER, (m) => (m === self ? '<self>' : (colour.get(m) as string)));
-  for (let round = 0; round < 16; round++) {
-    const seen = new Map<string, string[]>();
-    templates.forEach((rows, ti) => {
-      for (const tpl of rows) for (const m of new Set(tpl.match(MARKER))) {
-        if (!seen.has(m)) seen.set(m, []);
-        (seen.get(m) as string[]).push(`${tables[ti]}\t${render(tpl, m)}`);
-      }
-    });
-    const next = new Map([...colour].map(([m, c]) => [m, known.has(valueOf.get(m) as string) ? c : `<${kind(m)}#${digest(`${c}\n${(seen.get(m) ?? []).sort().join('\n')}`)}>`]));
-    const stable = new Set(next.values()).size === new Set(colour.values()).size;
-    colour = next;
-    if (stable) break;
+  const refine = () => {
+    for (let round = 0; round < 16; round++) {
+      const seen = new Map<string, string[]>();
+      templates.forEach((rows, ti) => {
+        for (const tpl of rows) for (const m of new Set(tpl.match(MARKER))) {
+          if (!seen.has(m)) seen.set(m, []);
+          (seen.get(m) as string[]).push(`${tables[ti]}\t${render(tpl, m)}`);
+        }
+      });
+      const next = new Map([...colour].map(([m, c]) => [m, known.has(valueOf.get(m) as string) ? c : `<${kind(m)}#${digest(`${c}\n${(seen.get(m) ?? []).sort().join('\n')}`)}>`]));
+      const stable = new Set(next.values()).size === new Set(colour.values()).size;
+      colour = next;
+      if (stable) break;
+    }
+  };
+  refine();
+  const uses = new Map<string, number>();
+  for (const rows of templates) for (const tpl of rows) for (const m of tpl.match(MARKER) ?? []) uses.set(m, (uses.get(m) ?? 0) + 1);
+  for (;;) {
+    const tied = new Map<string, string[]>();
+    for (const [m, c] of colour) if ((uses.get(m) ?? 0) > 1) tied.set(c, [...(tied.get(c) ?? []), m]);
+    const smallest = [...tied].filter(([, ms]) => ms.length > 1).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))[0];
+    if (!smallest) break;
+    colour.set(smallest[1][0], `${smallest[0]}!`);
+    refine();
   }
   const ids = new Map(known);
   const final = new Map<string, string>();

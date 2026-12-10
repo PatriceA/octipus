@@ -9,15 +9,19 @@
 //! ranking, zone arithmetic ([`super::rank`]), the series spawn of
 //! [`crate::reminders`] and the wakeups of [`crate::task_wakeups`], which
 //! carry the consistency audit's §2.1 obligations of a close (notification
-//! rows, `markRoleHeartbeatDue`, `NOTIFY octipus_task_wakeups`).
+//! rows, `markRoleHeartbeatDue`, `NOTIFY octipus_task_wakeups`); a close or
+//! reopen ticks the note lines of the to-do ([`super::note_lines`]).
 //!
 //! Not ported (docs/handoffs/770527e1.md): a turn in a shared space (the
-//! space repos), `todos_from_note` and the note-line tick of a completion
-//! (both write the note through `NoteService`; a tick is recorded as owed,
-//! `pending_checked`, Node's own fallback, which Node makes when the note is
-//! next opened), the live `tasks.changed` push and the in-process close
-//! listeners (Node's gateway, item 3j), and the in-memory session protection
-//! level and flow label (`observeTaskProvenance`; the stored ones are read).
+//! space repos), `todos_from_note` while an embedding model is configured
+//! (the note's re-index is Node's), the in-process close listeners
+//! (`notifyTaskClosed`), and
+//! the in-memory session protection level and flow label
+//! (`observeTaskProvenance`; the stored ones are read).
+//!
+//! The repository writes tell `tasks.changed` on the hub a [`Scope`] holds
+//! (`afterWrite` / `changed`); a group built [`Tasks::with_hub`] publishes,
+//! one without tells nobody.
 //!
 //! Deliberate fixes over Node: a database error answers `Task query
 //! failed.` instead of Drizzle's `Failed query: …` (known issue #10), and
@@ -39,8 +43,15 @@ use super::{
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, js_trim};
 use crate::reminders::{self, Orphan, Repeat};
+use crate::routes::knowledge::embedding_on;
 use crate::routes::notes::{js_ws, rows};
+use crate::routes::notes_write::{self, text};
 use crate::task_wakeups::{self, Cause, WakeTask};
+use octipus_agent::hub::Hub;
+use std::sync::Arc;
+
+use super::note_lines;
+use super::write::changed_event;
 use octipus_models::js;
 
 const ID: &str = "tasks";
@@ -48,13 +59,13 @@ const QUERY_FAILED: &str = "Task query failed.";
 const NO_USER: &str =
     "Agent context has no userId: a tool reading user data needs the user it works for";
 const IN_SPACE: &str = "The tasks tool is not ported for a shared space yet; Node answers it";
-const FROM_NOTE: &str = "todos_from_note is not ported yet: it writes the note (NoteService, plan item 3e-5c); Node answers it";
+const FROM_NOTE: &str = "todos_from_note writes the note, whose re-index needs the configured embedding model; Node answers it";
 /// `TASK_CHECKOUT_TTL_MS` in seconds.
 const LEASE_SECONDS: i64 = 1800;
 /// `RETRACT_WINDOW_MS`.
 const RETRACT_WINDOW_MS: i64 = 600_000;
 /// Node's `new Date()` for `updatedAt`: the client clock, in milliseconds.
-const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
+pub(super) const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
 
 const PERMISSIONS: &[Permission] = &[
     Permission {
@@ -76,7 +87,7 @@ const PERMISSIONS: &[Permission] = &[
 /// A failure inside a handler: Node's thrown message, or a database error
 /// (answered as [`QUERY_FAILED`], logged).
 #[derive(Debug)]
-enum Fail {
+pub(super) enum Fail {
     Msg(String),
     Db(String),
 }
@@ -94,11 +105,11 @@ impl From<Failure> for Fail {
 }
 
 impl Fail {
-    fn msg(m: impl Into<String>) -> Self {
+    pub(super) fn msg(m: impl Into<String>) -> Self {
         Self::Msg(m.into())
     }
 
-    fn message(self) -> String {
+    pub(super) fn message(self) -> String {
         match self {
             Self::Msg(m) => m,
             Self::Db(e) => {
@@ -109,7 +120,7 @@ impl Fail {
     }
 }
 
-type R<T> = Result<T, Fail>;
+pub(super) type R<T> = Result<T, Fail>;
 
 // ── the group ────────────────────────────────────────────────────────────
 
@@ -118,6 +129,8 @@ type R<T> = Result<T, Fail>;
 pub struct Tasks {
     db: PgPool,
     handlers: Vec<Handler>,
+    /// Where `tasks.changed` goes (`publishPersonalTaskChanged`); none: nobody listens.
+    hub: Option<Arc<Hub>>,
 }
 
 impl Tasks {
@@ -126,7 +139,16 @@ impl Tasks {
         Self {
             db,
             handlers: handlers(),
+            hub: None,
         }
+    }
+
+    /// The group publishing its writes' `tasks.changed` on `hub`, as Node's
+    /// `TaskRepo` does through the gateway.
+    #[must_use]
+    pub fn with_hub(mut self, hub: Arc<Hub>) -> Self {
+        self.hub = Some(hub);
+        self
     }
 }
 
@@ -506,6 +528,9 @@ impl Tasks {
             db: &self.db,
             user: &ctx.user_id,
             ws: ctx.workspace_id.as_deref(),
+            admin: false,
+            tz: None,
+            hub: self.hub.as_deref(),
         };
         let thrown = |f: Fail| ToolError::Failed(f.message());
         let caught = |f: Fail| json!({ "error": f.message() });
@@ -517,7 +542,11 @@ impl Tasks {
             "complete_task" => complete_task(&s, args, ctx).await.map_err(thrown),
             "checkout_task" => checkout_task(&s, args, ctx).await.map_err(thrown),
             "add_task_comment" => add_task_comment(&s, args, ctx).await.map_err(thrown),
-            "todos_from_note" => Err(ToolError::NotExecuted(FROM_NOTE.into())),
+            // Unknown capability state: Node decides.
+            "todos_from_note" if embedding_on(&self.db).await.unwrap_or(true) => {
+                Err(ToolError::NotExecuted(FROM_NOTE.into()))
+            }
+            "todos_from_note" => todos_from_note(&s, args, ctx).await.map_err(thrown),
             other => Err(ToolError::Failed(format!("Unknown tool: {other}"))),
         }
     }
@@ -529,7 +558,7 @@ fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-fn is_active(status: &str) -> bool {
+pub(super) fn is_active(status: &str) -> bool {
     ACTIVE.contains(&status)
 }
 
@@ -586,7 +615,7 @@ fn js_number(v: &Value) -> Option<f64> {
 }
 
 /// `s.slice(0, n)` in UTF-16 units.
-fn slice16(s: &str, n: usize) -> &str {
+pub(super) fn slice16(s: &str, n: usize) -> &str {
     &s[..js::utf16_to_byte(s, n)]
 }
 
@@ -636,10 +665,19 @@ fn date_only(value: &str) -> Option<NaiveDate> {
 // ── scope and rows ───────────────────────────────────────────────────────
 
 /// The personal scope of a call: `$1` the user, `$2` the workspace.
-struct Scope<'a> {
-    db: &'a PgPool,
-    user: &'a str,
-    ws: Option<&'a str>,
+/// `admin`: an admin's by-id reach (`scope()` = `rows(t, { byId: true })`)
+/// drops the owner rule of a read or write by id, never the workspace rule;
+/// the agent tool is never admin here, the HTTP routes ([`super::write`]) are.
+pub(super) struct Scope<'a> {
+    pub(super) db: &'a PgPool,
+    pub(super) user: &'a str,
+    pub(super) ws: Option<&'a str>,
+    pub(super) admin: bool,
+    /// The zone a request reported (`?tz` / `body.tz`): `resolveUserTimezone`'s
+    /// override and `resolveSeriesTimezone`'s requested zone. None for a tool.
+    pub(super) tz: Option<&'a str>,
+    /// Where the writes' `tasks.changed` go; none: nobody listens.
+    pub(super) hub: Option<&'a Hub>,
 }
 
 /// `IN_WORKSPACE` on another alias of `tasks`.
@@ -648,18 +686,81 @@ fn in_workspace(alias: &str) -> String {
 }
 
 impl Scope<'_> {
+    /// `publishPersonalTaskChanged(user, task)`: `tasks.changed { taskId }`
+    /// to that user's own connections (`afterWrite` / `changed` of a
+    /// personal task).
+    pub(super) fn changed(&self, user: &str, task: &str) {
+        if let Some(hub) = self.hub {
+            hub.publish_event(changed_event(user, task));
+        }
+    }
+
+    /// [`Self::changed`] for a returned row: its owner hears it.
+    pub(super) fn changed_row(&self, row: &Value) {
+        if let (Some(user), Some(id)) = (str_of(row, "userId"), str_of(row, "id")) {
+            self.changed(user, id);
+        }
+    }
+
+    /// The owner rule of a by-id read or write on alias `t` (a constant).
+    fn by_id_owner(&self) -> &'static str {
+        if self.admin {
+            "TRUE"
+        } else {
+            "t.user_id = $1::uuid"
+        }
+    }
+
+    /// `taskNotWaiting` read through the by-id scope (`this.scope(t)`): an
+    /// admin's blockers and children count whoever owns them.
+    fn not_waiting(&self) -> String {
+        let (b, c) = (in_workspace("b"), in_workspace("c"));
+        let (ob, oc) = (
+            self.by_id_owner().replace("t.", "b."),
+            self.by_id_owner().replace("t.", "c."),
+        );
+        format!(
+            "NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(t.blocked_by) AND b.id <> t.id
+            AND b.status IN ('open', 'in_progress') AND {ob} AND {b})
+         AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id AND c.id <> t.id
+            AND c.status IN ('open', 'in_progress') AND {oc} AND {c})"
+        )
+    }
+
     /// A user's zone (`resolveUserTimezone` without an override).
     async fn zone(&self) -> R<String> {
-        Ok(resolve_tz(self.db, self.user, None).await?)
+        Ok(resolve_tz(self.db, self.user, self.tz).await?)
+    }
+
+    /// `resolveSeriesTimezone(owner, this.tz)`: a named zone (stored, then
+    /// requested) before a fixed offset (stored, then requested), else UTC.
+    async fn series_zone(&self, zones: &HashSet<String>, owner: &str) -> R<String> {
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT preferences->>'timezone' FROM users
+              WHERE id = $1::uuid AND jsonb_typeof(preferences->'timezone') = 'string'",
+        )
+        .bind(owner)
+        .fetch_optional(self.db)
+        .await?
+        .flatten();
+        let candidates = [stored.as_deref(), self.tz];
+        let valid = |z: &&str| reminders::is_valid_tz(zones, z);
+        Ok(candidates
+            .iter()
+            .flatten()
+            .find(|z| valid(z) && !super::rank::is_fixed_offset(z))
+            .or_else(|| candidates.iter().flatten().find(|z| valid(z)))
+            .map_or_else(|| "UTC".to_owned(), |z| (*z).to_owned()))
     }
 
     /// `findById`: the row when the scope reaches it.
-    async fn find(&self, id: &str) -> R<Option<Value>> {
+    pub(super) async fn find(&self, id: &str) -> R<Option<Value>> {
         if !is_uuid(id) {
             return Ok(None);
         }
+        let owner = self.by_id_owner();
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT {ROW_JSON} FROM tasks t WHERE t.id = $3::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}"
+            "SELECT {ROW_JSON} FROM tasks t WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}"
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -679,7 +780,8 @@ impl Scope<'_> {
             return Ok(HashSet::new());
         }
         let found: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT t.id::text FROM tasks t WHERE t.id = ANY($3::uuid[]) AND t.user_id = $1::uuid AND {IN_WORKSPACE}"
+            "SELECT t.id::text FROM tasks t WHERE t.id = ANY($3::uuid[]) AND {} AND {IN_WORKSPACE}",
+            self.by_id_owner()
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -717,7 +819,7 @@ impl Scope<'_> {
     }
 
     /// `withState`: the caller's star, My Day day and own order merged in.
-    async fn with_state(&self, mut list: Vec<Value>) -> R<Vec<Value>> {
+    pub(super) async fn with_state(&self, mut list: Vec<Value>) -> R<Vec<Value>> {
         let ids: Vec<&str> = list.iter().filter_map(|r| str_of(r, "id")).collect();
         let states: Vec<(String, bool, Option<String>, Option<f64>)> = if ids.is_empty() {
             vec![]
@@ -752,16 +854,17 @@ impl Scope<'_> {
     /// `setPersonal`: the caller's star and My Day day on a task they reach;
     /// the row as they see it, or `None`. `my_day`: unchanged, cleared, set.
     #[allow(clippy::option_option)]
-    async fn set_personal(
+    pub(super) async fn set_personal(
         &self,
         id: &str,
         important: Option<bool>,
         my_day: Option<Option<&str>>,
+        sort: Option<Option<f64>>,
     ) -> R<Option<Value>> {
         let Some(task) = self.find(id).await? else {
             return Ok(None);
         };
-        if important.is_some() || my_day.is_some() {
+        if important.is_some() || my_day.is_some() || sort.is_some() {
             let mut set = vec![format!("updated_at = {NOW_MS}")];
             if important.is_some() {
                 set.push("important = EXCLUDED.important".into());
@@ -769,18 +872,24 @@ impl Scope<'_> {
             if my_day.is_some() {
                 set.push("my_day_on = EXCLUDED.my_day_on".into());
             }
+            if sort.is_some() {
+                set.push("sort_order = EXCLUDED.sort_order".into());
+            }
             sqlx::query(AssertSqlSafe(format!(
                 "INSERT INTO task_user_state (task_id, user_id, important, my_day_on, sort_order)
-                 VALUES ($1::uuid, $2::uuid, $3, $4::date, NULL)
+                 VALUES ($1::uuid, $2::uuid, $3, $4::date, $5)
                  ON CONFLICT (task_id, user_id) DO UPDATE SET {}",
                 set.join(", ")
             )))
-            .bind(id)
+            .bind(str_of(&task, "id").unwrap_or(id))
             .bind(self.user)
             .bind(important.unwrap_or(false))
             .bind(my_day.flatten())
+            .bind(sort.flatten())
             .execute(self.db)
             .await?;
+            // Only the caller's view changed: only their connections hear of it.
+            self.changed(self.user, str_of(&task, "id").unwrap_or(id));
         }
         Ok(self.with_state(vec![task]).await?.pop())
     }
@@ -814,7 +923,7 @@ impl Scope<'_> {
     }
 
     /// Today's date in the user's zone (`myDayDate`).
-    async fn my_day_date(&self) -> R<String> {
+    pub(super) async fn my_day_date(&self) -> R<String> {
         let tz = self.zone().await?;
         let zone = Zone {
             db: self.db,
@@ -878,9 +987,13 @@ fn summarize(t: &Value, notes: Option<&HashMap<String, Vec<Value>>>) -> Value {
     Value::Object(out)
 }
 
+/// `WaitingOn`: the active blockers `(id, title)`, in `blockedBy` order,
+/// and the number of active children.
+pub(super) type Waiting = (Vec<(String, String)>, usize);
+
 /// `waitingOn`: the active blockers (in `blockedBy` order) and the number of
 /// active children, against `lookup`.
-fn waiting_on(task: &Value, lookup: &[&Value]) -> (Vec<String>, usize) {
+fn waiting_on(task: &Value, lookup: &[&Value]) -> Waiting {
     let id = str_of(task, "id").unwrap_or_default();
     let by_id: HashMap<&str, &Value> = lookup
         .iter()
@@ -895,7 +1008,12 @@ fn waiting_on(task: &Value, lookup: &[&Value]) -> (Vec<String>, usize) {
         .filter(|b| *b != id)
         .filter_map(|b| by_id.get(b))
         .filter(|b| str_of(b, "status").is_some_and(is_active))
-        .map(|b| str_of(b, "title").unwrap_or_default().to_owned())
+        .map(|b| {
+            (
+                str_of(b, "id").unwrap_or_default().to_owned(),
+                str_of(b, "title").unwrap_or_default().to_owned(),
+            )
+        })
         .collect();
     let children = by_id
         .values()
@@ -909,8 +1027,8 @@ fn waiting_on(task: &Value, lookup: &[&Value]) -> (Vec<String>, usize) {
 }
 
 /// `waitingReason`.
-fn waiting_reason((blockers, children): &(Vec<String>, usize)) -> Option<String> {
-    if let Some(first) = blockers.first() {
+fn waiting_reason((blockers, children): &Waiting) -> Option<String> {
+    if let Some((_, first)) = blockers.first() {
         let more = blockers.len() - 1;
         return Some(if more > 0 {
             format!("blocked by \"{first}\" and {more} more")
@@ -990,7 +1108,7 @@ fn normalize_source(s: Option<&Value>) -> &'static str {
 }
 
 /// `normalizeCategory`: trimmed, empty → null, 100 units.
-fn normalize_category(v: Option<&Value>) -> Value {
+pub(super) fn normalize_category(v: Option<&Value>) -> Value {
     match v.and_then(Value::as_str).map(js_trim) {
         Some(c) if !c.is_empty() => Value::String(slice16(c, 100).to_owned()),
         _ => Value::Null,
@@ -998,7 +1116,7 @@ fn normalize_category(v: Option<&Value>) -> Value {
 }
 
 /// `normalizeEstimate`: trimmed, empty → null, 40 units.
-fn normalize_estimate(v: Option<&Value>) -> Value {
+pub(super) fn normalize_estimate(v: Option<&Value>) -> Value {
     match v.and_then(Value::as_str).map(js_trim) {
         Some(e) if !e.is_empty() => Value::String(slice16(e, 40).to_owned()),
         _ => Value::Null,
@@ -1014,7 +1132,7 @@ fn id_or_null(v: Option<&Value>) -> Value {
 }
 
 /// `idList`: strings only, trimmed, non-empty, first of each kept.
-fn id_list(v: Option<&Value>) -> Vec<String> {
+pub(super) fn id_list(v: Option<&Value>) -> Vec<String> {
     let raw: Vec<&Value> = match v {
         Some(Value::Array(a)) => a.iter().collect(),
         Some(s @ Value::String(_)) => vec![s],
@@ -1059,7 +1177,7 @@ fn repeat_arg(v: Option<&Value>) -> Value {
 }
 
 /// `assigneePatch`: absent both → no keys; else the pair, or a clear.
-fn assignee_patch(
+pub(super) fn assignee_patch(
     kind: Option<&Value>,
     r: Option<&Value>,
     patch: &mut Map<String, Value>,
@@ -1136,6 +1254,28 @@ impl Scope<'_> {
         })
     }
 
+    /// `parseTaskDate(value, field, user, tz)` (and the route's `parseDueAt`):
+    /// a bare date is the end (`dueAt`) or start (`remindAt`) of that day in
+    /// the user's zone; anything else ISO 8601; garbage is an error.
+    pub(super) async fn task_date(&self, value: &str, field: &str) -> R<Value> {
+        if let Some(day) = date_only(value) {
+            return Ok(json!(iso(self.day_edge(day, field == "dueAt").await?)));
+        }
+        js_date(value).map(|ms| json!(iso(ms))).ok_or_else(|| {
+            Fail::msg(format!(
+                "Invalid {field} \"{value}\" — expected an ISO 8601 date"
+            ))
+        })
+    }
+
+    /// `normalizeRepeat(v)` as JSON (null: no rule); a bad rule is an error.
+    pub(super) async fn repeat_rule(&self, v: &Value) -> R<Value> {
+        let zones = reminders::zones(self.db).await?;
+        reminders::normalize_repeat(v, zones)
+            .map(|r| r.map_or(Value::Null, |r| r.to_json()))
+            .map_err(Fail::Msg)
+    }
+
     /// `normalizeRepeat(repeatArg(v))` as JSON (null: no rule).
     async fn repeat_of(&self, v: Option<&Value>) -> R<Value> {
         let zones = reminders::zones(self.db).await?;
@@ -1154,7 +1294,7 @@ impl Scope<'_> {
         else {
             return Ok(rule.clone());
         };
-        let fallback = reminders::series_tz(self.db, zones, owner).await?;
+        let fallback = self.series_zone(zones, owner).await?;
         let zone = rule
             .tz
             .clone()
@@ -1211,17 +1351,6 @@ fn column(key: &str) -> Option<(&'static str, &'static str)> {
 fn lease_free(n: u8) -> String {
     format!(
         "(t.checked_out_by IS NULL OR t.checked_out_by = ${n} OR t.checked_out_at < now() - interval '{LEASE_SECONDS} seconds')"
-    )
-}
-
-/// `taskNotWaiting` in the personal scope.
-fn not_waiting() -> String {
-    let (b, c) = (in_workspace("b"), in_workspace("c"));
-    format!(
-        "NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(t.blocked_by) AND b.id <> t.id
-            AND b.status IN ('open', 'in_progress') AND b.user_id = $1::uuid AND {b})
-         AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id AND c.id <> t.id
-            AND c.status IN ('open', 'in_progress') AND c.user_id = $1::uuid AND {c})"
     )
 }
 
@@ -1310,7 +1439,7 @@ impl Scope<'_> {
     }
 
     /// `TaskRepo.create`: the row, stamped with the caller and workspace.
-    async fn create(&self, mut data: Map<String, Value>) -> R<Value> {
+    pub(super) async fn create(&self, mut data: Map<String, Value>) -> R<Value> {
         self.check_structure(&data, None).await?;
         self.write_workspace().await?;
         if let Some(rule) = data.get("repeat").filter(|r| !r.is_null()).cloned() {
@@ -1337,9 +1466,11 @@ impl Scope<'_> {
         .bind(Value::Object(data).to_string())
         .fetch_one(self.db)
         .await?;
-        rows(&[text])?
+        let row = rows(&[text])?
             .pop()
-            .ok_or_else(|| Fail::Db("insert returned no row".into()))
+            .ok_or_else(|| Fail::Db("insert returned no row".into()))?;
+        self.changed_row(&row);
+        Ok(row)
     }
 
     /// One `UPDATE … RETURNING` of `updateRow`, with the pre-update status.
@@ -1358,8 +1489,9 @@ impl Scope<'_> {
         };
         let row: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE tasks t SET {sets}, updated_at = {NOW_MS} FROM (SELECT $3::jsonb AS p) v
-              WHERE t.id = $4::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}{holder}{extra}
-             RETURNING {ROW_JSON}, (SELECT pre.status FROM tasks pre WHERE pre.id = t.id)"
+              WHERE t.id = $4::uuid AND {} AND {IN_WORKSPACE}{holder}{extra}
+             RETURNING {ROW_JSON}, (SELECT pre.status FROM tasks pre WHERE pre.id = t.id)",
+            self.by_id_owner()
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -1460,7 +1592,7 @@ impl Scope<'_> {
 
     /// `TaskRepo.update`, with what follows a write: the series, the
     /// wakeups and the note lines.
-    async fn update(
+    pub(super) async fn update(
         &self,
         id: &str,
         mut patch: Map<String, Value>,
@@ -1510,14 +1642,16 @@ impl Scope<'_> {
             {
                 row = self.next_of_series(row).await;
             }
-            self.wake_after(&row, from).await;
+            self.wake_after(&row, from, Cause::Closed).await;
         } else if reopening
             && let Some(prev) = previous.as_ref().filter(|_| !was_active)
             && let Some(next) = str_of(prev, "repeatNextId")
             && self.retract_next(id, next).await?
         {
+            self.changed(str_of(&row, "userId").unwrap_or(self.user), next);
             row["repeatNextId"] = Value::Null;
         }
+        self.changed_row(&row);
         let row_active = str_of(&row, "status").is_some_and(is_active);
         let ticked = if closed_from.is_some() && str_of(&row, "status") == Some("done") {
             Some(true)
@@ -1527,7 +1661,7 @@ impl Scope<'_> {
             None
         };
         if let Some(checked) = ticked {
-            self.owe_note_lines(id, checked).await;
+            super::note_lines::sync(self.db, &row, checked).await;
         }
         Ok(Some(row))
     }
@@ -1550,6 +1684,9 @@ impl Scope<'_> {
         }
         .await;
         let id = str_of(&finished, "id").unwrap_or_default().to_owned();
+        if let Ok(Some(next)) = &made {
+            self.changed(str_of(&finished, "userId").unwrap_or(self.user), next);
+        }
         match made {
             Ok(_) => match self.find(&id).await {
                 Ok(Some(row)) => row,
@@ -1562,9 +1699,29 @@ impl Scope<'_> {
         }
     }
 
+    /// `nextOfSeries(gone, false, carry)` of a deleted active occurrence:
+    /// the next one, told to its owner; a failure is logged (Node's
+    /// `nextOfSeries` never throws; the sweep cannot heal a deleted row).
+    pub(super) async fn next_after_delete(&self, gone: &Value, carry: &[reminders::Carry]) {
+        let owner = str_of(gone, "userId").unwrap_or(self.user);
+        let made = async {
+            let zones = reminders::zones(self.db).await?;
+            let tz = reminders::series_tz(self.db, zones, owner).await?;
+            reminders::spawn_after_delete(self.db, zones, gone, &tz, carry).await
+        }
+        .await;
+        match made {
+            Ok(Some(next)) => self.changed(owner, &next),
+            Ok(None) => {}
+            Err(err) => {
+                tracing::error!(%err, task_id = str_of(gone, "id"), "Repeating to-do: next occurrence not made now; the sweep retries");
+            }
+        }
+    }
+
     /// `wakeAfter` for a close: the wakeups of [`task_wakeups::dispatch`],
     /// awaited (Node detaches them; a failure is logged either way).
-    async fn wake_after(&self, closed: &Value, previous: &str) {
+    pub(super) async fn wake_after(&self, closed: &Value, previous: &str, cause: Cause) {
         let s = |k: &str| str_of(closed, k).map(str::to_owned);
         let task = WakeTask {
             id: s("id").unwrap_or_default(),
@@ -1584,9 +1741,7 @@ impl Scope<'_> {
             assignee_kind: s("assigneeKind"),
             assignee_ref: s("assigneeRef"),
         };
-        if let Err(err) =
-            task_wakeups::dispatch(self.db, &task, previous, Cause::Closed, None).await
-        {
+        if let Err(err) = task_wakeups::dispatch(self.db, &task, previous, cause, None).await {
             tracing::error!(%err, task_id = task.id, "Task wakeups failed");
         }
     }
@@ -1641,24 +1796,8 @@ impl Scope<'_> {
         Ok(true)
     }
 
-    /// `syncNoteLines`, as its fallback: each line the to-do was made from is
-    /// owed the tick (`pending_checked`), which Node makes when the note is
-    /// next opened (`healNoteLines`). Never fails the write.
-    async fn owe_note_lines(&self, task: &str, checked: bool) {
-        let owed = sqlx::query(
-            "UPDATE task_note_links SET pending_checked = $2 WHERE task_id = $1::uuid AND anchor IS NOT NULL",
-        )
-        .bind(task)
-        .bind(checked)
-        .execute(self.db)
-        .await;
-        if let Err(err) = owed {
-            tracing::error!(%err, task_id = task, "The owed tick of a note line was not recorded");
-        }
-    }
-
     /// `waitingOnFor`: what `task` waits on, read in the scope.
-    async fn waiting_on_for(&self, task: &Value) -> R<(Vec<String>, usize)> {
+    async fn waiting_on_for(&self, task: &Value) -> R<Waiting> {
         let id = str_of(task, "id").unwrap_or_default();
         let blocked: Vec<&str> = task["blockedBy"]
             .as_array()
@@ -1669,7 +1808,8 @@ impl Scope<'_> {
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {ROW_JSON} FROM tasks t
               WHERE (t.parent_id = $3::uuid OR t.id = ANY($4::uuid[])) AND t.status IN ('open', 'in_progress')
-                AND t.user_id = $1::uuid AND {IN_WORKSPACE}"
+                AND {} AND {IN_WORKSPACE}",
+            self.by_id_owner()
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -1731,17 +1871,25 @@ impl Scope<'_> {
 }
 
 /// `TaskCheckoutResult` / `TaskReleaseResult`.
-enum Claim {
+pub(super) enum Claim {
     Ok(Value),
     NotFound,
     Conflict(Value, String),
-    Blocked((Vec<String>, usize)),
+    Blocked(Waiting),
     NotDue(String),
+    /// A release of a task nobody holds: nothing written.
+    Unheld(Value),
 }
 
 impl Scope<'_> {
     /// `checkout`: one conditional UPDATE; on a miss, why.
-    async fn checkout(&self, id: &str, actor: &str, run: Option<&str>, early: bool) -> R<Claim> {
+    pub(super) async fn checkout(
+        &self,
+        id: &str,
+        actor: &str,
+        run: Option<&str>,
+        early: bool,
+    ) -> R<Claim> {
         let Some(existing) = self.find(id).await? else {
             return Ok(Claim::NotFound);
         };
@@ -1760,15 +1908,16 @@ impl Scope<'_> {
             ));
         }
         let started = if early { "TRUE" } else { OCCURRENCE_STARTED };
+        let owner = self.by_id_owner();
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE tasks t SET checked_out_by = $4, checked_out_at = now(), checkout_run_id = $5,
                     status = 'in_progress', updated_at = {NOW_MS}
-              WHERE t.id = $3::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}
+              WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}
                 AND t.status IN ('open', 'in_progress') AND {started}
                 AND (t.checked_out_by = $4 OR ({} AND {}))
              RETURNING {ROW_JSON}",
             lease_free(4),
-            not_waiting()
+            self.not_waiting()
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -1778,7 +1927,7 @@ impl Scope<'_> {
         .fetch_optional(self.db)
         .await?;
         if let Some(text) = text {
-            return Ok(rows(&[text])?.pop().map_or(Claim::NotFound, Claim::Ok));
+            return self.claimed(&text);
         }
         let Some(current) = self.find(id).await? else {
             return Ok(Claim::NotFound);
@@ -1793,16 +1942,23 @@ impl Scope<'_> {
         Ok(conflict(&current))
     }
 
-    /// `release` by the holder: back to open when it was being worked.
-    async fn release(&self, id: &str, actor: &str) -> R<Claim> {
+    /// `release` by the holder (anyone with `force`, the owner clearing a
+    /// dead agent's claim): back to open when it was being worked.
+    pub(super) async fn release(&self, id: &str, actor: &str, force: bool) -> R<Claim> {
         if !is_uuid(id) {
             return Ok(Claim::NotFound);
         }
+        let owner = self.by_id_owner();
+        let holder = if force {
+            ""
+        } else {
+            " AND t.checked_out_by = $4"
+        };
         let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE tasks t SET status = CASE WHEN t.status = 'in_progress' THEN 'open' ELSE t.status END,
                     checked_out_by = NULL, checked_out_at = NULL, checkout_run_id = NULL, updated_at = {NOW_MS}
-              WHERE t.id = $3::uuid AND t.user_id = $1::uuid AND {IN_WORKSPACE}
-                AND t.checked_out_by IS NOT NULL AND t.checked_out_by = $4
+              WHERE t.id = $3::uuid AND {owner} AND {IN_WORKSPACE}
+                AND t.checked_out_by IS NOT NULL{holder}
              RETURNING {ROW_JSON}"
         )))
         .bind(self.user)
@@ -1812,18 +1968,27 @@ impl Scope<'_> {
         .fetch_optional(self.db)
         .await?;
         if let Some(text) = text {
-            return Ok(rows(&[text])?.pop().map_or(Claim::NotFound, Claim::Ok));
+            return self.claimed(&text);
         }
         let Some(current) = self.find(id).await? else {
             return Ok(Claim::NotFound);
         };
         if current["checkedOutBy"].is_null() {
-            return Ok(Claim::Ok(current));
+            return Ok(Claim::Unheld(current));
         }
         Ok(Claim::Conflict(
             current["checkedOutBy"].clone(),
             String::new(),
         ))
+    }
+
+    /// A claim or release that wrote: its owner hears it (`changed`).
+    fn claimed(&self, text: &str) -> R<Claim> {
+        let row = rows(&[text.to_owned()])?.pop();
+        if let Some(r) = &row {
+            self.changed_row(r);
+        }
+        Ok(row.map_or(Claim::NotFound, Claim::Ok))
     }
 
     /// `auditTaskMutation` for an agent: best effort, logged on failure.
@@ -1904,7 +2069,7 @@ fn refusal(current: Option<&Value>) -> Value {
 
 /// `changedTaskFields`: the keys `patch` changes on `existing` (all
 /// non-empty ones for a create).
-fn changed_fields(patch: &Map<String, Value>, existing: Option<&Value>) -> Vec<String> {
+pub(super) fn changed_fields(patch: &Map<String, Value>, existing: Option<&Value>) -> Vec<String> {
     const BOOKKEEPING: [&str; 5] = ["id", "userId", "workspaceId", "createdAt", "updatedAt"];
     patch
         .iter()
@@ -1926,7 +2091,11 @@ fn now_iso() -> String {
 }
 
 /// `completionPatch`.
-fn completion_patch(status: Option<&str>, was_completed: bool, patch: &mut Map<String, Value>) {
+pub(super) fn completion_patch(
+    status: Option<&str>,
+    was_completed: bool,
+    patch: &mut Map<String, Value>,
+) {
     match status {
         Some("done") if !was_completed => {
             patch.insert("completedAt".into(), json!(now_iso()));
@@ -2222,7 +2391,7 @@ async fn create_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolContext
     };
     let important = (args.get("important") == Some(&Value::Bool(true))).then_some(true);
     let view = s
-        .set_personal(&id, important, today.as_deref().map(Some))
+        .set_personal(&id, important, today.as_deref().map(Some), None)
         .await?;
     let notes = s.linked_notes(&[&id]).await?;
     Ok(json!({ "created": true, "task": summarize(view.as_ref().unwrap_or(&task), Some(&notes)) }))
@@ -2265,6 +2434,138 @@ async fn link_note(s: &Scope<'_>, task: &str, note: &str) -> R<()> {
     .execute(s.db)
     .await?;
     Ok(())
+}
+
+/// `todos_from_note` (`makeTodosFromNote` in the caller's personal scope):
+/// a to-do of each task line that is not one yet, each line marked and
+/// linked. Lines that cannot be marked leave the to-dos linked as
+/// attachments, with a notice.
+async fn todos_from_note(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolContext) -> R<Value> {
+    // `Math.trunc(Number(n))`, finite and not negative.
+    #[allow(clippy::cast_possible_truncation)]
+    let wanted: Option<HashSet<i64>> = match args.get("lines") {
+        Some(Value::Array(lines)) => Some(
+            lines
+                .iter()
+                .filter_map(js_number)
+                .map(f64::trunc)
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .map(|n| n as i64)
+                .collect(),
+        ),
+        _ => None,
+    };
+    let source_ref = if ctx.session_id.is_empty() {
+        None
+    } else {
+        Some(s.source_ref(&ctx.session_id).await?)
+    };
+    let note_id = args.get("noteId").map(js_string).unwrap_or_default();
+    let scope = notes_write::Scope {
+        user: s.user,
+        ws: s.ws,
+    };
+    let Some(note) = notes_write::note_by_id(s.db, scope, &note_id).await? else {
+        return Ok(json!({ "error": "Note not found" }));
+    };
+    let note_id = text(&note, "id");
+    let known = note_lines::anchors_of(s.db, note_id).await?;
+    let lines = note_lines::candidates(text(&note, "body"), &known, wanted.as_ref());
+    let mut tasks = vec![];
+    let mut made = vec![];
+    for line in &lines {
+        let title = note_lines::title_from_line(&line.text)?;
+        if title.is_empty() {
+            continue;
+        }
+        let mut data = Map::new();
+        data.insert("title".into(), title.into());
+        let (status, done) = if line.checked {
+            ("done", json!(now_iso()))
+        } else {
+            ("open", Value::Null)
+        };
+        data.insert("status".into(), status.into());
+        data.insert("completedAt".into(), done);
+        data.insert("source".into(), "agent".into());
+        if let Some(r) = &source_ref {
+            data.insert("sourceRef".into(), r.clone());
+        }
+        tasks.push(s.create(data).await?);
+        made.push((line.line, note_lines::new_anchor()));
+    }
+    let reason = if tasks.is_empty() {
+        None
+    } else {
+        mark_lines(s, scope, note_id, &known, &tasks, &made, &lines).await?
+    };
+    let change = ["title".to_owned(), "status".to_owned()];
+    for task in &tasks {
+        s.audit(
+            ctx,
+            str_of(task, "id").unwrap_or_default(),
+            "create",
+            &change,
+        )
+        .await;
+    }
+    let ids: Vec<&str> = tasks.iter().filter_map(|t| str_of(t, "id")).collect();
+    let notes = s.linked_notes(&ids).await?;
+    let mut out = json!({
+        "created": tasks.len(),
+        "tasks": tasks.iter().map(|t| summarize(t, Some(&notes))).collect::<Vec<_>>(),
+        "linesMarked": reason.is_none(),
+    });
+    if let Some(why) = reason {
+        out["notice"] = format!("The note's lines were not marked: {why}").into();
+    }
+    Ok(out)
+}
+
+/// The links and marks of the to-dos [`todos_from_note`] made (`made`:
+/// each one's line and anchor): why the lines were not marked, if they
+/// were not (the links are then attachments).
+async fn mark_lines(
+    s: &Scope<'_>,
+    scope: notes_write::Scope<'_>,
+    note_id: &str,
+    known: &HashSet<String>,
+    tasks: &[Value],
+    made: &[(usize, String)],
+    lines: &[note_lines::Candidate],
+) -> R<Option<String>> {
+    for (task, (_, anchor)) in tasks.iter().zip(made) {
+        // `putLink`: a taken anchor is left as it is, as Node's (its answer unread).
+        sqlx::query(
+            "INSERT INTO task_note_links (task_id, note_id, anchor, created_by)
+             VALUES ($1::uuid, $2::uuid, $3, $4::uuid) ON CONFLICT DO NOTHING",
+        )
+        .bind(str_of(task, "id"))
+        .bind(note_id)
+        .bind(anchor)
+        .bind(s.user)
+        .execute(s.db)
+        .await?;
+    }
+    let wrote = note_lines::write_marks(s.db, scope, note_id, |body| {
+        note_lines::mark(body, known, made, lines)
+    })
+    .await;
+    let why = match wrote {
+        Ok(true) => return Ok(None),
+        Ok(false) => "the note changed and the lines were not found".to_owned(),
+        Err(err) => err.to_string(),
+    };
+    tracing::warn!(note_id, reason = %why, "To-dos made from a note: its lines could not be marked; linked as attachments");
+    let ids: Vec<&str> = tasks.iter().filter_map(|t| str_of(t, "id")).collect();
+    sqlx::query(
+        "UPDATE task_note_links SET anchor = NULL WHERE note_id = $1::uuid AND task_id = ANY($2::uuid[])",
+    )
+    .bind(note_id)
+    .bind(&ids)
+    .execute(s.db)
+    .await?;
+    Ok(Some(why))
 }
 
 /// One backlog item (`BacklogItem`).
@@ -2665,8 +2966,13 @@ async fn update_existing(
     };
     let task_id = str_of(&task, "id").unwrap_or(id).to_owned();
     let view = if important.is_some() || my_day.is_some() {
-        s.set_personal(&task_id, important, my_day.as_ref().map(Option::as_deref))
-            .await?
+        s.set_personal(
+            &task_id,
+            important,
+            my_day.as_ref().map(Option::as_deref),
+            None,
+        )
+        .await?
     } else {
         s.with_state(vec![task.clone()]).await?.pop()
     };
@@ -2715,8 +3021,10 @@ async fn checkout_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolConte
         _ => "Task is checked out by null".into(),
     };
     if args.get("release").is_some_and(js::truthy) {
-        return Ok(match s.release(id, &actor).await? {
-            Claim::Ok(t) => json!({ "released": true, "task": summarize(&t, None) }),
+        return Ok(match s.release(id, &actor, false).await? {
+            Claim::Ok(t) | Claim::Unheld(t) => {
+                json!({ "released": true, "task": summarize(&t, None) })
+            }
             Claim::Conflict(h, _) => json!({ "error": holder_error(&h), "holder": h }),
             _ => json!({ "error": "Task not found" }),
         });
@@ -2725,7 +3033,7 @@ async fn checkout_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolConte
     let early = args.get("now") == Some(&Value::Bool(true));
     Ok(match s.checkout(id, &actor, run, early).await? {
         Claim::Ok(t) => json!({ "checkedOut": true, "task": summarize(&t, None) }),
-        Claim::NotFound => json!({ "error": "Task not found" }),
+        Claim::NotFound | Claim::Unheld(_) => json!({ "error": "Task not found" }),
         Claim::Blocked(w) => json!({
             "error": format!("Task is blocked: {}", waiting_reason(&w).unwrap_or_else(|| "null".into())),
             "blocked": true,
@@ -2770,6 +3078,7 @@ async fn add_task_comment(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCo
     .bind(body)
     .fetch_one(s.db)
     .await?;
+    s.changed_row(&task);
     Ok(json!({ "commented": true, "comment": { "id": cid, "body": text, "createdAt": at } }))
 }
 

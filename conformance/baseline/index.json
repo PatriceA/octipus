@@ -312,6 +312,18 @@
    "tests": 289,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "agents-recording",
+   "tests": 225,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "artifacts-recording",
+   "tests": 337,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

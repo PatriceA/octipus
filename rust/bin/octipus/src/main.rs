@@ -254,7 +254,8 @@ async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Resu
         );
         tracing::warn!("DATABASE_URL unset: native route groups are proxied to Node");
     }
-    let app = octipus_api::router(Arc::new(state));
+    let state = Arc::new(state);
+    let app = octipus_api::router(Arc::clone(&state));
 
     let addr = (config.api.host.as_str(), config.api.port);
     let listener = tokio::net::TcpListener::bind(addr)
@@ -287,6 +288,8 @@ async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Resu
             task.abort();
         }
     }
+    // What members typed into open space notes is saved before exit.
+    octipus_api::flush_documents(&state).await;
     tracing::info!("shut down");
     Ok(())
 }

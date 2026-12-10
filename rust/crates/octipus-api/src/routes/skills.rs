@@ -7,7 +7,8 @@
 //! topic-assignment writes.
 //!
 //! Node keeps `POST /skills/reload-mounted` (it reloads Node's snapshot; the
-//! front reloads its own after Node's 200), the markdown exports, the
+//! front reloads its own after Node's 200; behind the dark switch `skills`
+//! the front answers it, [`reload_mounted`]), the markdown exports, the
 //! exchange routes (bundle hashing, imports, registry downloads) and the
 //! proposal routes (learning service, model calls). Create and edit are
 //! native: [`Principal::is_in_person_write`] decides the owner-edit lock.
@@ -225,6 +226,24 @@ macro_rules! admin_or_reply {
             return Ok(Reply::status(refusal.0, refusal.1));
         }
     };
+}
+
+/// Dark `POST /api/skills/reload-mounted`: rescan the mounted skill
+/// directories (admin only). A failed rescan keeps the last snapshot.
+pub(crate) async fn reload_mounted(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    admin_or_reply!(principal);
+    let native = native(&state)?;
+    Ok(if native.skills().reload(native).await {
+        Reply::ok(json!({ "reloaded": true }))
+    } else {
+        Reply::status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "Could not reload mounted skills. Previously loaded skills remain available." }),
+        )
+    })
 }
 
 /// `PATCH /api/skills/topics/{id}`.

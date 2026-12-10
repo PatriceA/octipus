@@ -28,6 +28,8 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true
+# A timed-out git is killed with its whole process group (checkout children).
+rustix = { version = "1", features = ["process"] }
 uuid.workspace = true
 tracing.workspace = true
 # describeUserRequest names a URL argument by origin and path only (WHATWG URL).

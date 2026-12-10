@@ -16,7 +16,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::hub::{GatewayEvent, Hub, NewEvent};
+use crate::hub::{GatewayEvent, Handler, Hub, NewEvent};
 
 /// The narration side of a `ResolvedPersona`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,45 +167,64 @@ pub fn narrate(event: &GatewayEvent, persona: &NarrationPersona) -> Option<Strin
 }
 
 /// `installNarrationBridge`: subscribe to the three swarm events on `hub`.
-/// Each event is narrated on its own task (the persona lookup is async);
-/// a failure is logged at debug and drops the line. Returns the
-/// subscription tokens.
+/// Events are narrated one after another, in bus order, by one worker task
+/// started on the first event's runtime: per-event tasks raced on the async
+/// persona lookup and could publish "arm returned" before "dispatches an
+/// arm". A failed lookup drops the line. Returns the subscription tokens.
+// ponytail: one queue per bridge, so a slow lookup delays every session;
+// per-session queues if that ever matters.
 pub fn install_narration_bridge(hub: &Arc<Hub>, source: &Arc<dyn NarrationSource>) -> Vec<u64> {
-    ["swarm.node_spawned", "swarm.node_completed", "swarm.budget_warning"]
-        .into_iter()
-        .map(|pattern| {
-            let weak: Weak<Hub> = Arc::downgrade(hub);
-            let source = Arc::clone(source);
-            hub.bus().subscribe(
-                pattern,
-                Arc::new(move |event: &GatewayEvent| {
-                    let Some(session) = event.event.session_id.clone() else {
-                        return;
-                    };
-                    let (weak, source, event) = (weak.clone(), Arc::clone(&source), event.clone());
-                    let Ok(rt) = tokio::runtime::Handle::try_current() else {
-                        tracing::debug!("narration-bridge: no runtime");
-                        return;
-                    };
-                    drop(rt.spawn(async move {
-                        let Some((user_id, persona)) = source.persona_for_session(&session).await else {
-                            return;
-                        };
-                        let (Some(text), Some(hub)) = (narrate(&event, &persona), weak.upgrade()) else {
-                            return;
-                        };
-                        hub.publish_event(NewEvent::new(
-                            "swarm.narration",
-                            event.event.source.clone(),
-                            Some(&user_id),
-                            Some(&session),
-                            json!({"text": text, "sourceEventId": event.id, "sourceEventType": event.kind()}),
-                        ));
-                    }));
-                }),
-            )
-        })
-        .collect()
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<GatewayEvent>();
+    let pending = std::sync::Mutex::new(Some((rx, Arc::downgrade(hub), Arc::clone(source))));
+    let handler: Handler = Arc::new(move |event: &GatewayEvent| {
+        if event.event.session_id.is_none() {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            tracing::debug!("narration-bridge: no runtime");
+            return;
+        };
+        if let Some((rx, weak, source)) = pending.lock().ok().and_then(|mut p| p.take()) {
+            drop(rt.spawn(narrate_in_order(rx, weak, source)));
+        }
+        if tx.send(event.clone()).is_err() {
+            tracing::debug!("narration-bridge: worker gone");
+        }
+    });
+    [
+        "swarm.node_spawned",
+        "swarm.node_completed",
+        "swarm.budget_warning",
+    ]
+    .into_iter()
+    .map(|pattern| hub.bus().subscribe(pattern, Arc::clone(&handler)))
+    .collect()
+}
+
+/// The bridge worker; ends when the hub (and with it the sender) is gone.
+async fn narrate_in_order(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<GatewayEvent>,
+    weak: Weak<Hub>,
+    source: Arc<dyn NarrationSource>,
+) {
+    while let Some(event) = rx.recv().await {
+        let Some(session) = event.event.session_id.clone() else {
+            continue;
+        };
+        let Some((user_id, persona)) = source.persona_for_session(&session).await else {
+            continue;
+        };
+        let (Some(text), Some(hub)) = (narrate(&event, &persona), weak.upgrade()) else {
+            continue;
+        };
+        hub.publish_event(NewEvent::new(
+            "swarm.narration",
+            event.event.source.clone(),
+            Some(&user_id),
+            Some(&session),
+            json!({"text": text, "sourceEventId": event.id, "sourceEventType": event.kind()}),
+        ));
+    }
 }
 
 /// The narration persona of a session's owner from Postgres: the session's
@@ -330,6 +349,78 @@ mod tests {
         assert_eq!(render_narration(&off, "spawn_single", &[]), None);
     }
 
+    /// A source whose first lookup is the slowest: narrations must still
+    /// come out in event order.
+    struct SlowFirst(std::sync::atomic::AtomicU64);
+
+    impl NarrationSource for SlowFirst {
+        fn persona_for_session<'a>(
+            &'a self,
+            _session_id: &'a str,
+        ) -> BoxFuture<'a, Option<(String, NarrationPersona)>> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    40u64.saturating_sub(n * 20),
+                ))
+                .await;
+                Some(("u1".to_owned(), octipus()))
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn narrates_in_event_order() {
+        let hub = Hub::new(100);
+        let source: Arc<dyn NarrationSource> = Arc::new(SlowFirst(0.into()));
+        install_narration_bridge(&hub, &source);
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let sink = Arc::clone(&seen);
+        hub.bus().subscribe(
+            "swarm.narration",
+            Arc::new(move |e: &GatewayEvent| {
+                if let Ok(mut s) = sink.lock() {
+                    s.push(
+                        e.event.payload["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    );
+                }
+            }),
+        );
+        for (kind, payload) in [
+            ("swarm.node_spawned", json!({"role": "general"})),
+            (
+                "swarm.node_completed",
+                json!({"role": "general", "status": "completed"}),
+            ),
+            ("swarm.node_spawned", json!({"role": "research"})),
+        ] {
+            hub.publish_event(NewEvent::new(
+                kind,
+                "swarm:abc",
+                Some("u1"),
+                Some("s1"),
+                payload,
+            ));
+        }
+        for _ in 0..100 {
+            if seen.lock().unwrap().len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "Octipus dispatches a general arm. to handle this.",
+                "general arm returned.",
+                "Octipus dispatches a research arm. to look into this.",
+            ]
+        );
+    }
+
     #[test]
     fn summary_cuts_at_120_units() {
         assert_eq!(one_line_summary(Some("  a\nb")), "a");
@@ -339,5 +430,139 @@ mod tests {
             format!("{}...", "x".repeat(117))
         );
         assert_eq!(one_line_summary(None), "");
+    }
+
+    fn narration_receiver(hub: &Arc<Hub>) -> tokio::sync::mpsc::UnboundedReceiver<GatewayEvent> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        hub.bus().subscribe(
+            "swarm.narration",
+            Arc::new(move |event| {
+                tx.send(event.clone()).unwrap();
+            }),
+        );
+        rx
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tied_events_keep_arrival_order_identity_and_duplicates() {
+        let hub = Hub::new(100);
+        let source: Arc<dyn NarrationSource> = Arc::new(SlowFirst(0.into()));
+        install_narration_bridge(&hub, &source);
+        let mut rx = narration_receiver(&hub);
+        // IDs deliberately oppose lexical order. Equal text must not be deduplicated.
+        for (index, id) in ["z", "a", "m", "b"].into_iter().enumerate() {
+            hub.bus().publish(&GatewayEvent {
+                event: NewEvent::new(
+                    "swarm.node_spawned",
+                    "swarm:abc",
+                    Some("untrusted-event-owner"),
+                    Some("s1"),
+                    json!({"role": "general"}),
+                ),
+                id: id.into(),
+                timestamp: 42,
+            });
+            if index == 0 {
+                // Queue the remaining events while the first lookup is pending.
+                tokio::task::yield_now().await;
+            }
+        }
+        for id in ["z", "a", "m", "b"] {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(event.event.user_id.as_deref(), Some("u1"));
+            assert_eq!(event.event.session_id.as_deref(), Some("s1"));
+            assert_eq!(event.event.source, "swarm:abc");
+            assert_eq!(
+                event.event.payload,
+                json!({
+                    "text": "Octipus dispatches a general arm. to handle this.",
+                    "sourceEventId": id,
+                    "sourceEventType": "swarm.node_spawned",
+                })
+            );
+        }
+        assert!(rx.try_recv().is_err());
+    }
+
+    struct SessionSource(std::sync::atomic::AtomicUsize);
+
+    impl NarrationSource for SessionSource {
+        fn persona_for_session<'a>(
+            &'a self,
+            session: &'a str,
+        ) -> BoxFuture<'a, Option<(String, NarrationPersona)>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                match session {
+                    "missing" => None,
+                    "off" => Some((
+                        "u1".into(),
+                        NarrationPersona {
+                            narration: "off".into(),
+                            ..octipus()
+                        },
+                    )),
+                    _ => Some(("u1".into(), octipus())),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn skipped_lookups_and_templates_do_not_stall_a_burst() {
+        let hub = Hub::new(100);
+        let source = Arc::new(SessionSource(0.into()));
+        let lookup: Arc<dyn NarrationSource> = source.clone();
+        install_narration_bridge(&hub, &lookup);
+        let mut rx = narration_receiver(&hub);
+        for session in [None, Some("missing"), Some("off")] {
+            hub.publish_event(NewEvent::new(
+                "swarm.node_spawned",
+                "swarm:abc",
+                Some("u1"),
+                session,
+                json!({"role": "general"}),
+            ));
+        }
+        // No budget template: this too must leave the worker able to continue.
+        hub.publish_event(NewEvent::new(
+            "swarm.budget_warning",
+            "swarm:abc",
+            Some("u1"),
+            Some("s1"),
+            json!({}),
+        ));
+        let started = std::time::Instant::now();
+        for index in 0..1000 {
+            hub.bus().publish(&GatewayEvent {
+                event: NewEvent::new(
+                    "swarm.node_completed",
+                    "swarm:abc",
+                    Some("u1"),
+                    Some("s1"),
+                    json!({"role": "general", "status": "failed", "error": "bad input\nprivate detail"}),
+                ),
+                id: index.to_string(),
+                timestamp: 42,
+            });
+        }
+        for index in 0..1000 {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(event.event.payload["sourceEventId"], index.to_string());
+            assert_eq!(
+                event.event.payload["text"],
+                "general arm failed. bad input. Predictable."
+            );
+        }
+        // Diagnostic benchmark only: no load-sensitive wall-clock threshold.
+        eprintln!("1000 isolated narration events: {:?}", started.elapsed());
+        assert_eq!(source.0.load(std::sync::atomic::Ordering::SeqCst), 1003);
+        assert!(rx.try_recv().is_err());
     }
 }

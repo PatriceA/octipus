@@ -212,16 +212,18 @@ pub struct BreakerRegistry {
     breakers: Mutex<(Vec<Breaker>, HashMap<String, usize>)>,
 }
 
+/// `Date.now()`.
+pub(crate) fn system_clock() -> Clock {
+    Arc::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    })
+}
+
 impl Default for BreakerRegistry {
     fn default() -> Self {
-        Self::new(
-            Arc::new(|| {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-            }),
-            BreakerConfig::default(),
-        )
+        Self::new(system_clock(), BreakerConfig::default())
     }
 }
 

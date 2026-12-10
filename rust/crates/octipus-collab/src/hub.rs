@@ -273,6 +273,12 @@ impl<H: Host> DocumentHub<H> {
         })
     }
 
+    /// The host this hub runs over.
+    #[must_use]
+    pub fn host(&self) -> &Arc<H> {
+        &self.host
+    }
+
     async fn slot(&self, note: &str) -> Slot {
         self.slots
             .lock()
@@ -1018,6 +1024,40 @@ impl<H: Host> DocumentHub<H> {
         drop(guard);
         self.prune(note, &slot).await;
         result.map(Some)
+    }
+
+    /// Run `write` under the note's lock after saving its pending edits
+    /// (Node's `exclusive` + `flushLocked`): an archive never drops what was
+    /// typed. The callback must not re-enter this hub for the same note.
+    ///
+    /// # Errors
+    /// Returns the flush failure (nothing runs) or the callback's failure.
+    pub async fn flushed<F, Fut, T>(&self, note: &str, write: F) -> Result<T, Error>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send,
+        T: Send,
+    {
+        let slot = self.slot(note).await;
+        let mut guard = slot.lock().await;
+        let result = match self.persist(&mut guard, None).await {
+            Ok(_) => write().await,
+            Err(e) => Err(e),
+        };
+        let empty = guard.is_none();
+        drop(guard);
+        if empty {
+            self.prune(note, &slot).await;
+        }
+        result
+    }
+
+    /// Whether the note is open in an editor (`isOpen`).
+    pub async fn is_open(&self, note: &str) -> bool {
+        match self.existing(note).await {
+            Some(slot) => slot.lock().await.is_some(),
+            None => false,
+        }
     }
 
     /// Read live text and pin the digest a later writer must name.

@@ -1,0 +1,134 @@
+{
+  "cases": [
+    {
+      "name": "queue order: interactive before background, FIFO within a priority",
+      "ops": [
+        { "t": 1000, "op": "config", "provider": "p1", "config": { "maxConcurrency": 1, "adaptive": false } },
+        { "t": 1000, "op": "acquire", "id": "a", "provider": "p1" },
+        { "t": 1000, "op": "acquire", "id": "b", "provider": "p1" },
+        { "t": 1001, "op": "acquire", "id": "c", "provider": "p1", "requestType": "compaction" },
+        { "t": 1002, "op": "acquire", "id": "d", "provider": "p1" },
+        { "t": 1003, "op": "acquire", "id": "e", "provider": "p1", "priority": "background" },
+        { "t": 1004, "op": "acquire", "id": "f", "provider": "p1", "requestType": "chat" },
+        { "t": 1005, "op": "acquire", "id": "g", "provider": "p1", "priority": "interactive", "requestType": "memory_extraction" },
+        { "t": 1006, "op": "acquire", "id": "h", "provider": "p1", "requestType": "learning-review" },
+        { "t": 1010, "op": "stats", "provider": "p1" },
+        { "t": 1100, "op": "release", "id": "a" },
+        { "t": 1101, "op": "release", "id": "a" },
+        { "t": 1200, "op": "release", "id": "b" },
+        { "t": 1300, "op": "release", "id": "d" },
+        { "t": 1400, "op": "release", "id": "f" },
+        { "t": 1450, "op": "stats", "provider": "p1" },
+        { "t": 1500, "op": "release", "id": "g" },
+        { "t": 1600, "op": "release", "id": "c" },
+        { "t": 1700, "op": "release", "id": "e" },
+        { "t": 1800, "op": "release", "id": "h" },
+        { "t": 1900, "op": "stats", "provider": "p1" }
+      ]
+    },
+    {
+      "name": "adaptive concurrency: raised after clean successes (draining the queue), halved on a rate limit",
+      "ops": [
+        { "t": 1000, "op": "acquire", "id": "a", "provider": "ollama" },
+        { "t": 1000, "op": "acquire", "id": "b", "provider": "ollama" },
+        { "t": 1000, "op": "acquire", "id": "c", "provider": "ollama", "requestType": "compaction" },
+        { "t": 1000, "op": "acquire", "id": "d", "provider": "ollama" },
+        { "t": 40000, "op": "success", "id": "a", "latency": 100, "tokens": 50 },
+        { "t": 40000, "op": "stats", "provider": "ollama" },
+        { "t": 41000, "op": "error", "id": "b", "rateLimit": true },
+        { "t": 41000, "op": "stats", "provider": "ollama" },
+        { "t": 41500, "op": "error", "id": "d", "rateLimit": false },
+        { "t": 80000, "op": "success", "id": "a", "latency": 300 },
+        { "t": 80000, "op": "stats", "provider": "ollama" },
+        { "t": 110000, "op": "success", "id": "a", "latency": 200 },
+        { "t": 110000, "op": "release", "id": "a" },
+        { "t": 110000, "op": "release", "id": "b" },
+        { "t": 110000, "op": "release", "id": "c" },
+        { "t": 110000, "op": "release", "id": "d" },
+        { "t": 115000, "op": "stats", "provider": "ollama" }
+      ]
+    },
+    {
+      "name": "TPM window: success and verdict-free tokens count for a minute, writes prune",
+      "ops": [
+        { "t": 1000, "op": "acquire", "id": "a", "provider": "openai" },
+        { "t": 1000, "op": "tokens", "id": "a", "n": 100000 },
+        { "t": 1000, "op": "budget", "provider": "openai", "n": 50000 },
+        { "t": 1000, "op": "budget", "provider": "openai", "n": 50001 },
+        { "t": 30000, "op": "success", "id": "a", "latency": 10, "tokens": 20000 },
+        { "t": 30000, "op": "budget", "provider": "openai", "n": 30000 },
+        { "t": 30000, "op": "budget", "provider": "openai", "n": 30001 },
+        { "t": 60999, "op": "budget", "provider": "openai", "n": 30001 },
+        { "t": 61000, "op": "budget", "provider": "openai", "n": 130000 },
+        { "t": 61000, "op": "budget", "provider": "openai", "n": 130001 },
+        { "t": 61000, "op": "window", "provider": "openai" },
+        { "t": 61000, "op": "tokens", "id": "a", "n": 0 },
+        { "t": 62000, "op": "tokens", "id": "a", "n": 5 },
+        { "t": 63000, "op": "tokens", "id": "a", "n": 5 },
+        { "t": 64000, "op": "window", "provider": "openai" },
+        { "t": 90000, "op": "tokens", "id": "a", "n": 1 },
+        { "t": 90000, "op": "window", "provider": "openai" },
+        { "t": 200000, "op": "tokens", "id": "a", "n": 7 },
+        { "t": 200000, "op": "window", "provider": "openai" },
+        { "t": 200000, "op": "budget", "provider": "openai", "n": 149993 },
+        { "t": 200000, "op": "budget", "provider": "openai", "n": 149994 },
+        { "t": 200000, "op": "release", "id": "a" },
+        { "t": 200000, "op": "stats", "provider": "openai" },
+        { "t": 200000, "op": "budget", "provider": "ollama", "n": 999999999 },
+        { "t": 200000, "op": "budget", "provider": "cli-claude", "n": 999999999 }
+      ]
+    },
+    {
+      "name": "global concurrency cap",
+      "global": { "globalMaxConcurrency": 2 },
+      "ops": [
+        { "t": 1000, "op": "acquire", "id": "a", "provider": "openai" },
+        { "t": 1000, "op": "acquire", "id": "b", "provider": "anthropic" },
+        { "t": 1000, "op": "acquire", "id": "c", "provider": "openai" },
+        { "t": 1000, "op": "release", "id": "a" },
+        { "t": 1000, "op": "acquire", "id": "d", "provider": "openai" },
+        { "t": 1000, "op": "stats", "provider": "openai" },
+        { "t": 1000, "op": "global", "globalMaxConcurrency": 3 },
+        { "t": 1000, "op": "acquire", "id": "e", "provider": "mistral" }
+      ]
+    },
+    {
+      "name": "rate-limit backoff outlasting the queue timeout refuses",
+      "global": { "queueTimeout": 500 },
+      "ops": [
+        { "t": 1000, "op": "acquire", "id": "a", "provider": "openai" },
+        { "t": 1200, "op": "error", "id": "a", "rateLimit": true },
+        { "t": 1200, "op": "release", "id": "a" },
+        { "t": 1300, "op": "acquire", "id": "b", "provider": "openai" },
+        { "t": 1300, "op": "stats", "provider": "openai" },
+        { "t": 2300, "op": "acquire", "id": "c", "provider": "openai" },
+        { "t": 2400, "op": "error", "id": "c", "rateLimit": true },
+        { "t": 2400, "op": "stats", "provider": "openai" },
+        { "t": 2500, "op": "acquire", "id": "d", "provider": "openai" },
+        { "t": 9000, "op": "success", "id": "c", "latency": 7 },
+        { "t": 9000, "op": "error", "id": "c", "rateLimit": true },
+        { "t": 9000, "op": "stats", "provider": "openai" }
+      ]
+    },
+    {
+      "name": "config overrides, unknown providers and latency percentiles",
+      "ops": [
+        { "t": 1000, "op": "stats", "provider": "some-custom" },
+        { "t": 1000, "op": "config", "provider": "openai", "config": { "maxConcurrency": 1, "rpm": 0, "tpm": 10 } },
+        { "t": 1000, "op": "budget", "provider": "openai", "n": 10 },
+        { "t": 1000, "op": "budget", "provider": "openai", "n": 11 },
+        { "t": 1000, "op": "acquire", "id": "a", "provider": "openai" },
+        { "t": 1001, "op": "success", "id": "a", "latency": 5 },
+        { "t": 1002, "op": "success", "id": "a", "latency": 1 },
+        { "t": 1003, "op": "success", "id": "a", "latency": 9 },
+        { "t": 1004, "op": "success", "id": "a", "latency": 3 },
+        { "t": 1005, "op": "error", "id": "a", "rateLimit": false },
+        { "t": 1006, "op": "stats", "provider": "openai" },
+        { "t": 1006, "op": "release", "id": "a" },
+        { "t": 1010, "op": "stats", "provider": "openai" },
+        { "t": 1010, "op": "config", "provider": "cli-codex", "config": { "minDelay": 0 } },
+        { "t": 1010, "op": "stats", "provider": "cli-codex" }
+      ]
+    }
+  ]
+}

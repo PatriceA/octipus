@@ -241,7 +241,9 @@ async fn unrelated_400_and_retention_500_do_not_trigger_retry() {
         } else {
             r#"{"error":{"message":"prompt_cache_retention unavailable"}}"#
         };
-        let (url, task) = scripted_peer(vec![(status, reply)]).await;
+        // The SDK retries a 500 twice with the same body; a 400 not at all.
+        let sends = if status == 400 { 1 } else { 3 };
+        let (url, task) = scripted_peer(vec![(status, reply); sends]).await;
         let provider = Provider::new("openai", Dialect::OpenAi, &url, None).unwrap();
         let mut req = request("qa-retention-error-model");
         req.extra_body
@@ -253,13 +255,15 @@ async fn unrelated_400_and_retention_500_do_not_trigger_retry() {
             .expect("must preserve provider failure");
         assert_eq!(error.status, Some(status));
         assert!(error.message.contains(message));
-        assert_eq!(
-            tokio::time::timeout(Duration::from_secs(5), task)
-                .await
-                .unwrap()
-                .unwrap()
-                .len(),
-            1
+        let bodies = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(bodies.len(), sends);
+        assert!(
+            bodies
+                .iter()
+                .all(|b| b.get("prompt_cache_retention").is_some())
         );
     }
 }

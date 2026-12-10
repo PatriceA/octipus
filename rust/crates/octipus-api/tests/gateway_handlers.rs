@@ -1,0 +1,910 @@
+//! The dark gateway's c2s handler (`gateway::handlers`) over real sockets
+//! and a throwaway Postgres (needs Docker; container label
+//! `octipus-rust-test=1`, removed on drop).
+//!
+//! The Node-recorded sockets of `conformance/baseline/40-gateway-native.json`
+//! for `agent.stop`, `approval.respond`, `permission.respond`,
+//! `session.stop`, `replay`, a foreign user's `session.stop`/`replay`,
+//! `voice.set` and `remote.frame` replay through the Rust front: the frames
+//! received equal Node's after the conformance placeholders.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+mod common;
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use octipus_agent::service::{ChatConnection, ChatSend};
+use octipus_api::gateway::BoxFut;
+use octipus_api::gateway::handlers::ChatFrames;
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, router};
+use octipus_core::config::Env;
+use octipus_security::tokens::session_cache_key;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio_tungstenite::tungstenite::Message;
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+const ADMIN: &str = "22222222-2222-4222-8222-222222222222";
+const BOB: &str = "66666666-6666-4666-8666-666666666666";
+const SESSION: &str = "44444444-4444-4444-8444-444444444444";
+const MISSING: &str = "99999999-9999-4999-8999-999999999999";
+const WAIT: Duration = Duration::from_secs(5);
+
+fn baseline_socket(n: usize) -> Vec<Value> {
+    let path = common::repo().join("conformance/baseline/40-gateway-native.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    v["ws"][n]["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["dir"] == "in")
+        .map(|f| f["data"].clone())
+        .collect()
+}
+
+/// Node's placeholders for this test's ids; event ids number from `first_id`.
+struct Norm {
+    uuids: HashMap<String, String>,
+    ids: Mutex<HashMap<String, String>>,
+    next_id: Mutex<u32>,
+}
+
+impl Norm {
+    fn new(first_id: u32) -> Self {
+        let uuids = [(ADMIN, 2), (SESSION, 4), (MISSING, 9), (BOB, 3)]
+            .into_iter()
+            .map(|(u, n)| (u.to_owned(), format!("<uuid:{n}>")))
+            .collect();
+        Self {
+            uuids,
+            ids: Mutex::default(),
+            next_id: Mutex::new(first_id),
+        }
+    }
+
+    fn apply(&self, v: &Value) -> Value {
+        match v {
+            Value::String(s) => match s.strip_prefix("user:") {
+                Some(u) if self.uuids.contains_key(u) => json!(format!("user:{}", self.uuids[u])),
+                _ => json!(self.uuids.get(s).unwrap_or(s)),
+            },
+            Value::Array(a) => Value::Array(a.iter().map(|x| self.apply(x)).collect()),
+            Value::Object(m) => Value::Object(
+                m.iter()
+                    .map(|(k, x)| {
+                        let x = match (k.as_str(), x) {
+                            ("timestamp", _) => json!("<time>"),
+                            ("id", Value::String(id)) if !self.uuids.contains_key(id) => {
+                                json!(self.event_id(id))
+                            }
+                            _ => self.apply(x),
+                        };
+                        (k.clone(), x)
+                    })
+                    .collect(),
+            ),
+            _ => v.clone(),
+        }
+    }
+
+    fn event_id(&self, id: &str) -> String {
+        let mut ids = self.ids.lock().unwrap();
+        if let Some(p) = ids.get(id) {
+            return p.clone();
+        }
+        let mut n = self.next_id.lock().unwrap();
+        let p = format!("<id:{n}>");
+        *n += 1;
+        ids.insert(id.to_owned(), p.clone());
+        p
+    }
+}
+
+/// Frames in a key-order independent order (the baseline sorts them).
+fn sorted(mut v: Vec<Value>) -> Vec<Value> {
+    fn canon(v: &Value) -> String {
+        match v {
+            Value::Object(m) => {
+                let mut keys: Vec<_> = m.iter().collect();
+                keys.sort_by_key(|(k, _)| *k);
+                let inner: Vec<String> = keys
+                    .iter()
+                    .map(|(k, x)| format!("{k:?}:{}", canon(x)))
+                    .collect();
+                format!("{{{}}}", inner.join(","))
+            }
+            Value::Array(a) => format!("[{}]", a.iter().map(canon).collect::<Vec<_>>().join(",")),
+            _ => v.to_string(),
+        }
+    }
+    v.sort_by_key(canon);
+    v
+}
+
+async fn session_token(pool: &PgPool, token: &str, user: &str) {
+    let now = chrono::Utc::now();
+    let iso =
+        |d: chrono::DateTime<chrono::Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let value = json!({
+        "userId": user, "username": "conformance_user", "isAdmin": true,
+        "createdAt": iso(now), "expiresAt": iso(now + chrono::Duration::hours(1)),
+        "lastActivityAt": iso(now),
+    });
+    sqlx::query(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')",
+    )
+    .bind(session_cache_key(token))
+    .bind(value.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+struct Front {
+    addr: SocketAddr,
+    state: Arc<AppState>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+async fn front(pool: &PgPool, env: &[(&str, &str)]) -> Front {
+    let env: Env = env
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["gateway".into()])
+            .with_native(Native::new(pool.clone(), env)),
+    );
+    let app = router(Arc::clone(&state));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    Front {
+        addr,
+        state,
+        server,
+    }
+}
+
+/// A signed-in socket subscribed to `*`, past its `permission.pending`.
+async fn open(f: &Front, token: &str, got: &mut Vec<Value>) -> Ws {
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{}/gateway", f.addr))
+        .await
+        .unwrap();
+    send(
+        &mut ws,
+        json!({"type": "auth", "method": "session_token", "credentials": {"token": token},
+               "clientType": "webchat", "clientVersion": "1.0.0"}),
+    )
+    .await;
+    send(&mut ws, json!({"type": "subscribe", "patterns": ["*"]})).await;
+    until(&mut ws, got, |v| v["type"] == "permission.pending").await;
+    ws
+}
+
+async fn send(ws: &mut Ws, v: Value) {
+    ws.send(Message::Text(v.to_string().into())).await.unwrap();
+}
+
+async fn until(ws: &mut Ws, got: &mut Vec<Value>, done: impl Fn(&Value) -> bool) -> Value {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let Ok(Some(Ok(next))) = tokio::time::timeout_at(deadline, ws.next()).await else {
+            panic!("no awaited frame; got {got:?}");
+        };
+        if let Message::Text(t) = next {
+            let v: Value = serde_json::from_str(&t).unwrap();
+            got.push(v.clone());
+            if done(&v) {
+                return v;
+            }
+        }
+    }
+}
+
+/// `settle`: everything sent before the pong has arrived; the pong is not
+/// kept (the baseline filters nothing, but its sockets close after it).
+async fn settle(ws: &mut Ws, got: &mut Vec<Value>) {
+    send(ws, json!({"type": "ping"})).await;
+    until(ws, got, |v| v["type"] == "pong").await;
+    got.retain(|v| v["type"] != "pong");
+}
+
+/// What the baseline keeps of a socket: frames other than `auth_ok`.
+fn kept(got: &[Value], norm: &Norm) -> Vec<Value> {
+    sorted(
+        got.iter()
+            .filter(|v| v["type"] != "auth_ok")
+            .map(|v| norm.apply(v))
+            .collect(),
+    )
+}
+
+fn expected(n: usize) -> Vec<Value> {
+    sorted(
+        baseline_socket(n)
+            .into_iter()
+            .filter(|v| v["type"] != "auth_ok")
+            .collect(),
+    )
+}
+
+async fn eventually(cond: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !cond() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "condition not reached"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn world() -> (common::Pg, PgPool) {
+    let (pg, _, pool) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username, is_admin) VALUES ('{ADMIN}', 'conformance_user', true),
+           ('{BOB}', 'bob', false);
+         INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind) VALUES
+           ('{ADMIN}', 'default', 'Default', 'default', true, 'personal'),
+           ('{BOB}', 'default', 'Default', 'default-b', true, 'personal');
+         INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{SESSION}', '{ADMIN}', 'webchat', 'w');"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|e| panic!("seed: {e}"));
+    session_token(&pool, "admin-token", ADMIN).await;
+    session_token(&pool, "bob-token", BOB).await;
+    (pg, pool)
+}
+
+#[tokio::test]
+async fn agent_and_session_frames_answer_like_node() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[("MODULES_ENABLED", "voice")]).await;
+
+    // Socket 3: unknown ids for agent.stop, approval.respond, permission.respond.
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    send(&mut ws, json!({"type": "agent.stop", "agentId": MISSING})).await;
+    until(&mut ws, &mut got, |v| v["code"] == "AGENT_NOT_FOUND").await;
+    send(
+        &mut ws,
+        json!({"type": "approval.respond", "requestId": MISSING, "response": "yes", "approved": true}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["type"] == "error").await;
+    send(
+        &mut ws,
+        json!({"type": "permission.respond", "requestId": MISSING, "approved": false}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["code"] == "PERMISSION_ERROR").await;
+    until(&mut ws, &mut got, |v| v["type"] == "permission.pending").await;
+    settle(&mut ws, &mut got).await;
+    assert_eq!(kept(&got, &Norm::new(1)), expected(3));
+    drop(ws);
+
+    // Socket 4: session.stop twice, replay after the first, without a
+    // cursor, and of a missing session.
+    let norm = Norm::new(10);
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    send(
+        &mut ws,
+        json!({"type": "session.stop", "sessionId": SESSION}),
+    )
+    .await;
+    let first = until(&mut ws, &mut got, |v| {
+        v["event"]["type"] == "session.stopped"
+    })
+    .await;
+    norm.event_id(first["event"]["id"].as_str().unwrap());
+    send(
+        &mut ws,
+        json!({"type": "session.stop", "sessionId": SESSION}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| {
+        v["event"]["type"] == "session.stopped"
+    })
+    .await;
+    send(
+        &mut ws,
+        json!({"type": "replay", "sessionId": SESSION, "afterEventId": first["event"]["id"]}),
+    )
+    .await;
+    let replay = until(&mut ws, &mut got, |v| v["type"] == "replay").await;
+    assert_eq!(replay["gap"], false);
+    send(&mut ws, json!({"type": "replay", "sessionId": SESSION})).await;
+    until(&mut ws, &mut got, |v| v["type"] == "replay").await;
+    send(
+        &mut ws,
+        json!({"type": "replay", "sessionId": MISSING, "afterEventId": first["event"]["id"]}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["code"] == "SESSION_NOT_FOUND").await;
+    settle(&mut ws, &mut got).await;
+    assert_eq!(kept(&got, &norm), expected(4));
+    drop(ws);
+
+    // Socket 5, without its chat.steer: another user is refused.
+    let mut got = vec![];
+    let mut ws = open(&f, "bob-token", &mut got).await;
+    send(
+        &mut ws,
+        json!({"type": "session.stop", "sessionId": SESSION}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["type"] == "error").await;
+    send(
+        &mut ws,
+        json!({"type": "replay", "sessionId": SESSION, "afterEventId": "x"}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["type"] == "error").await;
+    settle(&mut ws, &mut got).await;
+    let want: Vec<Value> = expected(5)
+        .into_iter()
+        .filter(|v| v.get("sessionId").is_none())
+        .collect();
+    assert_eq!(kept(&got, &Norm::new(1)), want);
+    drop(ws);
+
+    // Socket 8: voice.set on, off, and off for a session not held: no frame.
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    for (sid, on) in [(SESSION, true), (SESSION, false), (MISSING, false)] {
+        send(
+            &mut ws,
+            json!({"type": "voice.set", "sessionId": sid, "on": on}),
+        )
+        .await;
+    }
+    settle(&mut ws, &mut got).await;
+    assert_eq!(kept(&got, &Norm::new(1)), expected(8));
+    let handler = f.state.gateway_handler().unwrap();
+    // The frames' tails are async: the pong does not wait for them.
+    eventually(|| !handler.voice_mode(SESSION, ADMIN)).await;
+    send(
+        &mut ws,
+        json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+    )
+    .await;
+    eventually(|| handler.voice_mode(SESSION, ADMIN)).await;
+    // Closing the only connection holding it takes the session out.
+    ws.close(None).await.unwrap();
+    eventually(|| !handler.voice_mode(SESSION, ADMIN)).await;
+
+    // Socket 13: remote.frame while visiting is off.
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    send(
+        &mut ws,
+        json!({"type": "remote.frame", "remoteSpaceId": MISSING, "frame": {"type": "ping"}}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["type"] == "remote.event").await;
+    settle(&mut ws, &mut got).await;
+    assert_eq!(kept(&got, &Norm::new(1)), expected(13));
+}
+
+#[tokio::test]
+async fn voice_off_scoped_tokens_and_unported_frames() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    // Voice module off: refused before anything changes.
+    send(
+        &mut ws,
+        json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+    )
+    .await;
+    let off = until(&mut ws, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(
+        off,
+        json!({"type": "error", "code": "FORBIDDEN", "message": "Voice is switched off on this install"})
+    );
+    // Visiting is off: refused before any pointer row is read.
+    send(
+        &mut ws,
+        json!({"type": "remote.frame", "remoteSpaceId": MISSING, "frame": {"type": "room.post", "roomId": MISSING, "content": "hi"}}),
+    )
+    .await;
+    let refused = until(&mut ws, &mut got, |v| v["type"] == "remote.event").await;
+    assert_eq!(refused["event"]["code"], "FORBIDDEN");
+    // No chat service installed yet, and the command registry is unported.
+    for t in ["chat.interject", "command"] {
+        send(
+            &mut ws,
+            json!({"type": t, "sessionId": SESSION, "content": "x", "name": "help"}),
+        )
+        .await;
+        let e = until(&mut ws, &mut got, |v| v["type"] == "error").await;
+        assert_eq!(e["code"], "NO_HANDLER", "{t}: {e}");
+    }
+}
+
+/// Records what reaches the chat service.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Value>>);
+
+impl ChatFrames for Recorder {
+    fn chat_send(
+        self: Arc<Self>,
+        conn: ChatConnection,
+        send: ChatSend,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async move {
+            let v = json!({"send": send.session_id, "mode": send.mode, "turn": send.turn_id,
+                           "files": send.has_files, "user": conn.user_id});
+            self.0.lock().unwrap().push(v.clone());
+            reply(json!({"type": "chat.delivery", "seen": v}));
+        })
+    }
+
+    fn chat_interject(
+        self: Arc<Self>,
+        _conn: ChatConnection,
+        session_id: String,
+        content: String,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async move {
+            reply(
+                json!({"type": "chat.delivery", "seen": {"interject": session_id, "content": content}}),
+            );
+        })
+    }
+}
+
+#[tokio::test]
+async fn chat_frames_reach_the_installed_service() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    f.state
+        .gateway_handler()
+        .unwrap()
+        .set_chat(Arc::new(Recorder::default()));
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    send(
+        &mut ws,
+        json!({"type": "chat.steer", "sessionId": SESSION, "content": "go", "mode": "steer"}),
+    )
+    .await;
+    let steer = until(&mut ws, &mut got, |v| v["type"] == "chat.delivery").await;
+    assert_eq!(
+        steer["seen"],
+        json!({"send": SESSION, "mode": "steer", "turn": null, "files": false, "user": ADMIN})
+    );
+    send(
+        &mut ws,
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "hi", "turnId": "t1"}),
+    )
+    .await;
+    let sent = until(&mut ws, &mut got, |v| v["type"] == "chat.delivery").await;
+    assert_eq!(sent["seen"]["turn"], "t1");
+    send(
+        &mut ws,
+        json!({"type": "chat.interject", "sessionId": SESSION, "content": "q?"}),
+    )
+    .await;
+    let side = until(&mut ws, &mut got, |v| v["type"] == "chat.delivery").await;
+    assert_eq!(side["seen"], json!({"interject": SESSION, "content": "q?"}));
+}
+
+#[tokio::test]
+async fn scoped_connection_refusal_preserves_chat_correlation() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let recorder = Arc::new(Recorder::default());
+    f.state
+        .gateway_handler()
+        .unwrap()
+        .set_chat(recorder.clone());
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    let connection = gateway.connections_by_user(ADMIN).pop().unwrap();
+    // Isolate WS6 dispatch policy from credential validation.
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:read".into()];
+    });
+    for turn in [Some("turn-1"), Some("t"), Some(""), None] {
+        let mut frame = json!({"type": "chat.send", "sessionId": SESSION, "content": "hello"});
+        if let Some(turn) = turn {
+            frame["turnId"] = json!(turn);
+        }
+        send(&mut ws, frame).await;
+        let error = until(&mut ws, &mut got, |v| v["type"] == "error").await;
+        let mut expected = json!({"type": "error", "code": "FORBIDDEN",
+            "message": "API token missing required scope \"api:chat\"", "sessionId": SESSION});
+        if turn == Some("") {
+            expected["code"] = json!("INVALID_MESSAGE");
+            expected["message"] = json!(
+                "Invalid message: turnId — Too small: expected string to have >=1 characters"
+            );
+        }
+        if let Some(turn) = turn {
+            expected["turnId"] = json!(turn);
+        }
+        assert_eq!(error, expected);
+    }
+    for kind in ["chat.steer", "chat.interject"] {
+        send(
+            &mut ws,
+            json!({"type": kind, "sessionId": SESSION, "content": "hello"}),
+        )
+        .await;
+        let error = until(&mut ws, &mut got, |v| v["type"] == "error").await;
+        assert_eq!(error["code"], "FORBIDDEN");
+        assert!(error.get("sessionId").is_none());
+        assert!(error.get("turnId").is_none());
+    }
+    assert!(recorder.0.lock().unwrap().is_empty());
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:chat".into()];
+    });
+    send(
+        &mut ws,
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "allowed"}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| v["type"] == "chat.delivery").await;
+    assert_eq!(recorder.0.lock().unwrap().len(), 1);
+}
+
+/// Carried room posts are passthrough: scope checks must preserve JSON types
+/// before dispatch, including falsey but non-null inline UI values.
+#[tokio::test]
+async fn carried_room_post_scope_checks_preserve_json_types_over_socket() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    let connection = gateway.connections_by_user(ADMIN).pop().unwrap();
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:read".into()];
+    });
+
+    let mut cases = vec![(json!({"addressed": true}), false)];
+    for content in [
+        json!(null),
+        json!(false),
+        json!(true),
+        json!(0),
+        json!([]),
+        json!({}),
+    ] {
+        cases.push((json!({"content": content, "addressed": true}), false));
+    }
+    for (content, blocked) in [
+        ("", true),
+        ("hello", true),
+        ("/help", false),
+        (" 	/help", false),
+    ] {
+        cases.push((json!({"content": content, "addressed": true}), blocked));
+    }
+    for addressed in [json!(null), json!(false), json!(1), json!("true")] {
+        cases.push((json!({"content": "hello", "addressed": addressed}), false));
+    }
+    cases.push((json!({"content": "@octipus help"}), true));
+    cases.push((json!({"content": "hello", "inlineUi": null}), false));
+    for inline_ui in [json!(false), json!(0), json!(""), json!([]), json!({})] {
+        // Any non-null inlineUi independently asks for api:chat, even
+        // with non-string content or a slash command.
+        cases.push((json!({"content": 0, "inlineUi": inline_ui}), true));
+        cases.push((json!({"content": "/help", "inlineUi": inline_ui}), true));
+    }
+
+    for (mut inner, blocked) in cases {
+        inner["type"] = json!("room.post");
+        inner["roomId"] = json!(MISSING);
+        let frame = json!({"type": "remote.frame", "remoteSpaceId": MISSING, "frame": inner});
+        send(&mut ws, frame.clone()).await;
+        let reply = until(&mut ws, &mut got, |v| {
+            v["type"] == "error" || v["type"] == "remote.event"
+        })
+        .await;
+        let expected = if blocked {
+            json!({"type": "error", "code": "FORBIDDEN",
+                "message": r#"API token missing required scope "api:chat""#})
+        } else {
+            json!({"type": "remote.event", "remoteSpaceId": MISSING,
+                "event": {"type": "error", "code": "FORBIDDEN",
+                    "message": "This install does not join spaces on other installs (federation.mode)"}})
+        };
+        assert_eq!(reply, expected, "{frame}");
+    }
+    // Same agent-driving frame reaches remote dispatch once scope is granted.
+    gateway.with_context(&connection.connection_id, |c| {
+        c.scopes = vec!["api:chat".into()];
+    });
+    send(
+        &mut ws,
+        json!({"type": "remote.frame", "remoteSpaceId": MISSING,
+        "frame": {"type": "room.post", "content": "hello", "addressed": true}}),
+    )
+    .await;
+    let reply = until(&mut ws, &mut got, |v| {
+        v["type"] == "error" || v["type"] == "remote.event"
+    })
+    .await;
+    assert_eq!(reply["type"], "remote.event");
+    assert_eq!(reply["event"]["code"], "FORBIDDEN");
+    ws.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn voice_switch_and_close_preserve_another_connections_hold() {
+    let (_pg, pool) = world().await;
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $2::uuid, 'webchat', 'second')")
+        .bind(MISSING).bind(ADMIN).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $1::uuid, 'webchat', 'foreign')")
+        .bind(BOB).execute(&pool).await.unwrap();
+    let f = front(&pool, &[("MODULES_ENABLED", "voice")]).await;
+    let handler = f.state.gateway_handler().unwrap();
+    let mut got = vec![];
+    let mut first = open(&f, "admin-token", &mut got).await;
+    let mut second = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    for ws in [&mut first, &mut second] {
+        send(
+            ws,
+            json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+        )
+        .await;
+    }
+    eventually(|| {
+        gateway
+            .connections_by_user(ADMIN)
+            .iter()
+            .filter(|c| c.voice_session_id.as_deref() == Some(SESSION))
+            .count()
+            == 2
+    })
+    .await;
+    send(
+        &mut first,
+        json!({"type": "voice.set", "sessionId": MISSING, "on": true}),
+    )
+    .await;
+    eventually(|| handler.voice_mode(MISSING, ADMIN)).await;
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    // Switching and closing one socket cannot clear another socket's hold.
+    first.close(None).await.unwrap();
+    eventually(|| !handler.voice_mode(MISSING, ADMIN)).await;
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    // An off frame for another owned session must leave the active hold alone.
+    send(
+        &mut second,
+        json!({"type": "voice.set", "sessionId": MISSING, "on": false}),
+    )
+    .await;
+    send(
+        &mut second,
+        json!({"type": "voice.set", "sessionId": BOB, "on": true}),
+    )
+    .await;
+    let error = until(&mut second, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "SESSION_NOT_FOUND");
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    send(
+        &mut second,
+        json!({"type": "voice.set", "sessionId": SESSION, "on": false}),
+    )
+    .await;
+    eventually(|| !handler.voice_mode(SESSION, ADMIN)).await;
+    assert!(!handler.voice_mode(MISSING, ADMIN));
+    second.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn permission_response_enforces_owner_expiry_and_single_resolution() {
+    let (_pg, pool) = world().await;
+    let ids = [
+        "11111111-1111-4111-8111-111111111111",
+        "33333333-3333-4333-8333-333333333333",
+    ];
+    for (id, hours) in [(ids[0], 1), (ids[1], -1)] {
+        sqlx::query("INSERT INTO permission_requests (id, user_id, agent_id, session_id, skill_id, action, context, expires_at) VALUES ($1::uuid, $2::uuid, 'agent-test', $3::uuid, 'shell', 'execute', '{}'::jsonb, now() + make_interval(hours => $4))")
+            .bind(id).bind(ADMIN).bind(SESSION).bind(hours).execute(&pool).await.unwrap();
+    }
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut bob = open(&f, "bob-token", &mut got).await;
+    send(
+        &mut bob,
+        json!({"type": "permission.respond", "requestId": ids[0], "approved": true}),
+    )
+    .await;
+    let error = until(&mut bob, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "PERMISSION_ERROR");
+    until(&mut bob, &mut got, |v| v["type"] == "permission.pending").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(ids[0])
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "pending");
+    let mut admin = open(&f, "admin-token", &mut got).await;
+    send(
+        &mut admin,
+        json!({"type": "permission.respond", "requestId": ids[1], "approved": true}),
+    )
+    .await;
+    let error = until(&mut admin, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "PERMISSION_ERROR");
+    until(&mut admin, &mut got, |v| v["type"] == "permission.pending").await;
+    send(&mut admin, json!({"type": "permission.respond", "requestId": ids[0], "approved": true, "resolution": "once"})).await;
+    // Poll durable state: a pong does not wait for asynchronous permission work.
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let row: (String, Option<String>, Option<String>) = sqlx::query_as("SELECT status, resolved_by::text, resolution FROM permission_requests WHERE id = $1::uuid")
+                .bind(ids[0]).fetch_one(&pool).await.unwrap();
+            if row.0 == "approved" {
+                assert_eq!(row.1.as_deref(), Some(ADMIN));
+                assert_eq!(row.2.as_deref(), Some("once"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    send(
+        &mut admin,
+        json!({"type": "permission.respond", "requestId": ids[0], "approved": false}),
+    )
+    .await;
+    let error = until(&mut admin, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(error["code"], "PERMISSION_ERROR");
+    until(&mut admin, &mut got, |v| v["type"] == "permission.pending").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(ids[0])
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "approved");
+}
+
+#[tokio::test]
+async fn ping_round_trip_benchmark() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let mut samples = Vec::new();
+    for _ in 0..32 {
+        let start = std::time::Instant::now();
+        send(&mut ws, json!({"type": "ping"})).await;
+        until(&mut ws, &mut got, |v| v["type"] == "pong").await;
+        samples.push(start.elapsed());
+    }
+    samples.sort();
+    eprintln!(
+        "gateway ping RTT, 32 sequential samples: p50={:?}, p95={:?}, max={:?}",
+        samples[15], samples[30], samples[31]
+    );
+    // WAIT is a liveness bound, not a hardware-sensitive performance threshold.
+    assert!(samples[31] < WAIT);
+    ws.close(None).await.unwrap();
+}
+
+/// A close that lands while `voice.set` awaits its session and settings
+/// checks leaves no voice hold behind (review finding on 8c503d55).
+#[tokio::test]
+async fn voice_on_racing_close_leaves_no_hold() {
+    use octipus_api::gateway::MessageHandler;
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[("MODULES_ENABLED", "voice")]).await;
+    let handler = f.state.gateway_handler().unwrap();
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let gateway = f.state.gateway().unwrap();
+    let context = gateway.connections_by_user(ADMIN).pop().unwrap();
+    // Built, not polled: the frame's awaits run only after the close.
+    let pending = handler
+        .handle(
+            gateway,
+            &context.connection_id,
+            &context,
+            json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+        )
+        .unwrap();
+    gateway.handle_close(&context.connection_id, Some(1000), Some("race"));
+    assert!(gateway.connections_by_user(ADMIN).is_empty());
+    pending.await.unwrap();
+    assert!(!handler.voice_mode(SESSION, ADMIN));
+    ws.close(None).await.ok();
+}
+
+/// Queued voice frames from a closed socket cannot create a new hold or
+/// disturb a live peer's hold. Build the futures before closing so FIFO
+/// dispatch and the close hook run in a deterministic order.
+#[tokio::test]
+async fn queued_voice_switch_after_close_preserves_live_peer() {
+    use octipus_api::gateway::MessageHandler;
+    let (_pg, pool) = world().await;
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $2::uuid, 'webchat', 'second')")
+        .bind(MISSING).bind(ADMIN).execute(&pool).await.unwrap();
+    let f = front(&pool, &[("MODULES_ENABLED", "voice")]).await;
+    let handler = f.state.gateway_handler().unwrap();
+    let gateway = f.state.gateway().unwrap();
+    let mut got = vec![];
+    let mut first = open(&f, "admin-token", &mut got).await;
+    let mut second = open(&f, "admin-token", &mut got).await;
+    let contexts = gateway.connections_by_user(ADMIN);
+    assert_eq!(contexts.len(), 2);
+    for context in &contexts {
+        handler
+            .handle(
+                gateway,
+                &context.connection_id,
+                context,
+                json!({"type": "voice.set", "sessionId": SESSION, "on": true}),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+    }
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    let closing = &contexts[0];
+    let pending_on = handler
+        .handle(
+            gateway,
+            &closing.connection_id,
+            closing,
+            json!({"type": "voice.set", "sessionId": MISSING, "on": true}),
+        )
+        .unwrap();
+    let pending_off = handler
+        .handle(
+            gateway,
+            &closing.connection_id,
+            closing,
+            json!({"type": "voice.set", "sessionId": MISSING, "on": false}),
+        )
+        .unwrap();
+    gateway.handle_close(&closing.connection_id, Some(1000), Some("queued switch"));
+    pending_on.await.unwrap();
+    pending_off.await.unwrap();
+    assert!(!handler.voice_mode(MISSING, ADMIN));
+    assert!(handler.voice_mode(SESSION, ADMIN));
+    let live = gateway.connections_by_user(ADMIN);
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].voice_session_id.as_deref(), Some(SESSION));
+    gateway.handle_close(&live[0].connection_id, Some(1000), Some("last holder"));
+    assert!(!handler.voice_mode(SESSION, ADMIN));
+    assert!(!handler.voice_mode(MISSING, ADMIN));
+    assert!(gateway.connections_by_user(ADMIN).is_empty());
+    first.close(None).await.ok();
+    second.close(None).await.ok();
+}

@@ -124,7 +124,7 @@ for (const op of ops) {
       break;
     case 'release': { const r = release as (() => void) | null; release = null; r?.(); break; }
     case 'mark': markUserChanged(op.user); break;
-    case 'count': break;
+    case 'count': case 'list': break;
     default: throw new Error(`unknown op ${op.op}`);
   }
   await settle();
@@ -137,6 +137,7 @@ for (const op of ops) {
     closes: Object.fromEntries(closes),
     audit: [...audit],
     count: [count.total, count.authenticated, count.preAuth],
+    ...(op.op === 'list' ? { active: hub.connectionManager.getActiveConnections().map(c => c.connectionId) } : {}),
   });
 }
 process.stdout.write(`${JSON.stringify({ results: out, ids: Object.fromEntries(ids) })}\n`);

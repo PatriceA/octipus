@@ -163,4 +163,12 @@ export const SCENARIOS: Scenario[] = [
   // heartbeat, webhooks, openai-compat, search, context-hooks, hooks and artifact-SDK operation plus the /federation
   // refusal (docs/handoffs/f8c2c666.md). On voice-recording's fresh stack after admin-recording; last.
   { name: 'remaining-recording', load: async () => [(await import('./remaining-scenario.ts')).testRemainingRecording] },
+  // Record-only (3j-3b-5): every chat, sessions, agents, swarm, gateway, roles, tools and topics operation; served by
+  // the dark Rust routes when OCTIPUS_RUST_DARK_GROUPS names them (docs/handoffs/7da3a509.md). On voice-recording's
+  // fresh stack after remaining-recording; last.
+  { name: 'agents-recording', load: async () => [(await import('./agents-scenario.ts')).testAgentsRecording] },
+  // Record-only (3j-3b-6): every artifacts, a, __artifacts__ and pipelines operation, with a seeded shared space and
+  // seeded pipeline rows; served by the dark Rust routes when OCTIPUS_RUST_DARK_GROUPS names them
+  // (docs/handoffs/e261bee9.md). On voice-recording's fresh stack after agents-recording; last.
+  { name: 'artifacts-recording', load: async () => [(await import('./artifacts-scenario.ts')).testArtifactsRecording] },
 ];

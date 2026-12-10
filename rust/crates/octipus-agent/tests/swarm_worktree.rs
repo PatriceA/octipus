@@ -584,42 +584,99 @@ fn cwd_override_accepts_only_direct_children_of_root() {
     );
 }
 
-/// Drive `create_worktree` until git has created the tree, then drop the
-/// future without polling it again (a cancelled child spawn).
-async fn cancel_after_git_add(repo: &Path, root: &Path, id: &str) -> PathBuf {
-    use std::future::Future;
-    use std::task::{Context, Poll, Waker};
-    let path = root.join(id);
+/// Commit `gate.txt` under a smudge filter that holds every checkout of it:
+/// the filter writes to the `started` FIFO, then blocks until a line is
+/// written to `release`. A `git worktree add` (its forked `reset --hard`)
+/// therefore stays in flight, holding the new tree's index lock, for exactly
+/// as long as the test wants, with no timing involved.
+fn gate_checkout(repo: &Path) -> (PathBuf, PathBuf) {
+    let base = repo.parent().unwrap();
+    let (started, release) = (base.join("started"), base.join("release"));
+    for fifo in [&started, &release] {
+        let ok = Command::new("mkfifo").arg(fifo).status().unwrap().success();
+        assert!(ok, "mkfifo {}", fifo.display());
+    }
+    std::fs::write(repo.join(".gitattributes"), "gate.txt filter=gate\n").unwrap();
+    std::fs::write(repo.join("gate.txt"), "gate\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "gate"]);
+    let smudge = format!(
+        "echo > '{}'; read _ < '{}'; cat",
+        started.display(),
+        release.display()
+    );
+    git(repo, &["config", "filter.gate.smudge", &smudge]);
+    (started, release)
+}
+
+/// Drop `create_worktree` while git is checking the tree out (a cancelled
+/// child spawn), then let git finish and wait until ownership is released.
+async fn cancel_mid_checkout(
+    repo: &Path,
+    root: &Path,
+    id: &str,
+    gate: &(PathBuf, PathBuf),
+    check_reaper: bool,
+) -> PathBuf {
+    let (started, release) = gate.clone();
     let mut fut = Box::pin(create_worktree(repo, id, Some(root), false, None));
-    let mut cx = Context::from_waker(Waker::noop());
-    let added = || {
-        Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&path)
-            .output()
-            .is_ok_and(|o| o.status.success())
+    let wait = started.clone();
+    let mut entered = tokio::task::spawn_blocking(move || std::fs::read(wait));
+    tokio::select! {
+        r = &mut fut => {
+            // Unblock the FIFO reader so the runtime can shut down.
+            std::fs::write(&started, "").unwrap();
+            panic!("create finished before the checkout gate: {r:?}");
+        }
+        r = &mut entered => { r.unwrap().unwrap(); }
+    }
+    drop(fut);
+    // git still writes the tree: the reaper must keep treating it as owned.
+    // Read before releasing the gate so a failure leaves no git blocked.
+    let owned = (
+        is_worktree_live(id),
+        root.join(format!("{id}.pid")).exists(),
+    );
+    let index_lock = repo.join(".git/worktrees").join(id).join("index.lock");
+    let locked = index_lock.exists();
+    // Exercise the real reaper while checkout is blocked, but never let a
+    // broken ownership assertion strand git behind the FIFO.
+    let reaped = if check_reaper && owned == (true, true) {
+        Some(reap_stale_worktrees(root, Duration::ZERO, None).await)
+    } else {
+        None
     };
-    for _ in 0..1000 {
-        if path.join(".git").exists() && added() {
+    tokio::task::spawn_blocking(move || std::fs::write(release, "go\n"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(owned, (true, true), "{id} released while git still runs");
+    assert!(locked, "checkout gate must hold the index lock");
+    if let Some(reaped) = reaped {
+        assert!(
+            reaped.pruned.is_empty() && reaped.reported.is_empty(),
+            "reaper judged an in-flight checkout: {reaped:?}"
+        );
+    }
+    // Wait for a state, not a duration: ownership goes once git has exited.
+    for _ in 0..6000 {
+        if !is_worktree_live(id) {
             break;
         }
-        assert!(
-            matches!(fut.as_mut().poll(&mut cx), Poll::Pending),
-            "create finished before cancel"
-        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(added(), "git never created {}", path.display());
-    assert!(is_worktree_live(id));
-    drop(fut);
-    path
+    assert!(!is_worktree_live(id), "{id} ownership never released");
+    assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
+    assert!(!index_lock.exists(), "{id} released before index unlock");
+    root.join(id)
 }
 
 #[tokio::test]
 async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
     let (_t, repo, root) = setup();
-    let clean = cancel_after_git_add(&repo, &root, "cancel1").await;
-    let worked = cancel_after_git_add(&repo, &root, "cancel2").await;
+    let gate = gate_checkout(&repo);
+    let clean = cancel_mid_checkout(&repo, &root, "cancel1", &gate, true).await;
+    let worked = cancel_mid_checkout(&repo, &root, "cancel2", &gate, false).await;
     for id in ["cancel1", "cancel2"] {
         assert!(!is_worktree_live(id), "{id} still owned");
         assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
@@ -635,4 +692,178 @@ async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
     assert_eq!(out.reported[0].id, "cancel2");
     assert!(!clean.exists() && !branch_exists(&repo, "octipus/cancel1"));
     assert!(worked.join("w.txt").exists() && branch_exists(&repo, "octipus/cancel2"));
+}
+
+#[tokio::test]
+async fn cancelled_create_preserves_uncommitted_child_work() {
+    let (_t, repo, root) = setup();
+    let gate = gate_checkout(&repo);
+    let path = cancel_mid_checkout(&repo, &root, "cancel-dirty", &gate, true).await;
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    std::fs::write(path.join("a.txt"), "child edit\n").unwrap();
+    std::fs::write(path.join("untracked.txt"), "child draft\n").unwrap();
+
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert!(out.pruned.is_empty(), "{out:?}");
+    assert_eq!(out.reported.len(), 1, "{out:?}");
+    assert_eq!(out.reported[0].id, "cancel-dirty");
+    assert_eq!(out.reported[0].reason, "uncommitted changes");
+    assert_eq!(
+        std::fs::read_to_string(path.join("a.txt")).unwrap(),
+        "child edit\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(path.join("untracked.txt")).unwrap(),
+        "child draft\n"
+    );
+    assert_eq!(git(&path, &["rev-parse", "HEAD"]), head);
+    assert!(branch_exists(&repo, "octipus/cancel-dirty"));
+
+    // Save the abandoned work, then prove the ordinary finish/merge path can
+    // recover it and remove the temporary worktree without a stale lock.
+    git(&repo, &["config", "--unset", "filter.gate.smudge"]);
+    let h = octipus_agent::swarm::WorktreeHandle {
+        id: "cancel-dirty".into(),
+        repo_root: repo.clone(),
+        path: path.clone(),
+        branch: "octipus/cancel-dirty".into(),
+        base_sha: head,
+    };
+    assert_eq!(
+        finish_worktree(&h, true, None, None).await.unwrap().merge,
+        MergeOutcome::Merged
+    );
+    assert!(
+        remove_worktree(&h.id, &repo, &path, &h.branch, true)
+            .await
+            .removed
+    );
+    assert!(!path.exists());
+    assert_eq!(
+        std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "child edit\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("untracked.txt")).unwrap(),
+        "child draft\n"
+    );
+}
+
+#[tokio::test]
+async fn cancelled_create_releases_owner_when_checkout_fails() {
+    let (_t, repo, root) = setup();
+    let gate = gate_checkout(&repo);
+    let smudge = git(&repo, &["config", "--get", "filter.gate.smudge"]);
+    git(
+        &repo,
+        &["config", "filter.gate.smudge", &format!("{smudge}; exit 1")],
+    );
+    git(&repo, &["config", "filter.gate.required", "true"]);
+    let path = cancel_mid_checkout(&repo, &root, "cancel-failed", &gate, true).await;
+    // Git rolls back the failed checkout itself but retains the new branch.
+    // The detached task must still await that rollback before releasing its
+    // owner, with no phantom worktree for the reaper to report.
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert!(out.pruned.is_empty() && out.reported.is_empty(), "{out:?}");
+    assert!(!path.exists());
+    assert!(!repo.join(".git/worktrees/cancel-failed").exists());
+    assert_eq!(
+        git(&repo, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    assert!(branch_exists(&repo, "octipus/cancel-failed"));
+    assert_eq!(
+        git(&repo, &["rev-parse", "octipus/cancel-failed"]),
+        git(&repo, &["rev-parse", "HEAD"])
+    );
+
+    // Remove only the unchanged test branch, fix the filter, and reuse the
+    // same id to prove cancellation left neither an owner nor a Git lock.
+    git(&repo, &["branch", "-d", "octipus/cancel-failed"]);
+    git(&repo, &["config", "--unset", "filter.gate.smudge"]);
+    git(&repo, &["config", "--unset", "filter.gate.required"]);
+    let h = create_worktree(&repo, "cancel-failed", Some(&root), false, None)
+        .await
+        .unwrap();
+    assert!(is_worktree_live(&h.id));
+    release_worktree(&h.id);
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert_eq!(out.pruned, ["cancel-failed"]);
+    assert!(out.reported.is_empty(), "{out:?}");
+    assert!(!path.exists());
+    assert!(!branch_exists(&repo, "octipus/cancel-failed"));
+}
+
+/// Is `pid` gone or a zombie, i.e. no longer able to write anything?
+#[cfg(target_os = "linux")]
+fn exited(pid: &str) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| {
+        s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z'))
+    })
+}
+
+/// A checkout that hangs past the mutate timeout: git's leader is killed, but
+/// its forked `reset --hard` (and the smudge filter under it) hold the index
+/// lock too. Ownership must outlive every one of them.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn timed_out_create_releases_ownership_only_after_checkout_dies() {
+    let (_t, repo, root) = setup();
+    let (started, release) = gate_checkout(&repo);
+    let pids = repo.parent().unwrap().join("pids");
+    let smudge = git(&repo, &["config", "--get", "filter.gate.smudge"]);
+    git(
+        &repo,
+        &[
+            "config",
+            "filter.gate.smudge",
+            &format!("echo \"$$ $PPID\" > '{}'; {smudge}", pids.display()),
+        ],
+    );
+    let id = "timeout1";
+    let mut fut = Box::pin(create_worktree(&repo, id, Some(&root), false, None));
+    let mut entered = tokio::task::spawn_blocking(move || std::fs::read(started));
+    tokio::select! {
+        r = &mut fut => panic!("create finished before the checkout gate: {r:?}"),
+        r = &mut entered => { r.unwrap().unwrap(); }
+    }
+    drop(fut);
+    let pids = std::fs::read_to_string(&pids).unwrap();
+    let pids: Vec<&str> = pids.split_whitespace().collect();
+    assert_eq!(pids.len(), 2, "filter and checkout pids: {pids:?}");
+    assert!(is_worktree_live(id));
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(901)).await;
+    tokio::time::resume();
+    // Wait for a state, not a duration: the timeout kills the group.
+    for _ in 0..6000 {
+        if !is_worktree_live(id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let released = !is_worktree_live(id);
+    let alive: Vec<&str> = pids.iter().copied().filter(|p| !exited(p)).collect();
+    // Unblock a surviving filter; O_RDWR never blocks on a reader-less FIFO.
+    if !alive.is_empty() {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&release)
+            .unwrap();
+        f.write_all(b"go\n").unwrap();
+    }
+    assert!(released, "{id} ownership never released after the timeout");
+    assert!(alive.is_empty(), "{id} released while {alive:?} still run");
+    assert!(!root.join(format!("{id}.pid")).exists(), "{id} pid kept");
+    // The killed checkout is rolled back; its branch stays, as when git
+    // rolls back a failed checkout itself.
+    assert!(!root.join(id).exists() && !repo.join(".git/worktrees").join(id).exists());
+    let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
+    assert!(out.pruned.is_empty() && out.reported.is_empty(), "{out:?}");
+    assert!(branch_exists(&repo, "octipus/timeout1"));
 }

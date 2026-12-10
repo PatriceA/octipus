@@ -6,8 +6,8 @@
 //! Not here yet: building the JS bundle (esbuild in Node; the version writer
 //! hands the source back to the caller), the hosted page runtime, data
 //! sources, refresh and cleanup tasks, and gateway events. The artifact
-//! token itself lives in `octipus_security::artifact_token`. Not wired to
-//! routes yet.
+//! token itself lives in `octipus_security::artifact_token`. The dark
+//! `artifacts` REST group (`octipus-api` `routes/artifacts.rs`) uses it.
 
 pub mod csp;
 pub mod render;

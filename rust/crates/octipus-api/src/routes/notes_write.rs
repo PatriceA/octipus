@@ -12,9 +12,10 @@
 //! client: the index, the ghost-link guess and suggestions need one); a
 //! save or capture that touches to-do markers (`^todo-`: a tick reconciles
 //! the note's to-dos, a task write that publishes `tasks.changed` through
-//! Node's gateway, 3j); `GET /notes/{id}` of a note owed to-do ticks (the
-//! heal writes the note); writes carrying a credential template (Node's
-//! policy refusal).
+//! Node's gateway, 3j); `GET /notes/{id}` of a note owed to-do ticks while
+//! an embedding model is configured (the heal's save re-indexes the note;
+//! without one the heal is native, [`note_lines::heal`]); writes carrying a
+//! credential template (Node's policy refusal).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,6 +39,7 @@ use super::notes::{
     opt_str, personal, rows, utf16_len,
 };
 use super::notifications::query_map;
+use super::tasks::note_lines;
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
 
@@ -140,7 +142,7 @@ pub(crate) async fn to_node(
         && !id.contains('/')
         && !STATIC_GETS.contains(&id)
     {
-        return owed_ticks(db, id).await.unwrap_or(true);
+        return owed_ticks(db, id).await.unwrap_or(true) && embedding_on(db).await.unwrap_or(true);
     }
     false
 }
@@ -533,7 +535,7 @@ async fn relink(
 }
 
 /// `deleteForEntity('note', id)`: its edges go, edges to it become ghosts.
-async fn delete_edges(db: &PgPool, id: &str) -> Result<(), Failure> {
+pub(crate) async fn delete_edges(db: &PgPool, id: &str) -> Result<(), Failure> {
     sqlx::query("DELETE FROM knowledge_links WHERE from_type = 'note' AND from_id = $1::uuid")
         .bind(id)
         .execute(db)
@@ -557,7 +559,7 @@ fn purpose(kind: &str) -> &'static str {
 }
 
 /// `deleteChunks`: the note's chunks under every note purpose, by its owner.
-async fn delete_chunks(db: &PgPool, note: &Value) -> Result<(), sqlx::Error> {
+pub(crate) async fn delete_chunks(db: &PgPool, note: &Value) -> Result<(), sqlx::Error> {
     sqlx::query(AssertSqlSafe(format!(
         "DELETE FROM embeddings e WHERE e.purpose IN ('note', 'lesson') AND e.source_id = $1
            AND e.user_id = $2::uuid AND (e.workspace_id = $3::uuid OR {E_NOT_IN_SPACE})"
@@ -598,6 +600,61 @@ async fn reindex(db: &PgPool, note: &Value) -> bool {
         tracing::warn!(%err, note_id = id, "Could not record the note for catch-up indexing");
     }
     false
+}
+
+/// `refreshSpaceNote`: a live space note's body-derived tags, edges and
+/// index from its stored body (the hub calls it on last leave and every
+/// `spaces.docReindexMinutes`). Tags not derived from `previous` are kept.
+/// The body indexed, or None when the note is gone.
+///
+/// ponytail: no `healNoteLines` (owed to-do ticks) and no ghost-link
+/// binding in the space scope; both stay with Node until the space note
+/// writes (`writeSpaceBody`) are native.
+pub(crate) async fn refresh_space_note(
+    db: &PgPool,
+    id: &str,
+    _editor: &str,
+    previous: &str,
+) -> Result<Option<String>, Failure> {
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {ROW_JSON} FROM notes n JOIN workspaces w ON w.id = n.workspace_id
+         WHERE n.id = $1::uuid AND w.kind = 'shared' LIMIT 1"
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some(note) = rows(&row.into_iter().collect::<Vec<_>>())?.pop() else {
+        return Ok(None);
+    };
+    let p = patterns()?;
+    let body = text(&note, "body").to_owned();
+    let (links, parsed) = parse_links(p, strip_frontmatter(p, &body));
+    let (_, before) = parse_links(p, strip_frontmatter(p, previous));
+    let mut tags: Vec<String> = vec![];
+    let kept = note["tags"].as_array().into_iter().flatten();
+    for tag in kept
+        .filter_map(Value::as_str)
+        .filter(|t| !before.iter().any(|b| b == t))
+        .map(str::to_owned)
+        .chain(parsed)
+    {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    let updated: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "UPDATE notes n SET tags = $2, updated_at = now() WHERE n.id = $1::uuid RETURNING {ROW_JSON}"
+    )))
+    .bind(id)
+    .bind(&tags)
+    .fetch_optional(db)
+    .await?;
+    let current = rows(&updated.into_iter().collect::<Vec<_>>())?
+        .pop()
+        .unwrap_or(note);
+    sync_wikilinks(db, &current, &links, &tags, None).await?;
+    reindex(db, &current).await;
+    Ok(Some(body))
 }
 
 /// Deferred re-indexes (`deferIndex`): the newest save of a note wins.
@@ -1336,6 +1393,10 @@ pub(crate) async fn remove(
     let hard = query_map(raw.as_deref())
         .get("hard")
         .is_some_and(|h| h == "true");
+    // Here only when this front's hub owns space notes (`notes::node_scope`).
+    if super::notes_space::in_space(&principal) {
+        return super::notes_space::remove(&state, &principal, &id, hard).await;
+    }
     let s = scope_or_reply!(principal);
     let db = state.db()?;
     let ok = if hard {
@@ -1535,6 +1596,8 @@ pub(crate) async fn one(
 ) -> Result<Reply, Failure> {
     let s = scope_or_reply!(principal);
     let db = state.db()?;
+    // Ticks the note's lines are owed by their to-dos are made first.
+    note_lines::heal(db, s, &id).await;
     let Some(note) = note_by_id(db, s, &id).await? else {
         return Ok(not_found());
     };

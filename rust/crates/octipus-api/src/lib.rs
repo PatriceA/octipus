@@ -15,6 +15,7 @@
 //! guards, rate limits, error shapes and audit shadow; without a database
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
+pub mod collab_host;
 pub mod cron;
 pub mod data_host;
 pub mod gateway;
@@ -25,6 +26,7 @@ pub mod oauth;
 pub mod pipeline;
 mod proxy;
 pub mod reminders;
+pub mod repo_graph;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
@@ -165,6 +167,8 @@ pub struct AppState {
     dark_groups: Vec<String>,
     /// The socket layer, built by [`router`] when a dark group needs it.
     gateway: std::sync::OnceLock<Arc<gateway::Gateway>>,
+    /// The gateway's c2s handler, installed with the gateway.
+    dispatcher: std::sync::OnceLock<Arc<gateway::handlers::Dispatcher>>,
     bridge: Arc<gateway::BrowserBridge>,
 }
 
@@ -189,6 +193,7 @@ impl AppState {
                 std::env::var(gateway::DARK_GROUPS_ENV).ok().as_deref(),
             ),
             gateway: std::sync::OnceLock::new(),
+            dispatcher: std::sync::OnceLock::new(),
             bridge: Arc::default(),
         })
     }
@@ -212,6 +217,13 @@ impl AppState {
     #[must_use]
     pub fn gateway(&self) -> Option<&Arc<gateway::Gateway>> {
         self.gateway.get()
+    }
+
+    /// The gateway's c2s handler, once [`router`] built the gateway over the
+    /// database (install the agent service on it for the chat frames).
+    #[must_use]
+    pub fn gateway_handler(&self) -> Option<&Arc<gateway::handlers::Dispatcher>> {
+        self.dispatcher.get()
     }
 
     /// The browser extension bridge of `/ws/browser-bridge`.
@@ -252,6 +264,127 @@ pub struct NativeRoute {
     /// `<tag>:<path>` sub-group of it); `None` for front-only
     /// endpoints outside `contract/openapi.json` (`/health`, `/metrics`).
     pub group: Option<&'static str>,
+}
+
+/// Routes Rust serves only while `OCTIPUS_RUST_DARK_GROUPS` names their group
+/// (the joint cutover c9764a53 moves them into [`native_routes`]). Not in
+/// `native-routes.json`: without the switch Node answers them.
+// One entry per route, like [`native_routes`].
+#[allow(clippy::too_many_lines)]
+fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
+    let route = |method, path| NativeRoute {
+        method,
+        path,
+        group: Some("tasks"),
+    };
+    let in_group = |method, path, group| NativeRoute {
+        method,
+        path,
+        group: Some(group),
+    };
+    vec![
+        // A request in a space is Node's (`notes::node_scope`) unless the
+        // live document hub is this front's (`gateway` dark too).
+        (
+            in_group("POST", "/api/notes/{id}/merge", "notes"),
+            post(routes::notes_space::handlers::merge),
+        ),
+        (
+            in_group(
+                "POST",
+                "/api/notes/{id}/revisions/{revisionId}/restore",
+                "notes",
+            ),
+            post(routes::notes_space::handlers::restore),
+        ),
+        (
+            in_group("POST", "/api/notes/proposals/{proposalId}/accept", "notes"),
+            post(routes::notes_space::handlers::accept),
+        ),
+        (
+            in_group("POST", "/api/notes/proposals/{proposalId}/reject", "notes"),
+            post(routes::notes_space::handlers::reject),
+        ),
+        (
+            in_group("POST", "/api/skills/reload-mounted", "skills"),
+            post(routes::skills::reload_mounted),
+        ),
+        (
+            route("POST", "/api/tasks/lists"),
+            post(routes::tasks::create_list),
+        ),
+        (
+            route("PATCH", "/api/tasks/lists"),
+            patch(routes::tasks::rename_list),
+        ),
+        (
+            route("DELETE", "/api/tasks/lists"),
+            delete(routes::tasks::delete_list),
+        ),
+        (
+            route("POST", "/api/tasks/lists/move"),
+            post(routes::tasks::move_to_list),
+        ),
+        (
+            route("DELETE", "/api/tasks/{id}"),
+            delete(routes::tasks::delete),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/checkout"),
+            post(routes::tasks::checkout),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/release"),
+            post(routes::tasks::release),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/comments"),
+            post(routes::tasks::comment),
+        ),
+        (route("POST", "/api/tasks"), post(routes::tasks::create)),
+        // SCIM provisioning: deactivation closes the user's sockets on the
+        // Rust gateway and stops their agents here (`setUserActive`).
+        (
+            in_group("GET", "/api/scim/v2/Users", "scim"),
+            get(routes::scim::list_users),
+        ),
+        (
+            in_group("POST", "/api/scim/v2/Users", "scim"),
+            post(routes::scim::create_user),
+        ),
+        (
+            in_group("GET", "/api/scim/v2/Users/{id}", "scim"),
+            get(routes::scim::get_user),
+        ),
+        (
+            in_group("PATCH", "/api/scim/v2/Users/{id}", "scim"),
+            patch(routes::scim::patch_user),
+        ),
+        (
+            in_group("DELETE", "/api/scim/v2/Users/{id}", "scim"),
+            delete(routes::scim::delete_user),
+        ),
+        (
+            in_group("GET", "/api/scim/v2/Groups", "scim"),
+            get(routes::scim::list_groups),
+        ),
+        (
+            route("PATCH", "/api/tasks/{id}"),
+            patch(routes::tasks::update),
+        ),
+        (
+            route("POST", "/api/tasks/{id}/notes"),
+            post(routes::tasks::link_note),
+        ),
+        (
+            route("DELETE", "/api/tasks/{id}/notes/{noteId}"),
+            delete(routes::tasks::unlink_note),
+        ),
+        (
+            route("PUT", "/api/tasks/role-agents"),
+            put(routes::tasks::role_agents),
+        ),
+    ]
 }
 
 /// The native route table: the single source of [`router`]'s native routes and
@@ -802,15 +935,15 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (
             route("GET", "/api/notes/proposals", notes),
-            get(routes::notes::proposals),
+            get(routes::notes_space::handlers::proposals),
         ),
         (
             route("GET", "/api/notes/{id}/revisions", notes),
-            get(routes::notes::revisions),
+            get(routes::notes_space::handlers::revisions),
         ),
         (
             route("GET", "/api/notes/{id}/revisions/{revisionId}", notes),
-            get(routes::notes::revisions),
+            get(routes::notes_space::handlers::one_revision),
         ),
         (
             route("PATCH", "/api/notes/{id}/pin", notes),
@@ -1037,7 +1170,11 @@ pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
 pub fn router(state: Arc<AppState>) -> Router {
     let dark_gateway = state.is_dark("gateway");
     let dark_ws = state.is_dark("ws");
-    if (dark_gateway || dark_ws) && state.gateway.get().is_none() && state.native.is_some() {
+    if let Some(native) = state
+        .native
+        .as_ref()
+        .filter(|_| (dark_gateway || dark_ws) && state.gateway.get().is_none())
+    {
         let backend = Arc::new(gateway::PgBackend::new(&state));
         let max_frame_bytes = std::env::var("GATEWAY_MAX_FRAME_BYTES")
             .ok()
@@ -1049,10 +1186,18 @@ pub fn router(state: Arc<AppState>) -> Router {
         };
         let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
         let gw = gateway::Gateway::new(hub, backend, config);
-        // Space and room frames (3j-3b-4); the other c2s types stay
-        // `NO_HANDLER` until the message-handler item (d402553c).
-        gw.set_message_handler(Arc::new(routes::rooms::RoomFrames::new(&state)));
+        // Every c2s type (d402553c), space and room frames through
+        // `RoomFrames` (3j-3b-4).
+        let _ = state
+            .dispatcher
+            .set(gateway::handlers::install(&state, &gw, native.db.clone()));
         let _ = state.gateway.set(gw);
+    }
+    if dark_gateway
+        && state.is_dark("notes")
+        && let Some(native) = state.native.as_ref()
+    {
+        let _ = native.space_notes.set(());
     }
     let mut dark = Router::new();
     if dark_gateway {
@@ -1060,6 +1205,11 @@ pub fn router(state: Arc<AppState>) -> Router {
     }
     if dark_ws {
         dark = dark.route("/ws/browser-bridge", get(gateway::bridge_socket));
+    }
+    if state.is_dark("voice") {
+        dark = dark
+            .route("/voice", get(routes::voice::voice_socket))
+            .route("/voice/media/{provider}", get(routes::voice::media_socket));
     }
     for (path, handler) in dark_api_routes(&state) {
         let handler = handler
@@ -1070,7 +1220,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             .head(proxy_fallback);
         dark = dark.route(path, handler);
     }
-    let routes = native_routes();
+    let mut routes = native_routes();
+    routes.extend(
+        dark_routes()
+            .into_iter()
+            .filter(|(route, _)| route.group.is_some_and(|g| state.is_dark(g))),
+    );
     let head_paths: Vec<_> = routes
         .iter()
         .filter(|(route, _)| route.method == "HEAD")
@@ -1104,6 +1259,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .method_not_allowed_fallback(proxy_fallback)
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)
+}
+
+/// Save every open live document (`flushAll` at shutdown). Failures are
+/// logged; the edits stay in memory until the process exits.
+pub async fn flush_documents(state: &AppState) {
+    if let Some(docs) = state.gateway_handler().and_then(|d| d.built_docs())
+        && let Err(err) = docs.flush_all().await
+    {
+        tracing::error!(%err, "Saving open live documents at shutdown failed");
+    }
 }
 
 /// The API groups `OCTIPUS_RUST_DARK_GROUPS` turns on (3j-3b-4), served
@@ -1185,6 +1350,29 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
                 "/api/spaces/{id}/memory/{entryId}",
                 delete(r::retract_memory),
             ),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("gateway") {
+        use routes::gateway_routes as g;
+        dark_api.extend([
+            ("/api/gateway/status", get(g::status)),
+            ("/api/gateway/connections", get(g::connections)),
+            ("/api/gateway/events/stats", get(g::event_stats)),
+            ("/api/gateway/adapters", get(g::adapters)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("voice") {
+        dark_api.extend(routes::voice::api_routes());
+    }
+    if state.native.is_some() && state.is_dark("artifacts") {
+        dark_api.extend(routes::artifacts::api_routes());
+    }
+    if state.native.is_some() && state.is_dark("swarm") {
+        use routes::swarm as s;
+        dark_api.extend([
+            ("/api/swarm/nodes", get(s::list)),
+            ("/api/swarm/nodes/{id}", get(s::get_one)),
+            ("/api/swarm/nodes/{id}/cancel", post(s::cancel)),
         ]);
     }
     dark_api
