@@ -943,11 +943,21 @@ impl Dispatcher {
                 voice.remove(&voice_key(session, &ctx.user_id));
             }
         }
-        // Its open documents lose the connection (`connectionClosed`).
-        lock(&self.doc_tails).remove(&ctx.connection_id);
-        if let Some(docs) = self.built_docs() {
+        // Its open documents lose the connection (`connectionClosed`), after
+        // its queued `doc.*` frames: a join still in flight would otherwise
+        // register the closed connection as a peer after the cleanup.
+        let tail = lock(&self.doc_tails).remove(&ctx.connection_id);
+        if self.docs_enabled {
+            let me = self.me.clone();
             let conn = ctx.connection_id.clone();
             tokio::spawn(async move {
+                if let Some(tail) = tail {
+                    // Err: the last frame's task was dropped; it is done too.
+                    let _ = tail.await;
+                }
+                let Some(docs) = me.upgrade().and_then(|d| d.built_docs()) else {
+                    return;
+                };
                 if let Err(err) = docs.connection_closed(&conn).await {
                     tracing::error!(%err, connection_id = conn, "Closing a connection's live documents failed");
                 }

@@ -737,30 +737,25 @@ async fn pending_in(db: &PgPool, ws: &str, pid: &str) -> Out<Value> {
     Ok(p)
 }
 
-/// `decide`: conditional on the proposal still saying what was read.
-async fn decide(db: &PgPool, s: &Space, p: &Value, to: &str) -> Out<Value> {
-    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "UPDATE note_edit_proposals p SET status = $3, decided_by = $4::uuid,
-           decided_at = date_trunc('milliseconds', clock_timestamp()),
-           updated_at = date_trunc('milliseconds', clock_timestamp())
-         WHERE p.id = $1::uuid AND p.workspace_id = $2::uuid AND p.status = 'pending'
-           AND p.action = $5 AND p.title IS NOT DISTINCT FROM $6 AND p.base_sha256 = $7 AND p.body = $8
-         RETURNING {}",
-        proposal_json()
-    )))
-    .bind(text(p, "id"))
-    .bind(&s.ws)
-    .bind(to)
-    .bind(&s.user)
-    .bind(text(p, "action"))
-    .bind(p["title"].as_str())
-    .bind(text(p, "baseSha256"))
-    .bind(text(p, "body"))
-    .fetch_optional(db)
-    .await?;
-    if let Some(decided) = rows(&row.into_iter().collect::<Vec<_>>())?.pop() {
-        return Ok(decided);
-    }
+/// `p` still says what was read: `$1`–`$6` bound by [`bind_read`].
+const AS_READ: &str = "p.id = $1::uuid AND p.workspace_id = $2::uuid AND p.status = 'pending'
+   AND p.action = $3 AND p.title IS NOT DISTINCT FROM $4 AND p.base_sha256 = $5 AND p.body = $6";
+
+fn bind_read<'q, O>(
+    q: sqlx::query::QueryScalar<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
+    s: &'q Space,
+    p: &'q Value,
+) -> sqlx::query::QueryScalar<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
+    q.bind(text(p, "id"))
+        .bind(&s.ws)
+        .bind(text(p, "action"))
+        .bind(p["title"].as_str())
+        .bind(text(p, "baseSha256"))
+        .bind(text(p, "body"))
+}
+
+/// Why `p` can no longer be decided as it was read.
+async fn decided_meanwhile<T>(db: &PgPool, s: &Space, p: &Value) -> Out<T> {
     let now = get_proposal(db, &s.ws, text(p, "id")).await?;
     if now.is_some_and(|n| text(&n, "status") == "pending") {
         return refuse(
@@ -769,6 +764,64 @@ async fn decide(db: &PgPool, s: &Space, p: &Value, to: &str) -> Out<Value> {
         );
     }
     refuse("invalid_input", "This proposal was decided meanwhile")
+}
+
+/// Locks `p` while it still says what was read, until the returned
+/// transaction ends: a concurrent decision (this front's or Node's
+/// conditional update) waits for it and then finds it decided, so a reject
+/// can no longer land between an accept's note write and its decision.
+// ponytail: holds a second pool connection during the write; a per-proposal
+// in-process lock if pool pressure ever shows up.
+async fn claim(
+    db: &PgPool,
+    s: &Space,
+    p: &Value,
+) -> Out<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = db.begin().await?;
+    let held: Option<i32> = bind_read(
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT 1 FROM note_edit_proposals p WHERE {AS_READ} FOR NO KEY UPDATE"
+        ))),
+        s,
+        p,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if held.is_none() {
+        drop(tx);
+        return decided_meanwhile(db, s, p).await;
+    }
+    Ok(tx)
+}
+
+/// `decide`: conditional on the proposal still saying what was read.
+async fn decide<'e>(
+    exec: impl sqlx::PgExecutor<'e>,
+    db: &PgPool,
+    s: &Space,
+    p: &Value,
+    to: &str,
+) -> Out<Value> {
+    let row: Option<String> = bind_read(
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "UPDATE note_edit_proposals p SET status = $7, decided_by = $8::uuid,
+               decided_at = date_trunc('milliseconds', clock_timestamp()),
+               updated_at = date_trunc('milliseconds', clock_timestamp())
+             WHERE {AS_READ}
+             RETURNING {}",
+            proposal_json()
+        ))),
+        s,
+        p,
+    )
+    .bind(to)
+    .bind(&s.user)
+    .fetch_optional(exec)
+    .await?;
+    if let Some(decided) = rows(&row.into_iter().collect::<Vec<_>>())?.pop() {
+        return Ok(decided);
+    }
+    decided_meanwhile(db, s, p).await
 }
 
 /// `proposalsChanged`: members with the note open hear how many of its
@@ -808,13 +861,16 @@ pub(crate) async fn accept(state: &AppState, p: &Principal, pid: &str) -> Result
             };
             access(&s, "write")?;
             // ponytail: Node's (note, session) lock is in-process; the agent
-            // proposing here still runs in Node, so the decision's conditional
-            // update is what keeps an unreviewed body from being accepted.
+            // proposing here still runs in Node, so the proposal's row lock
+            // and conditional decision are what keep an unreviewed body from
+            // being accepted.
             pending_in(sp.db, &s.ws, pid).await?;
             let proposal = pending_in(sp.db, &s.ws, pid).await?;
             let note_id = text(&proposal, "noteId").to_owned();
-            let reply = accept_pending(&sp, &docs, &s, &proposal, &note_id).await;
+            let mut tx = claim(sp.db, &s, &proposal).await?;
+            let reply = accept_pending(&sp, &docs, &s, &proposal, &note_id, &mut tx).await;
             if reply.is_ok() {
+                tx.commit().await?;
                 proposals_changed(&sp, &s.ws, &note_id).await;
             }
             reply
@@ -839,11 +895,19 @@ async fn accept_pending(
     s: &Space,
     p: &Value,
     note_id: &str,
+    tx: &mut sqlx::PgConnection,
 ) -> Out<Reply> {
     if text(p, "action") == "archive" {
         // Archived only while the note still says what the agent read.
         let archived = archive(sp, docs, s, note_id, Some(text(p, "baseSha256"))).await?;
-        let decided = decide(sp.db, s, p, if archived { "accepted" } else { "stale" }).await?;
+        let decided = decide(
+            &mut *tx,
+            sp.db,
+            s,
+            p,
+            if archived { "accepted" } else { "stale" },
+        )
+        .await?;
         if archived {
             return Ok(Reply::ok(json!({
                 "status": "accepted", "proposal": decided, "revisionId": null, "merged": false,
@@ -880,7 +944,7 @@ async fn accept_pending(
     .await;
     match write {
         Ok(w) => {
-            let decided = decide(sp.db, s, p, "accepted").await?;
+            let decided = decide(&mut *tx, sp.db, s, p, "accepted").await?;
             if let Some(before) = before
                 && w.changed
                 && !docs.is_open(note_id).await
@@ -904,7 +968,7 @@ async fn accept_pending(
         }
         Err(WriteError::Hub(hub::Error::Stale { .. })) => {
             let current = live_note(sp.db, docs, s, note_id).await?;
-            let decided = decide(sp.db, s, p, "stale").await?;
+            let decided = decide(&mut *tx, sp.db, s, p, "stale").await?;
             Ok(stale_view(&decided, p, current.as_ref()))
         }
         Err(e) => refused(e),
@@ -923,7 +987,7 @@ pub(crate) async fn reject(state: &AppState, p: &Principal, pid: &str) -> Result
             access(&s, "write")?;
             pending_in(sp.db, &s.ws, pid).await?;
             let proposal = pending_in(sp.db, &s.ws, pid).await?;
-            let decided = decide(sp.db, &s, &proposal, "rejected").await?;
+            let decided = decide(sp.db, sp.db, &s, &proposal, "rejected").await?;
             proposals_changed(&sp, &s.ws, text(&decided, "noteId")).await;
             Ok(Reply::ok(json!({ "proposal": decided })))
         }

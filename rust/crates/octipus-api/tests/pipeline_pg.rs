@@ -11939,3 +11939,138 @@ async fn dark_space_notes_live_documents_follow_node() {
     server.abort();
     drop(front);
 }
+
+/// Waits until a statement starting with `prefix` waits on a row lock.
+async fn wait_for_lock(pool: &PgPool, prefix: &str) {
+    let deadline = Instant::now() + FRAME_WAIT;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+        )
+        .bind(format!("{prefix}%"))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no statement `{prefix}` waits on a lock"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Review of 3j-3b-8e-r: an accept blocked between its note write and its
+/// decision keeps a concurrent reject out (the proposal row stays locked),
+/// and a socket closed with `doc.join`s still queued leaves no peer behind
+/// (the close cleanup waits for the connection's queued `doc.*` frames).
+/// Interleavings are forced by holding the note's row, not by timing.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One forced interleaving, step by step.
+async fn dark_space_note_accept_excludes_reject_and_close_outlasts_queued_joins() {
+    let (_pg, pool) = start().await;
+    let (w, front) = dark_world(pool.clone(), &["spaces", "rooms", "gateway", "notes"]);
+    seed(&w).await;
+    w.session("race-alice", ALICE, 3_600_000, 0).await;
+    let note = "f1f1f1f1-f1f1-41f1-81f1-f1f1f1f1f1f1";
+    let other = "f2f2f2f2-f2f2-41f2-81f2-f2f2f2f2f2f2";
+    let proposal = "f3f3f3f3-f3f3-41f3-81f3-f3f3f3f3f3f3";
+    let body = "alpha\nbeta\n";
+    let proposed = "alpha\nbeta\ngamma\n";
+    w.exec(&format!(
+        "UPDATE workspace_members SET role = 'owner' WHERE workspace_id = '{SPACE}' AND user_id = '{ALICE}';
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{note}', '{ALICE}', '{SPACE}', 'race-note', 'Race note', '{body}', '{sha}'),
+           ('{other}', '{ALICE}', '{SPACE}', 'race-other', 'Race other', '{body}', '{sha}');
+         INSERT INTO note_edit_proposals (id, note_id, workspace_id, user_id, base_body, base_sha256, body) VALUES
+           ('{proposal}', '{note}', '{SPACE}', '{ALICE}', '{body}', '{sha}', '{proposed}');",
+        sha = octipus_collab::hub::sha256(body),
+    ))
+    .await;
+    let space = [
+        ("authorization", "Bearer race-alice"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let app = w.app.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    // The accept stops at its note write: the row is held here.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM notes WHERE id = $1::uuid FOR UPDATE")
+        .bind(note)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let accept_path = format!("/api/notes/proposals/{proposal}/accept");
+    let accept = w.call("POST", &accept_path, &space);
+    tokio::pin!(accept);
+    tokio::select! {
+        r = &mut accept => panic!("accept passed a held note row: {:?} {}", r.0, r.1),
+        () = wait_for_lock(&pool, "UPDATE notes SET body") => {}
+    }
+
+    // Joins queued behind the blocked write (the note's hub lock), then the
+    // socket closes. `other` has no hub slot yet when the close arrives.
+    let (mut tab, conn) = gateway_login(addr, "race-alice").await;
+    send_frame(&mut tab, json!({"type": "doc.join", "noteId": note})).await;
+    send_frame(&mut tab, json!({"type": "doc.join", "noteId": other})).await;
+    send_frame(&mut tab, json!({"type": "ping"})).await;
+    next_frame(&mut tab, |f| f["type"] == "pong").await;
+    tab.close(None).await.unwrap();
+    drop(tab);
+
+    // The reject waits for the accept's decision instead of landing first.
+    let reject_path = format!("/api/notes/proposals/{proposal}/reject");
+    let reject = w.call("POST", &reject_path, &space);
+    tokio::pin!(reject);
+    let reject_done_early = tokio::select! {
+        r = &mut reject => Some(r),
+        () = wait_for_lock(&pool, "UPDATE note_edit_proposals") => None,
+    };
+    holder.commit().await.unwrap();
+    let (accepted, rejected) = if let Some(r) = reject_done_early {
+        (accept.await, r)
+    } else {
+        tokio::join!(accept, reject)
+    };
+    assert_eq!(accepted.0, StatusCode::OK, "{}", accepted.1);
+    assert_eq!(accepted.1["status"], "accepted");
+    assert_eq!(rejected.0, StatusCode::BAD_REQUEST, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "This proposal was decided meanwhile");
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT p.status || ':' || n.body FROM note_edit_proposals p JOIN notes n ON n.id = p.note_id
+             WHERE p.id = '{proposal}'"
+        ))
+        .await,
+        Some(format!("accepted:{proposed}"))
+    );
+
+    // Both queued joins ran, after which the close released them.
+    let docs = front.gateway_handler().unwrap().docs().await.unwrap();
+    let deadline = Instant::now() + FRAME_WAIT;
+    loop {
+        let open = docs.open_docs_for(ALICE, Some(SPACE)).await;
+        if open.iter().all(|d| d["connectionId"] != json!(conn)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "closed connection still a document peer: {open:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    server.abort();
+    drop(front);
+}
