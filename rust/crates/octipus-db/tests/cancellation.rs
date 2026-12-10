@@ -5,7 +5,9 @@
 //! with SIGKILL (what nextest's `terminate-after` or a cancelled Octipus run
 //! does; `Drop` never runs) and checks that the container and its volume are
 //! gone, while an active container of this run and every `octipus-arena-*`
-//! container are untouched. Needs Docker.
+//! container are untouched. It does so for a killed `Pg::start` and for a
+//! kill right after `docker run`, before the startup inspection of a sleeper
+//! container. Needs Docker.
 //!
 //! `detached_gate_survives_caller` checks `rust/scripts/gate-run.sh`: a gate
 //! started through it keeps running after its caller is killed, and its
@@ -27,15 +29,24 @@ const CHILD_ENV: &str = "OCTIPUS_CANCELLATION_CHILD";
 const MARK: &str = "CONTAINER=";
 
 /// Runs only as the child of `killed_run_leaves_no_container`: holds a
-/// container until it is killed.
+/// container until it is killed. `pg` holds a started database; `sleeper`
+/// blocks inside `start_sleeper` right after `docker run` (see there).
 #[test]
 #[ignore = "helper process of killed_run_leaves_no_container"]
 fn child_holds_container() {
-    if std::env::var_os(CHILD_ENV).is_none() {
-        return;
+    match std::env::var(CHILD_ENV).as_deref() {
+        Ok("sleeper") => {
+            start_sleeper(&format!(
+                "octipus-rust-db-test-rmkill-{}",
+                std::process::id()
+            ));
+        }
+        Ok(_) => {
+            let pg = Pg::start();
+            println!("{MARK}{}", pg.name);
+        }
+        Err(_) => return,
     }
-    let pg = Pg::start();
-    println!("{MARK}{}", pg.name);
     std::thread::sleep(Duration::from_mins(10));
 }
 
@@ -112,9 +123,13 @@ fn disarming_reapers_preserves_active_container() {
     }
 }
 
-/// `sleep 600` in the test image, labelled like every test container; returns
-/// its volumes so the caller can check they go with it.
-fn start_sleeper(name: &str) -> Vec<String> {
+/// `sleep 600` in the test image, labelled like every test container, with
+/// its reaper armed before `docker run`, so a kill at any later point leaves
+/// nothing behind; returns its volumes so the caller can check they go with
+/// it. As the `sleeper` child it announces the container and blocks right
+/// after `docker run`, the earliest point a kill can leave one behind.
+fn start_sleeper(name: &str) -> (Reaper, Vec<String>) {
+    let reaper = Reaper::arm(name);
     docker(&[
         "run",
         "-d",
@@ -126,10 +141,14 @@ fn start_sleeper(name: &str) -> Vec<String> {
         "sleep",
         "600",
     ]);
+    if std::env::var(CHILD_ENV).as_deref() == Ok("sleeper") {
+        println!("{MARK}{name}");
+        std::thread::sleep(Duration::from_mins(10));
+    }
     let volumes = docker(&["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", name]);
     let volumes: Vec<String> = volumes.split_whitespace().map(str::to_owned).collect();
     assert!(!volumes.is_empty(), "{name} has no volume to check");
-    volumes
+    (reaper, volumes)
 }
 
 /// A failed `docker rm` in teardown must not disarm the reaper: removal is
@@ -141,15 +160,13 @@ fn start_sleeper(name: &str) -> Vec<String> {
 fn failed_removal_falls_back_to_reaper() {
     let pid = std::process::id();
     let other = format!("octipus-rust-db-test-rmkeep-{pid}");
-    let other_reaper = Reaper::arm(&other);
-    let other_volumes = start_sleeper(&other);
+    let (other_reaper, other_volumes) = start_sleeper(&other);
 
     let owners: Vec<_> = (0..3)
         .map(|i| {
             std::thread::spawn(move || {
                 let name = format!("octipus-rust-db-test-rmfail-{pid}-{i}");
-                let reaper = Reaper::arm(&name);
-                let volumes = start_sleeper(&name);
+                let (reaper, volumes) = start_sleeper(&name);
                 assert!(!reaper.remove_with(&mut Command::new("false")));
                 assert!(!exists("container", &name), "{name} left behind");
                 for v in volumes {
@@ -185,8 +202,7 @@ fn failed_removal_falls_back_to_reaper() {
 #[test]
 fn fired_reaper_reports_removal() {
     let name = format!("octipus-rust-db-test-rmfire-{}", std::process::id());
-    let volumes = start_sleeper(&name);
-    let reaper = Reaper::arm(&name);
+    let (reaper, volumes) = start_sleeper(&name);
     let status = reaper.fire().expect("reaper did not exit");
     assert!(status.success(), "reaper for {name} exited {status}");
     assert!(!exists("container", &name), "{name} left behind");
@@ -204,8 +220,7 @@ fn fired_reaper_reports_removal() {
 #[test]
 fn unspawnable_removal_falls_back_to_reaper() {
     let name = format!("octipus-rust-db-test-rmspawn-{}", std::process::id());
-    let reaper = Reaper::arm(&name);
-    let volumes = start_sleeper(&name);
+    let (reaper, volumes) = start_sleeper(&name);
     let scratch = tempfile::tempdir().unwrap();
     assert!(!reaper.remove_with(&mut Command::new(scratch.path().join("missing-command"))));
     assert!(!exists("container", &name), "{name} left behind");
@@ -300,7 +315,20 @@ fn reaper_retry_probe() {
 fn killed_run_leaves_no_container() {
     let arena_before = arena_containers();
     let active = Pg::start();
+    for kind in ["pg", "sleeper"] {
+        kill_child_holding(kind);
+    }
+    assert_eq!(
+        docker(&["inspect", "-f", "{{.State.Running}}", &active.name]).trim(),
+        "true",
+        "the other run's container was touched"
+    );
+    assert_eq!(arena_containers(), arena_before, "arena containers changed");
+}
 
+/// Starts `child_holds_container` of `kind`, SIGKILLs its process group once
+/// its container exists and checks the container and its volumes go.
+fn kill_child_holding(kind: &str) {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -308,7 +336,7 @@ fn killed_run_leaves_no_container() {
             "--ignored",
             "--nocapture",
         ])
-        .env(CHILD_ENV, "1")
+        .env(CHILD_ENV, kind)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0)
@@ -320,13 +348,14 @@ fn killed_run_leaves_no_container() {
         .find_map(|l| l.strip_prefix(MARK).map(str::to_owned));
     let Some(name) = name else {
         kill_group(&mut child);
-        panic!("child exited before starting its container");
+        panic!("{kind} child exited before starting its container");
     };
     let volumes = docker(&["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", &name]);
     let volumes: Vec<&str> = volumes.split_whitespace().collect();
     assert!(!volumes.is_empty(), "{name} has no volume to check");
 
     kill_group(&mut child);
+    eprintln!("{kind} child killed; waiting for its reaper to remove {name}");
 
     let deadline = Instant::now() + Duration::from_secs(30);
     while exists("container", &name) {
@@ -339,12 +368,6 @@ fn killed_run_leaves_no_container() {
     for v in volumes {
         assert!(!exists("volume", v), "volume {v} of {name} left behind");
     }
-    assert_eq!(
-        docker(&["inspect", "-f", "{{.State.Running}}", &active.name]).trim(),
-        "true",
-        "the other run's container was touched"
-    );
-    assert_eq!(arena_containers(), arena_before, "arena containers changed");
 }
 
 #[test]
