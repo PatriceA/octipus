@@ -55,6 +55,28 @@ async fn call(app: &Router, method: &str, uri: &str, token: Option<&str>) -> (St
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
 async fn exec(pool: &PgPool, sql: &str) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
         .execute(pool)
@@ -325,7 +347,7 @@ async fn dark_switch_mounts_only_ported_groups() {
     );
     let off = app(&pool, &[]);
     let nodes = format!("/api/swarm/nodes?rootSessionId={CHAT}");
-    for path in ["/api/chat", "/api/sessions", "/api/agents"] {
+    for path in ["/api/chat", "/api/agents"] {
         assert_eq!(
             call(&all, "GET", path, Some("admin")).await,
             call(&off, "GET", path, Some("admin")).await,
@@ -347,6 +369,7 @@ async fn dark_switch_mounts_only_ported_groups() {
         StatusCode::OK
     );
     for path in [
+        "/api/sessions",
         "/api/topics",
         "/api/roles",
         "/api/tools",
@@ -1639,4 +1662,189 @@ async fn dark_role_patch_keeps_a_concurrent_write() {
             .unwrap();
     assert_eq!((description.as_deref(), read_only), (Some("patched"), true));
     pool.close().await;
+}
+
+/// The dark `sessions` group (3j-3b-5c): the scoped repository's reach, the
+/// CRUD round trip and the refusals Node gives.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: reads, refusals, then the round trip.
+async fn dark_sessions_scope_and_crud_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["sessions"]);
+    let one = format!("/api/sessions/{CHAT}");
+
+    let (s, body) = call(&app, "GET", "/api/sessions", None).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Authentication required" })
+        )
+    );
+    // A space's chat is never in a personal list.
+    let (s, body) = call(&app, "GET", "/api/sessions", Some("alice")).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["sessions"][0]["id"], CHAT);
+    assert_eq!(body["sessions"][0]["completedAt"], Value::Null);
+    let (s, body) = call(&app, "GET", &one, Some("bob")).await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Session not found" })
+        )
+    );
+    // An admin's by-id read skips the owner, not the workspace (`personalScope`).
+    assert_eq!(
+        call(&app, "GET", &one, Some("admin")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, body) = call(&app, "GET", "/api/sessions/stats/active", Some("alice")).await;
+    assert_eq!(body, json!({ "error": "Admin access required" }));
+
+    let (s, body) = send(
+        &app,
+        "PATCH",
+        &one,
+        "alice",
+        json!({ "title": "Renamed", "pinned": true }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["title"].clone(), body["pinned"].clone()),
+        (json!("Renamed"), json!(true))
+    );
+    assert_eq!(
+        send(&app, "PATCH", &one, "alice", json!({ "pinned": "yes" }))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let (s, body) = send(
+        &app,
+        "POST",
+        "/api/sessions",
+        "alice",
+        json!({ "channelType": "room" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Rooms are created in a space, not as a chat" })
+        )
+    );
+    let (s, created) = send(
+        &app,
+        "POST",
+        "/api/sessions",
+        "alice",
+        json!({ "title": "New", "channel": "x" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{created}");
+    assert_eq!(
+        (
+            created["channelType"].clone(),
+            created["workspaceId"].clone()
+        ),
+        (json!("api"), json!(WS_A))
+    );
+    let id = created["id"].as_str().unwrap().to_owned();
+    let (s, body) = call(&app, "GET", "/api/sessions/desk", Some("alice")).await;
+    assert_eq!(
+        (s, body["total"].clone()),
+        (StatusCode::OK, json!(2)),
+        "{body}"
+    );
+    // The seeded agent has no workspace, the chat has one: not its run (`ownRuns`).
+    let chat = body["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == CHAT)
+        .unwrap();
+    assert_eq!(chat["state"], "idle", "{chat}");
+    let (s, body) = call(
+        &app,
+        "GET",
+        &format!("/api/sessions/{CHAT}/model-controls"),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["revision"].clone(), body["runs"][0]["id"].clone()),
+        (json!(0), json!("n-a"))
+    );
+
+    let (_, body) = call(
+        &app,
+        "GET",
+        &format!("/api/sessions/{id}/messages"),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(
+        body,
+        json!({ "messages": [], "total": 0, "aggregated": false })
+    );
+    let (_, body) = call(
+        &app,
+        "GET",
+        &format!("/api/sessions/{id}/plan"),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(
+        (body["revision"].clone(), body["planMode"].clone()),
+        (json!(0), json!(false))
+    );
+    let (s, body) = send(
+        &app,
+        "PUT",
+        &format!("/api/sessions/{id}/model-controls"),
+        "alice",
+        json!({ "revision": 99, "overrides": [] }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::CONFLICT,
+            json!({ "error": "Session model settings changed; refresh before saving" })
+        )
+    );
+    let (s, body) = send(
+        &app,
+        "POST",
+        &format!("/api/sessions/{id}/complete"),
+        "alice",
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        (s, body["status"].clone()),
+        (StatusCode::OK, json!("completed"))
+    );
+
+    let (s, body) = call(
+        &app,
+        "DELETE",
+        &format!("/api/sessions/{id}"),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "deleted": true })));
+    assert_eq!(
+        call(&app, "GET", &format!("/api/sessions/{id}"), Some("alice"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
 }

@@ -85,7 +85,7 @@ static DATETIME_RE: LazyLock<Option<fancy_regex::Regex>> =
     LazyLock::new(|| fancy_regex::Regex::new(&DATETIME.replace(r"\d", "[0-9]")).ok());
 
 /// A monitor row as Drizzle hands it back (timestamps as `Date` JSON).
-const ROW: &str = r#"json_build_object(
+pub const ROW: &str = r#"json_build_object(
     'id', id, 'userId', user_id, 'sessionId', session_id, 'generation', generation,
     'role', role, 'name', name, 'continuation', continuation, 'source', source,
     'status', status, 'intervalSeconds', interval_seconds,
