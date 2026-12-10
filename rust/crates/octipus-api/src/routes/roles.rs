@@ -653,7 +653,7 @@ async fn rows(db: &PgPool) -> Result<Vec<Row>, Failure> {
     Ok(rows.into_iter().map(Row::from).collect())
 }
 
-async fn row(db: &PgPool, role: &str) -> Result<Option<Row>, Failure> {
+async fn row<'e>(db: impl sqlx::PgExecutor<'e>, role: &str) -> Result<Option<Row>, Failure> {
     let row: Option<RawRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {ROW_COLS} FROM roles WHERE role = $1 LIMIT 1"
     )))
@@ -1061,7 +1061,14 @@ pub(crate) async fn update(
         return Ok(admin_required());
     };
     let db = state.db()?;
-    let Some(r) = row(db, &role).await? else {
+    // Read, merge and write under the row lock: two PATCHes on different
+    // fields must not overwrite each other with a stale read.
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM roles WHERE role = $1 FOR UPDATE")
+        .bind(&role)
+        .execute(&mut *tx)
+        .await?;
+    let Some(r) = row(&mut *tx, &role).await? else {
         let msg = if FOLDERS.iter().any(|f| f.role == role) {
             format!("Role row not found: {role}")
         } else {
@@ -1210,8 +1217,9 @@ pub(crate) async fn update(
     .bind(bind_json(next.spawns.as_ref()))
     .bind(bind_json(next.spawned_by.as_ref()))
     .bind(bind_json(next.limits.as_ref()))
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     let Some((tools, topic, customized)) = updated else {
         return Ok(status(
             StatusCode::NOT_FOUND,

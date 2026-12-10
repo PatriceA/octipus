@@ -260,3 +260,20 @@ In both runs the only remaining difference is the docker container name (`-node-
 | `cargo nextest run -p octipus-api --no-fail-fast` (gate-run `20261210T103432Z-139629-31054`) | 0 | 564 tests run: 564 passed, 2 skipped; cleanup ok |
 
 No code changed in this close; only this handoff. `docker ps -a --filter label=octipus-rust-test=1` is empty. No push and no GitHub action.
+
+## Review fixes (2026-12-10)
+
+The code review of the closed scope found two defects; both are fixed with a regression test that fails without the fix.
+
+- **Role PATCH lost update** (`rust/crates/octipus-api/src/routes/roles.rs`, `update`). The handler read the row, merged the body into it and wrote every column back, so two concurrent PATCHes on different fields could overwrite each other with a stale read. It now locks the row (`SELECT … FOR UPDATE`) in a transaction, reads it, and writes it in the same transaction. Test: `agents_dark::dark_role_patch_keeps_a_concurrent_write` holds the row lock in a second transaction, waits until the PATCH blocks on it (`pg_stat_activity`), commits `read_only = true`, and checks that both the PATCH's description and the other write survive. Without the fix it fails with `left: (Some("patched"), false)`.
+- **Omitted permission reason cleared** (`rust/crates/octipus-api/src/routes/tool_registry.rs`, `set_permission`). Node's `setPermission` passes `reason: body.reason` to drizzle's `.set()`, which skips `undefined`, so an update without a reason keeps the stored one. Rust wrote NULL. The UPDATE now uses `reason = COALESCE($6, reason)`; the body schema only allows a string or an absent reason, so this matches Node exactly. Test: `agents_dark::dark_tools_read_and_write_like_node` updates a permission without a reason and expects the stored reason. Without the fix it fails with `left: (String("ALLOW"), Null)`.
+
+Node's role PATCH has the same read-merge-write pattern; the Rust handler is stricter there, which changes no response.
+
+| Command (from `rust/`) | Exit | Evidence |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished |
+| `cargo nextest run -p octipus-api --no-fail-fast` (gate-run `20261210T110246Z-863645-31527`) | 0 | 565 tests run: 565 passed, 2 skipped; cleanup ok |
+
+`docker ps -a --filter label=octipus-rust-test=1` is empty. No push and no GitHub action.

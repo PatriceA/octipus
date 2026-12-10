@@ -659,9 +659,10 @@ pub(crate) async fn set_permission(
     }
     let conditions = Value::Array(conditions).to_string();
     // `setPermission`: update the row of (user, tool, action), else insert.
+    // An omitted reason keeps the stored one (drizzle skips `undefined`).
     let updated: Option<(String, String, String)> = sqlx::query_as(
         "UPDATE skill_permissions SET level = $4::permission_level, conditions = $5::jsonb,
-           granted_by = $1::uuid, reason = $6, expires_at = $7::timestamptz, updated_at = now()
+           granted_by = $1::uuid, reason = COALESCE($6, reason), expires_at = $7::timestamptz, updated_at = now()
          WHERE id = (SELECT id FROM skill_permissions
                      WHERE user_id = $1::uuid AND skill_id = $2 AND action = $3 LIMIT 1)
          RETURNING skill_id, action, level::text",

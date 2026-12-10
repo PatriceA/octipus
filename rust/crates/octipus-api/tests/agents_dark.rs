@@ -1546,6 +1546,17 @@ async fn dark_tools_read_and_write_like_node() {
     );
     assert!(p["expiresAt"].as_str().unwrap().ends_with('Z'));
     assert_eq!(body["permissions"].as_array().unwrap().len(), 1);
+    // An update without a reason keeps the stored one, as drizzle skips `undefined`.
+    let (s, _) = put(json!({ "toolId": "filesystem", "action": "read", "level": "ALLOW" })).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, body) = call(&app, "GET", "/api/tools/permissions", Some("alice")).await;
+    assert_eq!(
+        (
+            body["permissions"][0]["level"].clone(),
+            body["permissions"][0]["reason"].clone()
+        ),
+        (json!("ALLOW"), json!("r"))
+    );
     let (s, body) = call(
         &app,
         "DELETE",
@@ -1566,5 +1577,66 @@ async fn dark_tools_read_and_write_like_node() {
     // Reload: admins only; the test HOME holds no extensions.
     let (s, _) = call(&app, "POST", "/api/tools/reload", Some("alice")).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
+    pool.close().await;
+}
+
+/// A role PATCH that waits on another writer's row lock merges onto the
+/// committed row instead of writing back the fields it read before.
+#[tokio::test]
+async fn dark_role_patch_keeps_a_concurrent_write() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    seed_roles(&pool).await;
+    let app = app(&pool, &["roles"]);
+
+    let mut other = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM roles WHERE role = 'general' FOR UPDATE")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let patch = tokio::spawn({
+        let app = app.clone();
+        async move {
+            call_json(
+                &app,
+                "PATCH",
+                "/api/roles/general",
+                "admin",
+                &json!({ "description": "patched" }),
+            )
+            .await
+        }
+    });
+    // Wait until the PATCH blocks on the lock, then commit the other write.
+    let mut waited = 0;
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE wait_event_type = 'Lock' AND datname = current_database()",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            break;
+        }
+        waited += 1;
+        assert!(waited < 500, "the PATCH never waited on the row lock");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    sqlx::query("UPDATE roles SET read_only = true WHERE role = 'general'")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    other.commit().await.unwrap();
+
+    let (s, _) = patch.await.unwrap();
+    assert_eq!(s, StatusCode::OK);
+    let (description, read_only): (Option<String>, bool) =
+        sqlx::query_as("SELECT description, read_only FROM roles WHERE role = 'general'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((description.as_deref(), read_only), (Some("patched"), true));
     pool.close().await;
 }
