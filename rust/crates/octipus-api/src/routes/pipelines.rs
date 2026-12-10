@@ -2077,4 +2077,72 @@ mod tests {
             &json!({ "repoPath": "/r", "packageManagers": ["cargo"] })
         ));
     }
+
+    #[test]
+    fn permission_profile_collection_limits_and_confirmation_are_exact() {
+        for (key, limit, value) in [
+            ("repoPaths", 30, "/r"),
+            ("commands", 100, "cargo test"),
+            ("publicHosts", 30, "example.test"),
+        ] {
+            let mut profile = json!({"repoPath": "/r"});
+            profile[key] = json!(vec![value; limit]);
+            assert!(profile_valid(&profile), "{key} at limit");
+            profile[key] = json!(vec![value; limit + 1]);
+            assert!(!profile_valid(&profile), "{key} above limit");
+        }
+        for patch in [
+            json!({"repoPath": ""}),
+            json!({"publicHosts": ["https://example.test"]}),
+            json!({"publicHosts": ["example.test/path"]}),
+            json!({"dockerProjects": ["../escape"]}),
+            json!({"hostServices": "true"}),
+            json!({"executionScope": "all"}),
+        ] {
+            let mut profile = json!({"repoPath": "/r"});
+            profile
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            assert!(!profile_valid(&profile), "{profile}");
+        }
+        for confirmed in [Value::Null, json!(false), json!("true"), json!(1)] {
+            let body = json!({"profile": {"repoPath": "/r"}, "confirmed": confirmed});
+            assert!(profile_body(body.as_object().unwrap()).is_err());
+        }
+        let body = json!({"profile": {"repoPath": "/r"}, "confirmed": true});
+        assert!(profile_body(body.as_object().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn create_and_resume_schemas_reject_wrong_types_and_unknown_fields() {
+        let good = json!({"templateName": "Recipe", "description": "Goal", "approvalTimeoutMs": 0});
+        assert!(create_body(good.as_object().unwrap()).is_ok());
+        for patch in [
+            json!({"templateName": ""}),
+            json!({"description": ""}),
+            json!({"sessionId": null}),
+            json!({"approvalTimeoutMs": -1}),
+            json!({"maxRetries": "1"}),
+            json!({"params": []}),
+            json!({"extra": true}),
+        ] {
+            let mut body = good.clone();
+            body.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            assert!(create_body(body.as_object().unwrap()).is_err(), "{body}");
+        }
+        assert!(matches!(resume_body(&json!({})), Ok(None)));
+        assert!(matches!(resume_body(&json!({"fromSeq": 0})), Ok(Some(0.0))));
+        for body in [
+            Value::Null,
+            json!([]),
+            json!({"fromSeq": "1"}),
+            json!({"fromSeq": null}),
+            json!({"extra": 1}),
+        ] {
+            assert!(resume_body(&body).is_err(), "{body}");
+        }
+    }
 }

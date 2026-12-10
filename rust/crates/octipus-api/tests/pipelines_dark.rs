@@ -317,3 +317,299 @@ async fn dark_pipelines_mirror_effects_and_leave_walks_to_node() {
         (&json!("R2"), &json!("kept"))
     );
 }
+
+#[tokio::test]
+async fn settings_boundaries_reject_without_writes_and_record_valid_overrides() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let uri = format!("/api/pipelines/{PAUSED}/settings");
+    let initial: i32 =
+        sqlx::query_scalar("SELECT max_parallel_items FROM pipelines WHERE id = $1::uuid")
+            .bind(PAUSED)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    for value in [
+        json!(0),
+        json!(33),
+        json!(-1),
+        json!(1.5),
+        json!("2"),
+        Value::Null,
+    ] {
+        let (st, body) = call(
+            &app,
+            "PATCH",
+            &uri,
+            "alice",
+            Some(json!({"maxParallelItems": value})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{value}: {body}");
+    }
+    let stored: i32 =
+        sqlx::query_scalar("SELECT max_parallel_items FROM pipelines WHERE id = $1::uuid")
+            .bind(PAUSED)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, initial);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM run_events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0, "invalid settings must not emit override events");
+    for max in [1, 32] {
+        let (st, body) = call(
+            &app,
+            "PATCH",
+            &uri,
+            "alice",
+            Some(json!({"maxParallelItems": max})),
+        )
+        .await;
+        assert_eq!(
+            (st, body),
+            (StatusCode::OK, json!({"maxParallelItems": max}))
+        );
+    }
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT payload::text FROM run_events WHERE subject = 'pipeline' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(events.len(), 2);
+    let last: Value = serde_json::from_str(&events[1]).unwrap();
+    assert_eq!(last["previous"], 1);
+    assert_eq!(last["maxParallelItems"], 32);
+    assert_eq!(last["by"], ALICE);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Exercise the same item's mutation lifecycle and persisted mirror.
+async fn plan_rejections_are_atomic_and_mutations_are_owner_scoped() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let p = format!("/api/pipelines/{PAUSED}");
+    let (_, body) = call(
+        &app,
+        "POST",
+        &format!("{p}/plan"),
+        "alice",
+        Some(json!({"items": []})),
+    )
+    .await;
+    assert_eq!(body, json!({"added": []}));
+    assert_eq!(work_plan_revision(&pool).await, 0);
+    let (st, _) = call(
+        &app,
+        "POST",
+        &format!("{p}/plan"),
+        "alice",
+        Some(json!({"items": [{"title": "valid"}, {"title": 7}]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, body) = call(&app, "GET", &format!("{p}/plan"), "alice", None).await;
+    assert_eq!(
+        body["plan"],
+        json!([]),
+        "mixed invalid batch must insert nothing"
+    );
+    assert_eq!(work_plan_revision(&pool).await, 0);
+
+    let (_, body) = call(
+        &app,
+        "POST",
+        &format!("{p}/plan"),
+        "alice",
+        Some(json!({"items": [{"title": "Owned"}]})),
+    )
+    .await;
+    let id = body["added"][0]["id"].as_str().unwrap();
+    let item_uri = format!("{p}/plan/{id}");
+    for (method, uri, body) in [
+        (
+            "POST",
+            format!("{p}/plan"),
+            Some(json!({"items": [{"title": "intruder"}]})),
+        ),
+        (
+            "PATCH",
+            item_uri.clone(),
+            Some(json!({"title": "intruder"})),
+        ),
+        ("DELETE", item_uri.clone(), None),
+        (
+            "PATCH",
+            format!("{p}/settings"),
+            Some(json!({"maxParallelItems": 32})),
+        ),
+        ("POST", format!("{p}/stop"), None),
+    ] {
+        let (st, body) = call(&app, method, &uri, "bob", body).await;
+        assert_eq!(
+            (st, body),
+            (StatusCode::OK, json!({"error": "Pipeline not found"})),
+            "{method} {uri}"
+        );
+    }
+    assert_eq!(work_plan_revision(&pool).await, 1);
+    let (_, body) = call(&app, "GET", &format!("{p}/plan"), "alice", None).await;
+    assert_eq!(body["plan"].as_array().unwrap().len(), 1);
+    assert_eq!(body["plan"][0]["title"], "Owned");
+    for patch in [
+        json!({"status": "done"}),
+        json!({"touches": 1}),
+        json!({"unexpected": true}),
+    ] {
+        let (st, body) = call(&app, "PATCH", &item_uri, "alice", Some(patch)).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    assert_eq!(work_plan_revision(&pool).await, 1);
+    let (_, body) = call(
+        &app,
+        "PATCH",
+        &item_uri,
+        "alice",
+        Some(json!({"status": "skipped"})),
+    )
+    .await;
+    assert_eq!(body["item"]["status"], "skipped");
+    let (_, body) = call(&app, "DELETE", &item_uri, "alice", None).await;
+    assert_eq!(
+        body,
+        json!({"error": "Cannot delete a 'skipped' item — mark it skipped instead."})
+    );
+    assert_eq!(work_plan_revision(&pool).await, 2);
+    call(
+        &app,
+        "PATCH",
+        &item_uri,
+        "alice",
+        Some(json!({"status": "pending"})),
+    )
+    .await;
+    let (_, body) = call(&app, "DELETE", &item_uri, "alice", None).await;
+    assert_eq!(body, json!({"deleted": true}));
+    assert_eq!(work_plan_revision(&pool).await, 4);
+    let (_, body) = call(&app, "GET", &format!("{p}/plan"), "alice", None).await;
+    assert_eq!(body["plan"], json!([]));
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn checkpoint_and_resume_refusals_preserve_state() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let p = format!("/api/pipelines/{PAUSED}");
+    let (_, before) = call(&app, "GET", &format!("{p}/checkpoints"), "alice", None).await;
+    let seq = before["checkpoints"][0]["seq"].as_i64().unwrap();
+    let uri = format!("{p}/checkpoints/{seq}");
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &uri,
+        "bob",
+        Some(json!({"previousOutput": "intruder"})),
+    )
+    .await;
+    assert_eq!(
+        (st, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error": "Pipeline not found"})
+        )
+    );
+    for output in [Value::Null, json!(42), json!([])] {
+        let (st, body) = call(
+            &app,
+            "PATCH",
+            &uri,
+            "alice",
+            Some(json!({"previousOutput": output})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let (st, body) = call(
+        &app,
+        "POST",
+        &format!("/api/pipelines/{RUNNING}/resume"),
+        "alice",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        (st, body),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "Pipeline is running"})
+        )
+    );
+    for from in [json!(-1), json!(0.5), json!(999_999)] {
+        let (st, body) = call(
+            &app,
+            "POST",
+            &format!("{p}/resume"),
+            "alice",
+            Some(json!({"fromSeq": from})),
+        )
+        .await;
+        assert_eq!(
+            (st, body),
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error": "Checkpoint not found"})
+            )
+        );
+    }
+    let (_, after) = call(&app, "GET", &format!("{p}/checkpoints"), "alice", None).await;
+    assert_eq!(after, before);
+    assert_eq!(work_plan_revision(&pool).await, 0);
+    // Empty output is valid and must preserve the checkpoint's other fields.
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &uri,
+        "alice",
+        Some(json!({"previousOutput": ""})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["checkpoint"]["state"],
+        json!({"previousOutput": "", "visits": {"n1": 1}})
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn pipeline_read_benchmark_returns_complete_owner_scoped_responses() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let uri = format!("/api/pipelines/{PAUSED}");
+    // Observational benchmark, no wall-clock threshold on shared CI hosts.
+    let started = std::time::Instant::now();
+    for _ in 0..32 {
+        let (st, body) = call(&app, "GET", &uri, "alice", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body["pipeline"]["id"], PAUSED);
+        assert_eq!(body["pipeline"]["status"], "paused");
+        assert!(body["plan"].is_array(), "{body}");
+        assert!(body["budget"].is_object(), "{body}");
+    }
+    eprintln!("32 native pipeline GETs: {:?}", started.elapsed());
+    assert_eq!(work_plan_revision(&pool).await, 0);
+    pool.close().await;
+    drop(pg);
+}
