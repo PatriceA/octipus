@@ -8,6 +8,9 @@
 
 mod common;
 
+#[path = "agents_dark/sessions.rs"]
+mod sessions_qa;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 

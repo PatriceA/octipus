@@ -39,6 +39,10 @@ const MAX_UPLOAD: usize = 10 * 1024 * 1024;
 const MAX_CHANGES: usize = 500;
 const MAX_DIFF: usize = 512 * 1024;
 
+#[cfg(test)]
+#[path = "files/tests.rs"]
+mod qa_tests;
+
 /// A `SessionFileError`: status, code, message.
 struct FileError(StatusCode, &'static str, String);
 
