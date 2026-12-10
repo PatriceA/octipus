@@ -5153,6 +5153,68 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     .await
     .unwrap();
     assert_eq!(owed, None);
+    // Heal owes both directions. Missing, fenced and already-correct lines
+    // clear the debt too; a second read must leave body and sha untouched.
+    for (before, checked, expected) in [
+        ("- [x] t ^todo-abcdef12", false, "- [ ] t ^todo-abcdef12"),
+        ("- [x] t ^todo-abcdef12", true, "- [x] t ^todo-abcdef12"),
+        ("- [ ] no marker", true, "- [ ] no marker"),
+        (
+            "```\n- [ ] example ^todo-abcdef12\n```",
+            true,
+            "```\n- [ ] example ^todo-abcdef12\n```",
+        ),
+    ] {
+        sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex') WHERE id = $2::uuid")
+            .bind(before).bind(ids[0]).execute(&w.pool).await.unwrap();
+        sqlx::query("UPDATE task_note_links SET pending_checked = $1 WHERE note_id = $2::uuid")
+            .bind(checked)
+            .bind(ids[0])
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..2 {
+            let (status, body, kind, _) = w
+                .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+                .await;
+            assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+            assert_eq!(body["body"], expected, "{before}");
+            let state: (String, bool, Option<bool>) = sqlx::query_as(
+                "SELECT n.body, n.body_sha256 = encode(sha256(n.body::bytea), 'hex'), l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
+            )
+            .bind(ids[0]).fetch_one(&w.pool).await.unwrap();
+            assert_eq!(state, (expected.to_owned(), true, None));
+        }
+        eprintln!(
+            "native owed-tick heal plus repeat read: {:?}",
+            started.elapsed()
+        );
+    }
+    // Node's 36-character guard reads a compact uuid without healing it.
+    w.exec(&format!(
+        "UPDATE notes SET body = '- [ ] t ^todo-abcdef12' WHERE id = '{n}';
+         UPDATE task_note_links SET pending_checked = true WHERE note_id = '{n}';",
+        n = ids[0]
+    ))
+    .await;
+    let compact = ids[0].replace('-', "");
+    let (status, body, kind, _) = w
+        .call("GET", &format!("/api/notes/{compact}"), &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["body"], "- [ ] t ^todo-abcdef12");
+    let owed: Option<bool> =
+        sqlx::query_scalar("SELECT pending_checked FROM task_note_links WHERE note_id = $1::uuid")
+            .bind(ids[0])
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!(owed, Some(true));
+    let (_, body, _, _) = w
+        .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
+        .await;
+    assert_eq!(body["body"], "- [x] t ^todo-abcdef12");
     // With an embedding model, indexing writes and suggestions are Node's.
     w.exec(
         "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)

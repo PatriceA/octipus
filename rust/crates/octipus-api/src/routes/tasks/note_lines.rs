@@ -761,4 +761,42 @@ mod tests {
             "- [ ] a ^todo-aaaaaa\n- [ ] B\n- [x] done ^todo-abc123\n- [ ] a ^todo-cccccc"
         );
     }
+
+    #[test]
+    fn titles_preserve_the_limit_and_trim_only_when_truncated() {
+        for n in [499, 500] {
+            let title = "é".repeat(n);
+            assert_eq!(title_from_line(&title).unwrap(), title);
+        }
+        assert_eq!(
+            title_from_line(&"é".repeat(501)).unwrap(),
+            format!("{}…", "é".repeat(499))
+        );
+        assert_eq!(
+            title_from_line(&format!("{} tail", "a".repeat(498))).unwrap(),
+            format!("{}…", "a".repeat(498))
+        );
+        assert_eq!(title_from_line("** **").unwrap(), "");
+    }
+
+    #[test]
+    fn selected_lines_ignore_invalid_indexes_and_marks_do_not_move_to_changed_text() {
+        let known = HashSet::new();
+        let before = "- [ ] first\n- [x] second\n- [ ] third";
+        let wanted = [-1, 0, 0, 2, i64::MAX].into();
+        let lines = candidates(before, &known, Some(&wanted));
+        assert_eq!(
+            lines.iter().map(|line| line.line).collect::<Vec<_>>(),
+            [0, 2]
+        );
+        let made = [(0, "aaaaaa".into()), (2, "cccccc".into())];
+        let changed = "- [ ] FIRST\n- [x] second\n- [ ] third";
+        let marked = mark(changed, &known, &made, &lines);
+        assert_eq!(
+            marked,
+            "- [ ] FIRST\n- [x] second\n- [ ] third ^todo-cccccc"
+        );
+        assert_eq!(mark(&marked, &known, &made, &lines), marked);
+        assert!(candidates(before, &known, Some(&HashSet::new())).is_empty());
+    }
 }
