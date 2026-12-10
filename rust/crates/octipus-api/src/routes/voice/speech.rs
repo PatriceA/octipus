@@ -462,6 +462,12 @@ fn hosted_locally(row: &ModelConfigRow) -> bool {
     }
 }
 
+/// `runsLocally(row)` (src/core/protection/routing.ts) for a speech row: a
+/// CLI agent never is; otherwise the row's data policy.
+pub(crate) fn runs_locally(row: &ModelConfigRow) -> bool {
+    row.provider != "cli" && hosted_locally(row)
+}
+
 /// `speechStaysLocal(row)`.
 pub(crate) fn stays_local(row: &ModelConfigRow) -> bool {
     row.provider == LOCAL_AUDIO
@@ -471,7 +477,7 @@ pub(crate) fn stays_local(row: &ModelConfigRow) -> bool {
 }
 
 /// `speechFormats(row)`.
-fn formats(row: &ModelConfigRow) -> Vec<Value> {
+pub(crate) fn formats(row: &ModelConfigRow) -> Vec<Value> {
     if let Some(f) = speech_config(row)
         .get("formats")
         .and_then(Value::as_array)
@@ -596,7 +602,7 @@ impl<'a> Speech<'a> {
     }
 
     /// `vault.getByName('system', name)`; a failure reads as no secret.
-    async fn system_secret(&self, name: &str) -> Option<String> {
+    pub(crate) async fn system_secret(&self, name: &str) -> Option<String> {
         let native = self.state.native.as_ref()?;
         let keys = native.vault_keys().await.ok()?;
         super::super::vault::get_by_name(self.db, &keys, "system", name)
@@ -607,7 +613,7 @@ impl<'a> Speech<'a> {
     }
 
     /// `resolveCustomApiKey(ref)`: `env:NAME`, else the system vault entry.
-    async fn custom_key(&self, key_ref: &str) -> Option<String> {
+    pub(crate) async fn custom_key(&self, key_ref: &str) -> Option<String> {
         if let Some(var) = key_ref.strip_prefix("env:") {
             return std::env::var(var).ok().filter(|v| !v.is_empty());
         }
@@ -1322,10 +1328,10 @@ pub(crate) fn data_policy(row: &ModelConfigRow) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn row(
+    pub(in crate::routes::voice) fn row(
         provider: &str,
         model_id: &str,
         endpoint: Option<&str>,

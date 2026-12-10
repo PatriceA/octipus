@@ -145,13 +145,13 @@ fn audio_extension(mime: &str) -> String {
 }
 
 /// Demuxers of real audio/video containers (`MEDIA_DEMUXERS`, src/voice/ffmpeg.ts).
-const MEDIA_DEMUXERS: &str = "wav,mp3,ogg,flac,aac,amr,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,asf,caf,aiff,au,w64,mpegts,mpeg,flv";
+pub(crate) const MEDIA_DEMUXERS: &str = "wav,mp3,ogg,flac,aac,amr,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,asf,caf,aiff,au,w64,mpegts,mpeg,flv";
 
 /// `safeInput`: ffmpeg reads `path` and nothing else. The demuxer whitelist
 /// keeps a `.wav` that is really an HLS playlist from opening other files;
 /// the protocol whitelist keeps ffmpeg on the local file. `path` is absolute
 /// (temp dir), so it is never read as an option.
-fn safe_input(path: &std::path::Path) -> [&std::ffi::OsStr; 6] {
+pub(crate) fn safe_input(path: &std::path::Path) -> [&std::ffi::OsStr; 6] {
     [
         "-protocol_whitelist".as_ref(),
         "file".as_ref(),
@@ -181,7 +181,9 @@ async fn normalize_clip(data: &[u8], mime: &str) -> Result<Vec<u8>, String> {
         format!("The reference clip could not be converted to WAV: {e}")
     };
     let run = async {
-        tokio::fs::create_dir_all(&dir)
+        tokio::fs::DirBuilder::new()
+            .mode(0o700) // owner-only: the clip is user audio
+            .create(&dir)
             .await
             .map_err(|e| fail(&e))?;
         let source = dir.join(format!("in.{}", audio_extension(mime)));
