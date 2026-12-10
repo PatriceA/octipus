@@ -38,7 +38,24 @@ These are Node-equal, because Node answers them, but they are not native. Plan i
 
 ## Gate record
 
-See the final report of this stage. `native-routes.json`, `src/`, and the baselines are unchanged.
+Code commit `3d97e37c`. Run from `rust/` unless noted; TMPDIR `/home/patrice/octi-qa-e1e63bfa`. This is the implementation stage, so per D11 only the changed crates' tests ran.
+
+| Command | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo fmt --all --check` | 0 | no output |
+| `cargo clippy -p octipus-api -p octipus-artifacts --all-targets --all-features -- -D warnings` | 0 | Finished dev profile |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `cargo nextest run -p octipus-api -p octipus-artifacts --no-fail-fast` (gate run `20261210T185338Z-3976235-2278`) | 0 | 641 tests run: 641 passed, 3 skipped |
+| `cargo nextest run -p octipus-api --test artifacts_dark` | 0 | 6 passed, including `dark_pages_serve_embeds_and_viewer_reads` |
+| `cargo build --release --bin octipus` (gate run `20261210T182608Z-3862032-17020`) | 0 | release profile |
+| Rust compare, `OCTIPUS_RUST_DARK_GROUPS=artifacts,gateway,a,__artifacts__` (gate run `20261210T183056Z-3903771-29312`) | 1 | `✓ 54-artifacts-recording.json`; 26 ✓, 29 ✗ |
+| Same compare, second run (gate run `20261210T185642Z-4096528-25060`) | 1 | `✓ 54-artifacts-recording.json`; 26 ✓, 29 ✗ |
+
+The two compare runs exit 1 because of recordings 18–46, which are served by Node in this configuration. The first difference is in 18-chat: `promptComposition.sections[7].chars` is 1035 in the baseline and 1005 in the run. Recordings 19–46 follow with id-numbering cascades. The pages (`/a`, `/__artifacts__`) appear only in recording 54, and 47–54 all pass. The previous stage recorded the same scenario family as host drift in a worktree (e261bee9). I did not rerun Node against itself in this worktree, so this attribution is not proven here.
+
+The compare log does not record which requests the front answered itself. That the page routes are native is shown by `artifacts_dark::dark_pages_serve_embeds_and_viewer_reads`: its Node upstream is unreachable, so any proxied page request returns 502, yet the pages return 200. The same test also shows the hand-overs answering 502.
+
+`native-routes.json`, `src/`, `mcp-server/src/` and the baselines are unchanged. After the runs, `docker ps -a --filter label=octipus-rust-test=1` and the lane label filter were empty.
 
 ## Known-issue candidates
 
