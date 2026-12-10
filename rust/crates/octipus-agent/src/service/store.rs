@@ -53,6 +53,14 @@ pub struct NewMessage {
     pub metadata: Value,
 }
 
+/// A stored message: its id and `created_at` (ISO, milliseconds, `Z`), the
+/// cursor a native conversation snapshot acknowledges.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MessageCursor {
+    pub id: String,
+    pub created_at: String,
+}
+
 /// `costTracker.getSessionStats`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SessionStats {
@@ -94,7 +102,17 @@ pub trait ChatStore: Send + Sync {
         &'a self,
         message: NewMessage,
         generation: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<Option<String>, StoreError>>;
+    ) -> BoxFuture<'a, Result<Option<MessageCursor>, StoreError>>;
+    /// `sessionRepository.patchContextIfGeneration`: merge `patch` into the
+    /// session's `context` while it is still in `generation`; a
+    /// `nativeConversation` key goes to its own column. `false` when the
+    /// session moved on (or is gone).
+    fn patch_context_if_generation<'a>(
+        &'a self,
+        id: &'a str,
+        generation: &'a str,
+        patch: serde_json::Map<String, Value>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>>;
     /// `sessionRepository.incrementMessageCount(id, tokenDelta)`.
     fn increment_message_count<'a>(
         &'a self,
@@ -184,14 +202,16 @@ impl ChatStore for PgChatStore {
         &'a self,
         message: NewMessage,
         generation: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<Option<String>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<MessageCursor>, StoreError>> {
         Box::pin(async move {
             const INSERT: &str =
                 "INSERT INTO messages (session_id, role, content, agent_id, metadata, created_at)
-                 VALUES ($1::uuid, $2::message_role, $3, $4, $5::jsonb, now()) RETURNING id::text";
+                 VALUES ($1::uuid, $2::message_role, $3, $4, $5::jsonb, now())
+                 RETURNING id::text, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')";
+            let cursor = |(id, created_at): (String, String)| MessageCursor { id, created_at };
             let mut metadata = message.metadata;
             let Some(generation) = generation else {
-                let id: String = sqlx::query_scalar(INSERT)
+                let row: (String, String) = sqlx::query_as(INSERT)
                     .bind(&message.session_id)
                     .bind(message.role)
                     .bind(&message.content)
@@ -200,7 +220,7 @@ impl ChatStore for PgChatStore {
                     .fetch_one(&self.0)
                     .await
                     .map_err(|e| err(&e))?;
-                return Ok(Some(id));
+                return Ok(Some(cursor(row)));
             };
             let mut tx = self.0.begin().await.map_err(|e| err(&e))?;
             let context: Option<String> = sqlx::query_scalar(
@@ -217,7 +237,7 @@ impl ChatStore for PgChatStore {
             if let Value::Object(m) = &mut metadata {
                 m.insert("sessionGeneration".into(), json!(generation));
             }
-            let id: String = sqlx::query_scalar(INSERT)
+            let row: (String, String) = sqlx::query_as(INSERT)
                 .bind(&message.session_id)
                 .bind(message.role)
                 .bind(&message.content)
@@ -227,7 +247,41 @@ impl ChatStore for PgChatStore {
                 .await
                 .map_err(|e| err(&e))?;
             tx.commit().await.map_err(|e| err(&e))?;
-            Ok(Some(id))
+            Ok(Some(cursor(row)))
+        })
+    }
+
+    fn patch_context_if_generation<'a>(
+        &'a self,
+        id: &'a str,
+        generation: &'a str,
+        mut patch: serde_json::Map<String, Value>,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            // The snapshot goes to its own column in the same statement, so the
+            // generation guard covers both; a legacy copy in `context` is dropped.
+            let snapshot = patch.remove("nativeConversation");
+            let sql = if snapshot.is_some() {
+                "UPDATE sessions SET context = (coalesce(context, '{}'::jsonb) - 'nativeConversation') || $3::jsonb,
+                        native_conversation = $4::jsonb, updated_at = now()
+                  WHERE id = $1::uuid
+                    AND coalesce(context->>'conversationGeneration', context->>'clearedAt', '') = $2
+                  RETURNING id"
+            } else {
+                "UPDATE sessions SET context = coalesce(context, '{}'::jsonb) || $3::jsonb, updated_at = now()
+                  WHERE id = $1::uuid
+                    AND coalesce(context->>'conversationGeneration', context->>'clearedAt', '') = $2
+                  RETURNING id"
+            };
+            let mut query = sqlx::query(sql)
+                .bind(id)
+                .bind(generation)
+                .bind(Value::Object(patch).to_string());
+            if let Some(snapshot) = snapshot {
+                query = query.bind(snapshot.to_string());
+            }
+            let updated = query.fetch_optional(&self.0).await.map_err(|e| err(&e))?;
+            Ok(updated.is_some())
         })
     }
 
