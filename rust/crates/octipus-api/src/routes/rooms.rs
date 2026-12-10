@@ -172,6 +172,22 @@ async fn room_access(
     }
 }
 
+/// The space of a room `user` may see (`roomAccess(user, room)?.room.workspaceId`).
+pub(crate) async fn room_workspace_for(
+    state: &AppState,
+    user: &str,
+    room_id: &str,
+) -> Out<Option<String>> {
+    if !is_uuid(room_id) {
+        return Ok(None);
+    }
+    let sp = Sp::new(state).await?;
+    let mut c = sp.db.acquire().await?;
+    Ok(room_access(&mut c, sp.hosts(), user, room_id)
+        .await?
+        .map(|a| a.room.workspace_id))
+}
+
 /// `requireRoom`: `not_found` for a stranger, a missing room and a room of
 /// another space alike.
 async fn require_room(sp: &Sp<'_>, user: &str, ws: &str, room_id: &str) -> Out<Access> {

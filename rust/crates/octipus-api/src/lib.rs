@@ -1410,6 +1410,73 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             ("/api/topics/assign-all", post(t::assign_all)),
         ]);
     }
+    if state.native.is_some() && state.is_dark("sessions") {
+        use routes::sessions as s;
+        // Node sets no body limit; axum's 2 MiB default would refuse uploads Node takes.
+        dark_api.extend(
+            [
+                ("/api/sessions", get(s::list).post(s::create)),
+                ("/api/sessions/desk", get(s::desk)),
+                ("/api/sessions/stats/active", get(s::stats_active)),
+                (
+                    "/api/sessions/{id}",
+                    get(s::get_one).patch(s::update).delete(s::delete),
+                ),
+                ("/api/sessions/{id}/messages", get(s::messages)),
+                ("/api/sessions/{id}/complete", post(s::complete)),
+                ("/api/sessions/{id}/plan", get(s::plan)),
+                ("/api/sessions/{id}/plan/feedback", post(s::plan_feedback)),
+                (
+                    "/api/sessions/{id}/learning",
+                    get(s::learning).post(s::start_learning),
+                ),
+                ("/api/sessions/{id}/monitors", get(s::monitors)),
+                ("/api/sessions/{id}/monitors/events", post(s::monitor_event)),
+                (
+                    "/api/sessions/{id}/monitors/{monitorId}/control",
+                    post(s::monitor_control),
+                ),
+                (
+                    "/api/sessions/{id}/model-controls",
+                    get(s::model_controls).put(s::set_model_controls),
+                ),
+                (
+                    "/api/sessions/{id}/model-controls/catalog",
+                    get(s::model_catalog),
+                ),
+                ("/api/sessions/{id}/context", get(s::context)),
+                (
+                    "/api/sessions/{id}/execution-environment",
+                    get(s::execution_environment).put(s::set_execution_environment),
+                ),
+                (
+                    "/api/sessions/{id}/files",
+                    get(s::read_file).put(s::write_file),
+                ),
+                ("/api/sessions/{id}/changes", get(s::changes)),
+                ("/api/sessions/{id}/changes/diff", get(s::change_diff)),
+                ("/api/sessions/{id}/attachments", post(s::attachments)),
+                ("/api/sessions/{id}/distill-nudge", get(s::distill_nudge)),
+                (
+                    "/api/sessions/{id}/distill-nudge/{messageId}",
+                    post(s::distill_decide),
+                ),
+                ("/api/sessions/{id}/inline-ui/{blockId}", get(s::inline_ui)),
+                (
+                    "/api/sessions/{id}/inline-ui/{blockId}/promote",
+                    post(s::inline_ui_promote),
+                ),
+            ]
+            .map(|(path, r)| {
+                (
+                    path,
+                    r.layer(axum::extract::DefaultBodyLimit::max(
+                        routes::voice::NODE_BODY_LIMIT,
+                    )),
+                )
+            }),
+        );
+    }
     dark_api
 }
 

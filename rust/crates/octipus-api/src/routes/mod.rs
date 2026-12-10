@@ -25,6 +25,7 @@ pub(crate) mod roles;
 pub(crate) mod rooms;
 pub(crate) mod runs;
 pub(crate) mod scim;
+pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod settings_host;
 pub(crate) mod skill_registry;
