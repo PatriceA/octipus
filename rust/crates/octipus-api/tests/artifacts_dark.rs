@@ -1371,3 +1371,236 @@ async fn handed_over_visibility_change_revokes_rust_viewers() {
     drop(node);
     pool.close().await;
 }
+
+/// QA (criterion 2): a successful agent refresh run. Rust hands
+/// `POST /agent-refresh/run` to Node, whose research worker runs against a
+/// fake OpenAI-compatible provider. One artifact is refreshed through the
+/// dark Rust front, a twin straight at Node: the answers, the owner's views
+/// of the run and the landed versions must be equal, and the dark Rust page
+/// must serve the version Node landed.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn handed_over_agent_refresh_run_lands_like_node() {
+    use axum::response::IntoResponse;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const PAGE: &str = "<h1 id=\"r\">refreshed by the agent</h1>";
+    const CSS: &str = "h1 { color: teal; }";
+    let (_pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+
+    // Fake provider: every chat call answers with the deliverable, as JSON
+    // or as one SSE chunk; anything else is a 404 the run would fail on.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let reply = format!("Here is the page.\n```html\n{PAGE}\n```\n```css\n{CSS}\n```\n");
+    let counted = calls.clone();
+    let provider = Router::new()
+        .route(
+            "/v1/models",
+            axum::routing::get(|| async { axum::Json(json!({"object": "list", "data": [{"id": "fake-model", "object": "model"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let reply = reply.clone();
+                counted.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let usage = json!({"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20});
+                    if body["stream"] == json!(true) {
+                        let chunk = |delta: Value, finish: Value| {
+                            json!({"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "fake-model",
+                                   "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+                        };
+                        let mut usage_chunk = chunk(json!({}), Value::Null);
+                        usage_chunk["choices"] = json!([]);
+                        usage_chunk["usage"] = usage;
+                        let sse = [
+                            chunk(json!({"role": "assistant", "content": reply}), Value::Null),
+                            chunk(json!({}), json!("stop")),
+                            usage_chunk,
+                        ]
+                        .iter()
+                        .map(|c| format!("data: {c}\n\n"))
+.collect::<Vec<_>>()
+.concat()
++ "data: [DONE]\n\n";
+                        ([("content-type", "text/event-stream")], sse).into_response()
+                    } else {
+                        axum::Json(json!({"id": "c1", "object": "chat.completion", "created": 0, "model": "fake-model",
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+                            "usage": usage}))
+                        .into_response()
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fake = format!("http://{}", listener.local_addr().unwrap());
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, provider)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let v1 = format!("{fake}/v1");
+    let searx = format!("{fake}/searxng");
+    let node = common::Node::start_with(
+        &url,
+        Some("off"),
+        &[
+            ("BOOTSTRAP_PROVIDER", "custom-openai"),
+            ("BOOTSTRAP_MODEL", "fake-model"),
+            ("BOOTSTRAP_API_KEY", "fake-key"),
+            ("BOOTSTRAP_BASE_URL", &v1),
+            ("OLLAMA_URL", &fake),
+            ("LITELLM_URL", &v1),
+            ("LITELLM_PROXY_URL", &v1),
+            ("SEARXNG_URL", &searx),
+        ],
+    );
+    // The bootstrap row needs the custom-provider metadata to be callable
+    // (conformance's `model-setup` PATCH, written directly here).
+    let patched = sqlx::query(
+        "UPDATE model_config SET metadata = '{\"customProvider\":{\"auth\":{\"type\":\"bearer\"},\"pathOverride\":\"/chat/completions\"}}'::jsonb
+         WHERE model_id = 'fake-model'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(patched.rows_affected(), 1, "{}", node.log_text());
+    let node_url = format!("http://127.0.0.1:{}", node.port);
+    let state = AppState::new(None, &node_url.parse().unwrap(), None)
+        .unwrap()
+        .with_dark_groups(
+            ["artifacts", "a", "__artifacts__"]
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+        )
+        .with_native(Native::new(pool.clone(), Env::default()));
+    let app = router(Arc::new(state));
+
+    let mut ids = Vec::new();
+    for slug in ["refresh-rust", "refresh-node"] {
+        let id = create_board(&app, slug, false).await;
+        let (status, body) = call(
+            &app,
+            "PUT",
+            &format!("/api/artifacts/{id}/agent-refresh"),
+            "alice",
+            false,
+            Some(json!({"instruction": "Write a heading saying the page was refreshed."})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        ids.push(id);
+    }
+    let (rust_status, rust_body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{}/agent-refresh/run", ids[0]),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    let res = reqwest::Client::new()
+        .post(format!(
+            "{node_url}/api/artifacts/{}/agent-refresh/run",
+            ids[1]
+        ))
+        .bearer_auth("alice")
+        .send()
+        .await
+        .unwrap();
+    let node_answer = (res.status(), res.json::<Value>().await.unwrap());
+    assert_eq!(rust_status, StatusCode::ACCEPTED, "{rust_body}");
+    assert_eq!((rust_status, rust_body), node_answer);
+
+    // The owner's view through the native GET once the run has finished,
+    // with its clocks dropped.
+    let mut views = Vec::new();
+    for id in &ids {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(2);
+        let view = loop {
+            let (status, body) = call(
+                &app,
+                "GET",
+                &format!("/api/artifacts/{id}/agent-refresh"),
+                "alice",
+                false,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let view = body["refresh"].clone();
+            if !view["lastOutcome"].is_null() && view["running"] == json!(false) {
+                break view;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "run did not finish: {view}\n{}",
+                node.log_text()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        assert_eq!(
+            view["lastOutcome"],
+            json!("success"),
+            "{view}\n{}",
+            node.log_text()
+        );
+        let mut view = view.as_object().unwrap().clone();
+        for clock in [
+            "runStartedAt",
+            "lastAttemptAt",
+            "lastSuccessAt",
+            "nextRunAt",
+        ] {
+            assert!(view.remove(clock).is_some(), "{clock}");
+        }
+        views.push(view);
+    }
+    assert_eq!(views[0], views[1]);
+    assert!(calls.load(Ordering::SeqCst) >= 2);
+
+    // Landed versions: same page, css and change summary, made current.
+    let mut landed = Vec::new();
+    for id in &ids {
+        landed.push(
+            sqlx::query_as::<_, (String, String, String, i64)>(
+                "SELECT v.html_template, v.css, v.change_summary,
+                        (SELECT count(*) FROM artifact_versions WHERE artifact_id = a.id)
+                 FROM artifacts a JOIN artifact_versions v ON v.id = a.current_version_id
+                 WHERE a.id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(landed[0], landed[1]);
+    assert_eq!(landed[0].0, PAGE);
+    assert_eq!(landed[0].1, CSS);
+    assert_eq!(
+        landed[0].3, 1,
+        "an empty create has no version; the refresh lands the first"
+    );
+
+    // The dark Rust page serves the version Node landed.
+    let (status, html, _) = page(&app, "/a/refresh-rust", Some("alice"), false).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let (status, html, _) = page(&app, "/a/refresh-rust/embed", Some("alice"), false).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("refreshed by the agent"), "{html}");
+    assert!(html.contains("color: teal"), "{html}");
+
+    drop(app);
+    drop(node);
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    pool.close().await;
+}

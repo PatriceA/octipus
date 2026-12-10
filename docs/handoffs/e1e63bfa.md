@@ -202,3 +202,27 @@ Regressions in `rust/crates/octipus-api/tests/artifacts_dark.rs`, both against t
 | Dark compare (command of the final Testing record, `OCTIPUS_RUST_DARK_GROUPS=artifacts,gateway,a,__artifacts__` in `CONFORMANCE_START_CMD`) | 1 | Run `20261210T205846Z-2088804-4860`, cleanup ok: **32/55 match; `54-artifacts-recording` zero diff**; 24–46 differ as before (gateway `NO_HANDLER`/counters, owner `c9764a53`) |
 
 The full workspace suite was not rerun in this stage: the change touches only `octipus-api`, whose full test set ran above. A first compare with `CONFORMANCE_ONLY=artifacts-recording` (run `20261210T205807Z-2085709-30189`, exit 1) is invalid evidence: `CONFORMANCE_ONLY` also limits recording, so the scenario ran without the users earlier scenarios create (`POST /api/modules/enable: 401`). Use the full compare.
+
+## QA Validation — successful agent refresh run (criterion 2)
+
+The earlier evidence for "agent refresh runs produce Node-equal results" covered only refusals (`refresh_unavailable`, shared-space refusal, `BAD_GATEWAY` on an unreachable Node). `handed_over_agent_refresh_run_lands_like_node` in `rust/crates/octipus-api/tests/artifacts_dark.rs` now proves a successful run end to end. The test starts an in-process OpenAI-compatible fake provider (JSON and SSE) and a live Node backend bootstrapped against it (`BOOTSTRAP_PROVIDER=custom-openai`, model row given conformance's `customProvider` metadata). Two personal artifacts get the same instruction through the native `PUT /agent-refresh`. One run goes through the dark Rust front (`artifacts,a,__artifacts__`, which hands `POST /agent-refresh/run` to Node), the other straight at Node.
+
+The test checks the following:
+
+- Both answers are `202 {"status":"started"}`.
+- Both owner views, read through the native Rust `GET /agent-refresh` once the run finished, are equal with clocks dropped. Each shows `lastOutcome: "success"`.
+- The landed current versions are equal: `html_template`, `css`, `change_summary`, and one version each.
+- The dark Rust page `/a/refresh-rust/embed` serves the page Node's research worker landed.
+
+Node's log shows the `research` worker narrowed to exactly `websearch__search` and `websearch__fetch_page` and spawned on `fake-model`. The runner itself stays Node's, by delegation (owner `528f474a`). This test is the parity evidence for that hand-over, not a native runner.
+
+### Gate record — QA Validation
+
+Only `rust/crates/octipus-api/tests/artifacts_dark.rs` changed since code commit `21b6ae0d`, so the Address Review dark compare (run `20261210T205846Z-2088804-4860`: `54-artifacts-recording` zero diff, whole run exit 1 on recordings 24–46, owner `c9764a53`) still applies to the product code. From `rust/`:
+
+| Command | Exit | Evidence |
+| --- | ---: | --- |
+| `cargo fmt --all --check` | 0 | No output |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | `Finished dev profile` |
+| `cargo deny check` | 0 | `advisories ok, bans ok, licenses ok, sources ok` |
+| `TMPDIR=/home/patrice/octi-qa-e1e63bfa cargo nextest run -p octipus-api --test artifacts_dark` | 0 | **12 passed, 0 skipped** |
