@@ -140,6 +140,11 @@ describe('normalize: app-minted ids', () => {
     assert.deepEqual(normalize({ encryption_iv: 'h0Rty7be8eLNScvj' }, ctx), { encryption_iv: '<redacted>' });
   });
 
+  it('labels a webchat channel id whose random hex has no digit', () => {
+    const ctx = { ids: new Map(), replace: [] as Array<[string, string]> };
+    assert.deepEqual(normalize({ channel_id: 'chat-abcdefab', other_id: 'chat-abcdefa' }, ctx), { channel_id: '<id:1>', other_id: 'chat-abcdefa' });
+  });
+
   it('truncated strings compare equal when only volatile digits before the cut differ', () => {
     const long = (ms: number) => `${'x'.repeat(100)} durationMs="${ms}" ${'y'.repeat(60)}`.slice(0, 150) + '…';
     const n = (v: string) => normalize(v, { ids: new Map(), replace: [] });

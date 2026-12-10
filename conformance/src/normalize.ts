@@ -68,10 +68,13 @@ export const RULES = {
   /**
    * Keys holding app-minted ids that are not uuids (gateway event ids `<random hex><seq>`, `api-<time36>`,
    * `chat-<hex8>`): a value under such a key that contains a digit is replaced by a numbered label, like uuids.
-   * Values without a digit (`filesystem`, `fake-model`) are names, not ids, and stay.
+   * Values without a digit (`filesystem`, `fake-model`) are names, not ids, and stay. A webchat channel id
+   * (`chat-${generateId().slice(0, 8)}`, src/api/routes/chat.ts) is random hex and has no digit in (6/16)^8 of runs:
+   * it is matched by its shape, else that run left it raw, so the session row sorted after the `api` one and every
+   * later sessions snapshot differed (18-chat to 46-documents-native, plan item 29).
    */
   idKeys: /^(id|.*Id|.*_id|.*Ids|.*_ids)$/,
-  idValue: /^(?=.*\d)[A-Za-z0-9_.:-]{8,}$/,
+  idValue: /^(?:(?=.*\d)[A-Za-z0-9_.:-]{8,}|chat-[0-9a-f]{8})$/,
   /**
    * Keys holding a to-do's random line anchor (`TODO_ANCHOR`, src/shared/note-todos.ts): the value is numbered like a
    * uuid and shares its label with the `^todo-<anchor>` in the note body, so a to-do pointing at another line diffs.
