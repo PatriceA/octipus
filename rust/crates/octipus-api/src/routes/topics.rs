@@ -217,6 +217,17 @@ async fn resolve_media(
     }
 }
 
+/// `resolveMedia('see')`'s off reason, or `None` when a model reads
+/// images. A failed read is an error the caller treats as off, as Node's
+/// `checkAvailability` catch does.
+pub(crate) async fn see_none(db: &PgPool) -> Option<String> {
+    match resolve_media(&ModelRegistry::new(db.clone()), Need::See).await {
+        Ok(Ok(_)) => None,
+        Ok(Err(reason)) => Some(reason.to_owned()),
+        Err(err) => Some(err.to_string()),
+    }
+}
+
 /// The resolved extras of one topic.
 #[derive(Clone, Default)]
 struct Extras {

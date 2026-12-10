@@ -1376,6 +1376,31 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             ("/api/swarm/nodes/{id}/cancel", post(s::cancel)),
         ]);
     }
+    if state.native.is_some() && state.is_dark("roles") {
+        use routes::roles as r;
+        dark_api.extend([
+            ("/api/roles", get(r::list_roles).post(r::create)),
+            ("/api/roles/{role}", patch(r::update).delete(r::remove)),
+        ]);
+    }
+    if state.native.is_some() && state.is_dark("tools") {
+        use routes::tool_registry as t;
+        dark_api.extend([
+            ("/api/tools", get(t::list)),
+            ("/api/tools/all", get(t::list_all)),
+            ("/api/tools/role-map", get(t::role_map)),
+            (
+                "/api/tools/permissions",
+                get(t::permissions).put(t::set_permission),
+            ),
+            (
+                "/api/tools/permissions/{toolId}/{action}",
+                delete(t::delete_permission),
+            ),
+            ("/api/tools/reload", post(t::reload)),
+            ("/api/tools/{id}", get(t::get_one)),
+        ]);
+    }
     if state.native.is_some() && state.is_dark("topics") {
         use routes::topics as t;
         dark_api.extend([
