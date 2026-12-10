@@ -1097,6 +1097,162 @@ pub fn format_work_plan(state: &WorkPlanState, compact: bool) -> String {
     lines.join("\n")
 }
 
+// ------------------------------------------------------------ syncWorkPlan
+
+/// Why [`sync_work_plan`] failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SyncError {
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+    /// A stored row that does not parse, or what `planUpdateSchema` rejects.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// A `plan_items` row as the projection reads it: id, title, detail, status, result.
+type ItemRow = (String, String, Option<String>, String, Option<String>);
+
+const PIPELINE_ROW: &str = "json_build_object('id', id, 'status', status, 'title', title,
+    'description', description, 'summary', summary, 'metadata', coalesce(metadata, '{}'::jsonb),
+    'sessionId', session_id, 'userId', user_id,
+    'createdMs', floor(extract(epoch FROM created_at) * 1000)::bigint)::text";
+
+fn parse_row(row: &str) -> Result<Value, SyncError> {
+    serde_json::from_str(row).map_err(|e| SyncError::Invalid(e.to_string()))
+}
+
+fn text_of(v: &Value) -> Option<String> {
+    v.as_str().map(str::to_owned)
+}
+
+fn pipeline_view(v: &Value) -> PipelineView {
+    PipelineView {
+        id: text_of(&v["id"]).unwrap_or_default(),
+        status: text_of(&v["status"]).unwrap_or_default(),
+        title: text_of(&v["title"]).unwrap_or_default(),
+        description: text_of(&v["description"]),
+        summary: text_of(&v["summary"]),
+        created_at_ms: v["createdMs"].as_i64().unwrap_or_default(),
+        metadata: v["metadata"].clone(),
+    }
+}
+
+/// One `pipelines` row as [`PIPELINE_ROW`] JSON; `$1` and `$2` bound.
+async fn pipeline_row(
+    conn: &mut sqlx::PgConnection,
+    filter: &str,
+    a: &str,
+    b: &str,
+) -> Result<Option<Value>, SyncError> {
+    let row: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {PIPELINE_ROW} FROM pipelines WHERE {filter}"
+    )))
+    .bind(a)
+    .bind(b)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_deref().map(parse_row).transpose()
+}
+
+/// `syncWorkPlan` (pipeline-repository.ts): project the pipeline's plan into
+/// its session's visible work plan, unless the session is in plan mode or
+/// the plan is unchanged. Run inside the transaction of the write it
+/// mirrors, as Node does: it locks the session row.
+///
+/// # Errors
+/// Database failures, an unparsable stored plan, or a projection
+/// `planUpdateSchema` rejects.
+pub async fn sync_work_plan(
+    conn: &mut sqlx::PgConnection,
+    pipeline_id: &str,
+) -> Result<(), SyncError> {
+    let Some(row) = pipeline_row(conn, "id = $1::uuid AND $2 = ''", pipeline_id, "").await? else {
+        return Ok(());
+    };
+    let pipeline = pipeline_view(&row);
+    let session_id = text_of(&row["sessionId"]).unwrap_or_default();
+    let user_id = text_of(&row["userId"]).unwrap_or_default();
+    let session: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT context::text, metadata::text FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid FOR UPDATE",
+    )
+    .bind(&session_id)
+    .bind(&user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((context, metadata)) = session else {
+        return Ok(());
+    };
+    let context = context.as_deref().map(parse_row).transpose()?;
+    let metadata = metadata.as_deref().map(parse_row).transpose()?;
+    // `session.context?.planMode`: JavaScript truthiness.
+    let plan_mode = context
+        .as_ref()
+        .and_then(|c| c.get("planMode"))
+        .is_some_and(|v| match v {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+            Value::String(s) => !s.is_empty(),
+            _ => true,
+        });
+    if plan_mode {
+        return Ok(());
+    }
+    let state = WorkPlanState::from_stored(metadata.as_ref().and_then(|m| m.get("workPlan")))
+        .map_err(SyncError::Invalid)?;
+    let rows: Vec<ItemRow> = sqlx::query_as(
+        "SELECT id::text, title, detail, status::text, result FROM plan_items
+          WHERE pipeline_id = $1::uuid ORDER BY ordinal, created_at",
+    )
+    .bind(pipeline_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let items: Vec<PlanItemView> = rows
+        .into_iter()
+        .map(|(id, title, detail, status, result)| PlanItemView {
+            id,
+            title,
+            detail,
+            status,
+            result,
+        })
+        .collect();
+    let previous_id = state
+        .current
+        .as_ref()
+        .and_then(|c| c.source_pipeline_id.as_deref())
+        .filter(|id| !id.is_empty() && *id != pipeline_id);
+    let previous = match previous_id {
+        Some(id) => pipeline_row(
+            conn,
+            "id::text = $1 AND session_id = $2::uuid",
+            id,
+            &session_id,
+        )
+        .await?
+        .map(|p| pipeline_view(&p)),
+        None => None,
+    };
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    let Some(next) = project_pipeline_plan(&state, &pipeline, &items, previous.as_ref(), &now)
+        .map_err(SyncError::Invalid)?
+    else {
+        return Ok(());
+    };
+    let next = serde_json::to_string(&next).map_err(|e| SyncError::Invalid(e.to_string()))?;
+    sqlx::query(
+        "UPDATE sessions SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{workPlan}', $1::jsonb),
+            updated_at = now() WHERE id = $2::uuid",
+    )
+    .bind(next)
+    .bind(&session_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

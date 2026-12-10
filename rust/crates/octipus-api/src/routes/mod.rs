@@ -19,6 +19,7 @@ pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod orgs;
 pub(crate) mod persona;
+pub(crate) mod pipelines;
 pub(crate) mod records;
 pub(crate) mod recurring_tasks;
 pub(crate) mod roles;
@@ -78,6 +79,8 @@ enum Group {
     Records,
     /// `/api/spaces/**` and `/api/invites/**`, mounted only dark (3j-3b-4).
     Spaces,
+    /// `/api/pipelines/**`, mounted only dark (3j-3b-6b).
+    Pipelines,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -165,6 +168,11 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     } else if let Some(rest) = path.strip_prefix("/api/invites/") {
         // Never a body; no rest names a rooms route.
         (Group::Spaces, format!("/invites/{rest}"))
+    } else if let Some(rest) = path
+        .strip_prefix("/api/pipelines")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Pipelines, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/verification/") {
         (Group::Verification, format!("/{rest}"))
     } else {
@@ -198,6 +206,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Cases => cases::reads_body(&parts.method, &rest),
         Group::Records => records::reads_body(&parts.method, &rest),
         Group::Spaces => spaces::reads_body(&parts.method, &rest),
+        Group::Pipelines => pipelines::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -309,6 +318,9 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             }
             Group::Spaces => {
                 spaces::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
+            }
+            Group::Pipelines => {
+                pipelines::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
             }
         };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
