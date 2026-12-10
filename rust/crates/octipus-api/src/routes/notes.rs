@@ -113,6 +113,7 @@ pub(crate) async fn to_node(
         None
     };
     super::notes_write::to_node(db, method, rest, json.as_ref()).await
+        || super::notes_space::to_node(db, method, rest, json.as_ref()).await
 }
 
 /// Percent escapes in the path (Node decodes the id), a query string whose
@@ -167,11 +168,19 @@ fn form_decodes_utf8(q: &str) -> bool {
 }
 
 /// A request acting in a space: Node's live documents own space notes
-/// (`withLive`, the `DocHub` merge), so every such request is Node's.
-pub(crate) fn node_scope(path: &str, principal: &Principal) -> bool {
+/// (`withLive`, the `DocHub` merge), so every such request is Node's, but
+/// those [`super::notes_space`] serves once this front's hub owns them.
+pub(crate) fn node_scope(
+    native: &crate::pipeline::Native,
+    method: &Method,
+    path: &str,
+    principal: &Principal,
+) -> bool {
     path.strip_prefix("/api/notes")
         .is_some_and(|r| r.is_empty() || r.starts_with('/'))
         && matches!(principal.workspace, Some(Workspace::Shared { .. }))
+        && !(native.space_notes.get().is_some()
+            && super::notes_space::serves(method, &path["/api/notes".len()..]))
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -558,41 +567,35 @@ fn space_only(principal: &Principal) -> Reply {
 }
 
 /// `GET /api/notes/proposals?noteId&status`: proposals exist in spaces only.
-pub(crate) async fn proposals(
-    Extension(principal): Extension<Principal>,
-    RawQuery(raw): RawQuery,
-) -> Result<Reply, Failure> {
-    let q: HashMap<String, String> = query_map(raw.as_deref());
+pub(crate) fn proposals(principal: &Principal, raw: Option<&str>) -> Result<Reply, Failure> {
+    let q: HashMap<String, String> = query_map(raw);
     let bad_status = q
         .get("status")
         .is_some_and(|s| !["pending", "accepted", "rejected", "stale"].contains(&s.as_str()));
     if q.get("noteId").is_some_and(|id| !is_uuid(id)) || bad_status {
         return Err(Failure::Validation("query".into()));
     }
-    Ok(space_only(&principal))
+    Ok(space_only(principal))
 }
 
 /// `GET /api/notes/{id}/revisions` and `…/revisions/{revisionId}`; dark:
 /// `POST …/revisions/{revisionId}/restore` and
 /// `POST /api/notes/proposals/{proposalId}/accept|reject`.
-pub(crate) async fn revisions(Extension(principal): Extension<Principal>) -> Reply {
-    space_only(&principal)
+pub(crate) fn revisions(principal: &Principal) -> Reply {
+    space_only(principal)
 }
 
 /// Dark `POST /api/notes/{id}/merge` `{ base, text }`: the body schema
 /// first (Elysia validates before the handler), then the space-only 404.
-pub(crate) async fn merge(
-    Extension(principal): Extension<Principal>,
-    bytes: Bytes,
-) -> Result<Reply, Failure> {
-    let b = body_object(&bytes)?;
+pub(crate) fn merge(principal: &Principal, bytes: &Bytes) -> Result<Reply, Failure> {
+    let b = body_object(bytes)?;
     if !["base", "text"]
         .iter()
         .all(|k| b.get(*k).is_some_and(Value::is_string))
     {
         return Err(Failure::Validation("body".into()));
     }
-    Ok(space_only(&principal))
+    Ok(space_only(principal))
 }
 
 // ── PATCH /api/notes/{id}/pin ────────────────────────────────────────────

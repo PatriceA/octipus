@@ -10704,8 +10704,9 @@ async fn dark_task_writes_8b_role_disable_is_idempotent_and_owner_scoped() {
 /// decisions, and the mounted-skill reload, answered by Rust behind the dark
 /// switch. Node publishes no gateway event for any of them (the notes routes
 /// refuse with 404 before any write in the personal scope; `reloadExternal`
-/// only rescans), so neither does Rust. A request in a space stays Node's,
-/// and without the switch every one of them is Node's.
+/// only rescans), so neither does Rust. A request in a space is this front's
+/// while `gateway` is dark too, and without the switch every one of them is
+/// Node's.
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One isolated world walks every dark op and both switch states.
 async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_switch() {
@@ -10806,7 +10807,7 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
             );
         }
     }
-    // A body that is not JSON, and every request in a space, are Node's.
+    // A body that is not JSON is Node's.
     let (s, _, kind, _) = w
         .call(
             "POST",
@@ -10822,13 +10823,11 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
         (s, kind),
         (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
     );
+    // `gateway` is dark too, so this front's live document hub serves
+    // requests in a space: the personal note is not in it.
     for uri in &ops {
         let (s, _, kind) = w.call_json("POST", uri, &space, &edit).await;
-        assert_eq!(
-            (s, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{uri}"
-        );
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None), "{uri}");
     }
     assert_eq!(
         w.scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
@@ -11601,4 +11600,477 @@ async fn dark_skill_reload_rechecks_expired_sessions_and_revoked_admin() {
     let (status, body, kind, _) = w.call("GET", path, &admin).await;
     assert_eq!((status, kind), (StatusCode::OK, None));
     assert_eq!(body["name"], "After");
+}
+
+/// The live document hub behind the dark `/gateway` with `notes` dark too
+/// (3j-3b-8e): the `doc.*` frames and the space-note routes of the
+/// `gateway-native` and `notes-native` scenarios, in the order those run,
+/// against a real Postgres; then neither is served without the switch.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One ordered frame and route sequence, as the scenarios run it.
+async fn dark_space_notes_live_documents_follow_node() {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as B64;
+    let (_pg, pool) = start().await;
+    let (w, front) = dark_world(pool.clone(), &["spaces", "rooms", "gateway", "notes"]);
+    seed(&w).await;
+    w.session("docs-alice", ALICE, 3_600_000, 0).await;
+    let note = "e1e1e1e1-e1e1-41e1-81e1-e1e1e1e1e1e1";
+    let closed = "e2e2e2e2-e2e2-41e2-81e2-e2e2e2e2e2e2";
+    let proposal = "e3e3e3e3-e3e3-41e3-81e3-e3e3e3e3e3e3";
+    let accepted = "e4e4e4e4-e4e4-41e4-81e4-e4e4e4e4e4e4";
+    let body = "# Gateway plan\n\nfirst line\n";
+    w.exec(&format!(
+        "UPDATE workspace_members SET role = 'owner' WHERE workspace_id = '{SPACE}' AND user_id = '{ALICE}';
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{note}', '{ALICE}', '{SPACE}', 'gateway-plan', 'Gateway plan', '{body}', '{sha}'),
+           ('{closed}', '{ALICE}', '{SPACE}', 'team-plan', 'Team plan', 'line one\nline two\n', '{sha2}');
+         INSERT INTO note_edit_proposals (id, note_id, workspace_id, user_id, base_body, base_sha256, body) VALUES
+           ('{proposal}', '{note}', '{SPACE}', '{ALICE}', '{body}', '{sha}', '{body}proposed line\n'),
+           ('{accepted}', '{closed}', '{SPACE}', '{ALICE}', 'line one\nline two\n', '{sha2}', 'line one\nline two\nline three\n');",
+        sha = octipus_collab::hub::sha256(body),
+        sha2 = octipus_collab::hub::sha256("line one\nline two\n"),
+    ))
+    .await;
+    let space = [
+        ("authorization", "Bearer docs-alice"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let app = w.app.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut tab_a, _) = gateway_login(addr, "docs-alice").await;
+    let (mut tab_b, _) = gateway_login(addr, "docs-alice").await;
+    let missing = "00000000-0000-4000-8000-00000000dead";
+    let doc_error = |f: &Value| f["type"] == "doc.error";
+
+    send_frame(&mut tab_a, json!({"type": "doc.join", "noteId": missing})).await;
+    let refused = next_frame(&mut tab_a, doc_error).await;
+    assert_eq!(
+        refused,
+        json!({"type": "doc.error", "noteId": missing, "code": "NOT_FOUND", "message": "Note not found"})
+    );
+    send_frame(
+        &mut tab_a,
+        json!({"type": "doc.update", "noteId": note, "epoch": "x", "update": "AAA="}),
+    )
+    .await;
+    assert_eq!(
+        next_frame(&mut tab_a, doc_error).await["code"],
+        "NOT_JOINED"
+    );
+
+    send_frame(&mut tab_a, json!({"type": "doc.join", "noteId": note})).await;
+    let sync = next_frame(&mut tab_a, |f| f["type"] == "doc.sync").await;
+    assert_eq!(
+        (&sync["readOnly"], &sync["maxBytes"], &sync["sha256"]),
+        (
+            &json!(false),
+            &json!(114_688),
+            &json!(octipus_collab::hub::sha256(body))
+        )
+    );
+    let epoch = sync["epoch"].as_str().unwrap().to_owned();
+    let mut client = octipus_collab::Document::new("");
+    client
+        .apply_update(&B64.decode(sync["state"].as_str().unwrap()).unwrap())
+        .unwrap();
+    assert_eq!(client.body(), body);
+    send_frame(&mut tab_b, json!({"type": "doc.join", "noteId": note})).await;
+    next_frame(&mut tab_b, |f| f["type"] == "doc.sync").await;
+
+    // A malformed Yjs payload must leave the document usable. The following
+    // valid update and saved revision also prove that it did not alter state.
+    send_frame(
+        &mut tab_a,
+        json!({"type": "doc.update", "noteId": note, "epoch": epoch, "update": B64.encode([255_u8])}),
+    )
+    .await;
+    assert_eq!(
+        next_frame(&mut tab_a, doc_error).await["code"],
+        "INVALID_UPDATE"
+    );
+
+    let edit_started = std::time::Instant::now();
+    let update = client.replace_text(&format!("{body}live line\n")).unwrap();
+    send_frame(
+        &mut tab_a,
+        json!({"type": "doc.update", "noteId": note, "epoch": epoch, "update": B64.encode(&update)}),
+    )
+    .await;
+    let relayed = next_frame(&mut tab_b, |f| f["type"] == "doc.update").await;
+    assert_eq!(relayed["epoch"], json!(epoch));
+    send_frame(
+        &mut tab_a,
+        json!({"type": "doc.update", "noteId": note, "epoch": "stale-epoch", "update": B64.encode(&update)}),
+    )
+    .await;
+    assert_eq!(
+        next_frame(&mut tab_a, doc_error).await["code"],
+        "STALE_EPOCH"
+    );
+    next_frame(&mut tab_a, |f| f["type"] == "doc.sync").await;
+    let saved = next_frame(&mut tab_a, |f| f["type"] == "doc.saved").await;
+    next_frame(&mut tab_b, |f| f["type"] == "doc.saved").await;
+    let live = format!("{body}live line\n");
+    eprintln!(
+        "live document edit through broadcast and persistence: {:?} (observational; includes debounce)",
+        edit_started.elapsed()
+    );
+    assert_eq!(saved["sha256"], json!(octipus_collab::hub::sha256(&live)));
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT origin || ':' || body FROM note_revisions WHERE id = '{}'",
+            saved["revisionId"].as_str().unwrap()
+        ))
+        .await,
+        Some(format!("live:{live}"))
+    );
+
+    // A proposal decision reaches every editor with the note open.
+    let rejected = w
+        .call(
+            "POST",
+            &format!("/api/notes/proposals/{proposal}/reject"),
+            &space,
+        )
+        .await;
+    assert_eq!(
+        (rejected.0, rejected.2),
+        (StatusCode::OK, None),
+        "{}",
+        rejected.1
+    );
+    assert_eq!(rejected.1["proposal"]["status"], "rejected");
+    let pending = json!({"type": "doc.proposals", "noteId": note, "spaceId": SPACE, "pending": 0});
+    assert_eq!(
+        next_frame(&mut tab_a, |f| f["type"] == "doc.proposals").await,
+        pending
+    );
+    assert_eq!(
+        next_frame(&mut tab_b, |f| f["type"] == "doc.proposals").await,
+        pending
+    );
+
+    // Archiving the space turns open documents read-only, and back.
+    for (path, read_only) in [("archive", true), ("unarchive", false)] {
+        let r = w
+            .call(
+                "POST",
+                &format!("/api/spaces/{SPACE}/{path}"),
+                &[("authorization", "Bearer docs-alice")],
+            )
+            .await;
+        assert_eq!(r.0, StatusCode::OK, "{path}: {}", r.1);
+        let status = json!({"type": "doc.status", "noteId": note, "readOnly": read_only});
+        assert_eq!(
+            next_frame(&mut tab_a, |f| f["type"] == "doc.status").await,
+            status
+        );
+        assert_eq!(
+            next_frame(&mut tab_b, |f| f["type"] == "doc.status").await,
+            status
+        );
+        if read_only {
+            send_frame(
+                &mut tab_a,
+                json!({"type": "doc.update", "noteId": note, "epoch": epoch, "update": B64.encode(&update)}),
+            )
+            .await;
+            assert_eq!(next_frame(&mut tab_a, doc_error).await["code"], "ARCHIVED");
+            assert_eq!(
+                w.scalar(&format!("SELECT body FROM notes WHERE id = '{note}'"))
+                    .await,
+                Some(live.clone())
+            );
+        }
+    }
+
+    // The editor's merge, history and restore of a closed note, natively.
+    let merged = w
+        .call_json(
+            "POST",
+            &format!("/api/notes/{closed}/merge"),
+            &space,
+            &json!({"base": "line one\nline two\n", "text": "line one changed\nline two\n"}),
+        )
+        .await;
+    assert_eq!((merged.0, merged.2), (StatusCode::OK, None), "{}", merged.1);
+    assert_eq!(
+        (&merged.1["changed"], &merged.1["merged"]),
+        (&json!(true), &json!(false))
+    );
+    let clash = w
+        .call_json(
+            "POST",
+            &format!("/api/notes/{closed}/merge"),
+            &space,
+            &json!({"base": "line one\nline two\n", "text": "line one other\nline two\n"}),
+        )
+        .await;
+    assert_eq!(clash.0, StatusCode::CONFLICT, "{}", clash.1);
+    assert_eq!(clash.1["code"], "stale");
+    let revisions = w
+        .call("GET", &format!("/api/notes/{closed}/revisions"), &space)
+        .await;
+    assert_eq!(revisions.0, StatusCode::OK, "{}", revisions.1);
+    let list = revisions.1["revisions"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["origin"], "external");
+    assert_eq!(
+        list[0]["authors"],
+        json!([{"userId": ALICE, "username": "alice"}])
+    );
+    let rid = list[0]["id"].as_str().unwrap();
+    let one = w
+        .call(
+            "GET",
+            &format!("/api/notes/{closed}/revisions/{rid}"),
+            &space,
+        )
+        .await;
+    assert_eq!(one.1["revision"]["body"], "line one changed\nline two\n");
+    // Back to the seeded text by accepting the agent's proposal over it is
+    // stale now: the proposal's base is gone.
+    let accept = w
+        .call(
+            "POST",
+            &format!("/api/notes/proposals/{accepted}/accept"),
+            &space,
+        )
+        .await;
+    assert_eq!(accept.0, StatusCode::OK, "{}", accept.1);
+    assert_eq!(
+        (&accept.1["status"], &accept.1["merged"]),
+        (&json!("accepted"), &json!(true))
+    );
+    let restored = w
+        .call(
+            "POST",
+            &format!("/api/notes/{closed}/revisions/{rid}/restore"),
+            &space,
+        )
+        .await;
+    assert_eq!(restored.0, StatusCode::OK, "{}", restored.1);
+    assert_eq!(
+        w.scalar(&format!("SELECT body FROM notes WHERE id = '{closed}'"))
+            .await
+            .as_deref(),
+        Some("line one changed\nline two\n")
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT string_agg(origin, ',' ORDER BY created_at) FROM note_revisions WHERE note_id = '{closed}'"
+        ))
+        .await
+        .as_deref(),
+        Some("external,proposal,restore")
+    );
+    let proposals = w.call("GET", "/api/notes/proposals", &space).await;
+    assert_eq!(proposals.0, StatusCode::OK, "{}", proposals.1);
+    assert_eq!(proposals.1["proposals"].as_array().unwrap().len(), 2);
+
+    // Deleting the open note archives it and closes it for its editors.
+    send_frame(&mut tab_b, json!({"type": "doc.leave", "noteId": note})).await;
+    let removed = w
+        .call("DELETE", &format!("/api/notes/{note}"), &space)
+        .await;
+    assert_eq!(
+        (removed.0, removed.2),
+        (StatusCode::OK, None),
+        "{}",
+        removed.1
+    );
+    assert_eq!(
+        next_frame(&mut tab_a, |f| f["type"] == "doc.closed").await,
+        json!({"type": "doc.closed", "noteId": note, "reason": "archived"})
+    );
+
+    // Without `gateway` (or without `notes`) every space note request is Node's.
+    for groups in [&["spaces", "rooms", "gateway"][..], &["notes"][..]] {
+        let (off, off_state) = dark_world(pool.clone(), groups);
+        for (method, path) in [
+            ("GET", "/api/notes/proposals".to_owned()),
+            ("GET", format!("/api/notes/{closed}/revisions")),
+            ("GET", format!("/api/notes/{closed}/revisions/{rid}")),
+            (
+                "POST",
+                format!("/api/notes/{closed}/revisions/{rid}/restore"),
+            ),
+            ("POST", format!("/api/notes/proposals/{proposal}/accept")),
+            ("POST", format!("/api/notes/proposals/{proposal}/reject")),
+            ("DELETE", format!("/api/notes/{closed}")),
+        ] {
+            let r = off.call(method, &path, &space).await;
+            assert_eq!(
+                (r.0, r.2),
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                "{groups:?} {method} {path}"
+            );
+        }
+        let r = off
+            .call_json(
+                "POST",
+                &format!("/api/notes/{closed}/merge"),
+                &space,
+                &json!({"base": "", "text": ""}),
+            )
+            .await;
+        assert_eq!(
+            (r.0, r.2),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        );
+        // No hub: no live documents in this front.
+        assert!(
+            off_state
+                .gateway_handler()
+                .is_none_or(|d| d.built_docs().is_none())
+        );
+    }
+    drop((tab_a, tab_b));
+    server.abort();
+    drop(front);
+}
+
+/// Waits until a statement starting with `prefix` waits on a row lock.
+async fn wait_for_lock(pool: &PgPool, prefix: &str) {
+    let deadline = Instant::now() + FRAME_WAIT;
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+        )
+        .bind(format!("{prefix}%"))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no statement `{prefix}` waits on a lock"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Review of 3j-3b-8e-r: an accept blocked between its note write and its
+/// decision keeps a concurrent reject out (the proposal row stays locked),
+/// and a socket closed with `doc.join`s still queued leaves no peer behind
+/// (the close cleanup waits for the connection's queued `doc.*` frames).
+/// Interleavings are forced by holding the note's row, not by timing.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One forced interleaving, step by step.
+async fn dark_space_note_accept_excludes_reject_and_close_outlasts_queued_joins() {
+    let (_pg, pool) = start().await;
+    let (w, front) = dark_world(pool.clone(), &["spaces", "rooms", "gateway", "notes"]);
+    seed(&w).await;
+    w.session("race-alice", ALICE, 3_600_000, 0).await;
+    let note = "f1f1f1f1-f1f1-41f1-81f1-f1f1f1f1f1f1";
+    let other = "f2f2f2f2-f2f2-41f2-81f2-f2f2f2f2f2f2";
+    let proposal = "f3f3f3f3-f3f3-41f3-81f3-f3f3f3f3f3f3";
+    let body = "alpha\nbeta\n";
+    let proposed = "alpha\nbeta\ngamma\n";
+    w.exec(&format!(
+        "UPDATE workspace_members SET role = 'owner' WHERE workspace_id = '{SPACE}' AND user_id = '{ALICE}';
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{note}', '{ALICE}', '{SPACE}', 'race-note', 'Race note', '{body}', '{sha}'),
+           ('{other}', '{ALICE}', '{SPACE}', 'race-other', 'Race other', '{body}', '{sha}');
+         INSERT INTO note_edit_proposals (id, note_id, workspace_id, user_id, base_body, base_sha256, body) VALUES
+           ('{proposal}', '{note}', '{SPACE}', '{ALICE}', '{body}', '{sha}', '{proposed}');",
+        sha = octipus_collab::hub::sha256(body),
+    ))
+    .await;
+    let space = [
+        ("authorization", "Bearer race-alice"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let app = w.app.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    // The accept stops at its note write: the row is held here.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM notes WHERE id = $1::uuid FOR UPDATE")
+        .bind(note)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let accept_path = format!("/api/notes/proposals/{proposal}/accept");
+    let accept = w.call("POST", &accept_path, &space);
+    tokio::pin!(accept);
+    tokio::select! {
+        r = &mut accept => panic!("accept passed a held note row: {:?} {}", r.0, r.1),
+        () = wait_for_lock(&pool, "UPDATE notes SET body") => {}
+    }
+
+    // Joins queued behind the blocked write (the note's hub lock), then the
+    // socket closes. `other` has no hub slot yet when the close arrives.
+    let (mut tab, conn) = gateway_login(addr, "race-alice").await;
+    send_frame(&mut tab, json!({"type": "doc.join", "noteId": note})).await;
+    send_frame(&mut tab, json!({"type": "doc.join", "noteId": other})).await;
+    send_frame(&mut tab, json!({"type": "ping"})).await;
+    next_frame(&mut tab, |f| f["type"] == "pong").await;
+    tab.close(None).await.unwrap();
+    drop(tab);
+
+    // The reject waits for the accept's decision instead of landing first.
+    let reject_path = format!("/api/notes/proposals/{proposal}/reject");
+    let reject = w.call("POST", &reject_path, &space);
+    tokio::pin!(reject);
+    let reject_done_early = tokio::select! {
+        r = &mut reject => Some(r),
+        () = wait_for_lock(&pool, "UPDATE note_edit_proposals") => None,
+    };
+    holder.commit().await.unwrap();
+    let (accepted, rejected) = if let Some(r) = reject_done_early {
+        (accept.await, r)
+    } else {
+        tokio::join!(accept, reject)
+    };
+    assert_eq!(accepted.0, StatusCode::OK, "{}", accepted.1);
+    assert_eq!(accepted.1["status"], "accepted");
+    assert_eq!(rejected.0, StatusCode::BAD_REQUEST, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "This proposal was decided meanwhile");
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT p.status || ':' || n.body FROM note_edit_proposals p JOIN notes n ON n.id = p.note_id
+             WHERE p.id = '{proposal}'"
+        ))
+        .await,
+        Some(format!("accepted:{proposed}"))
+    );
+
+    // Both queued joins ran, after which the close released them.
+    let docs = front.gateway_handler().unwrap().docs().await.unwrap();
+    let deadline = Instant::now() + FRAME_WAIT;
+    loop {
+        let open = docs.open_docs_for(ALICE, Some(SPACE)).await;
+        if open.iter().all(|d| d["connectionId"] != json!(conn)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "closed connection still a document peer: {open:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    server.abort();
+    drop(front);
 }

@@ -14,14 +14,20 @@
 //! space presence, voice mode) are installed with the handler
 //! ([`install`]).
 //!
+//! - `doc.join`, `doc.update`, `doc.awareness` and `doc.leave` to the live
+//!   document hub ([`crate::collab_host`], e9093200), one connection's in
+//!   frame order.
+//!
 //! Still answered `NO_HANDLER`, each with its owner item (see
-//! docs/handoffs/d402553c.md): `command` (the command registry), `doc.*`
-//! (the live document hub, e9093200), and the chat frames until an
-//! [`AgentService`] with a production root-agent factory is installed
-//! (c9da4a2d, c9764a53).
+//! docs/handoffs/d402553c.md): `command` (the command registry), and the
+//! chat frames until an [`AgentService`] with a production root-agent
+//! factory is installed (c9da4a2d, c9764a53).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
+
+use base64::Engine;
 
 use octipus_agent::agent_manager::{AgentManager, AgentStatus};
 use octipus_agent::hub::NewEvent;
@@ -35,7 +41,20 @@ use sqlx::PgPool;
 use super::connections::error_frame;
 use super::{BoxFut, ConnectionContext, Gateway, MessageHandler, PendingSnapshotProvider};
 use crate::AppState;
+use crate::collab_host::Docs;
 use crate::routes::rooms::RoomFrames;
+
+/// How often the live documents' deadlines (save debounce, re-index,
+/// cursor expiry, warm expiry) are serviced.
+const DOC_MAINTAIN_EVERY: Duration = Duration::from_millis(200);
+
+/// `Buffer.from(text, 'base64')`: padding optional.
+const B64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    base64::engine::GeneralPurposeConfig::new()
+        .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true),
+);
 
 /// `agent.maxConcurrentAgents` of the dark process's own (idle) manager.
 const MAX_AGENTS: usize = 10;
@@ -182,6 +201,14 @@ pub struct Dispatcher {
     // ponytail: one chain for all connections; per connection if voice.set
     // ever becomes frequent.
     voice_tail: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// The live document hub, built on first use; only with `gateway` and
+    /// `notes` dark.
+    docs: tokio::sync::OnceCell<Option<Arc<Docs>>>,
+    docs_enabled: bool,
+    gateway: OnceLock<Weak<Gateway>>,
+    /// Each connection's last `doc.*` frame: the next one waits for it
+    /// (Node's per-note mutex queues them in arrival order).
+    doc_tails: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -215,7 +242,84 @@ impl Dispatcher {
             chat: OnceLock::new(),
             voice: Mutex::default(),
             voice_tail: Mutex::default(),
+            docs: tokio::sync::OnceCell::new(),
+            // One switch for both halves: the hub and the space note
+            // writes that publish to it (`lib.rs` sets `space_notes`).
+            docs_enabled: state.is_dark("gateway") && state.is_dark("notes"),
+            gateway: OnceLock::new(),
+            doc_tails: Mutex::default(),
         })
+    }
+
+    /// The live document hub of this front (`getDocHub()`), when `gateway`
+    /// and `notes` are dark. Built from the settings snapshot on first use.
+    pub async fn docs(&self) -> Option<Arc<Docs>> {
+        if !self.docs_enabled {
+            return None;
+        }
+        self.docs
+            .get_or_init(|| async {
+                let (state, db) = self.db().ok()?;
+                let gw = self.gateway.get()?.clone();
+                let max_frame = gw.upgrade()?.max_frame_bytes().unwrap_or(262_144);
+                let settings = self.settings().await.ok()?;
+                match crate::collab_host::build(
+                    db,
+                    Arc::downgrade(&state),
+                    gw,
+                    &settings,
+                    max_frame,
+                ) {
+                    Ok(docs) => Some(Arc::new(docs)),
+                    Err(err) => {
+                        tracing::error!(%err, "Live documents are off: invalid limits");
+                        None
+                    }
+                }
+            })
+            .await
+            .clone()
+    }
+
+    /// The hub, only if it was built (shutdown flush, maintenance).
+    #[must_use]
+    pub fn built_docs(&self) -> Option<Arc<Docs>> {
+        self.docs.get().cloned().flatten()
+    }
+
+    /// `doc.join` / `doc.update` / `doc.awareness` / `doc.leave`.
+    async fn doc_frame(
+        &self,
+        gw: &Gateway,
+        id: &str,
+        ctx: &ConnectionContext,
+        m: &Value,
+    ) -> Result<(), String> {
+        let Some(docs) = self.docs().await else {
+            no_handler(gw, id, m["type"].as_str().unwrap_or_default());
+            return Ok(());
+        };
+        let note = m["noteId"].as_str().unwrap_or_default();
+        let user = &ctx.user_id;
+        let bytes = |key: &str| m[key].as_str().map(|s| B64.decode(s).unwrap_or_default());
+        let out = match m["type"].as_str().unwrap_or_default() {
+            "doc.join" => {
+                let vector = bytes("stateVector");
+                docs.join(id, user, note, m["epoch"].as_str(), vector.as_deref())
+                    .await
+            }
+            "doc.update" => {
+                let epoch = m["epoch"].as_str().unwrap_or_default();
+                docs.update(id, user, note, epoch, &bytes("update").unwrap_or_default())
+                    .await
+            }
+            "doc.awareness" => {
+                docs.awareness(id, user, note, &bytes("update").unwrap_or_default())
+                    .await
+            }
+            _ => docs.leave(id, note).await,
+        };
+        out.map_err(|e| e.to_string())
     }
 
     /// The agents of this process (`getAgentManager()`).
@@ -609,6 +713,7 @@ fn no_handler(gw: &Gateway, id: &str, kind: &str) {
 }
 
 impl MessageHandler for Dispatcher {
+    #[allow(clippy::too_many_lines)] // one arm per c2s type, as Node's switch
     fn handle(
         &self,
         gateway: &Arc<Gateway>,
@@ -662,6 +767,7 @@ impl MessageHandler for Dispatcher {
             }
             "session.stop" | "replay" | "permission.respond" | "approval.respond" | "voice.set"
             | "remote.frame" => {}
+            "doc.join" | "doc.update" | "doc.awareness" | "doc.leave" if self.docs_enabled => {}
             _ => {
                 no_handler(gateway, connection_id, &kind);
                 return None;
@@ -676,6 +782,13 @@ impl MessageHandler for Dispatcher {
         let voice_turn = (kind == "voice.set").then(|| {
             let (done, next) = tokio::sync::oneshot::channel::<()>();
             (lock(&self.voice_tail).replace(next), done)
+        });
+        let doc_turn = kind.starts_with("doc.").then(|| {
+            let (done, next) = tokio::sync::oneshot::channel::<()>();
+            (
+                lock(&self.doc_tails).insert(connection_id.to_owned(), next),
+                done,
+            )
         });
         Some(Box::pin(async move {
             let out = match kind.as_str() {
@@ -705,6 +818,18 @@ impl MessageHandler for Dispatcher {
                     out
                 }
                 "remote.frame" => me.remote_frame(&gw, &id, &message).await,
+                _ if doc_turn.is_some() => {
+                    let (before, done) = doc_turn.unzip();
+                    if let Some(Some(before)) = before {
+                        // Err: the earlier frame's task was dropped; go on.
+                        let _ = before.await;
+                    }
+                    let out = me.doc_frame(&gw, &id, &ctx, &message).await;
+                    if let Some(done) = done {
+                        let _ = done.send(());
+                    }
+                    out
+                }
                 _ => Ok(()),
             };
             if let Err(e) = &out {
@@ -765,6 +890,10 @@ pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> A
     let permissions = PermissionManager::new(db);
     bridge_permissions(&permissions, gw.hub(), Some(&agents));
     let dispatcher = Dispatcher::new(state, agents, permissions, SessionTurns::default());
+    let _ = dispatcher.gateway.set(Arc::downgrade(gw));
+    if dispatcher.docs_enabled {
+        maintain_docs(Arc::downgrade(&dispatcher));
+    }
     gw.set_message_handler(Arc::clone(&dispatcher) as Arc<dyn MessageHandler>);
     gw.set_pending_snapshot_provider(pending_snapshot(Arc::downgrade(state)));
     let weak = Arc::downgrade(&dispatcher);
@@ -777,10 +906,33 @@ pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> A
     dispatcher
 }
 
+/// Service the live documents' deadlines for as long as the dispatcher
+/// lives (Node's per-document timers).
+fn maintain_docs(dispatcher: Weak<Dispatcher>) {
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    rt.spawn(async move {
+        let mut tick = tokio::time::interval(DOC_MAINTAIN_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let Some(docs) = dispatcher.upgrade().map(|d| d.built_docs()) else {
+                return;
+            };
+            if let Some(docs) = docs
+                && let Err(err) = docs.maintain().await
+            {
+                tracing::error!(%err, "Live document maintenance failed");
+            }
+        }
+    });
+}
+
 /// The close hook: rooms and spaces the connection was in show it gone
 /// (`presenceAfterClose`), and its voice session leaves voice mode unless
-/// another connection of the user holds it. Federation and live documents
-/// are their owners' (39d40ef0, e9093200).
+/// another connection of the user holds it; its live documents let it go.
+/// Federation is its owner's (39d40ef0).
 impl Dispatcher {
     fn connection_closed(&self, gw: &Arc<Gateway>, ctx: &ConnectionContext) {
         if let Some(session) = &ctx.voice_session_id {
@@ -790,6 +942,26 @@ impl Dispatcher {
             if !voice_held_elsewhere(gw, &ctx.user_id, &ctx.connection_id, session) {
                 voice.remove(&voice_key(session, &ctx.user_id));
             }
+        }
+        // Its open documents lose the connection (`connectionClosed`), after
+        // its queued `doc.*` frames: a join still in flight would otherwise
+        // register the closed connection as a peer after the cleanup.
+        let tail = lock(&self.doc_tails).remove(&ctx.connection_id);
+        if self.docs_enabled {
+            let me = self.me.clone();
+            let conn = ctx.connection_id.clone();
+            tokio::spawn(async move {
+                if let Some(tail) = tail {
+                    // Err: the last frame's task was dropped; it is done too.
+                    let _ = tail.await;
+                }
+                let Some(docs) = me.upgrade().and_then(|d| d.built_docs()) else {
+                    return;
+                };
+                if let Err(err) = docs.connection_closed(&conn).await {
+                    tracing::error!(%err, connection_id = conn, "Closing a connection's live documents failed");
+                }
+            });
         }
         let resources: Vec<String> = ctx
             .resources

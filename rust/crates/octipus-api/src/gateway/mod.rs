@@ -297,6 +297,12 @@ impl Gateway {
         &self.hub
     }
 
+    /// `gateway.maxFrameBytes`, when configured.
+    #[must_use]
+    pub fn max_frame_bytes(&self) -> Option<usize> {
+        self.config.max_frame_bytes
+    }
+
     #[must_use]
     pub fn user_changes(&self) -> &Arc<UserChanges> {
         &self.changes
