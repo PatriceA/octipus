@@ -191,7 +191,11 @@ async fn front(pool: &PgPool, env: &[(&str, &str)]) -> Front {
 
 /// A signed-in socket subscribed to `*`, past its `permission.pending`.
 async fn open(f: &Front, token: &str, got: &mut Vec<Value>) -> Ws {
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{}/gateway", f.addr))
+    open_addr(f.addr, token, got).await
+}
+
+async fn open_addr(addr: SocketAddr, token: &str, got: &mut Vec<Value>) -> Ws {
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
         .await
         .unwrap();
     send(
@@ -264,7 +268,12 @@ async fn eventually(cond: impl Fn() -> bool) {
 }
 
 async fn world() -> (common::Pg, PgPool) {
-    let (pg, _, pool) = common::start_pg().await;
+    let (pg, _, pool) = world_with_url().await;
+    (pg, pool)
+}
+
+async fn world_with_url() -> (common::Pg, String, PgPool) {
+    let (pg, url, pool) = common::start_pg().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO users (id, username, is_admin) VALUES ('{ADMIN}', 'conformance_user', true),
            ('{BOB}', 'bob', false);
@@ -278,7 +287,7 @@ async fn world() -> (common::Pg, PgPool) {
     .unwrap_or_else(|e| panic!("seed: {e}"));
     session_token(&pool, "admin-token", ADMIN).await;
     session_token(&pool, "bob-token", BOB).await;
-    (pg, pool)
+    (pg, url, pool)
 }
 
 #[tokio::test]
@@ -509,6 +518,175 @@ fn result(v: &Value) -> &str {
     v["result"]
         .as_str()
         .unwrap_or_else(|| panic!("no result: {v}"))
+}
+
+/// Compare actual Node command results, rather than source-derived strings.
+#[tokio::test]
+async fn command_registry_stateless_results_match_live_node_peer() {
+    let (_pg, url, pool) = world_with_url().await;
+    let node = common::Node::start(&url, Some("0"));
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut rust = open(&f, "admin-token", &mut got).await;
+    let mut reference =
+        open_addr(([127, 0, 0, 1], node.port).into(), "admin-token", &mut got).await;
+    for name in [
+        "Expert",
+        " ",
+        "compact",
+        "clear",
+        "work-plan",
+        "work-plan-status",
+        "plan-feedback",
+        "model",
+        "cost",
+        "history",
+        "plan",
+        "mcp",
+        "?",
+    ] {
+        let frame = json!({"name": name});
+        let want = command(&mut reference, frame.clone()).await;
+        let actual = command(&mut rust, frame).await;
+        assert_eq!(actual, want, "command {name:?}");
+    }
+    rust.close(None).await.unwrap();
+    reference.close(None).await.unwrap();
+}
+
+/// Privilege changes must take effect on an already authenticated socket.
+#[tokio::test]
+async fn commands_recheck_admin_after_role_and_activity_changes() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    for (admin, active, allowed) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        sqlx::query("UPDATE users SET is_admin = $1, is_active = $2 WHERE id = $3::uuid")
+            .bind(admin)
+            .bind(active)
+            .bind(ADMIN)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let help = command(&mut ws, json!({"name": "H"})).await;
+        assert_eq!(result(&help).contains("/reload-extensions"), allowed);
+        let reply = command(&mut ws, json!({"name": "ReLoAd"})).await;
+        assert_eq!(reply["name"], "ReLoAd");
+        assert_eq!(
+            result(&reply),
+            if allowed {
+                "Reloaded extensions (0 active)."
+            } else {
+                "Insufficient permissions for /reload-extensions."
+            }
+        );
+    }
+    ws.close(None).await.unwrap();
+}
+
+/// Refused session switches preserve connection state and cannot mutate peers.
+#[tokio::test]
+async fn command_session_refusals_preserve_adoption_and_isolate_connections() {
+    let (_pg, pool) = world().await;
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $2::uuid, 'webchat', 'bob')")
+        .bind(MISSING).bind(BOB).execute(&pool).await.unwrap();
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut admin = open(&f, "admin-token", &mut got).await;
+    let mut bob = open(&f, "bob-token", &mut got).await;
+    command(&mut admin, json!({"name": "status", "sessionId": SESSION})).await;
+    command(&mut bob, json!({"name": "status", "sessionId": MISSING})).await;
+    for session in [MISSING] {
+        let reply = command(
+            &mut admin,
+            json!({"name": "plan", "sessionId": session, "args": {"mode": "on"}}),
+        )
+        .await;
+        assert_eq!(
+            reply,
+            json!({"type": "command.result", "name": "plan", "result": null, "error": "Session not found"})
+        );
+        let status = command(&mut admin, json!({"name": "status"})).await;
+        assert!(result(&status).starts_with("Session: 44444444\n"));
+    }
+    let bob_status = command(&mut bob, json!({"name": "status"})).await;
+    assert!(result(&bob_status).starts_with("Session: 99999999\n"));
+    let modes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sessions WHERE context->>'planMode' = 'true'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(modes, 0);
+    // Schema rejects malformed UUIDs before command dispatch.
+    send(
+        &mut admin,
+        json!({"type": "command", "name": "plan", "sessionId": "not-a-uuid"}),
+    )
+    .await;
+    let invalid = until(&mut admin, &mut got, |v| v["type"] == "error").await;
+    assert_eq!(invalid["code"], "INVALID_MESSAGE");
+    assert_eq!(
+        invalid["message"],
+        "Invalid message: sessionId — Invalid UUID"
+    );
+    let status = command(&mut admin, json!({"name": "status"})).await;
+    assert!(result(&status).starts_with("Session: 44444444\n"));
+    // Terminal clients allocate UUIDs before first message: missing rows are allowed.
+    let fresh = "99999999-9999-4999-8999-999999999998";
+    let status = command(&mut admin, json!({"name": "status", "sessionId": fresh})).await;
+    assert!(result(&status).starts_with("Session: 99999999\n"));
+    admin.close(None).await.unwrap();
+    bob.close(None).await.unwrap();
+}
+
+/// Last-50 boundary excludes internal/tool rows and other sessions.
+#[tokio::test]
+async fn command_history_limits_visible_messages_and_keeps_chronological_order() {
+    let (_pg, pool) = world().await;
+    sqlx::query("INSERT INTO messages (session_id, role, content, created_at) SELECT $1::uuid, 'user', 'visible-' || n, TIMESTAMPTZ '2026-01-01 00:00:00Z' + n * interval '1 second' FROM generate_series(1, 51) n")
+        .bind(SESSION).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO messages (session_id, role, content, metadata, created_at) VALUES ($1::uuid, 'assistant', 'hidden', '{\"visibility\":\"internal\"}', TIMESTAMPTZ '2026-01-02 00:00:00Z')")
+        .bind(SESSION).execute(&pool).await.unwrap();
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let reply = command(&mut ws, json!({"name": "history", "sessionId": SESSION})).await;
+    let rows = reply["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 50);
+    assert_eq!(rows[0]["content"], "visible-2");
+    assert_eq!(rows[49]["content"], "visible-51");
+    assert!(!result(&reply).contains("hidden"));
+    ws.close(None).await.unwrap();
+}
+
+/// A measured socket round-trip benchmark, without a host-load latency cutoff.
+#[tokio::test]
+async fn command_dispatch_round_trip_benchmark() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let start = std::time::Instant::now();
+    for n in 0..20 {
+        let name = format!("unknown-{n}");
+        let reply = command(&mut ws, json!({"name": name})).await;
+        assert_eq!(reply["name"], name);
+        assert_eq!(
+            result(&reply),
+            format!("Unknown command: /{name}. Use /help to see available commands.")
+        );
+    }
+    eprintln!(
+        "command socket benchmark: 20 round trips in {:?}",
+        start.elapsed()
+    );
+    ws.close(None).await.unwrap();
 }
 
 #[tokio::test]
