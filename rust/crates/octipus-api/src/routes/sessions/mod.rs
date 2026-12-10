@@ -497,6 +497,27 @@ async fn external_target_error(
 const NOT_ALLOWED: &str = "not linked to you and not an approved shared destination; ask an admin to add it under Admin → Notification destinations";
 const TEAMS_UNRESOLVED: &str = "the Teams conversation cannot be resolved yet; the user must message the bot in Teams once (after a restart or before the first send)";
 
+/// `{ ...v }` in JS: an object's own entries, an array's or string's
+/// indexes, nothing for any other value.
+// ponytail: string indexes per char, not per UTF-16 unit; differs from Node
+// only for astral characters in a string context.
+fn js_spread(v: &Value) -> serde_json::Map<String, Value> {
+    match v {
+        Value::Object(m) => m.clone(),
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (i.to_string(), x.clone()))
+            .collect(),
+        Value::String(s) => s
+            .chars()
+            .enumerate()
+            .map(|(i, c)| (i.to_string(), Value::String(c.to_string())))
+            .collect(),
+        _ => serde_json::Map::new(),
+    }
+}
+
 /// `POST /api/sessions` (`idempotent('sessions.create')`).
 pub(crate) async fn create(
     State(state): State<Arc<AppState>>,
@@ -513,10 +534,11 @@ pub(crate) async fn create(
             super::runs::unauthenticated(),
         ));
     };
-    // The fingerprint leaves out `channelId` (often minted per call).
+    // Node's fingerprint is `{ ...body, channelId: undefined }`: the body
+    // itself, without `channelId` (often minted per call).
     let mut print = b.clone();
     print.remove("channelId");
-    let fingerprint = json!({ "body": Value::Object(print) });
+    let fingerprint = Value::Object(print);
     let db = state.db()?.clone();
     idempotent::run(
         &db,
@@ -688,7 +710,7 @@ pub(crate) async fn update(
         async {
             user_of(&p)?;
             let mut context = b.get("context").cloned();
-            if let Some(ctx) = &context {
+            if let Some(ctx) = b.get("context") {
                 let current = find_scoped(state.db()?, &p, &id)
                     .await?
                     .ok_or_else(not_found)?;
@@ -710,10 +732,10 @@ pub(crate) async fn update(
                         json!({ "error": "remoteRoom cannot be set or changed" }),
                     ));
                 }
-                if let (Some(kept), Some(m)) =
-                    (kept, context.as_mut().and_then(Value::as_object_mut))
-                {
+                if let Some(kept) = kept {
+                    let mut m = js_spread(ctx);
                     m.insert("remoteRoom".into(), kept);
+                    context = Some(Value::Object(m));
                 }
             }
             let mut set: Vec<(&str, Option<String>)> = vec![];

@@ -77,7 +77,7 @@ pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
 /// inclusive (recorded in `tests/voice_body_limit_fixture.json`).
 // ponytail: counted in bytes; Node counts UTF-16 units after decoding, so
 // non-ASCII bodies slightly above this still pass Node. Base64 audio is ASCII.
-const NODE_BODY_LIMIT: usize = 536_870_888;
+pub(crate) const NODE_BODY_LIMIT: usize = 536_870_888;
 
 // ── request schemas (Elysia `t`) ────────────────────────────────────────
 

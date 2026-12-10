@@ -389,3 +389,118 @@ async fn session_read_benchmark_checks_responses_without_timing_threshold() {
     );
     pool.close().await;
 }
+
+#[tokio::test]
+async fn context_replacement_keeps_remote_room_like_a_js_spread() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let room = json!({"remoteSpaceId": SPACE, "roomId": SPACE_CHAT, "roomTitle": "General"});
+    sqlx::query("UPDATE sessions SET context=$1::jsonb WHERE id=$2::uuid")
+        .bind(json!({ "remoteRoom": room }).to_string())
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, &["sessions"]);
+    // Node writes `{ ...context, remoteRoom: kept }` for any non-null context.
+    for (given, want) in [
+        (json!([]), json!({ "remoteRoom": room })),
+        (json!(["a"]), json!({ "0": "a", "remoteRoom": room })),
+        (
+            json!("xy"),
+            json!({ "0": "x", "1": "y", "remoteRoom": room }),
+        ),
+        (json!(5), json!({ "remoteRoom": room })),
+        (json!({ "k": 1 }), json!({ "k": 1, "remoteRoom": room })),
+    ] {
+        let path = format!("/api/sessions/{CHAT}");
+        let (s, b) = send(&app, "PATCH", &path, "alice", json!({ "context": given })).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["context"], want, "context {given}");
+    }
+    pool.close().await;
+}
+
+async fn upload(app: &Router, size: usize) -> (StatusCode, Value) {
+    let mut data = b"--qa\r\nContent-Disposition: form-data; name=\"files\"; filename=\"big.txt\"\r\nContent-Type: text/plain\r\n\r\n".to_vec();
+    data.extend(vec![b'x'; size]);
+    data.extend(b"\r\n--qa--\r\n");
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/sessions/{CHAT}/attachments"))
+        .header("authorization", "Bearer alice")
+        .header("content-type", "multipart/form-data; boundary=qa")
+        .body(Body::from(data))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn attachments_take_bodies_past_axum_default_up_to_the_node_file_cap() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let dir = tempfile::tempdir().unwrap();
+    sqlx::query("UPDATE sessions SET context=$1::jsonb WHERE id=$2::uuid")
+        .bind(json!({"devMode": true, "projectPath": dir.path().to_str().unwrap()}).to_string())
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, &["sessions"]);
+    let (s, b) = upload(&app, 3 * 1024 * 1024).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["uploaded"][0]["size"], 3 * 1024 * 1024);
+    let (s, b) = upload(&app, 10 * 1024 * 1024 + 1).await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Each attachment must contain data and be no larger than 10 MiB."})
+        )
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn create_replays_a_key_node_stored() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let sha = |s: &str| octipus_security::crypto::sha256_hex(s.as_bytes());
+    let key = "node-retry";
+    // Node: sha256(canonical({ ...body, channelId: undefined })).
+    let stored = json!({"s": "d", "f": sha(r#"{"title":"Retry"}"#),
+        "v": {"status": 200, "body": {"id": CHAT, "title": "Retry"}}});
+    octipus_db::kv::set(
+        &pool,
+        &format!("idempotency:sessions.create:{ALICE}:{}", sha(key)),
+        &stored.to_string(),
+        86400,
+    )
+    .await
+    .unwrap();
+    let app = app(&pool, &["sessions"]);
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/api/sessions")
+        .header("authorization", "Bearer alice")
+        .header("content-type", "application/json")
+        .header("Idempotency-Key", key)
+        .body(Body::from(r#"{"title":"Retry","channelId":"fresh"}"#))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["idempotent-replayed"], "true");
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"id": CHAT, "title": "Retry"})
+    );
+    pool.close().await;
+}
