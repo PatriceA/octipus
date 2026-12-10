@@ -32,6 +32,7 @@ pub(crate) mod spaces;
 pub(crate) mod swarm;
 pub(crate) mod tasks;
 pub(crate) mod tools;
+pub(crate) mod topics;
 pub(crate) mod trajectories;
 pub(crate) mod vault;
 pub(crate) mod verification;

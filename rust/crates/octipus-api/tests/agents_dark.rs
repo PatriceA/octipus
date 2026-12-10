@@ -1,4 +1,4 @@
-//! The dark `swarm` and `gateway` route groups (3j-3b-5) against a throwaway
+//! The dark `swarm`, `gateway` (3j-3b-5) and `topics` (3j-3b-5b) route groups against a throwaway
 //! Postgres migrated with the repository's SQL migrations: access rules,
 //! the cancel cascade and the admin gate. Byte parity with Node is the
 //! conformance scenario `agents-recording` (docs/handoffs/7da3a509.md).
@@ -331,7 +331,6 @@ async fn dark_switch_mounts_only_ported_groups() {
         "/api/agents",
         "/api/roles",
         "/api/tools",
-        "/api/topics",
     ] {
         assert_eq!(
             call(&all, "GET", path, Some("admin")).await,
@@ -348,6 +347,14 @@ async fn dark_switch_mounts_only_ported_groups() {
             .await
             .0,
         StatusCode::OK
+    );
+    assert_eq!(
+        call(&all, "GET", "/api/topics", Some("admin")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&off, "GET", "/api/topics", Some("admin")).await.0,
+        StatusCode::BAD_GATEWAY
     );
 
     // Not dark: the other switch's routes stay with Node (nothing listens: 502).
@@ -742,4 +749,326 @@ async fn dark_swarm_answers_equal_node() {
         from_node, recorded,
         "Node moved away from the recorded fixture"
     );
+}
+
+// ── topics (3j-3b-5b) ───────────────────────────────────────────────────
+
+async fn call_json(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: &Value,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn roles_of(pool: &PgPool, name: &str) -> Value {
+    let text: String =
+        sqlx::query_scalar("SELECT topic_roles::text FROM model_config WHERE name = $1")
+            .bind(name)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: reads, refusals, then the writes.
+async fn dark_topics_read_and_write_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "DELETE FROM model_config;
+             INSERT INTO model_config (name, provider, model_id, topic_roles, is_enabled, is_default, supports_vision) VALUES
+               ('chatty', 'openai', 'gpt-x', '{{\"everyday\": \"primary\"}}', true, true, true),
+               ('cheap', 'anthropic', 'claude-x', '{{\"everyday\": \"backup\", \"build\": \"primary\"}}', true, false, false),
+               ('off', 'openai', 'gpt-off', '{{}}', false, false, false),
+               ('ears', 'local-audio', 'whisper.cpp:base', '{{}}', true, false, false);
+             INSERT INTO model_config (name, provider, model_id, owner_user_id) VALUES ('mine', 'openai', 'gpt-mine', '{ALICE}');
+             INSERT INTO topics_config (topic, temperature, max_tokens) VALUES ('coding', 0.2, 10), ('verify', 0.7, NULL);"
+        ),
+    )
+    .await;
+    let app = app(&pool, &["topics"]);
+
+    let (s, body) = call(&app, "GET", "/api/topics", None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "{body}");
+    let (s, body) = call(&app, "GET", "/api/topics", Some("alice")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["topics"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        body["topics"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["value", "label", "description", "kind"]
+    );
+
+    let (s, body) = call(&app, "GET", "/api/topics", Some("admin")).await;
+    assert_eq!(s, StatusCode::OK);
+    let topic = |v: &str| {
+        body["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["value"] == v)
+            .unwrap()
+            .clone()
+    };
+    let everyday = topic("everyday");
+    assert_eq!(
+        (
+            everyday["primaryModel"].clone(),
+            everyday["backupModel"].clone()
+        ),
+        (json!("chatty"), json!("cheap"))
+    );
+    // A legacy row folds into its lane; `real` reads as node-postgres parses it.
+    assert_eq!(
+        (
+            topic("build")["temperature"].clone(),
+            topic("build")["maxTokens"].clone()
+        ),
+        (json!(0.2), json!(10))
+    );
+    assert_eq!(topic("verify")["temperature"], json!(0.7));
+    // Vision unbound: the default model reads images; OCR goes the same way.
+    assert_eq!(
+        topic("vision")["effectiveModel"],
+        "chatty (default model reads images)"
+    );
+    assert_eq!(
+        topic("ocr")["effectiveModel"],
+        "chatty (default model reads images)"
+    );
+    let speech = topic("speech");
+    assert_eq!(speech["effectiveModel"], Value::Null);
+    assert_eq!(speech["offReason"], "No model is bound to the Speech lane.");
+    assert_eq!(
+        speech.as_object().unwrap().keys().next().unwrap(),
+        "effectiveModel"
+    );
+    assert!(topic("build").get("effectiveModel").is_none());
+
+    // PATCH config.
+    let (s, _) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/everyday/config",
+        "alice",
+        &json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/nope/config",
+        "admin",
+        &json!({}),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Unknown topic: nope" })
+        )
+    );
+    let (s, _) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/everyday/config",
+        "admin",
+        &json!({ "temperature": "hot" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, body) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/everyday/config",
+        "admin",
+        &json!({ "executorModel": "mine" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    let (s, body) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/coding/config",
+        "admin",
+        &json!({ "maxTokens": 99 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "topic": "build", "executorModel": null, "temperature": 0.2, "maxTokens": 99 })
+    );
+    let (s, _) = call_json(
+        &app,
+        "PATCH",
+        "/api/topics/build/config",
+        "admin",
+        &json!({ "maxTokens": 1.5 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+
+    // PUT binding refusals.
+    let put = |t: &str| format!("/api/topics/{t}/binding");
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("everyday"),
+        "admin",
+        &json!({ "primaryModel": "ghost" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Unknown model: ghost" })
+        )
+    );
+    let (s, _) = call_json(
+        &app,
+        "PUT",
+        &put("everyday"),
+        "admin",
+        &json!({ "primaryModel": "mine" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("everyday"),
+        "admin",
+        &json!({ "primaryModel": "cheap", "backupModel": "cheap" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "primaryModel and backupModel must differ" })
+        )
+    );
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("embedding"),
+        "admin",
+        &json!({ "primaryModel": "cheap" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("its provider ('anthropic') does not implement embeddings. Use a model from a provider that does: ollama, openai, gemini, mistral, zai, voyage, local-engine."), "{body}");
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("speech"),
+        "admin",
+        &json!({ "primaryModel": "ears" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Model \"ears\" is not a text-to-speech engine"),
+        "{body}"
+    );
+    let (s, _) = call_json(
+        &app,
+        "PUT",
+        &put("transcription"),
+        "admin",
+        &json!({ "primaryModel": "ears" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        roles_of(&pool, "ears").await,
+        json!({ "transcription": "primary" })
+    );
+
+    // Binding: primary moves, the omitted backup stays.
+    let (s, body) = call_json(
+        &app,
+        "PUT",
+        &put("chat"),
+        "admin",
+        &json!({ "primaryModel": "cheap" }),
+    )
+    .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::OK,
+            json!({ "topic": "everyday", "primaryModel": "cheap", "backupModel": null })
+        )
+    );
+    assert_eq!(roles_of(&pool, "chatty").await, json!({}));
+    assert_eq!(
+        roles_of(&pool, "cheap").await,
+        json!({ "everyday": "primary", "build": "primary" })
+    );
+
+    // assign-all.
+    let (s, body) = call_json(
+        &app,
+        "POST",
+        "/api/topics/assign-all",
+        "admin",
+        &json!({ "model": "off" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    let (s, _) = call_json(&app, "POST", "/api/topics/assign-all", "admin", &json!({})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, body) = call_json(
+        &app,
+        "POST",
+        "/api/topics/assign-all",
+        "admin",
+        &json!({ "model": "chatty" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["topics"],
+        json!(["build", "everyday", "verify", "research", "background"])
+    );
+    assert_eq!(
+        roles_of(&pool, "chatty").await,
+        json!({ "build": "primary", "everyday": "primary", "verify": "primary", "research": "primary", "background": "primary" })
+    );
+    assert_eq!(roles_of(&pool, "cheap").await, json!({}));
+    let default: String = sqlx::query_scalar("SELECT name FROM model_config WHERE is_default")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(default, "chatty");
+    pool.close().await;
 }

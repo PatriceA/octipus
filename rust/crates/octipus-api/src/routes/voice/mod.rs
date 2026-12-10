@@ -11,7 +11,7 @@
 //! phone reply and the media bridge are 3j-3b-7b's.
 
 mod profiles;
-mod speech;
+pub(crate) mod speech;
 mod speech_text;
 pub(crate) mod telephony;
 
