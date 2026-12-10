@@ -13,7 +13,7 @@
 mod engines;
 mod profiles;
 mod reply;
-mod speech;
+pub(crate) mod speech;
 mod speech_text;
 pub(crate) mod telephony;
 

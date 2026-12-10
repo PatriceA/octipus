@@ -219,6 +219,9 @@ pub struct Agent<M> {
     failures: FailureStreak,
     handle: Option<Arc<AgentHandle>>,
     usage_sink: Option<UsageSink>,
+    /// A composed turn tier (`ComposedRoot`): it opens the user message and
+    /// the system prompt stays static, as Node's worker splits them.
+    prompt_context: Option<String>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -250,7 +253,17 @@ impl<M: ChatModel> Agent<M> {
             failures: FailureStreak::default(),
             handle: None,
             usage_sink: None,
+            prompt_context: None,
         }
+    }
+
+    /// Send `context` (the composed turn tier: date, alerts, hints) at the
+    /// start of the user message instead of appending a date stamp to the
+    /// system prompt (`AgentWorker.addSystemMessage` / `addUserMessage`).
+    #[must_use]
+    pub fn with_prompt_context(mut self, context: impl Into<String>) -> Self {
+        self.prompt_context = Some(context.into());
+        self
     }
 
     /// Account every completed loop call through `sink`.
@@ -363,10 +376,14 @@ impl<M: ChatModel> Agent<M> {
     /// The turn's system message: the cacheable prompt, then the date stamp
     /// and, when flagged, the security reminder. Replaces the previous turn's.
     fn set_system(&mut self, flags: &[&str]) {
-        let text = assemble_system_prompt(
-            std::slice::from_ref(&self.system_prompt),
-            &build_pre_hook_volatile_parts(Utc::now(), "", flags),
-        );
+        let text = if self.prompt_context.is_some() {
+            self.system_prompt.clone()
+        } else {
+            assemble_system_prompt(
+                std::slice::from_ref(&self.system_prompt),
+                &build_pre_hook_volatile_parts(Utc::now(), "", flags),
+            )
+        };
         match self.messages.first_mut() {
             Some(m) if m.role == Role::System => m.content = text,
             _ => self.messages.insert(0, Message::system(text)),
@@ -524,7 +541,11 @@ impl<M: ChatModel> Agent<M> {
             return Ok(outcome(text, RunEnd::Blocked, 0, 0, None));
         }
         self.set_system(&guard.flags);
-        self.messages.push(Message::user(user_message));
+        let content = match self.prompt_context.as_deref().map(crate::text::js_trim) {
+            Some(context) if !context.is_empty() => format!("{context}\n\n{user_message}"),
+            _ => user_message.to_owned(),
+        };
+        self.messages.push(Message::user(content));
 
         let mut max_iterations = self.config.max_iterations;
         let mut iteration = 0;
