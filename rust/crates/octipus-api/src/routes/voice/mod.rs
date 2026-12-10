@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 
 use self::speech::{Dir, Kind, Speech};
 use super::settings::{Ctx, ctx};
-use crate::gateway::{GatewayBackend, PgBackend};
+use crate::gateway::{GatewayBackend, Outbound, PgBackend, USER_CHANGED_CLOSE_CODE, UserChanges};
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
@@ -1225,6 +1225,8 @@ type Refusal = (Vec<Value>, u16, String);
 struct Dictation {
     row: octipus_models::registry::ModelConfigRow,
     user: String,
+    /// `userChangeMark()` taken before the token was checked.
+    mark: u64,
 }
 
 /// What `/voice` answers before any audio: a dictation to run, or the
@@ -1233,6 +1235,7 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<D
     let Some(token) = query_param(query, "token").filter(|t| !t.is_empty()) else {
         return Err((vec![], 4001, "Authentication required".into()));
     };
+    let mark = state.gateway().map_or(0, |g| g.user_changes().mark());
     let user = match PgBackend::new(state).validate_session(&token).await {
         Ok(Some(u)) => u,
         Ok(None) => return Err((vec![], 4001, "Invalid or expired token".into())),
@@ -1309,6 +1312,7 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<D
             Ok(row) => Ok(Dictation {
                 row,
                 user: user.id.clone(),
+                mark,
             }),
             Err((e, _)) => {
                 let (frames, _, _) = refuse(e, 4002);
@@ -1324,6 +1328,11 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<D
         }
     }
 }
+
+/// `/voice` socket ids in the per-user socket tracker it shares with
+/// browser-bridge. ponytail: a range of its own instead of sharing ws.rs's
+/// counter; the two meet only after 2^62 browser-bridge sockets.
+static VOICE_SOCKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 62);
 
 /// What a conversation that could start answers until the live voice
 /// session is ported.
@@ -1358,6 +1367,26 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
     // `streamWindowSeconds` unset: two-second windows.
     const WINDOW: usize = PCM_BYTES_PER_SECOND * 2;
     let (mut tx, mut rx) = socket.split();
+    // user-sockets.ts `trackUserSocket`: a deactivation closes this socket
+    // (`closeUserSockets`); a change since `mark` closes it now.
+    let socket_id = VOICE_SOCKETS.fetch_add(1, Ordering::Relaxed);
+    let (revoke_tx, mut revoke) = tokio::sync::mpsc::unbounded_channel();
+    let unmarked = UserChanges::default();
+    let changes = state
+        .gateway()
+        .map_or(&unmarked, |g| g.user_changes().as_ref());
+    if !state
+        .browser_bridge()
+        .track_unless_changed(socket_id, &d.user, revoke_tx, changes, d.mark)
+    {
+        let _ = tx
+            .send(Message::Close(Some(CloseFrame {
+                code: USER_CHANGED_CLOSE_CODE,
+                reason: "Account changed".into(),
+            })))
+            .await;
+        return;
+    }
     let kind = speech::engine_kind(&d.row).map_or("", Kind::as_str);
     let send = |v: Value| Message::Text(v.to_string().into());
     if tx
@@ -1365,6 +1394,7 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
         .await
         .is_err()
     {
+        state.browser_bridge().untrack(socket_id);
         return;
     }
     let buffered = Arc::new(AtomicUsize::new(0));
@@ -1409,7 +1439,7 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
             closed.store(true, Ordering::SeqCst);
         })
     };
-    let outcome = async {
+    let mut outcome = Box::pin(async {
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
         let mut full = String::new();
         let mut acc: Vec<u8> = Vec::new();
@@ -1446,17 +1476,32 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
             }
         }
         Ok::<_, String>(full)
-    }
-    .await;
-    match outcome {
-        Ok(full) => {
+    });
+    let ended = tokio::select! {
+        o = &mut outcome => Ok(o),
+        Some(Outbound::Close(code, reason)) = revoke.recv() => Err((code, reason)),
+    };
+    drop(outcome);
+    state.browser_bridge().untrack(socket_id);
+    match ended {
+        Err((code, reason)) => {
+            // Revoked mid-dictation: nothing more reaches the account.
+            closed.store(true, Ordering::SeqCst);
+            let _ = tx
+                .send(Message::Close(Some(CloseFrame {
+                    code,
+                    reason: reason.into(),
+                })))
+                .await;
+        }
+        Ok(Ok(full)) => {
             let _ = tx
                 .send(send(
                     json!({ "type": "transcript", "text": full, "final": true }),
                 ))
                 .await;
         }
-        Err(message) => {
+        Ok(Err(message)) => {
             tracing::error!(error = %message, engine = kind, "voice-ws stream transcription failed");
             let _ = tx
                 .send(send(json!({ "type": "error", "message": message })))

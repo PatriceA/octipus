@@ -140,6 +140,50 @@ async fn malformed_success_json_is_rejected_without_retry() {
     assert_eq!(server.requests.lock().unwrap().len(), 1);
 }
 
+#[tokio::test]
+async fn query_auth_key_stays_out_of_speech_errors() {
+    const KEY: &str = "sekret-query-key";
+    // A server that hangs up without answering: no io cause, so the error
+    // is reqwest's own text, which names the URL and with it the key.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let hangup = tokio::spawn(async move {
+        loop {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = tokio::io::AsyncReadExt::read(&mut conn, &mut buf).await;
+        }
+    });
+    let ep = Endpoint {
+        base: format!("http://{address}"),
+        headers: Vec::new(),
+        query: vec![("key".to_owned(), KEY.to_owned())],
+    };
+    let err = Engine::compatible_post(&ep, "m", None, &[0], "clip.wav")
+        .await
+        .unwrap_err();
+    hangup.abort();
+    assert!(err.starts_with("The speech server at "), "{err}");
+    assert!(!err.contains(KEY), "{err}");
+}
+
+#[test]
+fn cloud_tts_spreads_the_rows_extra_body_last() {
+    let row = super::super::speech::tests::row(
+        "openai",
+        "tts-1",
+        None,
+        serde_json::json!({ "speech": { "direction": "tts", "extraBody": { "seed": 7, "voice": "nova" } } }),
+    );
+    let mut body =
+        serde_json::json!({ "model": "tts-1", "voice": "alloy", "response_format": "mp3" });
+    spread(&mut body, &extra_body(&row));
+    assert_eq!(
+        body,
+        serde_json::json!({ "model": "tts-1", "voice": "nova", "response_format": "mp3", "seed": 7 })
+    );
+}
+
 #[test]
 fn wav_header_preserves_empty_and_binary_pcm_and_rejects_truncation() {
     for pcm in [&[][..], &[0, 128, 255, 127][..]] {

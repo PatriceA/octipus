@@ -1328,10 +1328,10 @@ pub(crate) fn data_policy(row: &ModelConfigRow) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn row(
+    pub(in crate::routes::voice) fn row(
         provider: &str,
         model_id: &str,
         endpoint: Option<&str>,

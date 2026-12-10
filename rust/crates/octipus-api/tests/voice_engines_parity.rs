@@ -266,10 +266,10 @@ async fn seed(pool: &PgPool, fake: SocketAddr) {
 }
 
 /// The Rust front with `voice` and `gateway` dark, on a real socket.
-async fn rust_front(pool: &PgPool, node_port: u16) -> SocketAddr {
+async fn rust_front(pool: &PgPool, node_port: u16) -> (SocketAddr, Arc<AppState>) {
     let mut env = Env::new();
     env.insert("MASTER_KEY".into(), MASTER_KEY.into());
-    let app = router(Arc::new(
+    let state = Arc::new(
         AppState::new(
             None,
             &format!("http://127.0.0.1:{node_port}").parse().unwrap(),
@@ -278,7 +278,8 @@ async fn rust_front(pool: &PgPool, node_port: u16) -> SocketAddr {
         .unwrap()
         .with_dark_groups(vec!["voice".into(), "gateway".into()])
         .with_native(Native::new(pool.clone(), env)),
-    ));
+    );
+    let app = router(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -289,7 +290,7 @@ async fn rust_front(pool: &PgPool, node_port: u16) -> SocketAddr {
         .await
         .unwrap();
     });
-    addr
+    (addr, state)
 }
 
 /// Status, the headers that describe the body, and the body.
@@ -450,7 +451,7 @@ async fn dark_voice_engines_answer_like_node() {
         let r = call(&node_base, "POST", "/api/vault", Some(json!({ "name": name, "value": value, "credentialType": "api_key", "systemLevel": true }))).await;
         assert_eq!(r["status"], 200, "{r}");
     }
-    let rust = rust_front(&pool, node.port).await;
+    let (rust, _) = rust_front(&pool, node.port).await;
     let rust_base = format!("http://{rust}");
     let wav = base64::engine::general_purpose::STANDARD.encode(b"RIFF....WAVEfake-clip");
 
@@ -599,6 +600,48 @@ async fn dark_voice_engines_answer_like_node() {
         );
     }
     drop(node);
+    pool.close().await;
+    drop(pg);
+}
+
+/// user-sockets.ts: a deactivation (`closeUserSockets`) closes an open
+/// dictation instead of letting it stream on.
+#[tokio::test]
+async fn deactivation_closes_an_open_dictation() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let (fake, _seen) = fake_server().await;
+    seed(&pool, fake).await;
+    // No Node: `/voice` is dark, so nothing is proxied.
+    let (rust, state) = rust_front(&pool, 9).await;
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{rust}/voice?token={TOKEN}"))
+        .await
+        .unwrap();
+    let ready = tokio::time::timeout(Duration::from_secs(30), ws.next())
+        .await
+        .unwrap();
+    assert!(
+        matches!(&ready, Some(Ok(Message::Text(t))) if t.contains("\"ready\"")),
+        "{ready:?}"
+    );
+    assert_eq!(
+        state
+            .browser_bridge()
+            .close_user_sockets(ADMIN, 4001, "Account deactivated"),
+        1
+    );
+    let mut close = None;
+    while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(10), ws.next()).await {
+        if let Ok(Message::Close(c)) = msg {
+            close = c.map(|f| (u16::from(f.code), f.reason.to_string()));
+            break;
+        }
+    }
+    assert_eq!(close, Some((4001, "Account deactivated".into())));
+    // Untracked once closed: a second sweep finds nothing.
+    assert_eq!(
+        state.browser_bridge().close_user_sockets(ADMIN, 4001, "x"),
+        0
+    );
     pool.close().await;
     drop(pg);
 }

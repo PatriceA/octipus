@@ -136,10 +136,13 @@ enum Engine {
     OpenAi {
         key: String,
         model: String,
+        /// `metadata.speech.extraBody`, spread last into a TTS request.
+        extra: Map<String, Value>,
     },
     Mistral {
         key: String,
         model: String,
+        extra: Map<String, Value>,
     },
     Local,
 }
@@ -183,6 +186,12 @@ fn cause_code(err: &reqwest::Error) -> String {
     err.to_string()
 }
 
+/// A reqwest error without its URL: a query-auth key (`?key=…`) must not
+/// reach a reply, a socket frame or a log.
+fn net_err(e: reqwest::Error) -> String {
+    e.without_url().to_string()
+}
+
 /// compatible.ts `request`: a failure says which server and why.
 async fn send(
     req: reqwest::RequestBuilder,
@@ -196,7 +205,7 @@ async fn send(
         };
         format!(
             "The speech server at {host} could not be reached: {}",
-            cause_code(&e)
+            cause_code(&e.without_url())
         )
     })
 }
@@ -250,6 +259,22 @@ fn multipart(fields: &[(&str, MultipartValue<'_>)]) -> (String, Vec<u8>) {
 enum MultipartValue<'a> {
     Text(&'a str),
     File(&'a str, &'a [u8]),
+}
+
+/// `config.extraBody` of `row` (speech-rows.ts `ttsEngineFor`).
+fn extra_body(row: &ModelConfigRow) -> Map<String, Value> {
+    speech::speech_config(row)
+        .get("extraBody")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// tts.ts `...(this.options.extraBody ?? {})`: last, so it overrides.
+fn spread(body: &mut Value, extra: &Map<String, Value>) {
+    if let Some(b) = body.as_object_mut() {
+        b.extend(extra.clone());
+    }
 }
 
 /// `speechLanguage(language)`: an ISO 639 code, or none (the engine detects it).
@@ -493,7 +518,7 @@ impl Engine {
         if !res.status().is_success() {
             return Err(failure("Transcription", res).await);
         }
-        res.json::<Value>().await.map_err(|e| e.to_string())
+        res.json::<Value>().await.map_err(net_err)
     }
 
     /// `engine.transcribe(audio)`: `file_name` is the container's name.
@@ -529,7 +554,7 @@ impl Engine {
                     duration: elapsed(),
                 })
             }
-            Self::OpenAi { key, model } => {
+            Self::OpenAi { key, model, .. } => {
                 let target = url::Url::parse("https://api.openai.com/v1/audio/transcriptions")
                     .map_err(|e| e.to_string())?;
                 let lang = speech_language(Some(language));
@@ -553,14 +578,14 @@ impl Engine {
                 if !res.status().is_success() {
                     return Err(cloud_failure("OpenAI transcription", res).await);
                 }
-                let raw: Value = res.json().await.map_err(|e| e.to_string())?;
+                let raw: Value = res.json().await.map_err(net_err)?;
                 Ok(Transcript {
                     text: raw["text"].as_str().unwrap_or_default().trim().to_owned(),
                     language: language.to_owned(),
                     duration: elapsed(),
                 })
             }
-            Self::Mistral { key, model } => {
+            Self::Mistral { key, model, .. } => {
                 let target = url::Url::parse("https://api.mistral.ai/v1/audio/transcriptions")
                     .map_err(|e| e.to_string())?;
                 let lang = speech_language(Some(language));
@@ -585,7 +610,7 @@ impl Engine {
                 if !res.status().is_success() {
                     return Err(cloud_failure("Mistral transcription", res).await);
                 }
-                let raw: Value = res.json().await.map_err(|e| e.to_string())?;
+                let raw: Value = res.json().await.map_err(net_err)?;
                 Ok(Transcript {
                     text: raw["text"].as_str().unwrap_or_default().trim().to_owned(),
                     language: raw["language"]
@@ -619,9 +644,9 @@ impl Engine {
                 if !res.status().is_success() {
                     return Err(failure("Speech synthesis", res).await);
                 }
-                Ok(res.bytes().await.map_err(|e| e.to_string())?.to_vec())
+                Ok(res.bytes().await.map_err(net_err)?.to_vec())
             }
-            Self::OpenAi { key, model } => {
+            Self::OpenAi { key, model, extra } => {
                 let target = url::Url::parse("https://api.openai.com/v1/audio/speech")
                     .map_err(|e| e.to_string())?;
                 let mut body = json!({
@@ -638,6 +663,7 @@ impl Engine {
                 {
                     body["speed"] = s.into();
                 }
+                spread(&mut body, extra);
                 let res = send(
                     http()
                         .post(target.clone())
@@ -650,9 +676,9 @@ impl Engine {
                 if !res.status().is_success() {
                     return Err(cloud_failure("OpenAI TTS", res).await);
                 }
-                Ok(res.bytes().await.map_err(|e| e.to_string())?.to_vec())
+                Ok(res.bytes().await.map_err(net_err)?.to_vec())
             }
-            Self::Mistral { key, model } => {
+            Self::Mistral { key, model, extra } => {
                 let target = url::Url::parse("https://api.mistral.ai/v1/audio/speech")
                     .map_err(|e| e.to_string())?;
                 let mut body = json!({ "model": model, "input": text, "response_format": format });
@@ -668,6 +694,7 @@ impl Engine {
                         .unwrap_or("en_paul_neutral")
                         .into();
                 }
+                spread(&mut body, extra);
                 let res = send(
                     http()
                         .post(target.clone())
@@ -680,7 +707,7 @@ impl Engine {
                 if !res.status().is_success() {
                     return Err(cloud_failure("Mistral TTS", res).await);
                 }
-                let raw: Value = res.json().await.map_err(|e| e.to_string())?;
+                let raw: Value = res.json().await.map_err(net_err)?;
                 let data = raw["audio_data"]
                     .as_str()
                     .filter(|d| !d.is_empty())
@@ -751,11 +778,11 @@ impl Engine {
                     .bearer_auth(key)
                     .send()
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(net_err)?;
                 if !res.status().is_success() {
                     return Ok(vec![]);
                 }
-                let raw: Value = res.json().await.map_err(|e| e.to_string())?;
+                let raw: Value = res.json().await.map_err(net_err)?;
                 Ok(raw["items"]
                     .as_array()
                     .into_iter()
@@ -996,10 +1023,12 @@ impl Speech<'_> {
                 key: self.cloud_key(row, "openai").await?,
                 // The batch path uses the row's model; `streamingModel` is the live socket's.
                 model: row.model_id.clone(),
+                extra: extra_body(row),
             },
             Some(Kind::Mistral) => Engine::Mistral {
                 key: self.cloud_key(row, "mistral").await?,
                 model: row.model_id.clone(),
+                extra: extra_body(row),
             },
             Some(_) => Engine::Local,
             None => {
