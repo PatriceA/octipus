@@ -111,34 +111,92 @@ fn disarming_reapers_preserves_active_container() {
     }
 }
 
-/// A failed `docker rm` in teardown must not disarm the reaper: removal is
-/// injected to fail (`false`), and the reaper still deletes the container
-/// and its volume.
-#[test]
-fn failed_removal_falls_back_to_reaper() {
-    let name = format!("octipus-rust-db-test-rmfail-{}", std::process::id());
-    let reaper = Reaper::arm(&name);
+/// `sleep 600` in the test image, labelled like every test container; returns
+/// its volumes so the caller can check they go with it.
+fn start_sleeper(name: &str) -> Vec<String> {
     docker(&[
         "run",
         "-d",
         "--name",
-        &name,
+        name,
         "--label",
         "octipus-rust-test=1",
         common::IMAGE,
         "sleep",
         "600",
     ]);
-    let volumes = docker(&["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", &name]);
-    let volumes: Vec<&str> = volumes.split_whitespace().collect();
+    let volumes = docker(&["inspect", "-f", "{{range .Mounts}}{{.Name}} {{end}}", name]);
+    let volumes: Vec<String> = volumes.split_whitespace().map(str::to_owned).collect();
     assert!(!volumes.is_empty(), "{name} has no volume to check");
+    volumes
+}
 
-    assert!(!reaper.remove_with(&mut Command::new("false")));
+/// A failed `docker rm` in teardown must not disarm the reaper: removal is
+/// injected to fail (`false`), and the reaper still deletes the container
+/// and its volume before `remove_with` returns, also with several owners
+/// failing at once (concurrent gate runs, a loaded daemon). Another owner's
+/// container next to them is untouched.
+#[test]
+fn failed_removal_falls_back_to_reaper() {
+    let pid = std::process::id();
+    let other = format!("octipus-rust-db-test-rmkeep-{pid}");
+    let other_reaper = Reaper::arm(&other);
+    let other_volumes = start_sleeper(&other);
 
+    let owners: Vec<_> = (0..3)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let name = format!("octipus-rust-db-test-rmfail-{pid}-{i}");
+                let reaper = Reaper::arm(&name);
+                let volumes = start_sleeper(&name);
+                assert!(!reaper.remove_with(&mut Command::new("false")));
+                assert!(!exists("container", &name), "{name} left behind");
+                for v in volumes {
+                    assert!(!exists("volume", &v), "volume {v} of {name} left behind");
+                }
+            })
+        })
+        .collect();
+    let results: Vec<_> = owners
+        .into_iter()
+        .map(std::thread::JoinHandle::join)
+        .collect();
+
+    let other_running = docker(&["inspect", "-f", "{{.State.Running}}", &other]);
+    assert!(other_reaper.remove(), "removing {other} failed");
+    for v in &other_volumes {
+        assert!(!exists("volume", v), "volume {v} of {other} left behind");
+    }
+    assert_eq!(
+        other_running.trim(),
+        "true",
+        "another owner's container was touched"
+    );
+    for r in results {
+        if let Err(panic) = r {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
+/// A fired reaper exits 0 only after its container is gone, and 0 for a
+/// container that never existed (the kill-before-`docker run` race).
+#[test]
+fn fired_reaper_reports_removal() {
+    let name = format!("octipus-rust-db-test-rmfire-{}", std::process::id());
+    let volumes = start_sleeper(&name);
+    let reaper = Reaper::arm(&name);
+    let status = reaper.fire().expect("reaper did not exit");
+    assert!(status.success(), "reaper for {name} exited {status}");
     assert!(!exists("container", &name), "{name} left behind");
     for v in volumes {
-        assert!(!exists("volume", v), "volume {v} of {name} left behind");
+        assert!(!exists("volume", &v), "volume {v} of {name} left behind");
     }
+    let status = Reaper::arm(&name).fire().expect("reaper did not exit");
+    assert!(
+        status.success(),
+        "reaper for missing {name} exited {status}"
+    );
 }
 
 #[test]
