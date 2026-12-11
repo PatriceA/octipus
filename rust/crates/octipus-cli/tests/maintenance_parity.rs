@@ -300,11 +300,48 @@ async fn key_rotation_matches_node_and_both_decrypt() {
     // A rerun (resume after an interrupted run) rewrites nothing: rows
     // already under the new key are skipped, the undecryptable row stays
     // failed, the inactive row stays out.
+    // Plaintext equality alone would miss re-encryption or timestamp writes.
+    let snapshot_sql = "SELECT jsonb_agg(to_jsonb(v) ORDER BY id)::text FROM vault v";
+    let before: String = sqlx::query_scalar(snapshot_sql)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     let counts = vault_rotation::rotate_master_key(&db, &env, &args)
         .await
         .unwrap();
     assert_eq!((counts.rotated, counts.skipped, counts.failed), (0, 4, 1));
     assert_eq!(state(&pg.url, NEW).await, rust_b);
+    let after: String = sqlx::query_scalar(snapshot_sql)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        after, before,
+        "rerun must preserve every stored vault field"
+    );
+
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let node_before: String = sqlx::query_scalar(snapshot_sql)
+        .fetch_one(&node_db)
+        .await
+        .unwrap();
+    let out = node(
+        &node_url,
+        &script("rotate-master-key.ts"),
+        &[("OLD_MASTER_KEY", OLD), ("NEW_MASTER_KEY", NEW)],
+        &["--batch=2"],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let node_after: String = sqlx::query_scalar(snapshot_sql)
+        .fetch_one(&node_db)
+        .await
+        .unwrap();
+    assert_eq!(
+        node_after, node_before,
+        "Node rerun must preserve vault rows"
+    );
+    assert_eq!(node_state(&node_url, NEW), expected);
+    node_db.close().await;
 
     // Identical keys are refused, as Node.
     let same: HashMap<String, String> = [
