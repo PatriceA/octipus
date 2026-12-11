@@ -355,26 +355,57 @@ fn doctor_json_matches_node() {
         ("DATABASE_URL", db.as_str()),
     ];
     let parse = |o: &Output| -> serde_json::Value { serde_json::from_str(&out(o)).unwrap() };
-    // The fake backend always answers, so a "Backend" check that is not ok is a
-    // probe timeout (Node allows 2 s) under full-suite load: run again, up to 3 times.
-    let run = |doctor: &dyn Fn() -> Output| {
-        let mut last = doctor();
-        for _ in 0..2 {
-            let v = parse(&last);
-            let backend_ok = v["checks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|c| c["name"] == "Backend" && c["status"] == "ok");
-            if backend_ok {
-                break;
+    // Node's fixed fetch deadlines otherwise turn host startup contention
+    // into different diagnostic answers. Give its formatter an in-memory
+    // transport with the same responses Rust reads from the real HTTP fixture.
+    // Unexpected hosts, methods, paths or query strings still use real fetch.
+    let hook = sb.dir.path().join("doctor-fetch.mjs");
+    let calls = sb.dir.path().join("doctor-fetch-calls");
+    let fixture = serde_json::json!({
+        "/api/health": [200, {}],
+        "/api/health/models": [401, {}],
+        "/api/capabilities": [200, [
+            {"toolId": "browser", "available": true},
+            {"toolId": "mcp", "available": false}
+        ]]
+    });
+    let loader = r"
+        import { appendFileSync } from 'node:fs';
+        const realFetch = globalThis.fetch;
+        const fixtures = __FIXTURES__;
+        globalThis.fetch = async (input, init) => {
+            const u = new URL(input instanceof Request ? input.url : input);
+            if (u.hostname === 'localhost' && u.port === '__PORT__' && !u.search
+                && (init?.method ?? 'GET') === 'GET'
+                && Object.hasOwn(fixtures, u.pathname)) {
+                appendFileSync(__CALLS__, u.pathname + '\n');
+                const [status, body] = fixtures[u.pathname];
+                return new Response(JSON.stringify(body), {
+                    status, headers: { 'content-type': 'application/json' }
+                });
             }
-            last = doctor();
-        }
-        last
-    };
-    let a = run(&|| sb.node("scripts/doctor.ts", &["--json"], &vars));
-    let b = run(&|| sb.rust(&["doctor", "--json"], &vars));
+            return realFetch(input, init);
+        };
+    "
+    .replace("__FIXTURES__", &fixture.to_string())
+    .replace("__PORT__", &api)
+    .replace(
+        "__CALLS__",
+        &serde_json::to_string(&calls.to_str().unwrap()).unwrap(),
+    );
+    std::fs::write(&hook, loader).unwrap();
+    let options = format!("--import=\"{}\"", hook.display());
+    let mut node_vars = vars.to_vec();
+    node_vars.push(("NODE_OPTIONS", options.as_str()));
+    let a = sb.node("scripts/doctor.ts", &["--json"], &node_vars);
+    let observed = std::fs::read_to_string(calls).unwrap();
+    let mut observed: Vec<_> = observed.lines().collect();
+    observed.sort_unstable();
+    assert_eq!(
+        observed,
+        ["/api/capabilities", "/api/health", "/api/health/models"]
+    );
+    let b = sb.rust(&["doctor", "--json"], &vars);
     assert_eq!(b.status.code(), a.status.code());
     let (node, rust) = (parse(&a), parse(&b));
     // Node-only checks (see doctor.rs); disk space changes between runs.
