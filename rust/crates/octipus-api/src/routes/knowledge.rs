@@ -307,7 +307,8 @@ pub(crate) async fn readiness(
         })));
     }
     let host = Host::new(&state).await?;
-    let verdict = KB.run(&host).await;
+    let (bound, check) = bound_check(&state, &host).await;
+    let verdict = KB.run(bound, check).await;
     let status = if verdict.ready {
         StatusCode::OK
     } else {
@@ -526,7 +527,7 @@ async fn generate_embedding(
 }
 
 /// One finished self-check.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Verdict {
     ready: bool,
     /// Node's `KBReadiness`, `lastCheckedAt` as `toISOString`.
@@ -572,31 +573,63 @@ impl Kb {
             .clone()
     }
 
-    /// `runKBSelfCheck()`: a call while one runs shares its verdict.
-    async fn run(&self, host: &Host<'_>) -> Verdict {
+    /// `runKBSelfCheck()` for the bound row `bound`: a verdict for `bound`
+    /// finished after this call is shared, else `check` runs and is cached.
+    /// Spawned, so a caller that stops waiting (search's 30 s, a dropped
+    /// request) never cancels a running check or loses its verdict.
+    fn start<F>(&'static self, bound: String, check: F) -> tokio::task::JoinHandle<Verdict>
+    where
+        F: std::future::Future<Output = Verdict> + Send + 'static,
+    {
         let asked = Instant::now();
-        let _running = self.running.lock().await;
-        if let Some(v) = self.cached().filter(|v| v.finished >= asked) {
-            return v;
-        }
-        let verdict = self_check(host).await;
-        *self
-            .cached
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(verdict.clone());
-        verdict
+        tokio::spawn(async move {
+            let _running = self.running.lock().await;
+            if let Some(v) = self
+                .cached()
+                .filter(|v| v.finished >= asked && v.binding == bound)
+            {
+                return v;
+            }
+            let verdict = check.await;
+            *self
+                .cached
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(verdict.clone());
+            verdict
+        })
+    }
+
+    /// [`Kb::start`] and its verdict; a panicked check is a failed verdict
+    /// (not cached).
+    async fn run<F>(&'static self, bound: String, check: F) -> Verdict
+    where
+        F: std::future::Future<Output = Verdict> + Send + 'static,
+    {
+        self.start(bound.clone(), check)
+            .await
+            .unwrap_or_else(|e| Verdict::failed(bound, &format!("self-check aborted: {e}")))
     }
 
     /// `ensureKBReady`: `None` when ready, else the 503 body
     /// (`kbNotReadyResponse`). Without a verdict for the bound row the check
-    /// runs, waited for at most 30 s (`awaitKBReadiness`).
-    async fn ensure_ready(&self, host: &Host<'_>) -> Option<Value> {
-        let bound = binding(host.topic().await.as_ref());
+    /// runs, waited for at most `wait` (`awaitKBReadiness`, 30 s); the check
+    /// itself keeps running past it.
+    async fn ensure_ready<F>(
+        &'static self,
+        bound: String,
+        check: F,
+        wait: Duration,
+    ) -> Option<Value>
+    where
+        F: std::future::Future<Output = Verdict> + Send + 'static,
+    {
         let verdict = match self.cached().filter(|v| v.binding == bound) {
             Some(v) => Some(v),
-            None => tokio::time::timeout(Duration::from_secs(30), self.run(host))
-                .await
-                .ok(),
+            None => match tokio::time::timeout(wait, self.start(bound.clone(), check)).await {
+                Ok(Ok(v)) => Some(v),
+                Ok(Err(e)) => Some(Verdict::failed(bound, &format!("self-check aborted: {e}"))),
+                Err(_) => None,
+            },
         };
         match verdict {
             Some(v) if v.ready => None,
@@ -613,6 +646,43 @@ impl Kb {
             })),
         }
     }
+}
+
+impl Verdict {
+    /// A verdict without a run check (Node's report shape, `checks` absent).
+    fn failed(binding: String, reason: &str) -> Self {
+        Self {
+            ready: false,
+            report: json!({
+                "ready": false,
+                "reason": reason,
+                "lastCheckedAt": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            }),
+            binding,
+            finished: Instant::now(),
+        }
+    }
+}
+
+/// The bound row and an owned self-check against it, for [`Kb`]: the check
+/// may outlive the request that started it.
+async fn bound_check(
+    state: &Arc<AppState>,
+    host: &Host<'_>,
+) -> (
+    String,
+    impl std::future::Future<Output = Verdict> + Send + 'static,
+) {
+    let bound = binding(host.topic().await.as_ref());
+    let state = Arc::clone(state);
+    let fallback = bound.clone();
+    let check = async move {
+        match Host::new(&state).await {
+            Ok(host) => self_check(&host).await,
+            Err(_) => Verdict::failed(fallback, "native route without a database"),
+        }
+    };
+    (bound, check)
 }
 
 /// `selfCheck`: the database answers, the bound model embeds a probe, and a
@@ -846,7 +916,8 @@ pub(crate) async fn search(
         return Ok(embedding_refused());
     }
     let host = Host::new(&state).await?;
-    if let Some(body) = KB.ensure_ready(&host).await {
+    let (bound, check) = bound_check(&state, &host).await;
+    if let Some(body) = KB.ensure_ready(bound, check, Duration::from_secs(30)).await {
         return Ok(Reply::status(StatusCode::SERVICE_UNAVAILABLE, body));
     }
 
@@ -1138,6 +1209,94 @@ pub(crate) async fn cleanup_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn leaked_kb() -> &'static Kb {
+        Box::leak(Box::new(Kb {
+            cached: std::sync::Mutex::new(None),
+            running: tokio::sync::Mutex::new(()),
+        }))
+    }
+
+    /// A check for `bound` that takes `delay`, counts its runs and answers ready.
+    fn counted(
+        bound: &str,
+        delay: Duration,
+        runs: &Arc<std::sync::atomic::AtomicUsize>,
+    ) -> impl std::future::Future<Output = Verdict> + Send + 'static {
+        let (bound, runs) = (bound.to_owned(), Arc::clone(runs));
+        async move {
+            tokio::time::sleep(delay).await;
+            runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut v = Verdict::failed(bound, "");
+            v.ready = true;
+            v
+        }
+    }
+
+    #[tokio::test]
+    async fn slow_self_check_outlives_the_search_wait() {
+        let kb = leaked_kb();
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let body = kb
+            .ensure_ready(
+                "m1".into(),
+                counted("m1", Duration::from_millis(200), &runs),
+                Duration::from_millis(20),
+            )
+            .await
+            .unwrap();
+        assert_eq!(body["kb"], Value::Null, "{body}");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(
+            runs.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "check was cancelled"
+        );
+        let next = kb
+            .ensure_ready(
+                "m1".into(),
+                counted("m1", Duration::ZERO, &runs),
+                Duration::from_millis(20),
+            )
+            .await;
+        assert!(next.is_none(), "cached verdict not used: {next:?}");
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn dropped_request_does_not_cancel_the_self_check() {
+        let kb = leaked_kb();
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let check = counted("m1", Duration::from_millis(150), &runs);
+        let request = tokio::spawn(async move { kb.run("m1".into(), check).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(kb.cached().is_some_and(|v| v.ready && v.binding == "m1"));
+    }
+
+    #[tokio::test]
+    async fn rebind_during_a_check_gets_its_own_verdict() {
+        let kb = leaked_kb();
+        let (r1, r2) = (
+            Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        );
+        let first = kb.start("m1".into(), counted("m1", Duration::from_millis(100), &r1));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        // Same row while m1 runs: shares it. Another row: runs its own check.
+        let same = kb.run("m1".into(), counted("m1", Duration::ZERO, &r1));
+        let other = kb.run("m2".into(), counted("m2", Duration::ZERO, &r2));
+        let (same, other) = tokio::join!(same, other);
+        assert_eq!(first.await.unwrap().binding, "m1");
+        assert_eq!(same.binding, "m1");
+        assert_eq!(other.binding, "m2", "m1 verdict shared with an m2 caller");
+        assert_eq!(r1.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(r2.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(kb.cached().unwrap().binding, "m2");
+    }
 
     #[test]
     fn search_schema_preserves_empty_unicode_and_numeric_boundaries() {
