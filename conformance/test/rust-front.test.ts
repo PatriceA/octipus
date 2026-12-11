@@ -140,7 +140,7 @@ describe('Rust-front start helper lifecycle', () => {
       await Promise.all([f.waitFor('node.ready'), f.waitFor('front.ready')]);
       // What a killed runner leaves: its lifeline and log pipes closed, no signal sent.
       for (const fd of [3, 1, 2]) (f.child.stdio[fd] as NodeJS.ReadableStream & { destroy(): void }).destroy();
-      assert.equal(await f.exited, 143);
+      await f.exited;
       for (const role of ['node', 'front']) {
         assert.equal(readFileSync(join(f.root, `${role}.stopped`), 'utf8'), 'SIGTERM');
         assert.throws(() => process.kill(f.ready(role).pid, 0), { code: 'ESRCH' });

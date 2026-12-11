@@ -14,7 +14,7 @@
 # Runner lifeline (5d990e53): the runner starts this script in its own session
 # with the write end of a pipe on fd 3. A runner that dies without stopping it
 # (a cancelled gate run kills the runner, not this session) closes that pipe;
-# the watcher then stops both processes, so no `octipus serve` escapes.
+# the watcher then stops Node and the front, so no `octipus serve` escapes.
 set -uo pipefail
 # A dead runner's log pipe must not kill this script before it stops the others.
 trap '' PIPE
@@ -46,19 +46,10 @@ stop() {
 trap 'stop; exit 143' TERM
 trap 'stop; exit 130' INT
 
-if { : <&3; } 2>/dev/null; then
-  # Builtin `read` only: no child that could outlive the watcher. If this
-  # script is gone already, signal the whole process group instead.
-  ( trap '' TERM; while read -r -u 3 _; do :; done; kill -TERM $$ 2>/dev/null || kill -TERM 0 ) &
-  watch_pid=$!
-  exec 3<&-
-  trap 'kill -KILL $watch_pid 2>/dev/null' EXIT
-fi
-
 start_front() {
   # FRONT_METRICS_TOKEN (set by the runner) enables the front's /metrics only;
   # Node's /api/metrics stays off.
-  METRICS_TOKEN="${FRONT_METRICS_TOKEN:-}" OCTIPUS_UPSTREAM_URL="http://127.0.0.1:$internal" "$front" serve &
+  METRICS_TOKEN="${FRONT_METRICS_TOKEN:-}" OCTIPUS_UPSTREAM_URL="http://127.0.0.1:$internal" "$front" serve 3<&- &
   front_pid=$!
 }
 
@@ -77,13 +68,22 @@ if [[ "${STORAGE_MODE:-}" == embedded ]]; then
     exit 1
   }
   STORAGE_MODE=external DATABASE_URL="$db_url" API_HOST=127.0.0.1 API_PORT="$internal" \
-    "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts" &
+    "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts" 3<&- &
   node_pid=$!
 else
   API_HOST=127.0.0.1 API_PORT="$internal" \
-    "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts" &
+    "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts" 3<&- &
   node_pid=$!
   start_front
+fi
+
+if { : <&3; } 2>/dev/null; then
+  # Builtin `read` only: no child that could outlive the watcher. Stopping a
+  # child ends `wait -n` below, which then stops the other one as usual.
+  ( trap '' TERM; while read -r -u 3 _; do :; done; kill -TERM "$node_pid" "$front_pid" 2>/dev/null ) &
+  watch_pid=$!
+  exec 3<&-
+  trap 'kill -KILL $watch_pid 2>/dev/null' EXIT
 fi
 
 wait -n "$node_pid" "$front_pid"
