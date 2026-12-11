@@ -166,6 +166,22 @@ pub struct LocalEngine {
     http: reqwest::Client,
 }
 
+/// Release a request even when its future is cancelled or unwinds.
+struct EngineUse {
+    engine: Arc<LocalEngine>,
+    in_flight: Arc<AtomicUsize>,
+    drained: Arc<Notify>,
+}
+
+impl Drop for EngineUse {
+    fn drop(&mut self) {
+        if self.in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.drained.notify_waiters();
+        }
+        self.engine.arm_idle_stop();
+    }
+}
+
 fn lock(m: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -291,6 +307,7 @@ impl LocalEngine {
             let started = self.start(model).await?;
             let handle = started.handle.clone();
             lock(&self.state).running = Some(started);
+            self.arm_idle_stop();
             return Ok(handle);
         }
         Err(format!(
@@ -320,12 +337,12 @@ impl LocalEngine {
                 _ => {} // switched before we got in
             }
         };
-        let out = f(handle).await;
-        if in_flight.fetch_sub(1, Ordering::SeqCst) == 1 {
-            drained.notify_waiters();
-        }
-        self.arm_idle_stop();
-        out
+        let _request = EngineUse {
+            engine: self.clone(),
+            in_flight,
+            drained,
+        };
+        f(handle).await
     }
 
     /// `stopLocalEngine()`: kill the running engine and wait for its exit.

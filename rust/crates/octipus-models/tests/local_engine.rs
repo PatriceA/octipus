@@ -552,6 +552,98 @@ async fn not_installed_is_refused() {
 }
 
 #[tokio::test]
+async fn first_start_stops_when_idle() {
+    if !supported() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = EnginePaths::new(tmp.path().join("models"));
+    place_engine(&paths);
+    place_model(&paths, "embeddinggemma-2", "dims=768", false);
+    let engine = LocalEngine::new(paths, Some(Duration::from_millis(50)));
+    engine.ensure("embeddinggemma-2").await.unwrap();
+    let idle = tokio::time::timeout(Duration::from_secs(3), async {
+        while engine.status().running {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    engine.stop().await;
+    assert!(idle.is_ok(), "first start must arm idle shutdown");
+}
+
+#[tokio::test]
+async fn concurrent_callers_share_one_engine_and_errors_release_requests() {
+    if !supported() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = EnginePaths::new(tmp.path().join("models"));
+    place_engine(&paths);
+    place_model(&paths, "embeddinggemma-2", "dims=768", false);
+    let engine = LocalEngine::new(paths, None);
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..16 {
+        let engine = engine.clone();
+        tasks.spawn(async move { engine.ensure("embeddinggemma-2").await });
+    }
+    let mut ports = HashSet::new();
+    while let Some(result) = tasks.join_next().await {
+        ports.insert(result.unwrap().unwrap().port);
+    }
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        ports.insert(engine.ensure("embeddinggemma-2").await.unwrap().port);
+    }
+    eprintln!("100 warm engine lookups: {:?}", started.elapsed());
+    let result = engine
+        .use_engine("embeddinggemma-2", |_| async {
+            Err::<(), _>("embedding refused".into())
+        })
+        .await;
+    engine.stop().await;
+    assert_eq!(ports.len(), 1, "concurrent starts must share one process");
+    assert_eq!(result.unwrap_err(), "embedding refused");
+    assert!(!engine.status().running);
+}
+
+#[tokio::test]
+async fn cancelled_embedding_releases_its_in_flight_slot() {
+    if !supported() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = EnginePaths::new(tmp.path().join("models"));
+    place_engine(&paths);
+    place_model(&paths, "embeddinggemma-2", "dims=768", false);
+    let engine = LocalEngine::new(paths, Some(Duration::from_millis(50)));
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let worker_engine = engine.clone();
+    let worker = tokio::spawn(async move {
+        worker_engine
+            .use_engine("embeddinggemma-2", |_| async move {
+                entered.send(()).unwrap();
+                std::future::pending::<Result<(), String>>().await
+            })
+            .await
+    });
+    ready.await.unwrap();
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    // Arm idle shutdown explicitly: this test isolates cancellation from
+    // first-start idle scheduling.
+    engine.ensure("embeddinggemma-2").await.unwrap();
+    let idle = tokio::time::timeout(Duration::from_secs(3), async {
+        while engine.status().running {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    engine.stop().await;
+    assert!(idle.is_ok(), "cancelled request must not keep engine busy");
+}
+
+#[tokio::test]
 async fn download_resumes_after_a_dropped_connection() {
     let body = vec![7u8; 100_000];
     let (base, log) = serve(HashMap::from([(
