@@ -11,7 +11,8 @@
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{Pg, repo_root};
@@ -23,7 +24,7 @@ use octipus_agent::service::{
     AgentService, ChatStore, MessageOptions, PgChatStore, RootAgent, RootAgentFactory, TurnPlan,
 };
 use octipus_agent::session_compaction::{
-    COMPACTION_MESSAGE_THRESHOLD, SessionCompactor, SummaryModel, SummaryModels,
+    COMPACTION_MESSAGE_THRESHOLD, CompactOptions, SessionCompactor, SummaryModel, SummaryModels,
 };
 use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_models::registry::ModelRegistry;
@@ -86,15 +87,40 @@ impl RootAgentFactory for Factory {
 }
 
 /// An OpenAI-compatible endpoint whose every completion is `SUMMARY`.
-async fn fake_summarizer() -> String {
+struct Summarizer {
+    url: String,
+    content: Arc<Mutex<String>>,
+    calls: Arc<AtomicUsize>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Summarizer {
+    async fn stop(mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+}
+
+impl Drop for Summarizer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn fake_summarizer() -> Summarizer {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
+    let content = Arc::new(Mutex::new("SUMMARY".to_owned()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (answer, count) = (content.clone(), calls.clone());
+    let task = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
         loop {
             let Result::Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
-            tokio::spawn(async move {
+            let (answer, count) = (answer.clone(), count.clone());
+            connections.spawn(async move {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 8192];
                 loop {
@@ -118,7 +144,10 @@ async fn fake_summarizer() -> String {
                         }
                     }
                 }
-                let body = r#"{"id":"c","object":"chat.completion","model":"fake-summary","choices":[{"index":0,"message":{"role":"assistant","content":"SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#;
+                count.fetch_add(1, Ordering::SeqCst);
+                let body = serde_json::json!({"id":"c","object":"chat.completion","model":"fake-summary",
+                    "choices":[{"index":0,"message":{"role":"assistant","content":answer.lock().unwrap().clone()},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}).to_string();
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
@@ -127,7 +156,12 @@ async fn fake_summarizer() -> String {
             });
         }
     });
-    format!("http://{addr}/v1")
+    Summarizer {
+        url: format!("http://{addr}/v1"),
+        content,
+        calls,
+        task,
+    }
 }
 
 struct Models(PgPool, String);
@@ -170,6 +204,141 @@ async fn context_of(pool: &PgPool, session: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+async fn seeded_history(url: &str) -> (Pg, PgPool) {
+    let pg = Pg::start();
+    let pool = PgPool::connect(&pg.url).await.unwrap();
+    let migrations = octipus_db::read_migrations(&repo_root().join("src/db/migrations")).unwrap();
+    octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
+        .await
+        .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username, email) VALUES ('{U}', 'u', 'u@example.test');
+         INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES
+           ('{LONG}', '{U}', 'api', 'a'), ('{SHORT}', '{U}', 'api', 'b');
+         INSERT INTO model_config (name, provider, model_id, endpoint, is_enabled, is_default)
+           VALUES ('summary', 'custom-openai', 'fake-summary', '{url}', true, true);
+         INSERT INTO messages (session_id, role, content, created_at)
+           SELECT '{LONG}', CASE WHEN i % 2 = 0 THEN 'user' ELSE 'assistant' END::message_role,
+                  repeat('history ', 10), '2026-01-01'::timestamptz + i * interval '1 second'
+             FROM generate_series(0, 299) AS i;"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    (pg, pool)
+}
+
+#[tokio::test]
+async fn automatic_summary_failure_backs_off_but_manual_retry_preserves_other_sessions() {
+    let model = fake_summarizer().await;
+    *model.content.lock().unwrap() = String::new();
+    let (pg, pool) = seeded_history(&model.url).await;
+    let compactor = SessionCompactor::new(
+        pool.clone(),
+        Arc::new(Models(pool.clone(), model.url.clone())),
+    );
+    assert_eq!(
+        compactor
+            .maybe_compact_session(LONG, CompactOptions::default())
+            .await,
+        Err("Checkpoint summarization did not cover every chunk; conversation retained".into())
+    );
+    let failed = context_of(&pool, LONG).await;
+    assert_eq!(failed["compactionState"]["failedPasses"], 1);
+    assert!(failed["compactionState"]["lastFailedAt"].is_string());
+    assert!(failed.get("checkpoint").is_none());
+    assert!(entries(&pool, LONG).await.is_empty());
+    let calls = model.calls.load(Ordering::SeqCst);
+    assert!(calls > 0);
+    assert!(
+        !compactor
+            .maybe_compact_session(LONG, CompactOptions::default())
+            .await
+            .unwrap()
+    );
+    assert_eq!(model.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(context_of(&pool, LONG).await, failed);
+
+    // Manual failures do not extend automatic backoff or change history.
+    assert_eq!(
+        compactor.compact_session_command(Some(LONG), "focus").await,
+        "Compaction failed: Checkpoint summarization did not cover every chunk; conversation retained"
+    );
+    assert_eq!(context_of(&pool, LONG).await, failed);
+    *model.content.lock().unwrap() = "SUMMARY".into();
+    assert_eq!(
+        compactor.compact_session_command(Some(LONG), "focus").await,
+        octipus_agent::session_compaction::COMPACTED
+    );
+    let saved = context_of(&pool, LONG).await;
+    assert!(saved["compactionState"].get("failedPasses").is_none());
+    assert_eq!(
+        entries(&pool, LONG).await,
+        vec![("SUMMARY".into(), 294, "force".into())]
+    );
+    assert_eq!(context_of(&pool, SHORT).await, serde_json::json!({}));
+    assert!(entries(&pool, SHORT).await.is_empty());
+    let calls = model.calls.load(Ordering::SeqCst);
+    for id in ["invalid-id", ROOM] {
+        assert_eq!(
+            compactor.compact_session_command(Some(id), "").await,
+            octipus_agent::session_compaction::NOT_COMPACTED
+        );
+    }
+    assert_eq!(model.calls.load(Ordering::SeqCst), calls);
+    model.stop().await;
+    pool.close().await;
+    drop(pg);
+}
+
+/// Inject a clear while the summary model is resolved, after history was read.
+/// No sleep or scheduler race: the generation changes before CAS is attempted.
+struct ClearBeforeSummary(Models);
+
+impl SummaryModels for ClearBeforeSummary {
+    fn summary_model<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, Result<SummaryModel, String>> {
+        Box::pin(async move {
+            sqlx::query("UPDATE sessions SET context = '{\"conversationGeneration\":\"new-generation\"}', native_conversation = NULL WHERE id = $1::uuid")
+                .bind(session_id).execute(&self.0.0).await.unwrap();
+            self.0.summary_model(session_id).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn clear_during_summary_never_publishes_old_generation_checkpoint() {
+    let model = fake_summarizer().await;
+    let (pg, pool) = seeded_history(&model.url).await;
+    let compactor = SessionCompactor::new(
+        pool.clone(),
+        Arc::new(ClearBeforeSummary(Models(pool.clone(), model.url.clone()))),
+    );
+    assert_eq!(
+        compactor.compact_session_command(Some(LONG), "").await,
+        octipus_agent::session_compaction::NOT_COMPACTED
+    );
+    assert_eq!(
+        context_of(&pool, LONG).await,
+        serde_json::json!({"conversationGeneration":"new-generation"})
+    );
+    let native: Option<String> =
+        sqlx::query_scalar("SELECT native_conversation::text FROM sessions WHERE id = $1::uuid")
+            .bind(LONG)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(native.is_none());
+    // Node keeps an audit entry even when publishing loses its generation CAS.
+    assert_eq!(entries(&pool, LONG).await.len(), 1);
+    assert_eq!(context_of(&pool, SHORT).await, serde_json::json!({}));
+    model.stop().await;
+    pool.close().await;
+    drop(pg);
+}
+
 #[tokio::test]
 async fn the_root_turn_compacts_a_session_past_the_threshold() {
     let pg = Pg::start();
@@ -178,7 +347,8 @@ async fn the_root_turn_compacts_a_session_past_the_threshold() {
     octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
         .await
         .unwrap();
-    let url = fake_summarizer().await;
+    let model = fake_summarizer().await;
+    let url = model.url.clone();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO users (id, username, email) VALUES ('{U}', 'u', 'u@example.test');
          INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES
@@ -218,7 +388,7 @@ async fn the_root_turn_compacts_a_session_past_the_threshold() {
     }
     // The pass runs after the answer, not awaited by it.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while entries(&pool, LONG).await.is_empty() {
+    while context_of(&pool, LONG).await.get("checkpoint").is_none() {
         assert!(tokio::time::Instant::now() < deadline, "no checkpoint");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -258,6 +428,7 @@ async fn the_root_turn_compacts_a_session_past_the_threshold() {
         compactor.compact_session_command(None, "x").await,
         "No active session to compact."
     );
-    drop(pool);
+    model.stop().await;
+    pool.close().await;
     drop(pg);
 }

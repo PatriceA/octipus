@@ -1218,6 +1218,67 @@ mod tests {
     }
 
     #[test]
+    fn trigger_clamps_and_integer_division_match_node_at_boundaries() {
+        for (window, expected) in [
+            (0, 8_000),
+            (15_999, 8_000),
+            (16_000, 8_000),
+            (16_001, 8_000),
+            (16_002, 8_001),
+            (127_999, 63_999),
+            (128_000, 64_000),
+            (128_001, 64_000),
+            (usize::MAX, 64_000),
+        ] {
+            assert_eq!(compaction_trigger_tokens(window), expected, "{window}");
+        }
+        assert_eq!(usable_context_window(Some(-1), 32_000), 32_000);
+    }
+
+    #[test]
+    fn invalid_failure_dates_do_not_block_and_backoff_expiry_is_inclusive() {
+        for state in [
+            json!({"lastFailedAt":"invalid", "failedPasses":1}),
+            json!({"lastFailedAt":null, "failedPasses":1}),
+            json!({"lastFailedAt":"2026-01-01T00:00:00.000Z", "failedPasses":0}),
+        ] {
+            assert_eq!(compaction_retry_at(Some(&state)), None);
+        }
+        let state = json!({"lastFailedAt":"2026-01-01T00:00:00.000Z", "failedPasses":1});
+        let retry = compaction_retry_at(Some(&state)).unwrap();
+        assert_eq!(
+            decide_compaction(0, Some(&state), &CFG, retry - 1.0),
+            CompactionDecision::FailedBackingOff { retry_at: retry }
+        );
+        assert_eq!(
+            decide_compaction(0, Some(&state), &CFG, retry),
+            CompactionDecision::Allow("first-pass")
+        );
+    }
+
+    #[test]
+    fn benchmark_automatic_backoff_decisions_without_a_timing_gate() {
+        let state = json!({"lastFailedAt":"2026-01-01T00:00:00.000Z", "failedPasses":1});
+        let retry = compaction_retry_at(Some(&state)).unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..10_000 {
+            assert_eq!(
+                decide_compaction(
+                    std::hint::black_box(1_000_000),
+                    Some(&state),
+                    &CFG,
+                    retry - 1.0
+                ),
+                CompactionDecision::FailedBackingOff { retry_at: retry }
+            );
+        }
+        eprintln!(
+            "10000 automatic compaction backoff decisions: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
     fn failed_passes_back_off_exponentially_up_to_the_cap() {
         let at = parse_ms("2026-12-01T10:00:00.000Z").unwrap() as f64;
         let retry = |passes: u32| {
