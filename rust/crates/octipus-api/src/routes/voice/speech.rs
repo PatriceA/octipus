@@ -2,10 +2,8 @@
 //! overview.ts and the lane resolution of resolve.ts (`speechCandidates`,
 //! `pickSpeechRow`, `speechStatus`) without the engines themselves.
 //!
-//! The adapters that transcribe and speak (stt.ts, tts.ts, compatible.ts,
-//! whisper.ts and the Python workers) are not here: a request that reaches a
-//! bound, runnable engine is answered by [`NOT_PORTED`] until the engine port
-//! (3j-3b-7b) lands.
+//! The adapters that transcribe and speak are in `engines.rs`, `local.rs`
+//! and `live.rs`.
 
 use std::path::{Path, PathBuf};
 
@@ -17,11 +15,6 @@ use crate::AppState;
 use crate::pipeline::Failure;
 
 pub(crate) const LOCAL_AUDIO: &str = "local-audio";
-
-/// What a request that needs a speech engine answers while the engines are
-/// Node's (the dark port stops at the lane resolution).
-pub(crate) const NOT_PORTED: &str =
-    "Speech engines are not served by this process yet (3j-3b-7b); Node serves them.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Dir {
@@ -495,7 +488,7 @@ pub(crate) fn formats(row: &ModelConfigRow) -> Vec<Value> {
 
 /// The install root (`octipusRoot`): the nearest ancestor of the working
 /// directory whose `package.json` is named `octipus`.
-fn octipus_root() -> Option<PathBuf> {
+pub(crate) fn octipus_root() -> Option<PathBuf> {
     let start = std::env::current_dir().ok()?;
     start.ancestors().find_map(|dir| {
         let raw = std::fs::read_to_string(dir.join("package.json")).ok()?;
@@ -520,28 +513,23 @@ fn which(bin: &str) -> bool {
 
 /// `probeWhisper()`: the binary runs (`--help` exits 0) and the model is there.
 async fn probe_whisper() -> (Result<(), String>, bool) {
-    let Some(root) = octipus_root().map(|r| r.join("models/whisper")) else {
+    probe_whisper_at(super::local::whisper_root().as_deref()).await
+}
+
+/// [`probe_whisper`] for the whisper directory `root`.
+pub(crate) async fn probe_whisper_at(root: Option<&Path>) -> (Result<(), String>, bool) {
+    let Some(root) = root else {
         return (Err("whisper binary not installed".into()), false);
     };
     let model_ok = root.join("ggml-base.bin").exists();
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        a => a,
-    };
-    let os = match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        o => o,
-    };
-    let bin = root.join(format!("{os}-{arch}")).join("whisper-cli");
+    let bin = super::local::whisper_binary(root);
     if !bin.exists() {
         return (Err("whisper binary not installed".into()), model_ok);
     }
-    let lib = bin.parent().map(Path::to_path_buf).unwrap_or_default();
-    let out = tokio::process::Command::new(&bin)
+    let mut cmd = tokio::process::Command::new(&bin);
+    super::local::whisper_env(&mut cmd, &bin);
+    let out = cmd
         .arg("--help")
-        .env("LD_LIBRARY_PATH", &lib)
         .stdout(std::process::Stdio::null())
         .kill_on_drop(true)
         .output()
@@ -576,7 +564,7 @@ async fn probe_whisper() -> (Result<(), String>, bool) {
     (ran, model_ok)
 }
 
-const UV_INSTALL_HINT: &str = "Install `uv` first: `curl -LsSf https://astral.sh/uv/install.sh | sh` (see https://astral.sh/uv).";
+pub(crate) const UV_INSTALL_HINT: &str = "Install `uv` first: `curl -LsSf https://astral.sh/uv/install.sh | sh` (see https://astral.sh/uv).";
 
 fn ffmpeg_missing() -> Option<String> {
     (!which("ffmpeg")).then(|| {
@@ -889,8 +877,7 @@ impl<'a> Speech<'a> {
         })
     }
 
-    /// `speechOverview(req)`. `jobs` lists this process's installs: none
-    /// before the install port (3j-3b-7b).
+    /// `speechOverview(req)`. `jobs` lists this process's installs.
     pub(crate) async fn overview(&self, allow_hosted: bool) -> Result<Value, Failure> {
         let mut engines = Vec::new();
         for row in self.registry.get_all_models().await? {
@@ -936,7 +923,7 @@ impl<'a> Speech<'a> {
             "speak": self.status(Dir::Tts, allow_hosted).await?,
             "engines": engines,
             "catalog": catalog,
-            "jobs": [],
+            "jobs": super::install::jobs(),
             "host": { "uv": which("uv"), "ffmpeg": which("ffmpeg") },
         }))
     }

@@ -2,17 +2,21 @@
 //! dark (3j-3b-7): src/api/routes/voice.ts, src/api/voice-ws.ts and the
 //! boundary of src/api/voice-media-ws.ts.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `voice`. Everything up
-//! to the speech engines is served here: profiles, engine rows and lane
-//! bindings, status and overview, the telephony webhooks (signature, call
-//! flow, carrier replies) and the sockets' admission. A request that reaches
-//! a bound engine (transcribe, speak, a dictation or conversation stream, a
-//! carrier media stream) answers [`speech::NOT_PORTED`]: the engines, the
-//! phone reply and the media bridge are 3j-3b-7b's.
+//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `voice`: profiles,
+//! engine rows and lane bindings, status and overview, install jobs, the
+//! speech engines (cloud, compatible servers, local, realtime), dictation
+//! and voice conversations on `/voice`, the telephony webhooks and the
+//! carrier media streams.
 
 mod assistant;
 pub(crate) use assistant::PHONE_CHANNEL;
+mod conversation;
 mod engines;
+mod install;
+mod live;
+mod local;
+mod talk;
+pub use local::stop_workers as stop_speech_workers;
 mod media;
 mod media_call;
 #[cfg(test)]
@@ -858,6 +862,7 @@ pub(crate) async fn delete_engine(
 
 /// `POST /api/voice/engines/install`.
 pub(crate) async fn install_engine(
+    State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     body: Bytes,
 ) -> Result<Reply, Failure> {
@@ -869,13 +874,19 @@ pub(crate) async fn install_engine(
     if let Some(r) = denied(&p) {
         return Ok(r);
     }
-    // ponytail: the installers (whisper.ts, provision.ts) download and build
-    // on the server; they come with the engines (3j-3b-7b). Answered as a
-    // job that failed at once, which the Voice page shows.
-    let now = chrono::Utc::now().timestamp_millis();
-    Ok(Reply::ok(json!({ "job": {
-        "engine": engine, "stage": "error", "log": [], "error": speech::NOT_PORTED, "startedAt": now, "finishedAt": now,
-    } })))
+    let engine = match engine {
+        "whisper" => "whisper",
+        "fasterwhisper" => "fasterwhisper",
+        _ => "kokoro",
+    };
+    let size = b.get("size").and_then(Value::as_str);
+    let make_primary = b
+        .get("makePrimary")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(Reply::ok(
+        json!({ "job": install::start(&state, engine, size, make_primary) }),
+    ))
 }
 
 /// `GET /api/voice/calls`.
@@ -1227,6 +1238,25 @@ async fn upgrade(
 /// A refused `/voice` socket: the frames to send, then the close.
 type Refusal = (Vec<Value>, u16, String);
 
+/// What a `/voice` socket let in runs.
+enum Admitted {
+    Dictation(Box<Dictation>),
+    Conversation(Talk),
+}
+
+/// A conversation socket let in (`openConversation` up to its settings).
+struct Talk {
+    user: String,
+    mark: u64,
+    session: String,
+    /// The chat exists already (else the first utterance creates it).
+    exists: bool,
+    hosted: bool,
+    /// An admin's `?engine=` / `?tts=`.
+    stt: Option<String>,
+    tts: Option<String>,
+}
+
 /// A dictation socket let in: the Transcription row that listens and whose.
 struct Dictation {
     row: octipus_models::registry::ModelConfigRow,
@@ -1237,7 +1267,7 @@ struct Dictation {
 
 /// What `/voice` answers before any audio: a dictation to run, or the
 /// refusal frames and close.
-async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<Dictation, Refusal> {
+async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<Admitted, Refusal> {
     let Some(token) = query_param(query, "token").filter(|t| !t.is_empty()) else {
         return Err((vec![], 4001, "Authentication required".into()));
     };
@@ -1286,20 +1316,15 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<D
             if exists && !may_speak_in(sp.db, &user.id, &id).await? {
                 return Ok(Err(refuse("Session not found".into(), 4002)));
             }
-            let req = engines::SpeechReq {
-                user: Some(&user.id),
-                session: exists.then_some(id.as_str()),
-                overriding: engine.as_deref(),
-                allow_hosted: hosted,
-            };
-            // ponytail: the live conversation (session.ts: endpointer, narrator,
-            // spoken replies) is not ported; a conversation that could start
-            // is refused with this message. Port it with the conversation item.
-            let message = match sp.pick_for(Dir::Stt, &req).await? {
-                Err((e, _)) => e,
-                Ok(_) => CONVERSATION_NOT_SERVED.into(),
-            };
-            return Ok(Err(refuse(message, 4002)));
+            return Ok(Ok(Admitted::Conversation(Talk {
+                user: user.id.clone(),
+                mark,
+                session: id,
+                exists,
+                hosted,
+                stt: engine,
+                tts: overriding("tts"),
+            })));
         }
         let session = session.filter(|s| !s.is_empty());
         if let Some(s) = session.as_deref()
@@ -1315,11 +1340,11 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<D
             allow_hosted: hosted,
         };
         Ok(match sp.pick_for(Dir::Stt, &req).await? {
-            Ok(row) => Ok(Dictation {
+            Ok(row) => Ok(Admitted::Dictation(Box::new(Dictation {
                 row,
                 user: user.id.clone(),
                 mark,
-            }),
+            }))),
             Err((e, _)) => {
                 let (frames, _, _) = refuse(e, 4002);
                 Err((frames, 4002, "No STT engine".into()))
@@ -1339,11 +1364,6 @@ async fn voice_admission(state: &Arc<AppState>, query: Option<&str>) -> Result<D
 /// browser-bridge. ponytail: a range of its own instead of sharing ws.rs's
 /// counter; the two meet only after 2^62 browser-bridge sockets.
 static VOICE_SOCKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 62);
-
-/// What a conversation that could start answers until the live voice
-/// session is ported.
-const CONVERSATION_NOT_SERVED: &str =
-    "Voice conversations are not served by this process yet; Node serves them.";
 
 /// 16 kHz mono s16le bytes per second.
 const PCM_BYTES_PER_SECOND: usize = 32_000;
@@ -1448,6 +1468,39 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
     let mut outcome = Box::pin(async {
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
         let mut full = String::new();
+        // A live engine hears as it goes: its pieces are joined verbatim
+        // (a whitespace-only delta is the space between two words).
+        if let Some(proto) = sp.live_protocol(&d.row, None).await? {
+            let (up, up_rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut up = Some(up);
+            let mut pieces = live::open(proto, up_rx);
+            loop {
+                tokio::select! {
+                    chunk = pcm.recv(), if up.is_some() => match chunk {
+                        Some(c) => {
+                            buffered.fetch_sub(c.len(), Ordering::SeqCst);
+                            if let Some(u) = &up {
+                                let _ = u.send(c);
+                            }
+                        }
+                        None => up = None,
+                    },
+                    piece = pieces.recv() => match piece {
+                        Some(Ok(p)) => {
+                            if closed.load(Ordering::SeqCst) {
+                                return Ok(full);
+                            }
+                            full.push_str(&p);
+                            let _ = tx
+                                .send(send(json!({ "type": "transcript", "text": full, "final": false })))
+                                .await;
+                        }
+                        Some(Err(e)) => return Err(e),
+                        None => return Ok(full),
+                    },
+                }
+            }
+        }
         let mut acc: Vec<u8> = Vec::new();
         let mut ended = false;
         while !ended {
@@ -1555,7 +1608,10 @@ pub(crate) async fn voice_socket(State(state): State<Arc<AppState>>, req: Reques
     let query = parts.uri.query().map(str::to_owned);
     let mut res = up.on_upgrade(move |socket| async move {
         match voice_admission(&state, query.as_deref()).await {
-            Ok(d) => dictate(state, socket, d).await,
+            Ok(Admitted::Dictation(d)) => dictate(state, socket, *d).await,
+            Ok(Admitted::Conversation(t)) => {
+                talk::converse(state, socket, t, query.as_deref()).await;
+            }
             Err((frames, code, reason)) => answer_and_close(socket, frames, code, reason).await,
         }
     });
