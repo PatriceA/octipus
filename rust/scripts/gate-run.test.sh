@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-check for gate-run.sh: success, failure, interruption, a supervisor
-# killed with SIGKILL, and two concurrent runs that must not touch each
+# killed with SIGKILL, run-owned temporary storage, and two concurrent runs that must not touch each
 # other's containers. Needs Docker with a locally present image ($IMAGE).
 # Run: rust/scripts/gate-run.test.sh   (exit 0 = all checks passed)
 set -uo pipefail
@@ -131,6 +131,20 @@ check "retried cleanup removed container" test "$(containers "$id")" -eq 0
 check "retry keeps state failed" test "$(field "$id" state)" = failed
 "$GATE" wait "$id" 0 >/dev/null 2>&1
 check "retry keeps exit 5" test $? -eq 5
+
+# Temporary storage outlives the starter's own TMPDIR (35dd4387): the
+# starter's scratch is removed right after start, as a managed shell does.
+starter_tmp=$(mktemp -d)
+id=$(TMPDIR=$starter_tmp "$GATE" start -- bash -c 'sleep 1; echo "$TMPDIR" >"$0/tmp-path"; mktemp >/dev/null && test "$TMP" = "$TMPDIR"' "$d")
+rm -rf "$starter_tmp"
+"$GATE" wait "$id" 30 >/dev/null
+check "run tmp usable after starter tmp removed" test $? -eq 0
+check "run tmp is the run's own" bash -c "basename \"\$(cat '$d/tmp-path')\" | grep -q '^ogr\\.'"
+check "run tmp removed at the end" bash -c "! test -e \"\$(cat '$d/tmp-path')\""
+a=$("$GATE" start -- sleep 600)
+for _ in $(seq 20); do [ -s "$d/$a/tmpdir" ] && break; sleep 0.2; done
+"$GATE" stop "$a" >/dev/null
+check "stopped run tmp removed" bash -c "! test -e \"\$(cat '$d/$a/tmpdir')\""
 
 # Argument boundaries survive the NUL-delimited command record.
 id=$("$GATE" start -- printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')
