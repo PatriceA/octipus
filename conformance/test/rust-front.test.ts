@@ -149,6 +149,37 @@ describe('Rust-front start helper lifecycle', () => {
     } finally { await f.close(); }
   });
 
+  it('cancels only the front whose lifeline closed (5d990e53)', { timeout: 20000 }, async () => {
+    const cancelled = fixture(true, true);
+    const sibling = fixture(true, true);
+    try {
+      await Promise.all([
+        cancelled.waitFor('node.ready'), cancelled.waitFor('front.ready'),
+        sibling.waitFor('node.ready'), sibling.waitFor('front.ready'),
+      ]);
+      // Separate runs own separate lifelines and process groups.
+      assert.notEqual(cancelled.child.pid, sibling.child.pid);
+      for (const fd of [3, 1, 2]) {
+        (cancelled.child.stdio[fd] as NodeJS.ReadableStream & { destroy(): void }).destroy();
+      }
+      await cancelled.exited;
+      for (const role of ['node', 'front']) {
+        assert.equal(readFileSync(join(cancelled.root, `${role}.stopped`), 'utf8'), 'SIGTERM');
+        assert.throws(() => process.kill(cancelled.ready(role).pid, 0), { code: 'ESRCH' });
+        assert.doesNotThrow(() => process.kill(sibling.ready(role).pid, 0));
+        assert.equal(existsSync(join(sibling.root, `${role}.stopped`)), false);
+      }
+      assert.equal(sibling.child.exitCode, null);
+      // Prove the sibling still owns its children and can stop them normally.
+      sibling.child.kill('SIGTERM');
+      assert.equal(await sibling.exited, 143);
+      for (const role of ['node', 'front']) {
+        assert.equal(readFileSync(join(sibling.root, `${role}.stopped`), 'utf8'), 'SIGTERM');
+        assert.throws(() => process.kill(sibling.ready(role).pid, 0), { code: 'ESRCH' });
+      }
+    } finally { await Promise.all([cancelled.close(), sibling.close()]); }
+  });
+
   it('stops the surviving child after a clean exit too', { timeout: 10000 }, async () => {
     const f = fixture();
     try {
