@@ -242,7 +242,10 @@ pub fn pg_connection(
     let mut url = url::Url::parse(database_url).context("DATABASE_URL is not a URL")?;
     let mut env = Vec::new();
     if let Some(pw) = url.password() {
-        let pw = url::form_urlencoded::parse(format!("p={pw}").as_bytes())
+        // URL userinfo uses percent decoding, not form semantics: literal
+        // '+' and '&' belong to the password, not spaces or field separators.
+        let encoded = pw.replace('+', "%2B").replace('&', "%26");
+        let pw = url::form_urlencoded::parse(format!("p={encoded}").as_bytes())
             .next()
             .map(|(_, v)| v.into_owned())
             .unwrap_or_default();

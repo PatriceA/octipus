@@ -303,3 +303,35 @@ pub async fn rotate_vault_keys(
     );
     Ok(counts)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn master_key_length_matches_javascript_utf16_boundaries() {
+        for (value, valid) in [
+            (String::new(), false),
+            ("x".repeat(31), false),
+            ("x".repeat(32), true),
+            ("😀".repeat(15), false),
+            ("😀".repeat(16), true),
+        ] {
+            let env = [("OLD_MASTER_KEY".into(), value)].into();
+            assert_eq!(require_key(&env, "OLD_MASTER_KEY").is_ok(), valid);
+        }
+        assert!(require_key(&octipus_core::config::Env::default(), "NEW_MASTER_KEY").is_err());
+    }
+
+    #[test]
+    fn progress_reports_full_batches_and_final_partial_batch_once() {
+        let mut seen = Vec::new();
+        for i in 0..5 {
+            progress(i, 5, 2, || seen.push(i + 1));
+        }
+        assert_eq!(seen, [2, 4, 5]);
+        let mut calls = 0;
+        progress(0, 1, 1, || calls += 1);
+        assert_eq!(calls, 1);
+    }
+}
