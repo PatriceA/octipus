@@ -7895,7 +7895,10 @@ async fn enabled_runtime_probes_run_natively() {
     w.session("tok-probe-admin", ADMIN, 3_600_000, 0).await;
     let admin = [("authorization", "Bearer tok-probe-admin")];
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    // Both shell probes must treat quotes and shell syntax as path data.
+    let quoted = dir.path().join("scope ' with spaces ; $(false)");
+    std::fs::create_dir(&quoted).unwrap();
+    let root = std::fs::canonicalize(&quoted).unwrap();
     let uri = "/api/settings/execution-environments/qa-probe";
     let profile = json!({"id": "qa-probe", "name": "Probe", "userId": ADMIN, "backend": "host", "roots": [root]});
     let (status, response, kind) = w.call_json("PUT", uri, &admin, &profile).await;
@@ -7941,9 +7944,56 @@ async fn enabled_runtime_probes_run_natively() {
     let (_, failing, _) = w
         .call_json("POST", &test, &admin, &json!({"command": "false"}))
         .await;
-    assert_eq!(failing["status"], "check_failed");
+    assert_eq!(failing["status"], "check_failed", "{failing}");
     assert_eq!(failing["checks"][4]["name"], "Your runtime check");
     assert_eq!(failing["result"]["exitCode"], 1);
+    let (status, refused, kind) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "printf out; false"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{refused}");
+    assert_eq!(refused["status"], "unreachable", "{refused}");
+    assert!(
+        refused["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Shell command rejected")
+    );
+    assert!(refused.get("result").is_none());
+    let started = Instant::now();
+    let (status, failing, kind) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "sh -c 'printf out; printf err >&2; exit 7'"}),
+        )
+        .await;
+    eprintln!(
+        "native readiness with failed custom check: {:?}",
+        started.elapsed()
+    );
+    assert_eq!((status, kind), (StatusCode::OK, None), "{failing}");
+    assert_eq!(failing["status"], "check_failed", "{failing}");
+    assert_eq!(
+        failing["result"],
+        json!({"exitCode": 7, "stdout": "out", "stderr": "err", "timedOut": false})
+    );
+    let (status, bounded, kind) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "printf '%08001d' 0"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{bounded}");
+    assert_eq!(bounded["status"], "ready");
+    assert_eq!(bounded["result"]["stdout"], "0".repeat(8000));
     // A body of another shape still goes to Node (absent here: 502).
     let (status, _, kind) = w
         .call_json("POST", &test, &admin, &json!({"command": 5}))

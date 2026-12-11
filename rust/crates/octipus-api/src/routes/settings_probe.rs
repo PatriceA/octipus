@@ -462,7 +462,60 @@ pub(super) async fn maintenance(
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write;
+
     use super::*;
+
+    #[test]
+    fn probe_output_limit_counts_utf16_units_without_splitting_utf8() {
+        for count in [7999, 8000, 8001] {
+            let input = "x".repeat(count);
+            assert_eq!(head(&input).len(), count.min(8000));
+        }
+        let input = format!("{}\u{10000}tail", "x".repeat(7998));
+        assert_eq!(head(&input), format!("{}\u{10000}", "x".repeat(7998)));
+    }
+
+    #[test]
+    fn inventory_caps_commands_at_the_node_boundary() {
+        for count in [0, 4095, 4096, 4097] {
+            let mut input = String::new();
+            for i in 0..count {
+                writeln!(input, "/tools\ncmd{i:04}").unwrap();
+            }
+            input.push_str("\nHost retained-after-cap\n");
+            let got = inventory(&input);
+            assert_eq!(got["commands"].as_array().unwrap().len(), count.min(4096));
+            assert_eq!(got["truncated"], count >= 4096);
+            assert_eq!(got["sshAliases"], json!(["retained-after-cap"]));
+        }
+    }
+
+    #[test]
+    fn inventory_uses_utf16_order_and_first_path_entry() {
+        // U+10000 sorts before U+E000 in JavaScript, unlike UTF-8 order.
+        let got = inventory("/first\n\u{e000}\n/first\n\u{10000}\n/second\n\u{10000}\n\n");
+        assert_eq!(
+            got["commands"],
+            json!([
+                {"name": "\u{10000}", "path": "/first/\u{10000}"},
+                {"name": "\u{e000}", "path": "/first/\u{e000}"},
+            ])
+        );
+    }
+
+    #[test]
+    fn inventory_rejects_ssh_patterns_and_keeps_literal_aliases() {
+        let got = inventory(
+            "\nHost z z *.example !neg bad/name _leading\n  hOsT alpha db-1 db_2 db.3 # ignored\r\nHostName ignored\nHost alpha\n",
+        );
+        assert_eq!(got["commands"], json!([]));
+        assert_eq!(
+            got["sshAliases"],
+            json!(["alpha", "db-1", "db.3", "db_2", "z"])
+        );
+        assert_eq!(got["truncated"], false);
+    }
 
     /// The inventory program's rules on a known PATH: sorted per
     /// directory, the first of a name kept, directories and plain files
