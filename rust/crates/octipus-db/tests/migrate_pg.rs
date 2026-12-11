@@ -652,10 +652,26 @@ async fn pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js
         idle_timeout: Duration::ZERO,
         connection_timeout: Duration::from_millis(CONNECT_MS),
     };
-    let pool = octipus_db::connect(&octipus_core::Secret::new(&pg.url), &config)
-        .await
-        .unwrap();
+    // connect() bounds the first handshake by CONNECT_MS. Under the full
+    // parallel gate a SCRAM handshake can take longer than 200 ms (gate run
+    // 20261211T183330Z-912362-7310 failed here with Connect(PoolTimedOut)), so
+    // only that timeout is retried, up to a deadline; any other connect error
+    // (refused, auth) fails at once. The pool keeps the 200 ms config the
+    // queue assertions below are about.
+    let secret = octipus_core::Secret::new(&pg.url);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let pool = loop {
+        match octipus_db::connect(&secret, &config).await {
+            Err(octipus_db::PoolError::Connect(sqlx::Error::PoolTimedOut))
+                if Instant::now() < deadline =>
+            {
+                eprintln!("first handshake exceeded {CONNECT_MS} ms; retrying");
+            }
+            other => break other.unwrap(),
+        }
+    };
     let held = pool.acquire().await.unwrap();
+    let started = Instant::now();
     let queued = tokio::spawn({
         let pool = pool.clone();
         async move {
@@ -672,6 +688,7 @@ async fn pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js
     assert_eq!(pool.size(), 1);
     drop(held);
     assert_eq!(queued.await.unwrap().unwrap(), 42);
+    assert!(started.elapsed() > Duration::from_millis(CONNECT_MS));
     pool.close().await;
     assert!(matches!(pool.acquire().await, Err(sqlx::Error::PoolClosed)));
 }
