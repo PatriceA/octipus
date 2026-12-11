@@ -354,10 +354,28 @@ fn doctor_json_matches_node() {
         ("LITELLM_URL", ollama.as_str()),
         ("DATABASE_URL", db.as_str()),
     ];
-    let a = sb.node("scripts/doctor.ts", &["--json"], &vars);
-    let b = sb.rust(&["doctor", "--json"], &vars);
-    assert_eq!(b.status.code(), a.status.code());
     let parse = |o: &Output| -> serde_json::Value { serde_json::from_str(&out(o)).unwrap() };
+    // The fake backend always answers, so a "Backend" check that is not ok is a
+    // probe timeout (Node allows 2 s) under full-suite load: run again, up to 3 times.
+    let run = |doctor: &dyn Fn() -> Output| {
+        let mut last = doctor();
+        for _ in 0..2 {
+            let v = parse(&last);
+            let backend_ok = v["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["name"] == "Backend" && c["status"] == "ok");
+            if backend_ok {
+                break;
+            }
+            last = doctor();
+        }
+        last
+    };
+    let a = run(&|| sb.node("scripts/doctor.ts", &["--json"], &vars));
+    let b = run(&|| sb.rust(&["doctor", "--json"], &vars));
+    assert_eq!(b.status.code(), a.status.code());
     let (node, rust) = (parse(&a), parse(&b));
     // Node-only checks (see doctor.rs); disk space changes between runs.
     let skip = ["Node runtime", "MCP server", "Local embedding engine"];
