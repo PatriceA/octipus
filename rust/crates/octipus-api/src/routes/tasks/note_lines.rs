@@ -12,7 +12,9 @@
 //! While an embedding model is configured the save would re-index the
 //! note, which Rust cannot (the notes routes hand such saves to Node): the
 //! tick is owed instead, and the HTTP PATCH goes to Node
-//! ([`super::to_node`]). Space to-dos never reach here (`node_scope`).
+//! ([`super::to_node`]). A space to-do's line is written through this
+//! front's live document hub ([`LineWriter`]); while the hub is Node's the
+//! PATCH goes to Node ([`super::node_scope`]).
 //!
 //! Also here: [`heal`] (`healNoteLines`, the owed ticks made on a native
 //! `GET /notes/{id}`) and [`from_note`] (`makeTodosFromNote`, the
@@ -29,6 +31,7 @@ use sqlx::PgPool;
 use crate::pipeline::{Failure, js_trim};
 use crate::routes::knowledge::embedding_on;
 use crate::routes::notes::{js_ws, utf16_len};
+use crate::routes::notes_space::LineWriter;
 use crate::routes::notes_write::{self, MARKER, Refused, SaveInput, Scope, text};
 
 /// One task line (`NoteTaskLine`), byte offsets into the body.
@@ -290,7 +293,7 @@ pub(super) fn new_anchor() -> String {
 
 /// `setAnchoredChecked`: the body with the first line carrying `anchor`
 /// ticked or unticked; `None` when none does or it already reads so.
-fn set_anchored_checked(body: &str, anchor: &str, checked: bool) -> Option<String> {
+pub(crate) fn set_anchored_checked(body: &str, anchor: &str, checked: bool) -> Option<String> {
     let t = task_lines(body)
         .into_iter()
         .find(|l| l.anchor == Some(anchor))?;
@@ -307,7 +310,7 @@ fn set_anchored_checked(body: &str, anchor: &str, checked: bool) -> Option<Strin
 
 /// `normalizeMarkers`: a marker not in `linked`, and every copy after a
 /// marker's first line, comes off its line.
-fn normalize_markers(body: &str, linked: &HashSet<String>) -> String {
+pub(crate) fn normalize_markers(body: &str, linked: &HashSet<String>) -> String {
     if !body.contains(MARKER) {
         return body.to_owned();
     }
@@ -327,10 +330,20 @@ fn normalize_markers(body: &str, linked: &HashSet<String>) -> String {
     next
 }
 
-/// `syncNoteLines(principal, task, checked)` of a personal to-do: each
-/// line it was made from follows, in its owner's note scope. Never fails
-/// the write; what cannot be written now is owed.
-pub(super) async fn sync(db: &PgPool, task: &Value, checked: bool) {
+/// Where a to-do's note lines are ([`sync`]).
+pub(super) enum Lines<'a> {
+    /// A personal to-do: its owner's notes.
+    Personal,
+    /// A space to-do: the space's notes, through this front's hub; None
+    /// while the hub is Node's (the tick is owed, made when the note is next
+    /// opened or refreshed).
+    Space(Option<&'a LineWriter>),
+}
+
+/// `syncNoteLines(principal, task, checked)`: each line the to-do was made
+/// from follows, in its owner's note scope or the space's. Never fails the
+/// write; what cannot be written now is owed.
+pub(super) async fn sync(db: &PgPool, task: &Value, checked: bool, place: Lines<'_>) {
     let (Some(id), Some(owner)) = (
         task.get("id").and_then(Value::as_str),
         task.get("userId").and_then(Value::as_str),
@@ -353,10 +366,21 @@ pub(super) async fn sync(db: &PgPool, task: &Value, checked: bool) {
     if links.is_empty() {
         return;
     }
-    // Unknown capability state: owed, as with an embedding model.
-    let writable = !embedding_on(db).await.unwrap_or(true);
+    // Unknown capability state: owed, as with an embedding model. A space
+    // note's write does not re-index it (the hub's refresh does).
+    let writable = matches!(place, Lines::Space(_)) || !embedding_on(db).await.unwrap_or(true);
     for (note, anchor, pending) in links {
-        let wrote = if writable {
+        let wrote = if let Lines::Space(writer) = &place {
+            match writer {
+                Some(w) => w
+                    .write(db, &note, |body| {
+                        set_anchored_checked(body, &anchor, checked)
+                    })
+                    .await
+                    .map(|_| ()),
+                None => Err(Failure::internal("the space's live notes are Node's")),
+            }
+        } else if writable {
             let scope = Scope {
                 user: owner,
                 ws: None,
@@ -456,7 +480,7 @@ async fn write_body(
 }
 
 /// `anchorsOfNote`: the anchors of a note's lines that are to-dos.
-pub(super) async fn anchors_of(db: &PgPool, note_id: &str) -> Result<HashSet<String>, Failure> {
+pub(crate) async fn anchors_of(db: &PgPool, note_id: &str) -> Result<HashSet<String>, Failure> {
     let known: Vec<String> = sqlx::query_scalar(
         "SELECT anchor FROM task_note_links WHERE note_id = $1::uuid AND anchor IS NOT NULL",
     )

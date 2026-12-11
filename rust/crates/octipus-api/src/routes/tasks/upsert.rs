@@ -17,18 +17,26 @@
 //! (`tasks.changed { taskId }` to the owner, a personal-layer change to the
 //! caller): the repository writes of [`super::tool::Scope`] publish.
 //!
+//! `POST /` and `PATCH /{id}` run in a space too, in its scope
+//! ([`super::space`]): its rows, the role's `can()`, a member as assignee,
+//! `task.changed` to its subscribers and `notifyAssigned`.
+//!
+//! In a space the note links are the space's (`sameScope`), after the
+//! role's `can('write')`.
+//!
 //! Node keeps ([`super::to_node`]): turning on the agent of a role that is
 //! not built in (plugin roles live in Node's registry), a status change of
 //! a to-do made from a note line while an embedding model is configured
-//! ([`super::note_lines`]), and every request in a space
-//! ([`super::node_scope`]).
+//! ([`super::note_lines`]); and in a space ([`super::node_scope`]) a link
+//! that makes a new note (a space note save), and the status of a note
+//! line's to-do while the space's live notes are Node's.
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use octipus_agent::prompt::BUILTIN_ROLES;
 use serde_json::{Map, Value, json};
@@ -39,13 +47,17 @@ use super::tool::{
     Fail, Scope, assignee_patch, changed_fields, completion_patch, id_list, normalize_category,
     normalize_estimate,
 };
-use super::write::{audit, bounded, by_id, invalid, opt_bool, opt_bounded, str_of};
+use super::write::{audit, bounded, by_id, invalid, opt_bool, opt_bounded, refused, str_of};
 use super::{STATUSES, not_found, quick_parse, scope, with_linked_notes};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
+use crate::proxy::Caller;
 use crate::routes::notes::body_object;
 use crate::routes::notes_write::{self, Refused, SaveInput};
+use crate::routes::spaces::{self, Refusal};
+
+use super::space::SpaceScope;
 
 // ── schema helpers (TypeBox: a failure is 422) ───────────────────────────
 
@@ -204,10 +216,15 @@ fn link_reply(code: &str, message: &str) -> Reply {
     Reply::status(status, json!({ "error": message, "code": code }))
 }
 
-/// The route's catch: a link refusal keeps its status, anything else is a 400.
+/// The route's catch: a link refusal keeps its status, a `SpaceError` its
+/// own (rethrown to the error handler), anything else is a 400.
 fn caught(t: Thrown) -> Reply {
     match t {
         Thrown::Link(code, message) => link_reply(code, message),
+        Thrown::Fail(Fail::Space(code, message)) => {
+            spaces::done(Err(Refusal::Space(code, message)))
+                .unwrap_or_else(|_| Reply::status(StatusCode::INTERNAL_SERVER_ERROR, json!({})))
+        }
         Thrown::Fail(f) => Reply::status(StatusCode::BAD_REQUEST, json!({ "error": f.message() })),
     }
 }
@@ -221,11 +238,25 @@ const ANCHOR_TAKEN: Thrown = Thrown::Link(
 
 // ── note links (core/tasks/note-links.ts) ────────────────────────────────
 
-/// `repos.notes.getById` in the caller's personal scope (their own notes,
-/// the workspace rule): whether `note` is reached.
+/// `repos.notes.getById` in the caller's scope: personally their own notes
+/// (the workspace rule), in a space the space's (a guest's, those in their
+/// folders). Whether `note` is reached.
 async fn note_in_reach(s: &Scope<'_>, note: &str) -> Result<bool, Thrown> {
     if !is_uuid(note) {
         return Ok(false);
+    }
+    if let Some(space) = s.space {
+        return Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT TRUE FROM notes n WHERE n.id = $1::uuid AND n.workspace_id = $2::uuid
+               AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM unnest($3::text[]) f
+                 WHERE n.slug = f OR starts_with(n.slug, f || '/')))",
+        )
+        .bind(note)
+        .bind(&space.id)
+        .bind(space.folders())
+        .fetch_optional(s.db)
+        .await?
+        .is_some());
     }
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT TRUE FROM notes n WHERE n.id = $3::uuid AND n.user_id = $1::uuid
@@ -242,6 +273,7 @@ async fn note_in_reach(s: &Scope<'_>, note: &str) -> Result<bool, Thrown> {
 
 /// `checkNewNoteLink`: the note reached, its line not another to-do's.
 async fn check_new_link(s: &Scope<'_>, note: &str, anchor: Option<&str>) -> Result<(), Thrown> {
+    can_write(s)?;
     if !note_in_reach(s, note).await? {
         return Err(NOTE_NOT_FOUND);
     }
@@ -327,8 +359,13 @@ async fn put_link(
     }
 }
 
-/// `linkNote`: both ends reached and the caller's own; the note as the
-/// to-do shows it (`LinkedNote`).
+/// `repos.can('write')`: a space's role and archive (personally, always).
+fn can_write(s: &Scope<'_>) -> Result<(), Fail> {
+    s.space.map_or(Ok(()), |space| space.can("write"))
+}
+
+/// `linkNote`: both ends reached and the caller's own (in a space, both the
+/// space's: the reach says so); the note as the to-do shows it (`LinkedNote`).
 async fn link(
     s: &Scope<'_>,
     task: &str,
@@ -342,7 +379,7 @@ async fn link(
     };
     // `sameScope`: personally both ends are the caller's (an admin's by-id
     // reach to someone else's to-do links nothing).
-    if !reached || str_of(&task, "userId") != Some(s.user) {
+    if !reached || (s.space.is_none() && str_of(&task, "userId") != Some(s.user)) {
         return Err(NOTE_NOT_FOUND);
     }
     let task_id = str_of(&task, "id").unwrap_or_default();
@@ -393,6 +430,48 @@ async fn new_note_for(db: &PgPool, s: &Scope<'_>, title: &str) -> Result<String,
             }
             Err(Refused::Exists { .. }) => {}
             Err(_) => return Err(Failure::internal("Could not save the note for the to-do")),
+        }
+    }
+    Err(Failure::internal("Could not find a free name for the note"))
+}
+
+/// `newNoteFor` in a space: Node's own note save (`POST /api/notes`, the
+/// same `NoteService.save` input) as the caller, since Rust has no space
+/// note save. `Err(reply)` is Node's refusal as it answers it (a
+/// `SpaceError`'s `{error, code}` and status, as the task route rethrows it).
+async fn node_note_for(
+    state: &AppState,
+    caller: &Caller,
+    title: &str,
+) -> Result<Result<String, Reply>, Failure> {
+    let body = format!("{title}\n\n");
+    for attempt in 0..3 {
+        let slug = if attempt == 0 {
+            title.to_owned()
+        } else {
+            format!("{title} {}", suffix())
+        };
+        let input = json!({ "title": title, "slug": slug, "body": body, "createOnly": true });
+        let (status, reply) = state
+            .upstream
+            .call(caller, Method::POST, "/api/notes", Some(&input))
+            .await
+            .map_err(|err| Failure::internal(format!("Node's note save failed: {err}")))?;
+        if status.is_success() {
+            return reply["note"]["id"]
+                .as_str()
+                .map(|id| Ok(id.to_owned()))
+                .ok_or_else(|| Failure::internal("saved note without id"));
+        }
+        match reply.get("code").and_then(Value::as_str) {
+            // `NoteExistsError`: the next name.
+            Some("exists") if status == StatusCode::CONFLICT => {}
+            Some(_) if status.is_client_error() => return Ok(Err(Reply::status(status, reply))),
+            _ => {
+                return Err(Failure::internal(format!(
+                    "Node's note save answered {status}"
+                )));
+            }
         }
     }
     Err(Failure::internal("Could not find a free name for the note"))
@@ -477,7 +556,8 @@ pub(crate) async fn create(
         Ok(s) => s,
         Err(reply) => return Ok(reply),
     };
-    let s = by_id(&state, scoped, tz)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), tz)?;
     note_zone(s.db, s.user, tz).await;
     Ok(match create_task(&s, &input).await {
         Ok(reply) => reply,
@@ -492,7 +572,7 @@ async fn create_task(s: &Scope<'_>, input: &NewTask<'_>) -> Result<Reply, Thrown
     let quick = match input.quick {
         Some(text) => {
             let timezone = super::rank::resolve_tz(s.db, s.user, s.tz).await?;
-            Some(quick_parse(s.db, (s.user, s.ws), text, &timezone).await?)
+            Some(quick_parse(s.db, s.space, (s.user, s.ws), text, &timezone).await?)
         }
         None => None,
     };
@@ -631,7 +711,7 @@ async fn discard_new(s: &Scope<'_>, id: &str) -> Result<(), Thrown> {
 /// `oneWithNotes`: the row with the notes it links to that the reader opens.
 async fn with_notes(s: &Scope<'_>, row: Value) -> Result<Value, Thrown> {
     let mut one = [row];
-    with_linked_notes(s.db, (s.user, s.ws), &mut one).await?;
+    with_linked_notes(s.db, s.space, (s.user, s.ws), &mut one).await?;
     let [row] = one;
     Ok(row)
 }
@@ -664,6 +744,7 @@ fn check_patch(b: &Map<String, Value>) -> Result<(), Failure> {
 pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    caller: Option<Extension<Caller>>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
@@ -674,7 +755,8 @@ pub(crate) async fn update(
         Ok(s) => s,
         Err(reply) => return Ok(reply),
     };
-    let s = by_id(&state, scoped, tz)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), tz)?;
     let Some(existing) = s.find(&id).await.map_err(fail)? else {
         return Ok(not_found());
     };
@@ -688,7 +770,19 @@ pub(crate) async fn update(
     }
     note_zone(s.db, s.user, tz).await;
     Ok(match update_task(&s, &id, &b, &existing).await {
-        Ok(Some(reply)) => reply,
+        Ok(Some(reply)) => {
+            // The note lines this status change owed while Node owns the
+            // space's notes: Node makes them before the reply, as its
+            // `syncNoteLines` does.
+            if let (Some(space), Some(Extension(caller))) = (space.as_ref(), &caller)
+                && space.lines().is_none()
+                && b.contains_key("status")
+                && let Some(task) = str_of(&existing, "id")
+            {
+                super::space::node_heal(&state, caller, s.db, task).await;
+            }
+            reply
+        }
         Ok(None) => not_found(),
         Err(t) => caught(t),
     })
@@ -803,6 +897,7 @@ fn fail(f: Fail) -> Failure {
 pub(crate) async fn link_note(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    caller: Option<Extension<Caller>>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
@@ -821,13 +916,27 @@ pub(crate) async fn link_note(
             json!({ "error": "Give noteId or title" }),
         ));
     }
-    let s = by_id(&state, scoped, None)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = can_write(&s) {
+        return refused(f);
+    }
     let note_id = match (note, title) {
         (_, Some(title)) => {
             if s.find(&id).await.map_err(fail)?.is_none() {
                 return Ok(link_reply("not_found", "Task not found"));
             }
-            new_note_for(s.db, &s, js_trim(title)).await?
+            if s.space.is_some() {
+                let Some(Extension(caller)) = &caller else {
+                    return Err(Failure::internal("a space note save without its caller"));
+                };
+                match node_note_for(&state, caller, js_trim(title)).await? {
+                    Ok(id) => id,
+                    Err(reply) => return Ok(reply),
+                }
+            } else {
+                new_note_for(s.db, &s, js_trim(title)).await?
+            }
         }
         (Some(n), None) => n.to_owned(),
         (None, None) => String::new(),
@@ -852,7 +961,11 @@ pub(crate) async fn unlink_note(
         Ok(s) => s,
         Err(reply) => return Ok(reply),
     };
-    let s = by_id(&state, scoped, None)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = can_write(&s) {
+        return refused(f);
+    }
     let gone = match s.find(&id).await.map_err(fail)? {
         Some(task) => {
             sqlx::query(
@@ -1154,6 +1267,32 @@ async fn disable_role_hook(db: &PgPool, user: &str, role: &str) -> Result<(), sq
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_create_schema_checks_anchor_boundaries_and_note_ids() {
+        let note = "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3";
+        for anchor in ["abc123".to_owned(), "a".repeat(16)] {
+            let value = json!({"title": "line", "noteId": note, "noteAnchor": anchor});
+            let parsed = new_task(value.as_object().unwrap()).unwrap();
+            assert_eq!(parsed.note, Some(note));
+            assert_eq!(parsed.anchor, Some(anchor.as_str()));
+        }
+        for anchor in [
+            json!("abc12"),
+            json!("a".repeat(17)),
+            json!("ABC123"),
+            json!("abc12é"),
+            json!("abc123\n"),
+            json!(123_456),
+        ] {
+            let value = json!({"title": "line", "noteId": note, "noteAnchor": anchor});
+            assert!(new_task(value.as_object().unwrap()).is_err(), "{value}");
+        }
+        for note in [json!("not-a-uuid"), json!(""), json!(42)] {
+            let value = json!({"title": "line", "noteId": note, "noteAnchor": "abc123"});
+            assert!(new_task(value.as_object().unwrap()).is_err(), "{value}");
+        }
+    }
 
     #[test]
     fn patch_schema_distinguishes_clearing_fields_from_invalid_nulls() {

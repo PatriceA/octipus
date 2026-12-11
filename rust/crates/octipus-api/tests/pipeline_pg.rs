@@ -9414,7 +9414,8 @@ fn dark_world_env(pool: PgPool, groups: &[&str], env: Env) -> (World, Arc<AppSta
 
 fn personal_task_node_event() -> Value {
     // Execute the actual Node publisher and hub, with test-only config and no database operations.
-    let script = r"
+    node_reference(
+        r"
         import { getGatewayHub } from './src/core/gateway/hub.ts';
         import { publishPersonalTaskChanged } from './src/core/tasks/live.ts';
         const hub = getGatewayHub();
@@ -9427,7 +9428,30 @@ fn personal_task_node_event() -> Value {
             process.exit(0);
         });
         publishPersonalTaskChanged('owner', 'task');
-    ";
+    ",
+        "TASK_EVENT=",
+    )
+}
+
+/// The frame Node's `taskChanged` (src/core/tasks/team.ts) broadcasts to a
+/// space's subscribers, built by Node's own `eventMessage`; id and time
+/// normalized.
+fn space_task_node_frame() -> Value {
+    node_reference(
+        r"
+        import { eventMessage } from './src/core/rooms/events.ts';
+        const m = eventMessage('task.changed', { taskId: 'task', workspaceId: 'space' });
+        const normalized = { ...m, event: { ...m.event, id: '<id>', timestamp: 0 } };
+        process.stdout.write('TASK_FRAME=' + JSON.stringify(normalized) + '\n');
+        process.exit(0);
+    ",
+        "TASK_FRAME=",
+    )
+}
+
+/// Runs `script` under the repository's Node with test-only config and no
+/// database; the JSON it prints after `marker`.
+fn node_reference(script: &str, marker: &str) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let out = Command::new("node")
         .current_dir(&root)
@@ -9449,15 +9473,15 @@ fn personal_task_node_event() -> Value {
         .expect("Node reference needs node and root tsx dependencies");
     assert!(
         out.status.success(),
-        "Node tasks.changed reference exited {:?}: {}",
+        "Node reference exited {:?}: {}",
         out.status.code(),
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8(out.stdout).unwrap();
     let frame = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("TASK_EVENT="))
-        .expect("Node publisher emitted a frame");
+        .find_map(|line| line.strip_prefix(marker))
+        .expect("Node reference printed its frame");
     serde_json::from_str(frame).unwrap()
 }
 
@@ -12177,4 +12201,1195 @@ async fn dark_space_note_accept_excludes_reject_and_close_outlasts_queued_joins(
     }
     server.abort();
     drop(front);
+}
+
+/// Task writes in a shared space under the dark switch (3j-3b-8f): the
+/// space's scope and roles, `task.changed` to `space:<id>` in Node's frame
+/// (Node's own `eventMessage`), `notifyAssigned` rows, a guest's rooms, an
+/// archived space, and the writes Node keeps there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One space: every write, its frames and rows, then the hand-overs.
+async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
+    const ROOM: &str = "e8e8e8e8-e8e8-4e8e-8e8e-e8e8e8e8e8e8";
+    const ROOM_TASK: &str = "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1";
+    const PLAIN: &str = "e2e2e2e2-e2e2-4e2e-8e2e-e2e2e2e2e2e2";
+    const MINE: &str = "e3e3e3e3-e3e3-4e3e-8e3e-e3e3e3e3e3e3";
+    const LINE: &str = "e4e4e4e4-e4e4-4e4e-8e4e-e4e4e4e4e4e4";
+    const NOTE: &str = "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5";
+    const GUEST: &str = "e6e6e6e6-e6e6-4e6e-8e6e-e6e6e6e6e6e6";
+    const WS_G: &str = "e7e7e7e7-e7e7-4e7e-8e7e-e7e7e7e7e7e7";
+    const PERSONAL_NOTE: &str = "e9e9e9e9-e9e9-4e9e-8e9e-e9e9e9e9e9e9";
+    let (_pg, pool) = start().await;
+    let (w, _) = dark_world(pool.clone(), &["tasks", "gateway", "spaces", "rooms"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO users (id, username, is_admin) VALUES ('{GUEST}', 'gail', false);
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+           ('{WS_G}', '{GUEST}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES
+           ('{SPACE}', '{BOB}', 'editor', NULL), ('{SPACE}', '{ADMIN}', 'viewer', NULL),
+           ('{SPACE}', '{GUEST}', 'guest', '{{\"rooms\": [\"{ROOM}\"], \"folders\": []}}');
+         INSERT INTO tasks (id, user_id, workspace_id, title, source_ref) VALUES
+           ('{ROOM_TASK}', '{ALICE}', '{SPACE}', 'From the room', '{{\"sessionId\": \"{ROOM}\"}}'),
+           ('{PLAIN}', '{ALICE}', '{SPACE}', 'Plain', NULL),
+           ('{LINE}', '{ALICE}', '{SPACE}', 'A line', NULL),
+           ('{MINE}', '{ALICE}', NULL, 'Personal', NULL);
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '- [ ] a line ^todo-abc123', 'x'),
+           ('{PERSONAL_NOTE}', '{BOB}', NULL, 'mine', 'Mine', 'x', 'x');
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES ('{LINE}', '{NOTE}', 'abc123', '{ALICE}');"
+    ))
+    .await;
+    for (token, user) in [
+        ("s-alice", ALICE),
+        ("s-bob", BOB),
+        ("s-viewer", ADMIN),
+        ("s-guest", GUEST),
+    ] {
+        w.session(token, user, 3_600_000, 0).await;
+    }
+    let as_ = |token: &'static str| [("authorization", token), ("x-octipus-workspace", SPACE)];
+    let (alice, bob, viewer, guest) = (
+        as_("Bearer s-alice"),
+        as_("Bearer s-bob"),
+        as_("Bearer s-viewer"),
+        as_("Bearer s-guest"),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = w.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let mut sockets = vec![];
+    for token in ["s-alice", "s-bob", "s-guest"] {
+        let (mut ws, _) = gateway_login(addr, token).await;
+        send_frame(
+            &mut ws,
+            json!({"type": "space.subscribe", "spaceId": SPACE}),
+        )
+        .await;
+        next_frame(&mut ws, |f| f["type"] == "subscribed").await;
+        sockets.push(ws);
+    }
+    let node = space_task_node_frame();
+    let changed = |task: String| {
+        move |f: &Value| is_event("task.changed")(f) && f["event"]["payload"]["taskId"] == task
+    };
+    let normalized = |f: &Value| {
+        let mut n = f.clone();
+        n["event"]["id"] = json!("<id>");
+        n["event"]["timestamp"] = json!(0);
+        n["event"]["payload"]["taskId"] = json!("task");
+        assert_eq!(n["event"]["payload"]["workspaceId"], SPACE, "{f}");
+        n["event"]["payload"]["workspaceId"] = json!("space");
+        n
+    };
+
+    // A member's create: the space's row, the author stamped; members hear
+    // it in Node's frame; the assignee is told.
+    let (s, made, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &bob,
+            &json!({ "title": "Team job", "assigneeKind": "user", "assigneeRef": ALICE }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{made}");
+    let id = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (
+            made["userId"].as_str(),
+            made["workspaceId"].as_str(),
+            &made["linkedNotes"],
+            &made["important"]
+        ),
+        (Some(BOB), Some(SPACE), &json!([]), &json!(false))
+    );
+    for ws in &mut sockets[..2] {
+        let frame = next_frame(ws, changed(id.clone())).await;
+        assert_eq!(normalized(&frame), node, "Node's taskChanged frame");
+    }
+    let notice = w
+        .scalar(&format!(
+            "SELECT json_build_object('w', workspace_id, 't', title, 'b', body, 'm', metadata)::text
+               FROM notifications WHERE user_id = '{ALICE}' AND type = 'task_assigned'"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&notice).unwrap(),
+        json!({ "w": SPACE, "t": "bob assigned you a task in Team", "b": "Team job",
+                "m": { "taskId": id, "assignedBy": BOB } })
+    );
+
+    // The assignee rule of a space, and no notice to oneself.
+    for (body, error) in [
+        (
+            json!({ "title": "x", "assigneeKind": "role", "assigneeRef": "coder" }),
+            "A space task is assigned to a member, never to a role or a node",
+        ),
+        (
+            json!({ "title": "x", "assigneeKind": "user", "assigneeRef": GUEST }),
+            "The assignee is not a member of this space",
+        ),
+        (
+            json!({ "title": "x", "assigneeKind": "user", "assigneeRef": WS_A }),
+            "The assignee is not a member of this space",
+        ),
+    ] {
+        let (s, body, _) = w.call_json("POST", "/api/tasks", &bob, &body).await;
+        assert_eq!(
+            (s, body),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "error": error, "code": "invalid_input" })
+            )
+        );
+    }
+    let (s, own, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &bob,
+            &json!({ "title": "Mine to do", "assigneeKind": "user", "assigneeRef": BOB }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{own}");
+    let notices = "SELECT count(*)::text FROM notifications WHERE type = 'task_assigned'";
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
+
+    // A viewer: no field write, but their own star.
+    let task_uri = format!("/api/tasks/{id}");
+    let (s, body, _) = w
+        .call_json("PATCH", &task_uri, &viewer, &json!({ "title": "No" }))
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json("PATCH", &task_uri, &viewer, &json!({ "important": true }))
+        .await;
+    assert_eq!(
+        (s, &body["important"], &body["title"]),
+        (StatusCode::OK, &json!(true), &json!("Team job"))
+    );
+
+    // An edit that keeps the assignee tells nobody new; a reassignment does.
+    // A rejected reassignment must roll back other fields and create no notice.
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            &task_uri,
+            &bob,
+            &json!({ "title": "Must not persist", "assigneeKind": "user", "assigneeRef": GUEST }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_input"))
+    );
+    assert_eq!(
+        w.scalar(&format!("SELECT title FROM tasks WHERE id = '{id}'"))
+            .await
+            .as_deref(),
+        Some("Team job")
+    );
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
+    let (s, body, _) = w
+        .call_json("PATCH", &task_uri, &alice, &json!({ "priority": 2 }))
+        .await;
+    assert_eq!(
+        (s, &body["priority"], &body["important"]),
+        (StatusCode::OK, &json!(2), &json!(false))
+    );
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let (s, body, kind) = w
+            .call_json("PATCH", &task_uri, &alice, &json!({ "priority": 2 }))
+            .await;
+        assert_eq!((s, kind), (StatusCode::OK, None));
+        assert_eq!(body["title"], "Team job");
+        assert_eq!(body["priority"], 2);
+    }
+    eprintln!(
+        "10 native space task patches: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(w.scalar(notices).await.unwrap_or_default(), "1");
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &task_uri,
+            &bob,
+            &json!({ "assigneeKind": "user", "assigneeRef": ADMIN }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        w.scalar(&format!("SELECT count(*)::text FROM notifications WHERE user_id = '{ADMIN}' AND type = 'task_assigned' AND workspace_id = '{SPACE}'")).await.unwrap_or_default(),
+        "1"
+    );
+    // A personal task is not in the space's reach.
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{MINE}"),
+            &alice,
+            &json!({ "title": "x" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Comments: a viewer may not; a guest only on their rooms' tasks, as its author.
+    let comment = |task: &str| format!("/api/tasks/{task}/comments");
+    let (s, body, _) = w
+        .call_json("POST", &comment(&id), &viewer, &json!({ "body": "x" }))
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("forbidden_role"))
+    );
+    let (s, _, _) = w
+        .call_json("POST", &comment(PLAIN), &guest, &json!({ "body": "x" }))
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &comment(ROOM_TASK),
+            &guest,
+            &json!({ "body": "hello" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["userId"].as_str(), body["authorRef"].as_str()),
+        (StatusCode::OK, Some(GUEST), Some(GUEST))
+    );
+    // The guest heard nothing before: their first task.changed is their room's task.
+    let first = next_frame(&mut sockets[2], is_event("task.changed")).await;
+    assert_eq!(first["event"]["payload"]["taskId"], ROOM_TASK);
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{ROOM_TASK}"),
+            &guest,
+            &json!({ "title": "x" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("Your role (guest) cannot write in this space")
+        )
+    );
+
+    // Claims, lists and a delete in the space.
+    let (s, body, _) = w
+        .call_json("POST", &format!("{task_uri}/checkout"), &bob, &json!({}))
+        .await;
+    assert_eq!(
+        (s, body["status"].as_str()),
+        (StatusCode::OK, Some("in_progress")),
+        "{body}"
+    );
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            &format!("{task_uri}/release"),
+            &alice,
+            &json!({ "force": true }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &bob,
+            &json!({ "name": "Sprint" }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "name": "Sprint" })));
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &guest,
+            &json!({ "name": "Nope" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let personal = [("authorization", "Bearer s-alice")];
+    let (s, _, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists",
+            &personal,
+            &json!({ "name": "Sprint" }),
+        )
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::OK,
+        "a personal list of the same name is apart"
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            "/api/tasks/lists/move",
+            &alice,
+            &json!({ "taskIds": [id, MINE], "name": "Sprint" }),
+        )
+        .await;
+    assert_eq!((s, body), (StatusCode::OK, json!({ "taskIds": [id] })));
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            "/api/tasks/lists",
+            &bob,
+            &json!({ "name": "Sprint", "newName": "Next" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (StatusCode::OK, json!({ "name": "Next", "taskIds": [id] }))
+    );
+    assert_eq!(
+        w.scalar("SELECT string_agg(name || ':' || coalesce(workspace_id::text, '-'), ',' ORDER BY name) FROM task_lists").await.unwrap_or_default(),
+        format!("Next:{SPACE},Sprint:{WS_A}")
+    );
+    // Drain the claim/list frames for `id`: every write above broadcast before
+    // its reply, so a pong queued now comes after them, and the next
+    // `task.changed` for `id` can only be the delete's.
+    send_frame(&mut sockets[0], json!({"type": "ping"})).await;
+    next_frame(&mut sockets[0], |f| f["type"] == "pong").await;
+    let (s, body, _) = w.call("DELETE", &task_uri, &bob).await.into_parts3();
+    assert_eq!((s, body), (StatusCode::OK, json!({ "deleted": true })));
+    let gone = next_frame(&mut sockets[0], changed(id.clone())).await;
+    assert_eq!(normalized(&gone), node);
+
+    // Note links are the space's: a to-do made from a line of a space note,
+    // a link, an unlink — each after the role's `can('write')`.
+    let (s, made, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &bob,
+            &json!({ "title": "From the plan", "noteId": NOTE, "noteAnchor": "zz9900" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{made}");
+    assert_eq!(made["workspaceId"], SPACE);
+    assert_eq!(
+        (
+            &made["linkedNotes"][0]["id"],
+            &made["linkedNotes"][0]["anchor"]
+        ),
+        (&json!(NOTE), &json!("zz9900"))
+    );
+    let link_count = |task: String| {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT count(*)::text FROM task_note_links WHERE task_id = '{task}'"
+            ))
+            .await
+        }
+    };
+    assert_eq!(
+        link_count(made["id"].as_str().unwrap().to_owned()).await,
+        Some("1".into())
+    );
+    let tasks_named = |title: &'static str| {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT count(*)::text FROM tasks WHERE title = '{title}'"
+            ))
+            .await
+        }
+    };
+    // Another to-do's line, a note out of the space, a role that may not
+    // write (checked before the note is read): nothing is made.
+    for (who, body, want) in [
+        (
+            &bob,
+            json!({ "title": "Refused link", "noteId": NOTE, "noteAnchor": "abc123" }),
+            (StatusCode::CONFLICT, "anchor_taken"),
+        ),
+        (
+            &bob,
+            json!({ "title": "Refused link", "noteId": PERSONAL_NOTE }),
+            (StatusCode::NOT_FOUND, "not_found"),
+        ),
+        (
+            &viewer,
+            json!({ "title": "Refused link", "noteId": "e0e0e0e0-e0e0-4e0e-8e0e-e0e0e0e0e0e0" }),
+            (StatusCode::FORBIDDEN, "forbidden_role"),
+        ),
+    ] {
+        let (s, body, kind) = w.call_json("POST", "/api/tasks", who, &body).await;
+        assert_eq!(
+            (s, kind, body["code"].as_str()),
+            (want.0, None, Some(want.1)),
+            "{body}"
+        );
+    }
+    assert_eq!(tasks_named("Refused link").await, Some("0".into()));
+    let link_uri = format!("/api/tasks/{PLAIN}/notes");
+    let (s, body, kind) = w
+        .call_json("POST", &link_uri, &bob, &json!({ "noteId": NOTE }))
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        (
+            &body["note"]["id"],
+            &body["note"]["title"],
+            &body["note"]["anchor"]
+        ),
+        (&json!(NOTE), &json!("Plan"), &Value::Null)
+    );
+    let (s, body, _) = w
+        .call_json("POST", &link_uri, &bob, &json!({ "noteId": PERSONAL_NOTE }))
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Note not found", "code": "not_found" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{MINE}/notes"),
+            &bob,
+            &json!({ "noteId": NOTE }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("Task not found"))
+    );
+    let unlink_uri = format!("/api/tasks/{PLAIN}/notes/{NOTE}");
+    for who in [&viewer, &guest] {
+        let (s, body, kind) = w
+            .call_json("POST", &link_uri, who, &json!({ "noteId": NOTE }))
+            .await;
+        assert_eq!(
+            (s, kind, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, None, Some("forbidden_role"))
+        );
+        let (s, body, kind, _) = w.call("DELETE", &unlink_uri, who).await;
+        assert_eq!(
+            (s, kind, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, None, Some("forbidden_role"))
+        );
+    }
+    assert_eq!(link_count(PLAIN.to_owned()).await, Some("1".into()));
+    let (s, body, kind, _) = w.call("DELETE", &unlink_uri, &bob).await;
+    assert_eq!(
+        (s, kind, body),
+        (StatusCode::OK, None, json!({ "unlinked": true }))
+    );
+    let (s, body, _, _) = w.call("DELETE", &unlink_uri, &bob).await;
+    assert_eq!(
+        (s, body),
+        (StatusCode::NOT_FOUND, json!({ "error": "Link not found" }))
+    );
+
+    // Node keeps the reads and the quick-add parse.
+    let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
+    let (s, _, kind, _) = w.call("GET", "/api/tasks", &bob).await;
+    assert_eq!((s, kind), proxied);
+    let (s, _, kind) = w
+        .call_json("POST", "/api/tasks/parse", &bob, &json!({ "text": "x" }))
+        .await;
+    assert_eq!((s, kind), proxied);
+    // The note writes Node owns (`notes` is not dark here) are this front's
+    // task writes calling Node as the caller; Node is down in this world.
+    // A line's status is written and its tick owed, as Node's own fallback.
+    let (s, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &bob,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind, body["status"].as_str()),
+        (StatusCode::OK, None, Some("done"))
+    );
+    let owed: Option<bool> =
+        sqlx::query_scalar("SELECT pending_checked FROM task_note_links WHERE task_id = $1::uuid")
+            .bind(LINE)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(owed, Some(true), "the tick is owed while Node is down");
+    // A link that makes a new note cannot save it: no link is made.
+    let before = link_count(PLAIN.to_owned()).await;
+    let (s, _, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &bob,
+            &json!({ "title": "A new note" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
+    assert_eq!(link_count(PLAIN.to_owned()).await, before);
+    // A status change of a to-do not made from a line is this front's.
+    let (s, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{PLAIN}"),
+            &bob,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind, body["status"].as_str()),
+        (StatusCode::OK, None, Some("done"))
+    );
+
+    // An archived space reads only; the caller's own layer still moves.
+    w.exec(&format!(
+        "UPDATE workspaces SET archived_at = now() WHERE id = '{SPACE}'"
+    ))
+    .await;
+    let (s, body, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{PLAIN}"),
+            &bob,
+            &json!({ "title": "x" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::CONFLICT,
+            json!({ "error": "This space is archived", "code": "archived" })
+        )
+    );
+    let (s, _, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{PLAIN}"),
+            &bob,
+            &json!({ "important": true }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, body, _) = w
+        .call_json("POST", &link_uri, &bob, &json!({ "noteId": NOTE }))
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("archived"))
+    );
+
+    // Without the switch every one of these is Node's.
+    let (plain, _) = dark_world(pool.clone(), &[]);
+    for (method, uri) in [
+        ("POST", "/api/tasks".to_owned()),
+        ("PATCH", format!("/api/tasks/{PLAIN}")),
+        ("DELETE", format!("/api/tasks/{PLAIN}")),
+        ("POST", format!("/api/tasks/{PLAIN}/comments")),
+        ("POST", format!("/api/tasks/{PLAIN}/checkout")),
+        ("POST", "/api/tasks/lists".to_owned()),
+        ("POST", format!("/api/tasks/{PLAIN}/notes")),
+        ("DELETE", format!("/api/tasks/{PLAIN}/notes/{NOTE}")),
+    ] {
+        let (s, _, kind) = plain
+            .call_json(
+                method,
+                &uri,
+                &bob,
+                &json!({ "title": "x", "body": "x", "name": "x" }),
+            )
+            .await;
+        assert_eq!((s, kind), proxied, "{method} {uri}");
+    }
+    drop(sockets);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// The two note writes of a space task write while Node owns the space's
+/// notes (3j-3b-8f): a link that makes a new note saves it through Node's
+/// `POST /api/notes` (`newNoteFor`'s input, the next name on `exists`, a
+/// refusal answered as Node answers it), and a line to-do's status has Node
+/// make the owed tick by opening the note (`GET /api/notes/{id}`,
+/// `healNoteLines`). Both are called as the caller, with the front's own
+/// forwarding headers. A stand-in Node records the calls and plays Node's
+/// part on the database.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One stand-in Node, both bridged writes.
+async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
+    use std::sync::Mutex;
+    const PLAIN: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const LINE: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+    const NOTE: &str = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
+    type Seen = Arc<Mutex<Vec<Value>>>;
+    let (_pg, pool) = start().await;
+    let seen: Seen = Arc::default();
+
+    // The stand-in Node.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    let header = |h: &axum::http::HeaderMap, k: &str| {
+        h.get(k).and_then(|v| v.to_str().ok()).map(str::to_owned)
+    };
+    let (save_seen, save_pool) = (seen.clone(), pool.clone());
+    let (open_seen, open_pool) = (seen.clone(), pool.clone());
+    let node = Router::new()
+        .route(
+            "/api/notes",
+            axum::routing::post(
+                move |h: axum::http::HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+                    save_seen.lock().unwrap().push(json!({
+                        "call": "save", "auth": header(&h, "authorization"),
+                        "ws": header(&h, "x-octipus-workspace"),
+                        "xff": header(&h, "x-forwarded-for"), "body": b,
+                    }));
+                    let (title, slug) = (b["title"].as_str().unwrap(), b["slug"].as_str().unwrap());
+                    if title == "Refused" {
+                        return (
+                            StatusCode::FORBIDDEN,
+                            axum::Json(json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })),
+                        );
+                    }
+                    match title {
+                        "Exhausted" => return (
+                            StatusCode::CONFLICT,
+                            axum::Json(json!({ "error": "Name taken", "code": "exists" })),
+                        ),
+                        "Unavailable" => return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            axum::Json(json!({ "error": "Unavailable", "code": "exists" })),
+                        ),
+                        "MissingId" => return (
+                            StatusCode::OK,
+                            axum::Json(json!({ "note": {} })),
+                        ),
+                        "WrongIdType" => return (
+                            StatusCode::OK,
+                            axum::Json(json!({ "note": { "id": 42 } })),
+                        ),
+                        _ => {}
+                    }
+                    if slug == "Taken" {
+                        return (
+                            StatusCode::CONFLICT,
+                            axum::Json(json!({ "error": "A note already exists at taken", "code": "exists" })),
+                        );
+                    }
+                    let id: String = sqlx::query_scalar(
+                        "INSERT INTO notes (user_id, workspace_id, slug, title, body, body_sha256)
+                         VALUES ($4::uuid, $5::uuid, $1, $2, $3, 'x') RETURNING id::text",
+                    )
+                    .bind(slug)
+                    .bind(title)
+                    .bind(b["body"].as_str())
+                    .bind(BOB)
+                    .bind(SPACE)
+                    .fetch_one(&save_pool)
+                    .await
+                    .unwrap();
+                    (StatusCode::OK, axum::Json(json!({ "note": { "id": id } })))
+                },
+            ),
+        )
+        .route(
+            "/api/notes/{id}",
+            axum::routing::get(
+                move |h: axum::http::HeaderMap, axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    // `healNoteLines`: what is owed now, made and cleared.
+                    let owed: Option<bool> = sqlx::query_scalar(
+                        "SELECT pending_checked FROM task_note_links WHERE note_id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .fetch_one(&open_pool)
+                    .await
+                    .unwrap();
+                    open_seen.lock().unwrap().push(json!({
+                        "call": "open", "note": id, "owed": owed,
+                        "auth": header(&h, "authorization"),
+                        "ws": header(&h, "x-octipus-workspace"),
+                    }));
+                    sqlx::query(
+                        "UPDATE notes SET body = '- [x] a line ^todo-abc123' WHERE id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .execute(&open_pool)
+                    .await
+                    .unwrap();
+                    sqlx::query(
+                        "UPDATE task_note_links SET pending_checked = NULL WHERE note_id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .execute(&open_pool)
+                    .await
+                    .unwrap();
+                    axum::Json(json!({ "id": id }))
+                },
+            ),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, node).await.unwrap() });
+
+    let state = Arc::new(
+        AppState::new(None, &upstream.parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), Env::default()))
+            .with_dark_groups(vec!["tasks".to_owned()]),
+    );
+    let w = World {
+        pool: pool.clone(),
+        app: router(Arc::clone(&state)),
+    };
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES
+           ('{SPACE}', '{BOB}', 'editor', NULL), ('{SPACE}', '{ADMIN}', 'viewer', NULL);
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES
+           ('{PLAIN}', '{ALICE}', '{SPACE}', 'Plain'), ('{LINE}', '{ALICE}', '{SPACE}', 'A line');
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '- [ ] a line ^todo-abc123', 'x');
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES ('{LINE}', '{NOTE}', 'abc123', '{ALICE}');"
+    ))
+    .await;
+    w.session("s-bob", BOB, 3_600_000, 0).await;
+    w.session("s-viewer", ADMIN, 3_600_000, 0).await;
+    // A client's own forwarding header never reaches Node: the TCP peer does.
+    let bob = [
+        ("authorization", "Bearer s-bob"),
+        ("x-octipus-workspace", SPACE),
+        ("x-forwarded-for", "6.6.6.6"),
+    ];
+    let viewer = [
+        ("authorization", "Bearer s-viewer"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let take = || std::mem::take(&mut *seen.lock().unwrap());
+    let links = |task: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT note_id::text FROM task_note_links WHERE task_id = $1::uuid",
+            )
+            .bind(task)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    // A line's status: native, and Node opens the note with the tick owed.
+    let (s, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &bob,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind, body["status"].as_str()),
+        (StatusCode::OK, None, Some("done"))
+    );
+    assert_eq!(
+        take(),
+        vec![
+            json!({ "call": "open", "note": NOTE, "owed": true, "auth": "Bearer s-bob", "ws": SPACE })
+        ]
+    );
+    let (note_body, owed): (String, Option<bool>) = sqlx::query_as(
+        "SELECT n.body, l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
+    )
+    .bind(NOTE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (note_body.as_str(), owed),
+        ("- [x] a line ^todo-abc123", None)
+    );
+    // Nothing owed (a field write, the same status again): Node is not called.
+    for patch in [json!({ "title": "Renamed" }), json!({ "status": "done" })] {
+        let (s, _, _) = w
+            .call_json("PATCH", &format!("/api/tasks/{LINE}"), &bob, &patch)
+            .await;
+        assert_eq!(s, StatusCode::OK, "{patch}");
+    }
+    assert_eq!(take(), Vec::<Value>::new());
+
+    // A link that makes a new note: Node saves it (the next name on
+    // `exists`), this front links it.
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &bob,
+            &json!({ "title": "  Taken  " }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    let calls = take();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(
+        calls[0],
+        json!({ "call": "save", "auth": "Bearer s-bob", "ws": SPACE, "xff": "127.0.0.1",
+                "body": { "title": "Taken", "slug": "Taken", "body": "Taken\n\n", "createOnly": true } })
+    );
+    let slug = calls[1]["body"]["slug"].as_str().unwrap();
+    assert!(
+        slug.len() == "Taken ".len() + 4 && slug.starts_with("Taken "),
+        "{slug}"
+    );
+    let made: String = sqlx::query_scalar(
+        "SELECT id::text FROM notes WHERE slug = $1 AND workspace_id = $2::uuid",
+    )
+    .bind(slug)
+    .bind(SPACE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            body["note"]["id"].as_str(),
+            body["note"]["title"].as_str(),
+            &body["note"]["anchor"]
+        ),
+        (Some(made.as_str()), Some("Taken"), &Value::Null)
+    );
+    assert_eq!(links(PLAIN).await, vec![made]);
+
+    // Node's refusal is answered as Node answers it; nothing is linked.
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &bob,
+            &json!({ "title": "Refused" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })
+        )
+    );
+    assert_eq!(take().len(), 1);
+    assert_eq!(links(PLAIN).await.len(), 1);
+    // Exhaust retries only on 409/exists; server errors and malformed
+    // successes fail immediately. Every failure leaves existing links intact.
+    let before_links = links(PLAIN).await;
+    for (title, attempts) in [
+        ("Exhausted", 3),
+        ("Unavailable", 1),
+        ("MissingId", 1),
+        ("WrongIdType", 1),
+    ] {
+        let started = std::time::Instant::now();
+        let (s, _, kind) = w
+            .call_json(
+                "POST",
+                &format!("/api/tasks/{PLAIN}/notes"),
+                &bob,
+                &json!({ "title": title }),
+            )
+            .await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::INTERNAL_SERVER_ERROR, None),
+            "{title}"
+        );
+        let calls = take();
+        assert_eq!(calls.len(), attempts, "{title}: {calls:?}");
+        for (index, call) in calls.iter().enumerate() {
+            assert_eq!(call["auth"], "Bearer s-bob");
+            assert_eq!(call["ws"], SPACE);
+            assert_eq!(call["body"]["title"], title);
+            assert_eq!(call["body"]["createOnly"], true);
+            let slug = call["body"]["slug"].as_str().unwrap();
+            if index == 0 {
+                assert_eq!(slug, title);
+            } else {
+                let suffix = slug.strip_prefix(&format!("{title} ")).unwrap();
+                assert_eq!(suffix.len(), 4);
+                assert!(
+                    suffix
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+                );
+            }
+        }
+        assert_eq!(links(PLAIN).await, before_links);
+        eprintln!(
+            "space note bridge {title}: {attempts} calls in {:?}",
+            started.elapsed()
+        );
+    }
+
+    // Invalid inputs cannot trigger a remote save or alter any link.
+    for (input, expected) in [
+        (json!({}), StatusCode::BAD_REQUEST),
+        (json!({ "title": "", }), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({ "title": 42 }), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            json!({ "title": "x".repeat(201) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "title": "X", "noteId": NOTE }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "noteId": "invalid" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (s, _, kind) = w
+            .call_json("POST", &format!("/api/tasks/{PLAIN}/notes"), &bob, &input)
+            .await;
+        assert_eq!((s, kind), (expected, None), "{input}");
+        assert_eq!(take(), Vec::<Value>::new(), "{input}");
+        assert_eq!(links(PLAIN).await, before_links);
+    }
+    // Refused before Node is called: a missing task, a viewer.
+    let missing = "c9c9c9c9-c9c9-4c9c-8c9c-c9c9c9c9c9c9";
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{missing}/notes"),
+            &bob,
+            &json!({ "title": "X" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("Task not found"))
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &viewer,
+            &json!({ "title": "X" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("forbidden_role"))
+    );
+    assert_eq!(take(), Vec::<Value>::new());
+
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// A space to-do made from a note line, with this front's live document hub
+/// (`notes` and `gateway` dark, 3j-3b-8f): its status reaches its line
+/// natively (`syncNoteLines` → `writeNoteBody` with `mirror`). A closed note
+/// takes one tick revision per member run (`insertTickRevision`), an open
+/// one the hub's merge; nothing is left owed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One note: closed-note runs, then the open note.
+async fn dark_task_writes_8f_space_note_line_ticks_through_the_hub() {
+    const LINE_A: &str = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    const LINE_B: &str = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+    const NOTE: &str = "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3";
+    let body = "- [ ] a line ^todo-abc123\n- [ ] b line ^todo-def456\n";
+    let (_pg, pool) = start().await;
+    let (w, front) = dark_world(
+        pool.clone(),
+        &["tasks", "gateway", "spaces", "rooms", "notes"],
+    );
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES ('{SPACE}', '{BOB}', 'editor', NULL);
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES
+           ('{LINE_A}', '{ALICE}', '{SPACE}', 'a line'), ('{LINE_B}', '{ALICE}', '{SPACE}', 'b line');
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '{body}', '{sha}');
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES
+           ('{LINE_A}', '{NOTE}', 'abc123', '{ALICE}'), ('{LINE_B}', '{NOTE}', 'def456', '{ALICE}');",
+        sha = octipus_collab::hub::sha256(body),
+    ))
+    .await;
+    w.session("t-alice", ALICE, 3_600_000, 0).await;
+    w.session("t-bob", BOB, 3_600_000, 0).await;
+    let as_ = |token: &'static str| [("authorization", token), ("x-octipus-workspace", SPACE)];
+    let (alice, bob) = (as_("Bearer t-alice"), as_("Bearer t-bob"));
+    let status = |task: &'static str, who: [(&'static str, &'static str); 2], to: &'static str| {
+        let w = &w;
+        async move {
+            let (s, row, kind) = w
+                .call_json(
+                    "PATCH",
+                    &format!("/api/tasks/{task}"),
+                    &who,
+                    &json!({ "status": to }),
+                )
+                .await;
+            assert_eq!(
+                (s, kind, row["status"].as_str()),
+                (StatusCode::OK, None, Some(to)),
+                "{row}"
+            );
+        }
+    };
+    let stored = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT body || '|' || (body_sha256 = encode(sha256(convert_to(body, 'UTF8')), 'hex'))::text
+                   FROM notes WHERE id = '{NOTE}'"
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let revisions = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT string_agg(authors::text || ':' || tick::text || ':' || (body = (SELECT body FROM notes WHERE id = '{NOTE}'))::text, ',' ORDER BY created_at)
+                   FROM note_revisions WHERE note_id = '{NOTE}'"
+            ))
+            .await
+        }
+    };
+
+    // Closed note: one member's run of ticks is one revision.
+    status(LINE_A, bob, "done").await;
+    assert_eq!(
+        stored().await,
+        "- [x] a line ^todo-abc123\n- [ ] b line ^todo-def456\n|true"
+    );
+    status(LINE_B, bob, "done").await;
+    assert_eq!(
+        stored().await,
+        "- [x] a line ^todo-abc123\n- [x] b line ^todo-def456\n|true"
+    );
+    assert_eq!(revisions().await, Some(format!("{{{BOB}}}:true:true")));
+    // Another member's tick is its own revision.
+    status(LINE_A, alice, "open").await;
+    assert_eq!(
+        stored().await,
+        "- [ ] a line ^todo-abc123\n- [x] b line ^todo-def456\n|true"
+    );
+    assert_eq!(
+        revisions().await,
+        Some(format!("{{{BOB}}}:true:false,{{{ALICE}}}:true:true"))
+    );
+
+    // Repeating a status is a no-op for the note and revision history.
+    let before = stored().await;
+    let history = revisions().await;
+    status(LINE_A, alice, "open").await;
+    assert_eq!(stored().await, before);
+    assert_eq!(revisions().await, history);
+    for (invalid, expected) in [
+        (json!(null), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!("unknown"), StatusCode::BAD_REQUEST),
+        (json!(42), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (code, _, kind) = w
+            .call_json(
+                "PATCH",
+                &format!("/api/tasks/{LINE_A}"),
+                &alice,
+                &json!({"status": invalid}),
+            )
+            .await;
+        assert_eq!((code, kind), (expected, None));
+        assert_eq!(stored().await, before);
+        assert_eq!(revisions().await, history);
+        assert_eq!(
+            w.scalar(&format!("SELECT status FROM tasks WHERE id = '{LINE_A}'"))
+                .await,
+            Some("open".into())
+        );
+    }
+
+    // Move fixture timestamps instead of sleeping across the join window.
+    w.exec(&format!("UPDATE note_revisions SET created_at = created_at - interval '11 minutes' WHERE note_id = '{NOTE}'")).await;
+    status(LINE_B, alice, "open").await;
+    assert_eq!(
+        stored().await,
+        "- [ ] a line ^todo-abc123\n- [ ] b line ^todo-def456\n|true"
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM note_revisions WHERE note_id = '{NOTE}'"
+        ))
+        .await,
+        Some("3".into())
+    );
+    assert_eq!(w.scalar(&format!("SELECT count(*)::text FROM note_revisions WHERE note_id = '{NOTE}' AND created_at < now() - interval '10 minutes'")).await,
+        Some("2".into()));
+    // A non-tick revision by the same author also starts a new tick revision.
+    w.exec(&format!("UPDATE note_revisions SET tick = false WHERE note_id = '{NOTE}' AND created_at > now() - interval '10 minutes'")).await;
+    status(LINE_B, alice, "done").await;
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM note_revisions WHERE note_id = '{NOTE}'"
+        ))
+        .await,
+        Some("4".into())
+    );
+    assert_eq!(stored().await, before);
+
+    // Open note: the tick merges into the live text.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = w.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut tab, _) = gateway_login(addr, "t-bob").await;
+    send_frame(&mut tab, json!({"type": "doc.join", "noteId": NOTE})).await;
+    next_frame(&mut tab, |f| f["type"] == "doc.sync").await;
+    status(LINE_A, bob, "done").await;
+    let docs = front.gateway_handler().unwrap().docs().await.unwrap();
+    assert_eq!(
+        docs.read_live(NOTE).await.map(|l| l.text),
+        Some("- [x] a line ^todo-abc123\n- [x] b line ^todo-def456\n".to_owned())
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM task_note_links WHERE pending_checked IS NOT NULL")
+            .await,
+        Some("0".into())
+    );
+    tab.close(None).await.unwrap();
+    drop(tab);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
 }
