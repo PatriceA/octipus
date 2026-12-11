@@ -99,7 +99,6 @@ struct Live {
     full: String,
     mark: usize,
     last_piece_at: Option<Instant>,
-    heard_bytes: usize,
 }
 
 struct Queued {
@@ -116,6 +115,9 @@ struct Inner {
     partial_busy: bool,
     partial_at: usize,
     live: Option<Live>,
+    /// PCM sent to the live engine; outlives `live` so a protection change
+    /// that ends it still counts what it heard.
+    live_heard_bytes: usize,
     hearing: Option<mpsc::UnboundedSender<Vec<u8>>>,
     run: Option<ReplyRun>,
     expect_next: bool,
@@ -165,6 +167,7 @@ impl Conversation {
                 partial_busy: false,
                 partial_at: 0,
                 live: None,
+                live_heard_bytes: 0,
                 hearing: Some(hear_tx),
                 run: None,
                 expect_next: false,
@@ -221,7 +224,6 @@ impl Conversation {
                 full: String::new(),
                 mark: 0,
                 last_piece_at: None,
-                heard_bytes: 0,
             });
             // It ends when the engine's socket does (after the input closes).
             if let Some(me) = self.me.upgrade() {
@@ -277,7 +279,7 @@ impl Conversation {
                 }
             }
         }
-        let heard = self.lock().live.as_ref().map_or(0, |l| l.heard_bytes);
+        let heard = self.lock().live_heard_bytes;
         // `Math.round(bytes / 32000)`.
         self.deps
             .record_heard(((heard + 16_000) / 32_000) as u64)
@@ -308,6 +310,7 @@ impl Conversation {
         let speaking_now = g.speaking_on;
         let current = barged.then(|| g.endpointer.current());
         let active = g.endpointer.active();
+        let mut sent = 0;
         if let Some(live) = g.live.as_mut() {
             // While the reply plays the recogniser hears nothing (mostly the
             // reply itself); talking over it reopens the line.
@@ -319,12 +322,13 @@ impl Conversation {
                 None => Some(pcm.to_vec()),
             };
             if let (Some(feed), Some(up)) = (feed.filter(|f| !f.is_empty()), live.up.as_ref()) {
-                live.heard_bytes += feed.len();
+                sent = feed.len();
                 let _ = up.send(feed);
             }
         } else if g.partials && active {
             self.partial(&mut g);
         }
+        g.live_heard_bytes += sent;
     }
 
     fn on_endpoint(&self, g: &mut Inner, event: EndpointEvent) {
@@ -898,4 +902,87 @@ impl Conversation {
 
 fn audible(run: &ReplyRun) -> bool {
     run.spoken && run.iteration > run.muted_through
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    struct Protected {
+        live: Mutex<Option<LiveIo>>,
+        heard: Arc<Mutex<Vec<u64>>>,
+    }
+
+    impl ConversationDeps for Protected {
+        fn resolve_stt(&self) -> BoxFuture<'static, Result<Ears, String>> {
+            let live = self.live.lock().unwrap().take();
+            Box::pin(async move {
+                Ok(Ears {
+                    name: "live".into(),
+                    local: false,
+                    live,
+                })
+            })
+        }
+        fn may_keep_listening(&self) -> BoxFuture<'static, bool> {
+            Box::pin(async { false })
+        }
+        fn transcribe(&self, _: Vec<u8>, _: bool) -> BoxFuture<'static, Result<String, String>> {
+            Box::pin(async { Ok(String::new()) })
+        }
+        fn speak(&self, _: String) -> BoxFuture<'static, Result<SpeechStream, String>> {
+            Box::pin(async { Err("unused".into()) })
+        }
+        fn warm_up(&self) -> BoxFuture<'static, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn record_heard(&self, seconds: u64) -> BoxFuture<'static, ()> {
+            self.heard.lock().unwrap().push(seconds);
+            Box::pin(async {})
+        }
+    }
+
+    /// The protection level ends the live engine mid-chat: what it heard
+    /// before that is still counted.
+    #[tokio::test]
+    async fn protection_stop_keeps_live_usage() {
+        let (up, mut up_rx) = mpsc::unbounded_channel();
+        let (pieces_tx, pieces) = mpsc::unbounded_channel();
+        let heard = Arc::default();
+        let c = Conversation::new(
+            Options {
+                user_id: "u1".into(),
+                session_id: "s1".into(),
+                speak: false,
+                wav: false,
+                silence_ms: 700,
+                barge_in: true,
+                partials: false,
+            },
+            Arc::new(Protected {
+                live: Mutex::new(Some(LiveIo { up, pieces })),
+                heard: Arc::clone(&heard),
+            }),
+            Box::new(|_, _| {}),
+        );
+        c.start().await.unwrap();
+        c.push_audio(&vec![0; 32_000]);
+        assert_eq!(up_rx.recv().await.unwrap().len(), 32_000);
+        pieces_tx.send(Ok("hello".into())).unwrap();
+        c.utterance(vec![]).await.unwrap();
+        assert!(
+            c.lock().live.is_none(),
+            "protection must end the live engine"
+        );
+        drop(pieces_tx);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while heard.lock().unwrap().is_empty() {
+                tokio::time::sleep(TICK).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(*heard.lock().unwrap(), [1]);
+    }
 }

@@ -118,6 +118,8 @@ enum Flavor {
 pub(crate) struct Resident {
     me: Weak<Self>,
     flavor: Flavor,
+    /// `uv`; tests run a shell script instead.
+    program: &'static str,
     file: &'static str,
     script: &'static str,
     pre: Vec<String>,
@@ -137,6 +139,7 @@ impl Resident {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             flavor,
+            program: "uv",
             file,
             script,
             pre,
@@ -191,7 +194,7 @@ impl Resident {
         tokio::fs::write(&path, self.script)
             .await
             .map_err(|e| e.to_string())?;
-        let spawned = Command::new("uv")
+        let spawned = Command::new(self.program)
             .args(&self.pre)
             .arg(&path)
             .args(&self.post)
@@ -235,8 +238,21 @@ impl Resident {
         })
     }
 
-    /// Send `bytes`, read one reply line.
+    /// Send `bytes`, read one reply line. The exchange runs in its own task:
+    /// a caller dropped mid-request (an interrupted prefetch, a closed socket)
+    /// must not leave its reply unread for the next request to take.
     async fn request(&self, bytes: &[u8]) -> Result<Value, String> {
+        let me = self
+            .me
+            .upgrade()
+            .ok_or_else(|| format!("{} worker is gone", self.name()))?;
+        let bytes = bytes.to_vec();
+        tokio::spawn(async move { me.request_whole(&bytes).await })
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    async fn request_whole(&self, bytes: &[u8]) -> Result<Value, String> {
         self.cancel_idle();
         let mut g = self.proc.lock().await;
         let result = self.exchange(&mut g, bytes).await;
@@ -698,6 +714,37 @@ mod tests {
                 assert_eq!(theirs, ours, "{file} drifted from src/voice");
             }
         }
+    }
+
+    /// A request whose caller is dropped mid-exchange (barge-in aborting a
+    /// prefetched Kokoro synthesis) still consumes its own reply line.
+    #[tokio::test]
+    async fn dropped_request_does_not_desync_the_worker() {
+        const ECHO: &str = r#"echo '{"ready":true}'
+while read l; do
+  [ "$l" = slow ] && sleep 0.3
+  echo "{\"got\":\"$l\"}"
+done
+"#;
+        let worker = Arc::new_cyclic(|me| Resident {
+            me: me.clone(),
+            flavor: Flavor::Resident("Kokoro"),
+            program: "sh",
+            file: "echo.sh",
+            script: ECHO,
+            pre: vec![],
+            post: vec![],
+            proc: Mutex::new(None),
+            idle: StdMutex::new(None),
+        });
+        let w = Arc::clone(&worker);
+        let prefetch = tokio::spawn(async move { w.request(b"slow\n").await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        prefetch.abort();
+        let reply = worker.request(b"fast\n").await.unwrap();
+        assert_eq!(reply, json!({"got": "fast"}));
+        worker.cancel_idle();
+        kill(worker.proc.lock().await.take()).await;
     }
 
     #[test]
