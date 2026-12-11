@@ -94,14 +94,23 @@ pub struct Database<'a> {
 }
 
 impl DbCommand {
-    /// Whether the command needs [`Database`]; `backup list` and `backup
-    /// verify` read the backup directory only.
+    /// Whether the command needs [`Database`]; `backup list`, `backup
+    /// verify` and `backup restore --files` (without `--database`) read the
+    /// backup directory only, as `scripts/backup.ts` does.
     #[must_use]
     pub fn needs_database(&self) -> bool {
         !matches!(
             self,
             Self::Backup {
-                command: Some(BackupCommand::List | BackupCommand::Verify { .. })
+                command: Some(
+                    BackupCommand::List
+                        | BackupCommand::Verify { .. }
+                        | BackupCommand::Restore {
+                            files: true,
+                            database: false,
+                            ..
+                        }
+                )
             }
         )
     }

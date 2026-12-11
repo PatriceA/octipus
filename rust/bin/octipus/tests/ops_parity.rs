@@ -661,3 +661,69 @@ fn logs_select_backend_or_web_and_match_missing_file_messages() {
         assert_eq!((b.status.code(), out(&b)), (Some(0), expected.into()));
     }
 }
+
+/// `backup restore --files` reads the backup directory only: no
+/// `DATABASE_URL`, no connection. `--database` still requires one.
+#[test]
+fn file_only_restore_needs_no_database() {
+    let sb = Sandbox::new();
+    let shim = sb.dir.path().join("shims/pg_restore");
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\necho '1; 0 0 TABLE DATA public vault owner'\n",
+    )
+    .unwrap();
+    Command::new("chmod").arg("+x").arg(&shim).status().unwrap();
+    let src = sb.dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("note.txt"), "kept").unwrap();
+    let bk = sb.dir.path().join("backup");
+    std::fs::create_dir_all(&bk).unwrap();
+    std::fs::write(bk.join("database.dump"), "dump").unwrap();
+    let tar = Command::new("tar")
+        .arg("-czf")
+        .arg(bk.join("files-1.tar.gz"))
+        .arg("-C")
+        .arg(&src)
+        .arg(".")
+        .status()
+        .unwrap();
+    assert!(tar.success());
+    let sha = |f: &str| {
+        let o = Command::new("sha256sum").arg(bk.join(f)).output().unwrap();
+        String::from_utf8_lossy(&o.stdout)[..64].to_owned()
+    };
+    let part = |f: &str, root: Option<&Path>| {
+        serde_json::json!({
+            "file": f, "kind": "pg_dump", "sha256": sha(f),
+            "bytes": std::fs::metadata(bk.join(f)).unwrap().len(),
+            "root": root.map(|r| r.display().to_string()),
+        })
+    };
+    let manifest = serde_json::json!({
+        "format": 1, "id": "2026-01-01T00-00-00Z", "createdAt": "2026-01-01T00:00:00.000Z",
+        "reason": "manual", "octipusVersion": "test", "storageMode": "external",
+        "database": part("database.dump", None),
+        "vault": {"rows": 0, "keyChecked": false},
+        "files": [part("files-1.tar.gz", Some(&src))],
+    });
+    std::fs::write(bk.join("manifest.json"), manifest.to_string()).unwrap();
+    let to = sb.dir.path().join("restored");
+    let bk_arg = bk.display().to_string();
+    let to_arg = format!("--to={}", to.display());
+    let vars = [("MASTER_KEY", "fixture-master-key-of-32-characters")];
+
+    let o = sb.rust(&["backup", "restore", &bk_arg, "--files", &to_arg], &vars);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(
+        std::fs::read_to_string(to.join("1-src/note.txt")).unwrap(),
+        "kept"
+    );
+
+    let o = sb.rust(&["backup", "restore", &bk_arg, "--database"], &vars);
+    assert_ne!(o.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("DATABASE_URL"),
+        "{o:?}"
+    );
+}
