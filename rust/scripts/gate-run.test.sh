@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 # Self-check for gate-run.sh: success, failure, interruption, a supervisor
 # killed with SIGKILL, and two concurrent runs that must not touch each
-# other's containers. Needs Docker with a locally present image ($IMAGE).
+# other's containers, a resource created during cleanup. Needs Docker with
+# a locally present image ($IMAGE).
 # Run: rust/scripts/gate-run.test.sh   (exit 0 = all checks passed)
+#
+# Fixture resources carry octipus-rust-test=1 and, when OCTIPUS_LANE_ID is
+# set, octipus.lane=$OCTIPUS_LANE_ID. Every inner run id is appended to
+# rust/target/gate-run-test/<start>.log, which outlives the temporary runs
+# directory, so a cancelled self-test's resources stay attributable.
 set -uo pipefail
 
 GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-run.sh"
 IMAGE=${IMAGE:-pgvector/pgvector:pg18}
 export OCTIPUS_GATE_RUNS_DIR
 OCTIPUS_GATE_RUNS_DIR=$(mktemp -d)
+LABELS="--label octipus-rust-test=1${OCTIPUS_LANE_ID:+ --label octipus.lane=$OCTIPUS_LANE_ID}"
+IDLOG="$(dirname "$GATE")/../target/gate-run-test/$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+mkdir -p "$(dirname "$IDLOG")" && : >"$IDLOG" || exit 2
+echo "inner run ids: $IDLOG"
 fails=0
 checks=0
 started=$SECONDS
@@ -20,14 +30,30 @@ check() { # check DESC CMD...
 field() { "$GATE" status "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 containers() { docker ps -aq --filter "label=octipus-gate-run=$1" | wc -l; }
 alive() { kill -0 "$1" 2>/dev/null; }
+start() { # start CMD...: start a run, log its id durably, print it
+	local id
+	id=$("$GATE" start -- "$@") || return
+	echo "$(date -u +%FT%TZ) $id runs_dir=$OCTIPUS_GATE_RUNS_DIR" >>"$IDLOG"
+	echo "$id"
+}
+# Cancelled self-test: stop every inner run (its processes and resources).
+cancel() {
+	local id
+	for id in $(awk '{ print $2 }' "$IDLOG"); do "$GATE" stop "$id" >/dev/null 2>&1; done
+	docker network rm "gate-test-unrelated-$$" >/dev/null 2>&1
+	rm -rf "$OCTIPUS_GATE_RUNS_DIR"
+	echo "cancelled; inner runs stopped, ids in $IDLOG" >&2
+	exit 130
+}
+trap cancel INT TERM HUP
 
 # A command that owns a container and a grandchild in its own process group
 # (as the interop tests' Node processes), then sleeps or exits.
 owner() { # owner PIDFILE EXIT|sleep
 	cat <<EOF
-docker create --name gate-test-\$OCTIPUS_GATE_RUN-\$\$ $IMAGE >/dev/null
-docker network create gate-test-\$OCTIPUS_GATE_RUN >/dev/null
-docker volume create gate-test-\$OCTIPUS_GATE_RUN >/dev/null
+docker create $LABELS --name gate-test-\$OCTIPUS_GATE_RUN-\$\$ $IMAGE >/dev/null
+docker network create $LABELS gate-test-\$OCTIPUS_GATE_RUN >/dev/null
+docker volume create $LABELS gate-test-\$OCTIPUS_GATE_RUN >/dev/null
 python3 -c 'import os,time; os.setpgid(0,0); time.sleep(600)' &
 echo \$! > $1
 echo marker-out; echo marker-err >&2
@@ -38,7 +64,7 @@ EOF
 d=$OCTIPUS_GATE_RUNS_DIR
 
 # Success.
-id=$("$GATE" start -- bash -c "$(owner "$d/p1" 0)")
+id=$(start bash -c "$(owner "$d/p1" 0)")
 "$GATE" wait "$id" 120 >/dev/null
 check "success exit 0" test $? -eq 0
 check "success state" test "$(field "$id" state)" = success
@@ -51,7 +77,7 @@ check "success volume removed" test -z "$(docker volume ls -q --filter "label=oc
 check "success grandchild killed" bash -c "! kill -0 $(cat "$d/p1") 2>/dev/null"
 
 # Failure keeps the real exit code.
-id=$("$GATE" start -- bash -c "$(owner "$d/p2" 3)")
+id=$(start bash -c "$(owner "$d/p2" 3)")
 "$GATE" wait "$id" 120 >/dev/null
 check "failure exit 3" test $? -eq 3
 check "failure state" test "$(field "$id" state)" = failed
@@ -63,12 +89,16 @@ check "failure container removed" test "$(containers "$id")" -eq 0
 check "failure grandchild killed" bash -c "! kill -0 $(cat "$d/p2") 2>/dev/null"
 
 # Interrupted, with a concurrent run that must keep its container.
-a=$("$GATE" start -- bash -c "$(owner "$d/pa" sleep)")
-b=$("$GATE" start -- bash -c "$(owner "$d/pb" sleep)")
+a=$(start bash -c "$(owner "$d/pa" sleep)")
+b=$(start bash -c "$(owner "$d/pb" sleep)")
 for _ in $(seq 60); do [ -s "$d/pa" ] && [ -s "$d/pb" ] && break; sleep 0.5; done
 "$GATE" wait "$a" 2 >/dev/null
 check "running run waits with 124" test $? -eq 124
 check "run A owns one container" test "$(containers "$a")" -eq 1
+if [ -n "${OCTIPUS_LANE_ID-}" ]; then
+	check "fixture container carries lane + test labels" test "$(docker ps -aq --filter "label=octipus-gate-run=$a" \
+		--filter label=octipus-rust-test=1 --filter "label=octipus.lane=$OCTIPUS_LANE_ID" | wc -l)" -eq 1
+fi
 "$GATE" wait "$a" 0 >/dev/null
 check "zero timeout returns 124" test $? -eq 124
 "$GATE" wait "$a" -1 >/dev/null 2>&1
@@ -114,7 +144,7 @@ exec $(command -v docker) "\$@"
 EOF
 chmod +x "$d/mockbin/docker"
 touch "$d/refuse-rm"
-id=$(PATH="$d/mockbin:$PATH" "$GATE" start -- bash -c "$(owner "$d/p3" 5)")
+id=$(PATH="$d/mockbin:$PATH" start bash -c "$(owner "$d/p3" 5)")
 "$GATE" wait "$id" 120 >/dev/null 2>"$d/wait-err"
 check "failed cleanup keeps command exit 5" test $? -eq 5
 check "failed cleanup reported" test "$(field "$id" cleanup)" = failed
@@ -132,15 +162,52 @@ check "retry keeps state failed" test "$(field "$id" state)" = failed
 "$GATE" wait "$id" 0 >/dev/null 2>&1
 check "retry keeps exit 5" test $? -eq 5
 
+# A resource appearing during cleanup (a killed client's create completing
+# in the daemon): the mock creates a run-labelled network right after the
+# first cleanup scan lists networks. cleanup=ok must mean it is gone too,
+# and a sibling run plus an unlabelled-by-run network must survive.
+mkdir -p "$d/latebin"
+cat >"$d/latebin/docker" <<EOF
+#!/bin/sh
+real=$(command -v docker)
+if [ "\$1 \${2-}" = "network ls" ] && [ -e "$d/late-create" ]; then
+	rm -f "$d/late-create"
+	out=\$("\$real" "\$@") || exit
+	"\$real" network create $LABELS --label "\${5#label=}" "gate-test-late-\${5##*=}" >/dev/null
+	[ -z "\$out" ] || echo "\$out"
+	exit 0
+fi
+exec "\$real" "\$@"
+EOF
+chmod +x "$d/latebin/docker"
+docker network create $LABELS "gate-test-unrelated-$$" >/dev/null
+s=$(start bash -c "$(owner "$d/ps" sleep)")
+l=$(PATH="$d/latebin:$PATH" start bash -c "$(owner "$d/pl" sleep)")
+for _ in $(seq 60); do [ -s "$d/ps" ] && [ -s "$d/pl" ] && break; sleep 0.5; done
+touch "$d/late-create"
+"$GATE" stop "$l" >/dev/null
+check "late create stop exits 0" test $? -eq 0
+check "late create was triggered" test ! -e "$d/late-create"
+check "late create interrupted state" test "$(field "$l" state)" = interrupted
+check "late create cleanup ok" test "$(field "$l" cleanup)" = ok
+check "late network removed" test -z "$(docker network ls -q --filter "label=octipus-gate-run=$l")"
+check "late run inventory empty" test "$(containers "$l")" -eq 0 -a -z "$(docker volume ls -q --filter "label=octipus-gate-run=$l")"
+check "late network removed in a later pass" grep -q "^pass [2-9].*networks:" "$d/$l/cleanup.log"
+check "sibling run untouched by late cleanup" test "$(containers "$s")" -eq 1 -a "$(field "$s" state)" = running
+check "unrelated network untouched" test -n "$(docker network ls -q --filter "name=^gate-test-unrelated-$$\$")"
+"$GATE" stop "$s" >/dev/null
+check "sibling stopped cleanly" test "$(field "$s" cleanup)" = ok
+docker network rm "gate-test-unrelated-$$" >/dev/null
+
 # Argument boundaries survive the NUL-delimited command record.
-id=$("$GATE" start -- printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')
-"$GATE" wait "$id" 30 >/dev/null
+id=$(start printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')
+"$GATE" wait "$id" 120 >/dev/null
 check "argument roundtrip exit" test $? -eq 0
 printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)' >"$d/expected"
 check "argument roundtrip exact log" cmp -s "$d/expected" "$d/$id/log"
 
-id=$("$GATE" start -- bash -c 'exit 255')
-"$GATE" wait "$id" 30 >/dev/null
+id=$(start bash -c 'exit 255')
+"$GATE" wait "$id" 120 >/dev/null
 check "maximum exit code preserved" test $? -eq 255
 
 for invalid in '' '.' '..' '../outside' 'with spaces'; do
