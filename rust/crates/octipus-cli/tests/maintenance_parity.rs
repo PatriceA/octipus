@@ -297,6 +297,15 @@ async fn key_rotation_matches_node_and_both_decrypt() {
     assert_eq!(node_state(&pg.url, NEW), expected);
     assert_eq!(node_state(&node_url, NEW), expected);
 
+    // A rerun (resume after an interrupted run) rewrites nothing: rows
+    // already under the new key are skipped, the undecryptable row stays
+    // failed, the inactive row stays out.
+    let counts = vault_rotation::rotate_master_key(&db, &env, &args)
+        .await
+        .unwrap();
+    assert_eq!((counts.rotated, counts.skipped, counts.failed), (0, 4, 1));
+    assert_eq!(state(&pg.url, NEW).await, rust_b);
+
     // Identical keys are refused, as Node.
     let same: HashMap<String, String> = [
         ("OLD_MASTER_KEY".to_owned(), NEW.to_owned()),
