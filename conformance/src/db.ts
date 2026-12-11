@@ -38,26 +38,43 @@ const LANE = process.env.OCTIPUS_LANE_ID ?? '';
 
 const docker = (args: string[], maxBuffer = 1 << 30) => execFileSync('docker', args, { encoding: 'utf8', maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
 
-export async function startDatabase(name: string): Promise<Database> {
-  try { docker(['rm', '-f', name]); } catch { /* none left over from an aborted run */ }
-  docker(['run', '-d', '--name', name, '--label', 'octipus-conformance=owned', ...(LANE ? ['--label', `octipus.lane=${LANE}`] : []), '--tmpfs', '/var/lib/postgresql',
+/**
+ * `name` with this run's lane before the trailing pid (`octipus-x-node-<lane>-<pid>`): lanes may
+ * run in separate pid namespaces, where two live runs can share a pid and so a name. The pid stays
+ * last for `strayContainers`. Characters docker rejects in names become `_`.
+ */
+export function laneContainerName(name: string, lane = LANE): string {
+  if (!lane) return name;
+  const tag = lane.replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const m = /^(.*)-(\d+)$/.exec(name);
+  return m ? `${m[1]}-${tag}-${m[2]}` : `${name}-${tag}`;
+}
+
+export async function startDatabase(base: string): Promise<Database> {
+  const name = laneContainerName(base);
+  // A same-named leftover is this lane's own killed run (lane and pid are in the name).
+  try { docker(['rm', '-f', '-v', name]); } catch { /* none left over from an aborted run */ }
+  // Everything after launch goes by the id docker returned, never the name: teardown cannot hit a
+  // container someone else created under the same name after ours was removed.
+  const id = docker(['run', '-d', '--name', name, '--label', 'octipus-conformance=owned', ...(LANE ? ['--label', `octipus.lane=${LANE}`] : []), '--tmpfs', '/var/lib/postgresql',
     '-e', 'POSTGRES_DB=octipus_test', '-e', 'POSTGRES_USER=postgres', '-e', 'POSTGRES_PASSWORD=test',
-    '-v', `${INIT_SQL}:/docker-entrypoint-initdb.d/01-init.sql:ro`, '-p', '127.0.0.1::5432', IMAGE]);
-  const stop = () => { try { docker(['rm', '-f', '-v', name]); } catch (err) { process.stderr.write(`[db] could not remove ${name}: ${(err as Error).message}\n`); } };
+    '-v', `${INIT_SQL}:/docker-entrypoint-initdb.d/01-init.sql:ro`, '-p', '127.0.0.1::5432', IMAGE]).trim();
+  if (!/^[0-9a-f]{12,64}$/.test(id)) throw new Error(`docker run for ${name} returned no container id: ${JSON.stringify(id)}`);
+  const stop = () => { try { docker(['rm', '-f', '-v', id]); } catch (err) { process.stderr.write(`[db] could not remove ${name} (${id}): ${(err as Error).message}\n`); } };
   try {
-    const port = docker(['port', name, '5432/tcp']).trim().split('\n')[0].split(':').pop();
+    const port = docker(['port', id, '5432/tcp']).trim().split('\n')[0].split(':').pop();
     const deadline = Date.now() + 60_000;
     // pg_isready flips true once during init (before the init script runs); require a real query as `octipus`.
     for (;;) {
       try {
-        docker(['exec', '-e', 'PGPASSWORD=test', name, 'psql', '-h', '127.0.0.1', '-U', 'octipus', '-d', 'octipus_test', '-Atc', 'select 1']);
+        docker(['exec', '-e', 'PGPASSWORD=test', id, 'psql', '-h', '127.0.0.1', '-U', 'octipus', '-d', 'octipus_test', '-Atc', 'select 1']);
         break;
       } catch (err) {
         if (Date.now() > deadline) throw new Error(`Postgres in ${name} not ready after 60s: ${(err as Error).message}`);
         await new Promise((r) => setTimeout(r, 500));
       }
     }
-    return { container: name, url: `postgres://octipus:test@127.0.0.1:${port}/octipus_test`, psql: ['docker', 'exec', name, 'psql', '-U', 'postgres', '-d', 'octipus_test'], stop };
+    return { container: id, url: `postgres://octipus:test@127.0.0.1:${port}/octipus_test`, psql: ['docker', 'exec', id, 'psql', '-U', 'postgres', '-d', 'octipus_test'], stop };
   } catch (err) {
     stop();
     throw err;
