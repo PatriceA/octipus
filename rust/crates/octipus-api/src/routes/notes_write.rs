@@ -87,6 +87,9 @@ pub(crate) fn text<'a>(note: &'a Value, key: &str) -> &'a str {
 
 // ── hand-over ────────────────────────────────────────────────────────────
 
+/// `linkScope` of a member's space scope on `knowledge_links` (`k`): `$1` space.
+const K_SPACE: &str = "k.workspace_id = $1::uuid";
+
 /// `/{id}` names a note unless it is one of the group's static GET paths.
 const STATIC_GETS: [&str; 4] = ["index", "tags", "daily", "proposals"];
 
@@ -489,16 +492,23 @@ async fn sync_wikilinks(
 
 /// `resolveTo` (exact): bind the scope's ghost edges to `ref` (and take back
 /// a guessed binding of a `wikilink` edge) to the note `to`.
-async fn resolve_to(db: &PgPool, user: &str, r#ref: &str, to: &str) -> Result<(), Failure> {
+/// `scope`: the link scope's predicate over `$1`, and `$1` (the user for
+/// [`K_PERSONAL`], the space for [`K_SPACE`]).
+async fn resolve_to(
+    db: &PgPool,
+    (pred, key): (&str, &str),
+    r#ref: &str,
+    to: &str,
+) -> Result<(), Failure> {
     sqlx::query(AssertSqlSafe(format!(
         "UPDATE knowledge_links k SET to_type = 'note', to_id = $3::uuid,
            confidence = CASE WHEN k.origin = 'wikilink' THEN NULL ELSE k.confidence END,
            updated_at = date_trunc('milliseconds', clock_timestamp())
-         WHERE {K_PERSONAL} AND k.to_ref = $2
+         WHERE {pred} AND k.to_ref = $2
            AND (k.to_id IS NULL OR (k.confidence IS NOT NULL AND k.origin = 'wikilink'))
            AND k.link_type <> 'tagged'"
     )))
-    .bind(user)
+    .bind(key)
     .bind(r#ref)
     .bind(to)
     .execute(db)
@@ -519,7 +529,7 @@ async fn relink(
 ) -> Result<(usize, usize), Failure> {
     let counts = sync_wikilinks(db, note, links, tags, agent).await?;
     let (id, slug) = (text(note, "id"), text(note, "slug"));
-    resolve_to(db, s.user, slug, id).await?;
+    resolve_to(db, (K_PERSONAL, s.user), slug, id).await?;
     let mut refs: Vec<&str> = vec![];
     for link in links {
         if !refs.contains(&link.r#ref.as_str()) {
@@ -528,7 +538,7 @@ async fn relink(
     }
     for r in refs.into_iter().filter(|r| *r != slug) {
         if let Some(target) = resolve_slug(db, s, r).await? {
-            resolve_to(db, s.user, r, text(&target, "id")).await?;
+            resolve_to(db, (K_PERSONAL, s.user), r, text(&target, "id")).await?;
         }
     }
     Ok(counts)
@@ -727,6 +737,10 @@ fn schedule_reindex(db: &PgPool, note: &Value) {
     let turn = Turn::take();
     let generation = turn.0;
     let (id, user) = (text(note, "id").to_owned(), text(note, "userId").to_owned());
+    let ws = note
+        .get("workspaceId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let sha = text(note, "bodySha256").to_owned();
     PENDING
         .lock()
@@ -743,12 +757,15 @@ fn schedule_reindex(db: &PgPool, note: &Value) {
             }
             pending.remove(&id);
         }
-        // `notes.getById(userId, id)`: the owner's, in any personal workspace.
+        // `notes.getById(userId, id)`: the owner's, in any personal workspace;
+        // else, for a space note, the note in its space.
         let row: Result<Option<String>, _> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT {ROW_JSON} FROM notes n WHERE n.id = $2::uuid AND {OWNER} LIMIT 1"
+            "SELECT {ROW_JSON} FROM notes n WHERE n.id = $2::uuid
+               AND ({OWNER} OR n.workspace_id = $3::uuid) LIMIT 1"
         )))
         .bind(&user)
         .bind(&id)
+        .bind(ws.as_deref())
         .fetch_optional(&db)
         .await;
         match row.map(|r| r.map(|t| serde_json::from_str::<Value>(&t))) {
@@ -1034,6 +1051,108 @@ pub(crate) async fn save(
         queued: false,
         links: counts,
     }))
+}
+
+/// `NoteService.save` of a new note in a space, create-only (Node's
+/// `newNoteFor` in a space): `user` writes it into the space `ws`. Nothing
+/// existing is written, so no hub merge is needed. The caller has checked
+/// `can('write')` (`assertNoteAccess`). The new note's id.
+pub(crate) async fn create_in_space(
+    db: &PgPool,
+    (ws, user): (&str, &str),
+    slug: &str,
+    title: &str,
+    body: &str,
+) -> Result<Result<String, Refused>, Failure> {
+    let hit = |t: &str| carries_template(&Value::String(t.to_owned()));
+    if hit(title) || hit(body) {
+        return Ok(Err(Refused::Credentials));
+    }
+    // ponytail: no `spaces.noteMaxBytes` check; a to-do's note (a title of
+    // at most 200 characters) is far below it. Add it with a general save.
+    let mut body = body.replace("\r\n", "\n").replace('\r', "\n");
+    if body.contains(MARKER) {
+        body = note_lines::normalize_markers(&body, &HashSet::new());
+    }
+    let slug = slugify(slug);
+    if !slug.is_empty()
+        && let Some((id, slug)) = sqlx::query_as::<_, (String, String)>(
+            "SELECT id::text, slug FROM notes WHERE workspace_id = $1::uuid AND slug = $2 LIMIT 1",
+        )
+        .bind(ws)
+        .bind(&slug)
+        .fetch_optional(db)
+        .await?
+    {
+        return Ok(Err(Refused::Exists { id, slug }));
+    }
+    let sha = sha256_hex(&body);
+    let p = patterns()?;
+    let (links, parsed) = parse_links(p, strip_frontmatter(p, &body));
+    let mut tags: Vec<String> = vec![];
+    for tag in parsed {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter, tags, note_kind)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, '{{}}'::jsonb, $7::text[], 'note')
+         RETURNING {ROW_JSON}"
+    )))
+    .bind(user)
+    .bind(ws)
+    .bind(&slug)
+    .bind(title)
+    .bind(&body)
+    .bind(&sha)
+    .bind(&tags)
+    .fetch_one(db)
+    .await;
+    let note = match inserted {
+        Ok(row) => rows(&[row])?.pop().unwrap_or(Value::Null),
+        Err(err) if is_unique_violation(&err) => return Ok(Err(Refused::Duplicate)),
+        Err(err) => return Err(err.into()),
+    };
+    let id = text(&note, "id").to_owned();
+    sqlx::query(
+        "INSERT INTO note_revisions (note_id, workspace_id, body, body_sha256, authors, origin)
+         VALUES ($1::uuid, $2::uuid, $3, $4, ARRAY[$5::uuid], 'external')",
+    )
+    .bind(&id)
+    .bind(ws)
+    .bind(&body)
+    .bind(&sha)
+    .bind(user)
+    .execute(db)
+    .await?;
+    // `relink` in the space's link scope.
+    sync_wikilinks(db, &note, &links, &tags, None).await?;
+    resolve_to(db, (K_SPACE, ws), &slug, &id).await?;
+    let mut refs: Vec<&str> = vec![];
+    for link in &links {
+        if !refs.contains(&link.r#ref.as_str()) && link.r#ref != slug {
+            refs.push(&link.r#ref);
+        }
+    }
+    for r in refs {
+        // `resolveSlug` in the space: the note at `r`, else the active one moved away from it.
+        let target: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM notes n WHERE n.workspace_id = $1::uuid
+               AND (n.slug = $2 OR (n.archived_at IS NULL AND (n.frontmatter -> 'movedFrom') @> $3::jsonb))
+             ORDER BY n.slug = $2 DESC, n.created_at, n.id LIMIT 1",
+        )
+        .bind(ws)
+        .bind(r)
+        .bind(json!([r]).to_string())
+        .fetch_optional(db)
+        .await?;
+        if let Some(target) = target {
+            resolve_to(db, (K_SPACE, ws), r, &target).await?;
+        }
+    }
+    schedule_reindex(db, &note);
+    Ok(Ok(id))
 }
 
 /// `getOrCreateDaily`: the day's note, else one made from the template
@@ -1535,7 +1654,7 @@ pub(crate) async fn move_note(
     // One note holds a moved slug: the one it left, and the one it took.
     release_moved_from(db, s, old, &id).await?;
     release_moved_from(db, s, &slug, &id).await?;
-    resolve_to(db, s.user, &slug, &id).await?;
+    resolve_to(db, (K_PERSONAL, s.user), &slug, &id).await?;
     let note = rows(&[updated])?.pop().unwrap_or(Value::Null);
     Ok(Reply::ok(json!({ "note": note })))
 }

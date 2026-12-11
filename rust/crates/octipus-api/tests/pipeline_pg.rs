@@ -30,6 +30,112 @@ use tower::ServiceExt;
 
 const PASSWORD: &str = "test-only";
 
+/// New space notes must resolve moved links only inside their space and
+/// remain discoverable by the deferred indexer, even with an empty slug.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One isolated database and ordered indexing checks.
+async fn space_task_note_creation_handles_empty_slugs_moved_links_and_indexing() {
+    const TASK: &str = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    const MOVED: &str = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+    let (_pg, pool) = start().await;
+    // No reachable Node server: every successful write must be native.
+    let (w, _) = dark_world(pool.clone(), &["tasks", "notes", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{BOB}', 'editor');
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('{TASK}', '{ALICE}', '{SPACE}', 'Native');
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, frontmatter)
+           VALUES ('{MOVED}', '{ALICE}', '{SPACE}', 'new-name', 'Moved', 'body', 'x', '{{\"movedFrom\":[\"old-name\"]}}');
+         INSERT INTO notes (user_id, slug, title, body, body_sha256)
+           VALUES ('{BOB}', 'private-only', 'Private', 'body', 'x');"
+    ))
+    .await;
+    w.session("edge-bob", BOB, 3_600_000, 0).await;
+    let auth = [
+        ("authorization", "Bearer edge-bob"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let uri = format!("/api/tasks/{TASK}/notes");
+    let mut created = Vec::new();
+    let started = Instant::now();
+    for title in [
+        "!!!".to_owned(),
+        "See [[old-name]] [[private-only]]".to_owned(),
+        "x".repeat(200),
+    ] {
+        let (status, body, kind) = w
+            .call_json("POST", &uri, &auth, &json!({"title": title}))
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        let id = body["note"]["id"].as_str().unwrap().to_owned();
+        let (slug, text, author, space): (String, String, String, String) = sqlx::query_as(
+            "SELECT slug, body, user_id::text, workspace_id::text FROM notes WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(text, format!("{title}\n\n"));
+        assert_eq!((author.as_str(), space.as_str()), (BOB, SPACE));
+        if title == "!!!" {
+            assert_eq!(slug, "");
+        }
+        created.push(id);
+    }
+    // Observation only: scheduler load must never make this test fail.
+    eprintln!("three native space note creates: {:?}", started.elapsed());
+    let edges: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT to_ref, to_id::text FROM knowledge_links WHERE from_id = $1::uuid ORDER BY to_ref",
+    )
+    .bind(&created[1])
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        edges,
+        vec![
+            ("old-name".into(), Some(MOVED.into())),
+            ("private-only".into(), None)
+        ]
+    );
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM notes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for invalid in [
+        json!({"title": "x".repeat(201)}),
+        json!({"title": ""}),
+        json!({"title": false}),
+    ] {
+        let (status, _, _) = w.call_json("POST", &uri, &auth, &invalid).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{invalid}");
+    }
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM notes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    // Poll observable completion, not a sleep that assumes indexing is done.
+    tokio::time::timeout(Duration::from_mins(1), async {
+        loop {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM index_backlog WHERE kind = 'note' AND source_id = ANY($1::text[])
+                 AND owner_user_id = $2::uuid AND workspace_id = $3::uuid",
+            ).bind(&created).bind(BOB).bind(SPACE).fetch_one(&pool).await.unwrap();
+            if count == 3 { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await.expect("all new space notes reach their scoped index backlog");
+    let links: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM task_note_links WHERE task_id = $1::uuid")
+            .bind(TASK)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(links, 3);
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn dark_task_writes_coexist_with_space_and_room_routes() {
     let (_pg, pool) = start().await;
@@ -12742,7 +12848,7 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
             .await
             .unwrap();
     assert_eq!(owed, Some(true), "the tick is owed while Node is down");
-    // A link that makes a new note cannot save it: no link is made.
+    // A link that makes a new note saves it here, with Node down.
     let before = link_count(PLAIN.to_owned()).await;
     let (s, _, kind) = w
         .call_json(
@@ -12752,8 +12858,9 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
             &json!({ "title": "A new note" }),
         )
         .await;
-    assert_eq!((s, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
-    assert_eq!(link_count(PLAIN.to_owned()).await, before);
+    assert_eq!((s, kind), (StatusCode::OK, None));
+    let n = |c: Option<String>| c.and_then(|c| c.parse::<i64>().ok()).unwrap_or(0);
+    assert_eq!(n(link_count(PLAIN.to_owned()).await), n(before) + 1);
     // A status change of a to-do not made from a line is this front's.
     let (s, body, kind) = w
         .call_json(
@@ -12833,13 +12940,13 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
     pool.close().await;
 }
 
-/// The two note writes of a space task write while Node owns the space's
-/// notes (3j-3b-8f): a link that makes a new note saves it through Node's
-/// `POST /api/notes` (`newNoteFor`'s input, the next name on `exists`, a
-/// refusal answered as Node answers it), and a line to-do's status has Node
-/// make the owed tick by opening the note (`GET /api/notes/{id}`,
-/// `healNoteLines`). Both are called as the caller, with the front's own
-/// forwarding headers. A stand-in Node records the calls and plays Node's
+/// The note writes of a space task write while Node owns the space's notes
+/// (3j-3b-8f, 7bf36576): a line to-do's status has Node make the owed tick
+/// by opening the note (`GET /api/notes/{id}`, `healNoteLines`) as the
+/// caller, with the front's own forwarding headers; a link that makes a new
+/// note saves it natively (`newNoteFor` in the space scope: the next name
+/// when a note holds the slug, the first revision, the space's link edges)
+/// and never calls Node. A stand-in Node records the calls and plays Node's
 /// part on the database.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)] // One stand-in Node, both bridged writes.
@@ -13041,8 +13148,13 @@ async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
     }
     assert_eq!(take(), Vec::<Value>::new());
 
-    // A link that makes a new note: Node saves it (the next name on
-    // `exists`), this front links it.
+    // A link that makes a new note: saved here at the next name (a note
+    // holds `taken`), with its first revision, and linked. Node is not called.
+    w.exec(&format!(
+        "INSERT INTO notes (user_id, workspace_id, slug, title, body, body_sha256)
+         VALUES ('{ALICE}', '{SPACE}', 'taken', 'Taken', 'held', 'x')"
+    ))
+    .await;
     let (s, body, kind) = w
         .call_json(
             "POST",
@@ -13052,103 +13164,101 @@ async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
         )
         .await;
     assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
-    let calls = take();
-    assert_eq!(calls.len(), 2, "{calls:?}");
-    assert_eq!(
-        calls[0],
-        json!({ "call": "save", "auth": "Bearer s-bob", "ws": SPACE, "xff": "127.0.0.1",
-                "body": { "title": "Taken", "slug": "Taken", "body": "Taken\n\n", "createOnly": true } })
-    );
-    let slug = calls[1]["body"]["slug"].as_str().unwrap();
+    assert_eq!(take(), Vec::<Value>::new());
+    let made = body["note"]["id"].as_str().unwrap().to_owned();
+    let row: Value = serde_json::from_str(
+        &sqlx::query_scalar::<_, String>(
+            "SELECT json_build_object('u', n.user_id, 'w', n.workspace_id, 's', n.slug, 't', n.title,
+               'b', n.body, 'sha', n.body_sha256 = encode(sha256(convert_to(n.body, 'UTF8')), 'hex'),
+               'r', (SELECT json_agg(json_build_object('a', r.authors, 'o', r.origin, 'w', r.workspace_id, 'b', r.body, 't', r.tick))
+                     FROM note_revisions r WHERE r.note_id = n.id))::text
+             FROM notes n WHERE n.id = $1::uuid",
+        )
+        .bind(&made)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let slug = row["s"].as_str().unwrap();
+    let suffix = slug.strip_prefix("taken-").unwrap();
     assert!(
-        slug.len() == "Taken ".len() + 4 && slug.starts_with("Taken "),
+        suffix.len() == 4
+            && suffix
+                .bytes()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()),
         "{slug}"
     );
-    let made: String = sqlx::query_scalar(
-        "SELECT id::text FROM notes WHERE slug = $1 AND workspace_id = $2::uuid",
-    )
-    .bind(slug)
-    .bind(SPACE)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
     assert_eq!(
-        (
-            body["note"]["id"].as_str(),
-            body["note"]["title"].as_str(),
-            &body["note"]["anchor"]
-        ),
-        (Some(made.as_str()), Some("Taken"), &Value::Null)
+        row,
+        json!({ "u": BOB, "w": SPACE, "s": slug, "t": "Taken", "b": "Taken\n\n", "sha": true,
+                "r": [{ "a": [BOB], "o": "external", "w": SPACE, "b": "Taken\n\n", "t": false }] })
+    );
+    assert_eq!(
+        (body["note"]["title"].as_str(), &body["note"]["anchor"]),
+        (Some("Taken"), &Value::Null)
     );
     assert_eq!(links(PLAIN).await, vec![made]);
 
-    // Node's refusal is answered as Node answers it; nothing is linked.
+    // Its `[[links]]` and `#tags` are the space's edges; a link to a note of
+    // the space is bound to it. A to-do marker on its line comes off.
     let (s, body, _) = w
         .call_json(
             "POST",
             &format!("/api/tasks/{PLAIN}/notes"),
             &bob,
-            &json!({ "title": "Refused" }),
+            &json!({ "title": "- [ ] see [[plan]] #team ^todo-abc123" }),
         )
         .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let made = body["note"]["id"].as_str().unwrap();
+    let edges: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT link_type, to_ref, to_id::text, workspace_id::text FROM knowledge_links
+         WHERE from_id = $1::uuid ORDER BY link_type",
+    )
+    .bind(made)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     assert_eq!(
-        (s, body),
-        (
-            StatusCode::FORBIDDEN,
-            json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })
-        )
+        edges,
+        vec![
+            (
+                "references".into(),
+                "plan".into(),
+                Some(NOTE.into()),
+                Some(SPACE.into())
+            ),
+            ("tagged".into(), "team".into(), None, Some(SPACE.into())),
+        ]
     );
-    assert_eq!(take().len(), 1);
-    assert_eq!(links(PLAIN).await.len(), 1);
-    // Exhaust retries only on 409/exists; server errors and malformed
-    // successes fail immediately. Every failure leaves existing links intact.
+    let (body_text, tags): (String, Vec<String>) =
+        sqlx::query_as("SELECT body, tags FROM notes WHERE id = $1::uuid")
+            .bind(made)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!body_text.contains("^todo-"), "{body_text}");
+    assert_eq!(tags, vec!["team".to_owned()]);
+
+    // A credential template is refused (Node's thrown error, a 500): no note, no link.
     let before_links = links(PLAIN).await;
-    for (title, attempts) in [
-        ("Exhausted", 3),
-        ("Unavailable", 1),
-        ("MissingId", 1),
-        ("WrongIdType", 1),
-    ] {
-        let started = std::time::Instant::now();
-        let (s, _, kind) = w
-            .call_json(
-                "POST",
-                &format!("/api/tasks/{PLAIN}/notes"),
-                &bob,
-                &json!({ "title": title }),
-            )
-            .await;
-        assert_eq!(
-            (s, kind),
-            (StatusCode::INTERNAL_SERVER_ERROR, None),
-            "{title}"
-        );
-        let calls = take();
-        assert_eq!(calls.len(), attempts, "{title}: {calls:?}");
-        for (index, call) in calls.iter().enumerate() {
-            assert_eq!(call["auth"], "Bearer s-bob");
-            assert_eq!(call["ws"], SPACE);
-            assert_eq!(call["body"]["title"], title);
-            assert_eq!(call["body"]["createOnly"], true);
-            let slug = call["body"]["slug"].as_str().unwrap();
-            if index == 0 {
-                assert_eq!(slug, title);
-            } else {
-                let suffix = slug.strip_prefix(&format!("{title} ")).unwrap();
-                assert_eq!(suffix.len(), 4);
-                assert!(
-                    suffix
-                        .bytes()
-                        .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
-                );
-            }
-        }
-        assert_eq!(links(PLAIN).await, before_links);
-        eprintln!(
-            "space note bridge {title}: {attempts} calls in {:?}",
-            started.elapsed()
-        );
-    }
+    let (s, _, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &bob,
+            &json!({ "title": "{{ secret:k }}" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
+    assert_eq!(links(PLAIN).await, before_links);
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM notes WHERE title LIKE '%secret%'")
+            .await
+            .as_deref(),
+        Some("0")
+    );
 
     // Invalid inputs cannot trigger a remote save or alter any link.
     for (input, expected) in [
