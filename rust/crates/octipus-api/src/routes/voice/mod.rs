@@ -10,7 +10,13 @@
 //! carrier media stream) answers [`speech::NOT_PORTED`]: the engines, the
 //! phone reply and the media bridge are 3j-3b-7b's.
 
+mod assistant;
+pub(crate) use assistant::PHONE_CHANNEL;
 mod engines;
+mod media;
+mod media_call;
+#[cfg(test)]
+mod media_parity;
 mod profiles;
 mod reply;
 pub(crate) mod speech;
@@ -1585,15 +1591,7 @@ pub(crate) async fn media_socket(
                 )
                 .await;
             }
-            // ponytail: the media bridge (media-call.ts) is 3j-3b-7b's.
-            Some(call) => {
-                tracing::warn!(
-                    provider,
-                    call,
-                    "voice media stream not served by this process"
-                );
-                answer_and_close(socket, vec![], 1011, speech::NOT_PORTED.into()).await;
-            }
+            Some(call) => media_call::serve(state, socket, provider, call).await,
         }
     });
     res.extensions_mut().insert(RouteKind::Native);

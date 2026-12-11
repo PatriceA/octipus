@@ -106,9 +106,39 @@ pub trait ChatFrames: Send + Sync {
         content: String,
         reply: Box<dyn Fn(Value) + Send + Sync>,
     ) -> BoxFut<'static, ()>;
+
+    /// One spoken turn of a phone call's assistant (`handleMessage(…,
+    /// 'phone', …, { spoken: true })`): the turn's final text.
+    fn phone_turn(
+        self: Arc<Self>,
+        _session_id: String,
+        _user_id: String,
+        _text: String,
+    ) -> BoxFut<'static, Result<String, String>> {
+        Box::pin(async { Err("This agent service does not take phone turns.".to_owned()) })
+    }
 }
 
 impl<F: RootAgentFactory + 'static> ChatFrames for AgentService<F> {
+    fn phone_turn(
+        self: Arc<Self>,
+        session_id: String,
+        user_id: String,
+        text: String,
+    ) -> BoxFut<'static, Result<String, String>> {
+        Box::pin(async move {
+            let opts = octipus_agent::service::MessageOptions {
+                channel: Some(crate::routes::voice::PHONE_CHANNEL.to_owned()),
+                spoken: true,
+                ..Default::default()
+            };
+            self.handle_message(&session_id, &user_id, &text, opts)
+                .await
+                .map(|r| r.response)
+                .map_err(|e| e.to_string())
+        })
+    }
+
     fn chat_send(
         self: Arc<Self>,
         conn: ChatConnection,
@@ -338,6 +368,12 @@ impl Dispatcher {
     #[must_use]
     pub fn permissions(&self) -> &Arc<PermissionManager> {
         &self.permissions
+    }
+
+    /// The process's agent service, once installed.
+    #[must_use]
+    pub fn chat(&self) -> Option<Arc<dyn ChatFrames>> {
+        self.chat.get().cloned()
     }
 
     /// Install the process's agent service for the chat frames.

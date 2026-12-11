@@ -255,35 +255,7 @@ impl Host<'_> {
         telephony::record_turn(call_id, "user", speech);
         let started = Instant::now();
         let sp = Speech::new(self.state).map_err(|e| e.to_string())?;
-        let row = phone_model(&sp).await?;
-        let c = ctx(self.state).await.map_err(|e| e.to_string())?;
-        let (history, own) = telephony::conversation(call_id);
-        // `callPrompt`: the call's own, else `voice.expertPrompt`.
-        let configured = c
-            .get("voice.expertPrompt")
-            .await
-            .map_err(|e| e.to_string())?
-            .as_str()
-            .filter(|p| !p.trim().is_empty())
-            .map(str::to_owned);
-        let prompt = phone_system_prompt(own.or(configured).as_deref());
-        let (temperature, max_tokens) = topic_params(&sp).await?;
-        let mut messages = vec![Message::system(prompt)];
-        messages.extend(history.into_iter().map(|(role, content)| {
-            if role == "assistant" {
-                Message::assistant(content, vec![])
-            } else {
-                Message::user(content)
-            }
-        }));
-        let request = Request {
-            model: row.model_id.clone(),
-            messages,
-            temperature: Some(temperature),
-            max_tokens: Some(max_tokens),
-            ..Request::default()
-        };
-        let provider = provider_for(&sp, &row).await?;
+        let (row, provider, request) = phone_completion(&sp, call_id).await?;
         let result = provider
             .complete(&request)
             .await
@@ -294,6 +266,101 @@ impl Host<'_> {
         tracing::info!(callId = call_id, latencyMs = started.elapsed().as_millis(), model = %row.model_id, endCall = reply.end_call, "Phone reply generated");
         Ok(reply)
     }
+}
+
+/// `phoneCompletion(call)`: the model row, its provider and the request
+/// over the call's history as it stands.
+async fn phone_completion(
+    sp: &Speech<'_>,
+    call_id: &str,
+) -> Result<(ModelConfigRow, Provider, Request), String> {
+    let row = phone_model(sp).await?;
+    let c = ctx(sp.state).await.map_err(|e| e.to_string())?;
+    let (history, own) = telephony::conversation(call_id);
+    // `callPrompt`: the call's own, else `voice.expertPrompt`.
+    let configured = c
+        .get("voice.expertPrompt")
+        .await
+        .map_err(|e| e.to_string())?
+        .as_str()
+        .filter(|p| !p.trim().is_empty())
+        .map(str::to_owned);
+    let prompt = phone_system_prompt(own.or(configured).as_deref());
+    let (temperature, max_tokens) = topic_params(sp).await?;
+    let mut messages = vec![Message::system(prompt)];
+    messages.extend(history.into_iter().map(|(role, content)| {
+        if role == "assistant" {
+            Message::assistant(content, vec![])
+        } else {
+            Message::user(content)
+        }
+    }));
+    let request = Request {
+        model: row.model_id.clone(),
+        messages,
+        temperature: Some(temperature),
+        max_tokens: Some(max_tokens),
+        ..Request::default()
+    };
+    let provider = provider_for(sp, &row).await?;
+    Ok((row, provider, request))
+}
+
+/// One piece of a reply as it is written (`PhoneReplyStream`).
+#[derive(Debug)]
+pub(crate) enum ReplyPiece {
+    Delta(String),
+    /// The reply is complete; `end_call` as the marker said.
+    Done {
+        end_call: bool,
+    },
+    Failed(String),
+}
+
+/// `streamPhoneReply(call)`: the reply to the call's history, streamed with
+/// the end-of-call marker taken out. Not recorded on the history: the reader
+/// knows how much of it the caller heard. Dropping the receiver stops it.
+pub(crate) fn stream_phone_reply(
+    state: Arc<AppState>,
+    call_id: String,
+) -> tokio::sync::mpsc::UnboundedReceiver<ReplyPiece> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let started = Instant::now();
+        let mut filter = super::media::EndCallFilter::default();
+        let run = async {
+            let sp = Speech::new(&state).map_err(|e| e.to_string())?;
+            let (row, provider, request) = phone_completion(&sp, &call_id).await?;
+            let mut stream = provider.stream(&request).await.map_err(|e| e.to_string())?;
+            let result = octipus_models::collect(&mut stream, &request, |d| {
+                let clean = filter.push(d);
+                if !clean.is_empty() {
+                    let _ = tx.send(ReplyPiece::Delta(clean));
+                }
+            })
+            .await
+            .map_err(|e| e.to_string());
+            if let Ok(done) = &result {
+                record_chat_usage(&sp, &row, done).await;
+            }
+            result.map(|_| row.model_id)
+        };
+        let piece = match run.await {
+            Ok(model) => {
+                let tail = filter.flush();
+                if !tail.is_empty() {
+                    let _ = tx.send(ReplyPiece::Delta(tail));
+                }
+                tracing::info!(callId = %call_id, latencyMs = started.elapsed().as_millis(), %model, endCall = filter.end_call, "Phone reply streamed");
+                ReplyPiece::Done {
+                    end_call: filter.end_call,
+                }
+            }
+            Err(e) => ReplyPiece::Failed(e),
+        };
+        let _ = tx.send(piece);
+    });
+    rx
 }
 
 impl FlowHost for Host<'_> {
