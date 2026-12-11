@@ -87,7 +87,9 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         .unwrap()
         .to_owned();
     let url = format!("postgres://postgres:{PASSWORD}@127.0.0.1:{port}/octipus");
-    let deadline = Instant::now() + Duration::from_mins(1);
+    // Three minutes: a full gate beside other lanes' gates (load average
+    // above 100) has kept a fresh container from answering for over 60 s.
+    let deadline = Instant::now() + Duration::from_mins(3);
     let pool = loop {
         let ready = Command::new("docker")
             .args([
@@ -106,7 +108,7 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         if ready && let Ok(pool) = PgPool::connect(&url).await {
             break pool;
         }
-        assert!(Instant::now() < deadline, "Postgres not ready in 60 s");
+        assert!(Instant::now() < deadline, "Postgres not ready in 180 s");
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
     let migrations = octipus_db::read_migrations(&repo().join("src/db/migrations")).unwrap();
