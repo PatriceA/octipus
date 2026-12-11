@@ -250,6 +250,9 @@ async fn env() -> Env {
     .execute(&db)
     .await
     .unwrap();
+    // One transaction: `now()` is its start time, so the 1 s steps below
+    // order the rows even when a loaded host spaces the inserts > 1 s apart.
+    let mut tx = db.begin().await.unwrap();
     for (n, (id, user, path, name, package, dep)) in repos.into_iter().enumerate() {
         let deps = dep.map_or_else(
             || json!([]),
@@ -266,10 +269,11 @@ async fn env() -> Env {
         .bind(package)
         .bind(deps.to_string())
         .bind(f64::from(u32::try_from(n).unwrap()))
-        .execute(&db)
+        .execute(&mut *tx)
         .await
         .unwrap();
     }
+    tx.commit().await.unwrap();
     Env {
         _pg: pg,
         db,

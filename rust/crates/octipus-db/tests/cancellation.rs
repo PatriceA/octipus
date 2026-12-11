@@ -234,7 +234,7 @@ fn unspawnable_removal_falls_back_to_reaper() {
 /// and disarming. Fake sleep records backoff without a wall-clock dependency.
 #[test]
 fn reaper_retry_budget_and_exit_status() {
-    for failures in [0, 1, 4, 5, -1] {
+    for failures in [0, 1, 59, 60, -1] {
         let scratch = tempfile::tempdir().unwrap();
         for (name, script) in [
             (
@@ -291,10 +291,13 @@ fn reaper_retry_probe() {
         return;
     }
     let status = reaper.fire().expect("reaper did not exit");
-    assert_eq!(status.code(), Some(i32::from(failures >= 5)));
+    assert_eq!(status.code(), Some(i32::from(failures >= 60)));
     let calls = std::fs::read_to_string(scratch.join("docker.calls")).unwrap();
     let calls: Vec<_> = calls.lines().collect();
-    assert_eq!(calls.len(), usize::try_from((failures + 1).min(5)).unwrap());
+    assert_eq!(
+        calls.len(),
+        usize::try_from((failures + 1).min(60)).unwrap()
+    );
     for call in calls {
         assert_eq!(call, format!("rm -f -v {name}"));
     }
@@ -305,7 +308,7 @@ fn reaper_retry_probe() {
         let sleeps = std::fs::read_to_string(sleeps).unwrap();
         assert_eq!(
             sleeps.lines().count(),
-            usize::try_from(failures.min(4)).unwrap()
+            usize::try_from(failures.min(59)).unwrap()
         );
         assert!(sleeps.lines().all(|seconds| seconds == "2"));
     }
@@ -357,11 +360,13 @@ fn kill_child_holding(kind: &str) {
     kill_group(&mut child);
     eprintln!("{kind} child killed; waiting for its reaper to remove {name}");
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // Above the reaper's retry budget (60 tries, 2 s apart): concurrent gate
+    // runs stall the daemon well past 30 s.
+    let deadline = Instant::now() + Duration::from_mins(4);
     while exists("container", &name) {
         assert!(
             Instant::now() < deadline,
-            "{name} still exists 30 s after its run was killed"
+            "{name} still exists 4 min after its run was killed"
         );
         std::thread::sleep(Duration::from_millis(250));
     }
