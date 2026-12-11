@@ -291,6 +291,32 @@ fn same_prefix(a: u128, b: u128, prefix: u32, bits: u32) -> bool {
     shift >= bits || (a >> shift) == (b >> shift)
 }
 
+/// `hostPatternProblem`: why `pattern` is not a host rule (`*`, an exact
+/// host or IP literal, or `*.` and a name), `None` when it is one.
+#[must_use]
+pub fn host_pattern_problem(pattern: &str) -> Option<String> {
+    if pattern == "*" {
+        return None;
+    }
+    let rest = pattern.strip_prefix("*.");
+    if rest.unwrap_or(pattern).contains('*') {
+        return Some(format!(
+            "\"{pattern}\": a wildcard is only \"*\" (every host) or a leading \"*.\" (subdomains)"
+        ));
+    }
+    let Some(host) = canonical_host(rest.unwrap_or(pattern)) else {
+        return Some(format!("\"{pattern}\" is not a host name or IP address"));
+    };
+    (rest.is_some() && ip_family(&host) != 0)
+        .then(|| format!("\"{pattern}\": an IP address has no subdomains; use a cidr rule"))
+}
+
+/// `parseCidr(cidr) !== null`.
+#[must_use]
+pub fn is_cidr(cidr: &str) -> bool {
+    parse_cidr(cidr).is_some()
+}
+
 /// `parseCidr`: `203.0.113.0/24`, `2001:db8::/32`; an IPv6 range in the
 /// IPv4-mapped, -compatible or 6to4 space as the IPv4 range it stands for.
 fn parse_cidr(cidr: &str) -> Option<Range> {

@@ -852,13 +852,16 @@ mod qa_tests {
     use super::*;
 
     #[test]
-    fn settings_percent_handover_is_limited_to_address_lists() {
+    fn settings_percent_values_stay_native() {
         let reg = registry().unwrap();
         for key in ["security.trustedProxies", "federation.lanCidrs"] {
-            for value in [json!(["fe80::1%eth0"]), json!(["127.0.0.1", "%"])] {
-                assert!(node_writes(reg, key, &value), "{key} {value}");
-            }
-            for value in [json!([]), json!(["127.0.0.1"]), json!([1, "%"])] {
+            for value in [
+                json!(["fe80::1%eth0"]),
+                json!(["127.0.0.1", "%"]),
+                json!([]),
+                json!(["127.0.0.1"]),
+                json!([1, "%"]),
+            ] {
                 assert!(!node_writes(reg, key, &value), "{key} {value}");
             }
         }
