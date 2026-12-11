@@ -148,6 +148,71 @@ fn explicit_null_runtime_and_entry_are_field_errors_not_absent() {
 }
 
 #[test]
+fn unicode_length_counts_code_points_before_reporting_path_shape() {
+    for (count, too_long) in [(147, false), (295, false), (296, true)] {
+        let entry = format!("{}.wasm", "😀".repeat(count));
+        let problems = runtime_problems(&manifest(&entry));
+        assert_eq!(problems.len(), if too_long { 2 } else { 1 });
+        if too_long {
+            assert_eq!(
+                problems[0],
+                "Too big: expected string to have <=300 characters"
+            );
+        }
+        assert!(
+            problems
+                .last()
+                .unwrap()
+                .starts_with("entry: a relative path")
+        );
+    }
+}
+
+#[test]
+fn invalid_runtime_keeps_entry_problems_but_skips_cross_field_checks() {
+    let mut m = manifest("../echo.wasm");
+    m["runtime"] = json!("deno");
+    m.as_object_mut().unwrap().remove("tools");
+    let problems = runtime_problems(&m);
+    assert_eq!(problems.len(), 3);
+    assert_eq!(
+        problems[0],
+        "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\""
+    );
+    assert!(problems[1].starts_with("entry: a relative path"));
+    assert_eq!(problems[2], "entry: no . or .. segments");
+    m["entry"] = Value::Null;
+    assert_eq!(
+        runtime_problems(&m),
+        [
+            "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+            "Invalid input: expected string, received null",
+        ]
+    );
+}
+
+#[test]
+fn dotfile_component_suffix_stays_independent_of_path_shape() {
+    for entry in [".wasm", "dir/.wasm"] {
+        let mut m = manifest(entry);
+        let problems = runtime_problems(&m);
+        // Unsafe path remains refused; its suffix still satisfies wasm refinement.
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("entry: a relative path"));
+        m["runtime"] = json!("in-process");
+        m["name"] = json!("echo");
+        m.as_object_mut().unwrap().remove("tools");
+        assert_eq!(
+            runtime_problems(&m),
+            [
+                problems[0].clone(),
+                "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)".to_owned(),
+            ]
+        );
+    }
+}
+
+#[test]
 fn manifest_validation_benchmark() {
     let m = manifest("dist/echo.wasm");
     let start = Instant::now();

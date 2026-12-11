@@ -79,10 +79,9 @@ static ENTRY_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 const ENTRY_SHAPE: &str = "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)";
 
 /// Whether `entry` names a component. Case-sensitive like Node's `endsWith('.wasm')`.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // Wire parity, including dotfiles.
 fn is_wasm(entry: &str) -> bool {
-    std::path::Path::new(entry)
-        .extension()
-        .is_some_and(|x| x == "wasm")
+    entry.ends_with(".wasm")
 }
 
 /// zod's name for the JSON type of `v`, as in "received null".
@@ -108,8 +107,8 @@ fn entry_field_problems(entry: &Value) -> Result<Vec<String>, String> {
         ));
     };
     let mut out = Vec::new();
-    // zod counts UTF-16 code units.
-    if e.encode_utf16().count() > 300 {
+    // The pinned zod version measures strings in Unicode code points.
+    if e.chars().count() > 300 {
         out.push("Too big: expected string to have <=300 characters".to_owned());
     }
     if !ENTRY_RE.as_ref().is_some_and(|re| re.is_match(e)) {
@@ -127,23 +126,25 @@ fn entry_field_problems(entry: &Value) -> Result<Vec<String>, String> {
 /// on `entry` does not.
 #[must_use]
 pub fn runtime_problems(manifest: &Value) -> Vec<String> {
-    let Some(runtime) = PluginRuntime::of(manifest) else {
-        let allowed: Vec<String> = PLUGIN_RUNTIMES
-            .iter()
-            .map(|r| format!("\"{}\"", r.as_str()))
-            .collect();
-        return vec![format!(
-            "Invalid option: expected one of {}",
-            allowed.join("|")
-        )];
-    };
+    let runtime = PluginRuntime::of(manifest);
+    let mut out = Vec::new();
+    if runtime.is_none() {
+        out.push("Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"".to_owned());
+    }
     // Like zod's `.optional()`, only an absent field is "not given"; an explicit
     // `null` is a value and fails the field check.
     let entry = manifest.get("entry");
-    let mut out = match entry.map(entry_field_problems) {
-        None => Vec::new(),
-        Some(Ok(found)) => found,
-        Some(Err(type_failure)) => return vec![type_failure],
+    match entry.map(entry_field_problems) {
+        None => {}
+        Some(Ok(found)) => out.extend(found),
+        Some(Err(type_failure)) => {
+            out.push(type_failure);
+            return out;
+        }
+    }
+    // Zod collects every field problem before skipping object refinements.
+    let Some(runtime) = runtime else {
+        return out;
     };
     let entry = entry.and_then(Value::as_str);
     let has = |field: &str| manifest.get(field).is_some_and(|v| !v.is_null());

@@ -131,9 +131,75 @@ fn vectors() -> Vec<Value> {
 #[test]
 fn rust_and_node_accept_and_refuse_the_same_runtime_manifests() {
     let vectors = vectors();
+    assert_node_parity(&vectors);
+    // The original set exercises both outcomes.
+    assert!(vectors.iter().any(|m| runtime_problems(m).is_empty()));
+    assert!(vectors.iter().any(|m| !runtime_problems(m).is_empty()));
+}
+
+#[test]
+fn path_boundaries_match_node_for_every_runtime() {
+    let entries = [
+        ".wasm".to_owned(),
+        "dir/.wasm".to_owned(),
+        "echo.wasm\n".to_owned(),
+        "echo.wasm\r".to_owned(),
+        "echo.wasm\r\n".to_owned(),
+        "echo.wasm\u{2028}".to_owned(),
+        "echo.wasm\u{2029}".to_owned(),
+        "echo.wasm\0".to_owned(),
+        "dir//echo.wasm".to_owned(),
+        "_echo.wasm".to_owned(),
+        "0.wasm".to_owned(),
+        "echo..wasm".to_owned(),
+        "dir/./echo.wasm".to_owned(),
+        format!("{}echo.wasm", "d/".repeat(10)),
+        format!("{}echo.wasm", "d/".repeat(11)),
+        // Pinned zod counts code points, even across the UTF-16 300-unit limit.
+        format!("{}a.wasm", "😀".repeat(147)),
+        format!("{}aa.wasm", "😀".repeat(147)),
+        format!("{}.wasm", "😀".repeat(295)),
+        format!("{}.wasm", "😀".repeat(296)),
+    ];
+    let mut cases = Vec::new();
+    for base in [fixture(), in_process(&[]), wasm(&[])] {
+        for entry in &entries {
+            cases.push(with(base.clone(), &[("entry", json!(entry))]));
+        }
+    }
+    assert_node_parity(&cases);
+}
+
+#[test]
+fn multiple_invalid_runtime_fields_keep_all_node_errors_in_order() {
+    let mut cases = Vec::new();
+    for runtime in [
+        Value::Null,
+        json!(false),
+        json!(5),
+        json!({}),
+        json!([]),
+        json!("deno"),
+    ] {
+        for entry in [
+            Value::Null,
+            json!(false),
+            json!("../echo.wasm"),
+            json!(format!("{}.wasm", "a".repeat(296))),
+        ] {
+            let mut m = wasm(&[("tools", Value::Null)]);
+            m["runtime"] = runtime.clone();
+            m["entry"] = entry;
+            cases.push(m);
+        }
+    }
+    assert_node_parity(&cases);
+}
+
+fn assert_node_parity(vectors: &[Value]) {
     let out = Command::new(root().join("node_modules/.bin/tsx"))
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugin-runtime-peer.ts"))
-        .arg(Value::Array(vectors.clone()).to_string())
+        .arg(serde_json::to_string(vectors).unwrap())
         .env("TSX_TSCONFIG_PATH", root().join("tsconfig.json"))
         .output()
         .expect("the repository's node_modules (tsx) is required");
@@ -156,6 +222,8 @@ fn rust_and_node_accept_and_refuse_the_same_runtime_manifests() {
         }
     }
     assert!(diffs.is_empty(), "{}", diffs.join("\n"));
-    // The set exercises both outcomes.
-    assert!(node.iter().any(Vec::is_empty) && node.iter().any(|p| !p.is_empty()));
+    eprintln!(
+        "{} manifest vectors: zero Node/Rust differences",
+        vectors.len()
+    );
 }
