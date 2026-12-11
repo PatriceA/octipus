@@ -346,15 +346,24 @@ impl LocalEngine {
     }
 
     /// `stopLocalEngine()`: kill the running engine and wait for its exit.
+    /// A start in progress finishes first and is then stopped.
     pub async fn stop(&self) {
+        self.stop_while(async {}).await;
+    }
+
+    /// Stop the engine, then run `f` before any new start can begin.
+    pub async fn stop_while<T>(&self, f: impl Future<Output = T>) -> T {
+        let _starts = self.start_lock.lock().await;
         self.idle_gen.fetch_add(1, Ordering::SeqCst);
         let current = lock(&self.state).running.take();
-        let Some(mut current) = current else { return };
-        current.stopping.store(true, Ordering::SeqCst);
-        if let Some(kill) = current.kill.take() {
-            let _ = kill.send(());
+        if let Some(mut current) = current {
+            current.stopping.store(true, Ordering::SeqCst);
+            if let Some(kill) = current.kill.take() {
+                let _ = kill.send(());
+            }
+            let _ = current.exited.wait_for(Option::is_some).await;
         }
-        let _ = current.exited.wait_for(Option::is_some).await;
+        f.await
     }
 
     #[allow(clippy::too_many_lines)]

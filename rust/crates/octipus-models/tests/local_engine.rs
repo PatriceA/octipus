@@ -34,6 +34,10 @@ if '--version' in a:
 model = a[a.index('-m') + 1]
 port = int(a[a.index('--port') + 1])
 head = open(model, 'rb').read(32).split(b'\n')[0].decode()
+if head.startswith('slow '):
+    import time
+    time.sleep(1)
+    head = head[5:]
 if head == 'crash':
     print('fake engine: crashing', file=sys.stderr)
     sys.exit(3)
@@ -219,6 +223,8 @@ struct FakeRows {
     registered: Mutex<Vec<EngineRow>>,
     holder: Mutex<Option<String>>,
     removed: Mutex<u32>,
+    /// `remove_all` never answers (a cancelled removal).
+    hang: std::sync::atomic::AtomicBool,
 }
 
 impl EngineRows for FakeRows {
@@ -229,6 +235,9 @@ impl EngineRows for FakeRows {
         Ok(h.get_or_insert(name.clone()) == &name)
     }
     async fn remove_all(&self) -> Result<Vec<String>, String> {
+        if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         *self.removed.lock().unwrap() += 1;
         let names = self
             .registered
@@ -641,6 +650,45 @@ async fn cancelled_embedding_releases_its_in_flight_slot() {
     .await;
     engine.stop().await;
     assert!(idle.is_ok(), "cancelled request must not keep engine busy");
+}
+
+#[tokio::test]
+async fn stop_during_a_pending_start_leaves_no_engine_running() {
+    if !supported() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = EnginePaths::new(tmp.path().join("models"));
+    place_engine(&paths);
+    place_model(&paths, "embeddinggemma-2", "slow dims=768", false);
+    let engine = LocalEngine::new(paths, None);
+    let starter = engine.clone();
+    let start = tokio::spawn(async move { starter.ensure("embeddinggemma-2").await });
+    // The process is spawned and not yet healthy (the fake sleeps 1 s).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    engine.stop().await;
+    let outcome = start.await.unwrap();
+    let running = engine.status().running;
+    engine.stop().await;
+    outcome.unwrap();
+    assert!(!running, "a stop must not miss an engine that was starting");
+}
+
+#[tokio::test]
+async fn cancelled_removal_releases_the_install_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = LocalEngine::new(EnginePaths::new(tmp.path().join("models")), None);
+    let rows = Arc::new(FakeRows::default());
+    rows.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    let installer = Installer::new(engine, rows.clone(), Sources::default());
+    let cancelled = tokio::time::timeout(Duration::from_millis(100), installer.remove()).await;
+    assert!(cancelled.is_err(), "the removal hangs until cancelled");
+    rows.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+    let removed = tokio::time::timeout(Duration::from_secs(5), installer.remove())
+        .await
+        .expect("a removal after a cancelled one must not wait");
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(installer.wait().await.is_none());
 }
 
 #[tokio::test]

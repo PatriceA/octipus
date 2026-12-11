@@ -154,6 +154,29 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// Holds the install lock; dropping it, also with a cancelled caller's
+/// future, frees the lock and fails a job left unfinished.
+struct RunGuard {
+    state: Arc<Mutex<JobState>>,
+    done: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        {
+            let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            s.running = false;
+            if let Some(j) = s.current.as_mut().filter(|j| j.finished_at.is_none()) {
+                j.stage = Stage::Error;
+                j.error = Some("The install was cancelled".into());
+                j.status_text = "Install failed".into();
+                j.finished_at = Some(now_ms());
+            }
+        }
+        self.done.notify_waiters();
+    }
+}
+
 fn exe() -> String {
     format!(
         "{}{}",
@@ -200,9 +223,12 @@ impl<R: EngineRows> Installer<R> {
         }
     }
 
-    fn finish(&self) {
-        self.st().running = false;
-        self.done.notify_waiters();
+    /// Call with `running` just set.
+    fn guard(&self) -> RunGuard {
+        RunGuard {
+            state: self.state.clone(),
+            done: self.done.clone(),
+        }
     }
 
     /// `startLocalEngineInstall(ownerId, modelId, onUpdate, { gpu })`.
@@ -275,7 +301,9 @@ impl<R: EngineRows> Installer<R> {
             job
         };
         let this = self.clone();
+        let running = self.guard();
         tokio::spawn(async move {
+            let _running = running;
             let update = |f: &dyn Fn(&mut LocalEngineJob)| {
                 let snapshot = {
                     let mut s = this.st();
@@ -320,7 +348,6 @@ impl<R: EngineRows> Installer<R> {
                     });
                 }
             }
-            this.finish();
         });
         Ok(job)
     }
@@ -758,6 +785,7 @@ impl<R: EngineRows> Installer<R> {
                 finished_at: None,
             });
         }
+        let _running = self.guard();
         let set = |f: &dyn Fn(&mut LocalEngineJob)| {
             if let Some(j) = self.st().current.as_mut() {
                 f(j);
@@ -788,7 +816,6 @@ impl<R: EngineRows> Installer<R> {
                 j.finished_at = Some(now_ms());
             }),
         }
-        self.finish();
         outcome.map(|_| true)
     }
 
@@ -806,21 +833,23 @@ impl<R: EngineRows> Installer<R> {
             }
             s.running = true;
         }
-        let work = async {
-            self.engine.stop().await;
-            let removed = self.rows.remove_all().await?;
-            let paths = self.engine.paths();
-            let _ = tokio::fs::remove_dir_all(paths.engines_root()).await;
-            for m in &manifest().models {
-                let _ = tokio::fs::remove_dir_all(paths.model_dir(m)).await;
-            }
-            Ok::<_, String>(removed)
-        }
-        .await;
+        let _running = self.guard();
+        // No engine start can begin until the rows and files are gone.
+        let work = self
+            .engine
+            .stop_while(async {
+                let removed = self.rows.remove_all().await?;
+                let paths = self.engine.paths();
+                let _ = tokio::fs::remove_dir_all(paths.engines_root()).await;
+                for m in &manifest().models {
+                    let _ = tokio::fs::remove_dir_all(paths.model_dir(m)).await;
+                }
+                Ok::<_, String>(removed)
+            })
+            .await;
         if work.is_ok() {
             self.st().current = None;
         }
-        self.finish();
         work.map_err(LocalEngineError::Invalid)
     }
 }
