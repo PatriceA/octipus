@@ -84,7 +84,7 @@ fn not_found() -> Reply {
 }
 
 /// `assertLocalUsername`: the `InvalidUsernameError` message for a reserved name.
-fn local_username_error(username: &str) -> Option<&'static str> {
+pub(crate) fn local_username_error(username: &str) -> Option<&'static str> {
     username
         .trim_start_matches(js::js_space)
         .starts_with('~')
