@@ -233,7 +233,26 @@ export async function startStack(label: string, extraEnv: Record<string, string>
   }
 }
 
+/**
+ * Node's static `ollama` capability probe (src/capabilities/service.ts) fetches this URL at boot with a 2 s timeout.
+ * The baseline was recorded with the host's Ollama reachable; when it is not, the row reads `available: false`,
+ * `reason: "fetch failed"` and every recording's `capabilities` digest differs (docs/handoffs/c3815e7e.md).
+ * ponytail: checks reachability once per run; a probe slower than 2 s inside the backend can still flip the row.
+ */
+export async function requireOllama(url = 'http://localhost:11434/api/tags'): Promise<void> {
+  let detail: string;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
+    if (res.status < 500) return;
+    detail = `HTTP ${res.status}`;
+  } catch (err) {
+    detail = (err as Error).message;
+  }
+  throw new Error(`Ollama at ${url} is unreachable (${detail}): the baseline's capabilities rows need it running before recording`);
+}
+
 export async function record(outDir: string): Promise<{ failedScenarios: string[] }> {
+  await requireOllama();
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
 
