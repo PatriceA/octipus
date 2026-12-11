@@ -7,11 +7,56 @@
 #![allow(clippy::type_complexity)]
 
 pub mod backup;
+pub mod doctor;
 pub mod embeddings;
+pub mod ops;
+pub mod setup;
 pub mod vault_rotation;
+
+use std::path::Path;
 
 use octipus_core::config::Env;
 use sqlx::PgPool;
+
+pub use ops::OpsCommand;
+
+/// Subcommands that need no database: `bin/octi`'s process control,
+/// `doctor` and `setup`.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum CliCommand {
+    #[command(flatten)]
+    Ops(OpsCommand),
+    /// Environment health check (`scripts/doctor.ts`): `--json` for scripts.
+    Doctor {
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        args: Vec<String>,
+    },
+    /// First-run setup, non-interactive (`scripts/setup-wizard.ts`):
+    /// `--non-interactive`, `--remote <url>`, `OCTIPUS_SETUP_*`.
+    Setup {
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        args: Vec<String>,
+    },
+}
+
+impl CliCommand {
+    /// Run in `project` (the install directory: its `.env`, `personas/`,
+    /// `bin/octi`); `env` is the process environment over that `.env`.
+    /// Returns the exit code.
+    pub async fn run(&self, project: &Path, env: &Env) -> i32 {
+        match self {
+            Self::Ops(cmd) => match ops::Ctx::new(project, env) {
+                Ok(ctx) => cmd.run(&ctx).await,
+                Err(e) => {
+                    eprintln!("{e}");
+                    1
+                }
+            },
+            Self::Doctor { args } => doctor::main(project, env, args).await,
+            Self::Setup { args } => setup::main(project, env, args).await,
+        }
+    }
+}
 
 pub use backup::BackupCommand;
 pub use vault_rotation::RotateArgs;

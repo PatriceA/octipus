@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 octipus-core.workspace = true
@@ -21,6 +22,8 @@ sqlx = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["process", "fs"] }
 tracing.workspace = true
 url = "2"
+# The base persona check reads personas/octipus.yaml as js-yaml does.
+yaml-rust2 = "0.13"
 
 [dev-dependencies]
 octipus-db.workspace = true

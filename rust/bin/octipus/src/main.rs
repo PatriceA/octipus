@@ -59,6 +59,8 @@ enum Command {
     },
     #[command(flatten)]
     Db(octipus_cli::DbCommand),
+    #[command(flatten)]
+    Cli(octipus_cli::CliCommand),
 }
 
 #[tokio::main]
@@ -69,11 +71,19 @@ async fn main() -> anyhow::Result<()> {
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
+    // Process control, doctor and setup read their own settings and print
+    // their own output; a broken configuration is what doctor reports.
+    if let Command::Cli(command) = &cli.command {
+        std::process::exit(command.run(&cwd, &env).await);
+    }
     let required: &[Requirement] = match cli.command {
         Command::Serve => &[Requirement::Upstream],
         Command::Migrate { .. } | Command::Seed => &[Requirement::DatabaseUrl],
         Command::Db(ref c) if c.needs_database() => &[Requirement::DatabaseUrl],
-        Command::Db(_) | Command::CliShellGuard | Command::ImportPglite { .. } => &[],
+        Command::Db(_)
+        | Command::Cli(_)
+        | Command::CliShellGuard
+        | Command::ImportPglite { .. } => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
@@ -82,6 +92,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
+        Command::Cli(_) => Ok(()),
         Command::Db(command) => {
             let code = db_command(&command, &config, &env).await?;
             std::process::exit(code)
