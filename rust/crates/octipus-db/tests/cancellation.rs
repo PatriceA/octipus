@@ -357,16 +357,15 @@ fn kill_child_holding(kind: &str) {
     kill_group(&mut child);
     eprintln!("{kind} child killed; waiting for its reaper to remove {name}");
 
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while exists("container", &name) {
+    // Two minutes: a daemon under full-gate load beside other lanes (load
+    // average ~100) stalled the reaper's `docker rm` past 30 s twice.
+    let deadline = Instant::now() + Duration::from_mins(2);
+    while exists("container", &name) || volumes.iter().any(|v| exists("volume", v)) {
         assert!(
             Instant::now() < deadline,
-            "{name} still exists 30 s after its run was killed"
+            "{name} or its volumes {volumes:?} still exist 120 s after its run was killed"
         );
         std::thread::sleep(Duration::from_millis(250));
-    }
-    for v in volumes {
-        assert!(!exists("volume", v), "volume {v} of {name} left behind");
     }
 }
 
@@ -394,9 +393,10 @@ fn detached_gate_survives_caller() {
     kill_group(&mut caller);
     assert!(!dir.join("exit").exists(), "gate finished before the kill");
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // The run's docker cleanup alone took 10-17 s at load average ~80.
+    let deadline = Instant::now() + Duration::from_mins(2);
     while !dir.join("exit").exists() {
-        assert!(Instant::now() < deadline, "no exit status after 30 s");
+        assert!(Instant::now() < deadline, "no exit status after 120 s");
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(
