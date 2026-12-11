@@ -243,9 +243,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     let node = has_nul(&parts.uri, &bytes)
         || match group {
             Group::Notifications => false,
-            Group::Settings => {
-                settings::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
-            }
+            Group::Settings => settings::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Persona => persona::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Notes => {
                 notes::to_node(

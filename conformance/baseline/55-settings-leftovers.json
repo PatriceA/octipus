@@ -1,0 +1,4073 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/n8n.url",
+   "request": {
+    "value": "not a url"
+   },
+   "response": {
+    "error": "Invalid value for n8n.url: Invalid URL"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/ollama.url",
+   "request": {
+    "value": ""
+   },
+   "response": {
+    "error": "Invalid value for ollama.url: Invalid URL"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/litellm.proxyUrl",
+   "request": {
+    "value": "https://"
+   },
+   "response": {
+    "error": "Invalid value for litellm.proxyUrl: Invalid URL"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/agent.evidenceHooks",
+   "request": {
+    "value": [
+     {
+      "command": "npm test",
+      "name": "test",
+      "root": "/repo"
+     },
+     {
+      "command": "npm test",
+      "name": "test",
+      "root": "/repo"
+     }
+    ]
+   },
+   "response": {
+    "error": "Invalid value for agent.evidenceHooks: Hook names must be unique within a project folder"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/skills.registries",
+   "request": {
+    "value": [
+     {
+      "name": "r",
+      "url": "https://r.example/index.json"
+     },
+     {
+      "name": "R",
+      "url": "https://r.example/index.json"
+     }
+    ]
+   },
+   "response": {
+    "error": "Invalid value for skills.registries: the registry name \"R\" is used twice; registry names are unique"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/security.egressPolicy",
+   "request": {
+    "value": {
+     "rules": [
+      {
+       "action": "allow",
+       "host": "*.10.0.0.1"
+      }
+     ]
+    }
+   },
+   "response": {
+    "error": "Invalid value for security.egressPolicy: \"*.10.0.0.1\": an IP address has no subdomains; use a cidr rule"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/security.cliKubeconfigs",
+   "request": {
+    "value": [
+     {
+      "context": "c",
+      "path": "k",
+      "resolvedPath": "/k",
+      "userId": "u"
+     }
+    ]
+   },
+   "response": {
+    "error": "Invalid value for security.cliKubeconfigs: Invalid string: must start with \"/\""
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/security.cliRuntimes",
+   "request": {
+    "value": [
+     {
+      "name": "-x",
+      "path": "/x",
+      "resolvedPath": "/x"
+     }
+    ]
+   },
+   "response": {
+    "error": "Invalid value for security.cliRuntimes: Invalid string: must match pattern /^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/security.companionMaintenance",
+   "request": {
+    "value": {
+     "enabled": true
+    }
+   },
+   "response": {
+    "error": "Invalid value for security.companionMaintenance: Choose an owner and at least one maintenance directory"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/plugins.trustedPublishers",
+   "request": {
+    "value": [
+     {
+      "name": "p",
+      "notAfter": "2027-02-30",
+      "publicKey": "k"
+     }
+    ]
+   },
+   "response": {
+    "error": "Invalid value for plugins.trustedPublishers: not a real date"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/plugins.registries",
+   "request": {
+    "value": [
+     {
+      "name": " Marketplace ",
+      "url": "https://r.example/index.json"
+     }
+    ]
+   },
+   "response": {
+    "error": "Invalid value for plugins.registries: \"marketplace\" is reserved for the built-in Octipus marketplace; name the registry otherwise"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/plugins.marketplace",
+   "request": {
+    "value": {
+     "url": "https://u@m.example/"
+    }
+   },
+   "response": {
+    "error": "Invalid value for plugins.marketplace: no fragment and no credentials in the marketplace URL"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/security.trustedProxies",
+   "request": {
+    "value": [
+     "fe80::1%_x"
+    ]
+   },
+   "response": {
+    "error": "Invalid value for security.trustedProxies: must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/federation.lanCidrs",
+   "request": {
+    "value": [
+     "fe80::1%"
+    ]
+   },
+   "response": {
+    "error": "Invalid value for federation.lanCidrs: must be an IP address or a CIDR range (e.g. 192.168.1.0/24)"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/n8n.url",
+   "request": {
+    "value": " http://127.0.0.1:5678\t"
+   },
+   "response": {
+    "key": "n8n.url",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/n8n.url",
+   "request": null,
+   "response": {
+    "category": "integrations",
+    "defaultValue": "",
+    "description": "N8N service URL",
+    "isSecret": false,
+    "key": "n8n.url",
+    "value": " http://127.0.0.1:5678\t",
+    "valueType": "string"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/agent.evidenceHooks",
+   "request": {
+    "value": [
+     {
+      "command": "  npm test  ",
+      "name": "test",
+      "root": "/repo"
+     }
+    ]
+   },
+   "response": {
+    "key": "agent.evidenceHooks",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/agent.evidenceHooks",
+   "request": null,
+   "response": {
+    "category": "agent",
+    "defaultValue": [],
+    "description": "Project evidence hooks: [{\"name\":\"test\",\"command\":\"npm test\",\"root\":\"/abs/project\",\"timeoutMs\":120000}]. A hook applies to every pipeline run whose working folder is root or contains it (in a whole-workspace session, every project's hooks run), and runs in root, argv only and under the shell tool's permission and sandbox, before the pipeline accepts a deliverable. A failing hook sends the work back for repair; still failing after the repair limit, the run fails.",
+    "isSecret": false,
+    "key": "agent.evidenceHooks",
+    "value": [
+     {
+      "command": "  npm test  ",
+      "name": "test",
+      "root": "/repo"
+     }
+    ],
+    "valueType": "json"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/skills.registries",
+   "request": {
+    "value": [
+     {
+      "name": "r",
+      "url": " https://r.example/index.json "
+     }
+    ]
+   },
+   "response": {
+    "key": "skills.registries",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/skills.registries",
+   "request": null,
+   "response": {
+    "category": "skills",
+    "defaultValue": [],
+    "description": "Skill registries to browse on the Skills page: [{ \"name\": \"...\", \"url\": \"https://.../skills/index.json\", \"publishers\": [\"<name in plugins.trustedPublishers>\"] }]. None by default: no registry is contacted unless listed here. A bundle installs from a registry only after a preview, when its bytes match the index digest and it carries a valid signature by a key of one of that registry's publishers (docs/SKILL-EXCHANGE.md#registries).",
+    "isSecret": false,
+    "key": "skills.registries",
+    "value": [
+     {
+      "name": "r",
+      "url": " https://r.example/index.json "
+     }
+    ],
+    "valueType": "json"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/security.egressPolicy",
+   "request": {
+    "value": {
+     "default": "allow",
+     "rules": [
+      {
+       "action": "allow",
+       "cidr": "::ffff:10.0.0.0/104"
+      }
+     ],
+     "tools": {
+      "shell": {}
+     }
+    }
+   },
+   "response": {
+    "key": "security.egressPolicy",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/security.egressPolicy",
+   "request": null,
+   "response": {
+    "category": "security",
+    "defaultValue": {
+     "default": "allow",
+     "requireEnforcement": false,
+     "roles": {},
+     "rules": [],
+     "tools": {}
+    },
+    "description": "What tools may reach on the network: { default: allow|deny, rules: [{ action: allow|deny, host: \"api.example.com\" | \"*.example.com\" | IP, or cidr: \"203.0.113.0/24\", ports?: [443], schemes?: [\"https\"], note? }], tools: { <toolId or plugin:<name>>: { default?, rules } }, roles: { <role>: { default?, rules } }, requireEnforcement }. Deny wins; private and metadata addresses stay blocked whatever it says. Applies to web fetch, browser pages, sandboxed shell network (through the egress proxy) and plugin packages. See docs/EGRESS-POLICY.md; status at GET /api/settings/egress.",
+    "isSecret": false,
+    "key": "security.egressPolicy",
+    "value": {
+     "default": "allow",
+     "rules": [
+      {
+       "action": "allow",
+       "cidr": "::ffff:10.0.0.0/104"
+      }
+     ],
+     "tools": {
+      "shell": {}
+     }
+    },
+    "valueType": "json"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/plugins.trustedPublishers",
+   "request": {
+    "value": [
+     {
+      "extra": 1,
+      "name": "p",
+      "notAfter": "<ts>",
+      "publicKey": "k"
+     }
+    ]
+   },
+   "response": {
+    "key": "plugins.trustedPublishers",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/plugins.trustedPublishers",
+   "request": null,
+   "response": {
+    "category": "security",
+    "defaultValue": [],
+    "description": "Publishers whose signed plugin packages are trusted: [{ \"name\": \"...\", \"publicKey\": \"<Ed25519 public key, PEM or base64>\", \"notAfter\": \"2027-12-31\" (optional), \"revoked\": true (optional) }]. A package signed by one of these keys shows who signed it; an invalid signature is always refused. A revoked or expired entry trusts nothing. Rotate a key by listing the new one, then revoking or removing the old.",
+    "isSecret": false,
+    "key": "plugins.trustedPublishers",
+    "value": [
+     {
+      "extra": 1,
+      "name": "p",
+      "notAfter": "<ts>",
+      "publicKey": "k"
+     }
+    ],
+    "valueType": "json"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/plugins.marketplace",
+   "request": {
+    "value": false
+   },
+   "response": {
+    "key": "plugins.marketplace",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/plugins.marketplace",
+   "request": null,
+   "response": {
+    "category": "security",
+    "defaultValue": true,
+    "description": "The built-in Octipus marketplace (plugins.octipus.cc): true (default) lists and installs from its signed index, false turns it off entirely (never fetched, never trusted). An object { \"url\": \"https://.../index.json\", \"rootKeys\": { \"root\": \"<PEM>\", \"rootBackup\": \"<PEM>\" } } points it at another index or root keys, for testing or self-hosting. A build without root keys keeps it off. Its signing keys (listed in its root-signed keys.json) are trusted only for packages installed from it.",
+    "isSecret": false,
+    "key": "plugins.marketplace",
+    "value": false,
+    "valueType": "json"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/security.trustedProxies",
+   "request": {
+    "value": [
+     "fe80::1%eth0/64"
+    ]
+   },
+   "response": {
+    "key": "security.trustedProxies",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/security.trustedProxies",
+   "request": null,
+   "response": {
+    "category": "security",
+    "defaultValue": [],
+    "description": "Reverse proxies (addresses or CIDR ranges, e.g. 127.0.0.1 or 10.0.0.0/8) whose X-Forwarded-For / X-Real-IP headers are believed. Empty: the socket address is the client address and forwarded headers are ignored. Set this to your proxy when Octipus runs behind nginx, Caddy or a load balancer, or every client shares the proxy address for rate limits, lockouts and audit.",
+    "isSecret": false,
+    "key": "security.trustedProxies",
+    "value": [
+     "fe80::1%eth0/64"
+    ],
+    "valueType": "string_array"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/federation.lanCidrs",
+   "request": {
+    "value": [
+     "fe80::1%eth0"
+    ]
+   },
+   "response": {
+    "key": "federation.lanCidrs",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/settings/federation.lanCidrs",
+   "request": null,
+   "response": {
+    "category": "federation",
+    "defaultValue": [],
+    "description": "Private address ranges (e.g. 192.168.1.0/24) a link to another install may use over plain ws://, dialled or accepted. Loopback and link-local addresses are refused unless listed here. Everything else needs wss:// to a public address.",
+    "isSecret": false,
+    "key": "federation.lanCidrs",
+    "value": [
+     "fe80::1%eth0"
+    ],
+    "valueType": "string_array"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/batch",
+   "request": {
+    "settings": {
+     "logging.level": "info",
+     "n8n.url": "x",
+     "plugins.registries": [
+      {
+       "name": "r",
+       "url": "https://r.example/index.json"
+      },
+      {
+       "name": "r",
+       "url": "https://r.example/index.json"
+      }
+     ],
+     "security.trustedProxies": [
+      "::1%lo"
+     ]
+    }
+   },
+   "response": {
+    "errors": {
+     "n8n.url": "Invalid value for n8n.url: Invalid URL",
+     "plugins.registries": "Invalid value for plugins.registries: the registry name \"r\" is used twice; registry names are unique"
+    },
+    "updated": [
+     "security.trustedProxies",
+     "logging.level"
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/n8n.url/reset",
+   "request": null,
+   "response": {
+    "error": "Invalid value for n8n.url: Invalid URL"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/agent.evidenceHooks/reset",
+   "request": null,
+   "response": {
+    "key": "agent.evidenceHooks",
+    "success": true,
+    "value": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/skills.registries/reset",
+   "request": null,
+   "response": {
+    "key": "skills.registries",
+    "success": true,
+    "value": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/security.egressPolicy/reset",
+   "request": null,
+   "response": {
+    "key": "security.egressPolicy",
+    "success": true,
+    "value": {
+     "default": "allow",
+     "requireEnforcement": false,
+     "roles": {},
+     "rules": [],
+     "tools": {}
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/plugins.trustedPublishers/reset",
+   "request": null,
+   "response": {
+    "key": "plugins.trustedPublishers",
+    "success": true,
+    "value": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/plugins.marketplace/reset",
+   "request": null,
+   "response": {
+    "key": "plugins.marketplace",
+    "success": true,
+    "value": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/security.trustedProxies/reset",
+   "request": null,
+   "response": {
+    "key": "security.trustedProxies",
+    "success": true,
+    "value": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/federation.lanCidrs/reset",
+   "request": null,
+   "response": {
+    "key": "federation.lanCidrs",
+    "success": true,
+    "value": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/security.trustedProxies/reset",
+   "request": null,
+   "response": {
+    "key": "security.trustedProxies",
+    "success": true,
+    "value": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/logging.level/reset",
+   "request": null,
+   "response": {
+    "key": "logging.level",
+    "success": true,
+    "value": "info"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/artifacts.host",
+   "request": {
+    "value": 5
+   },
+   "response": {
+    "error": "artifacts.host must be a host name"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/artifacts.host",
+   "request": {
+    "value": "not a host"
+   },
+   "response": {
+    "error": "artifacts.host: \"not a host\" is not a host name"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/artifacts.host",
+   "request": {
+    "value": " "
+   },
+   "response": {
+    "error": "artifacts.host: \" \" is not a host name"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/artifacts.host",
+   "request": {
+    "value": "mailto:x"
+   },
+   "response": {
+    "error": "artifacts.host: \"mailto:x\" is not a host name"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/artifacts.host",
+   "request": {
+    "value": ""
+   },
+   "response": {
+    "key": "artifacts.host",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/artifacts.host",
+   "request": {
+    "value": null
+   },
+   "response": {
+    "error": "Expected string, got object"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/artifacts.host",
+   "request": {
+    "value": "https://Artifacts.Conformance.invalid:443/"
+   },
+   "response": {
+    "key": "artifacts.host",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/batch",
+   "request": {
+    "settings": {
+     "artifacts.host": "a b",
+     "logging.level": "warn"
+    }
+   },
+   "response": {
+    "errors": {
+     "artifacts.host": "artifacts.host: \"a b\" is not a host name"
+    },
+    "updated": [
+     "logging.level"
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/artifacts.host/reset",
+   "request": null,
+   "response": {
+    "key": "artifacts.host",
+    "success": true,
+    "value": ""
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/logging.level/reset",
+   "request": null,
+   "response": {
+    "key": "logging.level",
+    "success": true,
+    "value": "info"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/workspace.rootPath",
+   "request": {
+    "value": "conformance-missing-dir/x"
+   },
+   "response": {
+    "error": "Invalid path: conformance-missing-dir/x (does not exist or is not a directory)"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/workspace.rootPath",
+   "request": {
+    "value": "/tmp/conformance-missing/../"
+   },
+   "response": {
+    "key": "workspace.rootPath",
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/workspace.rootPath",
+   "request": {
+    "value": "/etc/hostname/../hostname"
+   },
+   "response": {
+    "error": "Invalid path: /etc/hostname/../hostname (does not exist or is not a directory)"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/workspace.rootPath/reset",
+   "request": null,
+   "response": {
+    "key": "workspace.rootPath",
+    "success": true,
+    "value": "<work>/home/.octipus/workspace"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/auth/me",
+   "request": null,
+   "response": {
+    "actorUserId": null,
+    "actorUsername": null,
+    "channelBindings": [],
+    "createdAt": "<time>",
+    "email": null,
+    "id": "<uuid:1>",
+    "installModels": true,
+    "isAdmin": true,
+    "preferences": {},
+    "totpEnabled": false,
+    "username": "conformance_user"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/execution-environments/conf-ready",
+   "request": {
+    "backend": "host",
+    "id": "conf-ready",
+    "name": "Conformance host",
+    "roots": [
+     "/tmp"
+    ],
+    "userId": "<uuid:1>"
+   },
+   "response": {
+    "environment": {
+     "allowDataTransfer": false,
+     "approval": "ask",
+     "authority": "tools",
+     "backend": "host",
+     "background": "ask",
+     "credentials": [],
+     "enabled": true,
+     "hostIdentity": false,
+     "hostServices": false,
+     "id": "conf-ready",
+     "installedPrograms": "approved",
+     "isDefault": false,
+     "name": "Conformance host",
+     "network": false,
+     "pathDirectories": [],
+     "pipelineAutonomy": false,
+     "revision": 1,
+     "roots": [
+      "/tmp"
+     ],
+     "userId": "<uuid:1>",
+     "workspaceId": null
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/execution-environments/conf-ready/test",
+   "request": {},
+   "response": {
+    "checks": [
+     {
+      "detail": "No encrypted credential bindings configured.",
+      "name": "Connected credentials",
+      "passed": true
+     },
+     {
+      "detail": "<account>",
+      "name": "Execution",
+      "passed": true
+     },
+     {
+      "detail": "The runtime can write to its approved project folder.",
+      "name": "Project files",
+      "passed": true
+     },
+     {
+      "detail": "GitHub CLI is absent or has no usable login here. API connection authentication is separate.",
+      "name": "GitHub login (optional)",
+      "passed": false
+     }
+    ],
+    "status": "ready",
+    "summary": "Execution and project access work. Account and runtime checks are listed below."
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/execution-environments/conf-ready/test",
+   "request": {
+    "command": "printf conformance"
+   },
+   "response": {
+    "checks": [
+     {
+      "detail": "No encrypted credential bindings configured.",
+      "name": "Connected credentials",
+      "passed": true
+     },
+     {
+      "detail": "<account>",
+      "name": "Execution",
+      "passed": true
+     },
+     {
+      "detail": "The runtime can write to its approved project folder.",
+      "name": "Project files",
+      "passed": true
+     },
+     {
+      "detail": "GitHub CLI is absent or has no usable login here. API connection authentication is separate.",
+      "name": "GitHub login (optional)",
+      "passed": false
+     },
+     {
+      "detail": "Command succeeded in this environment.",
+      "name": "Your runtime check",
+      "passed": true
+     }
+    ],
+    "result": {
+     "exitCode": 0,
+     "stderr": "",
+     "stdout": "conformance",
+     "timedOut": false
+    },
+    "status": "ready",
+    "summary": "Execution and project access work. Account and runtime checks are listed below."
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/execution-environments/conf-ready/test",
+   "request": {
+    "command": "false"
+   },
+   "response": {
+    "checks": [
+     {
+      "detail": "No encrypted credential bindings configured.",
+      "name": "Connected credentials",
+      "passed": true
+     },
+     {
+      "detail": "<account>",
+      "name": "Execution",
+      "passed": true
+     },
+     {
+      "detail": "The runtime can write to its approved project folder.",
+      "name": "Project files",
+      "passed": true
+     },
+     {
+      "detail": "GitHub CLI is absent or has no usable login here. API connection authentication is separate.",
+      "name": "GitHub login (optional)",
+      "passed": false
+     }
+    ],
+    "status": "unreachable",
+    "summary": "spawn false ENOENT"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/settings/execution-environments/conf-ready",
+   "request": null,
+   "response": {
+    "success": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/companion-maintenance",
+   "request": {
+    "enabled": true,
+    "roots": [
+     "/tmp"
+    ]
+   },
+   "response": {
+    "runtime": {
+     "allowActivation": false,
+     "enabled": true,
+     "hostServices": false,
+     "interruptionPolicy": "wait",
+     "roots": [
+      "/tmp"
+     ],
+     "sshAgent": false,
+     "userId": "<uuid:1>"
+    },
+    "userId": "<uuid:1>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/companion-maintenance/test",
+   "request": null,
+   "response": {
+    "capabilities": {
+     "activation": false,
+     "hostServices": false,
+     "sshAgent": false
+    },
+    "exitCode": 0,
+    "passed": true,
+    "summary": "Maintenance runtime launched and wrote to the approved directory."
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/settings/companion-maintenance",
+   "request": {
+    "enabled": false
+   },
+   "response": {
+    "runtime": {
+     "allowActivation": false,
+     "enabled": false,
+     "hostServices": false,
+     "interruptionPolicy": "wait",
+     "roots": [],
+     "sshAgent": false,
+     "userId": "<uuid:1>"
+    },
+    "userId": "<uuid:1>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/settings/companion-maintenance/test",
+   "request": null,
+   "response": {
+    "error": "Maintenance runtime is unavailable; check saved scope and host prerequisites"
+   },
+   "status": 400
+  }
+ ],
+ "provider": [],
+ "scenario": "settings-leftovers",
+ "tests": [
+  {
+   "error": null,
+   "name": "PUT /settings/n8n.url: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/ollama.url: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/litellm.proxyUrl: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/agent.evidenceHooks: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/skills.registries: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/security.egressPolicy: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/security.cliKubeconfigs: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/security.cliRuntimes: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/security.companionMaintenance: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/plugins.trustedPublishers: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/plugins.registries: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/plugins.marketplace: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/security.trustedProxies: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/federation.lanCidrs: schema refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/n8n.url: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/n8n.url after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/agent.evidenceHooks: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/agent.evidenceHooks after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/skills.registries: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/skills.registries after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/security.egressPolicy: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/security.egressPolicy after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/plugins.trustedPublishers: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/plugins.trustedPublishers after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/plugins.marketplace: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/plugins.marketplace after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/security.trustedProxies: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/security.trustedProxies after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/federation.lanCidrs: accepted",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /settings/federation.lanCidrs after the write",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/batch: boot schemas",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/n8n.url/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/agent.evidenceHooks/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/skills.registries/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/security.egressPolicy/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/plugins.trustedPublishers/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/plugins.marketplace/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/security.trustedProxies/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/federation.lanCidrs/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/security.trustedProxies/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/logging.level/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/artifacts.host: wrong type",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/artifacts.host: not a host",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/artifacts.host: blank",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/artifacts.host: scheme without host",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/artifacts.host: empty",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/artifacts.host: null",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/artifacts.host: a host of its own",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/batch: artifacts.host refused",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/artifacts.host/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/logging.level/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/workspace.rootPath: relative missing folder",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/workspace.rootPath: dot-dot to /tmp",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/workspace.rootPath: dot-dot to a file",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/workspace.rootPath/reset",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/execution-environments/:id: enabled host environment",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/execution-environments/:id/test: ready",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/execution-environments/:id/test: passing command",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/execution-environments/:id/test: failing command",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "DELETE /settings/execution-environments/:id: enabled host environment",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/companion-maintenance: enabled in /tmp",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/companion-maintenance/test: enabled runtime",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /settings/companion-maintenance: disabled again",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /settings/companion-maintenance/test: disabled runtime",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 90,
+   "sha": "84302628d63b421e",
+   "rows": [
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/settings/execution-environments/conf-ready",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:136>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/agent.evidenceHooks/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:137>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/artifacts.host/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:138>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/companion-maintenance/test",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:139>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/companion-maintenance/test",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:140>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/execution-environments/conf-ready/test",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:141>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/execution-environments/conf-ready/test",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:142>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/execution-environments/conf-ready/test",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:143>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/federation.lanCidrs/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:144>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/logging.level/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:145>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/logging.level/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:146>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/n8n.url/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:147>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/plugins.marketplace/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:148>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/plugins.trustedPublishers/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:149>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/security.egressPolicy/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:150>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/security.trustedProxies/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:151>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/security.trustedProxies/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:152>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/skills.registries/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:153>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/settings/workspace.rootPath/reset",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:154>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/agent.evidenceHooks",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:155>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/agent.evidenceHooks",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:156>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/artifacts.host",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:157>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/artifacts.host",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:158>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/artifacts.host",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:159>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/artifacts.host",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:160>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/artifacts.host",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:161>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/artifacts.host",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:162>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/artifacts.host",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:163>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:164>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/batch",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:165>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/companion-maintenance",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:166>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/companion-maintenance",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:167>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/execution-environments/conf-ready",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:168>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/federation.lanCidrs",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:169>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/federation.lanCidrs",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:170>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/litellm.proxyUrl",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:171>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/n8n.url",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:172>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/n8n.url",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:173>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/ollama.url",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:174>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/plugins.marketplace",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:175>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/plugins.marketplace",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:176>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/plugins.registries",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:177>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/plugins.trustedPublishers",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:178>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/plugins.trustedPublishers",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:179>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/security.cliKubeconfigs",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:180>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/security.cliRuntimes",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:181>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/security.companionMaintenance",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:182>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/security.egressPolicy",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:183>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/security.egressPolicy",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:184>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/security.trustedProxies",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:185>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/security.trustedProxies",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:186>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/skills.registries",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:187>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/skills.registries",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:188>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/workspace.rootPath",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:189>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/workspace.rootPath",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:190>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/settings/workspace.rootPath",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:191>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "settings",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "custom-openai_api_key",
+      "scope": "system"
+     },
+     "id": "<uuid:1>",
+     "ip_address": null,
+     "resource_id": "<uuid:2>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "login",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "username": "conformance_user"
+     },
+     "id": "<uuid:129>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid:130>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "bad_password",
+      "username": "conformance_user"
+     },
+     "id": "<uuid:131>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid:130>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "login_failed",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "reason": "unknown_user",
+      "username": "conformance_user"
+     },
+     "id": "<uuid:132>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "agent.evidenceHooks"
+     },
+     "id": "<uuid:192>",
+     "ip_address": null,
+     "resource_id": "agent.evidenceHooks",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "artifacts.host"
+     },
+     "id": "<uuid:193>",
+     "ip_address": null,
+     "resource_id": "artifacts.host",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "federation.lanCidrs"
+     },
+     "id": "<uuid:194>",
+     "ip_address": null,
+     "resource_id": "federation.lanCidrs",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "logging.level"
+     },
+     "id": "<uuid:195>",
+     "ip_address": null,
+     "resource_id": "logging.level",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "logging.level"
+     },
+     "id": "<uuid:196>",
+     "ip_address": null,
+     "resource_id": "logging.level",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "plugins.marketplace"
+     },
+     "id": "<uuid:197>",
+     "ip_address": null,
+     "resource_id": "plugins.marketplace",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "plugins.trustedPublishers"
+     },
+     "id": "<uuid:198>",
+     "ip_address": null,
+     "resource_id": "plugins.trustedPublishers",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "security.egressPolicy"
+     },
+     "id": "<uuid:199>",
+     "ip_address": null,
+     "resource_id": "security.egressPolicy",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "security.trustedProxies"
+     },
+     "id": "<uuid:200>",
+     "ip_address": null,
+     "resource_id": "security.trustedProxies",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "security.trustedProxies"
+     },
+     "id": "<uuid:201>",
+     "ip_address": null,
+     "resource_id": "security.trustedProxies",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "skills.registries"
+     },
+     "id": "<uuid:202>",
+     "ip_address": null,
+     "resource_id": "skills.registries",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "action": "reset",
+      "key": "workspace.rootPath"
+     },
+     "id": "<uuid:203>",
+     "ip_address": null,
+     "resource_id": "workspace.rootPath",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "allowActivation": false,
+      "enabled": false,
+      "hostServices": false,
+      "roots": [],
+      "sshAgent": false
+     },
+     "id": "<uuid:204>",
+     "ip_address": null,
+     "resource_id": "security.companionMaintenance",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "allowActivation": false,
+      "enabled": true,
+      "hostServices": false,
+      "roots": [
+       "/tmp"
+      ],
+      "sshAgent": false
+     },
+     "id": "<uuid:205>",
+     "ip_address": null,
+     "resource_id": "security.companionMaintenance",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "approval": "ask",
+      "authority": "tools",
+      "backend": "host",
+      "background": "ask",
+      "hostIdentity": false,
+      "pipelineAutonomy": false,
+      "roots": [
+       "/tmp"
+      ]
+     },
+     "id": "<uuid:206>",
+     "ip_address": null,
+     "resource_id": "conf-ready",
+     "resource_type": "execution_environment",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "errorCount": 1,
+      "keys": [
+       "logging.level"
+      ]
+     },
+     "id": "<uuid:207>",
+     "ip_address": null,
+     "resource_id": "batch",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "errorCount": 2,
+      "keys": [
+       "security.trustedProxies",
+       "logging.level"
+      ]
+     },
+     "id": "<uuid:208>",
+     "ip_address": null,
+     "resource_id": "batch",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "agent.evidenceHooks"
+     },
+     "id": "<uuid:209>",
+     "ip_address": null,
+     "resource_id": "agent.evidenceHooks",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "artifacts.host"
+     },
+     "id": "<uuid:210>",
+     "ip_address": null,
+     "resource_id": "artifacts.host",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "artifacts.host"
+     },
+     "id": "<uuid:211>",
+     "ip_address": null,
+     "resource_id": "artifacts.host",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "federation.lanCidrs"
+     },
+     "id": "<uuid:212>",
+     "ip_address": null,
+     "resource_id": "federation.lanCidrs",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "n8n.url"
+     },
+     "id": "<uuid:213>",
+     "ip_address": null,
+     "resource_id": "n8n.url",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "plugins.marketplace"
+     },
+     "id": "<uuid:214>",
+     "ip_address": null,
+     "resource_id": "plugins.marketplace",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "plugins.trustedPublishers"
+     },
+     "id": "<uuid:215>",
+     "ip_address": null,
+     "resource_id": "plugins.trustedPublishers",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "security.egressPolicy"
+     },
+     "id": "<uuid:216>",
+     "ip_address": null,
+     "resource_id": "security.egressPolicy",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "security.trustedProxies"
+     },
+     "id": "<uuid:217>",
+     "ip_address": null,
+     "resource_id": "security.trustedProxies",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "skills.registries"
+     },
+     "id": "<uuid:218>",
+     "ip_address": null,
+     "resource_id": "skills.registries",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "isSecret": false,
+      "key": "workspace.rootPath"
+     },
+     "id": "<uuid:219>",
+     "ip_address": null,
+     "resource_id": "workspace.rootPath",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "operation": "remove"
+     },
+     "id": "<uuid:220>",
+     "ip_address": null,
+     "resource_id": "conf-ready",
+     "resource_type": "execution_environment",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "user_created",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "isAdmin": true,
+      "selfRegistered": true,
+      "username": "conformance_user"
+     },
+     "id": "<uuid:133>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid:130>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "8fd2d9533402e326"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "93646c8144dbfe01"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "078fcf4a427df35f"
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "e6409b818d59b93f"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "52e05637235e10fa"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "933b63288b011b7d"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "settings": {
+   "count": 20,
+   "sha": "a6635bc667656631",
+   "rows": [
+    {
+     "category": "agent",
+     "created_at": "<time>",
+     "default_value": {
+      "$json": []
+     },
+     "description": "Project evidence hooks: [{\"name\":\"test\",\"command\":\"npm test\",\"root\":\"/abs/project\",\"timeoutMs\":120000}]. A hook applies to every pipeline run whose working folder is root or contains it (in a whole-workspace session, every project's hooks run), and runs in root, argv only and under the shell tool's permission and sandbox, before the pipeline accepts a deliverable. A failing hook sends the work back for repair; still failing after the repair limit, the run fails.",
+     "id": "<uuid:221>",
+     "is_secret": false,
+     "key": "agent.evidenceHooks",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "json"
+    },
+    {
+     "category": "api",
+     "created_at": "<time>",
+     "default_value": "600",
+     "description": "Per-user API-call ceiling per window (default maxApiCallsPerMinute). Counts all /api/* calls incl. dashboard polling; ~10 req/s. Lower per-user via /admin/quotas for multi-tenant.",
+     "id": "<uuid:67>",
+     "is_secret": false,
+     "key": "api.rateLimitMax",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "1000000",
+     "value_type": "number"
+    },
+    {
+     "category": "artifacts",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "HMAC key for artifact-scoped JWTs. Auto-generated on first boot — you don't need to set this. Rotate (clear + save to regenerate on next boot) to invalidate all in-flight embed tokens.",
+     "id": "<uuid:68>",
+     "is_secret": true,
+     "key": "artifacts.tokenSecret",
+     "updated_at": "<time>",
+     "updated_by": "system:bootstrap",
+     "value": "<hex>",
+     "value_type": "string"
+    },
+    {
+     "category": "artifacts",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "Sha256 of /octipus-artifact-client.js, pinned in the embed CSP. Read from web/public/octipus-artifact-client.sha256.txt (the file this server serves) and stored at boot; this value is used only when that file is missing.",
+     "id": "<uuid:69>",
+     "is_secret": false,
+     "key": "artifacts.sdkSha256",
+     "updated_at": "<time>",
+     "updated_by": "system:bootstrap",
+     "value": "<hex>",
+     "value_type": "string"
+    },
+    {
+     "category": "artifacts",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "Subdomain that serves hosted artifact pages (e.g. \"artifacts.octipus.cc\"). Empty → fall back to /__artifacts__/* on the main host with weaker isolation. Add the DNS record in your provider before setting this. Honoured only when the public URL (oauth.publicUrl / PUBLIC_URL) is set to a different host; it can never be the address the app is used at.",
+     "id": "<uuid:222>",
+     "is_secret": false,
+     "key": "artifacts.host",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": "",
+     "value_type": "string"
+    },
+    {
+     "category": "federation",
+     "created_at": "<time>",
+     "default_value": {
+      "$json": []
+     },
+     "description": "Private address ranges (e.g. 192.168.1.0/24) a link to another install may use over plain ws://, dialled or accepted. Loopback and link-local addresses are refused unless listed here. Everything else needs wss:// to a public address.",
+     "id": "<uuid:223>",
+     "is_secret": false,
+     "key": "federation.lanCidrs",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "string_array"
+    },
+    {
+     "category": "general",
+     "created_at": "<time>",
+     "default_value": null,
+     "description": null,
+     "id": "<uuid:70>",
+     "is_secret": false,
+     "key": "_system.voiceLanesMigrated",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<ts>",
+     "value_type": "string"
+    },
+    {
+     "category": "general",
+     "created_at": "<time>",
+     "default_value": null,
+     "description": null,
+     "id": "<uuid:71>",
+     "is_secret": false,
+     "key": "_system.envMigrated",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<ts>",
+     "value_type": "string"
+    },
+    {
+     "category": "integrations",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "N8N service URL",
+     "id": "<uuid:224>",
+     "is_secret": false,
+     "key": "n8n.url",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": " http://127.0.0.1:5678\t",
+     "value_type": "string"
+    },
+    {
+     "category": "litellm",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "LiteLLM proxy URL",
+     "id": "<uuid:72>",
+     "is_secret": false,
+     "key": "litellm.proxyUrl",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<provider>/v1",
+     "value_type": "string"
+    },
+    {
+     "category": "logging",
+     "created_at": "<time>",
+     "default_value": "info",
+     "description": "Log level (trace|debug|info|warn|error|fatal)",
+     "id": "<uuid:73>",
+     "is_secret": false,
+     "key": "logging.level",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": "info",
+     "value_type": "string"
+    },
+    {
+     "category": "ollama",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "Ollama service URL (leave empty if not using Ollama)",
+     "id": "<uuid:74>",
+     "is_secret": false,
+     "key": "ollama.url",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<provider>",
+     "value_type": "string"
+    },
+    {
+     "category": "security",
+     "created_at": "<time>",
+     "default_value": "true",
+     "description": "The built-in Octipus marketplace (plugins.octipus.cc): true (default) lists and installs from its signed index, false turns it off entirely (never fetched, never trusted). An object { \"url\": \"https://.../index.json\", \"rootKeys\": { \"root\": \"<PEM>\", \"rootBackup\": \"<PEM>\" } } points it at another index or root keys, for testing or self-hosting. A build without root keys keeps it off. Its signing keys (listed in its root-signed keys.json) are trusted only for packages installed from it.",
+     "id": "<uuid:225>",
+     "is_secret": false,
+     "key": "plugins.marketplace",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": "true",
+     "value_type": "json"
+    },
+    {
+     "category": "security",
+     "created_at": "<time>",
+     "default_value": null,
+     "description": null,
+     "id": "<uuid:226>",
+     "is_secret": false,
+     "key": "security.executionEnvironments",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "json"
+    },
+    {
+     "category": "security",
+     "created_at": "<time>",
+     "default_value": {
+      "$json": []
+     },
+     "description": "Publishers whose signed plugin packages are trusted: [{ \"name\": \"...\", \"publicKey\": \"<Ed25519 public key, PEM or base64>\", \"notAfter\": \"2027-12-31\" (optional), \"revoked\": true (optional) }]. A package signed by one of these keys shows who signed it; an invalid signature is always refused. A revoked or expired entry trusts nothing. Rotate a key by listing the new one, then revoking or removing the old.",
+     "id": "<uuid:227>",
+     "is_secret": false,
+     "key": "plugins.trustedPublishers",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "json"
+    },
+    {
+     "category": "security",
+     "created_at": "<time>",
+     "default_value": {
+      "$json": []
+     },
+     "description": "Reverse proxies (addresses or CIDR ranges, e.g. 127.0.0.1 or 10.0.0.0/8) whose X-Forwarded-For / X-Real-IP headers are believed. Empty: the socket address is the client address and forwarded headers are ignored. Set this to your proxy when Octipus runs behind nginx, Caddy or a load balancer, or every client shares the proxy address for rate limits, lockouts and audit.",
+     "id": "<uuid:228>",
+     "is_secret": false,
+     "key": "security.trustedProxies",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "string_array"
+    },
+    {
+     "category": "security",
+     "created_at": "<time>",
+     "default_value": {
+      "$json": {
+       "allowActivation": false,
+       "enabled": false,
+       "hostServices": false,
+       "interruptionPolicy": "wait",
+       "roots": [],
+       "sshAgent": false,
+       "userId": null
+      }
+     },
+     "description": "Operator-approved Companion maintenance runtime. Configure in Settings → CLI tools. Grants scoped host maintenance independently of project runtimes.",
+     "id": "<uuid:229>",
+     "is_secret": false,
+     "key": "security.companionMaintenance",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": {
+       "allowActivation": false,
+       "enabled": false,
+       "hostServices": false,
+       "interruptionPolicy": "wait",
+       "roots": [],
+       "sshAgent": false,
+       "userId": "<uuid:130>"
+      }
+     },
+     "value_type": "json"
+    },
+    {
+     "category": "security",
+     "created_at": "<time>",
+     "default_value": {
+      "$json": {
+       "default": "allow",
+       "requireEnforcement": false,
+       "roles": {},
+       "rules": [],
+       "tools": {}
+      }
+     },
+     "description": "What tools may reach on the network: { default: allow|deny, rules: [{ action: allow|deny, host: \"api.example.com\" | \"*.example.com\" | IP, or cidr: \"203.0.113.0/24\", ports?: [443], schemes?: [\"https\"], note? }], tools: { <toolId or plugin:<name>>: { default?, rules } }, roles: { <role>: { default?, rules } }, requireEnforcement }. Deny wins; private and metadata addresses stay blocked whatever it says. Applies to web fetch, browser pages, sandboxed shell network (through the egress proxy) and plugin packages. See docs/EGRESS-POLICY.md; status at GET /api/settings/egress.",
+     "id": "<uuid:230>",
+     "is_secret": false,
+     "key": "security.egressPolicy",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": {
+       "default": "allow",
+       "requireEnforcement": false,
+       "roles": {},
+       "rules": [],
+       "tools": {}
+      }
+     },
+     "value_type": "json"
+    },
+    {
+     "category": "skills",
+     "created_at": "<time>",
+     "default_value": {
+      "$json": []
+     },
+     "description": "Skill registries to browse on the Skills page: [{ \"name\": \"...\", \"url\": \"https://.../skills/index.json\", \"publishers\": [\"<name in plugins.trustedPublishers>\"] }]. None by default: no registry is contacted unless listed here. A bundle installs from a registry only after a preview, when its bytes match the index digest and it carries a valid signature by a key of one of that registry's publishers (docs/SKILL-EXCHANGE.md#registries).",
+     "id": "<uuid:231>",
+     "is_secret": false,
+     "key": "skills.registries",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "json"
+    },
+    {
+     "category": "workspace",
+     "created_at": "<time>",
+     "default_value": "<work>/home/.octipus/workspace",
+     "description": "Workspace root directory",
+     "id": "<uuid:75>",
+     "is_secret": false,
+     "key": "workspace.rootPath",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:130>",
+     "value": "<work>/home/.octipus/workspace",
+     "value_type": "string"
+    }
+   ]
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "7091d24ddfb90d41"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "b5eb26997cbae1fe"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 1,
+   "sha": "4b9151213d83e56a"
+  },
+  "vault": {
+   "count": 1,
+   "sha": "d13f8459a14da504"
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 1,
+   "sha": "8236262fc8486371"
+  }
+ }
+}

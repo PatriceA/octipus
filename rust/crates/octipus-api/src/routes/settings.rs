@@ -17,14 +17,14 @@
 //! `getSystemSecret`, a write is `setSystemSecret` and then `set` of its
 //! vault name.
 //!
-//! Node keeps what Rust does not reproduce yet ([`to_node`]): writes whose
-//! boot-schema check Rust does not run for that value (see
-//! [`Def::set_error`]: URL formats, unions, object arrays, an IPv6 zone in an
-//! address list), a non-empty `artifacts.host` (`parseArtifactHost`), a
-//! relative or `..` `workspace.rootPath` (`path.resolve`), the environment
-//! and maintenance runtime probes ([`super::settings_host::to_node`]), and
-//! bodies that are not plain JSON of the route's shape. Resets are native:
-//! every default passes its schema or gets the refusal Rust reproduces.
+//! Every boot schema `set` checks is reproduced ([`Def::set_error`],
+//! [`crate::host_schema::boot_schema`]), and so are `artifacts.host`
+//! ([`artifact_host_refusal`]) and a relative `workspace.rootPath`
+//! (`path.resolve` against this process's working directory). Node keeps
+//! only bodies that are not plain JSON of the route's shape, percent-escaped
+//! parameters and what [`super::settings_host::to_node`] keeps. Resets are
+//! native: every default passes its schema or gets the refusal Rust
+//! reproduces.
 
 use std::sync::Arc;
 
@@ -67,13 +67,7 @@ const BODY_LIMIT: usize = 1 << 20;
 
 /// Whether Node answers this `/api/settings…` request. `rest` is the path
 /// after `/api/settings`. Decided before the pipeline, so no counter moves.
-pub(crate) async fn to_node(
-    native: &Native,
-    method: &Method,
-    rest: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
+pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
     let Some(reg) = registry() else { return true };
     let segments: Vec<&str> = rest.strip_prefix('/').unwrap_or(rest).split('/').collect();
     // Percent escapes: Node decodes the parameter; keep one decoder.
@@ -90,7 +84,7 @@ pub(crate) async fn to_node(
                 | "cli-tools-kubeconfig",
                 ..,
             ],
-        ) => super::settings_host::to_node(native, method, &segments, headers, body).await,
+        ) => super::settings_host::to_node(method, &segments, headers, body),
         ("PUT", ["batch"]) => match json_body(headers, body) {
             Some(Value::Object(b)) => match b.get("settings") {
                 Some(Value::Object(s)) => s.iter().any(|(k, v)| node_writes(reg, k, v)),
@@ -99,33 +93,88 @@ pub(crate) async fn to_node(
             _ => true,
         },
         ("PUT", [key]) => match json_body(headers, body) {
-            Some(Value::Object(b)) => b.get("value").is_none_or(|v| {
-                node_writes(reg, key, v)
-                    || (*key == ROOT_PATH && v.as_str().is_some_and(lexical_path))
-            }),
+            Some(Value::Object(b)) => b.get("value").is_none_or(|v| node_writes(reg, key, v)),
             _ => true,
         },
         _ => false,
     }
 }
 
-/// Writing `value` to `key` needs Node: an `artifacts.host` refusal Rust
-/// does not reproduce, or a boot-schema check it does not run for this value.
-/// Keys the route refuses before writing never get that far.
+/// Writing `value` to `key` needs Node: a boot-schema check Rust does not
+/// run for this value (none is left; kept so a new registry key with an
+/// unported schema goes to Node). Keys the route refuses before writing
+/// never get that far.
 fn node_writes(reg: &Registry, key: &str, value: &Value) -> bool {
     match key {
-        // `artifactHostSettingRefusal` passes '' and null without parsing.
-        ARTIFACT_HOST => !matches!(value, Value::Null) && value.as_str() != Some(""),
-        ENVIRONMENTS_SETTING | MODULES_SETTING => false,
+        ENVIRONMENTS_SETTING | MODULES_SETTING | ARTIFACT_HOST => false,
         _ => reg.def(key).is_some_and(|d| d.set_error(value).is_err()),
     }
 }
 
-/// `resolve(path)` differs from the operating system's own walk: a relative
-/// or empty path (Node's working directory) or a `..` segment (resolved
-/// before symlinks). Such a `workspace.rootPath` check stays Node's.
-fn lexical_path(path: &str) -> bool {
-    !path.starts_with('/') || path.split('/').any(|seg| seg == "..")
+/// `HOST_HEADER_RE` (src/core/artifacts/settings.ts).
+static HOST_HEADER: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::(\d{1,5}))?$").ok()
+});
+
+/// `normalizeHost`: lower case, default ports dropped; `None` when not a host.
+fn normalize_host(raw: &str) -> Option<String> {
+    let value = crate::host_schema::js_trim(raw).to_lowercase();
+    let caps = HOST_HEADER.as_ref()?.captures(&value)?;
+    match caps.get(1).map(|p| p.as_str()) {
+        Some(port @ ("80" | "443")) => Some(value[..value.len() - port.len() - 1].to_owned()),
+        _ => Some(value),
+    }
+}
+
+/// `new URL(raw).host`.
+fn url_host(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw).ok()?;
+    let host = url.host_str().unwrap_or_default();
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    })
+}
+
+/// `artifactHostSettingRefusal(value, requestHost)`: why `value` cannot be
+/// `artifacts.host` (not a host, or the host this app is used at: the
+/// request's `Host`, or that of `oauth.publicUrl` / `PUBLIC_URL`).
+fn artifact_host_refusal(value: &Value, request_host: &str, public_url: &str) -> Option<String> {
+    let value = match value {
+        Value::Null => return None,
+        Value::String(s) if s.is_empty() => return None,
+        Value::String(s) => s,
+        _ => return Some("artifacts.host must be a host name".into()),
+    };
+    let not_host = || Some(format!("artifacts.host: \"{value}\" is not a host name"));
+    let trimmed = crate::host_schema::js_trim(value);
+    let host = if trimmed.is_empty() {
+        String::new()
+    } else if trimmed.contains("://") {
+        match url_host(trimmed) {
+            Some(h) => h,
+            None => return not_host(),
+        }
+    } else {
+        match url_host(&format!("https://{trimmed}")) {
+            Some(h) => h,
+            None => return not_host(),
+        }
+    };
+    let Some(candidate) = (!host.is_empty()).then(|| normalize_host(&host)).flatten() else {
+        return not_host();
+    };
+    let public = crate::host_schema::js_trim(public_url);
+    let app_hosts = [
+        normalize_host(request_host),
+        (!public.is_empty())
+            .then(|| url_host(public))
+            .flatten()
+            .and_then(|h| normalize_host(&h)),
+    ];
+    app_hosts.iter().flatten().any(|h| *h == candidate).then(|| {
+        format!("artifacts.host must be a host of its own: \"{host}\" is the address this app is used at, and the artifact host serves no app pages or API")
+    })
 }
 
 /// Whether the front reads the body to decide ([`to_node`]).
@@ -158,7 +207,7 @@ pub(crate) fn bufferable(headers: &HeaderMap) -> Option<usize> {
 
 pub(crate) struct Ctx<'a> {
     pub(crate) db: &'a PgPool,
-    native: &'a Native,
+    pub(crate) native: &'a Native,
     reg: &'static Registry,
     snap: Arc<Settings>,
 }
@@ -710,11 +759,33 @@ fn refused(reg: &Registry, key: &str) -> Option<String> {
     }
 }
 
+/// The request's `Host`, then the app's public URL (`oauth.publicUrl`, else
+/// `PUBLIC_URL`): what [`artifact_host_refusal`] compares against.
+async fn app_hosts(c: &Ctx<'_>, headers: &HeaderMap) -> Result<(String, String), Failure> {
+    let request = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let setting = c.get("oauth.publicUrl").await?;
+    let setting = setting
+        .as_str()
+        .map(crate::host_schema::js_trim)
+        .unwrap_or_default();
+    let public = if setting.is_empty() {
+        env(c).get("PUBLIC_URL").cloned().unwrap_or_default()
+    } else {
+        setting.to_owned()
+    };
+    Ok((request, public))
+}
+
 /// `PUT /api/settings/:key` `{ value }`.
 pub(crate) async fn put_one(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(key): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let mut b = body(&bytes)?;
@@ -727,9 +798,15 @@ pub(crate) async fn put_one(
         return Ok(Reply::ok(json!({ "error": err })));
     }
     let value = b.remove("value").unwrap_or(Value::Null);
-    // Relative and `..` paths are Node's ([`to_node`]).
+    if key == ARTIFACT_HOST {
+        let (request, public) = app_hosts(&c, &headers).await?;
+        if let Some(err) = artifact_host_refusal(&value, &request, &public) {
+            return Ok(Reply::ok(json!({ "error": err })));
+        }
+    }
+    // `resolve(value)`: relative to this process's working directory.
     if let (ROOT_PATH, Some(path)) = (key.as_str(), value.as_str())
-        && !std::fs::metadata(path).is_ok_and(|m| m.is_dir())
+        && !std::fs::metadata(octipus_tools::paths::resolve(&[path])).is_ok_and(|m| m.is_dir())
     {
         return Ok(Reply::ok(json!({
             "error": format!("Invalid path: {path} (does not exist or is not a directory)")
@@ -750,6 +827,7 @@ pub(crate) async fn put_one(
 pub(crate) async fn batch(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let mut b = body(&bytes)?;
@@ -767,6 +845,13 @@ pub(crate) async fn batch(
         if let Some(err) = refused(c.reg, &key) {
             errors.insert(key, err.into());
             continue;
+        }
+        if key == ARTIFACT_HOST {
+            let (request, public) = app_hosts(&c, &headers).await?;
+            if let Some(err) = artifact_host_refusal(&value, &request, &public) {
+                errors.insert(key, err.into());
+                continue;
+            }
         }
         // Node catches each entry's throw, storage failures included, and goes on.
         match c.write(&key, value, user).await {
@@ -851,30 +936,30 @@ pub(crate) async fn setup_complete(
 mod qa_tests {
     use super::*;
 
+    /// Every value of every boot-schema key is checked natively now,
+    /// IPv6 zones in address lists included.
     #[test]
-    fn settings_percent_values_stay_native() {
+    fn settings_writes_stay_native() {
         let reg = registry().unwrap();
         for key in ["security.trustedProxies", "federation.lanCidrs"] {
             for value in [
                 json!(["fe80::1%eth0"]),
                 json!(["127.0.0.1", "%"]),
-                json!([]),
-                json!(["127.0.0.1"]),
                 json!([1, "%"]),
             ] {
                 assert!(!node_writes(reg, key, &value), "{key} {value}");
             }
         }
-        let valid = format!("ed25519:{}", "ab".repeat(32));
-        for value in [
-            json!([]),
-            json!([valid]),
-            json!(["%"]),
-            json!(["ed25519:%41"]),
-            json!([valid, "ed25519:%41"]),
-            json!([1, "%"]),
+        for (key, value) in [
+            ("ollama.url", json!("x")),
+            ("litellm.proxyUrl", json!("https://p")),
+            ("agent.evidenceHooks", json!([{ "name": "t" }])),
+            ("security.egressPolicy", json!({ "default": "deny" })),
+            ("plugins.marketplace", json!({ "url": "x" })),
+            (ARTIFACT_HOST, json!("example.test")),
+            (ARTIFACT_HOST, json!(0)),
         ] {
-            assert!(!node_writes(reg, "plugins.revokedKeys", &value), "{value}");
+            assert!(!node_writes(reg, key, &value), "{key} {value}");
         }
     }
 
@@ -897,32 +982,46 @@ mod qa_tests {
         }
     }
 
+    /// The cases of src/core/artifacts/settings.test.ts, and the refusal texts.
     #[test]
-    fn settings_artifact_host_handover_distinguishes_empty_from_wrong_type() {
-        let reg = registry().unwrap();
-        for value in [json!(""), Value::Null] {
-            assert!(!node_writes(reg, ARTIFACT_HOST, &value));
+    fn artifact_host_refusal_follows_node() {
+        let public = "https://octi.example.org";
+        let own = |v: &str, host: &str| artifact_host_refusal(&json!(v), host, public);
+        let lan = own("192.168.1.20:3017", "192.168.1.20:3017").unwrap();
+        assert_eq!(
+            lan,
+            "artifacts.host must be a host of its own: \"192.168.1.20:3017\" is the address this app is used at, and the artifact host serves no app pages or API"
+        );
+        assert!(
+            own("https://LAN-Box.local/", "lan-box.local:443")
+                .unwrap()
+                .contains("\"lan-box.local\"")
+        );
+        assert!(own("octi.example.org", "artifacts.example.org").is_some());
+        assert_eq!(own("artifacts.example.org", "octi.example.org"), None);
+        assert_eq!(own("", "octi.example.org"), None);
+        assert_eq!(
+            own("not a host", "octi.example.org").unwrap(),
+            "artifacts.host: \"not a host\" is not a host name"
+        );
+        assert_eq!(
+            own(" ", "x").unwrap(),
+            "artifacts.host: \" \" is not a host name"
+        );
+        assert_eq!(own("a.test:443", "a.test").map(|_| ()), Some(()));
+        assert_eq!(own("http://a.test:80", "a.test:8080"), None);
+        for wrong in [json!(0), json!(false), json!([]), json!({})] {
+            assert_eq!(
+                artifact_host_refusal(&wrong, "x", "").unwrap(),
+                "artifacts.host must be a host name"
+            );
         }
-        for value in [
-            json!("example.test"),
-            json!(" "),
-            json!(0),
-            json!(false),
-            json!([]),
-            json!({}),
-        ] {
-            assert!(node_writes(reg, ARTIFACT_HOST, &value), "{value}");
-        }
-    }
-
-    #[test]
-    fn settings_root_path_handover_uses_segments_not_substrings() {
-        for path in ["", ".", "relative", "../dir", "/a/../b", "/..", "/a/..//b"] {
-            assert!(lexical_path(path), "{path:?}");
-        }
-        for path in ["/", "/a", "/a/./b", "/a/.../b", "/a/..hidden", "//a//b"] {
-            assert!(!lexical_path(path), "{path:?}");
-        }
+        assert_eq!(artifact_host_refusal(&Value::Null, "x", ""), None);
+        // An unparsable public URL counts as none (Node logs and goes on).
+        assert_eq!(
+            artifact_host_refusal(&json!("a.test"), "b.test", "not a url"),
+            None
+        );
     }
 
     #[test]

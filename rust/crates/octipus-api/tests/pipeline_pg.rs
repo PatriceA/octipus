@@ -4276,33 +4276,7 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
     // Hand-overs: no native step runs, Node (absent here) answers 502.
     let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
     for (method, uri, body) in [
-        ("PUT", "/api/settings/n8n.url", json!({"value": "http://x"})),
-        (
-            "PUT",
-            "/api/settings/workspace.rootPath",
-            json!({"value": "relative/dir"}),
-        ),
-        (
-            "PUT",
-            "/api/settings/workspace.rootPath",
-            json!({"value": "/tmp/../tmp"}),
-        ),
-        (
-            "PUT",
-            "/api/settings/security.trustedProxies",
-            json!({"value": ["fe80::1%eth0"]}),
-        ),
-        (
-            "PUT",
-            "/api/settings/artifacts.host",
-            json!({"value": "a.example"}),
-        ),
         ("PUT", "/api/settings/logging.level", json!({})),
-        (
-            "PUT",
-            "/api/settings/batch",
-            json!({"settings": {"n8n.url": "http://x"}}),
-        ),
         ("PUT", "/api/settings/batch", json!({"settings": "nope"})),
         // Host-bound routes hand bodies of another shape to Node.
         (
@@ -4347,9 +4321,47 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             None
         )
     );
-    // Native now: checks Rust reproduces, resets of Node-checked keys,
-    // workspace paths it can check, an empty artifact host.
+    // Native now: every boot-schema check, resets of Node-checked keys,
+    // workspace paths (relative ones against this process's directory),
+    // artifact hosts (item c6c64a58; a set one hands all routing to Node,
+    // so only the refusal and the empty value are asserted here).
     for (method, uri, body, want) in [
+        (
+            "PUT",
+            "/api/settings/n8n.url",
+            json!({"value": "http://x"}),
+            json!({"success": true, "key": "n8n.url"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "relative/dir"}),
+            json!({"error": "Invalid path: relative/dir (does not exist or is not a directory)"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/tmp/../tmp"}),
+            json!({"success": true, "key": "workspace.rootPath"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/security.trustedProxies",
+            json!({"value": ["fe80::1%eth0"]}),
+            json!({"success": true, "key": "security.trustedProxies"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/artifacts.host",
+            json!({"value": "not a host"}),
+            json!({"error": "artifacts.host: \"not a host\" is not a host name"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/batch",
+            json!({"settings": {"n8n.url": "x"}}),
+            json!({"updated": [], "errors": {"n8n.url": "Invalid value for n8n.url: Invalid URL"}}),
+        ),
         (
             "PUT",
             "/api/settings/security.trustedProxies",
@@ -4388,7 +4400,11 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
         ),
     ] {
         let (status, got, kind) = w.call_json(method, uri, &admin, &body).await;
-        assert_eq!((status, kind), (StatusCode::OK, None), "{method} {uri}");
+        assert_eq!(
+            (status, kind),
+            (StatusCode::OK, None),
+            "{method} {uri} {got}"
+        );
         if uri.ends_with("egressPolicy/reset") {
             assert_eq!(got["success"], json!(true), "{got}");
         } else {
@@ -4568,14 +4584,14 @@ async fn settings_rejections_and_delegated_batches_leave_no_partial_writes() {
         (
             &admin,
             "/api/settings/batch",
-            json!({"settings": {"logging.level": "error", "n8n.url": "http://example.invalid"}}),
-            true,
+            json!({"settings": {"logging.level": "invalid", "n8n.url": "example.invalid"}}),
+            false,
         ),
         (
             &admin,
             "/api/settings/batch",
-            json!({"settings": {"logging.level": "error", "artifacts.host": "a.example"}}),
-            true,
+            json!({"settings": {"logging.level": "invalid", "artifacts.host": "not a host"}}),
+            false,
         ),
     ] {
         let (status, result, kind) = w.call_json("PUT", uri, headers, &body).await;
@@ -7867,6 +7883,110 @@ async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity(
     );
 }
 
+/// Item C4 (d9d25684): the readiness check of an enabled host environment
+/// and the write probe of an enabled maintenance runtime run natively, in
+/// the saved folder, and leave no probe file behind.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn enabled_runtime_probes_run_natively() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-probe-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer tok-probe-admin")];
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let uri = "/api/settings/execution-environments/qa-probe";
+    let profile = json!({"id": "qa-probe", "name": "Probe", "userId": ADMIN, "backend": "host", "roots": [root]});
+    let (status, response, kind) = w.call_json("PUT", uri, &admin, &profile).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let test = format!("{uri}/test");
+    let (status, ready, kind) = w.call_json("POST", &test, &admin, &json!({})).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{ready}");
+    assert_eq!(ready["status"], "ready", "{ready}");
+    assert_eq!(
+        ready["summary"],
+        "Execution and project access work. Account and runtime checks are listed below."
+    );
+    let names: Vec<&str> = ready["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Connected credentials",
+            "Execution",
+            "Project files",
+            "GitHub login (optional)"
+        ]
+    );
+    assert_eq!(ready["checks"][2]["passed"], true);
+    assert!(ready.get("inventory").is_none() && ready.get("result").is_none());
+    let (_, passing, _) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "printf probe-out"}),
+        )
+        .await;
+    assert_eq!(passing["status"], "ready");
+    assert_eq!(
+        passing["result"],
+        json!({"exitCode": 0, "stdout": "probe-out", "stderr": "", "timedOut": false})
+    );
+    let (_, failing, _) = w
+        .call_json("POST", &test, &admin, &json!({"command": "false"}))
+        .await;
+    assert_eq!(failing["status"], "check_failed");
+    assert_eq!(failing["checks"][4]["name"], "Your runtime check");
+    assert_eq!(failing["result"]["exitCode"], 1);
+    // A body of another shape still goes to Node (absent here: 502).
+    let (status, _, kind) = w
+        .call_json("POST", &test, &admin, &json!({"command": 5}))
+        .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+
+    let (status, response, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/companion-maintenance",
+            &admin,
+            &json!({"enabled": true, "roots": [root], "hostServices": true}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let (status, probe, kind) = w
+        .call_json(
+            "POST",
+            "/api/settings/companion-maintenance/test",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{probe}");
+    assert_eq!(
+        probe,
+        json!({
+            "passed": true,
+            "exitCode": 0,
+            "summary": "Maintenance runtime launched and wrote to the approved directory.",
+            "capabilities": {"hostServices": true, "sshAgent": false, "activation": false},
+        })
+    );
+    assert_eq!(
+        std::fs::read_dir(&root).unwrap().count(),
+        0,
+        "probe files left behind"
+    );
+}
+
 async fn assert_settings_secret_invalid_values(w: &World, admin: &[(&str, &str)]) {
     for value in [Value::Null, json!(1), json!(false), json!([]), json!({})] {
         let (status, body, kind) = w
@@ -8037,57 +8157,10 @@ async fn settings_secret_lifecycle_counts_access_and_keeps_empty_update_cipherte
     );
 }
 
+/// A percent in a revoked key reaches native validation, and so does an
+/// IPv6 zone in an address list (item c6c64a58).
 #[tokio::test]
-async fn settings_secret_delegated_batch_has_no_vault_or_setting_side_effects() {
-    const MASTER: &str = "vault-test-master-key-0123456789abcdef";
-    let (_pg, pool) = start().await;
-    let home = tempfile::tempdir().unwrap();
-    let w = World::new(
-        pool,
-        &[
-            ("MASTER_KEY", MASTER),
-            ("HOME", home.path().to_str().unwrap()),
-        ],
-    );
-    seed(&w).await;
-    w.session("settings-secret-batch-admin", ADMIN, 3_600_000, 0)
-        .await;
-    let admin = [("authorization", "Bearer settings-secret-batch-admin")];
-    let before = settings_rows(&w.pool).await;
-    let audits = w.scalar("SELECT count(*)::text FROM audit_log").await;
-
-    let (status, _, kind) = w
-        .call_json(
-            "PUT",
-            "/api/settings/batch",
-            &admin,
-            &json!({"settings": {
-                "litellm.apiKey": "qa-settings-batch",
-                "artifacts.host": "example.test"
-            }}),
-        )
-        .await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
-    assert_eq!(settings_rows(&w.pool).await, before);
-    assert_eq!(
-        w.scalar("SELECT count(*)::text FROM vault")
-            .await
-            .as_deref(),
-        Some("0")
-    );
-    assert_eq!(
-        w.scalar("SELECT count(*)::text FROM audit_log").await,
-        audits
-    );
-}
-
-/// A percent in a revoked key must reach native validation, whereas IPv6
-/// zones still delegate the whole request before any settings side effect.
-#[tokio::test]
-async fn settings_percent_values_preserve_native_refusals_and_address_handover() {
+async fn settings_percent_values_are_checked_natively() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     seed(&w).await;
@@ -8142,31 +8215,39 @@ async fn settings_percent_values_preserve_native_refusals_and_address_handover()
         started.elapsed()
     );
 
-    for key in ["security.trustedProxies", "federation.lanCidrs"] {
-        for (uri, request) in [
-            (
-                format!("/api/settings/{key}"),
-                json!({"value": ["fe80::1%eth0"]}),
-            ),
-            (
-                "/api/settings/batch".to_owned(),
-                json!({"settings": {"logging.level": "warn", key: ["fe80::1%eth0"]}}),
-            ),
-        ] {
-            let (status, _, kind) = w.call_json("PUT", &uri, &admin, &request).await;
-            assert_eq!(
-                (status, kind),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-                "{uri} {request}"
-            );
-        }
-    }
     assert_eq!(settings_rows(&w.pool).await, before);
     assert_eq!(w.scalar(audit_query).await, audits);
     let (_, body, kind, _) = w
         .call("GET", "/api/settings/plugins.revokedKeys", &admin)
         .await;
     assert_eq!((body["value"].clone(), kind), (json!([valid]), None));
+
+    for key in ["security.trustedProxies", "federation.lanCidrs"] {
+        for (uri, request, want) in [
+            (
+                format!("/api/settings/{key}"),
+                json!({"value": ["fe80::1%eth0"]}),
+                json!({"success": true, "key": key}),
+            ),
+            (
+                "/api/settings/batch".to_owned(),
+                json!({"settings": {"logging.level": "warn", key: ["fe80::1%_x"]}}),
+                json!({"updated": ["logging.level"], "errors": {key: format!("Invalid value for {key}: {}", if key == "federation.lanCidrs" {
+                    "must be an IP address or a CIDR range (e.g. 192.168.1.0/24)"
+                } else {
+                    "must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)"
+                })}}),
+            ),
+        ] {
+            let (status, body, kind) = w.call_json("PUT", &uri, &admin, &request).await;
+            assert_eq!(
+                (status, kind),
+                (StatusCode::OK, None),
+                "{uri} {request} {body}"
+            );
+            assert_eq!(body, want, "{uri} {request}");
+        }
+    }
 }
 
 /// Mounted aliases share personal removal, while other users retain access.

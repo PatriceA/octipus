@@ -373,6 +373,53 @@ pub(crate) async fn get_by_name(
     read_entry(db, keys, owner, row).await
 }
 
+/// `vault.getByNameAuthorized({ userId, workspaceId, toolId, agentId }, name)`
+/// for a user (not `system`): the row of the user's scope or, with a
+/// workspace, of that workspace (workspace first); `None` unless its
+/// allowed tools and agents admit the caller. Read as [`get_by_name`] reads.
+pub(crate) async fn get_by_name_authorized(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    workspace_id: Option<&str>,
+    name: &str,
+    tool_id: &str,
+    agent_id: &str,
+) -> Result<Option<String>, Failure> {
+    // `allowedTools` is the `allowed_skills` column.
+    type Allowed = (String, Option<Vec<String>>, Option<Vec<String>>);
+    let found: Option<Allowed> = sqlx::query_as(
+        "SELECT id::text, allowed_skills, allowed_agents FROM vault
+         WHERE name = $1 AND user_id = $2 AND is_active
+           AND (scope = $3::vault_scope OR ($4::text IS NOT NULL AND scope = 'workspace' AND workspace_id::text = $4))
+         ORDER BY scope DESC LIMIT 1",
+    )
+    .bind(name)
+    .bind(owner)
+    .bind(infer_scope(owner))
+    .bind(workspace_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((id, tools, agents)) = found else {
+        return Ok(None);
+    };
+    let admits = |list: Option<Vec<String>>, who: &str| {
+        list.is_none_or(|l| l.is_empty() || l.iter().any(|x| x == who))
+    };
+    if !admits(tools, tool_id) || !admits(agents, agent_id) {
+        return Ok(None);
+    }
+    // `$3` (the owner's scope) is bound by `stored`; the row is the one found.
+    let row = stored(
+        db,
+        "id = $1::uuid AND user_id = $2 AND $3::vault_scope IS NOT NULL AND is_active",
+        &id,
+        owner,
+    )
+    .await?;
+    read_entry(db, keys, owner, row).await
+}
+
 /// `vault.get(owner, id)`: the owner's active row of its inferred scope, read
 /// as [`get_by_name`] reads it. `id` must be a uuid (Node's 500 otherwise).
 pub(crate) async fn get_by_id(
