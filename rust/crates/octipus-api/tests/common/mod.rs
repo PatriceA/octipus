@@ -55,6 +55,10 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         SEQ.fetch_add(1, Ordering::Relaxed)
     );
     let reaper = Reaper::arm(&name);
+    let lane = std::env::var("OCTIPUS_LANE_ID").map_or_else(
+        |_| "octipus-rust-test=1".to_owned(),
+        |lane| format!("octipus.lane={lane}"),
+    );
     docker(&[
         "run",
         "-d",
@@ -62,6 +66,8 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         &name,
         "--label",
         "octipus-rust-test=1",
+        "--label",
+        &lane,
         "-e",
         &format!("POSTGRES_PASSWORD={PASSWORD}"),
         "-e",
@@ -282,8 +288,12 @@ impl PublicNet {
                 std::process::id()
             );
             let gateway = format!("11.222.{octet}.1");
-            let out = Command::new("docker")
-                .args(["network", "create", "--label", "octipus-rust-test=1"])
+            let mut create = Command::new("docker");
+            create.args(["network", "create", "--label", "octipus-rust-test=1"]);
+            if let Ok(lane) = std::env::var("OCTIPUS_LANE_ID") {
+                create.args(["--label", &format!("octipus.lane={lane}")]);
+            }
+            let out = create
                 .args(["--subnet", &format!("11.222.{octet}.0/24")])
                 .args(["--gateway", &gateway, &name])
                 .output()
