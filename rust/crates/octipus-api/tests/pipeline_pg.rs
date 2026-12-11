@@ -2858,7 +2858,9 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
     let w = World::new(pool, &[]);
     seed(&w).await;
     w.session("kb-alice", ALICE, 3_600_000, 0).await;
+    w.session("kb-cap-admin", ADMIN, 3_600_000, 0).await;
     let alice = [("authorization", "Bearer kb-alice")];
+    let admin = [("authorization", "Bearer kb-cap-admin")];
     for path in [
         "/api/knowledge",
         "/api/knowledge/readiness",
@@ -2970,10 +2972,34 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
                 assert_eq!(body["byPurpose"], json!({}));
                 assert_eq!(body["oldestEntry"], Value::Null);
             } else if enabled {
+                // Native self-check: the bound openai row has no key here; a
+                // non-admin learns only the verdict.
                 assert_eq!(
                     (status, kind),
-                    (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                    (StatusCode::SERVICE_UNAVAILABLE, None),
                     "{change}"
+                );
+                assert_eq!(body["ready"], false);
+                assert_eq!(
+                    body["reason"],
+                    "Knowledge base is not ready. Ask an administrator to check it."
+                );
+                assert!(body.get("checks").is_none() && body["lastCheckedAt"].is_string());
+                // The admin gets the report (`KBReadiness`).
+                let (status, full, _, _) = w.call("GET", path, &admin).await;
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(full["checks"]["db"], json!({ "ok": true }));
+                assert_eq!(full["checks"]["embeddingModel"]["ok"], false);
+                assert!(full["checks"]["embeddingModel"].get("modelId").is_none());
+                assert_eq!(
+                    full["checks"]["vectorWrite"],
+                    json!({ "ok": false, "detail": "skipped: embedding provider not ready" })
+                );
+                assert!(
+                    full["reason"]
+                        .as_str()
+                        .is_some_and(|r| r.starts_with("embedding(") && r.contains("vectorWrite(")),
+                    "{full}"
                 );
             } else if path.ends_with("readiness") {
                 assert_eq!(status, StatusCode::OK);
@@ -2990,10 +3016,29 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
                 &json!({"query":"x"}),
             )
             .await;
+        if enabled {
+            // Postgres would phrase Node's answer: Node keeps these bodies.
+            for odd in [
+                json!({"query":"x","limit":-1}),
+                json!({"query":"x","limit":1.5}),
+                json!({"query":"a\u{0}b"}),
+                json!({"query":"x","purpose":"\u{0}"}),
+            ] {
+                let (status, _, kind) = w
+                    .call_json("POST", "/api/knowledge/search", &alice, &odd)
+                    .await;
+                assert_eq!(
+                    (status, kind),
+                    (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                    "{odd}"
+                );
+            }
+        }
+        // The cached failing verdict answers natively (`kbNotReadyResponse`).
         assert_eq!(
             (status, kind),
             if enabled {
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+                (StatusCode::SERVICE_UNAVAILABLE, None)
             } else {
                 (StatusCode::CONFLICT, None)
             }
