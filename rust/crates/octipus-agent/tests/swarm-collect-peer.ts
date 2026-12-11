@@ -105,5 +105,6 @@ async function runScenario(s: Scenario): Promise<unknown[]> {
 const detached: unknown[][] = [];
 for (const s of input.detached) detached.push(await runScenario(s));
 
-console.log(JSON.stringify({ format, ledger, detached }));
-process.exit(0);
+// Exit only once the answer is flushed: a piped stdout drops what is still
+// queued past the first pipe-full when process.exit runs.
+process.stdout.write(`${JSON.stringify({ format, ledger, detached })}\n`, () => process.exit(0));

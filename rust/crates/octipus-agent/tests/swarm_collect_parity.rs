@@ -663,6 +663,25 @@ async fn rust_matches_node() {
     );
 }
 
+/// The peer's answer outgrows the 64 KiB pipe buffer and still arrives
+/// whole: `console.log` + `process.exit` dropped everything past the first
+/// pipe-full (seen as "EOF while parsing a string" at column 8192).
+#[tokio::test]
+async fn node_answer_above_pipe_buffer_arrives_whole() {
+    let results: Vec<Value> = (0..400)
+        .map(|i| result(&format!("child-{i:04}"), "ok", Some(&"n".repeat(80))))
+        .collect();
+    let input = json!({"format": [results], "ledger": [], "detached": []});
+    let from_node = node(&input);
+    assert!(
+        from_node.to_string().len() > 2 * 65_536,
+        "answer too small to cross the pipe buffer"
+    );
+    let mut got = rust(&input).await;
+    normalise(&mut got);
+    assert_parts_equal(&got, &from_node, "Node");
+}
+
 /// The crate alone against the recorded fixture (survives phase 6).
 #[tokio::test]
 async fn rust_matches_the_recorded_fixture() {
