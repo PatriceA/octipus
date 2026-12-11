@@ -304,3 +304,74 @@ pub(crate) async fn update(
     .await?;
     Ok(Reply::ok(user))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_distinguishes_omission_false_and_empty_email() {
+        let empty = Map::new();
+        let omitted = edit(&empty).unwrap();
+        assert!(omitted.email.is_none() && omitted.password.is_none());
+        assert!(omitted.is_admin.is_none() && omitted.is_active.is_none());
+        assert!(omitted.install_models.is_none());
+
+        let body =
+            json!({"email": "", "isAdmin": false, "isActive": false, "installModels": false});
+        let parsed = edit(body.as_object().unwrap()).unwrap();
+        assert_eq!(parsed.email, Some(""));
+        assert_eq!(parsed.is_admin, Some(false));
+        assert_eq!(parsed.is_active, Some(false));
+        assert_eq!(parsed.install_models, Some(false));
+    }
+
+    #[test]
+    fn edit_rejects_null_and_coerced_fields() {
+        for key in ["isAdmin", "isActive", "installModels"] {
+            for value in [
+                Value::Null,
+                json!(0),
+                json!(1),
+                json!("false"),
+                json!([]),
+                json!({}),
+            ] {
+                let body = [(key.to_owned(), value)].into_iter().collect();
+                assert!(
+                    matches!(edit(&body), Err(Failure::Validation(_))),
+                    "{body:?}"
+                );
+            }
+        }
+        for key in ["email", "password"] {
+            for value in [Value::Null, json!(false), json!(8), json!([]), json!({})] {
+                let body = [(key.to_owned(), value)].into_iter().collect();
+                assert!(
+                    matches!(edit(&body), Err(Failure::Validation(_))),
+                    "{body:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn password_minimum_uses_javascript_utf16_units() {
+        for (password, valid) in [
+            ("", false),
+            ("1234567", false),
+            ("12345678", true),
+            ("😀😀😀", false),
+            ("😀😀😀😀", true),
+            ("😀😀😀a", false),
+            ("😀😀😀ab", true),
+        ] {
+            let body = json!({"password": password});
+            assert_eq!(
+                edit(body.as_object().unwrap()).is_ok(),
+                valid,
+                "{password:?}"
+            );
+        }
+    }
+}
