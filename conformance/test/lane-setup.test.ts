@@ -22,12 +22,19 @@ const path = require('node:path');
 const pkg = process.cwd() === process.env.QA_REPO ? 'root' : path.basename(process.cwd());
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.QA_LOG, JSON.stringify({ pkg, args }) + '\\n');
-if (process.env.QA_FAIL === pkg + ':' + args.join(' ')) process.exit(37);
-if (args[0] === 'ci') fs.mkdirSync('node_modules', { recursive: true });
+const fail = process.env.QA_FAIL === pkg + ':' + args.join(' ');
+// A failing step leaves partial output, as an interrupted npm ci or tsc does.
+if (args[0] === 'ci') {
+  fs.rmSync('node_modules', { recursive: true, force: true });
+  fs.mkdirSync('node_modules/partial', { recursive: true });
+  if (fail) process.exit(37);
+  fs.writeFileSync('node_modules/.package-lock.json', '{}');
+}
 if (args.join(' ') === 'run build') {
   fs.mkdirSync('dist', { recursive: true });
-  fs.writeFileSync('dist/index.js', 'built');
+  fs.writeFileSync('dist/index.js', fail ? 'partial' : 'built');
 }
+if (fail) process.exit(37);
 `, { mode: 0o755 });
   return {
     root, repo,
@@ -99,11 +106,31 @@ describe('lane setup helper', () => {
   it('rebuilds missing MCP dist without reinstalling completed dependencies', () => {
     const f = fixture();
     try {
-      for (const pkg of ['', 'conformance', 'mcp-server']) mkdirSync(join(f.repo, pkg, 'node_modules'));
+      for (const pkg of ['', 'conformance', 'mcp-server']) {
+        mkdirSync(join(f.repo, pkg, 'node_modules'));
+        writeFileSync(join(f.repo, pkg, 'node_modules/.package-lock.json'), '{}');
+      }
       assert.equal(f.run().status, 0);
       assert.deepEqual(f.calls(), [{ pkg: 'mcp-server', args: ['run', 'build'] }]);
       assert.equal(f.run().status, 0);
       assert.equal(f.calls().length, 1);
+    } finally { f.close(); }
+  });
+
+  it('rebuilds a dist from before completion markers, clearing stale files first', () => {
+    const f = fixture();
+    try {
+      for (const pkg of ['', 'conformance', 'mcp-server']) {
+        mkdirSync(join(f.repo, pkg, 'node_modules'), { recursive: true });
+        writeFileSync(join(f.repo, pkg, 'node_modules/.package-lock.json'), '{}');
+      }
+      mkdirSync(join(f.repo, 'mcp-server/dist'));
+      writeFileSync(join(f.repo, 'mcp-server/dist/index.js'), 'partial');
+      writeFileSync(join(f.repo, 'mcp-server/dist/stale.js'), 'stale');
+      assert.equal(f.run().status, 0);
+      assert.deepEqual(f.calls(), [{ pkg: 'mcp-server', args: ['run', 'build'] }]);
+      assert.equal(existsSync(join(f.repo, 'mcp-server/dist/stale.js')), false);
+      assert.ok(existsSync(join(f.repo, 'mcp-server/dist/.lane-setup-complete')));
     } finally { f.close(); }
   });
 
@@ -118,10 +145,11 @@ describe('lane setup helper', () => {
         const last = f.calls().at(-1);
         assert.equal(`${last?.pkg}:${last?.args.join(' ')}`, failure);
         assert.equal(f.run().status, 0);
-        assert.ok(existsSync(join(f.repo, 'node_modules')));
-        assert.ok(existsSync(join(f.repo, 'conformance/node_modules')));
-        assert.ok(existsSync(join(f.repo, 'mcp-server/node_modules')));
-        assert.ok(existsSync(join(f.repo, 'mcp-server/dist/index.js')));
+        // The partial output of the failed step was redone, not taken as complete.
+        const redone = f.calls().slice(f.calls().findIndex(({ pkg, args }) => `${pkg}:${args.join(' ')}` === failure) + 1);
+        assert.ok(redone.some(({ pkg, args }) => `${pkg}:${args.join(' ')}` === failure), JSON.stringify(redone));
+        for (const pkg of ['', 'conformance', 'mcp-server']) assert.ok(existsSync(join(f.repo, pkg, 'node_modules/.package-lock.json')));
+        assert.equal(readFileSync(join(f.repo, 'mcp-server/dist/index.js'), 'utf8'), 'built');
         assert.ok(lstatSync(shared).isDirectory());
       } finally { f.close(); }
     });
