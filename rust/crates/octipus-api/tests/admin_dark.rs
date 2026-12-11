@@ -746,3 +746,579 @@ async fn dark_scim_deactivation_releases_pending_permission_waits_on_the_hub() {
     pool.close().await;
     drop(pg);
 }
+
+const ADMIN_OPS: [(&str, &str); 3] = [
+    ("GET", "/api/admin/users"),
+    ("POST", "/api/admin/users"),
+    ("PATCH", "/api/admin/users/x"),
+];
+
+/// The dark `admin` user writes (3j-3b-8g): `isAdmin` reconnects the user's
+/// gateway sockets (4004, `onUserChanged`), `isActive: false` runs the user
+/// lifecycle, neither publishes a Hub event of its own (Node calls no
+/// `publishEvent` on these paths), and without the switch every op is Node's.
+/// Byte parity is the conformance scenario `admin-recording`.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: proxying, CRUD, refusals, sockets, audit.
+async fn dark_admin_user_writes_reconnect_sockets_and_stay_with_node_without_the_switch() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    session(&pool, "root", ADMIN).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO users (username, kind, remote_instance_id, remote_user_ref)
+               VALUES ('~bob@peer', 'remote', 'peer', 'bob');
+             INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+               VALUES ('{ADMIN}', 'admin-default', 'Default', 'admin-default', true, 'personal')"
+        ),
+    )
+    .await;
+
+    let (off, _) = app(&pool, &[]);
+    for (method, path) in ADMIN_OPS {
+        let (st, _) = call(
+            &off,
+            method,
+            path,
+            "root",
+            (method != "GET").then(|| json!({})),
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::BAD_GATEWAY,
+            "{method} {path} without the switch"
+        );
+    }
+
+    let (app, state) = app(&pool, &["admin", "gateway"]);
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&events);
+    state
+        .gateway()
+        .expect("a dark gateway")
+        .hub()
+        .bus()
+        .subscribe(
+            "*",
+            Arc::new(move |e| sink.lock().unwrap().push(e.to_json())),
+        );
+    let users = "/api/admin/users";
+
+    // Refusals: a non-admin, the schema before the role, a reserved name.
+    let (st, body) = call(&app, "GET", users, "alice", None).await;
+    assert_eq!(
+        (st, &body["error"]),
+        (StatusCode::FORBIDDEN, &json!("Admin access required"))
+    );
+    let (st, _) = call(&app, "POST", users, "alice", Some(json!({"password": "x"}))).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    for bad in [
+        json!({"username": ""}),
+        json!({"username": "d", "password": "short"}),
+        json!({"username": "d", "email": null}),
+    ] {
+        let (st, _) = call(&app, "POST", users, "root", Some(bad.clone())).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let (st, body) = call(&app, "POST", users, "root", Some(json!({"username": "~x"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+
+    // Create, then the duplicate (the unique index's 500, as in Node).
+    let (st, dave) = call(
+        &app,
+        "POST",
+        users,
+        "root",
+        Some(json!({"username": "dave", "password": "longenough", "isActive": false})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{dave}");
+    assert_eq!(
+        (
+            &dave["username"],
+            &dave["isActive"],
+            &dave["isAdmin"],
+            &dave["installModels"],
+            &dave["totpEnabled"],
+            &dave["lastLoginAt"]
+        ),
+        (
+            &json!("dave"),
+            &json!(false),
+            &json!(false),
+            &json!(true),
+            &json!(false),
+            &Value::Null
+        )
+    );
+    assert!(dave.get("passwordHash").is_none());
+    let (st, _) = call(
+        &app,
+        "POST",
+        users,
+        "root",
+        Some(json!({"username": "dave"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+
+    // The list: local accounts only.
+    let (st, list) = call(&app, "GET", users, "root", None).await;
+    assert_eq!(st, StatusCode::OK);
+    let mut names: Vec<&str> = list["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["username"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["admin", "alice", "carol", "dave"]);
+    let remote: String = sqlx::query_scalar("SELECT id::text FROM users WHERE kind = 'remote'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // PATCH refusals.
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{users}/{ADMIN}"),
+        "root",
+        Some(json!({"isAdmin": false})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    for id in [UNKNOWN, remote.as_str()] {
+        let (st, body) = call(
+            &app,
+            "PATCH",
+            &format!("{users}/{id}"),
+            "root",
+            Some(json!({"isAdmin": false})),
+        )
+        .await;
+        assert_eq!(
+            (st, &body["error"]),
+            (StatusCode::NOT_FOUND, &json!("User not found"))
+        );
+    }
+
+    // Alice holds a gateway connection; promoting her reconnects it (4004).
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let front = app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            front.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    ws.send(WsMessage::Text(
+        json!({"type": "auth", "method": "session_token", "clientType": "webchat",
+            "clientVersion": "1.0.0", "credentials": {"token": "alice"}})
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(WsMessage::Text(t)))
+                if serde_json::from_str::<Value>(&t).unwrap()["type"] == "auth_ok" =>
+            {
+                break;
+            }
+            Some(Ok(_)) => {}
+            other => panic!("no auth_ok: {other:?}"),
+        }
+    }
+    // An unchanged flag reconnects nobody; the email edit is still applied.
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{users}/{ALICE}"),
+        "root",
+        Some(json!({"isAdmin": false, "email": "a@x.test"})),
+    )
+    .await;
+    assert_eq!(
+        (st, &body["email"]),
+        (StatusCode::OK, &json!("a@x.test")),
+        "{body}"
+    );
+    // A round trip proves the unchanged flag did not queue a close frame.
+    // The later promotion alone cannot distinguish which PATCH closed it.
+    ws.send(WsMessage::Ping(vec![1, 2, 3].into()))
+        .await
+        .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(WsMessage::Pong(bytes))) => {
+                assert_eq!(bytes.as_ref(), &[1, 2, 3]);
+                break;
+            }
+            Some(Ok(WsMessage::Text(_))) => {}
+            other => panic!("unchanged admin flag closed the socket: {other:?}"),
+        }
+    }
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{users}/{ALICE}"),
+        "root",
+        Some(json!({"isAdmin": true})),
+    )
+    .await;
+    assert_eq!(
+        (st, &body["isAdmin"]),
+        (StatusCode::OK, &json!(true)),
+        "{body}"
+    );
+    let close = loop {
+        match tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(WsMessage::Close(f))) => {
+                break f.map(|f| (u16::from(f.code), f.reason.to_string()));
+            }
+            Some(Ok(_)) => {}
+            other => panic!("socket ended without a close frame: {other:?}"),
+        }
+    };
+    assert_eq!(close, Some((4004, "Account changed".to_owned())));
+    server.abort();
+
+    // Deactivation runs the lifecycle: Alice's sessions are revoked.
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &format!("{users}/{ALICE}"),
+        "root",
+        Some(json!({"isActive": false, "installModels": false})),
+    )
+    .await;
+    assert_eq!(
+        (st, &body["isActive"], &body["installModels"]),
+        (StatusCode::OK, &json!(false), &json!(false)),
+        "{body}"
+    );
+    assert!(body.get("warnings").is_none(), "{body}");
+    let one = |sql: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        one(format!(
+            "SELECT coalesce(deactivated_by, '') FROM users WHERE id = '{ALICE}'"
+        ))
+        .await,
+        "admin"
+    );
+    assert_eq!(
+        one(format!(
+            "SELECT count(*)::text FROM kv_store WHERE key = '{}'",
+            user_sessions_key(ALICE)
+        ))
+        .await,
+        "0"
+    );
+
+    // The audit rows, in Node's order and shape.
+    let audits = one(format!(
+        "SELECT json_agg(json_build_object('a', action, 'by', user_id, 'd', details) ORDER BY created_at, id)::text
+         FROM audit_log WHERE resource_type = 'user' AND action IN ('user_created', 'user_updated')
+           AND (resource_id = '{ALICE}' OR details->>'username' = 'dave')"
+    ))
+    .await;
+    let audits: Vec<Value> = serde_json::from_str(&audits).unwrap();
+    let shapes: Vec<(Value, Value)> = audits
+        .iter()
+        .map(|a| (a["a"].clone(), a["d"]["changes"].clone()))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            (json!("user_created"), Value::Null),
+            (json!("user_updated"), json!(["email", "isAdmin"])),
+            (json!("user_updated"), json!(["isAdmin"])),
+            // `setUserActive`'s own row, then the handler's.
+            (json!("user_updated"), Value::Null),
+            (json!("user_updated"), json!(["installModels", "isActive"])),
+        ],
+        "{audits:?}"
+    );
+    assert_eq!(
+        audits[0]["d"],
+        json!({"username": "dave", "isAdmin": false, "byAdmin": ADMIN})
+    );
+    assert_eq!(audits[4]["d"]["targetUser"], "alice");
+    assert!(audits.iter().all(|a| a["by"] == ADMIN));
+
+    // No Hub publication of its own: only the gateway's audit of the socket.
+    let seen: Vec<(String, String)> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            assert_eq!(
+                (e["type"].as_str(), e["source"].as_str()),
+                (Some("audit"), Some("gateway")),
+                "{e}"
+            );
+            (
+                e["payload"]["originalType"].as_str().unwrap().to_owned(),
+                e["payload"]["reason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("gateway.auth.success".to_owned(), String::new()),
+            (
+                "gateway.connection.close".to_owned(),
+                "Account changed".to_owned()
+            )
+        ]
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn dark_admin_boundaries_reject_writes_and_preserve_replayed_state() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    session(&pool, "root", ADMIN).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+                  VALUES ('{ADMIN}', 'admin-default', 'Default', 'admin-default', true, 'personal')"),
+    ).await;
+    let (app, _) = app(&pool, &["admin"]);
+    let users = "/api/admin/users";
+    let target = format!("{users}/{ALICE}");
+    let snapshot = || async {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT (SELECT json_agg(u ORDER BY id)::text FROM users u),
+                    (SELECT count(*) FROM audit_log WHERE resource_type = 'user' AND action IN ('user_created', 'user_updated'))",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let before = snapshot().await;
+
+    // Valid schemas must reach auth; rejected writes leave users and audit untouched.
+    for (token, expected) in [
+        ("missing-session", StatusCode::UNAUTHORIZED),
+        ("alice", StatusCode::FORBIDDEN),
+    ] {
+        for (method, path, body) in [
+            ("GET", users.to_owned(), None),
+            (
+                "POST",
+                users.to_owned(),
+                Some(json!({"username": "denied"})),
+            ),
+            ("PATCH", target.clone(), Some(json!({"email": "denied"}))),
+        ] {
+            let (st, _) = call(&app, method, &path, token, body).await;
+            assert_eq!(st, expected, "{method} {token}");
+        }
+    }
+    for body in [
+        Value::Null,
+        json!([]),
+        json!({"username": "x".repeat(65)}),
+        json!({"username": "😀".repeat(33)}),
+        json!({"username": "x", "isAdmin": "true"}),
+        json!({"username": "x", "isActive": null}),
+        json!({"username": "x", "installModels": 0}),
+    ] {
+        let (st, _) = call(&app, "POST", users, "root", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    for body in [
+        json!({"email": null}),
+        json!({"password": "1234567"}),
+        json!({"isAdmin": 1}),
+        json!({"isActive": "false"}),
+        json!({"installModels": null}),
+    ] {
+        let (st, _) = call(&app, "PATCH", &target, "root", Some(body.clone())).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    for body in [
+        json!({"isActive": false, "email": "must-not-write"}),
+        json!({"isAdmin": false, "installModels": false}),
+    ] {
+        let (st, body) = call(
+            &app,
+            "PATCH",
+            &format!("{users}/{ADMIN}"),
+            "root",
+            Some(body),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body["error"],
+            "You cannot demote or disable yourself. Use a different admin account."
+        );
+    }
+    let (st, _) = call(
+        &app,
+        "POST",
+        users,
+        "root",
+        Some(json!({"username": "\u{feff} ~remote"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        snapshot().await,
+        before,
+        "rejected requests mutated users or audit"
+    );
+
+    // Inclusive upper bound, non-BMP UTF-16 bound, and omitted-password defaults.
+    for name in ["x".repeat(64), "😀".repeat(32)] {
+        let (st, user) = call(&app, "POST", users, "root", Some(json!({"username": name}))).await;
+        assert_eq!(st, StatusCode::OK, "{user}");
+        assert_eq!(user["isActive"], true);
+        assert_eq!(user["isAdmin"], false);
+        assert_eq!(user["installModels"], true);
+        assert!(user["email"].is_null());
+        let hash: Option<String> =
+            sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1::uuid")
+                .bind(user["id"].as_str().unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(hash.is_none());
+        assert!(user.get("passwordHash").is_none());
+    }
+
+    // Empty PATCH preserves timestamps and fields, while auditing an empty change list.
+    let before_user: String =
+        sqlx::query_scalar("SELECT row_to_json(u)::text FROM users u WHERE id = $1::uuid")
+            .bind(ALICE)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (st, _) = call(&app, "PATCH", &target, "root", Some(json!({}))).await;
+    assert_eq!(st, StatusCode::OK);
+    let after_user: String =
+        sqlx::query_scalar("SELECT row_to_json(u)::text FROM users u WHERE id = $1::uuid")
+            .bind(ALICE)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(after_user, before_user);
+    let empty_changes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE resource_id = $1 AND details->'changes' = '[]'::jsonb"
+    ).bind(ALICE).fetch_one(&pool).await.unwrap();
+    assert_eq!(empty_changes, 1);
+
+    // Eight-character password succeeds, stays private, and works after hashing.
+    let (st, user) = call(
+        &app,
+        "PATCH",
+        &target,
+        "root",
+        Some(json!({"password": "12345678", "email": "", "installModels": false})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{user}");
+    assert_eq!(user["email"], "");
+    assert_eq!(user["installModels"], false);
+    assert!(user.get("passwordHash").is_none());
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1::uuid")
+        .bind(ALICE)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(octipus_security::password::verify_password(
+        "12345678", &hash
+    ));
+    assert!(!octipus_security::password::verify_password(
+        "12345679", &hash
+    ));
+
+    // Replayed flags must not repeat lifecycle work. Admin can restore SCIM-disabled users.
+    exec(
+        &pool,
+        &format!(
+            "UPDATE users SET is_active = false, deactivated_by = 'scim:{ORG}' WHERE id = '{ALICE}'"
+        ),
+    )
+    .await;
+    for active in [false, false, true, true] {
+        let (st, user) = call(
+            &app,
+            "PATCH",
+            &target,
+            "root",
+            Some(json!({"isActive": active})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{user}");
+        assert_eq!(user["isActive"], active);
+        assert!(user.get("warnings").is_none(), "{user}");
+        let by: Option<String> =
+            sqlx::query_scalar("SELECT deactivated_by FROM users WHERE id = $1::uuid")
+                .bind(ALICE)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(by.as_deref(), if active { None } else { Some("admin") });
+    }
+    let lifecycle_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE resource_id = $1 AND details->>'source' = 'admin'",
+    )
+    .bind(ALICE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(lifecycle_rows, 2, "claim and reactivation only");
+
+    // Observational benchmark: assert responses, never a flaky timing threshold.
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let (st, list) = call(&app, "GET", users, "root", None).await;
+        assert_eq!(st, StatusCode::OK);
+        let entries = list["users"].as_array().unwrap();
+        assert_eq!(entries.len(), 5);
+        assert!(entries.iter().all(|u| u.get("passwordHash").is_none()));
+    }
+    println!(
+        "admin authenticated list: 20 reads in {:?}",
+        started.elapsed()
+    );
+    pool.close().await;
+    drop(pg);
+}

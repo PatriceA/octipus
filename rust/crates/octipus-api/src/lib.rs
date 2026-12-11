@@ -344,6 +344,20 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (route("POST", "/api/tasks"), post(routes::tasks::create)),
         // SCIM provisioning: deactivation closes the user's sockets on the
         // Rust gateway and stops their agents here (`setUserActive`).
+        // Admin user management: `isActive` runs the user lifecycle, an
+        // `isAdmin` change reconnects the user's gateway sockets.
+        (
+            in_group("GET", "/api/admin/users", "admin"),
+            get(routes::admin_users::list),
+        ),
+        (
+            in_group("POST", "/api/admin/users", "admin"),
+            post(routes::admin_users::create),
+        ),
+        (
+            in_group("PATCH", "/api/admin/users/{id}", "admin"),
+            patch(routes::admin_users::update),
+        ),
         (
             in_group("GET", "/api/scim/v2/Users", "scim"),
             get(routes::scim::list_users),
