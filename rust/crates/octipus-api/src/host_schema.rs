@@ -11,8 +11,9 @@
 //! - a check without `when` (refinements, string formats, number bounds) is
 //!   skipped once an issue that does not continue exists; length checks have
 //!   `when` and still run, unless an issue explicitly stopped the value;
-//! - `invalid_type`, `invalid_value`, `invalid_format` and `unrecognized_keys`
-//!   do not continue; length and bound issues and refinements do;
+//! - `invalid_type`, `invalid_value` and `unrecognized_keys` do not continue;
+//!   length, bound and string-format (`invalid_format`) issues and
+//!   refinements do, so a refine still runs after a failed regex;
 //! - an array longer than its `max` fails that check alone, before any
 //!   element is parsed, and stops;
 //! - an object's (super)refinement runs only when nothing above aborted.
@@ -252,7 +253,7 @@ fn format_issue(format: &str, extra: (&'static str, Value), message: String) -> 
             extra,
         ],
         message,
-        Flow::Abort,
+        Flow::Continue,
     )
 }
 
@@ -1521,7 +1522,8 @@ fn real_date(text: &str) -> bool {
         };
         let midnight = minutes == 0 && seconds == 0 && fraction.bytes().all(|b| b == b'0');
         valid &= minutes <= 59 && seconds <= 59 && (hours < 24 || (hours == 24 && midnight));
-        if zone != "Z" {
+        // No zone: local time, still a valid `Date`.
+        if !zone.is_empty() && zone != "Z" {
             let part = |a: usize, b: usize| zone.get(a..b).and_then(|x| x.parse::<u32>().ok());
             valid &= part(1, 3).is_some_and(|h| h <= 23) && part(4, 6).is_some_and(|m| m <= 59);
         }
@@ -1699,6 +1701,37 @@ mod tests {
             assert!(!real_date(text), "{text}");
         }
         assert!(re.is_match("2026-01-01T00:00:00Z") && real_date("2026-01-01T00:00:00Z"));
+    }
+
+    /// zod 4.6 runs a refine after a failed string format: Node gives both
+    /// issues (probed with tsx against src/shared and src/config/schema.ts).
+    #[test]
+    fn refine_runs_after_failed_format() {
+        let env = json!({"id": "e1", "name": "n", "userId": "11111111-1111-4111-8111-111111111111",
+            "backend": "host", "roots": ["/a"], "credentials": [{"variable": "LD_x", "secret": "s"}]});
+        assert_eq!(
+            messages(&environment(Some(&env)).unwrap_err()),
+            [
+                "Invalid string: must match pattern /^[A-Z][A-Z0-9_]*$/",
+                "Choose a credential variable, not a runtime control variable",
+            ]
+        );
+        let key = |not_after: &str| {
+            let v = json!([{"name": "n", "publicKey": "k", "notAfter": not_after}]);
+            messages(
+                &boot_schema("plugins.trustedPublishers", &v)
+                    .unwrap()
+                    .unwrap_err(),
+            )
+        };
+        let format = "an ISO date (YYYY-MM-DD) or date-time with a zone";
+        assert_eq!(key("abc"), [format, "not a real date"]);
+        for ok in ["2026-01-01T00:00", "2026-01-01T00:00:05"] {
+            assert_eq!(key(ok), [format], "{ok}");
+        }
+        for bad in ["2026-02-30T00:00", "2026-01-01T25:00", "2026-01-01T00:00+2"] {
+            assert_eq!(key(bad), [format, "not a real date"], "{bad}");
+        }
     }
 
     /// Every probe Node ran through the real schemas: the same output, or the
