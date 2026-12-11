@@ -197,3 +197,56 @@ fn list_filters_incomplete_and_mismatched_manifests_and_benchmarks_reads() {
     }
     eprintln!("100 isolated backup listings: {:?}", started.elapsed());
 }
+
+/// Only `list`, `verify` and a files-only `restore` run without a database;
+/// `--files --database`, `--database`, a full restore, `backup` (create) and
+/// every other command still need one.
+#[test]
+fn only_directory_backup_commands_skip_the_database() {
+    use octipus_cli::{BackupCommand, DbCommand};
+    let restore = |files, database| DbCommand::Backup {
+        command: Some(BackupCommand::Restore {
+            backup: "b".into(),
+            database,
+            files,
+            to: None,
+            force: false,
+        }),
+    };
+    let backup = |command| DbCommand::Backup { command };
+    assert!(!backup(Some(BackupCommand::List)).needs_database());
+    assert!(!backup(Some(BackupCommand::Verify { backup: "b".into() })).needs_database());
+    assert!(!restore(true, false).needs_database());
+    assert!(restore(true, true).needs_database());
+    assert!(restore(false, true).needs_database());
+    assert!(restore(false, false).needs_database());
+    assert!(backup(None).needs_database());
+    assert!(DbCommand::CheckEmbeddingDrift.needs_database());
+}
+
+#[tokio::test]
+async fn files_only_restore_refuses_a_corrupt_archive_before_any_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut m = manifest("20260101T000000Z", true);
+    m.files = Some(vec![Part {
+        file: "files-1.tar.gz".into(),
+        kind: None,
+        bytes: 13,
+        sha256: "0".repeat(64),
+        root: Some("/srv/octipus-files".into()),
+    }]);
+    save(tmp.path(), &m);
+    std::fs::write(tmp.path().join("database.dump"), b"dump").unwrap();
+    std::fs::write(tmp.path().join("files-1.tar.gz"), b"not a tarball").unwrap();
+    let target = tmp.path().join("restore-target");
+    let opts = RestoreOpts {
+        files: true,
+        to: Some(target.clone()),
+        ..Default::default()
+    };
+    let err = backup::restore(tmp.path(), &opts, None).await.unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("did not pass its check"), "{msg}");
+    assert!(msg.contains("files-1.tar.gz"), "{msg}");
+    assert!(!target.exists());
+}

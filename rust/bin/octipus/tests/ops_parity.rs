@@ -719,6 +719,19 @@ fn file_only_restore_needs_no_database() {
         std::fs::read_to_string(to.join("1-src/note.txt")).unwrap(),
         "kept"
     );
+    // A second restore into the now non-empty target is refused and leaves
+    // the restored file as it is.
+    std::fs::write(to.join("1-src/note.txt"), "edited").unwrap();
+    let o = sb.rust(&["backup", "restore", &bk_arg, "--files", &to_arg], &vars);
+    assert_ne!(o.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("is not empty"),
+        "{o:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(to.join("1-src/note.txt")).unwrap(),
+        "edited"
+    );
 
     let o = sb.rust(&["backup", "restore", &bk_arg, "--database"], &vars);
     assert_ne!(o.status.code(), Some(0));
