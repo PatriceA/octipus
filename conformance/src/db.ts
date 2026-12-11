@@ -33,11 +33,14 @@ export function scenarioPsql(args: string[]): string {
   return adminPsql(JSON.parse(raw) as string[], args);
 }
 
+/** The plan-item lane this run belongs to (parallel worktrees, AGENTS.md); '' outside a lane. */
+const LANE = process.env.OCTIPUS_LANE_ID ?? '';
+
 const docker = (args: string[], maxBuffer = 1 << 30) => execFileSync('docker', args, { encoding: 'utf8', maxBuffer, stdio: ['ignore', 'pipe', 'pipe'] });
 
 export async function startDatabase(name: string): Promise<Database> {
   try { docker(['rm', '-f', name]); } catch { /* none left over from an aborted run */ }
-  docker(['run', '-d', '--name', name, '--label', 'octipus-conformance=owned', '--tmpfs', '/var/lib/postgresql',
+  docker(['run', '-d', '--name', name, '--label', 'octipus-conformance=owned', ...(LANE ? ['--label', `octipus.lane=${LANE}`] : []), '--tmpfs', '/var/lib/postgresql',
     '-e', 'POSTGRES_DB=octipus_test', '-e', 'POSTGRES_USER=postgres', '-e', 'POSTGRES_PASSWORD=test',
     '-v', `${INIT_SQL}:/docker-entrypoint-initdb.d/01-init.sql:ro`, '-p', '127.0.0.1::5432', IMAGE]);
   const stop = () => { try { docker(['rm', '-f', '-v', name]); } catch (err) { process.stderr.write(`[db] could not remove ${name}: ${(err as Error).message}\n`); } };
@@ -123,20 +126,23 @@ function alive(pid: number): boolean {
 }
 
 /**
- * Remove containers a killed run left behind. A container is named after the run that made it
- * (`…-<pid>`): one whose run is still alive is another recording in progress (a parallel plan-item
- * lane) and stays. A name without a pid is removed as before.
+ * Remove containers a killed run left behind. A container labelled with another lane
+ * (`octipus.lane`) is never touched: that lane may run in another pid namespace, where its live
+ * run's pid looks dead from here, and its own next run or `gate-run.sh stop` removes its leftovers.
+ * Otherwise a container is named after the run that made it (`…-<pid>`): one whose run is still
+ * alive is another recording in progress and stays. A name without a pid is removed as before.
  */
 export function removeStrayContainers(isAlive: (pid: number) => boolean = alive): void {
-  const rows = docker(['ps', '-a', '--filter', 'label=octipus-conformance', '--format', '{{.ID}} {{.Names}}']).trim();
+  const rows = docker(['ps', '-a', '--filter', 'label=octipus-conformance', '--format', '{{.ID}} {{.Names}} {{.Label "octipus.lane"}}']).trim();
   const stray = strayContainers(rows, isAlive);
   if (stray.length) docker(['rm', '-f', '-v', ...stray]);
 }
 
-/** The ids among `docker ps --format '{{.ID}} {{.Names}}'` rows whose owning run is gone. */
-export function strayContainers(rows: string, isAlive: (pid: number) => boolean): string[] {
+/** The ids among `docker ps --format '{{.ID}} {{.Names}} {{.Label "octipus.lane"}}'` rows whose owning run is gone. */
+export function strayContainers(rows: string, isAlive: (pid: number) => boolean, lane = LANE): string[] {
   return rows.split('\n').filter(Boolean).flatMap((row) => {
-    const [id, name = ''] = row.split(' ');
+    const [id, name = '', rowLane = ''] = row.split(' ');
+    if (rowLane && rowLane !== lane) return [];
     const pid = /-(\d+)$/.exec(name)?.[1];
     return pid !== undefined && Number(pid) !== process.pid && isAlive(Number(pid)) ? [] : [id];
   });
