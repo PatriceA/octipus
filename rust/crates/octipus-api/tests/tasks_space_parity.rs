@@ -181,16 +181,69 @@ async fn space_note_line_status_patch_matches_node() {
     .with_dark_groups(vec!["tasks".to_owned()]);
     let app = router(Arc::new(state_));
 
-    // Tick, untick, tick, the same status again (no write), reopen as in progress.
-    for status in ["done", "open", "done", "done", "in_progress"] {
-        let patch = json!({ "status": status });
+    // Validation must reject the entire patch before either the task or its
+    // linked note changes. Include malformed bodies and enum/type boundaries.
+    let before_node = state(&pool, NODE).await;
+    let before_rust = state(&pool, RUST).await;
+    for (patch, expected) in [
+        (Value::Null, 422),
+        (json!([]), 422),
+        (json!({ "status": null }), 422),
+        (json!({ "status": 1 }), 422),
+        (json!({ "status": "" }), 400),
+        (json!({ "status": "DONE" }), 400),
+        (json!({ "status": "done " }), 400),
+        (
+            json!({ "status": "unknown", "title": "must not be saved" }),
+            400,
+        ),
+    ] {
         let (ns, nb) = node_patch(node.port, &patch).await;
         let (rs, rb, kind) = rust_patch(&app, &patch).await;
+        assert_eq!(ns, expected, "Node accepted {patch}: {nb}");
+        assert_eq!(rs, ns, "Rust accepted {patch}: {rb}");
+        if expected == 400 {
+            assert_eq!(rb, nb, "invalid status error: {patch}");
+        }
+        assert_eq!(kind, None, "invalid patch must stay native: {patch}");
+        assert_eq!(state(&pool, NODE).await, before_node, "Node: {patch}");
+        assert_eq!(state(&pool, RUST).await, before_rust, "Rust: {patch}");
+    }
+    // State above focuses on note/tick semantics; check the other field in the
+    // mixed invalid patch too, so partial updates cannot hide behind parity.
+    let titles: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM tasks WHERE id IN ($1::uuid, $2::uuid)")
+            .bind(NODE.0)
+            .bind(RUST.0)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(titles, vec!["a line", "a line"]);
+
+    let mut node_elapsed = std::time::Duration::ZERO;
+    let mut rust_elapsed = std::time::Duration::ZERO;
+    let mut previous_status = None;
+    // Tick, untick, tick, the same status again (no write), reopen as in progress.
+    for status in ["done", "open", "done", "done", "in_progress"] {
+        let before_node = state(&pool, NODE).await;
+        let before_rust = state(&pool, RUST).await;
+        let patch = json!({ "status": status });
+        let started = std::time::Instant::now();
+        let (ns, nb) = node_patch(node.port, &patch).await;
+        node_elapsed += started.elapsed();
+        let started = std::time::Instant::now();
+        let (rs, rb, kind) = rust_patch(&app, &patch).await;
+        rust_elapsed += started.elapsed();
         assert_eq!(ns, 200, "{status}: Node {nb}\n{}", node.log_text());
         assert_eq!(kind, None, "{status}: the front must serve it natively");
         assert_eq!((rs, mask(&rb)), (ns, mask(&nb)), "{status}: reply");
         let (n, r) = (state(&pool, NODE).await, state(&pool, RUST).await);
         assert_eq!(r, n, "{status}: note, owed tick and revisions");
+        if previous_status == Some(status) {
+            assert_eq!(n, before_node, "Node repeated status must not revise note");
+            assert_eq!(r, before_rust, "Rust repeated status must not revise note");
+        }
+        previous_status = Some(status);
         let ticked = matches!(status, "done");
         // A save drops the marker of a line no to-do links (`^todo-def456`), on both sides.
         let mark = if ticked { 'x' } else { ' ' };
@@ -204,6 +257,9 @@ async fn space_note_line_status_patch_matches_node() {
         assert_eq!(n["pending"], Value::Null, "{status}: nothing stays owed");
         assert_eq!(n["validSha"], json!(true));
     }
+    eprintln!(
+        "space note-line PATCH: five Node HTTP requests {node_elapsed:?}; five Rust router requests including Node healing {rust_elapsed:?} (observational, different transports)"
+    );
     let revisions = state(&pool, NODE).await["revisions"].clone();
     assert!(
         revisions
