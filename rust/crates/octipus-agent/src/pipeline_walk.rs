@@ -626,6 +626,15 @@ pub enum PipelineError {
 
 type Result<T> = std::result::Result<T, PipelineError>;
 
+impl From<crate::work_plan::SyncError> for PipelineError {
+    fn from(e: crate::work_plan::SyncError) -> Self {
+        match e {
+            crate::work_plan::SyncError::Db(e) => Self::Db(e),
+            crate::work_plan::SyncError::Invalid(m) => Self::Invalid(m),
+        }
+    }
+}
+
 fn invalid(m: impl Into<String>) -> PipelineError {
     PipelineError::Invalid(m.into())
 }
@@ -725,8 +734,37 @@ struct PipelineUpdate<'a> {
     completed: bool,
 }
 
+/// Like Node's repository, every update mirrors the plan into the session's
+/// work plan in the same transaction (`syncWorkPlan`).
 async fn update_pipeline(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Result<()> {
+    // Spawned: a cancelled walker future would otherwise drop the open
+    // transaction, and sqlx only queues its ROLLBACK, so the pipeline and
+    // session row locks stay held until the pooled connection is reused.
+    let (db, id) = (db.clone(), id.to_owned());
+    let status = u.status.map(str::to_owned);
+    let summary = u.summary.map(str::to_owned);
+    let node = u.current_node_key.map(str::to_owned);
     let drop: Vec<String> = u.drop.iter().map(|s| (*s).to_owned()).collect();
+    let (merge, completed) = (u.merge, u.completed);
+    tokio::spawn(async move {
+        let drop: Vec<&str> = drop.iter().map(String::as_str).collect();
+        let u = PipelineUpdate {
+            status: status.as_deref(),
+            summary: summary.as_deref(),
+            current_node_key: node.as_deref(),
+            merge,
+            drop: &drop,
+            completed,
+        };
+        update_pipeline_row(&db, &id, u).await
+    })
+    .await
+    .map_err(|e| invalid(format!("pipeline update task failed: {e}")))?
+}
+
+async fn update_pipeline_row(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Result<()> {
+    let drop: Vec<String> = u.drop.iter().map(|s| (*s).to_owned()).collect();
+    let mut tx = db.begin().await?;
     sqlx::query(
         "UPDATE pipelines SET
             status = COALESCE($2::pipeline_status, status),
@@ -744,9 +782,84 @@ async fn update_pipeline(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Result
     .bind(u.merge.as_ref().map(Value::to_string))
     .bind(&drop)
     .bind(u.completed)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    crate::work_plan::sync_work_plan(&mut tx, id).await?;
+    tx.commit().await?;
     Ok(())
+}
+
+/// `PipelineManager.pause` without a walker of this process: ask a running
+/// run to pause at its next node boundary. `false` when it is not running.
+///
+/// # Errors
+/// Database failures.
+pub async fn request_pause(db: &PgPool, pipeline_id: &str) -> Result<bool> {
+    let Some(p) = get_pipeline(db, pipeline_id).await? else {
+        return Ok(false);
+    };
+    if p.status != "running" {
+        return Ok(false);
+    }
+    update_pipeline(
+        db,
+        pipeline_id,
+        PipelineUpdate {
+            merge: Some(json!({ "pauseRequested": true })),
+            ..PipelineUpdate::default()
+        },
+    )
+    .await?;
+    Ok(true)
+}
+
+/// `PipelineManager.stop`: mark the run stopped, call `cancel` (the walk's
+/// abort, if this process walks it), then put interrupted nodes back to
+/// `pending` so a resume re-runs them. `false` for a missing, completed or
+/// failed run.
+///
+/// # Errors
+/// Database failures.
+pub async fn stop_pipeline(
+    db: &PgPool,
+    pipeline_id: &str,
+    actor: Option<&StopActor>,
+    cancel: impl FnOnce(),
+) -> Result<bool> {
+    let Some(p) = get_pipeline(db, pipeline_id).await? else {
+        return Ok(false);
+    };
+    if matches!(p.status.as_str(), "completed" | "failed") {
+        return Ok(false);
+    }
+    let interruption = json!({ "interruption": {
+        "reason": if actor.is_some() { "explicit_user_stop" } else { "pipeline_stop" },
+        "actor": actor.map_or("system_or_unknown", |a| a.user_id.as_str()),
+        "event": actor.map_or("pipeline_stop", |a| a.event.as_str()),
+        "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "checkpoint": { "nodeKey": p.current_node_key },
+    }});
+    update_pipeline(
+        db,
+        pipeline_id,
+        PipelineUpdate {
+            status: Some("stopped"),
+            summary: Some(if actor.is_some() {
+                "Pipeline stopped by user; resume from the saved stage checkpoint."
+            } else {
+                STOPPED_SUMMARY
+            }),
+            merge: Some(interruption),
+            ..PipelineUpdate::default()
+        },
+    )
+    .await?;
+    cancel();
+    sqlx::query("UPDATE pipeline_nodes SET status = 'pending' WHERE pipeline_id = $1::uuid AND status IN ('running', 'awaiting_approval')")
+        .bind(pipeline_id)
+        .execute(db)
+        .await?;
+    Ok(true)
 }
 
 async fn set_status(db: &PgPool, id: &str, status: &str, summary: &str) -> Result<()> {
@@ -1272,22 +1385,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
     /// # Errors
     /// Database failures.
     pub async fn pause(&self, pipeline_id: &str) -> Result<bool> {
-        let Some(p) = get_pipeline(&self.db, pipeline_id).await? else {
-            return Ok(false);
-        };
-        if p.status != "running" {
-            return Ok(false);
-        }
-        update_pipeline(
-            &self.db,
-            pipeline_id,
-            PipelineUpdate {
-                merge: Some(json!({ "pauseRequested": true })),
-                ..PipelineUpdate::default()
-            },
-        )
-        .await?;
-        Ok(true)
+        request_pause(&self.db, pipeline_id).await
     }
 
     /// `stop`: mark the run stopped, cancel its walk, and put interrupted
@@ -1296,42 +1394,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
     /// # Errors
     /// Database failures.
     pub async fn stop(&self, pipeline_id: &str, actor: Option<&StopActor>) -> Result<bool> {
-        let Some(p) = get_pipeline(&self.db, pipeline_id).await? else {
-            return Ok(false);
-        };
-        if matches!(p.status.as_str(), "completed" | "failed") {
-            return Ok(false);
-        }
-        let interruption = json!({ "interruption": {
-            "reason": if actor.is_some() { "explicit_user_stop" } else { "pipeline_stop" },
-            "actor": actor.map_or("system_or_unknown", |a| a.user_id.as_str()),
-            "event": actor.map_or("pipeline_stop", |a| a.event.as_str()),
-            "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "checkpoint": { "nodeKey": p.current_node_key },
-        }});
-        update_pipeline(
-            &self.db,
-            pipeline_id,
-            PipelineUpdate {
-                status: Some("stopped"),
-                summary: Some(if actor.is_some() {
-                    "Pipeline stopped by user; resume from the saved stage checkpoint."
-                } else {
-                    STOPPED_SUMMARY
-                }),
-                merge: Some(interruption),
-                ..PipelineUpdate::default()
-            },
-        )
-        .await?;
-        if let Some(c) = lock(&self.controllers).get(pipeline_id) {
-            c.cancel();
-        }
-        sqlx::query("UPDATE pipeline_nodes SET status = 'pending' WHERE pipeline_id = $1::uuid AND status IN ('running', 'awaiting_approval')")
-            .bind(pipeline_id)
-            .execute(&self.db)
-            .await?;
-        Ok(true)
+        stop_pipeline(&self.db, pipeline_id, actor, || {
+            if let Some(c) = lock(&self.controllers).get(pipeline_id) {
+                c.cancel();
+            }
+        })
+        .await
     }
 
     /// `reconcileInterrupted`: boot sweep turning runs a dead process left

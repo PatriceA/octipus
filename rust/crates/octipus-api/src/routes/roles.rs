@@ -128,7 +128,7 @@ fn role_id_ok(id: &str) -> bool {
 }
 
 /// `isLaneName`.
-fn is_lane_name(name: &str) -> bool {
+pub(crate) fn is_lane_name(name: &str) -> bool {
     let canonical = canonical_topic(name);
     TOPICS.iter().any(|(v, _)| *v == canonical)
 }
@@ -742,6 +742,15 @@ pub(crate) async fn registry(db: &PgPool) -> Result<Vec<Entry>, Failure> {
             .map(operator_entry),
     );
     Ok(out)
+}
+
+/// `isRegisteredRole`: a key of `ROLE_CONFIGS` (a built-in, or an operator
+/// role that loaded).
+pub(crate) async fn is_registered_role(db: &PgPool, id: &str) -> Result<bool, Failure> {
+    Ok(registry(db)
+        .await?
+        .iter()
+        .any(|e| e.role == id && (e.builtin || e.problems.is_none())))
 }
 
 /// The tools `general` holds (`ROLE_CONFIGS.general.toolIds`).

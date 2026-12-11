@@ -2,6 +2,7 @@
 
 pub(crate) mod admin_lifecycle;
 pub(crate) mod artifact_client;
+pub(crate) mod artifact_pages;
 pub(crate) mod artifacts;
 pub(crate) mod audit;
 pub(crate) mod cases;
@@ -19,12 +20,14 @@ pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod orgs;
 pub(crate) mod persona;
+pub(crate) mod pipelines;
 pub(crate) mod records;
 pub(crate) mod recurring_tasks;
 pub(crate) mod roles;
 pub(crate) mod rooms;
 pub(crate) mod runs;
 pub(crate) mod scim;
+pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod settings_host;
 pub(crate) mod skill_registry;
@@ -77,6 +80,10 @@ enum Group {
     Records,
     /// `/api/spaces/**` and `/api/invites/**`, mounted only dark (3j-3b-4).
     Spaces,
+    /// `/api/pipelines/**`, mounted only dark (3j-3b-6b).
+    Pipelines,
+    /// `/api/artifacts/**`, mounted only dark (3j-3b-6).
+    Artifacts,
 }
 
 /// Requests of a native route that stay with Node: `Err` hands the request
@@ -85,6 +92,15 @@ enum Group {
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, Request> {
     let path = req.uri().path();
+    // The hosted pages (dark, 3j-3b-6c): never a body.
+    if path.starts_with("/a/") || path.starts_with("/__artifacts__/a/") {
+        let path = path.to_owned();
+        return if artifact_pages::to_node(&native.db, &path).await {
+            Err(req)
+        } else {
+            Ok(req)
+        };
+    }
     let (group, rest) = if let Some(rest) = path.strip_prefix("/api/notifications") {
         (Group::Notifications, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/settings") {
@@ -164,12 +180,22 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     } else if let Some(rest) = path.strip_prefix("/api/invites/") {
         // Never a body; no rest names a rooms route.
         (Group::Spaces, format!("/invites/{rest}"))
+    } else if let Some(rest) = path
+        .strip_prefix("/api/pipelines")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Pipelines, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/artifacts")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Artifacts, rest.to_owned())
     } else if let Some(rest) = path.strip_prefix("/api/verification/") {
         (Group::Verification, format!("/{rest}"))
     } else {
         return Ok(req);
     };
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     let reads_body = match group {
         Group::Settings => settings::reads_body(&parts.method, &rest),
         Group::Persona => persona::reads_body(&parts.method, &rest),
@@ -197,6 +223,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Cases => cases::reads_body(&parts.method, &rest),
         Group::Records => records::reads_body(&parts.method, &rest),
         Group::Spaces => spaces::reads_body(&parts.method, &rest),
+        Group::Pipelines => pipelines::reads_body(&parts.method, &rest),
+        Group::Artifacts => artifacts::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         let Some(limit) = settings::bufferable(&parts.headers) else {
@@ -309,7 +337,21 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Spaces => {
                 spaces::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
             }
+            Group::Pipelines => {
+                pipelines::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+            }
+            Group::Artifacts => artifacts::to_node(native, &parts.method, &rest, &bytes).await,
         };
+    // A space task write calls Node's notes as its caller while Node owns
+    // the space's notes (`tasks::space`).
+    if matches!(group, Group::Tasks) {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|axum::extract::ConnectInfo(a)| a.ip());
+        let caller = crate::proxy::Caller::of(&parts.headers, peer);
+        parts.extensions.insert(caller);
+    }
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);
     if node { Err(req) } else { Ok(req) }

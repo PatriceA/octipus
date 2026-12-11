@@ -25,6 +25,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use super::notes::{ROW_JSON, rows};
 use super::notes_write::{MARKER, carries_template, text};
 use super::spaces::{self, Membership, Out, Refusal, Sp, done, iso, refuse};
+use super::tasks::note_lines;
 use crate::AppState;
 use crate::collab_host::Docs;
 use crate::pipeline::workspace::is_uuid;
@@ -296,9 +297,27 @@ async fn write_body(
     title: Option<&str>,
     origin: &Origin,
 ) -> Result<Written, WriteError> {
+    let at = (sp.db, max_bytes(sp), false);
+    write_at(at, docs, s, id, base_sha, base_text, next, title, origin).await
+}
+
+/// [`write_body`] over `(db, spaces.noteMaxBytes, tick)`; `tick`: a to-do's
+/// tick reaching its line (`mirror`), whose closed-note revision joins the
+/// member's last tick revision (`insertTickRevision`).
+#[allow(clippy::too_many_arguments)]
+async fn write_at(
+    (db, max, tick): (&PgPool, usize, bool),
+    docs: &Docs,
+    s: &Space,
+    id: &str,
+    base_sha: &str,
+    base_text: Option<&str>,
+    next: &str,
+    title: Option<&str>,
+    origin: &Origin,
+) -> Result<Written, WriteError> {
     access(s, "write")?;
     let next = normalize(next);
-    let max = max_bytes(sp);
     if next.len() > max {
         return Err(hub::Error::TooLarge {
             bytes: next.len(),
@@ -306,12 +325,21 @@ async fn write_body(
         }
         .into());
     }
-    let db = sp.db;
     // The note opens or closes between the two attempts at most a few times.
     for _ in 0..3 {
         let closed = docs
             .write_closed(id, || {
-                closed_write(db, s, id, base_sha, base_text, &next, title, origin, max)
+                closed_write(
+                    db,
+                    s,
+                    id,
+                    base_sha,
+                    base_text,
+                    &next,
+                    title,
+                    origin,
+                    (max, tick),
+                )
             })
             .await?;
         if let Some(w) = closed {
@@ -354,7 +382,7 @@ async fn closed_write(
     next: &str,
     title: Option<&str>,
     origin: &Origin,
-    max: usize,
+    (max, tick): (usize, bool),
 ) -> Result<Written, hub::Error> {
     let row = note(db, s, id)
         .await
@@ -424,28 +452,9 @@ async fn closed_write(
             sha256: sha.to_owned(),
         });
     }
-    let kind = match origin.kind {
-        RevisionKind::Live | RevisionKind::External => "external",
-        RevisionKind::Restore => "restore",
-        RevisionKind::Proposal => "proposal",
-    };
-    let revision: String = sqlx::query_scalar(
-        "INSERT INTO note_revisions (note_id, workspace_id, body, body_sha256, authors,
-           on_behalf_of_user_id, origin, restored_from)
-         VALUES ($1::uuid, $2::uuid, $3, $4, ARRAY[$5::uuid], $6::uuid, $7, $8::uuid)
-         RETURNING id::text",
-    )
-    .bind(id)
-    .bind(&s.ws)
-    .bind(&merged)
-    .bind(&new_sha)
-    .bind(&origin.user_id)
-    .bind(&origin.on_behalf_of_user_id)
-    .bind(kind)
-    .bind(&origin.restored_from)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(host)?;
+    let revision = insert_revision(&mut tx, (s, id), (&merged, &new_sha), sha, origin, tick)
+        .await
+        .map_err(host)?;
     tx.commit().await.map_err(host)?;
     Ok(Written {
         changed: true,
@@ -453,6 +462,72 @@ async fn closed_write(
         sha256: new_sha,
         revision_id: Some(revision),
     })
+}
+
+/// The revision of a closed note's write (`insertRevision`), or with
+/// `tick` `insertTickRevision`: a run of one member's ticks over the text
+/// the last one wrote, within `TICK_REVISION_WINDOW_MS`, is one revision.
+async fn insert_revision(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    (s, id): (&Space, &str),
+    (body, sha): (&str, &str),
+    previous: &str,
+    origin: &Origin,
+    tick: bool,
+) -> Result<String, sqlx::Error> {
+    if tick && let Some(joined) = join_tick(tx, id, (body, sha), previous, origin).await? {
+        return Ok(joined);
+    }
+    let kind = match origin.kind {
+        RevisionKind::Live | RevisionKind::External => "external",
+        RevisionKind::Restore => "restore",
+        RevisionKind::Proposal => "proposal",
+    };
+    sqlx::query_scalar(
+        "INSERT INTO note_revisions (note_id, workspace_id, body, body_sha256, authors,
+           on_behalf_of_user_id, origin, restored_from, tick)
+         VALUES ($1::uuid, $2::uuid, $3, $4, ARRAY[$5::uuid], $6::uuid, $7, $8::uuid, $9)
+         RETURNING id::text",
+    )
+    .bind(id)
+    .bind(&s.ws)
+    .bind(body)
+    .bind(sha)
+    .bind(&origin.user_id)
+    .bind(&origin.on_behalf_of_user_id)
+    .bind(kind)
+    .bind(&origin.restored_from)
+    .bind(tick)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// `insertTickRevision`'s join: the note's latest revision takes the tick
+/// when it is the same member's tick revision of the text the tick was made
+/// over (`previous`), less than `TICK_REVISION_WINDOW_MS` (10 min) old.
+async fn join_tick(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    (body, sha): (&str, &str),
+    previous: &str,
+    origin: &Origin,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH last AS (SELECT * FROM note_revisions WHERE note_id = $1::uuid ORDER BY created_at DESC LIMIT 1)
+         UPDATE note_revisions r SET body = $2, body_sha256 = $3 FROM last
+          WHERE r.id = last.id AND last.tick AND last.origin = 'external' AND last.body_sha256 = $4
+            AND last.authors = ARRAY[$5::uuid] AND last.on_behalf_of_user_id IS NOT DISTINCT FROM $6::uuid
+            AND last.created_at > now() - interval '10 minutes'
+          RETURNING r.id::text",
+    )
+    .bind(id)
+    .bind(body)
+    .bind(sha)
+    .bind(previous)
+    .bind(&origin.user_id)
+    .bind(&origin.on_behalf_of_user_id)
+    .fetch_optional(&mut **tx)
+    .await
 }
 
 /// The hub of a space request, or its reply: 401 anonymous.
@@ -1085,6 +1160,98 @@ pub(crate) async fn remove(
         }
         .await,
     )
+}
+
+// ── a to-do's tick reaching its line ────────────────────────────────────
+
+/// The space note scope a task write ticks note lines in (`syncNoteLines`
+/// of core/tasks/note-links.ts), when this front's hub owns the space's
+/// notes.
+pub(crate) struct LineWriter {
+    docs: Arc<Docs>,
+    max: usize,
+    space: Space,
+}
+
+impl LineWriter {
+    /// The note scope of `user` acting in space `ws` with `role`; a guest's
+    /// `folders` in slug form (None: a member).
+    pub(crate) fn new(
+        sp: &Sp<'_>,
+        docs: Arc<Docs>,
+        (ws, user, role, archived): (&str, &str, &str, bool),
+        folders: Option<Vec<String>>,
+    ) -> Self {
+        Self {
+            docs,
+            max: max_bytes(sp),
+            space: Space {
+                ws: ws.to_owned(),
+                user: user.to_owned(),
+                role: role.to_owned(),
+                archived,
+                folders,
+            },
+        }
+    }
+
+    /// `writeNoteBody(scope, note, change, { mirror: true })` in the space:
+    /// the live text (or the stored one) changed and merged in; a stale
+    /// write reads again (five tries). Whether it wrote; a note gone, or a
+    /// change that leaves the text as it is, writes nothing.
+    pub(crate) async fn write(
+        &self,
+        db: &PgPool,
+        note_id: &str,
+        change: impl Fn(&str) -> Option<String>,
+    ) -> Result<bool, Failure> {
+        let origin = Origin {
+            user_id: self.space.user.clone(),
+            kind: RevisionKind::External,
+            on_behalf_of_user_id: None,
+            restored_from: None,
+        };
+        for attempt in 0..5 {
+            let Some(n) = live_note(db, &self.docs, &self.space, note_id).await? else {
+                return Ok(false);
+            };
+            let (body, sha) = (text(&n, "body"), text(&n, "bodySha256"));
+            let Some(next) = change(body).filter(|next| next != body) else {
+                return Ok(false);
+            };
+            // `writeSpaceBody`: line endings, then every marker one line and one link.
+            let mut next = normalize(&next);
+            if next.contains(MARKER) {
+                next = note_lines::normalize_markers(
+                    &next,
+                    &note_lines::anchors_of(db, note_id).await?,
+                );
+            }
+            let at = (db, self.max, true);
+            match write_at(
+                at,
+                &self.docs,
+                &self.space,
+                note_id,
+                sha,
+                Some(body),
+                &next,
+                None,
+                &origin,
+            )
+            .await
+            {
+                Ok(_) => return Ok(true),
+                Err(WriteError::Hub(hub::Error::Stale { .. })) if attempt < 4 => {}
+                Err(WriteError::Hub(e)) => return Err(Failure::internal(e.to_string())),
+                Err(WriteError::Out(Refusal::Fail(f))) => return Err(f),
+                Err(WriteError::Out(_)) => {
+                    return Err(Failure::internal("The space note write was refused"));
+                }
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// Is this request a space request these routes answer?

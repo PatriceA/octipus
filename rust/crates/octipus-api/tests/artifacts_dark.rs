@@ -55,8 +55,12 @@ async fn call(
     }
     let body = match body {
         Some(b) => {
-            req = req.header("content-type", "application/json");
-            Body::from(b.to_string())
+            // A body without a length goes to Node (`hand_over` buffers only sized bodies).
+            let b = b.to_string();
+            req = req
+                .header("content-type", "application/json")
+                .header("content-length", b.len());
+            Body::from(b)
         }
         None => Body::empty(),
     };
@@ -589,4 +593,1078 @@ async fn archived_space_keeps_reads_and_refuses_writes() {
     }
     let (_, body) = call(&app, "GET", &path, "alice", true, None).await;
     assert_eq!(body["artifact"]["title"], json!("archived"));
+}
+
+/// A page request: status, body text and the response's CSP.
+async fn page(
+    app: &Router,
+    uri: &str,
+    token: Option<&str>,
+    entry: bool,
+) -> (StatusCode, String, String) {
+    let mut req = Request::builder().uri(uri);
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    if entry {
+        req = req.header("x-octipus-artifact-entry", "1");
+    }
+    let mut req = req.body(Body::empty()).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let csp = res
+        .headers()
+        .get("content-security-policy")
+        .map(|v| v.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap(), csp)
+}
+
+/// The hosted pages (3j-3b-6c): who sees an artifact, the embed's data bus
+/// and viewer token, its revocation, and the requests that stay with Node.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: pages, data reads, revocation, hand-over.
+async fn dark_pages_serve_embeds_and_viewer_reads() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    // Node generates the signing secret at first boot.
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, &["artifacts", "a", "__artifacts__"]);
+    let (st, body) = call(
+        &app,
+        "POST",
+        "/api/artifacts",
+        "alice",
+        false,
+        Some(json!({
+            "slug": "board", "title": "Board <1>", "type": "dashboard",
+            "htmlTemplate": "<h1>{{title}}</h1><p>{{data.feed.items.0.title}}</p>",
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{body}");
+    let id = body["artifact"]["id"].as_str().unwrap().to_owned();
+    let (_, body) = call(&app, "POST", &format!("/api/artifacts/{id}/data-sources"), "alice", false,
+        Some(json!({ "name": "feed", "kind": "rss", "config": { "url": "http://127.0.0.1:9/feed" } }))).await;
+    let source = body["source"]["id"].as_str().unwrap().to_owned();
+
+    // A loopback feed is refused by the SSRF guard, recorded on the source.
+    let (_, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/refresh"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    let error = body["results"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("URL blocked (SSRF guard)"), "{body}");
+
+    sqlx::query("INSERT INTO artifact_data_snapshots (source_id, payload_json) VALUES ($1::uuid, '{\"items\":[{\"title\":\"First & <b>\"}]}')")
+        .bind(&source).execute(&pool).await.unwrap();
+
+    for prefix in ["/a", "/__artifacts__/a"] {
+        let (st, html, csp) = page(&app, &format!("{prefix}/board"), Some("alice"), false).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(
+            html.contains(&format!("src=\"{prefix}/board/embed\"")),
+            "{html}"
+        );
+        assert!(csp.starts_with("default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'"));
+        let (st, html, csp) =
+            page(&app, &format!("{prefix}/board/embed"), Some("alice"), false).await;
+        assert_eq!(st, StatusCode::OK, "{html}");
+        assert!(
+            html.contains("<h1>Board&#32;&lt;1&gt;</h1><p>First&#32;&amp;&#32;&lt;b&gt;</p>"),
+            "{html}"
+        );
+        assert!(csp.ends_with("; sandbox allow-scripts"));
+        let vt = html
+            .split("name=\"octipus-artifact-token\" content=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        let (st, data, _) = page(
+            &app,
+            &format!("{prefix}/board/data/feed?vt={vt}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{data}");
+        let data: Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(data["payload"]["items"][0]["title"], json!("First & <b>"));
+        let (st, _, _) = page(
+            &app,
+            &format!("{prefix}/board/data/none?vt={vt}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+        let (st, _, _) = page(
+            &app,
+            &format!("{prefix}/board/data/feed?vt=a.b.c"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+        // Anonymous: the entry page, then (retried) nothing; bob is not a member.
+        let (st, html, _) = page(&app, &format!("{prefix}/board"), None, false).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(html.contains("Open artifact") && !html.contains("Board"));
+        assert_eq!(
+            page(&app, &format!("{prefix}/board"), None, true).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            page(&app, &format!("{prefix}/board/embed"), Some("bob"), false)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/board/export/csv"),
+                Some("alice"),
+                false
+            )
+            .await
+            .1,
+            "Export not found"
+        );
+    }
+    let mut viewed = false;
+    for _ in 0..50 {
+        viewed = sqlx::query_scalar(
+            "SELECT last_viewed_at IS NOT NULL FROM artifacts WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if viewed {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(viewed, "the embed view is recorded");
+
+    // A visibility change revokes every viewer token issued so far.
+    let (_, html, _) = page(&app, "/a/board/embed", Some("alice"), false).await;
+    let vt = html
+        .split("name=\"octipus-artifact-token\" content=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let (st, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({ "visibility": "public" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        page(&app, &format!("/a/board/data/feed?vt={vt}"), None, false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    // Public now: anyone gets the embed.
+    assert_eq!(
+        page(&app, "/a/board/embed", None, false).await.0,
+        StatusCode::OK
+    );
+
+    // A widget needs the toolbox: the embed goes to Node (unreachable here).
+    sqlx::query("INSERT INTO artifact_widgets (artifact_id, slot, tool_id) VALUES ($1::uuid, 'w', 'art_widget_table')")
+        .bind(&id).execute(&pool).await.unwrap();
+    assert_eq!(
+        page(&app, "/a/board/embed", Some("alice"), false).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        page(&app, "/a/board", Some("alice"), false).await.0,
+        StatusCode::OK
+    );
+    // So do a script to bundle and an agent refresh run.
+    let (st, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({ "htmlTemplate": "<p>x</p><script>1</script>" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    let (st, _) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/agent-refresh/run"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+}
+
+/// A share link grants anonymous embeds, but neither a different artifact's
+/// data nor continued access after revocation. Each test owns its database.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn page_share_tokens_isolate_artifacts_and_revoke_live_reads() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
+        .execute(&pool).await.unwrap();
+    let app = app(&pool, &["artifacts", "a", "__artifacts__"]);
+    let first = create_board(&app, "shared-first", false).await;
+    let second = create_board(&app, "private-second", false).await;
+    for id in [&first, &second] {
+        let (status, body) = call(
+            &app, "POST", &format!("/api/artifacts/{id}/data-sources"), "alice", false,
+            Some(json!({"name": "rows", "kind": "http", "config": {"url": "https://example.invalid/"}})),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let links = format!("/api/artifacts/{first}/share-links");
+    let (status, link) = call(&app, "POST", &links, "alice", false, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{link}");
+    let share = link["token"].as_str().unwrap();
+    let viewer = |html: &str| {
+        html.split("name=\"octipus-artifact-token\" content=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let (_, owner_html, _) = page(&app, "/a/private-second/embed", Some("alice"), false).await;
+    let other_viewer = viewer(&owner_html);
+    let mut issued = Vec::new();
+    for prefix in ["/a", "/__artifacts__/a"] {
+        let (status, html, _) = page(
+            &app,
+            &format!("{prefix}/shared-first/embed?t={share}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let vt = viewer(&html);
+        let (status, body, _) = page(
+            &app,
+            &format!("{prefix}/shared-first/data/rows?vt={vt}"),
+            None,
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"payload": null, "capturedAt": null})
+        );
+        for uri in [
+            format!("{prefix}/private-second/data/rows?vt={vt}"),
+            format!("{prefix}/shared-first/data/rows?vt={other_viewer}"),
+            format!("{prefix}/shared-first/data/rows"),
+            format!("{prefix}/shared-first/data/rows?vt={vt}&vt={vt}"),
+        ] {
+            let (status, body, _) = page(&app, &uri, None, false).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}: {body}");
+        }
+        issued.push((prefix, vt));
+    }
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("{links}/{}", link["id"].as_str().unwrap()),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (prefix, vt) in issued {
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/shared-first/data/rows?vt={vt}"),
+                None,
+                false
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/shared-first/embed?t={share}"),
+                None,
+                false
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            page(
+                &app,
+                &format!("{prefix}/private-second/data/rows?vt={other_viewer}"),
+                None,
+                false
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn failed_http_refresh_preserves_snapshot_and_paused_source_status() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["artifacts"]);
+    let id = create_board(&app, "http-failure", false).await;
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/data-sources"),
+        "alice",
+        false,
+        Some(json!({"name": "rows", "kind": "http", "config": {"url": "http://127.0.0.1:9/"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let source = body["source"]["id"].as_str().unwrap();
+    sqlx::query("INSERT INTO artifact_data_snapshots (source_id, payload_json) VALUES ($1::uuid, '{\"saved\":false}')")
+        .bind(source).execute(&pool).await.unwrap();
+    let path = format!("/api/artifacts/{id}/refresh");
+    let (status, body) = call(&app, "POST", &path, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["refreshed"], json!(1));
+    assert_eq!(body["results"][0]["ok"], json!(false));
+    let error = body["results"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("URL blocked (SSRF guard)"), "{error}");
+    let recorded: (String, String, String) = sqlx::query_as(
+        "SELECT last_status::text, last_error, last_run_at::text FROM artifact_data_sources WHERE id = $1::uuid",
+    ).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(recorded.0, "error");
+    assert_eq!(recorded.1, error);
+    sqlx::query("UPDATE artifact_data_sources SET paused_at = now(), paused_reason = 'membership' WHERE id = $1::uuid")
+        .bind(source).execute(&pool).await.unwrap();
+    let (status, body) = call(&app, "POST", &path, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"refreshed": 1, "results": [{"ok": false, "error": "source paused (membership)"}]})
+    );
+    let unchanged: (String, String, String) = sqlx::query_as(
+        "SELECT last_status::text, last_error, last_run_at::text FROM artifact_data_sources WHERE id = $1::uuid",
+    ).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(unchanged, recorded);
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM artifact_data_snapshots WHERE source_id = $1::uuid",
+    )
+    .bind(source)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/artifacts/{id}/data/rows"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["payload"], json!({"saved": false}));
+    pool.close().await;
+}
+
+/// Exercise the real guarded transport without external network access. The
+/// test bridge is public-addressed so both backends' SSRF guards permit it.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn http_and_rss_refresh_store_payloads_and_prune_history() {
+    let (_pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let net = common::PublicNet::create(237);
+    let listener = tokio::net::TcpListener::bind((net.gateway, 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let sources = Router::new()
+        .route("/json", axum::routing::get(|| async {
+            ([("content-type", "application/json; charset=utf-8")], r#"{"rows":[{"value":false}]}"#)
+        }))
+        .route("/rss", axum::routing::get(|| async {
+            ([("content-type", "application/rss+xml")], "<rss><channel><item><title><![CDATA[ A & B ]]></title><link>https://example.invalid/a</link><description> summary </description></item></channel></rss>")
+        }));
+    // Dropping the sender on panic also shuts down the listener.
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, sources)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let app = app(&pool, &["artifacts"]);
+    let id = create_board(&app, "source-success", false).await;
+    let (status, body) = call(
+        &app, "POST", &format!("/api/artifacts/{id}/data-sources"), "alice", false,
+        Some(json!({"name": "rows", "kind": "http", "config": {"url": format!("{base}/json"), "jsonpath": "rows.0"}})),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let source = body["source"]["id"].as_str().unwrap();
+    sqlx::query("INSERT INTO artifact_data_snapshots (source_id, payload_json, captured_at) SELECT $1::uuid, '{}'::jsonb, now() - make_interval(secs => n) FROM generate_series(1, 50) n")
+        .bind(source).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE artifact_data_sources SET last_status = 'error', last_error = 'old failure' WHERE id = $1::uuid")
+        .bind(source).execute(&pool).await.unwrap();
+    let refresh = format!("/api/artifacts/{id}/refresh");
+    let (status, body) = call(&app, "POST", &refresh, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["refreshed"], json!(1));
+    assert_eq!(body["results"][0]["ok"], json!(true));
+    assert_eq!(body["results"][0]["payload"], json!({"value": false}));
+    let snapshot = body["results"][0]["snapshotId"].clone();
+    let recorded: (String, Option<String>, bool) = sqlx::query_as(
+        "SELECT last_status::text, last_error, last_run_at IS NOT NULL FROM artifact_data_sources WHERE id = $1::uuid",
+    ).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(recorded, ("ok".into(), None, true));
+    let (status, data) = call(
+        &app,
+        "GET",
+        &format!("/api/artifacts/{id}/data/rows"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(data["payload"], json!({"value": false}));
+    assert_eq!(data["snapshotId"], snapshot);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM artifact_data_snapshots WHERE source_id = $1::uuid",
+        )
+        .bind(source)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if count == 50 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "history not pruned: {count}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/data-sources"),
+        "alice",
+        false,
+        Some(json!({"name": "feed", "kind": "rss", "config": {"url": format!("{base}/rss")}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = call(&app, "POST", &refresh, "alice", false, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["refreshed"], json!(2));
+    assert!(
+        body["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["ok"] == true),
+        "{body}"
+    );
+    let (status, data) = call(
+        &app,
+        "GET",
+        &format!("/api/artifacts/{id}/data/feed"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    assert_eq!(
+        data["payload"],
+        json!({"items": [{"title": "A & B", "link": "https://example.invalid/a", "pubDate": null, "summary": "summary"}]})
+    );
+    // Compare the successful guarded fetches with the live Node reference,
+    // not only expected parser shapes. Snapshot IDs are intentionally fresh.
+    let node = common::Node::start(&url, Some("off"));
+    let response = reqwest::Client::new()
+        .post(format!(
+            "http://127.0.0.1:{}/api/artifacts/{id}/refresh",
+            node.port
+        ))
+        .bearer_auth("alice")
+        .send()
+        .await
+        .unwrap();
+    let node_status = response.status();
+    let node_body: Value = response.json().await.unwrap();
+    assert_eq!(node_status, StatusCode::OK, "{node_body}");
+    assert_eq!(node_body["refreshed"], body["refreshed"]);
+    let payloads = |value: &Value| {
+        let mut rows: Vec<String> = value["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                assert_eq!(r["ok"], json!(true), "{r}");
+                r["payload"].to_string()
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(payloads(&node_body), payloads(&body));
+    drop(node);
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    drop(app);
+    pool.close().await;
+    drop(net);
+}
+
+/// Review fix: a `jsonpath` that misses (and a JSON `null` body) makes Node's
+/// snapshot insert fail (`payload_json` NOT NULL): a 500, no snapshot and an
+/// unchanged source status. Compared with the live Node reference.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn null_http_payload_fails_like_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let net = common::PublicNet::create(238);
+    let listener = tokio::net::TcpListener::bind((net.gateway, 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let sources = Router::new()
+        .route(
+            "/json",
+            axum::routing::get(|| async {
+                ([("content-type", "application/json")], r#"{"rows":[]}"#)
+            }),
+        )
+        .route(
+            "/null",
+            axum::routing::get(|| async { ([("content-type", "application/json")], "null") }),
+        );
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, sources)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let app = app(&pool, &["artifacts"]);
+    let node = common::Node::start(&url, Some("off"));
+    let node_refresh = |id: String| {
+        let port = node.port;
+        async move {
+            let res = reqwest::Client::new()
+                .post(format!(
+                    "http://127.0.0.1:{port}/api/artifacts/{id}/refresh"
+                ))
+                .bearer_auth("alice")
+                .send()
+                .await
+                .unwrap();
+            let status = res.status();
+            (status, res.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    for (slug, config) in [
+        (
+            "missing-path",
+            json!({"url": format!("{base}/json"), "jsonpath": "rows.0.value"}),
+        ),
+        ("null-body", json!({"url": format!("{base}/null")})),
+    ] {
+        let id = create_board(&app, slug, false).await;
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/data-sources"),
+            "alice",
+            false,
+            Some(json!({"name": "rows", "kind": "http", "config": config})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let source = body["source"]["id"].as_str().unwrap().to_owned();
+        let state = || async {
+            sqlx::query_as::<_, (Option<String>, i64)>(
+                "SELECT s.last_status::text, (SELECT count(*) FROM artifact_data_snapshots WHERE source_id = s.id)
+                 FROM artifact_data_sources s WHERE s.id = $1::uuid",
+            )
+            .bind(&source)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let before = state().await;
+        let rust = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/refresh"),
+            "alice",
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(
+            state().await,
+            before,
+            "{slug}: Rust wrote a snapshot or status"
+        );
+        let node = node_refresh(id.clone()).await;
+        assert_eq!(
+            state().await,
+            before,
+            "{slug}: Node wrote a snapshot or status"
+        );
+        assert_eq!(
+            rust.0,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{slug}: {}",
+            rust.1
+        );
+        assert_eq!(rust, node, "{slug}");
+
+        // A failed snapshot must not short-circuit the remaining sources.
+        // Use the same database and fixture for both runtimes, then compare
+        // the successful sibling's payload and number of appended snapshots.
+        let (status, body) = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/data-sources"),
+            "alice",
+            false,
+            Some(
+                json!({"name": "valid", "kind": "http", "config": {"url": format!("{base}/json")}}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let sibling = body["source"]["id"].as_str().unwrap();
+        let sibling_state = || async {
+            sqlx::query_as::<_, (Option<String>, i64, bool)>(
+                "SELECT s.last_status::text,
+                        (SELECT count(*) FROM artifact_data_snapshots WHERE source_id = s.id),
+                        (SELECT payload_json = '{\"rows\": []}'::jsonb FROM artifact_data_snapshots WHERE source_id = s.id
+                         ORDER BY captured_at DESC LIMIT 1)
+                 FROM artifact_data_sources s WHERE s.id = $1::uuid",
+            )
+            .bind(sibling)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let rust = call(
+            &app,
+            "POST",
+            &format!("/api/artifacts/{id}/refresh"),
+            "alice",
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(rust.0, StatusCode::INTERNAL_SERVER_ERROR, "{rust:?}");
+        assert_eq!(state().await, before, "failed source changed: {slug}");
+        assert_eq!(
+            sibling_state().await,
+            (Some("ok".to_owned()), 1, true),
+            "Rust did not refresh the valid sibling: {slug}"
+        );
+        let node = node_refresh(id).await;
+        assert_eq!(rust, node, "mixed source result: {slug}");
+        assert_eq!(state().await, before, "failed source changed: {slug}");
+        // Node's Promise.all rejects before its successful sibling finishes.
+        // Wait for that write rather than depending on request timing.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while sibling_state().await.1 < 2 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "Node did not finish the valid sibling: {slug}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            sibling_state().await,
+            (Some("ok".to_owned()), 2, true),
+            "Node did not refresh the valid sibling: {slug}"
+        );
+    }
+    drop(node);
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    drop(app);
+    pool.close().await;
+    drop(net);
+}
+
+/// Review fix: an update whose template carries a script is handed to Node;
+/// its visibility change must still refuse viewer tokens the dark pages
+/// issued (Node's revocation cutoffs live in Node's process only).
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn handed_over_visibility_change_revokes_rust_viewers() {
+    let (_pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
+        .execute(&pool).await.unwrap();
+    let node = common::Node::start(&url, Some("off"));
+    let state = AppState::new(
+        None,
+        &format!("http://127.0.0.1:{}", node.port).parse().unwrap(),
+        None,
+    )
+    .unwrap()
+    .with_dark_groups(
+        ["artifacts", "a", "__artifacts__"]
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect(),
+    )
+    .with_native(Native::new(pool.clone(), Env::default()));
+    let app = router(Arc::new(state));
+    let id = create_board(&app, "handed-public", false).await;
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{id}/data-sources"),
+        "alice",
+        false,
+        Some(
+            json!({"name": "rows", "kind": "http", "config": {"url": "https://example.invalid/"}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // Public without a revocation cutoff in this second.
+    sqlx::query("UPDATE artifacts SET visibility = 'public' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, html, _) = page(&app, "/a/handed-public/embed", None, false).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let vt = html
+        .split("name=\"octipus-artifact-token\" content=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    let data = format!("/a/handed-public/data/rows?vt={vt}");
+    assert_eq!(page(&app, &data, None, false).await.0, StatusCode::OK);
+    // A title-only script update keeps the token.
+    let script =
+        "<div id=\"x\"></div><script>document.getElementById('x').textContent = 'hi';</script>";
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({"title": "renamed", "htmlTemplate": script})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page(&app, &data, None, false).await.0, StatusCode::OK);
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &format!("/api/artifacts/{id}"),
+        "alice",
+        false,
+        Some(json!({"visibility": "private", "htmlTemplate": script})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["artifact"]["visibility"], json!("private"), "{body}");
+    assert_eq!(
+        page(&app, "/a/handed-public/embed", None, false).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, body, _) = page(&app, &data, None, false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    drop(app);
+    drop(node);
+    pool.close().await;
+}
+
+/// QA (criterion 2): a successful agent refresh run. Rust hands
+/// `POST /agent-refresh/run` to Node, whose research worker runs against a
+/// fake OpenAI-compatible provider. One artifact is refreshed through the
+/// dark Rust front, a twin straight at Node: the answers, the owner's views
+/// of the run and the landed versions must be equal, and the dark Rust page
+/// must serve the version Node landed.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn handed_over_agent_refresh_run_lands_like_node() {
+    use axum::response::IntoResponse;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const PAGE: &str = "<h1 id=\"r\">refreshed by the agent</h1>";
+    const CSS: &str = "h1 { color: teal; }";
+    let (_pg, url, pool) = common::start_pg().await;
+    seed(&pool).await;
+
+    // Fake provider: every chat call answers with the deliverable, as JSON
+    // or as one SSE chunk; anything else is a 404 the run would fail on.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let reply = format!("Here is the page.\n```html\n{PAGE}\n```\n```css\n{CSS}\n```\n");
+    let counted = calls.clone();
+    let provider = Router::new()
+        .route(
+            "/v1/models",
+            axum::routing::get(|| async { axum::Json(json!({"object": "list", "data": [{"id": "fake-model", "object": "model"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let reply = reply.clone();
+                counted.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let usage = json!({"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20});
+                    if body["stream"] == json!(true) {
+                        let chunk = |delta: Value, finish: Value| {
+                            json!({"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "fake-model",
+                                   "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+                        };
+                        let mut usage_chunk = chunk(json!({}), Value::Null);
+                        usage_chunk["choices"] = json!([]);
+                        usage_chunk["usage"] = usage;
+                        let sse = [
+                            chunk(json!({"role": "assistant", "content": reply}), Value::Null),
+                            chunk(json!({}), json!("stop")),
+                            usage_chunk,
+                        ]
+                        .iter()
+                        .map(|c| format!("data: {c}\n\n"))
+.collect::<Vec<_>>()
+.concat()
++ "data: [DONE]\n\n";
+                        ([("content-type", "text/event-stream")], sse).into_response()
+                    } else {
+                        axum::Json(json!({"id": "c1", "object": "chat.completion", "created": 0, "model": "fake-model",
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+                            "usage": usage}))
+                        .into_response()
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fake = format!("http://{}", listener.local_addr().unwrap());
+    let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, provider)
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+    });
+    let v1 = format!("{fake}/v1");
+    let searx = format!("{fake}/searxng");
+    let node = common::Node::start_with(
+        &url,
+        Some("off"),
+        &[
+            ("BOOTSTRAP_PROVIDER", "custom-openai"),
+            ("BOOTSTRAP_MODEL", "fake-model"),
+            ("BOOTSTRAP_API_KEY", "fake-key"),
+            ("BOOTSTRAP_BASE_URL", &v1),
+            ("OLLAMA_URL", &fake),
+            ("LITELLM_URL", &v1),
+            ("LITELLM_PROXY_URL", &v1),
+            ("SEARXNG_URL", &searx),
+        ],
+    );
+    // The bootstrap row needs the custom-provider metadata to be callable
+    // (conformance's `model-setup` PATCH, written directly here).
+    let patched = sqlx::query(
+        "UPDATE model_config SET metadata = '{\"customProvider\":{\"auth\":{\"type\":\"bearer\"},\"pathOverride\":\"/chat/completions\"}}'::jsonb
+         WHERE model_id = 'fake-model'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(patched.rows_affected(), 1, "{}", node.log_text());
+    let node_url = format!("http://127.0.0.1:{}", node.port);
+    let state = AppState::new(None, &node_url.parse().unwrap(), None)
+        .unwrap()
+        .with_dark_groups(
+            ["artifacts", "a", "__artifacts__"]
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+        )
+        .with_native(Native::new(pool.clone(), Env::default()));
+    let app = router(Arc::new(state));
+
+    let mut ids = Vec::new();
+    for slug in ["refresh-rust", "refresh-node"] {
+        let id = create_board(&app, slug, false).await;
+        let (status, body) = call(
+            &app,
+            "PUT",
+            &format!("/api/artifacts/{id}/agent-refresh"),
+            "alice",
+            false,
+            Some(json!({"instruction": "Write a heading saying the page was refreshed."})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        ids.push(id);
+    }
+    let (rust_status, rust_body) = call(
+        &app,
+        "POST",
+        &format!("/api/artifacts/{}/agent-refresh/run", ids[0]),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    let res = reqwest::Client::new()
+        .post(format!(
+            "{node_url}/api/artifacts/{}/agent-refresh/run",
+            ids[1]
+        ))
+        .bearer_auth("alice")
+        .send()
+        .await
+        .unwrap();
+    let node_answer = (res.status(), res.json::<Value>().await.unwrap());
+    assert_eq!(rust_status, StatusCode::ACCEPTED, "{rust_body}");
+    assert_eq!((rust_status, rust_body), node_answer);
+
+    // The owner's view through the native GET once the run has finished,
+    // with its clocks dropped.
+    let mut views = Vec::new();
+    for id in &ids {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(2);
+        let view = loop {
+            let (status, body) = call(
+                &app,
+                "GET",
+                &format!("/api/artifacts/{id}/agent-refresh"),
+                "alice",
+                false,
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let view = body["refresh"].clone();
+            if !view["lastOutcome"].is_null() && view["running"] == json!(false) {
+                break view;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "run did not finish: {view}\n{}",
+                node.log_text()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        assert_eq!(
+            view["lastOutcome"],
+            json!("success"),
+            "{view}\n{}",
+            node.log_text()
+        );
+        let mut view = view.as_object().unwrap().clone();
+        for clock in [
+            "runStartedAt",
+            "lastAttemptAt",
+            "lastSuccessAt",
+            "nextRunAt",
+        ] {
+            assert!(view.remove(clock).is_some(), "{clock}");
+        }
+        views.push(view);
+    }
+    assert_eq!(views[0], views[1]);
+    assert!(calls.load(Ordering::SeqCst) >= 2);
+
+    // Landed versions: same page, css and change summary, made current.
+    let mut landed = Vec::new();
+    for id in &ids {
+        landed.push(
+            sqlx::query_as::<_, (String, String, String, i64)>(
+                "SELECT v.html_template, v.css, v.change_summary,
+                        (SELECT count(*) FROM artifact_versions WHERE artifact_id = a.id)
+                 FROM artifacts a JOIN artifact_versions v ON v.id = a.current_version_id
+                 WHERE a.id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(landed[0], landed[1]);
+    assert_eq!(landed[0].0, PAGE);
+    assert_eq!(landed[0].1, CSS);
+    assert_eq!(
+        landed[0].3, 1,
+        "an empty create has no version; the refresh lands the first"
+    );
+
+    // The dark Rust page serves the version Node landed.
+    let (status, html, _) = page(&app, "/a/refresh-rust", Some("alice"), false).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let (status, html, _) = page(&app, "/a/refresh-rust/embed", Some("alice"), false).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("refreshed by the agent"), "{html}");
+    assert!(html.contains("color: teal"), "{html}");
+
+    drop(app);
+    drop(node);
+    let _ = shutdown.send(());
+    server.await.unwrap().unwrap();
+    pool.close().await;
 }

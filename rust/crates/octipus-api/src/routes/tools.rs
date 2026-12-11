@@ -120,7 +120,9 @@ async fn node_hooks(native: &Native, service: &std::collections::HashMap<String,
 }
 
 /// `workspace.*` of the runtime config.
-fn workspace_config(service: &std::collections::HashMap<String, Value>) -> WorkspaceConfig {
+pub(crate) fn workspace_config(
+    service: &std::collections::HashMap<String, Value>,
+) -> WorkspaceConfig {
     let s = |k: &str| {
         service
             .get(k)

@@ -240,21 +240,8 @@ impl<'a> Store<'a> {
         serde_json::to_value(a).map_err(fail)
     }
 
-    /// `resolveArtifactSettings().bundlesDir`.
     fn bundles(&self) -> PathBuf {
-        self.sp
-            .setting("artifacts.bundlesDir")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || {
-                    std::env::current_dir()
-                        .unwrap_or_default()
-                        .join("data")
-                        .join("artifacts")
-                },
-                PathBuf::from,
-            )
+        bundles_root(&self.sp)
     }
 
     /// `writeVersion` with the bundle step Node runs after it.
@@ -283,6 +270,22 @@ impl<'a> Store<'a> {
             &json!({ "artifactId": artifact_id, "versionId": version_id }),
         );
     }
+}
+
+/// `resolveArtifactSettings().bundlesDir`.
+pub(crate) fn bundles_root(sp: &Sp<'_>) -> PathBuf {
+    sp.setting("artifacts.bundlesDir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || {
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .join("data")
+                    .join("artifacts")
+            },
+            PathBuf::from,
+        )
 }
 
 /// `publishToArtifact`: an event for the connections granted
@@ -342,6 +345,122 @@ fn record<'b>(b: &'b Map<String, Value>, key: &str) -> Out<Option<&'b Value>> {
 #[allow(clippy::unnecessary_wraps)] // the `Out` every handler body returns
 fn ok(body: Value) -> Out<Reply> {
     Ok(Reply::ok(body))
+}
+
+// ── hand-over to Node ────────────────────────────────────────────────────
+
+/// One path segment after `/api/artifacts`: `/{id}`.
+fn single(rest: &str) -> bool {
+    rest.strip_prefix('/')
+        .is_some_and(|r| !r.is_empty() && !r.contains('/'))
+}
+
+/// Whether the hand-over reads the body: a create or update, whose
+/// template may carry a script to bundle.
+pub(crate) fn reads_body(method: &axum::http::Method, rest: &str) -> bool {
+    (*method == axum::http::Method::POST && rest.is_empty())
+        || (*method == axum::http::Method::PUT && single(rest))
+}
+
+/// Requests Node answers until their engines are ported: a create or update
+/// whose template carries JS (esbuild builds its bundle), a refresh with a
+/// `tool`/`mcp`/`toolbox` source or under an active egress policy (the tool
+/// registry, MCP bridge, toolbox collectors and policy judge are Node's),
+/// and an agent refresh run (the research worker).
+pub(crate) async fn to_node(
+    native: &crate::pipeline::Native,
+    method: &axum::http::Method,
+    rest: &str,
+    body: &[u8],
+) -> bool {
+    if reads_body(method, rest) {
+        let template = serde_json::from_slice::<Value>(body).ok().and_then(|b| {
+            b.get("htmlTemplate")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        return template.is_some_and(|t| {
+            !js_trim(&octipus_artifacts::render::extract_interactive_script(&t).source).is_empty()
+        });
+    }
+    if *method != axum::http::Method::POST {
+        return false;
+    }
+    if rest.ends_with("/agent-refresh/run") {
+        return true;
+    }
+    let Some(id) = rest
+        .strip_prefix('/')
+        .and_then(|r| r.strip_suffix("/refresh"))
+    else {
+        return false;
+    };
+    if !is_uuid(id) {
+        return false;
+    }
+    let policy = native.settings().current().await.and_then(|s| {
+        s.service
+            .get("security.egressPolicy")
+            .map(super::settings_host::egress_policy_active)
+    });
+    if policy.unwrap_or(true) {
+        return true;
+    }
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM artifact_data_sources
+           WHERE artifact_id = $1::uuid AND kind::text NOT IN ('http', 'rss', 'skill_query'))",
+    )
+    .bind(id)
+    .fetch_one(&native.db)
+    .await
+    .unwrap_or_else(|err| {
+        tracing::error!(%err, artifact_id = id, "Artifact refresh hand-over check failed; Node answers");
+        true
+    })
+}
+
+/// A `PUT /api/artifacts/{id}` handed to Node: the artifact id and its
+/// visibility and deletion state before Node answers. Node's
+/// `revokeArtifactViewers` only moves Node's in-process cutoffs, while the
+/// dark pages and gateway check Rust's, so [`after_handed_update`] applies
+/// the same revocation here.
+pub(crate) async fn before_handed_update(
+    db: &PgPool,
+    method: &axum::http::Method,
+    path: &str,
+) -> Option<(String, Option<(String, bool)>)> {
+    let id = path.strip_prefix("/api/artifacts/")?;
+    if *method != axum::http::Method::PUT || !is_uuid(id) {
+        return None;
+    }
+    let before = visibility_state(db, id).await;
+    Some((id.to_owned(), before))
+}
+
+async fn visibility_state(db: &PgPool, id: &str) -> Option<(String, bool)> {
+    sqlx::query_as(
+        "SELECT visibility::text, deleted_at IS NOT NULL FROM artifacts WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .unwrap_or_else(|err| {
+        tracing::error!(%err, artifact_id = id, "Artifact visibility read failed");
+        None
+    })
+}
+
+/// After Node answered a handed-over update with success: revoke viewers
+/// when the visibility changed (or the read failed: refusing is safe).
+pub(crate) async fn after_handed_update(
+    state: &AppState,
+    db: &PgPool,
+    (id, before): (String, Option<(String, bool)>),
+) {
+    let after = visibility_state(db, &id).await;
+    if before.is_none() || after.is_none() || before != after {
+        revoke_viewers(state, &id, "Artifact visibility changed");
+    }
 }
 
 /// The routes `OCTIPUS_RUST_DARK_GROUPS=artifacts` mounts, behind the pipeline.
@@ -1019,14 +1138,27 @@ async fn refresh_source(state: &AppState, db: &PgPool, source_id: &str) -> Out<V
         }
     }
     let cfg = parse(&config)?;
-    let error = if space.is_some() && matches!(kind.as_str(), "tool" | "mcp") {
+    let refused = if space.is_some() && matches!(kind.as_str(), "tool" | "mcp") {
         space_source_refusal(&kind, true)
     } else {
         dispatch_refusal(&kind, tool_id.as_deref(), source_id, &cfg)
-    }
-    // ponytail: no source fetch in Rust yet (http/rss/tool/mcp/toolbox);
-    // recorded as the source's error. Upgrade with the refresh engine port.
-    .unwrap_or_else(|| format!("{kind} sources are not refreshed by this server yet"));
+    };
+    let fetched = match (refused, kind.as_str()) {
+        (Some(e), _) => Err(e),
+        (None, "http") => fetch_http(&cfg).await,
+        (None, "rss") => fetch_rss(&cfg).await,
+        // ponytail: tool/mcp/toolbox refreshes are Node's (`to_node`); only a
+        // source added after that check reaches this.
+        (None, _) => Err(format!(
+            "{kind} sources are not refreshed by this server yet"
+        )),
+    };
+    let error = match fetched {
+        Ok(payload) => {
+            return record_snapshot(state, db, source_id, &artifact_id, &name, payload).await;
+        }
+        Err(e) => e,
+    };
     tracing::error!(source_id, kind, error, "artifact.refresh.failed");
     sqlx::query(
         "UPDATE artifact_data_sources SET last_status = 'error', last_error = $2, last_run_at = now(), updated_at = now()
@@ -1046,6 +1178,168 @@ async fn refresh_source(state: &AppState, db: &PgPool, source_id: &str) -> Out<V
     Ok(json!({ "ok": false, "error": error }))
 }
 
+/// `createSnapshot` + `updateSourceStatus(ok)` + `artifact.data_updated`,
+/// then the history pruned to the newest 50 (not awaited).
+async fn record_snapshot(
+    state: &AppState,
+    db: &PgPool,
+    source_id: &str,
+    artifact_id: &str,
+    name: &str,
+    payload: Value,
+) -> Out<Value> {
+    // `payload_json` is NOT NULL and drizzle binds a JS `null`/`undefined`
+    // (a `null` body, or a `jsonpath` that misses) as SQL NULL: Node's
+    // `createSnapshot` throws before any status update, a 500.
+    if payload.is_null() {
+        return Err(fail(format!(
+            "artifact.refresh: null payload for source {source_id} violates not-null constraint"
+        )));
+    }
+    // `assertNoCredentialTemplates(record)`: thrown, a 500 as in Node.
+    let record = json!({ "sourceId": source_id, "payloadJson": payload });
+    assert_no_credential_templates(std::iter::empty::<&str>(), Some(&record)).map_err(fail)?;
+    let (snapshot_id, captured): (String, String) = sqlx::query_as(AssertSqlSafe(format!(
+        "INSERT INTO artifact_data_snapshots (source_id, payload_json) VALUES ($1::uuid, $2::jsonb)
+         RETURNING id::text, {}",
+        iso("captured_at")
+    )))
+    .bind(source_id)
+    .bind(payload.to_string())
+    .fetch_one(db)
+    .await?;
+    sqlx::query(
+        "UPDATE artifact_data_sources SET last_status = 'ok', last_error = NULL, last_run_at = now(), updated_at = now()
+         WHERE id = $1::uuid",
+    )
+    .bind(source_id)
+    .execute(db)
+    .await?;
+    publish(
+        state,
+        artifact_id,
+        "artifact.data_updated",
+        "artifact-refresh",
+        &json!({ "artifactId": artifact_id, "sourceName": name, "snapshotId": snapshot_id, "capturedAt": captured }),
+    );
+    let (db2, sid) = (db.clone(), source_id.to_owned());
+    tokio::spawn(async move {
+        let pruned = sqlx::query(
+            "DELETE FROM artifact_data_snapshots WHERE id IN (
+               SELECT id FROM artifact_data_snapshots WHERE source_id = $1::uuid
+               ORDER BY captured_at DESC OFFSET 50)",
+        )
+        .bind(&sid)
+        .execute(&db2)
+        .await;
+        if let Err(err) = pruned {
+            tracing::error!(source_id = sid, %err, "artifact.refresh.prune_failed");
+        }
+    });
+    tracing::info!(source_id, snapshot_id, "artifact.refresh.ok");
+    Ok(json!({ "ok": true, "snapshotId": snapshot_id, "payload": payload }))
+}
+
+/// `runHttp`: the configured request through the SSRF guard; JSON when the
+/// response says so, else text, then the optional dotted `jsonpath`.
+async fn fetch_http(cfg: &Value) -> Result<Value, String> {
+    let url = js_string_of(cfg.get("url"));
+    let mut headers = vec![];
+    if let Some(h) = cfg.get("headers").and_then(Value::as_object) {
+        // `resolveVaultHeaders`: artifact fetches are never credential sinks.
+        assert_no_credential_templates(std::iter::empty::<&str>(), Some(&Value::Object(h.clone())))
+            .map_err(|e| e.to_string())?;
+        headers.extend(h.iter().map(|(k, v)| (k.clone(), js_string_of(Some(v)))));
+    }
+    let req = octipus_models::ssrf::Request {
+        method: cfg
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("GET")
+            .to_owned(),
+        headers,
+        body: cfg.get("body").map(|b| b.to_string().into_bytes()),
+    };
+    let res = octipus_models::ssrf::fetch_guarded_response(
+        &url,
+        &req,
+        5,
+        &octipus_models::ssrf::system_resolve,
+    )
+    .await?;
+    decode_http_source(res, cfg).await
+}
+
+/// Decode a guarded response independently of transport, preserving Node's
+/// content-type selection and missing-jsonpath result.
+async fn decode_http_source(res: reqwest::Response, cfg: &Value) -> Result<Value, String> {
+    let status = res.status();
+    if !status.is_success() {
+        // ponytail: the canonical reason phrase; Node shows the server's own.
+        return Err(format!(
+            "http {}: {}",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("")
+        ));
+    }
+    let json_type = res
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("application/json"));
+    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
+    let text = octipus_models::ssrf::body_text(&bytes);
+    let data = if json_type {
+        serde_json::from_str::<Value>(&text)
+            .map_err(|e| crate::schedule_fire::json_parse_error(&text, &e))?
+    } else {
+        Value::String(text)
+    };
+    Ok(
+        match cfg
+            .get("jsonpath")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+        {
+            Some(path) => octipus_artifacts::source::apply_json_path(&data, path)
+                .cloned()
+                .unwrap_or(Value::Null),
+            None => data,
+        },
+    )
+}
+
+/// `runRss`: `{ items }` of the feed at `config.url`.
+async fn fetch_rss(cfg: &Value) -> Result<Value, String> {
+    let url = js_string_of(cfg.get("url"));
+    let req = octipus_models::ssrf::Request {
+        method: "GET".into(),
+        headers: vec![(
+            "accept".into(),
+            "application/rss+xml, application/xml".into(),
+        )],
+        body: None,
+    };
+    let res =
+        octipus_models::ssrf::fetch_guarded(&url, &req, 5, &octipus_models::ssrf::system_resolve)
+            .await?;
+    if !res.ok() {
+        return Err(format!("rss {}", res.status));
+    }
+    Ok(json!({ "items": octipus_artifacts::source::parse_rss(&res.body) }))
+}
+
+/// `String(value)` of a config value (`undefined` for a missing one).
+fn js_string_of(v: Option<&Value>) -> String {
+    match v {
+        None => "undefined".into(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Some(Value::Object(_)) => "[object Object]".into(),
+        Some(other) => other.to_string(),
+    }
+}
+
 /// `POST /api/artifacts/{id}/refresh`.
 pub(crate) async fn refresh(
     State(state): State<Arc<AppState>>,
@@ -1063,10 +1357,13 @@ pub(crate) async fn refresh(
             .bind(&a.id)
             .fetch_all(s.db())
             .await?;
+            // `Promise.all`: every source refreshes even when one throws;
+            // the first failure then answers.
             let mut results = vec![];
             for source in &ids {
-                results.push(refresh_source(&state, s.db(), source).await?);
+                results.push(refresh_source(&state, s.db(), source).await);
             }
+            let results = results.into_iter().collect::<Out<Vec<_>>>()?;
             ok(json!({ "refreshed": ids.len(), "results": results }))
         }
         .await,
@@ -1413,6 +1710,94 @@ pub(crate) async fn feed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn response(status: u16, content_type: Option<&str>, body: &[u8]) -> reqwest::Response {
+        let mut builder = axum::http::Response::builder().status(status);
+        if let Some(content_type) = content_type {
+            builder = builder.header(CONTENT_TYPE, content_type);
+        }
+        builder.body(body.to_vec()).unwrap().into()
+    }
+
+    #[tokio::test]
+    async fn http_source_json_paths_preserve_values_and_missing_paths() {
+        let body = b"\xef\xbb\xbf{\"rows\":[{\"zero\":0,\"flag\":false,\"nil\":null}]}";
+        for (path, expected) in [
+            ("rows.0.zero", json!(0)),
+            ("rows.0.flag", json!(false)),
+            ("rows.0.nil", Value::Null),
+            ("rows.1.zero", Value::Null),
+            ("rows.0.missing", Value::Null),
+            ("rows.0.zero.child", Value::Null),
+        ] {
+            let res = response(200, Some("application/json; charset=utf-8"), body);
+            assert_eq!(
+                decode_http_source(res, &json!({"jsonpath": path})).await,
+                Ok(expected),
+                "{path}"
+            );
+        }
+        for cfg in [
+            json!({}),
+            json!({"jsonpath": ""}),
+            json!({"jsonpath": null}),
+        ] {
+            let res = response(200, Some("application/json"), body);
+            assert_eq!(
+                decode_http_source(res, &cfg).await,
+                Ok(json!({"rows": [{"zero": 0, "flag": false, "nil": null}]}))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn http_source_content_type_and_errors_match_fetch_contract() {
+        for content_type in [None, Some("text/plain"), Some("application/problem+json")] {
+            let res = response(200, content_type, b"{\"value\":1}");
+            assert_eq!(
+                decode_http_source(res, &json!({})).await,
+                Ok(json!("{\"value\":1}"))
+            );
+        }
+        let res = response(200, Some("text/plain"), b"\xef\xbb\xbfa\xffb");
+        assert_eq!(
+            decode_http_source(res, &json!({})).await,
+            Ok(json!("a\u{fffd}b"))
+        );
+        let res = response(200, Some("text/plain"), b"{\"value\":1}");
+        assert_eq!(
+            decode_http_source(res, &json!({"jsonpath": "value"})).await,
+            Ok(Value::Null)
+        );
+        for body in [b"".as_slice(), b"{bad", b"{\"value\":1} trailing"] {
+            let res = response(200, Some("application/json"), body);
+            assert!(decode_http_source(res, &json!({})).await.is_err());
+        }
+        let res = response(503, Some("application/json"), b"not JSON");
+        assert_eq!(
+            decode_http_source(res, &json!({})).await,
+            Err("http 503: Service Unavailable".into())
+        );
+        let res = response(204, None, b"");
+        assert_eq!(decode_http_source(res, &json!({})).await, Ok(json!("")));
+    }
+
+    #[tokio::test]
+    async fn benchmark_isolated_http_source_decoding() {
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            let res = response(
+                200,
+                Some("application/json"),
+                b"{\"rows\":[{\"value\":42}]}",
+            );
+            assert_eq!(
+                decode_http_source(res, &json!({"jsonpath": "rows.0.value"})).await,
+                Ok(json!(42))
+            );
+        }
+        eprintln!("1000 isolated HTTP source decodes: {:?}", start.elapsed());
+    }
 
     #[test]
     fn refresh_refusals_match_node() {

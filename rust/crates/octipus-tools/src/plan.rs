@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use octipus_agent::pipeline_lanes::{
     DependencyNode, Parallel, check_dependencies, normalize_parallel, normalize_touches,
 };
-use octipus_agent::work_plan::{PipelineView, PlanItemView, WorkPlanState, project_pipeline_plan};
+use octipus_agent::work_plan::{self, SyncError};
 use regress::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -87,7 +87,8 @@ fn js_string(v: &Value) -> String {
 }
 
 /// `normalizeAcceptance`: trimmed non-empty strings, at most 12.
-fn normalize_acceptance(v: Option<&Value>) -> Option<Vec<String>> {
+#[must_use]
+pub fn normalize_acceptance(v: Option<&Value>) -> Option<Vec<String>> {
     let raw: &[Value] = match v {
         Some(Value::String(_)) => std::slice::from_ref(v?),
         Some(Value::Array(a)) => a,
@@ -203,114 +204,14 @@ async fn plan_items(conn: &mut PgConnection, pipeline: &str) -> Result<Vec<Value
     rows.iter().map(|r| parse(r)).collect()
 }
 
-fn text(v: &Value) -> Option<String> {
-    v.as_str().map(str::to_owned)
-}
-
-fn pipeline_view(v: &Value) -> PipelineView {
-    PipelineView {
-        id: text(&v["id"]).unwrap_or_default(),
-        status: text(&v["status"]).unwrap_or_default(),
-        title: text(&v["title"]).unwrap_or_default(),
-        description: text(&v["description"]),
-        summary: text(&v["summary"]),
-        created_at_ms: v["createdMs"].as_i64().unwrap_or_default(),
-        metadata: v["metadata"].clone(),
-    }
-}
-
-const PIPELINE_ROW: &str = "json_build_object('id', id, 'status', status, 'title', title,
-    'description', description, 'summary', summary, 'metadata', coalesce(metadata, '{}'::jsonb),
-    'sessionId', session_id, 'userId', user_id,
-    'createdMs', floor(extract(epoch FROM created_at) * 1000)::bigint)::text";
-
-/// `syncWorkPlan`: project the pipeline's plan into its session's visible
-/// work plan, unless the session is in plan mode or the plan is unchanged.
+/// `syncWorkPlan`, in the transaction of the write it mirrors.
 async fn sync_work_plan(conn: &mut PgConnection, pipeline_id: &str) -> Result<(), ToolError> {
-    let pipeline: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {PIPELINE_ROW} FROM pipelines WHERE id = $1::uuid"
-    )))
-    .bind(pipeline_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(|e| failed(&e))?;
-    let Some(pipeline) = pipeline.as_deref().map(parse).transpose()? else {
-        return Ok(());
-    };
-    let session: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT context::text, metadata::text FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid FOR UPDATE",
-    )
-    .bind(pipeline["sessionId"].as_str())
-    .bind(pipeline["userId"].as_str())
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(|e| failed(&e))?;
-    let Some((context, metadata)) = session else {
-        return Ok(());
-    };
-    let context = context.as_deref().map(parse).transpose()?;
-    let metadata = metadata.as_deref().map(parse).transpose()?;
-    if crate::truthy(context.as_ref().and_then(|c| c.get("planMode"))) {
-        return Ok(());
-    }
-    let state = WorkPlanState::from_stored(metadata.as_ref().and_then(|m| m.get("workPlan")))
-        .map_err(ToolError::Failed)?;
-    let items: Vec<PlanItemView> = plan_items(conn, pipeline_id)
-        .await?
-        .iter()
-        .map(|i| PlanItemView {
-            id: text(&i["id"]).unwrap_or_default(),
-            title: text(&i["title"]).unwrap_or_default(),
-            detail: text(&i["detail"]),
-            status: text(&i["status"]).unwrap_or_default(),
-            result: text(&i["result"]),
-        })
-        .collect();
-    let previous_id = state
-        .current
-        .as_ref()
-        .and_then(|c| c.source_pipeline_id.as_deref())
-        .filter(|id| !id.is_empty() && *id != pipeline_id);
-    let previous = match previous_id {
-        Some(id) => sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
-            "SELECT {PIPELINE_ROW} FROM pipelines WHERE id::text = $1 AND session_id = $2::uuid"
-        )))
-        .bind(id)
-        .bind(pipeline["sessionId"].as_str())
-        .fetch_optional(&mut *conn)
+    work_plan::sync_work_plan(conn, pipeline_id)
         .await
-        .map_err(|e| failed(&e))?
-        .as_deref()
-        .map(parse)
-        .transpose()?
-        .map(|p| pipeline_view(&p)),
-        None => None,
-    };
-    let now = chrono::Utc::now()
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string();
-    let Some(next) = project_pipeline_plan(
-        &state,
-        &pipeline_view(&pipeline),
-        &items,
-        previous.as_ref(),
-        &now,
-    )
-    .map_err(ToolError::Failed)?
-    else {
-        return Ok(());
-    };
-    let next = serde_json::to_string(&next).map_err(|e| ToolError::Failed(e.to_string()))?;
-    sqlx::query(
-        "UPDATE sessions SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{workPlan}', $1::jsonb),
-            updated_at = now() WHERE id = $2::uuid",
-    )
-    .bind(next)
-    .bind(pipeline["sessionId"].as_str())
-    .execute(conn)
-    .await
-    .map_err(|e| failed(&e))?;
-    Ok(())
+        .map_err(|e| match e {
+            SyncError::Db(e) => failed(&e),
+            SyncError::Invalid(m) => ToolError::Failed(m),
+        })
 }
 
 /// `add_items`' `dependsOn` resolution: a reference is an existing item's
