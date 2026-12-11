@@ -22,7 +22,7 @@ A foreground shell runner that kills its command at a time limit (SIGKILL, exit 
 - `scripts/gate-run.sh stop <id>` interrupts the run, kills its processes and removes its containers, networks and volumes. On a completed run whose cleanup failed, `stop` retries the Docker removal and exits 1 while it still fails.
 - Output and result are in `rust/target/gate-runs/<id>/`: `log` (stdout and stderr), `state`, `exit` (the command's own code), `cleanup` (`ok` or `failed`, kept apart from `exit`; `status` shows it), `cleanup.log`.
 
-Cleanup touches only the run's own session and the containers its `docker` shim labelled `octipus-gate-run=<id>`, never another run's. `scripts/gate-run.test.sh` checks success, failure, interruption, a killed supervisor and two concurrent runs.
+Cleanup touches only the run's own session and the containers its `docker` shim labelled `octipus-gate-run=<id>`, never another run's. The shim runs each `docker create`/`network create`/`volume create`/detached `run` in its own session under a shared lock on `creates.lock`; cleanup takes that lock exclusively, so `cleanup=ok` is written only after every in-flight create returned and the final inventory was empty (`GATE_CLEANUP_CREATE_WAIT`, default 120 s, else `failed` and `stop` retries). `scripts/gate-run.test.sh` checks success, failure, interruption, a killed supervisor and two concurrent runs.
 
 ### Run the full suite once per item state, not once per stage (D11)
 

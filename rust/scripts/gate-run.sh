@@ -85,20 +85,27 @@ kill_session() {
 #
 # A create whose docker client was killed can still complete in the daemon
 # after a scan (seen: an interrupted run's subnet-probe network appeared
-# after cleanup=ok). So cleanup rescans until a pass finds nothing at least
-# GATE_CLEANUP_SETTLE seconds after the previous one, and writes ok only
-# then: `ok` means the final inventory was empty.
-# ponytail: bounded settle window; a create that lands later still slips
-# through, raise GATE_CLEANUP_SETTLE/PASSES if that is ever observed.
+# after cleanup=ok). The shim therefore runs every create in its own session
+# (the kill does not reach it) holding a shared lock on creates.lock, and
+# cleanup takes that lock exclusively for the whole scan: it scans only once
+# every create has returned, and no create can start while it scans. If a
+# create has not returned after GATE_CLEANUP_CREATE_WAIT seconds, cleanup is
+# `failed` and `stop` retries it. The rescan until a pass finds nothing
+# GATE_CLEANUP_SETTLE seconds after the previous one stays as a second net.
 cleanup_docker() {
-	local dir=$1 docker filter ids kind found pass rc=1
+	local dir=$1 docker filter ids kind found=0 pass rc=1
 	local settle=${GATE_CLEANUP_SETTLE:-2} passes=${GATE_CLEANUP_PASSES:-10}
+	local create_wait=${GATE_CLEANUP_CREATE_WAIT:-120}
 	docker=$(cat "$dir/docker-path" 2>/dev/null)
 	if [ -z "$docker" ]; then
 		rc=0
 	else
 		filter="label=$LABEL_KEY=$(basename "$dir")"
 		{
+			if ! flock -x -w "$create_wait" 9; then
+				echo "docker creates still in flight after ${create_wait}s"
+				passes=0
+			fi
 			for pass in $(seq "$passes"); do
 				found=0
 				for kind in container network volume; do
@@ -120,9 +127,9 @@ cleanup_docker() {
 				[ "$found" -eq 0 ] && [ "$pass" -gt 1 ] && { rc=0; break; }
 				sleep "$settle"
 			done
-			[ "$found" -eq 1 ] && [ "$pass" -eq "$passes" ] && echo "resources kept appearing for $passes passes"
+			[ "${found:-0}" -eq 1 ] && [ "$pass" -eq "$passes" ] && echo "resources kept appearing for $passes passes"
 			[ "$rc" -eq 0 ] || echo "cleanup failed; retry with: gate-run.sh stop $(basename "$dir")"
-		} >>"$dir/cleanup.log" 2>&1
+		} >>"$dir/cleanup.log" 2>&1 9>>"$dir/creates.lock"
 	fi
 	if [ "$rc" -eq 0 ]; then put "$dir/cleanup" ok; else put "$dir/cleanup" failed; fi
 	return "$rc"
@@ -143,19 +150,35 @@ write_shim() {
 # global flags if a test ever needs one.
 l="octipus-gate-run=$OCTIPUS_GATE_RUN"
 d=$OCTIPUS_GATE_REAL_DOCKER
+run=
 case "$1 ${2-}" in
 "run "* | "create "*)
 	c=$1
 	shift
-	exec "$d" "$c" --label "$l" "$@"
+	set -- "$c" --label "$l" "$@"
+	[ "$c" = run ] && run=1
 	;;
 "container run" | "container create" | "network create" | "volume create")
 	a=$1 b=$2
 	shift 2
-	exec "$d" "$a" "$b" --label "$l" "$@"
+	set -- "$a" "$b" --label "$l" "$@"
+	[ "$b" = run ] && run=1
 	;;
+*) exec "$d" "$@" ;;
 esac
-exec "$d" "$@"
+# A create runs in its own session holding a shared lock that gate-run.sh's
+# cleanup takes exclusively: the run's kill cannot cut it off half-way, and
+# cleanup scans only after it returned. A foreground `run` stays killable.
+# ponytail: detach is any -d/--detach or short-flag cluster with d, also
+# after the image; parse flags properly if a command argument ever trips it.
+if [ -n "$run" ]; then
+	detached=
+	for x; do case $x in --detach | --detach=true | -[!-]*d*) detached=1 ;; esac; done
+	[ -n "$detached" ] || exec "$d" "$@"
+fi
+exec 9>>"$(dirname "$0")/../creates.lock"
+flock -s 9
+exec setsid -w "$d" "$@"
 EOF
 	chmod +x "$1/bin/docker"
 }

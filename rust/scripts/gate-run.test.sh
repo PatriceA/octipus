@@ -37,12 +37,21 @@ start() { # start CMD...: start a run, log its id durably, print it
 	echo "$id"
 }
 # Cancelled self-test: stop every inner run (its processes and resources).
+# A failed stop keeps the runs directory: its cleanup records are what a
+# later `stop` retries.
 cancel() {
-	local id
-	for id in $(awk '{ print $2 }' "$IDLOG"); do "$GATE" stop "$id" >/dev/null 2>&1; done
+	local id failed=
+	for id in $(awk '{ print $2 }' "$IDLOG"); do
+		"$GATE" stop "$id" >/dev/null 2>&1 || failed="$failed $id"
+	done
 	docker network rm "gate-test-unrelated-$$" >/dev/null 2>&1
-	rm -rf "$OCTIPUS_GATE_RUNS_DIR"
-	echo "cancelled; inner runs stopped, ids in $IDLOG" >&2
+	if [ -z "$failed" ]; then
+		rm -rf "$OCTIPUS_GATE_RUNS_DIR"
+		echo "cancelled; inner runs stopped, ids in $IDLOG" >&2
+	else
+		echo "cancelled; cleanup failed for$failed, records kept; retry with:" \
+			"OCTIPUS_GATE_RUNS_DIR=$OCTIPUS_GATE_RUNS_DIR $GATE stop <id>" >&2
+	fi
 	exit 130
 }
 trap cancel INT TERM HUP
@@ -249,6 +258,68 @@ check "unrelated network untouched" test -n "$(docker network ls -q --filter "na
 "$GATE" stop "$s" >/dev/null
 check "sibling stopped cleanly" test "$(field "$s" cleanup)" = ok
 docker network rm "gate-test-unrelated-$$" >/dev/null
+
+# A create still in flight when the run is stopped (the subnet-probe case):
+# the mock's `network create` takes 30s, longer than the kill plus the whole
+# settle rescan (10 passes x 2s). The kill must not cut it off, and cleanup
+# must wait for it on the create lock, then remove what it created. With a
+# wait limit below the create's duration cleanup is `failed`, and stop
+# retries it once the create has returned.
+mkdir -p "$d/slowbin"
+cat >"$d/slowbin/docker" <<EOF
+#!/bin/sh
+if [ "\$1 \${2-}" = "network create" ]; then
+	touch "$d/slow-started"
+	sleep 30
+	$(command -v docker) "\$@"
+	rc=\$?
+	touch "$d/slow-done"
+	exit \$rc
+fi
+exec $(command -v docker) "\$@"
+EOF
+chmod +x "$d/slowbin/docker"
+slow_create="docker network create $LABELS gate-test-slow-\$OCTIPUS_GATE_RUN >/dev/null & sleep 600"
+for limit in 120 1; do
+	rm -f "$d/slow-started" "$d/slow-done"
+	id=$(PATH="$d/slowbin:$PATH" GATE_CLEANUP_CREATE_WAIT=$limit start bash -c "$slow_create")
+	for _ in $(seq 60); do [ -e "$d/slow-started" ] && break; sleep 0.5; done
+	check "slow create started (wait $limit)" test -e "$d/slow-started"
+	# stop's own retry of a failed cleanup uses the same limit.
+	GATE_CLEANUP_CREATE_WAIT=$limit "$GATE" stop "$id" >/dev/null
+	rc=$?
+	if [ "$limit" = 120 ]; then
+		check "in-flight create: stop exits 0" test "$rc" -eq 0
+		check "in-flight create: cleanup ok" test "$(field "$id" cleanup)" = ok
+		check "in-flight create: created network was removed" grep -q "networks:" "$d/$id/cleanup.log"
+	else
+		check "create past wait limit: stop exits 1" test "$rc" -eq 1
+		check "create past wait limit: cleanup failed" test "$(field "$id" cleanup)" = failed
+		check "create past wait limit: cause logged" grep -q "still in flight" "$d/$id/cleanup.log"
+		for _ in $(seq 120); do [ -e "$d/slow-done" ] && break; sleep 0.5; done
+		"$GATE" stop "$id" >/dev/null
+		check "create past wait limit: stop retry exits 0" test $? -eq 0
+		check "create past wait limit: retried cleanup ok" test "$(field "$id" cleanup)" = ok
+	fi
+	check "slow create ($limit) inventory empty" test -z "$(docker network ls -q --filter "label=octipus-gate-run=$id")"
+	check "slow create ($limit) keeps interrupted state" test "$(field "$id" state)" = interrupted
+done
+
+# Cancelling the self-test keeps run records whose stop failed (retryable)
+# and drops them only when every stop succeeded.
+for g in false true; do
+	fake=$(mktemp -d)
+	printf 'x fake-id runs_dir=%s\n' "$fake" >"$d/fake-idlog"
+	(GATE=$g; IDLOG="$d/fake-idlog"; OCTIPUS_GATE_RUNS_DIR=$fake; cancel) 2>"$d/cancel-err"
+	check "cancel ($g stop) exits 130" test $? -eq 130
+	if [ "$g" = false ]; then
+		check "cancel keeps records after failed stop" test -d "$fake"
+		check "cancel reports retry for failed run" grep -q "cleanup failed for fake-id" "$d/cancel-err"
+		rm -rf "$fake"
+	else
+		check "cancel drops records after clean stops" test ! -e "$fake"
+	fi
+done
 
 # Argument boundaries survive the NUL-delimited command record.
 id=$(start printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')
