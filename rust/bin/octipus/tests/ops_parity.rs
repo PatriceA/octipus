@@ -577,3 +577,56 @@ fn rotation_cli_rejects_invalid_batch_boundaries_before_connecting() {
         }
     }
 }
+
+#[test]
+fn restart_rejects_unknown_target_before_stopping_tracked_backend() {
+    let sb = Sandbox::new();
+    let mut backend = Sleeper::start();
+    let pid = backend.pid();
+    std::fs::write(sb.state("backend.pid"), &pid).unwrap();
+    let a = sb.octi(&["restart", "bogus"], &[]);
+    let b = sb.rust(&["restart", "bogus"], &[]);
+    assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
+    assert_eq!(b.status.code(), Some(1));
+    assert!(backend.0.try_wait().unwrap().is_none());
+    assert_eq!(
+        std::fs::read_to_string(sb.state("backend.pid")).unwrap(),
+        pid
+    );
+}
+
+#[test]
+fn logs_select_backend_or_web_and_match_missing_file_messages() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let sb = Sandbox::new();
+    let vars = [("LOG_FORMAT", "json")];
+    for args in [vec!["logs"], vec!["logs", "--web"], vec!["logs", "-w"]] {
+        let a = sb.octi(&args, &vars);
+        let b = sb.rust(&args, &vars);
+        assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
+        assert_eq!(b.status.code(), Some(0));
+        assert!(out(&b).contains("No log file found"));
+    }
+    // Emit one finite snapshot instead of leaving a tail follower running.
+    // Real log-file selection and both CLI wrappers remain under test.
+    let tail = sb.dir.path().join("shims/tail");
+    std::fs::write(
+        &tail,
+        "#!/bin/sh\nfor last in \"$@\"; do :; done\nexec cat \"$last\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tail, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(sb.state("backend.log"), "backend-fixture\n").unwrap();
+    std::fs::write(sb.state("web.log"), "web-fixture\n").unwrap();
+    for (args, expected) in [
+        (vec!["logs"], "backend-fixture\n"),
+        (vec!["logs", "--web"], "web-fixture\n"),
+        (vec!["logs", "-w"], "web-fixture\n"),
+    ] {
+        let a = sb.octi(&args, &vars);
+        let b = sb.rust(&args, &vars);
+        assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
+        assert_eq!((b.status.code(), out(&b)), (Some(0), expected.into()));
+    }
+}
