@@ -13,9 +13,11 @@
 //!   `server` is refused (the runtime starts the component). The remaining
 //!   `package` fields keep their meaning, enforced by the runtime.
 //!
-//! Messages are the ones of the Node side once
-//! `docs/plans/upstream/plugin-runtime-wasm.patch` is applied, so both
-//! backends refuse the same manifests with the same text.
+//! Messages are the ones Node's `parseManifest` reports (upstream #626), so
+//! both backends refuse the same manifests with the same text; the parity
+//! check is `tests/plugin_runtime_parity.rs`. That includes zod's own texts,
+//! which `parseManifest` leaves without the field name because they contain
+//! a `:` ("Too big: …", "Invalid option: …").
 
 use std::sync::LazyLock;
 
@@ -77,20 +79,37 @@ static ENTRY_RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 const ENTRY_SHAPE: &str = "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)";
 
 /// Whether `entry` names a component. Case-sensitive like Node's `endsWith('.wasm')`.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // Wire parity, including dotfiles.
 fn is_wasm(entry: &str) -> bool {
-    std::path::Path::new(entry)
-        .extension()
-        .is_some_and(|x| x == "wasm")
+    entry.ends_with(".wasm")
+}
+
+/// zod's name for the JSON type of `v`, as in "received null".
+fn zod_type(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
 }
 
 /// Problems with the `entry` field on its own (Node's zod field schema).
-fn entry_field_problems(entry: &Value) -> Vec<String> {
+/// `Err` is a type failure, which makes zod skip the cross-field checks;
+/// failed string checks do not.
+fn entry_field_problems(entry: &Value) -> Result<Vec<String>, String> {
     let Some(e) = entry.as_str() else {
-        return vec!["entry: expected a string".to_owned()];
+        return Err(format!(
+            "Invalid input: expected string, received {}",
+            zod_type(entry)
+        ));
     };
     let mut out = Vec::new();
+    // The pinned zod version measures strings in Unicode code points.
     if e.chars().count() > 300 {
-        out.push("entry: at most 300 characters".to_owned());
+        out.push("Too big: expected string to have <=300 characters".to_owned());
     }
     if !ENTRY_RE.as_ref().is_some_and(|re| re.is_match(e)) {
         out.push(ENTRY_SHAPE.to_owned());
@@ -98,33 +117,37 @@ fn entry_field_problems(entry: &Value) -> Vec<String> {
     if e.split('/').any(|seg| seg == "." || seg == "..") {
         out.push("entry: no . or .. segments".to_owned());
     }
-    out
+    Ok(out)
 }
 
 /// Every problem with the runtime part of a manifest object, in Node's
-/// order. Field problems come first; as with zod, the cross-field checks run
-/// only when the fields themselves are valid.
+/// order. Field problems come first; as with zod, a type failure of
+/// `runtime` or `entry` skips the cross-field checks, a failed string check
+/// on `entry` does not.
 #[must_use]
 pub fn runtime_problems(manifest: &Value) -> Vec<String> {
-    let Some(runtime) = PluginRuntime::of(manifest) else {
-        let allowed: Vec<String> = PLUGIN_RUNTIMES
-            .iter()
-            .map(|r| format!("\"{}\"", r.as_str()))
-            .collect();
-        return vec![format!("runtime: one of {}", allowed.join(", "))];
-    };
+    let runtime = PluginRuntime::of(manifest);
+    let mut out = Vec::new();
+    if runtime.is_none() {
+        out.push("Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"".to_owned());
+    }
     // Like zod's `.optional()`, only an absent field is "not given"; an explicit
     // `null` is a value and fails the field check.
     let entry = manifest.get("entry");
-    if let Some(e) = entry {
-        let found = entry_field_problems(e);
-        if !found.is_empty() {
-            return found;
+    match entry.map(entry_field_problems) {
+        None => {}
+        Some(Ok(found)) => out.extend(found),
+        Some(Err(type_failure)) => {
+            out.push(type_failure);
+            return out;
         }
     }
+    // Zod collects every field problem before skipping object refinements.
+    let Some(runtime) = runtime else {
+        return out;
+    };
     let entry = entry.and_then(Value::as_str);
     let has = |field: &str| manifest.get(field).is_some_and(|v| !v.is_null());
-    let mut out = Vec::new();
     let mut issue = |m: &str| out.push(m.to_owned());
     match runtime {
         PluginRuntime::Package => {
@@ -262,7 +285,7 @@ mod tests {
         assert_eq!(PluginRuntime::of(&json!({ "runtime": "deno" })), None);
         starts(
             &runtime_problems(&json!({ "runtime": "deno" })),
-            &["runtime: one of \"package\", \"in-process\", \"wasm\""],
+            &["Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\""],
         );
     }
 
@@ -367,7 +390,7 @@ mod tests {
         assert!(
             runtime_problems(&with(wasm(), "entry", json!(long)))
                 .iter()
-                .any(|p| p.starts_with("entry: at most 300"))
+                .any(|p| p.starts_with("Too big: expected string to have <=300"))
         );
     }
 }

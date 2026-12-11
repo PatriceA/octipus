@@ -92,6 +92,7 @@ const HOST_SCOPES: Record<PluginHostScope, string> = {
 const RUNTIMES: Record<PluginRuntime, string> = {
   package: 'An MCP server over stdio, in the sandbox. The only runtime an agent may install.',
   'in-process': 'A module loaded into the server process. Never installable by an agent: an admin installs and approves it separately.',
+  wasm: 'A WebAssembly component (wasm32-wasip2) serving MCP over WASI stdio, sandboxed by the runtime. Runs only on the Rust backend; this server installs it but does not start it.',
 };
 
 /** The manifest's JSON schema, from the zod schema an install parses with. */
