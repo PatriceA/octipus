@@ -13,11 +13,32 @@
 #
 # Runner lifeline (5d990e53): the runner starts this script in its own session
 # with the write end of a pipe on fd 3. A runner that dies without stopping it
-# (a cancelled gate run kills the runner, not this session) closes that pipe;
-# the watcher then stops Node and the front, so no `octipus serve` escapes.
+# (a cancelled gate run kills the runner, not this session) closes that pipe.
+# The watcher, started before any child so it also covers embedded startup,
+# then sends SIGTERM to every other process of this script's group (the
+# script's own `wait -n` or startup loop then sees its child exit and stops
+# as usual; signalling the script itself made bash spin under load) and, as a
+# backstop for children that ignore SIGTERM, SIGKILLs the whole group, script
+# included, after 10 s. `-$$` is only this group: the runner made $$ its leader.
 set -uo pipefail
 # A dead runner's log pipe must not kill this script before it stops the others.
 trap '' PIPE
+
+node_pid=
+front_pid=
+watch_pid=
+if { : <&3; } 2>/dev/null; then
+  # `read -t` on a pipe it holds both ends of is the sleep: killing the
+  # watcher leaves no orphan.
+  ( while read -r -u 3 _; do :; done
+    for pid in $(pgrep -g $$); do
+      [[ $pid == "$$" || $pid == "$BASHPID" ]] || kill -TERM "$pid" 2>/dev/null
+    done
+    read -rt 10 _ <> <(:); kill -KILL -- -$$ 2>/dev/null ) &
+  watch_pid=$!
+  exec 3<&-
+  trap 'kill -KILL $watch_pid 2>/dev/null; wait $watch_pid 2>/dev/null' EXIT
+fi
 
 repo=$(pwd)
 front="$repo/rust/target/release/octipus"
@@ -31,17 +52,15 @@ internal=$(node -e "const s=require('node:net').createServer();s.listen(0,'127.0
   exit 1
 }
 
-node_pid=
-front_pid=
-watch_pid=
 stop() {
+  [[ -n "$node_pid$front_pid" ]] || return 0
   kill $node_pid $front_pid 2>/dev/null
   for _ in $(seq 1 20); do
     kill -0 $node_pid 2>/dev/null || kill -0 $front_pid 2>/dev/null || break
     sleep 0.5
   done
-  kill -KILL $node_pid $front_pid $watch_pid 2>/dev/null
-  wait
+  kill -KILL $node_pid $front_pid 2>/dev/null
+  wait $node_pid $front_pid
 }
 trap 'stop; exit 143' TERM
 trap 'stop; exit 130' INT
@@ -75,15 +94,6 @@ else
     "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts" 3<&- &
   node_pid=$!
   start_front
-fi
-
-if { : <&3; } 2>/dev/null; then
-  # Builtin `read` only: no child that could outlive the watcher. Stopping a
-  # child ends `wait -n` below, which then stops the other one as usual.
-  ( trap '' TERM; while read -r -u 3 _; do :; done; kill -TERM "$node_pid" "$front_pid" 2>/dev/null ) &
-  watch_pid=$!
-  exec 3<&-
-  trap 'kill -KILL $watch_pid 2>/dev/null' EXIT
 fi
 
 wait -n "$node_pid" "$front_pid"

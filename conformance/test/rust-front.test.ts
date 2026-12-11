@@ -18,17 +18,28 @@ interface Ready {
   args: string[];
 }
 
+// Members killed together are reaped by init asynchronously; allow that, nothing longer.
+async function groupGone(pgid: number) {
+  const deadline = performance.now() + 2000;
+  for (;;) {
+    try { process.kill(-pgid, 0); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return; throw error; }
+    assert.ok(performance.now() < deadline, 'a process of the group survived');
+    await delay(20);
+  }
+}
+
 // Execute the real supervisor with disposable child executables. No database,
 // model, production environment file, or built Rust binary is needed.
-function fixture(binary = true, lifeline = false) {
+function fixture(binary = true, lifeline = false, { resist = false, embedded = false, exitMs = 5000 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rust front lifecycle '));
   const childSource = (role: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const role = ${JSON.stringify(role)};
 process.on('SIGTERM', () => {
-  fs.writeFileSync(path.join(process.cwd(), role + '.stopped'), 'SIGTERM');
-  process.exit(0);
+  fs.writeFileSync(path.join(process.cwd(), role + (${resist} ? '.ignored' : '.stopped')), 'SIGTERM');
+  if (!${resist}) process.exit(0);
 });
 process.on('SIGUSR1', () => process.exit(role === 'node' ? 17 : 23));
 process.on('SIGUSR2', () => process.exit(0));
@@ -48,7 +59,7 @@ setInterval(() => {}, 1000);
   const child = spawn('bash', [helper], {
     cwd: root,
     detached: true,
-    env: { ...process.env, API_HOST: '0.0.0.0', API_PORT: '1', QA_MARKER: 'isolated-test' },
+    env: { ...process.env, API_HOST: '0.0.0.0', API_PORT: '1', QA_MARKER: 'isolated-test', ...(embedded ? { STORAGE_MODE: 'embedded', DATA_DIR: root } : {}) },
     stdio: lifeline ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -70,7 +81,7 @@ setInterval(() => {}, 1000);
     root, child, waitFor,
     exited: Promise.race([
       exited,
-      delay(5000, undefined, { ref: false }).then(() => { throw new Error(`Supervisor did not exit: ${output}`); }),
+      delay(exitMs, undefined, { ref: false }).then(() => { throw new Error(`Supervisor did not exit: ${output}`); }),
     ]),
     output: () => output,
     ready: (role: string) => JSON.parse(readFileSync(join(root, `${role}.ready`), 'utf8')) as Ready,
@@ -145,7 +156,36 @@ describe('Rust-front start helper lifecycle', () => {
         assert.equal(readFileSync(join(f.root, `${role}.stopped`), 'utf8'), 'SIGTERM');
         assert.throws(() => process.kill(f.ready(role).pid, 0), { code: 'ESRCH' });
       }
-      assert.throws(() => process.kill(-(f.child.pid as number), 0), { code: 'ESRCH' }, 'a process of the group survived');
+      await groupGone(f.child.pid as number);
+    } finally { await f.close(); }
+  });
+
+  it('stops the front when the lifeline closes during embedded startup (5d990e53)', { timeout: 15000 }, async () => {
+    // The fake front never writes postgres.json, so the script stays in its embedded wait loop.
+    const f = fixture(true, true, { embedded: true });
+    try {
+      await f.waitFor('front.ready');
+      for (const fd of [3, 1, 2]) (f.child.stdio[fd] as NodeJS.ReadableStream & { destroy(): void }).destroy();
+      await f.exited;
+      assert.equal(readFileSync(join(f.root, 'front.stopped'), 'utf8'), 'SIGTERM');
+      assert.throws(() => process.kill(f.ready('front').pid, 0), { code: 'ESRCH' });
+      assert.equal(existsSync(join(f.root, 'node.ready')), false, 'Node started after cancellation');
+      await groupGone(f.child.pid as number);
+    } finally { await f.close(); }
+  });
+
+  it('kills SIGTERM-resistant children when the lifeline closes (5d990e53)', { timeout: 30000 }, async () => {
+    // The watcher's SIGTERM is ignored; its group SIGKILL 10 s later ends children and script.
+    const f = fixture(true, true, { resist: true, exitMs: 20000 });
+    try {
+      await Promise.all([f.waitFor('node.ready'), f.waitFor('front.ready')]);
+      for (const fd of [3, 1, 2]) (f.child.stdio[fd] as NodeJS.ReadableStream & { destroy(): void }).destroy();
+      await f.exited;
+      await groupGone(f.child.pid as number);
+      for (const role of ['node', 'front']) {
+        assert.equal(readFileSync(join(f.root, `${role}.ignored`), 'utf8'), 'SIGTERM');
+        assert.throws(() => process.kill(f.ready(role).pid, 0), { code: 'ESRCH' });
+      }
     } finally { await f.close(); }
   });
 
