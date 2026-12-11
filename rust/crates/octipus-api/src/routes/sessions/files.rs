@@ -613,6 +613,32 @@ async fn changes_root(state: &AppState, p: &Principal, id: &str) -> Out<(Session
     Ok((s, fs))
 }
 
+/// `getWorkspaceChanges(root)`.
+async fn workspace_changes(root: &str) -> Value {
+    let Some(repo) = repo_root(root).await else {
+        return json!({ "isGitRepo": false, "changes": [] });
+    };
+    let (ok, out) = git(&repo, &["status", "--porcelain", "-z", "--no-renames"]).await;
+    if !ok {
+        tracing::warn!("git status failed for workspace changes");
+        return json!({ "isGitRepo": true, "changes": [] });
+    }
+    let text = String::from_utf8_lossy(&out);
+    let changes: Vec<Value> = text
+        .split('\0')
+        .filter(|e| e.len() > 3)
+        .take(MAX_CHANGES)
+        .map(|e| json!({ "path": &e[3..], "status": porcelain_status(&e[..2]) }))
+        .collect();
+    let mut res = json!({ "isGitRepo": true, "changes": changes });
+    let (ok, head) = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
+    let name = String::from_utf8_lossy(&head).trim().to_owned();
+    if ok && !name.is_empty() && name != "HEAD" {
+        res["branch"] = json!(name);
+    }
+    res
+}
+
 /// `GET /api/sessions/{id}/changes`: `getWorkspaceChanges`.
 pub(crate) async fn changes(
     State(state): State<Arc<AppState>>,
@@ -622,28 +648,7 @@ pub(crate) async fn changes(
     done(
         async {
             let (_, fs) = changes_root(&state, &p, &id).await?;
-            let Some(repo) = repo_root(&fs.root).await else {
-                return Ok(Reply::ok(json!({ "isGitRepo": false, "changes": [] })));
-            };
-            let (ok, out) = git(&repo, &["status", "--porcelain", "-z", "--no-renames"]).await;
-            if !ok {
-                tracing::warn!("git status failed for workspace changes");
-                return Ok(Reply::ok(json!({ "isGitRepo": true, "changes": [] })));
-            }
-            let text = String::from_utf8_lossy(&out);
-            let changes: Vec<Value> = text
-                .split('\0')
-                .filter(|e| e.len() > 3)
-                .take(MAX_CHANGES)
-                .map(|e| json!({ "path": &e[3..], "status": porcelain_status(&e[..2]) }))
-                .collect();
-            let mut res = json!({ "isGitRepo": true, "changes": changes });
-            let (ok, head) = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
-            let name = String::from_utf8_lossy(&head).trim().to_owned();
-            if ok && !name.is_empty() && name != "HEAD" {
-                res["branch"] = json!(name);
-            }
-            Ok(Reply::ok(res))
+            Ok(Reply::ok(workspace_changes(&fs.root).await))
         }
         .await,
     )
@@ -661,6 +666,48 @@ fn cap(text: &str) -> (&str, bool) {
     (&text[..end], true)
 }
 
+/// `getWorkspaceChangeDiff(root, absPath)`.
+async fn workspace_change_diff(root: &str, abs: &str) -> Result<Value, Failure> {
+    let repo = repo_root(root).await;
+    let rel = relative(repo.as_deref().unwrap_or(root), abs);
+    let on_disk = FsPath::new(abs).exists();
+    let modified = if on_disk {
+        match std::fs::read(abs) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(Failure::internal(e.to_string())),
+        }
+    } else {
+        String::new()
+    };
+    let (mut original, mut in_head, mut show_truncated) = (String::new(), false, false);
+    if let Some(repo) = &repo {
+        in_head = git(repo, &["cat-file", "-e", &format!("HEAD:{rel}")])
+            .await
+            .0;
+        if in_head {
+            let (ok, out) = git(repo, &["cat-file", "--filters", &format!("HEAD:{rel}")]).await;
+            if ok && out.len() <= 8 * 1024 * 1024 {
+                original = String::from_utf8_lossy(&out).into_owned();
+            } else {
+                show_truncated = true;
+            }
+        }
+    }
+    let status = if !in_head && on_disk {
+        "added"
+    } else if in_head && !on_disk {
+        "deleted"
+    } else {
+        "modified"
+    };
+    let (o, ot) = cap(&original);
+    let (m, mt) = cap(&modified);
+    Ok(json!({
+        "path": rel, "status": status, "original": o, "modified": m, "truncated": ot || mt || show_truncated,
+    }))
+}
+
 /// `GET /api/sessions/{id}/changes/diff?path`: `getWorkspaceChangeDiff`.
 pub(crate) async fn change_diff(
     State(state): State<Arc<AppState>>,
@@ -672,53 +719,173 @@ pub(crate) async fn change_diff(
     done(
         async {
             user_of(&p)?;
-            find_scoped(state.db()?, &p, &id).await?.ok_or_else(not_found)?;
+            find_scoped(state.db()?, &p, &id)
+                .await?
+                .ok_or_else(not_found)?;
             let Some(path) = q.get("path").filter(|p| !p.is_empty()) else {
-                return Err(reply(StatusCode::BAD_REQUEST, json!({ "error": "Missing required query param: path" })));
+                return Err(reply(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "Missing required query param: path" }),
+                ));
             };
             let (_, fs) = changes_root(&state, &p, &id).await?;
-            let abs = fs
-                .resolve(path)
-                .map_err(|_| reply(StatusCode::BAD_REQUEST, json!({ "error": fs.refusal_message(path) })))?;
-            let repo = repo_root(&fs.root).await;
-            let rel = relative(repo.as_deref().unwrap_or(&fs.root), &abs);
-            let on_disk = FsPath::new(&abs).exists();
-            let modified = if on_disk {
-                match std::fs::read(&abs) {
-                    Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-                    Err(e) => return Err(Refusal::Fail(Failure::internal(e.to_string()))),
-                }
-            } else {
-                String::new()
-            };
-            let (mut original, mut in_head, mut show_truncated) = (String::new(), false, false);
-            if let Some(repo) = &repo {
-                in_head = git(repo, &["cat-file", "-e", &format!("HEAD:{rel}")]).await.0;
-                if in_head {
-                    let (ok, out) = git(repo, &["cat-file", "--filters", &format!("HEAD:{rel}")]).await;
-                    if ok && out.len() <= 8 * 1024 * 1024 {
-                        original = String::from_utf8_lossy(&out).into_owned();
-                    } else {
-                        show_truncated = true;
-                    }
-                }
-            }
-            let status = if !in_head && on_disk {
-                "added"
-            } else if in_head && !on_disk {
-                "deleted"
-            } else {
-                "modified"
-            };
-            let (o, ot) = cap(&original);
-            let (m, mt) = cap(&modified);
-            Ok(Reply::ok(json!({
-                "path": rel, "status": status, "original": o, "modified": m, "truncated": ot || mt || show_truncated,
-            })))
+            let abs = fs.resolve(path).map_err(|_| {
+                reply(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": fs.refusal_message(path) }),
+                )
+            })?;
+            Ok(Reply::ok(workspace_change_diff(&fs.root, &abs).await?))
         }
         .await,
     )
+}
+
+/// The gateway's `/changes [path]` (src/core/gateway/commands.ts): the
+/// session's own root when the caller may chat in it, else the root of the
+/// connection's workspace (`WorkspaceFS.forPrincipal`).
+///
+/// # Errors
+/// What Node's handler would throw; the command answers
+/// `Failed to read changes: <message>`.
+pub(crate) async fn changes_command(
+    state: &AppState,
+    user: &str,
+    session: Option<&str>,
+    workspace: Option<&str>,
+    path: &str,
+) -> Result<String, String> {
+    let e = |e: Failure| e.to_string();
+    let db = state.db().map_err(e)?;
+    let principal = |workspace| Principal {
+        user: Some(crate::pipeline::User {
+            id: user.to_owned(),
+            username: user.to_owned(),
+            is_admin: false,
+            scopes: vec![],
+            credential: crate::pipeline::Credential::ApiToken,
+            actor_user_id: None,
+        }),
+        workspace,
+    };
+    let row: Option<(String, String, Option<String>)> =
+        match session.filter(|s| crate::pipeline::workspace::is_uuid(s)) {
+            Some(id) => sqlx::query_as(
+                "SELECT user_id::text, kind, workspace_id::text FROM sessions WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_optional(db)
+            .await
+            .map_err(|e| e.to_string())?,
+            None => None,
+        };
+    let fs = match (session, row) {
+        // `canActInSession(session, user, 'chat')`: the owner, never a room.
+        (Some(id), Some((owner, kind, ws))) if owner == user && kind != "room" => {
+            let ws = crate::pipeline::workspace::workspace_named(db, user, ws.as_deref())
+                .await
+                .map_err(|e| e.to_string())?;
+            match changes_root(state, &principal(ws), id).await {
+                Ok((_, fs)) => fs,
+                Err(r) => return Err(refusal_text(r)),
+            }
+        }
+        _ => {
+            let config = super::super::tools::workspace_config(
+                &state
+                    .native
+                    .as_ref()
+                    .ok_or("no database")?
+                    .settings()
+                    .current()
+                    .await
+                    .ok_or("no settings snapshot")?
+                    .service,
+            );
+            match workspace.filter(|w| !w.is_empty()) {
+                Some(ws) if is_shared_workspace(db, Some(ws)).await.map_err(e)? => {
+                    WorkspaceFs::for_space(&config, ws, None)?
+                }
+                ws => {
+                    let paths = crate::repo_graph::WorkspacePaths {
+                        root: config.root_path.clone(),
+                        additional: vec![],
+                    };
+                    let root = crate::repo_graph::personal_files_root(db, &paths, user, ws)
+                        .await
+                        .map_err(e)?;
+                    WorkspaceFs::with_root(&root, &[])
+                }
+            }
+        }
+    };
+    // `rawArgs`, not the first token: a path may hold a space.
+    let path = crate::pipeline::js_trim(path);
+    if !path.is_empty() {
+        let Ok(abs) = fs.resolve(path) else {
+            return Ok(format!("Invalid path: {}", fs.refusal_message(path)));
+        };
+        let diff = workspace_change_diff(&fs.root, &abs).await.map_err(e)?;
+        let s = |k: &str| diff[k].as_str().unwrap_or_default();
+        let d = octipus_tools::diff::compute_line_diff(s("original"), s("modified"));
+        if crate::pipeline::js_trim(&d.patch).is_empty() {
+            return Ok(format!("No changes in {}.", s("path")));
+        }
+        let trunc = if diff["truncated"] == true {
+            "\n… (file truncated before diff)"
+        } else {
+            ""
+        };
+        return Ok(format!(
+            "{}  (+{} −{})\n{}{trunc}",
+            s("path"),
+            d.added,
+            d.removed,
+            d.patch
+        ));
+    }
+    let result = workspace_changes(&fs.root).await;
+    if result["isGitRepo"] != true {
+        return Ok("Not a git repository — no changes to show.".into());
+    }
+    let changes = result["changes"].as_array().cloned().unwrap_or_default();
+    if changes.is_empty() {
+        return Ok("No changes in the workspace.".into());
+    }
+    let lines: Vec<String> = changes
+        .iter()
+        .map(|c| {
+            let label = match c["status"].as_str() {
+                Some("added") => "A ",
+                Some("modified") => "M ",
+                Some("deleted") => "D ",
+                Some("renamed") => "R ",
+                Some("untracked") => "??",
+                _ => "  ",
+            };
+            format!("  {label} {}", c["path"].as_str().unwrap_or_default())
+        })
+        .collect();
+    let head = match result["branch"].as_str() {
+        Some(b) if !b.is_empty() => format!("Changes on {b}:"),
+        _ => "Changes:".to_owned(),
+    };
+    Ok(format!(
+        "{head}\n{}\n\nRun /changes <path> to see a file's diff.",
+        lines.join("\n")
+    ))
+}
+
+/// The message of a refusal, as the error Node's handler would throw.
+fn refusal_text(r: Refusal) -> String {
+    match r {
+        Refusal::Space(_, m) => m,
+        Refusal::Reply(reply) => reply.body()["error"]
+            .as_str()
+            .unwrap_or("Session not found")
+            .to_owned(),
+        Refusal::Fail(f) => f.to_string(),
+    }
 }
 
 /// One file part of a `multipart/form-data` body: `(name, filename, type, bytes)`.

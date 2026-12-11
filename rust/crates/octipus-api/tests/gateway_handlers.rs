@@ -919,14 +919,172 @@ async fn commands_answer_with_node_texts() {
         "{r}"
     );
 
-    // Not ported yet: Node's text for a handler that failed.
-    for name in ["skills", "proposals", "changes", "compact"] {
-        let r = command(&mut admin, json!({"name": name})).await;
+    // Session compaction is not ported yet: Node's text for a handler that
+    // failed.
+    let r = command(&mut admin, json!({"name": "compact"})).await;
+    assert_eq!(
+        result(&r),
+        "Error executing /compact: not available on this server yet"
+    );
+}
+
+const FRESH: &str = "77777777-7777-4777-8777-777777777777";
+
+/// The fixed state the stateful commands start from: two learned skills
+/// (one owner-edited), five pending proposals plus a row merged into the
+/// first, no selections, no `FRESH` session.
+async fn reset_command_state(pool: &PgPool) {
+    use sha2::Digest;
+    let base = format!("{:x}", sha2::Sha256::digest("Push it.\nTag it."));
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM skill_selections; DELETE FROM skill_proposals;
+         DELETE FROM skills WHERE user_id = '{ADMIN}';
+         DELETE FROM sessions WHERE id = '{FRESH}';
+         INSERT INTO skills (id, name, description, content, category, user_id, owner_edited_at) VALUES
+           ('sk-learned', 'Deploy Steps', 'How to deploy', 'Push it.\nTag it.', 'general', '{ADMIN}', NULL),
+           ('sk-edited', 'Locked One', 'Edited by hand', 'mine', 'general', '{ADMIN}', '2026-01-02T03:04:05Z');
+         INSERT INTO skill_proposals (id, user_id, fingerprint, name, description, draft_prompt_template,
+             exemplar_count, last_exemplar_at, status, kind, target_skill_id, patch_old_text, patch_new_text,
+             base_content_hash, merged_into_id, created_at) VALUES
+           ('a0000000-0000-4000-8000-000000000001', '{ADMIN}', 'f1', 'Release Notes', 'Write notes', 'Collect the merged PRs.',
+             3, now(), 'pending', 'skill', NULL, NULL, NULL, NULL, NULL, '2026-01-01T00:00:01Z'),
+           ('a0000000-0000-4000-8000-000000000002', '{ADMIN}', 'f2', 'Deploy Steps', 'Sharpen the push', '',
+             1, now(), 'pending', 'patch', 'sk-learned', 'Push it.', 'Push it to main.', '{base}', NULL, '2026-01-01T00:00:02Z'),
+           ('a0000000-0000-4000-8000-000000000003', '{ADMIN}', 'f3', 'deploy  steps', 'Deploy, merged', 'Push, tag, announce.',
+             1, now(), 'pending', 'skill', NULL, NULL, NULL, NULL, NULL, '2026-01-01T00:00:03Z'),
+           ('a0000000-0000-4000-8000-000000000004', '{ADMIN}', 'f4', 'Locked One', 'Would overwrite', 'theirs',
+             1, now(), 'pending', 'skill', NULL, NULL, NULL, NULL, NULL, '2026-01-01T00:00:04Z'),
+           ('a0000000-0000-4000-8000-000000000005', '{ADMIN}', 'f5', 'Deploy Steps', 'Stale patch', '',
+             1, now(), 'pending', 'patch', 'sk-learned', 'Tag it.', 'Tag and push it.', 'stale', NULL, '2026-01-01T00:00:05Z'),
+           ('a0000000-0000-4000-8000-000000000006', '{ADMIN}', 'f6', 'Release Notes', 'Merged twin', 'x',
+             1, now(), 'merged', 'skill', NULL, NULL, NULL, NULL, 'a0000000-0000-4000-8000-000000000001', '2026-01-01T00:00:06Z');"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// What the stateful commands may have written, without generated ids
+/// and clocks.
+async fn command_state(pool: &PgPool) -> Value {
+    let text: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT json_build_object(
+           'skills', (SELECT coalesce(json_agg(json_build_object('name', name, 'description', description,
+               'content', content, 'category', category, 'system', is_system, 'edited', owner_edited_at IS NOT NULL,
+               'embedded', description_hash IS NOT NULL) ORDER BY name, description), '[]') FROM skills WHERE user_id = '{ADMIN}'),
+           'proposals', (SELECT json_agg(json_build_object('id', p.id, 'status', p.status, 'skill', s.name,
+               'until', (p.rejected_until AT TIME ZONE 'UTC')::date) ORDER BY p.id) FROM skill_proposals p
+               LEFT JOIN skills s ON s.id = p.promoted_skill_id),
+           'selections', (SELECT coalesce(json_agg(json_build_object('skill', skill_id, 'scope', scope, 'mode', mode)
+               ORDER BY skill_id, scope), '[]') FROM skill_selections),
+           'fresh', (SELECT json_build_object('user', user_id, 'workspace', workspace_id IS NOT NULL, 'channel', channel_type,
+               'channelId', channel_id, 'title', title, 'status', status, 'kind', kind) FROM sessions WHERE id = '{FRESH}'))::text"
+    )))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// `/skills`, `/proposals` and `/changes` change and read real state: each
+/// step starts both backends from the same rows, and the reply and the rows
+/// afterwards must equal the live Node peer's.
+#[tokio::test]
+async fn stateful_commands_match_live_node_peer() {
+    let (_pg, url, pool) = world_with_url().await;
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws
+        .path()
+        .join(format!("users/{ADMIN}/workspaces/default/files"));
+    std::fs::create_dir_all(root.join("dir with space")).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(root.join("gone.txt"), "bye\n").unwrap();
+    git(&root, &["add", "."]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "init",
+        ],
+    );
+    std::fs::write(root.join("a.txt"), "one\nthree\n").unwrap();
+    std::fs::remove_file(root.join("gone.txt")).unwrap();
+    std::fs::write(root.join("dir with space/new file.md"), "hi\n").unwrap();
+    let ws_path = ws.path().to_str().unwrap();
+    let node = common::Node::start_with(&url, Some("0"), &[("WORKSPACE_PATH", ws_path)]);
+    let f = front(&pool, &[("WORKSPACE_PATH", ws_path)]).await;
+    let mut got = vec![];
+    let mut rust = open(&f, "admin-token", &mut got).await;
+    let mut reference =
+        open_addr(([127, 0, 0, 1], node.port).into(), "admin-token", &mut got).await;
+    let steps: Vec<Value> = [
+        json!({"name": "proposals"}),
+        json!({"name": "proposals", "args": {"action": "approve", "index": "1"}}),
+        json!({"name": "proposals", "args": {"action": "Approve", "index": "2"}}),
+        json!({"name": "proposals", "args": {"action": "approve", "index": "3"}}),
+        json!({"name": "proposals", "args": {"action": "approve", "index": "4"}}),
+        json!({"name": "proposals", "args": {"action": "approve", "index": "5"}}),
+        json!({"name": "proposals", "args": {"action": "reject", "index": "1"}}),
+        json!({"name": "proposals", "args": {"action": "reject", "index": "6"}}),
+        json!({"name": "proposals", "args": {"action": "approve", "index": "2x"}}),
+        json!({"name": "proposals", "args": {"action": "approve"}}),
+        json!({"name": "proposals", "args": {"action": "merge", "index": "1"}}),
+        json!({"name": "skills-proposals"}),
+        json!({"name": "skills", "sessionId": SESSION}),
+        json!({"name": "skills", "args": {"a": "help"}}),
+        json!({"name": "skills", "args": {"a": "nonsense"}}),
+        json!({"name": "skills", "args": {"a": "sk-learned", "b": "always"}}),
+        json!({"name": "skills", "args": {"a": "'deploy", "b": "steps'", "c": "SESSION"}}),
+        json!({"name": "skills", "args": {"a": "sk-learned", "b": "auto"}}),
+        json!({"name": "skills", "args": {"a": "sk-learned", "b": "auto", "c": "--global"}}),
+        json!({"name": "skills", "args": {"a": "sk-learned", "b": "session", "c": "--global"}}),
+        json!({"name": "skills", "args": {"a": "nope", "b": "always"}}),
+        json!({"name": "skills", "sessionId": FRESH}),
+        json!({"name": "skills", "sessionId": FRESH, "args": {"a": "sk-edited", "b": "session"}}),
+        json!({"name": "changes", "sessionId": SESSION}),
+        json!({"name": "changes", "args": {"a": "a.txt"}}),
+        json!({"name": "changes", "args": {"a": "gone.txt"}}),
+        json!({"name": "changes", "args": {"a": "dir", "b": "with", "c": "space/new", "d": "file.md"}}),
+        json!({"name": "changes", "args": {"a": "missing.txt"}}),
+        json!({"name": "changes", "args": {"a": "/etc/passwd"}}),
+    ]
+    .into();
+    for frame in steps {
+        reset_command_state(&pool).await;
+        let want = command(&mut reference, frame.clone()).await;
+        let want_state = command_state(&pool).await;
+        reset_command_state(&pool).await;
+        let actual = command(&mut rust, frame.clone()).await;
+        assert_eq!(actual, want, "reply to {frame}");
         assert_eq!(
-            result(&r),
-            format!("Error executing /{name}: not available on this server yet")
+            command_state(&pool).await,
+            want_state,
+            "state after {frame}"
         );
     }
+    // Outside a git repository.
+    std::fs::remove_dir_all(root.join(".git")).unwrap();
+    let frame = json!({"name": "changes"});
+    let want = command(&mut reference, frame.clone()).await;
+    assert_eq!(command(&mut rust, frame).await, want);
+    assert_eq!(result(&want), "Not a git repository — no changes to show.");
+    rust.close(None).await.unwrap();
+    reference.close(None).await.unwrap();
 }
 
 /// Records what reaches the chat service.

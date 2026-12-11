@@ -5,10 +5,10 @@
 //!
 //! Commands whose runtime is not in Rust yet are recorded deviations
 //! (docs/handoffs/f70ad975.md): `/mcp` and `/reload-extensions` answer as
-//! Node does with no MCP server and no extension loaded; `/skills`,
-//! `/proposals`, `/changes` and `/compact` (with a session) answer with
-//! Node's command-error text. Commands contributed by plugin packages or
-//! extensions are not registered.
+//! Node does with no MCP server and no extension loaded; `/compact` with a
+//! session answers with Node's command-error text until session compaction
+//! is ported. Commands contributed by plugin packages or extensions are not
+//! registered.
 
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
@@ -170,6 +170,10 @@ struct Ctx<'a> {
     user: &'a str,
     session: Option<&'a str>,
     client_type: &'a str,
+    /// The connection's workspace (`CommandContext.workspaceId`).
+    workspace: Option<&'a str>,
+    /// The positional arguments (`input.split(/\s+/)` after the name).
+    args: &'a [&'a str],
     raw: &'a str,
 }
 
@@ -376,6 +380,8 @@ impl Dispatcher {
             user: &conn.user_id,
             session,
             client_type: &conn.client_type,
+            workspace: conn.workspace_id.as_deref(),
+            args: &parts[1..],
             raw: &raw,
         };
         Ok(Some(match self.run(cmd.name, &ctx).await {
@@ -399,6 +405,27 @@ impl Dispatcher {
             "abort" => text(self.abort(ctx)),
             "plan" => plan(ctx).await,
             "compact" if ctx.session.is_none() => text("No active session to compact."),
+            "skills" => self.skills(ctx).await,
+            "proposals" => proposals(ctx).await,
+            "changes" => {
+                let (state, _) = self.db()?;
+                let session = ctx.session;
+                Ok(Out {
+                    text: crate::routes::sessions::changes_command(
+                        &state,
+                        ctx.user,
+                        session,
+                        ctx.workspace,
+                        ctx.raw,
+                    )
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::error!(err = %e, user_id = ctx.user, "changes command failed");
+                        format!("Failed to read changes: {e}")
+                    }),
+                    data: None,
+                })
+            }
             "clear" => clear(ctx).await,
             "sessions" => sessions(ctx).await,
             "history" => self.history(ctx).await,
@@ -430,9 +457,27 @@ impl Dispatcher {
             ),
             // ponytail: Node prints its runtime (`Node <version>`).
             "version" => text(format!("Octipus v{} (Rust)", env!("CARGO_PKG_VERSION"))),
-            // skills, proposals, changes, compact with a session.
+            // compact with a session.
             _ => not_served(),
         }
+    }
+
+    /// `/skills`: the TUI picks its session id before the first message, so
+    /// that session is created first and a skill can be chosen before any
+    /// model runs (`resolveSession`).
+    async fn skills(&self, ctx: &Ctx<'_>) -> Result<Out, String> {
+        let (state, _) = self.db()?;
+        // ponytail: only a well-formed uuid is resolved; Node's looser
+        // /^[0-9a-f-]{36}$/ also files a channel-style row for a 36-char
+        // dash/hex id that is not one.
+        if let Some(session) = ctx.session.filter(|s| super::is_uuid(s)) {
+            resolve_session(ctx.db, session, ctx.user, ctx.client_type, ctx.workspace).await?;
+        }
+        text(
+            crate::routes::skills::selection_command(&state, ctx.user, ctx.session, ctx.raw)
+                .await
+                .map_err(|e| e.to_string())?,
+        )
     }
 
     /// `/status`.
@@ -727,6 +772,216 @@ async fn resolve_by_name(
             Ok(Some(row))
         }
         None => Ok(None),
+    }
+}
+
+/// `resolveSession` of a uuid: the caller's existing chat, or a new one in
+/// the turn workspace (`turnWorkspaceId`).
+async fn resolve_session(
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    channel: &str,
+    workspace: Option<&str>,
+) -> Result<(), String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let existing: Option<(String, String)> =
+        sqlx::query_as("SELECT user_id::text, kind FROM sessions WHERE id = $1::uuid")
+            .bind(session)
+            .fetch_optional(db)
+            .await
+            .map_err(e)?;
+    if let Some((owner, kind)) = existing {
+        // A room is never resolved as a personal chat, its creator included.
+        return if kind == "room" || owner != user {
+            Err("Session not found".into())
+        } else {
+            Ok(())
+        };
+    }
+    // `EXISTING_ONLY_CHANNELS`.
+    if channel == "remote-room" {
+        return Err("Session not found".into());
+    }
+    let ws = turn_workspace(db, user, workspace).await?;
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $1, $5, 'active')",
+    )
+    .bind(session)
+    .bind(user)
+    .bind(&ws)
+    .bind(channel)
+    .bind(format!("{channel} conversation"))
+    .execute(db)
+    .await
+    .map_err(e)?;
+    tracing::info!(session_id = session, channel, workspace_id = %ws, "Created session for UUID");
+    Ok(())
+}
+
+/// `resolveTurnWorkspace(user, workspace).workspaceId`: the caller's own
+/// workspace, a space they may run the agent in, or their default.
+async fn turn_workspace(
+    db: &PgPool,
+    user: &str,
+    workspace: Option<&str>,
+) -> Result<String, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let Some(ws) = workspace.filter(|w| !w.is_empty()) else {
+        // ponytail: Node creates a missing default (`ensureDefaultWorkspace`);
+        // every signed-in user has one, made at their first request.
+        return sqlx::query_scalar(
+            "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND is_default = true LIMIT 1",
+        )
+        .bind(user)
+        .fetch_optional(db)
+        .await
+        .map_err(e)?
+        .ok_or_else(|| "No default workspace".to_owned());
+    };
+    if !super::is_uuid(ws) {
+        return Err("Workspace not found".into());
+    }
+    let owned: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(ws)
+    .bind(user)
+    .fetch_optional(db)
+    .await
+    .map_err(e)?;
+    if let Some(id) = owned {
+        return Ok(id);
+    }
+    // `readSpace`: the membership, checked for `run_agent` and archive.
+    let space: Option<(String, bool)> = sqlx::query_as(
+        "SELECT m.role, w.archived_at IS NOT NULL FROM workspace_members m
+           JOIN workspaces w ON w.id = m.workspace_id
+          WHERE m.workspace_id = $1::uuid AND m.user_id = $2::uuid AND w.kind = 'shared' LIMIT 1",
+    )
+    .bind(ws)
+    .bind(user)
+    .fetch_optional(db)
+    .await
+    .map_err(e)?;
+    match space {
+        None => Err("Workspace not found".into()),
+        Some((role, _)) if !crate::routes::spaces::can(Some(&role), "run_agent") => Err(format!(
+            "Your role ({role}) cannot run the agent in this space"
+        )),
+        Some((_, true)) => Err("This space is archived".into()),
+        Some(_) => Ok(ws.to_owned()),
+    }
+}
+
+/// `JSON.stringify` of a proposal text cut to 120 UTF-16 units.
+fn clip(t: Option<&str>) -> String {
+    let t = t.unwrap_or_default();
+    let cut = if t.encode_utf16().count() > 120 {
+        format!("{}...", utf16_prefix(t, 117))
+    } else {
+        t.to_owned()
+    };
+    serde_json::to_string(&cut).unwrap_or_default()
+}
+
+/// `Number.parseInt(s, 10)` as an integer, `None` for `NaN`.
+fn parse_int(s: &str) -> Option<i64> {
+    let t = js_trim(s);
+    let (sign, digits) = match t.strip_prefix('-') {
+        Some(rest) => (-1, rest),
+        None => (1, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    digits[..end].parse::<i64>().ok().map(|n| sign * n)
+}
+
+/// `/proposals [approve|reject <n>]`: the caller's own pending proposals.
+async fn proposals(ctx: &Ctx<'_>) -> Result<Out, String> {
+    use crate::routes::skill_proposals::{ApproveError, approve, list_pending, reject};
+    let e = |e: sqlx::Error| e.to_string();
+    let pending = list_pending(ctx.db, ctx.user).await.map_err(e)?;
+    let action = ctx.args.first().copied().unwrap_or_default().to_lowercase();
+    if action.is_empty() {
+        if pending.is_empty() {
+            return text("No pending skill proposals.");
+        }
+        let lines: Vec<String> = pending
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if p.kind == "patch" {
+                    format!(
+                        "  {}. {} (patch) — {}\n     replace {}\n     with    {}",
+                        i + 1,
+                        p.name,
+                        p.description,
+                        clip(p.patch_old_text.as_deref()),
+                        clip(p.patch_new_text.as_deref())
+                    )
+                } else {
+                    let seen = if p.exemplar_count > 1 {
+                        format!(" ×{}", p.exemplar_count)
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "  {}. {}{seen} ({}) — {}",
+                        i + 1,
+                        p.name,
+                        p.kind,
+                        p.description
+                    )
+                }
+            })
+            .collect();
+        return text(format!(
+            "Pending skill proposals:\n{}\n\nApprove with /proposals approve <n>, reject with /proposals reject <n>.",
+            lines.join("\n")
+        ));
+    }
+    if pending.is_empty() {
+        return text("No pending skill proposals.");
+    }
+    if action != "approve" && action != "reject" {
+        return text(format!(
+            "Unknown action \"{action}\". Use /proposals, /proposals approve <n>, or /proposals reject <n>."
+        ));
+    }
+    // Positional over the same list, in the same stable order, the user read.
+    let target = ctx
+        .args
+        .get(1)
+        .and_then(|s| parse_int(s))
+        .and_then(|n| usize::try_from(n).ok())
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| pending.get(i));
+    let Some(target) = target else {
+        return text(format!(
+            "Pick a row number between 1 and {}. Run /proposals to see the list.",
+            pending.len()
+        ));
+    };
+    if action == "approve" {
+        return match approve(ctx.db, &target.id, ctx.user).await {
+            Ok(None) => text("That proposal is no longer pending."),
+            Ok(Some(name)) if target.kind == "patch" => {
+                text(format!("Approved: the patch to \"{name}\" is applied."))
+            }
+            Ok(Some(name)) => text(format!("Approved: \"{name}\" is now a skill.")),
+            Err(ApproveError::Refused(m)) => text(format!("Not applied: {m}")),
+            Err(ApproveError::Db(err)) => Err(err.to_string()),
+        };
+    }
+    match reject(ctx.db, &target.id, ctx.user).await.map_err(e)? {
+        Some(until) => text(format!(
+            "Rejected \"{}\". Suppressed until {until}.",
+            target.name
+        )),
+        None => text("That proposal is no longer pending."),
     }
 }
 

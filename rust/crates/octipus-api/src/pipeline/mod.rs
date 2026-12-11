@@ -251,6 +251,12 @@ impl Reply {
         Self { status: None, body }
     }
 
+    /// The JSON body.
+    #[must_use]
+    pub(crate) fn body(&self) -> &Value {
+        &self.body
+    }
+
     /// `ctx.set.status = status; return body`.
     #[must_use]
     pub fn status(status: StatusCode, body: Value) -> Self {

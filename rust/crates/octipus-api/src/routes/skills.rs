@@ -14,7 +14,7 @@
 //! native: [`Principal::is_in_person_write`] decides the owner-edit lock.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::http::StatusCode;
 
@@ -736,18 +736,172 @@ pub(crate) async fn set_usage(
         return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
     }
     let aliases = snap.source_ids(&skill_id);
+    write_selection(
+        state.db()?,
+        &owner,
+        &skill_id,
+        &mode,
+        session.as_deref(),
+        &aliases,
+    )
+    .await?;
+    Ok(Reply::ok(json!({ "saved": true })))
+}
+
+/// `HELP` of src/skills/selection-command.ts.
+const SELECTION_HELP: &str = "Skills: /skills [list] | /skills <id or name> always|session|auto | /skills <id or name> auto --global\nAlways is your default for all chats. Session and auto override it only in this chat. Changes apply to new turns and agents.";
+
+/// `handleSkillSelectionCommand`: the `/skills` command of every chat
+/// client.
+///
+/// # Errors
+/// A database failure (the command answers Node's handler-threw text).
+#[allow(clippy::too_many_lines)] // one Node function, kept whole for review against it
+pub(crate) async fn selection_command(
+    state: &AppState,
+    user: &str,
+    session: Option<&str>,
+    raw: &str,
+) -> Result<String, Failure> {
+    static PICK: LazyLock<Option<regex::Regex>> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)^(.*?)\s+(always|session|auto|automatic)$").ok());
+    // Channel clients use ids like 'telegram-123'; only uuids name a session row.
+    let session = session.filter(|s| is_uuid(s));
+    let args = crate::pipeline::js_trim(raw);
+    if args == "help" || args == "--help" {
+        return Ok(SELECTION_HELP.into());
+    }
+    let global = args.ends_with(" --global");
+    let input = if global {
+        crate::pipeline::js_trim(&args[..args.len() - 9])
+    } else {
+        args
+    };
+    let pick = PICK
+        .as_ref()
+        .ok_or_else(|| Failure::internal("skill pick pattern"))?
+        .captures(input);
+    if !input.is_empty() && input != "list" && pick.is_none() {
+        return Ok(SELECTION_HELP.into());
+    }
+    // Never allow a command to write another user's session, even with a guessed id.
+    if let Some(id) = session {
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT user_id::text, kind FROM sessions WHERE id = $1::uuid")
+                .bind(id)
+                .fetch_optional(state.db()?)
+                .await?;
+        if !row.is_some_and(|(owner, kind)| owner == user && kind != "room") {
+            return Ok("Session not found. Start or select a chat first.".into());
+        }
+    }
+    let snap = snapshot(state).await?;
+    let available = all_skills(state, &snap, Some(user)).await?;
+    let modes = skill_modes(state, &snap, user, if global { None } else { session }).await?;
+    let mode_of = |id: &str| modes.iter().find(|(k, _)| k == id).map(|(_, m)| m.as_str());
+    let Some(pick) = pick else {
+        let mut rows: Vec<String> = available
+            .iter()
+            .map(|s| {
+                format!(
+                    "{} — {} [{}]",
+                    id_of(s),
+                    s["name"].as_str().unwrap_or_default(),
+                    mode_of(id_of(s)).unwrap_or("automatic")
+                )
+            })
+            .collect();
+        for (id, mode) in &modes {
+            if !available.iter().any(|s| id_of(s) == id) {
+                rows.push(format!("{id} — unavailable [{mode}]"));
+            }
+        }
+        let list = if rows.is_empty() {
+            "No skills available.".to_owned()
+        } else {
+            rows.join("\n")
+        };
+        return Ok(format!("{SELECTION_HELP}\n\n{list}"));
+    };
+    let quoted = |c: char| c == '\'' || c == '"';
+    let name = pick.get(1).map_or("", |m| m.as_str());
+    let name = name.strip_prefix(quoted).unwrap_or(name);
+    let name = name.strip_suffix(quoted).unwrap_or(name);
+    let mode = match pick.get(2).map(|m| m.as_str().to_lowercase()).as_deref() {
+        Some("auto" | "automatic") => "automatic",
+        Some("always") => "always",
+        _ => "session",
+    };
+    if mode == "session" && (global || session.is_none()) {
+        return Ok("This session requires an active chat and cannot use --global.".into());
+    }
+    let canonical = snap.canonical_id(name);
+    let mut found: Vec<&Value> = available.iter().filter(|s| id_of(s) == canonical).collect();
+    if found.is_empty() {
+        let lower = name.to_lowercase();
+        found = available
+            .iter()
+            .filter(|s| s["name"].as_str().unwrap_or_default().to_lowercase() == lower)
+            .collect();
+    }
+    if found.len() > 1 {
+        return Ok("More than one skill has that name. Use the id from /skills.".into());
+    }
+    let skill_id = match found.first() {
+        Some(s) => id_of(s).to_owned(),
+        None if mode == "automatic" && mode_of(name).is_some() => name.to_owned(),
+        None => {
+            return Ok(format!(
+                "Skill not found: {name}. Use /skills to list available ids."
+            ));
+        }
+    };
+    let session_scope = if global { None } else { session };
+    write_selection(
+        state.db()?,
+        user,
+        &skill_id,
+        mode,
+        session_scope,
+        &snap.source_ids(&skill_id),
+    )
+    .await?;
+    let label = match mode {
+        "always" => "Always (all your chats)",
+        "session" => "This session",
+        _ if session_scope.is_none() => "Automatic (default)",
+        _ => "Automatic (this session)",
+    };
+    let shown = found
+        .first()
+        .and_then(|s| s["name"].as_str())
+        .unwrap_or(&skill_id);
+    Ok(format!(
+        "{shown}: {label}. Applies to new turns and agents."
+    ))
+}
+
+/// `skillSelectionRepository.set(user, skill, mode, session, aliases)`.
+async fn write_selection(
+    db: &sqlx::PgPool,
+    owner: &str,
+    skill_id: &str,
+    mode: &str,
+    session: Option<&str>,
+    aliases: &[String],
+) -> Result<(), sqlx::Error> {
     let scope = if mode == "always" {
         String::new()
     } else {
-        session.clone().unwrap_or_default()
+        session.unwrap_or_default().to_owned()
     };
-    let old: Vec<&String> = aliases.iter().filter(|id| **id != skill_id).collect();
-    let mut tx = state.db()?.begin().await?;
+    let old: Vec<&String> = aliases.iter().filter(|id| *id != skill_id).collect();
+    let mut tx = db.begin().await?;
     if !old.is_empty() {
         sqlx::query(
             "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = ANY($2) AND scope = $3",
         )
-        .bind(&owner)
+        .bind(owner)
         .bind(&old)
         .bind(&scope)
         .execute(&mut *tx)
@@ -757,8 +911,8 @@ pub(crate) async fn set_usage(
         sqlx::query(
             "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = $2 AND scope = $3",
         )
-        .bind(&owner)
-        .bind(&skill_id)
+        .bind(owner)
+        .bind(skill_id)
         .bind(&scope)
         .execute(&mut *tx)
         .await?;
@@ -767,26 +921,25 @@ pub(crate) async fn set_usage(
             "INSERT INTO skill_selections (user_id, skill_id, scope, mode) VALUES ($1, $2, $3, $4)
              ON CONFLICT (user_id, scope, skill_id) DO UPDATE SET mode = $4",
         )
-        .bind(&owner)
-        .bind(&skill_id)
+        .bind(owner)
+        .bind(skill_id)
         .bind(&scope)
-        .bind(&mode)
+        .bind(mode)
         .execute(&mut *tx)
         .await?;
     }
     // Choosing Always also clears this session's override.
-    if let (true, Some(id)) = (mode == "always", &session) {
+    if let (true, Some(id)) = (mode == "always", session) {
         sqlx::query(
             "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = ANY($2) AND scope = $3",
         )
-        .bind(&owner)
-        .bind(&aliases)
+        .bind(owner)
+        .bind(aliases)
         .bind(id)
         .execute(&mut *tx)
         .await?;
     }
-    tx.commit().await?;
-    Ok(Reply::ok(json!({ "saved": true })))
+    tx.commit().await
 }
 
 /// The whole `skills` row as Drizzle's `.returning()` gives it: the view

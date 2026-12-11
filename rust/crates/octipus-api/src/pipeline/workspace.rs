@@ -190,6 +190,20 @@ pub(crate) async fn resolve(
     })
 }
 
+/// The workspace `id` names for `user_id`, as `resolveWorkspace` reads a
+/// header: owned, a space they belong to, else their default (`None`: no
+/// default, or a space that refuses them).
+pub(crate) async fn workspace_named(
+    db: &PgPool,
+    user_id: &str,
+    id: Option<&str>,
+) -> Result<Option<Workspace>, sqlx::Error> {
+    Ok(match resolve_header(db, user_id, id).await? {
+        Step::Use(ws) => Some(ws),
+        Step::NoDefault | Step::Denied => None,
+    })
+}
+
 /// `resolveWorkspace`.
 async fn resolve_header(
     db: &PgPool,
