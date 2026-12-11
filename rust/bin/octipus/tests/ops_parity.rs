@@ -529,3 +529,51 @@ fn env_file_text_matches_build_env() {
         assert_eq!(&octipus_cli::setup::build_env(&cfg, &secrets, stamp), n);
     }
 }
+
+#[test]
+fn remote_setup_refuses_non_admin_before_any_configuration_write() {
+    let sb = Sandbox::new();
+    let mut runs = Vec::new();
+    for rust in [false, true] {
+        let (port, seen) = serve(|method, path, _| match (method, path) {
+            ("GET", "/api/settings/setup-status") => (200, "", r#"{"setupComplete":true}"#.into()),
+            ("POST", "/api/auth/login") => (200, "", r#"{"user":{"isAdmin":false}}"#.into()),
+            _ => (500, "", r#"{"error":"unexpected request"}"#.into()),
+        });
+        let url = format!("http://127.0.0.1:{port}");
+        let vars = [
+            ("OCTIPUS_SETUP_ADMIN_USER", "fixture-user"),
+            ("OCTIPUS_SETUP_ADMIN_PASS", "fixture-password"),
+        ];
+        let args = ["--remote", url.as_str(), "--non-interactive"];
+        let o = if rust {
+            sb.rust(&[&["setup"][..], &args].concat(), &vars)
+        } else {
+            sb.node("scripts/setup-wizard.ts", &args, &vars)
+        };
+        assert_eq!(o.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("Setup requires an administrator account.")
+        );
+        let requests = seen.lock().unwrap().clone();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].0, "GET");
+        assert_eq!(requests[0].1, "/api/settings/setup-status");
+        assert_eq!(requests[1].0, "POST");
+        assert_eq!(requests[1].1, "/api/auth/login");
+        runs.push(requests);
+    }
+    assert_eq!(runs[1], runs[0]);
+}
+
+#[test]
+fn rotation_cli_rejects_invalid_batch_boundaries_before_connecting() {
+    let sb = Sandbox::new();
+    for cmd in ["rotate-master-key", "rotate-vault-keys"] {
+        for batch in ["0", "-1", "4294967296", "bad"] {
+            let o = sb.rust(&[cmd, &format!("--batch={batch}")], &[]);
+            assert_eq!(o.status.code(), Some(2), "{cmd} --batch={batch}");
+            assert!(String::from_utf8_lossy(&o.stderr).contains("invalid value"));
+        }
+    }
+}
