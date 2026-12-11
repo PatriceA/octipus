@@ -237,11 +237,12 @@ pub struct CompactOptions {
 }
 
 /// Process-local serialisation of maintenance per session
-/// (`withSessionConversation`).
+/// (`withSessionConversation`). The root turn holds it too, so a pass never
+/// publishes over a turn's snapshot at the same generation, nor the reverse.
 static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
-async fn with_session_conversation<T>(session_id: &str, run: impl Future<Output = T>) -> T {
+pub async fn with_session_conversation<T>(session_id: &str, run: impl Future<Output = T>) -> T {
     let lock = Arc::clone(
         LOCKS
             .lock()

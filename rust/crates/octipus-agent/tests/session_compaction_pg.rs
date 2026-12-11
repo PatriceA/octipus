@@ -339,6 +339,106 @@ async fn clear_during_summary_never_publishes_old_generation_checkpoint() {
     drop(pg);
 }
 
+/// Parks the pass inside the session lock until the test releases it.
+struct HeldSummary {
+    models: Models,
+    log: Arc<Mutex<Vec<&'static str>>>,
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl SummaryModels for HeldSummary {
+    fn summary_model<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, Result<SummaryModel, String>> {
+        Box::pin(async move {
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            self.release.notified().await;
+            self.log.lock().unwrap().push("pass-released");
+            self.models.summary_model(session_id).await
+        })
+    }
+}
+
+/// Logs when the root turn builds its agent (after it read the session).
+struct LoggingFactory(Arc<Mutex<Vec<&'static str>>>);
+
+impl RootAgentFactory for LoggingFactory {
+    type Model = Ok;
+    fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Ok>, String> {
+        self.0.lock().unwrap().push("turn-build");
+        Factory.build(plan)
+    }
+}
+
+/// A root turn on a session whose compaction pass is running waits for the
+/// pass (Node: both inside `withSessionConversation`), so neither publishes
+/// a snapshot over the other at the same generation.
+#[tokio::test]
+async fn root_turn_waits_for_a_running_compaction_of_its_session() {
+    let model = fake_summarizer().await;
+    let (pg, pool) = seeded_history(&model.url).await;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (tx, entered) = tokio::sync::oneshot::channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let compactor = Arc::new(SessionCompactor::new(
+        pool.clone(),
+        Arc::new(HeldSummary {
+            models: Models(pool.clone(), model.url.clone()),
+            log: Arc::clone(&log),
+            entered: Mutex::new(Some(tx)),
+            release: Arc::clone(&release),
+        }),
+    ));
+    let pass = tokio::spawn({
+        let compactor = Arc::clone(&compactor);
+        async move {
+            compactor
+                .maybe_compact_session(LONG, CompactOptions::default())
+                .await
+        }
+    });
+    entered.await.unwrap();
+
+    let service = Arc::new(AgentService::new(
+        RootTurnRunner::new(Hub::new(50), AgentManager::new(4)),
+        Arc::new(PgChatStore(pool.clone())) as Arc<dyn ChatStore>,
+        LoggingFactory(Arc::clone(&log)),
+    ));
+    let mut turn = tokio::spawn({
+        let service = Arc::clone(&service);
+        async move {
+            service
+                .handle_message(LONG, U, "next", MessageOptions::default())
+                .await
+        }
+    });
+    // Unlocked, the fake root model answers well inside this window.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut turn)
+            .await
+            .is_err(),
+        "the root turn ran while the pass held the session"
+    );
+    assert!(log.lock().unwrap().is_empty());
+
+    release.notify_one();
+    assert!(pass.await.unwrap().unwrap(), "the pass published");
+    // The turn read the session after the pass: it cites the new checkpoint.
+    assert_eq!(
+        turn.await.unwrap().unwrap().response,
+        "ok\n\n_Sources: session summary_"
+    );
+    assert_eq!(*log.lock().unwrap(), vec!["pass-released", "turn-build"]);
+    assert!(context_of(&pool, LONG).await.get("checkpoint").is_some());
+    model.stop().await;
+    pool.close().await;
+    drop(pg);
+}
+
 #[tokio::test]
 async fn the_root_turn_compacts_a_session_past_the_threshold() {
     let pg = Pg::start();

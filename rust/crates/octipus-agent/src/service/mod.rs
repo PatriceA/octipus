@@ -547,7 +547,24 @@ impl<F: RootAgentFactory> AgentService<F> {
         Ok(result)
     }
 
+    /// The root worker's turn runs inside the session's conversation lock
+    /// (`AgentWorker.run` → `withSessionConversation`): a compaction pass
+    /// waits for the turn's snapshot, and the turn reads the pass's.
     async fn handle_inner(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        message: &str,
+        opts: &MessageOptions,
+    ) -> MessageResult {
+        crate::session_compaction::with_session_conversation(
+            session_id,
+            Box::pin(self.handle_locked(session_id, user_id, message, opts)),
+        )
+        .await
+    }
+
+    async fn handle_locked(
         &self,
         session_id: &str,
         user_id: &str,
