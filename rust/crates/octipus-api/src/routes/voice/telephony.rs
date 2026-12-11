@@ -1134,7 +1134,7 @@ pub(crate) fn list_calls() -> Vec<Value> {
         .collect()
 }
 
-fn update_status(id: &str, status: &'static str) {
+pub(crate) fn update_status(id: &str, status: &'static str) {
     let now = Utc::now().timestamp_millis();
     let mut all = calls();
     if let Some(c) = all.iter_mut().find(|c| c.id == id)
@@ -1149,6 +1149,41 @@ fn update_status(id: &str, status: &'static str) {
         }
     }
     sweep(&mut all, now);
+}
+
+/// `getByProviderCallId(id)`.
+pub(crate) fn call_by_provider_id(provider_call_id: &str) -> Option<Call> {
+    if provider_call_id.is_empty() {
+        return None;
+    }
+    calls()
+        .iter()
+        .find(|c| c.provider_call_id == provider_call_id)
+        .cloned()
+}
+
+/// `get(id)`.
+pub(crate) fn call(id: &str) -> Option<Call> {
+    calls().iter().find(|c| c.id == id).cloned()
+}
+
+/// `create(session)`.
+pub(crate) fn create_call(call: Call) {
+    let mut all = calls();
+    sweep(&mut all, Utc::now().timestamp_millis());
+    all.push(call);
+}
+
+/// `session.metadata[key] = value`.
+pub(crate) fn set_metadata(id: &str, key: &str, value: Value) {
+    if let Some(c) = calls().iter_mut().find(|c| c.id == id) {
+        c.metadata.insert(key.to_owned(), value);
+    }
+}
+
+/// `isFinalCallStatus`.
+pub(crate) fn is_final_status(status: &str) -> bool {
+    is_final(status)
 }
 
 /// The call known by `event`'s id or one of its aliases (re-keyed to the id).
@@ -1224,6 +1259,14 @@ pub(crate) fn phrase(key: &str, language: Option<&str>) -> &'static str {
         ("stillThere", true) => "Das habe ich nicht verstanden. Sind Sie noch da?",
         ("listening", false) => "Go ahead, I'm listening.",
         ("listening", true) => "Bitte sprechen Sie, ich höre zu.",
+        ("askPermission", false) => {
+            "I need your permission to use {tool}. Say yes to allow it, or no."
+        }
+        ("askPermission", true) => {
+            "Ich brauche Ihre Erlaubnis für {tool}. Sagen Sie ja, um es zu erlauben, oder nein."
+        }
+        ("askApproval", false) => "{question} Say yes or no.",
+        ("askApproval", true) => "{question} Sagen Sie ja oder nein.",
         _ => "",
     }
 }
