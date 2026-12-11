@@ -682,6 +682,32 @@ async fn node_answer_above_pipe_buffer_arrives_whole() {
     assert_parts_equal(&got, &from_node, "Node");
 }
 
+/// Pipe completion preserves empty results and escaped multibyte payloads.
+#[tokio::test]
+async fn node_answers_preserve_empty_and_escaped_unicode_results() {
+    // Include empty collections, absent/empty output, failures, and JSON escapes.
+    // Repeated multibyte text exercises byte boundaries rather than ASCII alone.
+    let output = "雪🦀\"\\\n\t".repeat(10);
+    let large: Vec<Value> = (0..400)
+        .map(|i| result(&format!("unicode-{i:04}"), "ok", Some(&output)))
+        .collect();
+    let input = json!({
+        "format": [
+            [],
+            [with(result("empty", "ok", Some("")), "output", json!(""))],
+            [result("absent", "tool_error", None)],
+            large
+        ],
+        "ledger": [],
+        "detached": []
+    });
+    let from_node = node(&input);
+    assert!(from_node.to_string().len() > 2 * 65_536);
+    let mut got = rust(&input).await;
+    normalise(&mut got);
+    assert_parts_equal(&got, &from_node, "Node (empty and escaped Unicode)");
+}
+
 /// The crate alone against the recorded fixture (survives phase 6).
 #[tokio::test]
 async fn rust_matches_the_recorded_fixture() {
