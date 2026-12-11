@@ -12913,6 +12913,63 @@ async fn dark_task_writes_8f_space_note_line_ticks_through_the_hub() {
         Some(format!("{{{BOB}}}:true:false,{{{ALICE}}}:true:true"))
     );
 
+    // Repeating a status is a no-op for the note and revision history.
+    let before = stored().await;
+    let history = revisions().await;
+    status(LINE_A, alice, "open").await;
+    assert_eq!(stored().await, before);
+    assert_eq!(revisions().await, history);
+    for (invalid, expected) in [
+        (json!(null), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!("unknown"), StatusCode::BAD_REQUEST),
+        (json!(42), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (code, _, kind) = w
+            .call_json(
+                "PATCH",
+                &format!("/api/tasks/{LINE_A}"),
+                &alice,
+                &json!({"status": invalid}),
+            )
+            .await;
+        assert_eq!((code, kind), (expected, None));
+        assert_eq!(stored().await, before);
+        assert_eq!(revisions().await, history);
+        assert_eq!(
+            w.scalar(&format!("SELECT status FROM tasks WHERE id = '{LINE_A}'"))
+                .await,
+            Some("open".into())
+        );
+    }
+
+    // Move fixture timestamps instead of sleeping across the join window.
+    w.exec(&format!("UPDATE note_revisions SET created_at = created_at - interval '11 minutes' WHERE note_id = '{NOTE}'")).await;
+    status(LINE_B, alice, "open").await;
+    assert_eq!(
+        stored().await,
+        "- [ ] a line ^todo-abc123\n- [ ] b line ^todo-def456\n|true"
+    );
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM note_revisions WHERE note_id = '{NOTE}'"
+        ))
+        .await,
+        Some("3".into())
+    );
+    assert_eq!(w.scalar(&format!("SELECT count(*)::text FROM note_revisions WHERE note_id = '{NOTE}' AND created_at < now() - interval '10 minutes'")).await,
+        Some("2".into()));
+    // A non-tick revision by the same author also starts a new tick revision.
+    w.exec(&format!("UPDATE note_revisions SET tick = false WHERE note_id = '{NOTE}' AND created_at > now() - interval '10 minutes'")).await;
+    status(LINE_B, alice, "done").await;
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT count(*)::text FROM note_revisions WHERE note_id = '{NOTE}'"
+        ))
+        .await,
+        Some("4".into())
+    );
+    assert_eq!(stored().await, before);
+
     // Open note: the tick merges into the live text.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

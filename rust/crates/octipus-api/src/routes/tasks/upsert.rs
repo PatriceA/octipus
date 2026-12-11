@@ -1206,6 +1206,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn linked_create_schema_checks_anchor_boundaries_and_note_ids() {
+        let note = "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3";
+        for anchor in ["abc123".to_owned(), "a".repeat(16)] {
+            let value = json!({"title": "line", "noteId": note, "noteAnchor": anchor});
+            let parsed = new_task(value.as_object().unwrap()).unwrap();
+            assert_eq!(parsed.note, Some(note));
+            assert_eq!(parsed.anchor, Some(anchor.as_str()));
+        }
+        for anchor in [
+            json!("abc12"),
+            json!("a".repeat(17)),
+            json!("ABC123"),
+            json!("abc12é"),
+            json!("abc123\n"),
+            json!(123_456),
+        ] {
+            let value = json!({"title": "line", "noteId": note, "noteAnchor": anchor});
+            assert!(new_task(value.as_object().unwrap()).is_err(), "{value}");
+        }
+        for note in [json!("not-a-uuid"), json!(""), json!(42)] {
+            let value = json!({"title": "line", "noteId": note, "noteAnchor": "abc123"});
+            assert!(new_task(value.as_object().unwrap()).is_err(), "{value}");
+        }
+    }
+
+    #[test]
     fn patch_schema_distinguishes_clearing_fields_from_invalid_nulls() {
         // Clearing these fields is part of the PATCH contract; omission is also valid.
         for value in [
