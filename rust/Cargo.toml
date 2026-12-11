@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "crates/octipus-models", "crates/octipus-agent", "crates/octipus-rag", "crates/octipus-tools", "crates/octipus-memory", "crates/octipus-artifacts", "crates/octipus-collab", "crates/octipus-plugins", "crates/octipus-plugin-sdk", "crates/octipus-plugins/fixtures/escape", "bin/octipus"]
+members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "crates/octipus-models", "crates/octipus-agent", "crates/octipus-rag", "crates/octipus-tools", "crates/octipus-memory", "crates/octipus-artifacts", "crates/octipus-collab", "crates/octipus-plugins", "crates/octipus-plugin-sdk", "crates/octipus-plugins/fixtures/escape", "plugins/reader", "plugins/research", "bin/octipus"]
 
 [workspace.package]
 edition = "2024"

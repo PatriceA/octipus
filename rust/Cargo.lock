@@ -2742,6 +2742,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "octipus-plugin-reader"
+version = "1.0.0"
+dependencies = [
+ "octipus-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
+name = "octipus-plugin-research"
+version = "1.0.0"
+dependencies = [
+ "octipus-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "octipus-plugin-sdk"
 version = "0.1.0"
 dependencies = [
