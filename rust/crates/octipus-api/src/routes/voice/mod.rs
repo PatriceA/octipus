@@ -11,7 +11,7 @@
 mod assistant;
 pub(crate) use assistant::PHONE_CHANNEL;
 mod conversation;
-mod engines;
+pub(crate) mod engines;
 mod install;
 mod live;
 mod local;
@@ -24,7 +24,7 @@ mod media_call;
 #[cfg(test)]
 mod media_parity;
 mod profiles;
-mod reply;
+pub(crate) mod reply;
 pub(crate) mod speech;
 mod speech_text;
 pub(crate) mod telephony;

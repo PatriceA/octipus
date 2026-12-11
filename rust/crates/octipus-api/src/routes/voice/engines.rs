@@ -42,7 +42,7 @@ fn cloud_url(base: &str, path: &str) -> Result<url::Url, String> {
 const SYSTEM_USAGE_USER: &str = "00000000-0000-0000-0000-000000000000";
 
 /// `PROTECTION_LEVEL_LABELS` (src/shared/protection.ts).
-const LEVEL_LABELS: [&str; 4] = [
+pub(crate) const LEVEL_LABELS: [&str; 4] = [
     "Public",
     "Internal",
     "Confidential",

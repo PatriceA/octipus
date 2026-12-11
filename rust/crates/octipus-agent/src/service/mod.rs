@@ -425,6 +425,8 @@ pub struct AgentService<F> {
     store: Arc<dyn ChatStore>,
     factory: F,
     side: Option<Arc<dyn SideQuestion>>,
+    /// The between-turn checkpoint pass (`maybeCompactSession`).
+    compactor: Option<Arc<crate::session_compaction::SessionCompactor>>,
     config: ServiceConfig,
     interjects: Mutex<HashMap<String, Vec<Instant>>>,
     /// `recordContextFill`: the last composed prompt's tokens and the model's
@@ -452,6 +454,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             store,
             factory,
             side: None,
+            compactor: None,
             config: ServiceConfig::default(),
             interjects: Mutex::default(),
             context_fills: Mutex::default(),
@@ -477,6 +480,17 @@ impl<F: RootAgentFactory> AgentService<F> {
     #[must_use]
     pub fn with_side_question(mut self, side: Arc<dyn SideQuestion>) -> Self {
         self.side = Some(side);
+        self
+    }
+
+    /// Compact the session after each answered turn, as Node's
+    /// `maybeCompactSession` after the answer is stored.
+    #[must_use]
+    pub fn with_compactor(
+        mut self,
+        compactor: Arc<crate::session_compaction::SessionCompactor>,
+    ) -> Self {
+        self.compactor = Some(compactor);
         self
     }
 
@@ -892,6 +906,21 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         if let Err(err) = store.increment_message_count(sid, 0).await {
             tracing::error!(%err, "message count update failed");
+        }
+        // Between turns, not awaited: the answer does not wait on a summary.
+        if let Some(compactor) = &self.compactor {
+            let (compactor, sid) = (Arc::clone(compactor), sid.to_owned());
+            tokio::spawn(async move {
+                if let Err(err) = compactor
+                    .maybe_compact_session(
+                        &sid,
+                        crate::session_compaction::CompactOptions::default(),
+                    )
+                    .await
+                {
+                    tracing::error!(%err, session_id = sid, "Session compaction failed");
+                }
+            });
         }
         Ok(MessageResult {
             response: answer,

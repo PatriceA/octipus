@@ -27,20 +27,21 @@ pub mod qa_gate;
 pub mod root_turn;
 mod runner;
 pub mod service;
+pub mod session_compaction;
 mod steering;
 pub mod swarm;
 mod text;
 pub mod work_plan;
 
 pub use compaction::{
-    AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CONTEXT_OVERFLOW_TRUNCATED_MARKER, CompactionOptions,
-    DEFAULT_TOOL_OUTPUT_SOFT_CAP, FileOperations, SUMMARY_MAX_TOKENS, SUMMARY_MIN_TOKENS,
-    SUMMARY_STRUCTURE, SummarizationPromptOptions, TOOL_OUTPUT_COMPACTION_FILL,
-    build_summarization_prompt, calculate_total_tokens, compact_messages,
-    compact_messages_with_summary, create_llm_summary, create_summary_message,
-    extract_file_operations, serialize_conversation, should_compact_tool_outputs,
-    strip_signed_reasoning, summary_budget_tokens, summary_length_guidance,
-    truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
+    AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CONTEXT_OVERFLOW_TRUNCATED_MARKER, CheckpointOptions,
+    CheckpointSummary, CompactionOptions, DEFAULT_TOOL_OUTPUT_SOFT_CAP, FileOperations,
+    SUMMARY_MAX_TOKENS, SUMMARY_MIN_TOKENS, SUMMARY_STRUCTURE, SummarizationPromptOptions,
+    TOOL_OUTPUT_COMPACTION_FILL, build_summarization_prompt, calculate_total_tokens,
+    compact_messages, compact_messages_with_summary, create_checkpoint_summary, create_llm_summary,
+    create_summary_message, extract_file_operations, merge_file_operations, serialize_conversation,
+    should_compact_tool_outputs, strip_signed_reasoning, summary_budget_tokens,
+    summary_length_guidance, truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
 pub use envelope::{
     close_open_envelope, neutralize_delimiters, sanitize_source, splice_notice,

@@ -290,39 +290,42 @@ pub fn truncate_oldest_tool_outputs(messages: &mut [Message], soft_cap: usize) -
 /// must keep travelling with their tool calls, so they stay.
 pub fn strip_signed_reasoning(messages: &mut [Message]) {
     for m in messages {
-        let Some(raw) = m.provider_raw.as_mut() else {
-            continue;
-        };
-        let mut changed = false;
-        if let Some(Value::Array(blocks)) = raw.get_mut("anthropicContent") {
-            let before = blocks.len();
-            blocks.retain(|b| {
-                !matches!(
-                    b.get("type").and_then(Value::as_str),
-                    Some("thinking" | "redacted_thinking")
-                )
-            });
-            if blocks.len() != before {
-                changed = true;
-                if blocks.is_empty() {
-                    raw.remove("anthropicContent");
-                }
-            }
-        }
-        if raw
-            .get("openrouterModel")
-            .and_then(Value::as_str)
-            .is_some_and(is_anthropic_family)
-            && (raw.contains_key("reasoning_details") || raw.contains_key("reasoning"))
-        {
-            raw.remove("reasoning_details");
-            raw.remove("reasoning");
-            changed = true;
-        }
-        if changed && raw.keys().all(|k| k == "openrouterModel") {
+        if m.provider_raw.as_mut().is_some_and(strip_signed_raw) {
             m.provider_raw = None;
         }
     }
+}
+
+/// [`strip_signed_reasoning`] of one `providerRaw`: `true` when what is left
+/// is nothing but `openrouterModel` (the payload is then dropped).
+pub(crate) fn strip_signed_raw(raw: &mut serde_json::Map<String, Value>) -> bool {
+    let mut changed = false;
+    if let Some(Value::Array(blocks)) = raw.get_mut("anthropicContent") {
+        let before = blocks.len();
+        blocks.retain(|b| {
+            !matches!(
+                b.get("type").and_then(Value::as_str),
+                Some("thinking" | "redacted_thinking")
+            )
+        });
+        if blocks.len() != before {
+            changed = true;
+            if blocks.is_empty() {
+                raw.remove("anthropicContent");
+            }
+        }
+    }
+    if raw
+        .get("openrouterModel")
+        .and_then(Value::as_str)
+        .is_some_and(is_anthropic_family)
+        && (raw.contains_key("reasoning_details") || raw.contains_key("reasoning"))
+    {
+        raw.remove("reasoning_details");
+        raw.remove("reasoning");
+        changed = true;
+    }
+    changed && raw.keys().all(|k| k == "openrouterModel")
 }
 
 /// The reactive cut after a context-overflow error: every tool output over
@@ -586,6 +589,175 @@ pub async fn create_llm_summary<M: ChatModel>(
             create_summary_message(removed)
         }
     }
+}
+
+/// Node's `mergeFileOperations`: `prev` then `next`, each path once, empty
+/// paths dropped.
+#[must_use]
+pub fn merge_file_operations(prev: &FileOperations, next: &FileOperations) -> FileOperations {
+    let dedupe = |a: &[String], b: &[String]| {
+        let mut out: Vec<String> = Vec::new();
+        for x in a.iter().chain(b) {
+            if !x.is_empty() && !out.contains(x) {
+                out.push(x.clone());
+            }
+        }
+        out
+    };
+    FileOperations {
+        read: dedupe(&prev.read, &next.read),
+        written: dedupe(&prev.written, &next.written),
+        edited: dedupe(&prev.edited, &next.edited),
+    }
+}
+
+impl FileOperations {
+    /// The stored `{ read, written, edited }` (`CompactionFileOps`).
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({ "read": self.read, "written": self.written, "edited": self.edited })
+    }
+
+    /// A stored `fileOps` bag; a missing or malformed list reads as empty.
+    #[must_use]
+    pub fn from_json(v: &Value) -> Self {
+        let list = |k: &str| -> Vec<String> {
+            v.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            read: list("read"),
+            written: list("written"),
+            edited: list("edited"),
+        }
+    }
+}
+
+/// A durable checkpoint summary (`CreateLLMSummaryResult`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckpointSummary {
+    /// `message.content`: the summary with its header and file-ops appendix.
+    pub content: String,
+    /// The raw summary text (what a `compaction_entries` row stores).
+    pub summary_text: String,
+    /// Cumulative file operations (previous merged with this pass's).
+    pub file_ops: FileOperations,
+}
+
+/// What a checkpoint summary folds in.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CheckpointOptions<'a> {
+    pub previous_summary: Option<&'a str>,
+    pub previous_file_ops: Option<&'a FileOperations>,
+    pub user_instructions: Option<&'a str>,
+}
+
+/// `condenseForSummary` with `requireSuccess`: every chunk must summarise,
+/// and the reduce runs again until it fits one pass.
+async fn condense_checked<M: ChatModel>(
+    serialized: &str,
+    model: &M,
+    model_id: &str,
+) -> Result<String, String> {
+    let len = js_len(serialized);
+    if len <= SUMMARY_INPUT_CHARS {
+        return Ok(serialized.to_owned());
+    }
+    if len > 128 * SUMMARY_INPUT_CHARS {
+        return Err(
+            "Checkpoint input exceeds safe summarization capacity; conversation retained".into(),
+        );
+    }
+    let chunks: Vec<&str> = (0..len)
+        .step_by(SUMMARY_INPUT_CHARS)
+        .map(|start| js_slice(serialized, start, start + SUMMARY_INPUT_CHARS))
+        .collect();
+    let mut partials = Vec::new();
+    for (group_index, group) in chunks.chunks(4).enumerate() {
+        let requests: Vec<Request> = group
+            .iter()
+            .map(|c| summary_request(model_id, MAP_SYSTEM, (*c).to_owned(), 250))
+            .collect();
+        for (k, result) in join_all(requests.iter().map(|r| model.complete(r)))
+            .await
+            .into_iter()
+            .enumerate()
+        {
+            match result {
+                Ok(c) if !c.content.trim().is_empty() && c.finish_reason != "length" => {
+                    partials.push(format!("[Part {}] {}", group_index * 4 + k + 1, c.content));
+                }
+                _ => {
+                    return Err(
+                        "Checkpoint summarization did not cover every chunk; conversation retained"
+                            .into(),
+                    );
+                }
+            }
+        }
+    }
+    let reduced = partials.join("\n\n");
+    if js_len(&reduced) > SUMMARY_INPUT_CHARS {
+        if js_len(&reduced) >= len {
+            return Err("Checkpoint reduction made no progress".into());
+        }
+        return Box::pin(condense_checked(&reduced, model, model_id)).await;
+    }
+    Ok(reduced)
+}
+
+/// Node's `createLLMSummary(removed, model, { requireSuccess: true, … })`:
+/// the summary a session checkpoint publishes. Never the keyword fallback:
+/// a failed, empty or truncated summary is an error.
+///
+/// # Errors
+/// The model call failed, or its summary was empty or cut at `length`.
+// ponytail: no `compact:before` hook (a hook-supplied summary) until the
+// agent hooks are ported.
+pub async fn create_checkpoint_summary<M: ChatModel>(
+    removed: &[Message],
+    model: &M,
+    model_id: &str,
+    opts: CheckpointOptions<'_>,
+) -> Result<CheckpointSummary, String> {
+    let current = extract_file_operations(removed);
+    let file_ops = opts.previous_file_ops.map_or(current.clone(), |prev| {
+        merge_file_operations(prev, &current)
+    });
+    let budget = summary_budget_tokens(removed);
+    let condensed = condense_checked(&serialize_conversation(removed), model, model_id).await?;
+    let prompt = build_summarization_prompt(
+        &condensed,
+        &file_ops,
+        &SummarizationPromptOptions {
+            budget_tokens: Some(budget),
+            previous_summary: opts.previous_summary,
+            user_instructions: opts.user_instructions,
+        },
+    );
+    let result = model
+        .complete(&summary_request(
+            model_id,
+            SUMMARIZER_SYSTEM,
+            prompt,
+            budget,
+        ))
+        .await
+        .map_err(|e| e.message)?;
+    if result.content.trim().is_empty() || result.finish_reason == "length" {
+        return Err("Checkpoint summary was empty or truncated".into());
+    }
+    Ok(CheckpointSummary {
+        content: summary_message(&result.content, removed.len(), &file_ops).content,
+        summary_text: result.content,
+        file_ops,
+    })
 }
 
 /// Node's `compactMessagesWithSummary`: [`compact_messages`], then the
