@@ -80,4 +80,5 @@ const meta = {
   permissions: probe.getManifest().permissions.map(p => ({ action: p.action, description: p.description, defaultLevel: p.defaultLevel })),
 };
 console.log(JSON.stringify({ answers, meta }));
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

@@ -31,6 +31,8 @@ if (mode === 'eval') {
     hosts: corpus.hosts.map((h) => canonicalHost(h)),
     addresses: corpus.addresses.map((a) => canonicalAddress(a)),
   }));
+  // Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+  await new Promise<void>((done) => process.stdout.write('', () => done()));
   process.exit(0);
 }
 
@@ -57,4 +59,5 @@ for (let i = 0; i < 100; i++) {
 }
 console.log(JSON.stringify(messages));
 await closeDb();
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

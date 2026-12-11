@@ -141,4 +141,5 @@ for (const op of ops) {
   });
 }
 process.stdout.write(`${JSON.stringify({ results: out, ids: Object.fromEntries(ids) })}\n`);
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

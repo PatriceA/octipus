@@ -91,4 +91,5 @@ try {
   await closeDb();
 }
 console.log(JSON.stringify({ schemas, permissions: probe.getManifest().permissions, answers }));
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

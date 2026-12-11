@@ -79,4 +79,5 @@ try {
 const schemas = Object.fromEntries(Object.entries(groups).map(([id, g]) =>
   [id, Object.fromEntries([...g.handlers].map(([name, h]) => [name, { description: h.description, parameters: h.parameters }]))]));
 console.log(JSON.stringify({ answers, schemas }));
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

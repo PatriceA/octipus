@@ -74,4 +74,5 @@ for (const op of JSON.parse(process.argv[2]) as Array<{ tool: string; args: Reco
 }
 console.log(JSON.stringify(answers));
 // A refusal's audit write may hold the event loop open (no database here).
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

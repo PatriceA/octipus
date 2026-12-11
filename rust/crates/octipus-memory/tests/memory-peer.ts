@@ -125,4 +125,5 @@ try {
 } finally {
   await closeDb();
 }
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

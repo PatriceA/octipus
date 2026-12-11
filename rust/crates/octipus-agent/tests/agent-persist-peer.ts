@@ -80,4 +80,5 @@ const run = mode === 'boot' ? boot : mode === 'permissions' ? permissions : null
 if (!run) throw new Error(`unknown mode ${mode}`);
 const out = await run();
 console.log(JSON.stringify(out));
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));

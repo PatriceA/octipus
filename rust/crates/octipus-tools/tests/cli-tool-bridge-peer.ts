@@ -90,4 +90,5 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (cmd.cmd === 'toolNames') emit({ ev: 'reply', value: bridge.toolNames() });
   else if (cmd.cmd === 'close') { await bridge.close(); emit({ ev: 'reply', value: 'closed' }); }
 }
-process.exit(0);
+// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
+process.stdout.write('', () => process.exit(0));
