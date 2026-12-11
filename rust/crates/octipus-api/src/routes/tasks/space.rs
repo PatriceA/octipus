@@ -6,9 +6,13 @@
 //! `taskChanged` (`task.changed { taskId, workspaceId }` to `space:<id>`)
 //! and `notifyAssigned`.
 //!
-//! The reads, the quick-add parse and every write that touches a note (a
-//! link, a note line) stay Node's in a space ([`super::node_scope`]): the
-//! space's notes live in Node's document hub.
+//! The note links are written here too (`linkNote`, `unlinkNote`, a to-do
+//! made with a link, in the space's note scope), and the tick of a to-do's
+//! note line goes through this front's live document hub
+//! ([`crate::routes::notes_space::LineWriter`]). Node keeps in a space
+//! ([`super::node_scope`]): the reads, the quick-add parse, a link that
+//! makes a new note (`newNoteFor`: a space note save), and the status of a
+//! note line's to-do while the live notes are Node's.
 
 use std::collections::HashSet;
 
@@ -21,6 +25,7 @@ use crate::AppState;
 use crate::gateway::Gateway;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Workspace};
+use crate::routes::notes_space::LineWriter;
 use crate::routes::rooms::event_message;
 use crate::routes::spaces::{self, Membership, Read, Refusal, Sp};
 
@@ -39,6 +44,8 @@ pub(super) struct SpaceScope {
     hosts: bool,
     /// None for a member.
     guest: Option<Guest>,
+    /// The space's note lines, when this front's hub owns its notes.
+    lines: Option<LineWriter>,
 }
 
 /// A space refusal as the task code throws it.
@@ -83,12 +90,17 @@ impl SpaceScope {
         } else {
             None
         };
+        let lines = crate::collab_host::docs(state).await.map(|docs| {
+            let folders = guest.as_ref().map(|g| g.folders.clone());
+            LineWriter::new(&sp, docs, (id, &user.id, role, *archived), folders)
+        });
         Ok(Some(Self {
             id: id.clone(),
             role: role.clone(),
             archived: *archived,
             hosts: sp.hosts(),
             guest,
+            lines,
         }))
     }
 
@@ -121,6 +133,11 @@ impl SpaceScope {
     /// A guest's note folders (null: every note of the space).
     pub(super) fn folders(&self) -> Option<&[String]> {
         self.guest.as_ref().map(|g| g.folders.as_slice())
+    }
+
+    /// Where the to-dos' note lines are written; None while Node's hub owns them.
+    pub(super) fn lines(&self) -> Option<&LineWriter> {
+        self.lines.as_ref()
     }
 
     /// `assertSpaceCan`: nothing but reads in an archived space, then the
@@ -343,8 +360,8 @@ async fn task_changed(
 /// buffered its body.
 #[derive(Clone)]
 pub(crate) enum TouchesNote {
-    /// A note link or a to-do made with one.
-    Yes,
+    /// A link that makes a new note (`{ title }`: a space note save).
+    NewNote,
     /// A status change of this to-do: Node's when it was made from a note line.
     Status(String),
 }
@@ -358,8 +375,7 @@ pub(crate) fn touches_note(method: &Method, rest: &str, body: &[u8]) -> Option<T
             .is_some_and(|b| b.get(key).is_some())
     };
     match (method, parts.as_slice()) {
-        (&Method::POST, []) if has("noteId") || has("noteAnchor") => Some(TouchesNote::Yes),
-        (&Method::POST | &Method::DELETE, [_, "notes", ..]) => Some(TouchesNote::Yes),
+        (&Method::POST, [_, "notes"]) if has("title") => Some(TouchesNote::NewNote),
         (&Method::PATCH, [id]) if *id != "lists" && has("status") => {
             Some(TouchesNote::Status((*id).to_owned()))
         }
@@ -378,6 +394,7 @@ mod tests {
             archived: false,
             hosts: false,
             guest,
+            lines: None,
         }
     }
 
@@ -424,11 +441,11 @@ mod tests {
 
     #[test]
     fn note_marker_uses_top_level_keys_and_exact_write_paths() {
-        // Even a null link must reach Node's validator; nested keys must not.
-        for body in [br#"{"noteId":null}"#.as_slice(), br#"{"noteAnchor":""}"#] {
+        // Even a null title must reach Node's validator; nested keys must not.
+        for body in [br#"{"title":null}"#.as_slice(), br#"{"title":""}"#] {
             assert!(matches!(
-                touches_note(&Method::POST, "", body),
-                Some(TouchesNote::Yes)
+                touches_note(&Method::POST, "/task/notes", body),
+                Some(TouchesNote::NewNote)
             ));
         }
         for body in [
@@ -436,9 +453,9 @@ mod tests {
             b"{",
             b"null",
             b"[]",
-            br#"{"metadata":{"noteId":"x","status":"done"}}"#,
+            br#"{"metadata":{"title":"x","status":"done"}}"#,
         ] {
-            assert!(touches_note(&Method::POST, "", body).is_none());
+            assert!(touches_note(&Method::POST, "/task/notes", body).is_none());
             assert!(touches_note(&Method::PATCH, "/task", body).is_none());
         }
         for (method, path) in [
@@ -447,7 +464,7 @@ mod tests {
             (Method::PATCH, "/task/comments"),
             (Method::POST, "/task/notes-extra"),
         ] {
-            assert!(touches_note(&method, path, br#"{"noteId":"x","status":"done"}"#).is_none());
+            assert!(touches_note(&method, path, br#"{"title":"x","status":"done"}"#).is_none());
         }
         assert!(
             matches!(touches_note(&Method::PATCH, "/task", br#"{"status":null}"#), Some(TouchesNote::Status(id)) if id == "task")
@@ -457,19 +474,24 @@ mod tests {
     #[test]
     fn note_touching_writes_are_marked() {
         let post = Method::POST;
-        assert!(matches!(
-            touches_note(&post, "", br#"{"title":"a","noteId":"x"}"#),
-            Some(TouchesNote::Yes)
-        ));
+        // Links, unlinks and to-dos made with a link are native.
+        assert!(
+            touches_note(
+                &post,
+                "",
+                br#"{"title":"a","noteId":"x","noteAnchor":"abcdef"}"#
+            )
+            .is_none()
+        );
         assert!(touches_note(&post, "", br#"{"title":"a"}"#).is_none());
+        assert!(touches_note(&post, "/abc/notes", br#"{"noteId":"x"}"#).is_none());
+        assert!(touches_note(&Method::DELETE, "/abc/notes/def", b"").is_none());
+        // A link that makes a new note is Node's.
         assert!(matches!(
-            touches_note(&post, "/abc/notes", b"{}"),
-            Some(TouchesNote::Yes)
+            touches_note(&post, "/abc/notes", br#"{"title":"Plan"}"#),
+            Some(TouchesNote::NewNote)
         ));
-        assert!(matches!(
-            touches_note(&Method::DELETE, "/abc/notes/def", b""),
-            Some(TouchesNote::Yes)
-        ));
+        assert!(touches_note(&Method::DELETE, "/abc/notes", br#"{"title":"Plan"}"#).is_none());
         assert!(matches!(
             touches_note(&Method::PATCH, "/abc", br#"{"status":"done"}"#),
             Some(TouchesNote::Status(id)) if id == "abc"

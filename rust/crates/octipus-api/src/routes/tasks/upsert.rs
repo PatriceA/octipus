@@ -21,12 +21,15 @@
 //! ([`super::space`]): its rows, the role's `can()`, a member as assignee,
 //! `task.changed` to its subscribers and `notifyAssigned`.
 //!
+//! In a space the note links are the space's (`sameScope`), after the
+//! role's `can('write')`.
+//!
 //! Node keeps ([`super::to_node`]): turning on the agent of a role that is
 //! not built in (plugin roles live in Node's registry), a status change of
 //! a to-do made from a note line while an embedding model is configured
-//! ([`super::note_lines`]); and in a space ([`super::node_scope`]) every
-//! write touching a note (a link, a to-do made with one, the status of a
-//! note line's to-do).
+//! ([`super::note_lines`]); and in a space ([`super::node_scope`]) a link
+//! that makes a new note (a space note save), and the status of a note
+//! line's to-do while the space's live notes are Node's.
 
 use std::sync::Arc;
 
@@ -44,7 +47,7 @@ use super::tool::{
     Fail, Scope, assignee_patch, changed_fields, completion_patch, id_list, normalize_category,
     normalize_estimate,
 };
-use super::write::{audit, bounded, by_id, invalid, opt_bool, opt_bounded, str_of};
+use super::write::{audit, bounded, by_id, invalid, opt_bool, opt_bounded, refused, str_of};
 use super::{STATUSES, not_found, quick_parse, scope, with_linked_notes};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
@@ -234,11 +237,25 @@ const ANCHOR_TAKEN: Thrown = Thrown::Link(
 
 // ── note links (core/tasks/note-links.ts) ────────────────────────────────
 
-/// `repos.notes.getById` in the caller's personal scope (their own notes,
-/// the workspace rule): whether `note` is reached.
+/// `repos.notes.getById` in the caller's scope: personally their own notes
+/// (the workspace rule), in a space the space's (a guest's, those in their
+/// folders). Whether `note` is reached.
 async fn note_in_reach(s: &Scope<'_>, note: &str) -> Result<bool, Thrown> {
     if !is_uuid(note) {
         return Ok(false);
+    }
+    if let Some(space) = s.space {
+        return Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT TRUE FROM notes n WHERE n.id = $1::uuid AND n.workspace_id = $2::uuid
+               AND ($3::text[] IS NULL OR EXISTS (SELECT 1 FROM unnest($3::text[]) f
+                 WHERE n.slug = f OR starts_with(n.slug, f || '/')))",
+        )
+        .bind(note)
+        .bind(&space.id)
+        .bind(space.folders())
+        .fetch_optional(s.db)
+        .await?
+        .is_some());
     }
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT TRUE FROM notes n WHERE n.id = $3::uuid AND n.user_id = $1::uuid
@@ -255,6 +272,7 @@ async fn note_in_reach(s: &Scope<'_>, note: &str) -> Result<bool, Thrown> {
 
 /// `checkNewNoteLink`: the note reached, its line not another to-do's.
 async fn check_new_link(s: &Scope<'_>, note: &str, anchor: Option<&str>) -> Result<(), Thrown> {
+    can_write(s)?;
     if !note_in_reach(s, note).await? {
         return Err(NOTE_NOT_FOUND);
     }
@@ -340,8 +358,13 @@ async fn put_link(
     }
 }
 
-/// `linkNote`: both ends reached and the caller's own; the note as the
-/// to-do shows it (`LinkedNote`).
+/// `repos.can('write')`: a space's role and archive (personally, always).
+fn can_write(s: &Scope<'_>) -> Result<(), Fail> {
+    s.space.map_or(Ok(()), |space| space.can("write"))
+}
+
+/// `linkNote`: both ends reached and the caller's own (in a space, both the
+/// space's: the reach says so); the note as the to-do shows it (`LinkedNote`).
 async fn link(
     s: &Scope<'_>,
     task: &str,
@@ -355,7 +378,7 @@ async fn link(
     };
     // `sameScope`: personally both ends are the caller's (an admin's by-id
     // reach to someone else's to-do links nothing).
-    if !reached || str_of(&task, "userId") != Some(s.user) {
+    if !reached || (s.space.is_none() && str_of(&task, "userId") != Some(s.user)) {
         return Err(NOTE_NOT_FOUND);
     }
     let task_id = str_of(&task, "id").unwrap_or_default();
@@ -836,8 +859,16 @@ pub(crate) async fn link_note(
             json!({ "error": "Give noteId or title" }),
         ));
     }
-    let s = by_id(&state, scoped, None, None)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = can_write(&s) {
+        return refused(f);
+    }
     let note_id = match (note, title) {
+        // A space note save is Node's: `node_scope` hands this one over.
+        (_, Some(_)) if s.space.is_some() => {
+            return Err(Failure::internal("a new space note for a to-do is Node's"));
+        }
         (_, Some(title)) => {
             if s.find(&id).await.map_err(fail)?.is_none() {
                 return Ok(link_reply("not_found", "Task not found"));
@@ -867,7 +898,11 @@ pub(crate) async fn unlink_note(
         Ok(s) => s,
         Err(reply) => return Ok(reply),
     };
-    let s = by_id(&state, scoped, None, None)?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, scoped, space.as_ref(), None)?;
+    if let Err(f) = can_write(&s) {
+        return refused(f);
+    }
     let gone = match s.find(&id).await.map_err(fail)? {
         Some(task) => {
             sqlx::query(

@@ -12218,6 +12218,7 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
     const NOTE: &str = "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5";
     const GUEST: &str = "e6e6e6e6-e6e6-4e6e-8e6e-e6e6e6e6e6e6";
     const WS_G: &str = "e7e7e7e7-e7e7-4e7e-8e7e-e7e7e7e7e7e7";
+    const PERSONAL_NOTE: &str = "e9e9e9e9-e9e9-4e9e-8e9e-e9e9e9e9e9e9";
     let (_pg, pool) = start().await;
     let (w, _) = dark_world(pool.clone(), &["tasks", "gateway", "spaces", "rooms"]);
     seed(&w).await;
@@ -12234,7 +12235,8 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
            ('{LINE}', '{ALICE}', '{SPACE}', 'A line', NULL),
            ('{MINE}', '{ALICE}', NULL, 'Personal', NULL);
          INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
-           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '- [ ] a line ^todo-abc123', 'x');
+           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '- [ ] a line ^todo-abc123', 'x'),
+           ('{PERSONAL_NOTE}', '{BOB}', NULL, 'mine', 'Mine', 'x', 'x');
          INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES ('{LINE}', '{NOTE}', 'abc123', '{ALICE}');"
     ))
     .await;
@@ -12580,7 +12582,139 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
     let gone = next_frame(&mut sockets[0], changed(id.clone())).await;
     assert_eq!(normalized(&gone), node);
 
-    // Node keeps the reads and every write touching a note in a space.
+    // Note links are the space's: a to-do made from a line of a space note,
+    // a link, an unlink — each after the role's `can('write')`.
+    let (s, made, kind) = w
+        .call_json(
+            "POST",
+            "/api/tasks",
+            &bob,
+            &json!({ "title": "From the plan", "noteId": NOTE, "noteAnchor": "zz9900" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{made}");
+    assert_eq!(made["workspaceId"], SPACE);
+    assert_eq!(
+        (
+            &made["linkedNotes"][0]["id"],
+            &made["linkedNotes"][0]["anchor"]
+        ),
+        (&json!(NOTE), &json!("zz9900"))
+    );
+    let link_count = |task: String| {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT count(*)::text FROM task_note_links WHERE task_id = '{task}'"
+            ))
+            .await
+        }
+    };
+    assert_eq!(
+        link_count(made["id"].as_str().unwrap().to_owned()).await,
+        Some("1".into())
+    );
+    let tasks_named = |title: &'static str| {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT count(*)::text FROM tasks WHERE title = '{title}'"
+            ))
+            .await
+        }
+    };
+    // Another to-do's line, a note out of the space, a role that may not
+    // write (checked before the note is read): nothing is made.
+    for (who, body, want) in [
+        (
+            &bob,
+            json!({ "title": "Refused link", "noteId": NOTE, "noteAnchor": "abc123" }),
+            (StatusCode::CONFLICT, "anchor_taken"),
+        ),
+        (
+            &bob,
+            json!({ "title": "Refused link", "noteId": PERSONAL_NOTE }),
+            (StatusCode::NOT_FOUND, "not_found"),
+        ),
+        (
+            &viewer,
+            json!({ "title": "Refused link", "noteId": "e0e0e0e0-e0e0-4e0e-8e0e-e0e0e0e0e0e0" }),
+            (StatusCode::FORBIDDEN, "forbidden_role"),
+        ),
+    ] {
+        let (s, body, kind) = w.call_json("POST", "/api/tasks", who, &body).await;
+        assert_eq!(
+            (s, kind, body["code"].as_str()),
+            (want.0, None, Some(want.1)),
+            "{body}"
+        );
+    }
+    assert_eq!(tasks_named("Refused link").await, Some("0".into()));
+    let link_uri = format!("/api/tasks/{PLAIN}/notes");
+    let (s, body, kind) = w
+        .call_json("POST", &link_uri, &bob, &json!({ "noteId": NOTE }))
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(
+        (
+            &body["note"]["id"],
+            &body["note"]["title"],
+            &body["note"]["anchor"]
+        ),
+        (&json!(NOTE), &json!("Plan"), &Value::Null)
+    );
+    let (s, body, _) = w
+        .call_json("POST", &link_uri, &bob, &json!({ "noteId": PERSONAL_NOTE }))
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Note not found", "code": "not_found" })
+        )
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{MINE}/notes"),
+            &bob,
+            &json!({ "noteId": NOTE }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("Task not found"))
+    );
+    let unlink_uri = format!("/api/tasks/{PLAIN}/notes/{NOTE}");
+    for who in [&viewer, &guest] {
+        let (s, body, kind) = w
+            .call_json("POST", &link_uri, who, &json!({ "noteId": NOTE }))
+            .await;
+        assert_eq!(
+            (s, kind, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, None, Some("forbidden_role"))
+        );
+        let (s, body, kind, _) = w.call("DELETE", &unlink_uri, who).await;
+        assert_eq!(
+            (s, kind, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, None, Some("forbidden_role"))
+        );
+    }
+    assert_eq!(link_count(PLAIN.to_owned()).await, Some("1".into()));
+    let (s, body, kind, _) = w.call("DELETE", &unlink_uri, &bob).await;
+    assert_eq!(
+        (s, kind, body),
+        (StatusCode::OK, None, json!({ "unlinked": true }))
+    );
+    let (s, body, _, _) = w.call("DELETE", &unlink_uri, &bob).await;
+    assert_eq!(
+        (s, body),
+        (StatusCode::NOT_FOUND, json!({ "error": "Link not found" }))
+    );
+
+    // Node keeps the reads, a link that makes a new (space) note, and the
+    // status of a note line's to-do while the live notes are Node's (`notes`
+    // is not dark here).
     let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
     let (s, _, kind, _) = w.call("GET", "/api/tasks", &bob).await;
     assert_eq!((s, kind), proxied);
@@ -12592,13 +12726,8 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         ),
         (
             "POST",
-            "/api/tasks".to_owned(),
-            json!({ "title": "x", "noteId": NOTE }),
-        ),
-        (
-            "POST",
             format!("/api/tasks/{PLAIN}/notes"),
-            json!({ "noteId": NOTE }),
+            json!({ "title": "A new note" }),
         ),
         (
             "PATCH",
@@ -12609,10 +12738,6 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         let (s, _, kind) = w.call_json(method, &uri, &bob, &body).await;
         assert_eq!((s, kind), proxied, "{method} {uri}");
     }
-    let (s, _, kind, _) = w
-        .call("DELETE", &format!("/api/tasks/{LINE}/notes/{NOTE}"), &bob)
-        .await;
-    assert_eq!((s, kind), proxied);
     // A status change of a to-do not made from a line is this front's.
     let (s, body, kind) = w
         .call_json(
@@ -12656,6 +12781,13 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         )
         .await;
     assert_eq!(s, StatusCode::OK);
+    let (s, body, _) = w
+        .call_json("POST", &link_uri, &bob, &json!({ "noteId": NOTE }))
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("archived"))
+    );
 
     // Without the switch every one of these is Node's.
     let (plain, _) = dark_world(pool.clone(), &[]);
@@ -12666,6 +12798,8 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         ("POST", format!("/api/tasks/{PLAIN}/comments")),
         ("POST", format!("/api/tasks/{PLAIN}/checkout")),
         ("POST", "/api/tasks/lists".to_owned()),
+        ("POST", format!("/api/tasks/{PLAIN}/notes")),
+        ("DELETE", format!("/api/tasks/{PLAIN}/notes/{NOTE}")),
     ] {
         let (s, _, kind) = plain
             .call_json(
@@ -12678,6 +12812,135 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         assert_eq!((s, kind), proxied, "{method} {uri}");
     }
     drop(sockets);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// A space to-do made from a note line, with this front's live document hub
+/// (`notes` and `gateway` dark, 3j-3b-8f): its status reaches its line
+/// natively (`syncNoteLines` → `writeNoteBody` with `mirror`). A closed note
+/// takes one tick revision per member run (`insertTickRevision`), an open
+/// one the hub's merge; nothing is left owed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One note: closed-note runs, then the open note.
+async fn dark_task_writes_8f_space_note_line_ticks_through_the_hub() {
+    const LINE_A: &str = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    const LINE_B: &str = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+    const NOTE: &str = "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3";
+    let body = "- [ ] a line ^todo-abc123\n- [ ] b line ^todo-def456\n";
+    let (_pg, pool) = start().await;
+    let (w, front) = dark_world(
+        pool.clone(),
+        &["tasks", "gateway", "spaces", "rooms", "notes"],
+    );
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES ('{SPACE}', '{BOB}', 'editor', NULL);
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES
+           ('{LINE_A}', '{ALICE}', '{SPACE}', 'a line'), ('{LINE_B}', '{ALICE}', '{SPACE}', 'b line');
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '{body}', '{sha}');
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES
+           ('{LINE_A}', '{NOTE}', 'abc123', '{ALICE}'), ('{LINE_B}', '{NOTE}', 'def456', '{ALICE}');",
+        sha = octipus_collab::hub::sha256(body),
+    ))
+    .await;
+    w.session("t-alice", ALICE, 3_600_000, 0).await;
+    w.session("t-bob", BOB, 3_600_000, 0).await;
+    let as_ = |token: &'static str| [("authorization", token), ("x-octipus-workspace", SPACE)];
+    let (alice, bob) = (as_("Bearer t-alice"), as_("Bearer t-bob"));
+    let status = |task: &'static str, who: [(&'static str, &'static str); 2], to: &'static str| {
+        let w = &w;
+        async move {
+            let (s, row, kind) = w
+                .call_json(
+                    "PATCH",
+                    &format!("/api/tasks/{task}"),
+                    &who,
+                    &json!({ "status": to }),
+                )
+                .await;
+            assert_eq!(
+                (s, kind, row["status"].as_str()),
+                (StatusCode::OK, None, Some(to)),
+                "{row}"
+            );
+        }
+    };
+    let stored = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT body || '|' || (body_sha256 = encode(sha256(convert_to(body, 'UTF8')), 'hex'))::text
+                   FROM notes WHERE id = '{NOTE}'"
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let revisions = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT string_agg(authors::text || ':' || tick::text || ':' || (body = (SELECT body FROM notes WHERE id = '{NOTE}'))::text, ',' ORDER BY created_at)
+                   FROM note_revisions WHERE note_id = '{NOTE}'"
+            ))
+            .await
+        }
+    };
+
+    // Closed note: one member's run of ticks is one revision.
+    status(LINE_A, bob, "done").await;
+    assert_eq!(
+        stored().await,
+        "- [x] a line ^todo-abc123\n- [ ] b line ^todo-def456\n|true"
+    );
+    status(LINE_B, bob, "done").await;
+    assert_eq!(
+        stored().await,
+        "- [x] a line ^todo-abc123\n- [x] b line ^todo-def456\n|true"
+    );
+    assert_eq!(revisions().await, Some(format!("{{{BOB}}}:true:true")));
+    // Another member's tick is its own revision.
+    status(LINE_A, alice, "open").await;
+    assert_eq!(
+        stored().await,
+        "- [ ] a line ^todo-abc123\n- [x] b line ^todo-def456\n|true"
+    );
+    assert_eq!(
+        revisions().await,
+        Some(format!("{{{BOB}}}:true:false,{{{ALICE}}}:true:true"))
+    );
+
+    // Open note: the tick merges into the live text.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = w.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut tab, _) = gateway_login(addr, "t-bob").await;
+    send_frame(&mut tab, json!({"type": "doc.join", "noteId": NOTE})).await;
+    next_frame(&mut tab, |f| f["type"] == "doc.sync").await;
+    status(LINE_A, bob, "done").await;
+    let docs = front.gateway_handler().unwrap().docs().await.unwrap();
+    assert_eq!(
+        docs.read_live(NOTE).await.map(|l| l.text),
+        Some("- [x] a line ^todo-abc123\n- [x] b line ^todo-def456\n".to_owned())
+    );
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM task_note_links WHERE pending_checked IS NOT NULL")
+            .await,
+        Some("0".into())
+    );
+    tab.close(None).await.unwrap();
+    drop(tab);
     server.abort();
     let _ = server.await;
     pool.close().await;

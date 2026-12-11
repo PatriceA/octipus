@@ -209,12 +209,13 @@ async fn line_todo(db: &PgPool, id: &str) -> bool {
 }
 
 /// A task request acting in a space that Node answers: a read (the
-/// quick-add parse is one), and a write that touches a note ([`TouchesNote`],
-/// put on the request by the hand-over): a link, a to-do made with one, the
-/// status of a to-do made from a note line. The space's notes are Node's
-/// live documents. The other writes are [`space`]'s.
+/// quick-add parse is one), and a write that needs a space note Rust cannot
+/// write ([`TouchesNote`], put on the request by the hand-over): a link that
+/// makes a new note, and the status of a to-do made from a note line while
+/// the space's live notes are Node's (`space_notes` unset). The other
+/// writes, note links included, are [`space`]'s.
 pub(crate) async fn node_scope(
-    db: &PgPool,
+    native: &crate::pipeline::Native,
     method: &Method,
     path: &str,
     principal: &Principal,
@@ -234,8 +235,10 @@ pub(crate) async fn node_scope(
     }
     match touches {
         None => false,
-        Some(TouchesNote::Yes) => true,
-        Some(TouchesNote::Status(id)) => line_todo(db, id).await,
+        Some(TouchesNote::NewNote) => true,
+        Some(TouchesNote::Status(id)) => {
+            native.space_notes.get().is_none() && line_todo(&native.db, id).await
+        }
     }
 }
 

@@ -1774,7 +1774,11 @@ impl Scope<'_> {
             None
         };
         if let Some(checked) = ticked {
-            super::note_lines::sync(self.db, &row, checked).await;
+            let lines = match self.space {
+                Some(space) => super::note_lines::Lines::Space(space.lines()),
+                None => super::note_lines::Lines::Personal,
+            };
+            super::note_lines::sync(self.db, &row, checked, lines).await;
         }
         Ok(Some(row))
     }
