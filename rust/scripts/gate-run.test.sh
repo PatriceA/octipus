@@ -98,6 +98,11 @@ check "run A owns one container" test "$(containers "$a")" -eq 1
 if [ -n "${OCTIPUS_LANE_ID-}" ]; then
 	check "fixture container carries lane + test labels" test "$(docker ps -aq --filter "label=octipus-gate-run=$a" \
 		--filter label=octipus-rust-test=1 --filter "label=octipus.lane=$OCTIPUS_LANE_ID" | wc -l)" -eq 1
+	for kind in network volume; do
+		check "fixture $kind carries lane + test labels" test "$(docker "$kind" ls -q \
+			--filter "label=octipus-gate-run=$a" --filter label=octipus-rust-test=1 \
+			--filter "label=octipus.lane=$OCTIPUS_LANE_ID" | wc -l)" -eq 1
+	done
 fi
 "$GATE" wait "$a" 0 >/dev/null
 check "zero timeout returns 124" test $? -eq 124
@@ -162,6 +167,52 @@ check "retry keeps state failed" test "$(field "$id" state)" = failed
 "$GATE" wait "$id" 0 >/dev/null 2>&1
 check "retry keeps exit 5" test $? -eq 5
 
+# A successful command does not imply successful cleanup when inventory
+# cannot be read. Exercise every listing boundary, then retry after recovery.
+mkdir -p "$d/listbin"
+cat >"$d/listbin/docker" <<EOF
+#!/bin/sh
+if [ -e "$d/refuse-list" ]; then
+	case "\$(cat "$d/refuse-list"):\$1 \${2-}" in
+	container:ps\ -aq|network:network\ ls|volume:volume\ ls)
+		echo 'mock: inventory unavailable' >&2; exit 42 ;;
+	esac
+fi
+exec $(command -v docker) "\$@"
+EOF
+chmod +x "$d/listbin/docker"
+for kind in container network volume; do
+	echo "$kind" >"$d/refuse-list"
+	id=$(PATH="$d/listbin:$PATH" start bash -c 'exit 0')
+	"$GATE" wait "$id" 120 >/dev/null 2>"$d/list-err"
+	check "$kind listing failure preserves exit 0" test $? -eq 0
+	check "$kind listing failure records cleanup failed" test "$(field "$id" cleanup)" = failed
+	check "$kind listing failure retains success state" test "$(field "$id" state)" = success
+	check "$kind listing failure warns" grep -q "cleanup of $id failed" "$d/list-err"
+	check "$kind listing failure logs cause" grep -q 'mock: inventory unavailable' "$d/$id/cleanup.log"
+	"$GATE" stop "$id" >/dev/null
+	check "$kind listing failure remains retryable" test $? -eq 1
+	rm "$d/refuse-list"
+	"$GATE" stop "$id" >/dev/null
+	check "$kind listing recovery succeeds" test $? -eq 0
+	check "$kind listing recovery records cleanup ok" test "$(field "$id" cleanup)" = ok
+	check "$kind listing recovery preserves exit" test "$(field "$id" exit)" = 0
+done
+
+# The pass limit is conservative even when the last removal succeeds: a
+# final empty scan is still required. One pass cannot establish quiescence.
+# No resources are created here; this is the empty-inventory boundary.
+id=$(GATE_CLEANUP_PASSES=1 start bash -c 'exit 7')
+"$GATE" wait "$id" 120 >/dev/null 2>"$d/limit-err"
+check "one-pass limit preserves command exit 7" test $? -eq 7
+check "one-pass limit refuses cleanup ok" test "$(field "$id" cleanup)" = failed
+check "one-pass limit warns" grep -q "cleanup of $id failed" "$d/limit-err"
+"$GATE" stop "$id" >/dev/null
+check "default pass limit permits retry" test $? -eq 0
+check "pass-limit retry records cleanup ok" test "$(field "$id" cleanup)" = ok
+check "pass-limit retry preserves failed state" test "$(field "$id" state)" = failed
+check "pass-limit retry preserves command exit" test "$(field "$id" exit)" = 7
+
 # A resource appearing during cleanup (a killed client's create completing
 # in the daemon): the mock creates a run-labelled network right after the
 # first cleanup scan lists networks. cleanup=ok must mean it is gone too,
@@ -217,6 +268,14 @@ done
 "$GATE" status missing-run >/dev/null 2>&1
 check "unknown id rejected" test $? -eq 2
 
+# ID records remain useful after ephemeral run directories disappear.
+check "durable id log exists" test -s "$IDLOG"
+check "durable id log covers every run" test "$(wc -l <"$IDLOG")" -eq "$(find "$d" -mindepth 2 -maxdepth 2 -name supervisor.pid | wc -l)"
+while read -r timestamp logged_id location; do
+	check "durable record resolves $logged_id" test -f "$d/$logged_id/supervisor.pid"
+	check "durable record names runs directory" test "$location" = "runs_dir=$d"
+done <"$IDLOG"
 rm -rf "$OCTIPUS_GATE_RUNS_DIR"
+check "durable id log survives temporary cleanup" test -s "$IDLOG"
 echo "$checks checks, $fails failure(s), $((SECONDS - started))s elapsed"
 [ "$fails" -eq 0 ]
