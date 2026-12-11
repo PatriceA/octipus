@@ -290,6 +290,7 @@ async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Resu
     }
     // What members typed into open space notes is saved before exit.
     octipus_api::flush_documents(&state).await;
+    octipus_api::stop_speech_workers().await;
     tracing::info!("shut down");
     Ok(())
 }

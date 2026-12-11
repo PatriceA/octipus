@@ -1275,6 +1275,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+/// Stop the resident speech workers (faster-whisper, Kokoro) at shutdown.
+pub async fn stop_speech_workers() {
+    routes::voice::stop_speech_workers().await;
+}
+
 /// Save every open live document (`flushAll` at shutdown). Failures are
 /// logged; the edits stay in memory until the process exits.
 pub async fn flush_documents(state: &AppState) {

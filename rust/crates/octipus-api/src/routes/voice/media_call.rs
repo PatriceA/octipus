@@ -21,10 +21,10 @@ use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::Instant;
 
 use super::assistant::{AssistantDeps, PhoneAssistant, TurnEvent};
-use super::engines::{SpeakReq, SpeechReq, pcm16k_mono_to_wav};
+use super::engines::{SpeechReq, pcm16k_mono_to_wav};
 use super::media::{
     EndpointEvent, Endpointer, FRAME_MS, InboundDecoder, OutboundEncoder, SentenceChunker, Wire,
-    WireEvent, parse_wav,
+    WireEvent,
 };
 use super::reply::{ReplyPiece, stream_phone_reply};
 use super::speech::{Dir, Speech};
@@ -660,31 +660,27 @@ impl MediaCall {
     }
 }
 
-/// `streamSpeechWithLane(text)` for a whole-WAV engine: its rate and samples.
-// ponytail: an engine that streams PCM (`speech.streams`) is read whole as
-// WAV here; reading it as it generates belongs with 3j-3b-7d's live engines.
-async fn speak(state: &AppState, text: &str) -> Result<(u32, Vec<u8>), String> {
-    let sp = Speech::new(state).map_err(|e| e.to_string())?;
+/// `streamSpeechWithLane(text)`: its rate and samples.
+// ponytail: an engine that streams PCM is read to its end before the first
+// frame leaves; feed the encoder chunk by chunk if a long sentence's first
+// audio comes too late.
+async fn speak(state: &Arc<AppState>, text: &str) -> Result<(u32, Vec<u8>), String> {
     let req = SpeechReq {
         allow_hosted: true,
         ..SpeechReq::default()
     };
-    let speak = SpeakReq {
-        format: Some("wav"),
-        ..SpeakReq::default()
-    };
-    let spoken = sp
-        .synthesize_with_lane(text, &req, &speak)
+    let mut stream = super::engines::stream_speech_with_lane(state, text, &req)
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:?}"))?;
-    if spoken.format != "wav" {
-        return Err(format!(
-            "{}: writes {} only; a live voice needs WAV or a PCM stream",
-            spoken.model, spoken.format
-        ));
+        .map_err(|e| match e {
+            super::engines::LaneError::NotConfigured => Dir::Tts.not_configured().to_owned(),
+            super::engines::LaneError::Failed(m) => m,
+        })?;
+    let mut pcm = Vec::new();
+    while let Some(chunk) = stream.chunks.recv().await {
+        pcm.extend_from_slice(&chunk?);
     }
-    parse_wav(&spoken.audio)
+    Ok((stream.sample_rate, pcm))
 }
 
 // ── the socket (voice-media-ws.ts) ──────────────────────────────────────

@@ -5,10 +5,8 @@
 //! `speechVoices` / `recordSpeechUsage` / the protection refusal of
 //! src/voice/resolve.ts.
 //!
-//! The local engines (whisper.cpp, faster-whisper, Kokoro, Piper) and the
-//! realtime sockets of the cloud engines are not here: a lane call that
-//! reaches one fails with [`LOCAL_NOT_SERVED`], so the next row of the lane
-//! (its backup) is tried exactly as when an engine fails in Node.
+//! The local engines (whisper.cpp, faster-whisper, Kokoro, Piper) are in
+//! `local.rs`, the realtime sockets of the live engines in `live.rs`.
 
 use std::time::Instant;
 
@@ -21,8 +19,24 @@ use super::speech::{self, Dir, Kind, LOCAL_AUDIO, Speech};
 use crate::pipeline::Failure;
 use crate::routes::settings::Ctx;
 
-/// What a lane call that reaches a local engine fails with.
-pub(crate) const LOCAL_NOT_SERVED: &str = "local speech engines (whisper.cpp, faster-whisper, Kokoro, Piper) are not served by this process yet; Node serves them";
+/// compatible.ts `sseAudio`: the blank line between two events.
+static SSE_SEP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\r?\n\r?\n").unwrap_or_else(|_| unreachable!())
+});
+
+/// `https://api.openai.com`; `OCTIPUS_OPENAI_API_BASE` points tests at a fake.
+pub(crate) fn openai_base() -> String {
+    std::env::var("OCTIPUS_OPENAI_API_BASE").unwrap_or_else(|_| "https://api.openai.com".into())
+}
+
+/// `https://api.mistral.ai`; `OCTIPUS_MISTRAL_API_BASE` points tests at a fake.
+pub(crate) fn mistral_base() -> String {
+    std::env::var("OCTIPUS_MISTRAL_API_BASE").unwrap_or_else(|_| "https://api.mistral.ai".into())
+}
+
+fn cloud_url(base: &str, path: &str) -> Result<url::Url, String> {
+    url::Url::parse(&format!("{base}{path}")).map_err(|e| e.to_string())
+}
 
 /// `SYSTEM_USAGE_USER` (src/models/providers/instrumented.ts).
 const SYSTEM_USAGE_USER: &str = "00000000-0000-0000-0000-000000000000";
@@ -101,14 +115,14 @@ pub(crate) struct SpeakReq<'a> {
 }
 
 /// `SpeechEndpoint`: where a speech server's requests go.
-struct Endpoint {
+pub(crate) struct Endpoint {
     base: String,
-    headers: Vec<(String, String)>,
+    pub(crate) headers: Vec<(String, String)>,
     query: Vec<(String, String)>,
 }
 
 impl Endpoint {
-    fn url(&self, path: &str) -> Result<url::Url, String> {
+    pub(crate) fn url(&self, path: &str) -> Result<url::Url, String> {
         let mut u = url::Url::parse(&format!("{}{path}", self.base)).map_err(|e| e.to_string())?;
         for (k, v) in &self.query {
             // `searchParams.set`: replaces any value of that name.
@@ -144,7 +158,18 @@ enum Engine {
         model: String,
         extra: Map<String, Value>,
     },
-    Local,
+    /// whisper.cpp with its model file.
+    Whisper {
+        model_path: String,
+    },
+    FasterWhisper(super::local::FasterWhisper),
+    /// Kokoro; the row's own voice (`kokoro:<voice>`).
+    Kokoro {
+        voice: Option<String>,
+    },
+    Piper {
+        model_path: String,
+    },
 }
 
 fn http() -> reqwest::Client {
@@ -152,7 +177,7 @@ fn http() -> reqwest::Client {
 }
 
 /// `String.prototype.slice(0, n)` in UTF-16 units.
-fn js_head(s: &str, n: usize) -> &str {
+pub(crate) fn js_head(s: &str, n: usize) -> &str {
     let mut units = 0;
     for (i, c) in s.char_indices() {
         units += c.len_utf16();
@@ -338,10 +363,10 @@ fn conformant_wav(b: &[u8]) -> bool {
 }
 
 /// A private temp directory removed on drop.
-struct Scratch(std::path::PathBuf);
+pub(crate) struct Scratch(pub(crate) std::path::PathBuf);
 
 impl Scratch {
-    fn new(prefix: &str) -> Result<Self, String> {
+    pub(crate) fn new(prefix: &str) -> Result<Self, String> {
         use std::os::unix::fs::DirBuilderExt;
         let dir = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4().simple()));
         // Owner-only: the recording is user audio.
@@ -522,6 +547,7 @@ impl Engine {
     }
 
     /// `engine.transcribe(audio)`: `file_name` is the container's name.
+    #[allow(clippy::too_many_lines)] // one arm per engine
     async fn transcribe(
         &self,
         audio: &[u8],
@@ -555,8 +581,7 @@ impl Engine {
                 })
             }
             Self::OpenAi { key, model, .. } => {
-                let target = url::Url::parse("https://api.openai.com/v1/audio/transcriptions")
-                    .map_err(|e| e.to_string())?;
+                let target = cloud_url(&openai_base(), "/v1/audio/transcriptions")?;
                 let lang = speech_language(Some(language));
                 let mut fields = vec![
                     ("model", MultipartValue::Text(model)),
@@ -586,8 +611,7 @@ impl Engine {
                 })
             }
             Self::Mistral { key, model, .. } => {
-                let target = url::Url::parse("https://api.mistral.ai/v1/audio/transcriptions")
-                    .map_err(|e| e.to_string())?;
+                let target = cloud_url(&mistral_base(), "/v1/audio/transcriptions")?;
                 let lang = speech_language(Some(language));
                 let mut fields = vec![
                     ("model", MultipartValue::Text(model)),
@@ -621,11 +645,32 @@ impl Engine {
                     duration: elapsed(),
                 })
             }
-            Self::Local => Err(LOCAL_NOT_SERVED.into()),
+            Self::Whisper { model_path } => {
+                let wav = to_whisper_wav(audio, file_name).await?;
+                let heard = super::local::whisper(model_path, &wav, language).await?;
+                Ok(Transcript {
+                    text: heard.text,
+                    language: heard.language.unwrap_or_else(|| language.to_owned()),
+                    duration: elapsed(),
+                })
+            }
+            Self::FasterWhisper(fw) => {
+                let wav = to_whisper_wav(audio, file_name).await?;
+                let heard = fw
+                    .send(language, super::live::strip_wav_header(&wav)?)
+                    .await?;
+                Ok(Transcript {
+                    text: heard.text,
+                    language: heard.language.unwrap_or_else(|| language.to_owned()),
+                    duration: elapsed(),
+                })
+            }
+            Self::Kokoro { .. } | Self::Piper { .. } => Err("not a speech-to-text engine".into()),
         }
     }
 
     /// `engine.synthesize(text)` in `format`.
+    #[allow(clippy::too_many_lines)] // one arm per engine
     async fn synthesize(&self, text: &str, voice: &Voice, format: &str) -> Result<Vec<u8>, String> {
         match self {
             Self::Compatible { ep, model, config } => {
@@ -647,8 +692,7 @@ impl Engine {
                 Ok(res.bytes().await.map_err(net_err)?.to_vec())
             }
             Self::OpenAi { key, model, extra } => {
-                let target = url::Url::parse("https://api.openai.com/v1/audio/speech")
-                    .map_err(|e| e.to_string())?;
+                let target = cloud_url(&openai_base(), "/v1/audio/speech")?;
                 let mut body = json!({
                     "model": model, "input": text,
                     "voice": voice.voice.as_deref().filter(|v| !v.is_empty()).unwrap_or("alloy"),
@@ -679,8 +723,7 @@ impl Engine {
                 Ok(res.bytes().await.map_err(net_err)?.to_vec())
             }
             Self::Mistral { key, model, extra } => {
-                let target = url::Url::parse("https://api.mistral.ai/v1/audio/speech")
-                    .map_err(|e| e.to_string())?;
+                let target = cloud_url(&mistral_base(), "/v1/audio/speech")?;
                 let mut body = json!({ "model": model, "input": text, "response_format": format });
                 if let Some((data, _)) = &voice.ref_audio {
                     body["ref_audio"] = base64::engine::general_purpose::STANDARD
@@ -714,7 +757,23 @@ impl Engine {
                     .ok_or("Mistral TTS returned no audio_data")?;
                 Ok(super::telephony::node_base64(data).unwrap_or_default())
             }
-            Self::Local => Err(LOCAL_NOT_SERVED.into()),
+            // The local engines write WAV whatever was asked.
+            Self::Kokoro { voice: own } => {
+                super::local::kokoro(
+                    text,
+                    voice
+                        .voice
+                        .as_deref()
+                        .filter(|v| !v.is_empty())
+                        .or(own.as_deref()),
+                    voice.speed,
+                )
+                .await
+            }
+            Self::Piper { model_path } => super::local::piper(model_path, text, voice.speed).await,
+            Self::Whisper { .. } | Self::FasterWhisper(_) => {
+                Err("not a text-to-speech engine".into())
+            }
         }
     }
 
@@ -774,7 +833,7 @@ impl Engine {
             Self::OpenAi { .. } => Ok(OPENAI_VOICES.iter().map(|&v| v.to_owned()).collect()),
             Self::Mistral { key, .. } => {
                 let res = http()
-                    .get("https://api.mistral.ai/v1/audio/voices")
+                    .get(format!("{}/v1/audio/voices", mistral_base()))
                     .bearer_auth(key)
                     .send()
                     .await
@@ -790,7 +849,9 @@ impl Engine {
                     .filter_map(|v| v["id"].as_str().map(str::to_owned))
                     .collect())
             }
-            Self::Local => Err(LOCAL_NOT_SERVED.into()),
+            Self::Kokoro { .. } => Ok(super::local::kokoro_voices().await),
+            Self::Piper { .. } => Ok(super::local::piper_voices()),
+            Self::Whisper { .. } | Self::FasterWhisper(_) => Ok(vec![]),
         }
     }
 }
@@ -1013,7 +1074,47 @@ impl Speech<'_> {
 
     /// `sttEngineFor` / `ttsEngineFor` for `row`.
     async fn engine_for(&self, row: &ModelConfigRow, dir: Dir) -> Result<Engine, String> {
+        let model_path = row
+            .metadata
+            .get("modelPath")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty());
+        let config = speech::speech_config(row);
         Ok(match speech::engine_kind(row) {
+            Some(Kind::Whisper) if dir == Dir::Stt => Engine::Whisper {
+                model_path: model_path.map_or_else(super::local::whisper_model_path, str::to_owned),
+            },
+            Some(Kind::FasterWhisper) if dir == Dir::Stt => {
+                Engine::FasterWhisper(super::local::FasterWhisper {
+                    model: row
+                        .model_id
+                        .strip_prefix("faster-whisper:")
+                        .filter(|m| !m.is_empty())
+                        .unwrap_or("small")
+                        .to_owned(),
+                    device: str_of(&config, "device").unwrap_or("auto").to_owned(),
+                    compute: str_of(&config, "computeType").map(str::to_owned),
+                })
+            }
+            Some(Kind::Kokoro) if dir == Dir::Tts => Engine::Kokoro {
+                voice: row
+                    .model_id
+                    .strip_prefix("kokoro:")
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned),
+            },
+            Some(Kind::Piper) if dir == Dir::Tts => Engine::Piper {
+                model_path: model_path.map_or_else(
+                    // Node's own default, `~` and all.
+                    || {
+                        format!(
+                            "~/.local/share/piper/voices/{}.onnx",
+                            row.model_id.strip_prefix("piper:").unwrap_or_default()
+                        )
+                    },
+                    str::to_owned,
+                ),
+            },
             Some(Kind::Compatible) => Engine::Compatible {
                 ep: self.endpoint_of(row).await?,
                 model: row.model_id.clone(),
@@ -1030,8 +1131,7 @@ impl Speech<'_> {
                 model: row.model_id.clone(),
                 extra: extra_body(row),
             },
-            Some(_) => Engine::Local,
-            None => {
+            _ => {
                 let what = if dir == Dir::Stt {
                     "speech-to-text"
                 } else {
@@ -1473,8 +1573,8 @@ impl Speech<'_> {
         )))
     }
 
-    /// One window of a live stream (the compatible engine without a realtime
-    /// socket): the WAV clip's text, non-speech removed.
+    /// One window of a windowed stream (an engine without a realtime
+    /// socket): the window's text, non-speech removed.
     pub(crate) async fn transcribe_window(
         &self,
         row: &ModelConfigRow,
@@ -1482,18 +1582,7 @@ impl Speech<'_> {
     ) -> Result<String, String> {
         let lang = self.language().await.map_err(|e| e.to_string())?;
         match self.engine_for(row, Dir::Stt).await? {
-            Engine::Compatible { ep, model, config } => {
-                if config
-                    .get("realtime")
-                    .and_then(|r| r.get("protocol"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|p| p != "off")
-                {
-                    return Err(format!(
-                        "Live transcription on {} needs its realtime socket, which this process does not serve yet; Node serves it.",
-                        row.name
-                    ));
-                }
+            Engine::Compatible { ep, model, .. } => {
                 let raw = Engine::compatible_post(
                     &ep,
                     &model,
@@ -1506,16 +1595,404 @@ impl Speech<'_> {
                     .trim()
                     .to_owned())
             }
-            Engine::Local => Err(LOCAL_NOT_SERVED.into()),
-            // ponytail: Mistral and OpenAI listen live over their realtime
-            // sockets (stt.ts `streamRealtimeWs`); not ported, so a stream on
-            // them fails with this message. Port with the live conversation.
-            Engine::OpenAi { .. } | Engine::Mistral { .. } => Err(format!(
-                "Live transcription on {} needs its realtime socket, which this process does not serve yet; Node serves it.",
-                row.name
+            // A conformant WAV: whisper.cpp reads it without ffmpeg.
+            Engine::Whisper { model_path } => {
+                Ok(
+                    super::local::whisper(&model_path, &pcm16k_mono_to_wav(pcm), &lang)
+                        .await?
+                        .text,
+                )
+            }
+            Engine::FasterWhisper(fw) => Ok(fw.send(&lang, pcm).await?.text),
+            _ => Err(format!(
+                "Model \"{}\" ({}/{}) is not a speech-to-text engine this install can run.",
+                row.name, row.provider, row.model_id
             )),
         }
     }
+
+    /// `warmSpeechEngines(req)`: a quarter second of silence through a local
+    /// Transcription engine, so its model is loaded before the first turn.
+    /// Cloud engines and speech servers are left alone; nothing is recorded.
+    pub(crate) async fn warm_up(&self, req: &SpeechReq<'_>) -> Result<(), String> {
+        let Ok(Ok(row)) = self.pick_for(Dir::Stt, req).await else {
+            return Ok(());
+        };
+        if row.provider != LOCAL_AUDIO {
+            return Ok(());
+        }
+        let lang = self.language().await.map_err(|e| e.to_string())?;
+        let engine = self.engine_for(&row, Dir::Stt).await?;
+        engine
+            .transcribe(&pcm16k_mono_to_wav(&[0u8; 8000]), "audio.wav", &lang)
+            .await
+            .map(|_| ())
+    }
+
+    /// The realtime socket of a live engine (`engine.live`), or `None` for
+    /// one that transcribes fixed windows. `silence_ms`: the pause that ends
+    /// a turn of the conversation (`NeMo` ends its utterances sooner).
+    pub(crate) async fn live_protocol(
+        &self,
+        row: &ModelConfigRow,
+        silence_ms: Option<f64>,
+    ) -> Result<Option<super::live::Protocol>, String> {
+        let lang = self.language().await.map_err(|e| e.to_string())?;
+        let speech = row.metadata.get("speech");
+        let streaming = speech
+            .and_then(|s| s.get("streamingModel"))
+            .and_then(Value::as_str)
+            .filter(|m| !m.is_empty());
+        Ok(match self.engine_for(row, Dir::Stt).await? {
+            Engine::Mistral { key, .. } => Some(super::live::mistral(
+                &mistral_base(),
+                &key,
+                streaming.unwrap_or("voxtral-mini-transcribe-realtime-2602"),
+            )),
+            Engine::OpenAi { key, .. } => Some(super::live::openai_cloud(
+                &openai_base(),
+                &key,
+                streaming.unwrap_or(&row.model_id),
+                &lang,
+            )),
+            Engine::Compatible { ep, model, config } => {
+                // Unset: `voice.endpointSilenceMs`, when it is usable.
+                let silence = if let Some(s) = silence_ms {
+                    Some(s)
+                } else {
+                    let c = crate::routes::settings::ctx(self.state)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let v = c
+                        .get("voice.endpointSilenceMs")
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let n = match &v {
+                        Value::Number(n) => n.as_f64(),
+                        Value::String(s) => s.trim().parse().ok(),
+                        _ => None,
+                    };
+                    n.filter(|n| n.is_finite() && *n > 0.0)
+                };
+                super::live::compatible(&ep, &model, &config, &lang, silence)?
+            }
+            _ => None,
+        })
+    }
+}
+
+/// `SpeechStream`: mono s16le PCM as it is generated. Dropping `chunks`
+/// stops the request behind it (`return()`); usage is recorded when the
+/// stream ends either way.
+pub(crate) struct SpeechStream {
+    pub(crate) sample_rate: u32,
+    pub(crate) chunks: tokio::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+}
+
+/// Where a stream's PCM comes from.
+enum Source {
+    /// A response body read as it arrives: raw samples or `speech.audio.delta` events.
+    Body {
+        res: reqwest::Response,
+        sse: bool,
+        carry: Vec<u8>,
+        pending: String,
+        ready: std::collections::VecDeque<Vec<u8>>,
+    },
+    /// A whole WAV's samples, handed over in one piece.
+    Once(Option<Vec<u8>>),
+}
+
+impl Source {
+    fn body(res: reqwest::Response) -> Self {
+        let sse = res
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|c| c.contains("text/event-stream"));
+        Self::Body {
+            res,
+            sse,
+            carry: vec![],
+            pending: String::new(),
+            ready: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// The next even-length piece of PCM (`evenPcm`), or `None` at the end.
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let Self::Body {
+            res,
+            sse,
+            carry,
+            pending,
+            ready,
+        } = self
+        else {
+            let Self::Once(once) = self else {
+                return Ok(None);
+            };
+            return Ok(once.take());
+        };
+        loop {
+            if let Some(raw) = ready.pop_front() {
+                let mut data = std::mem::take(carry);
+                data.extend_from_slice(&raw);
+                let even = data.len() & !1;
+                *carry = data.split_off(even);
+                if even > 0 {
+                    return Ok(Some(data));
+                }
+                continue;
+            }
+            let Some(chunk) = res.chunk().await.map_err(net_err)? else {
+                return Ok(None);
+            };
+            if chunk.is_empty() {
+                continue;
+            }
+            if !*sse {
+                ready.push_back(chunk.to_vec());
+                continue;
+            }
+            // compatible.ts `sseAudio`.
+            pending.push_str(&String::from_utf8_lossy(&chunk));
+            let sep = &*SSE_SEP;
+            while let Some(m) = sep.find(pending) {
+                let event = pending[..m.start()].to_owned();
+                pending.replace_range(..m.end(), "");
+                let data: String = event
+                    .split('\n')
+                    .map(|l| l.trim_end_matches('\r'))
+                    .filter_map(|l| l.strip_prefix("data:"))
+                    .map(str::trim)
+                    .collect();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                let Ok(parsed) = serde_json::from_str::<Value>(&data) else {
+                    continue; // a keep-alive comment or a partial frame
+                };
+                if let Some(e) = parsed.get("error").filter(|e| !e.is_null()) {
+                    let msg = e.as_str().map_or_else(
+                        || e["message"].as_str().unwrap_or("unknown error").to_owned(),
+                        str::to_owned,
+                    );
+                    return Err(format!("Speech synthesis failed: {msg}"));
+                }
+                let audio = parsed
+                    .get("audio")
+                    .filter(|a| !a.is_null())
+                    .or_else(|| parsed.get("delta"))
+                    .and_then(Value::as_str)
+                    .filter(|a| !a.is_empty());
+                if let Some(a) = audio {
+                    ready.push_back(super::telephony::node_base64(a).unwrap_or_default());
+                }
+            }
+        }
+    }
+}
+
+impl Engine {
+    /// `streamPcm` of an engine that streams, with its rate; `None` for the others.
+    async fn stream_pcm(&self, text: &str, voice: &Voice) -> Option<Result<(u32, Source), String>> {
+        match self {
+            Self::OpenAi { key, model, extra } => Some(
+                async {
+                    let target = cloud_url(&openai_base(), "/v1/audio/speech")?;
+                    let mut body = json!({
+                        "model": model, "input": text,
+                        "voice": voice.voice.as_deref().filter(|v| !v.is_empty()).unwrap_or("alloy"),
+                        "response_format": "pcm",
+                    });
+                    if let Some(i) = voice.instructions.as_deref().filter(|i| !i.is_empty()) {
+                        body["instructions"] = i.into();
+                    }
+                    if let Some(s) = voice
+                        .speed
+                        .filter(|s| *s != 0.0 && (*s - 1.0).abs() > f64::EPSILON)
+                    {
+                        body["speed"] = s.into();
+                    }
+                    spread(&mut body, extra);
+                    let res = send(
+                        http()
+                            .post(target.clone())
+                            .bearer_auth(key)
+                            .header("content-type", "application/json")
+                            .body(body.to_string()),
+                        &target,
+                    )
+                    .await?;
+                    if !res.status().is_success() {
+                        return Err(cloud_failure("OpenAI TTS", res).await);
+                    }
+                    Ok((24_000, Source::body(res)))
+                }
+                .await,
+            ),
+            Self::Compatible { ep, model, config }
+                if config.get("streams").is_some_and(|v| {
+                    !matches!(v, Value::Null | Value::Bool(false))
+                }) =>
+            {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let rate = config
+                    .get("sampleRate")
+                    .and_then(Value::as_f64)
+                    .map_or(24_000, |r| r as u32);
+                Some(
+                    async {
+                        let target = ep.url("/audio/speech")?;
+                        let mut body = speech_request_body(model, config, voice, text, "pcm");
+                        body["stream"] = true.into();
+                        let mut req = http().post(target.clone());
+                        for (k, v) in &ep.headers {
+                            req = req.header(k, v);
+                        }
+                        let res = send(
+                            req.header("content-type", "application/json")
+                                .body(body.to_string()),
+                            &target,
+                        )
+                        .await?;
+                        if !res.status().is_success() {
+                            return Err(failure("Speech synthesis", res).await);
+                        }
+                        Ok((rate, Source::body(res)))
+                    }
+                    .await,
+                )
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `streamSpeechWithLane(text, req)`: speech that can be played while the
+/// rest is generated. An engine that fails before its first audio falls to
+/// the backup; after it, the stream fails.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn stream_speech_with_lane(
+    state: &std::sync::Arc<crate::AppState>,
+    text: &str,
+    req: &SpeechReq<'_>,
+) -> Result<Result<SpeechStream, LaneError>, Failure> {
+    let sp = Speech::new(state)?;
+    let rows = match sp
+        .lane_rows(Dir::Tts, req, "Speech synthesis here uses the install's keys, which this account may not use; bind a local engine for it.")
+        .await?
+    {
+        Ok(r) => r,
+        Err(e) => return Ok(Err(e)),
+    };
+    let c = crate::routes::settings::ctx(state).await?;
+    let mut errors: Vec<String> = Vec::new();
+    for (index, row) in rows.into_iter().enumerate() {
+        if let Err(why) = sp.available(&row).await {
+            errors.push(format!("{}: {why}", row.name));
+            continue;
+        }
+        if let Some(why) = sp.refusal(&row, req.session).await? {
+            errors.push(format!("{}: {why}", row.name));
+            continue;
+        }
+        let attempt = async {
+            let formats: Vec<String> = speech::formats(&row)
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            let mut voice = sp
+                .voice_for_row(&c, &row, index, &SpeakReq::default())
+                .await?
+                .map_err(Fail::Said)?;
+            if voice.voice.as_deref().is_none_or(str::is_empty) {
+                voice.voice = speech::speech_config(&row)
+                    .get("voice")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
+            let engine = sp.engine_for(&row, Dir::Tts).await.map_err(Fail::Said)?;
+            let (rate, mut source) = if let Some(s) = engine.stream_pcm(text, &voice).await {
+                s.map_err(Fail::Said)?
+            } else {
+                if !formats.iter().any(|f| f == "wav") {
+                    return Err(Fail::Said(format!(
+                        "writes {} only; a live voice needs WAV or a PCM stream",
+                        formats.join("/")
+                    )));
+                }
+                let wav = engine
+                    .synthesize(text, &voice, "wav")
+                    .await
+                    .map_err(Fail::Said)?;
+                let (rate, pcm) = super::media::parse_wav(&wav).map_err(Fail::Said)?;
+                (rate, Source::Once(Some(pcm)))
+            };
+            // The first audio decides.
+            let first = source.next().await.map_err(Fail::Said)?;
+            Ok::<_, Fail>((rate, source, first))
+        };
+        match attempt.await {
+            Ok((sample_rate, mut source, first)) => {
+                if !errors.is_empty() {
+                    tracing::warn!(using = %row.name, failed = ?errors, "Speaking with the backup engine");
+                }
+                let (tx, chunks) = tokio::sync::mpsc::channel(4);
+                let state = std::sync::Arc::clone(state);
+                let (user, session) = (req.user.map(str::to_owned), req.session.map(str::to_owned));
+                let characters = text.encode_utf16().count();
+                tokio::spawn(async move {
+                    let mut next = first;
+                    let failed = loop {
+                        let Some(chunk) = next else { break false };
+                        // Nobody reads any more (`return()`): the request stops here.
+                        if tx.send(Ok(chunk)).await.is_err() {
+                            break false;
+                        }
+                        match source.next().await {
+                            Ok(n) => next = n,
+                            Err(e) => {
+                                let _ = tx.send(Err(e)).await;
+                                break true;
+                            }
+                        }
+                    };
+                    drop(source);
+                    if let Ok(sp) = Speech::new(&state) {
+                        let req = SpeechReq {
+                            user: user.as_deref(),
+                            session: session.as_deref(),
+                            ..SpeechReq::default()
+                        };
+                        let mut units = Map::new();
+                        units.insert(
+                            "characters".into(),
+                            (if failed { 0 } else { characters }).into(),
+                        );
+                        sp.record_usage(&row, false, &req, units, failed).await;
+                    }
+                });
+                return Ok(Ok(SpeechStream {
+                    sample_rate,
+                    chunks,
+                }));
+            }
+            Err(Fail::Db(f)) => return Err(f),
+            Err(Fail::Said(e)) => {
+                let mut units = Map::new();
+                units.insert("characters".into(), 0.into());
+                sp.record_usage(&row, false, req, units, true).await;
+                errors.push(format!("{}: {e}", row.name));
+            }
+        }
+    }
+    Ok(Err(LaneError::Failed(format!(
+        "Speech synthesis failed: {}",
+        errors.join("; ")
+    ))))
 }
 
 /// A lane attempt's failure: the engine's message, or the database.

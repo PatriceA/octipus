@@ -21,12 +21,12 @@ use super::media::{
 };
 use super::reply::ReplyPiece;
 
-fn repo() -> PathBuf {
+pub(super) fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
 /// Run `script` (an ES module) with Node's `tsx`, `input` on stdin; its stdout as JSON.
-fn node(script: &str, input: &Value) -> Value {
+pub(super) fn node(script: &str, input: &Value) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("parity.mts");
     std::fs::write(&file, script).unwrap();

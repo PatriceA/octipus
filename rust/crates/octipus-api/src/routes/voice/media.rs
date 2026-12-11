@@ -339,6 +339,26 @@ pub(crate) enum EndpointEvent {
     BargeIn,
 }
 
+/// `pcmToWav(pcm, sampleRate)`: mono s16le in a 44-byte WAV header.
+pub(crate) fn pcm_to_wav(pcm: &[u8], rate: u32) -> Vec<u8> {
+    let len = u32::try_from(pcm.len()).unwrap_or(u32::MAX);
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&36u32.wrapping_add(len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&rate.wrapping_mul(2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(pcm);
+    out
+}
+
 /// `pcmRms`.
 fn pcm_rms(pcm: &[u8]) -> f64 {
     let n = pcm.len() / 2;
@@ -406,6 +426,20 @@ impl Endpointer {
 
     pub(crate) const fn active(&self) -> bool {
         self.in_speech
+    }
+
+    /// `currentBytes`: how much of an utterance has been heard so far.
+    pub(crate) fn current_bytes(&self) -> usize {
+        if self.in_speech {
+            self.utterance.len() * EP_FRAME_BYTES
+        } else {
+            0
+        }
+    }
+
+    /// `current()`: the utterance so far.
+    pub(crate) fn current(&self) -> Vec<u8> {
+        self.utterance.concat()
     }
 
     fn reset(&mut self) {
