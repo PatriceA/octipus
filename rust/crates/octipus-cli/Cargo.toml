@@ -1,0 +1,32 @@
+[package]
+name = "octipus-cli"
+version = "0.1.0"
+description = "Operations subcommands of the octipus binary: process control, setup, doctor, backup, key rotation, embedding maintenance"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+octipus-core.workspace = true
+octipus-security = { path = "../octipus-security" }
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
+sqlx = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["process", "fs"] }
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+octipus-db.workspace = true
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+tempfile.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
