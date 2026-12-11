@@ -94,12 +94,17 @@ fn edit(b: &Map<String, Value>) -> Result<Edit<'_>, Failure> {
     })
 }
 
-/// `hashPassword`, when a (non-empty) password was given.
-fn password_hash(password: Option<&str>) -> Result<Option<String>, Failure> {
-    password
-        .filter(|p| !p.is_empty())
-        .map(|p| hash_password(p).map_err(|e| Failure::internal(e.to_string())))
-        .transpose()
+/// `hashPassword`, when a (non-empty) password was given. The hash is
+/// CPU-bound, so it runs on the blocking pool, not on a Tokio worker.
+async fn password_hash(password: Option<&str>) -> Result<Option<String>, Failure> {
+    let Some(password) = password.filter(|p| !p.is_empty()).map(str::to_owned) else {
+        return Ok(None);
+    };
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|e| Failure::internal(e.to_string()))?
+        .map(Some)
+        .map_err(|e| Failure::internal(e.to_string()))
 }
 
 async fn log(
@@ -163,7 +168,7 @@ pub(crate) async fn create(
         return Ok(error(StatusCode::BAD_REQUEST, message));
     }
     let db = state.db()?;
-    let hash = password_hash(e.password)?;
+    let hash = password_hash(e.password).await?;
     // A duplicate username is the unique index's error: Node's 500 too.
     let user = one(sqlx::query_scalar(AssertSqlSafe(format!(
         "INSERT INTO users AS u (username, email, password_hash, is_admin, is_active, deactivated_by, install_models)
@@ -221,7 +226,7 @@ pub(crate) async fn update(
     let Some((was_admin, _)) = before.filter(|(_, kind)| kind != "remote") else {
         return Ok(error(StatusCode::NOT_FOUND, "User not found"));
     };
-    let hash = password_hash(e.password)?;
+    let hash = password_hash(e.password).await?;
     // `Object.keys(updates)`, in the handler's order.
     let mut changes: Vec<&str> = [
         ("email", e.email.is_some()),
@@ -353,6 +358,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn password_hash_yields_the_worker_and_skips_empty() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let other_ran = AtomicBool::new(false);
+        let (hashed, ()) = tokio::join!(
+            async {
+                let hash = password_hash(Some("correct horse")).await;
+                (hash, other_ran.load(Ordering::SeqCst))
+            },
+            async { other_ran.store(true, Ordering::SeqCst) },
+        );
+        let (hash, ran_meanwhile) = hashed;
+        assert!(ran_meanwhile, "hashing blocked the only Tokio worker");
+        let hash = hash.unwrap().unwrap();
+        assert!(octipus_security::password::verify_password(
+            "correct horse",
+            &hash
+        ));
+        assert!(password_hash(Some("")).await.unwrap().is_none());
+        assert!(password_hash(None).await.unwrap().is_none());
     }
 
     #[test]
