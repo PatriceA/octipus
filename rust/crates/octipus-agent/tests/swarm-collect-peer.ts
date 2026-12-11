@@ -105,5 +105,6 @@ async function runScenario(s: Scenario): Promise<unknown[]> {
 const detached: unknown[][] = [];
 for (const s of input.detached) detached.push(await runScenario(s));
 
-console.log(JSON.stringify({ format, ledger, detached }));
-process.exit(0);
+// Exit only after the pipe drained: console.log + process.exit cuts
+// large output at the first pipe chunk (8192 bytes) under load.
+process.stdout.write(`${JSON.stringify({ format, ledger, detached })}\n`, () => process.exit(0));
