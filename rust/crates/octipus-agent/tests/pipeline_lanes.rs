@@ -174,9 +174,8 @@ struct Log {
     heavy_uses: usize,
     red_gates: usize,
     held_gates: usize,
-    /// First item-stage spawn: the `busyMs` outside load starts here, not at
-    /// fixture creation, so a slow Plan stage under host load cannot use it up.
-    busy_from: Option<Instant>,
+    /// Outside-load refusals already given per item (`busyRefusals`).
+    busy_refused: HashMap<String, u64>,
     /// The Implement node row (status, input, output) as the decision rerun saw it.
     rerun_node: Option<(String, Option<String>, Option<String>)>,
 }
@@ -284,17 +283,18 @@ impl Fx {
     }
 
     /// A stage worker as the agent manager runs it: the spawn takes a slot
-    /// under `agentCap` (leaving `keep_free_slots` free) atomically, and is
-    /// refused while `busyMs` of outside load lasts.
+    /// under `agentCap` (leaving `keep_free_slots` free) atomically. Outside
+    /// load refuses each item's first `busyRefusals` spawns: a count, not a
+    /// time window, so host load cannot change how many waits happen.
     async fn slot(&self, run: StageRun) -> StageResult {
         if let Some(cap) = self.meta["agentCap"].as_u64() {
             let mut l = self.log.lock().unwrap();
-            let busy = run.item.is_some()
-                && l.busy_from
-                    .get_or_insert_with(Instant::now)
-                    .elapsed()
-                    .as_millis()
-                    < u128::from(self.meta["busyMs"].as_u64().unwrap_or(0));
+            let busy = run.item.as_ref().is_some_and(|(id, _)| {
+                let given = l.busy_refused.entry(id.clone()).or_default();
+                let busy = *given < self.meta["busyRefusals"].as_u64().unwrap_or(0);
+                *given += u64::from(busy);
+                busy
+            });
             if busy || l.slots + 1 + run.keep_free_slots > usize::try_from(cap).unwrap() {
                 l.refusals += 1;
                 return StageResult::AtCapacity;
@@ -1864,8 +1864,8 @@ async fn unapproved_plan_starts_no_lane_until_signed_off_on_resume() {
     assert_eq!(manager.effects().log.lock().unwrap().plan_asks, 3);
 }
 
-/// Findings 5, 6, 11: every spawn is refused for 2.5 s (outside load),
-/// then the cap of 3 leaves room for two lane workers (one slot stays
+/// Findings 5, 6, 11: each item's first two spawns are refused (outside
+/// load, at least 6 refusals whatever the host load), then the cap of 3 leaves room for two lane workers (one slot stays
 /// free). Refusals wait in their lanes: the run never pauses, no step or
 /// node visit is spent on them, and no more than two workers run at once.
 /// Each refused lane retries on its own 500 ms `CAPACITY_BACKOFF` phase, so
@@ -1882,7 +1882,7 @@ async fn capacity_waits_spend_nothing_and_keep_a_slot_free() {
             ..item(t, lane(&[&format!("src/{t}.rs")]))
         })
         .collect();
-    let meta = json!({ "maxParallelItems": 3, "agentCap": 3, "busyMs": 2500 });
+    let meta = json!({ "maxParallelItems": 3, "agentCap": 3, "busyRefusals": 2 });
     let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
