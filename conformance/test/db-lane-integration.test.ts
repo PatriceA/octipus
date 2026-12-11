@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 // Exercise the real docker adapter in a child, with an isolated executable that
 // records argv. It cannot reach the host daemon or remove another lane's data.
-function run(source: string, lane: string, rows = '', id = '') {
+function run(source: string, lane: string, rows = '', id = '', fail = '') {
   const root = mkdtempSync(join(tmpdir(), 'db lane adapter '));
   try {
     const bin = join(root, 'bin');
@@ -19,6 +19,7 @@ function run(source: string, lane: string, rows = '', id = '') {
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.QA_LOG, JSON.stringify(args) + '\\n');
+if (args[0] === process.env.QA_FAIL) { process.stderr.write('injected docker failure'); process.exit(41); }
 if (args[0] === 'ps') process.stdout.write(process.env.QA_ROWS);
 if (args[0] === 'run') process.stdout.write((process.env.QA_ID || 'c0ffee123456') + '\\n');
 if (args[0] === 'port') process.stdout.write('127.0.0.1:54321\\n');
@@ -27,7 +28,7 @@ if (args[0] === 'exec') process.stdout.write('1\\n');
     const script = join(root, 'check.mts');
     writeFileSync(script, `import { removeStrayContainers, startDatabase } from ${JSON.stringify(new URL('../src/db.ts', import.meta.url).href)};\n${source}`);
     const result = spawnSync(process.execPath, [fileURLToPath(new URL('../node_modules/tsx/dist/cli.mjs', import.meta.url)), '--tsconfig', fileURLToPath(new URL('../../tsconfig.json', import.meta.url)), script], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, OCTIPUS_LANE_ID: lane, QA_LOG: log, QA_ROWS: rows, QA_ID: id },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, OCTIPUS_LANE_ID: lane, QA_LOG: log, QA_ROWS: rows, QA_ID: id, QA_FAIL: fail },
       encoding: 'utf8', timeout: 10000,
     });
     assert.equal(result.status, 0, `${result.error ?? ''}\n${result.stderr}`);
@@ -94,4 +95,30 @@ test('sweep never calls removal when inventory contains only another lane', () =
   const calls = run("removeStrayContainers(() => { throw new Error('foreign pid probe'); });", 'mine', 'foreign-id legacy theirs');
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], 'ps');
+});
+
+
+test('port discovery failure reaps the launched id before propagating the error', () => {
+  const calls = run("try { await startDatabase('octipus-cmp-node-42'); throw new Error('expected failure'); } catch (e) { if (!String(e).includes('injected docker failure')) throw e; }", 'mine', '', 'abcdef123456', 'port');
+  assert.deepEqual(calls.map((args) => args[0]), ['rm', 'run', 'port', 'rm']);
+  assert.deepEqual(calls.at(-1), ['rm', '-f', '-v', 'abcdef123456']);
+});
+
+test('failed launch propagates without guessing an id or starting readiness probes', () => {
+  const calls = run("try { await startDatabase('octipus-cmp-node-42'); throw new Error('expected failure'); } catch (e) { if (!String(e).includes('injected docker failure')) throw e; }", 'mine', '', '', 'run');
+  assert.deepEqual(calls.map((args) => args[0]), ['rm', 'run']);
+});
+
+test('full-length docker id remains intact in database handles and teardown', () => {
+  const id = 'a'.repeat(64);
+  const calls = run("const db = await startDatabase('octipus-cmp-node-42'); if (db.container !== 'a'.repeat(64) || db.psql[2] !== db.container) throw new Error('container handle drift'); db.stop();", 'mine', '', id);
+  assert.deepEqual(calls.at(-1), ['rm', '-f', '-v', id]);
+});
+
+test('teardown failure reports owned name and id without deleting a replacement by name', () => {
+  const calls = run("let diagnostic = ''; process.stderr.write = (chunk) => { diagnostic += chunk; return true; }; const db = await startDatabase('octipus-cmp-node-42'); db.stop(); if (!diagnostic.includes('could not remove octipus-cmp-node-mine-42 (abcdef123456)') || !diagnostic.includes('injected docker failure')) throw new Error('missing cleanup diagnostic');", 'mine', '', 'abcdef123456', 'rm');
+  assert.deepEqual(calls.filter((args) => args[0] === 'rm'), [
+    ['rm', '-f', '-v', 'octipus-cmp-node-mine-42'],
+    ['rm', '-f', '-v', 'abcdef123456'],
+  ]);
 });
