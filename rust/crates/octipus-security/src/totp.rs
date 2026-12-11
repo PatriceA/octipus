@@ -342,6 +342,73 @@ mod tests {
     }
 
     #[test]
+    fn qa_secret_byte_limits_are_inclusive_with_padded_and_unpadded_base32() {
+        // Fixed synthetic test data; exercise decoded byte limits rather than
+        // character counts, including both RFC 4648 storage forms.
+        for (size, accepted) in [(15, false), (16, true), (64, true), (65, false)] {
+            let secret = base32_encode(&vec![0x42; size]);
+            let padded = format!("{secret}{}", "=".repeat((8 - secret.len() % 8) % 8));
+            for encoded in [secret.clone(), secret.to_lowercase(), padded] {
+                let code = generate_code(&encoded, 59);
+                assert_eq!(code.is_some(), accepted, "decoded bytes: {size}");
+                if let Some(code) = code {
+                    assert!(verify_code(&encoded, &code, 59));
+                } else {
+                    assert!(!verify_code(&encoded, "000000", 59));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn qa_extreme_epochs_keep_the_current_step_inside_the_window() {
+        let secret = base32_encode(b"12345678901234567890");
+        for now in [0, 1, 29, 30, u64::MAX - 30, u64::MAX - 1, u64::MAX] {
+            let code = generate_code(&secret, now).unwrap();
+            assert!(verify_code(&secret, &code, now), "epoch {now}");
+        }
+    }
+
+    #[test]
+    fn qa_invalid_attempts_preserve_backups_and_totp_takes_precedence() {
+        let secret = base32_encode(b"12345678901234567890");
+        let code = generate_code(&secret, 59).unwrap();
+        let mut record = TotpRecord {
+            secret,
+            backup_codes: vec![code.clone(), "ABCDEFGH".into(), "IJKLMNOP".into()],
+        };
+        let original = record.clone();
+        for bad in ["", " ABCDEFGH", "ABCDEFGH ", "ABCDEFGH\n", "not-a-code"] {
+            assert_eq!(record.verify(bad, 59), TotpCheck::Invalid);
+            assert_eq!(record, original);
+        }
+        assert_eq!(record.verify(&code, 59), TotpCheck::Code);
+        assert_eq!(record, original, "TOTP must not consume a numeric backup");
+        assert_eq!(record.verify("abcdefgh", 59), TotpCheck::BackupCode);
+        assert_eq!(record.backup_codes, [code, "IJKLMNOP".into()]);
+        let consumed = record.clone();
+        assert_eq!(record.verify("ABCDEFGH", 59), TotpCheck::Invalid);
+        assert_eq!(record, consumed);
+    }
+
+    #[test]
+    fn qa_consumed_backup_stays_consumed_after_encrypted_storage() {
+        let key = record_key(b"synthetic-c11-test-master-key");
+        let mut record = TotpRecord {
+            secret: base32_encode(b"12345678901234567890"),
+            backup_codes: vec!["ABCDEFGH".into(), "IJKLMNOP".into()],
+        };
+        assert_eq!(record.verify("abcdefgh", 59), TotpCheck::BackupCode);
+        let column = record.encrypt(&key).unwrap();
+        let mut restored = TotpRecord::decrypt(&column, &key).unwrap();
+        assert_eq!(restored, record);
+        assert_eq!(restored.verify("ABCDEFGH", 59), TotpCheck::Invalid);
+        assert_eq!(restored.verify("ijklmnop", 59), TotpCheck::BackupCode);
+        assert!(restored.backup_codes.is_empty());
+        assert_eq!(restored.verify("287082", 59), TotpCheck::Code);
+    }
+
+    #[test]
     fn uri_component_encoding() {
         assert_eq!(encode_uri_component("a b/ä!*"), "a%20b%2F%C3%A4!*");
         assert_eq!(
