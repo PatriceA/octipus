@@ -1,0 +1,70 @@
+//! Plugin runtimes of the Octipus Rust backend (plan §5a, decision D6).
+//!
+//! - [`wasm`]: runtime `wasm`, components under `wasmtime`;
+//! - [`package`]: runtime `package`, a stdio server in the OS sandbox;
+//! - [`pack`]: content hash and reproducible `.tar.gz` of a package;
+//! - [`build`]: reproducible `wasm32-wasip2` builds of a plugin crate;
+//! - [`testing`]: the testing kit (fake host API, contract check);
+//! - [`authoring`]: `octipus plugin new|validate|pack|test`.
+
+pub mod build;
+mod mcp;
+pub mod pack;
+pub mod testing;
+pub mod wasm;
+
+use std::time::Duration;
+
+pub use mcp::Session;
+
+/// Why a plugin could not be loaded or did not answer.
+#[derive(Debug, thiserror::Error)]
+pub enum PluginError {
+    /// The manifest is not one this runtime runs.
+    #[error("{0}")]
+    Manifest(String),
+    /// The code could not be read or compiled.
+    #[error("{0}")]
+    Load(String),
+    /// The engine itself failed.
+    #[error("plugin engine: {0}")]
+    Engine(String),
+    /// The plugin ran out of fuel.
+    #[error("the plugin ran out of its compute budget (fuel)")]
+    OutOfFuel,
+    /// The plugin hit its memory cap.
+    #[error("the plugin exceeded its memory limit")]
+    OutOfMemory,
+    /// The plugin did not finish in time.
+    #[error("the plugin did not answer within {0:?}")]
+    Timeout(Duration),
+    /// The plugin crashed (a trap or a failed exit).
+    #[error("the plugin crashed: {0}")]
+    Crashed(String),
+    /// The plugin's answers broke the MCP stdio protocol.
+    #[error("{0}")]
+    Protocol(String),
+}
+
+impl PluginError {
+    fn engine(e: impl std::fmt::Display) -> Self {
+        Self::Engine(e.to_string())
+    }
+
+    /// A trap, sorted into fuel, memory or a crash.
+    fn trap(e: &wasmtime::Error, stderr: &str) -> Self {
+        match e.downcast_ref::<wasmtime::Trap>() {
+            Some(wasmtime::Trap::OutOfFuel) => Self::OutOfFuel,
+            // The store limiter refuses `memory.grow` past the cap as a trap.
+            _ if format!("{e:#}").contains("growing memory") => Self::OutOfMemory,
+            _ => {
+                let s = stderr.trim();
+                Self::Crashed(if s.is_empty() {
+                    format!("{e:#}")
+                } else {
+                    format!("{e:#}: {}", s.chars().take(2000).collect::<String>())
+                })
+            }
+        }
+    }
+}

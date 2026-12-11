@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "crates/octipus-models", "crates/octipus-agent", "crates/octipus-rag", "crates/octipus-tools", "crates/octipus-memory", "crates/octipus-artifacts", "crates/octipus-collab", "bin/octipus"]
+members = ["crates/octipus-core", "crates/octipus-db", "crates/octipus-security", "crates/octipus-api", "crates/octipus-mcp", "crates/octipus-models", "crates/octipus-agent", "crates/octipus-rag", "crates/octipus-tools", "crates/octipus-memory", "crates/octipus-artifacts", "crates/octipus-collab", "crates/octipus-plugins", "crates/octipus-plugin-sdk", "crates/octipus-plugins/fixtures/escape", "bin/octipus"]
 
 [workspace.package]
 edition = "2024"
@@ -59,3 +59,19 @@ pedantic = { level = "warn", priority = -1 }
 # them (see clippy.toml: allow-unwrap-in-tests / allow-expect-in-tests).
 unwrap_used = "deny"
 expect_used = "deny"
+
+# The wasm plugin runtime compiles components with Cranelift; unoptimised it
+# takes minutes per component in debug builds and tests. Optimise only the
+# compiler crates.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+[profile.dev.package.regalloc2]
+opt-level = 3
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+[profile.dev.package.wasmparser]
+opt-level = 3

@@ -1,0 +1,22 @@
+{
+  "name": "escape",
+  "version": "0.1.0",
+  "apiVersion": "1.0.0",
+  "title": "Escape",
+  "description": "Test fixture: tries to leave the wasm sandbox.",
+  "publisher": "Octipus tests",
+  "runtime": "wasm",
+  "entry": "escape.wasm",
+  "tools": {
+    "read_file": { "effect": "read", "description": "Read a file" },
+    "write_file": { "effect": "write", "description": "Write a file" },
+    "http": { "effect": "read", "description": "One HTTP request through wasi:http" },
+    "tcp": { "effect": "read", "description": "Open a TCP socket" },
+    "spin": { "effect": "read", "description": "Loop forever" },
+    "alloc": { "effect": "read", "description": "Allocate memory" },
+    "env": { "effect": "read", "description": "List the environment" },
+    "host": { "effect": "write", "description": "Call the host API" }
+  },
+  "host": ["notes:write"],
+  "network": ["example.com"]
+}
