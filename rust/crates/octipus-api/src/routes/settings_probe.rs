@@ -383,7 +383,8 @@ fn probe(
             ),
         ));
     }
-    let custom = match command {
+    // Node's `command ? … : undefined`: an empty command is no check.
+    let custom = match command.filter(|c| !c.is_empty()) {
         Some(cmd) => Some(run(cmd).map_err(|e| (error_text(&e), checks.clone()))?),
         None => None,
     };

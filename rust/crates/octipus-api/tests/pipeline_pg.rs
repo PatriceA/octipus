@@ -7883,6 +7883,63 @@ async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity(
     );
 }
 
+/// Item C4 (d9d25684) review: a credential binding is authorized and read
+/// from one vault row; its allowed tools refuse or admit the readiness check.
+#[tokio::test]
+async fn readiness_credentials_follow_the_vault_row_acl() {
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let home_dir = home.path().to_str().unwrap().to_owned();
+    let w = World::new(
+        pool,
+        &[
+            ("MASTER_KEY", "vault-test-master-key-0123456789abcdef"),
+            ("HOME", &home_dir),
+        ],
+    );
+    seed(&w).await;
+    w.session("tok-acl-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer tok-acl-admin")];
+    let (status, created, kind) = w
+        .call_json(
+            "POST",
+            "/api/vault",
+            &admin,
+            &json!({"name": "probe-key", "value": "s3", "credentialType": "api_key", "allowedTools": ["execution-environment"]}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{created}");
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let uri = "/api/settings/execution-environments/acl-probe";
+    let profile = json!({"id": "acl-probe", "name": "Probe", "userId": ADMIN, "backend": "host", "roots": [root],
+        "credentials": [{"variable": "PROBE_TOKEN", "secret": "probe-key"}]});
+    let (status, response, kind) = w.call_json("PUT", uri, &admin, &profile).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let test = format!("{uri}/test");
+    let (_, ready, _) = w.call_json("POST", &test, &admin, &json!({})).await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    let id = created["id"].as_str().unwrap();
+    let (status, patched, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/vault/{id}"),
+            &admin,
+            &json!({"allowedAgents": ["other-agent"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    let (status, refused, kind) = w.call_json("POST", &test, &admin, &json!({})).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{refused}");
+    assert_eq!(refused["status"], "unreachable", "{refused}");
+    assert!(
+        refused["summary"]
+            .as_str()
+            .unwrap()
+            .contains("not permitted for execution environments")
+    );
+}
+
 /// Item C4 (d9d25684): the readiness check of an enabled host environment
 /// and the write probe of an enabled maintenance runtime run natively, in
 /// the saved folder, and leave no probe file behind.
@@ -7928,6 +7985,13 @@ async fn enabled_runtime_probes_run_natively() {
     );
     assert_eq!(ready["checks"][2]["passed"], true);
     assert!(ready.get("inventory").is_none() && ready.get("result").is_none());
+    // Node's `command ? … : undefined`: an empty command runs no check.
+    let (_, empty, _) = w
+        .call_json("POST", &test, &admin, &json!({"command": ""}))
+        .await;
+    assert_eq!(empty["status"], "ready", "{empty}");
+    assert_eq!(empty["checks"], ready["checks"]);
+    assert!(empty.get("result").is_none());
     let (_, passing, _) = w
         .call_json(
             "POST",
