@@ -1047,3 +1047,117 @@ fn manifest_copy_matches_node() {
         serde_json::from_str(include_str!("../src/local_engine/manifest.json")).unwrap();
     assert_eq!(ours, serde_json::from_str::<Value>(&raw).unwrap());
 }
+
+#[tokio::test]
+async fn cancelled_upgrade_marks_job_failed_and_wakes_waiters() {
+    if !supported() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = EnginePaths::new(tmp.path().join("models"));
+    std::fs::create_dir_all(paths.engines_root()).unwrap();
+    std::fs::write(
+        paths.engines_root().join("active.json"),
+        r#"{"tag":"b1","variant":"cpu"}"#,
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (requested, request_seen) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        requested.send(line).unwrap();
+        // Hold the response until the caller is cancelled.
+        std::future::pending::<()>().await;
+    });
+    let engine = LocalEngine::new(paths, None);
+    let installer = Installer::new(engine, Arc::new(FakeRows::default()), sources(&base));
+    let updating = installer.clone();
+    let upgrade = tokio::spawn(async move { updating.upgrade_if_needed().await });
+    let request = tokio::time::timeout(Duration::from_secs(10), request_seen).await;
+    // Always reap both tasks before asserting, including handshake failure.
+    if request.is_err() {
+        upgrade.abort();
+        server.abort();
+        let _ = upgrade.await;
+        let _ = server.await;
+        panic!("upgrade did not request the release");
+    }
+    let request = request.unwrap().unwrap();
+    let job = installer.job().unwrap();
+    let mut waiter = Box::pin(installer.wait());
+    let pending = std::future::poll_fn(|cx| {
+        std::task::Poll::Ready(std::future::Future::poll(waiter.as_mut(), cx).is_pending())
+    })
+    .await;
+    upgrade.abort();
+    let cancelled = upgrade.await.unwrap_err().is_cancelled();
+    server.abort();
+    let _ = server.await;
+    let finished = tokio::time::timeout(Duration::from_secs(5), waiter).await;
+    let removed = installer.remove().await;
+    assert!(request.contains("/releases/tags/"));
+    assert!(pending, "wait must stay pending during the upgrade");
+    assert!(cancelled);
+    let failed = finished.expect("cancel must wake install waiters").unwrap();
+    assert_eq!(failed.id, job.id);
+    assert_eq!(failed.stage, Stage::Error);
+    assert_eq!(failed.error.as_deref(), Some("The install was cancelled"));
+    assert_eq!(failed.status_text, "Install failed");
+    assert!(failed.finished_at.is_some());
+    assert!(
+        removed.is_ok(),
+        "cancel must free the install lock: {removed:?}"
+    );
+    assert!(installer.job().is_none());
+}
+
+#[tokio::test]
+async fn cancelled_stop_while_releases_start_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engine = LocalEngine::new(EnginePaths::new(tmp.path().join("models")), None);
+    let stopping = engine.clone();
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let stop = tokio::spawn(async move {
+        stopping
+            .stop_while(async move {
+                entered.send(()).unwrap();
+                std::future::pending::<()>().await;
+            })
+            .await;
+    });
+    ready.await.unwrap();
+    let mut start = Box::pin(engine.ensure("embeddinggemma-2"));
+    let pending = std::future::poll_fn(|cx| {
+        std::task::Poll::Ready(std::future::Future::poll(start.as_mut(), cx).is_pending())
+    })
+    .await;
+    // Invalid input is refused even while a valid start waits on removal.
+    let invalid = engine.ensure("missing-model").await;
+    stop.abort();
+    let cancelled = stop.await.unwrap_err().is_cancelled();
+    let resumed = if pending {
+        Some(tokio::time::timeout(Duration::from_secs(5), start).await)
+    } else {
+        None
+    };
+    engine.stop().await;
+    assert!(pending, "start must wait until stop_while finishes");
+    assert!(cancelled);
+    assert_eq!(
+        invalid.unwrap_err(),
+        "Unknown local embedding model \"missing-model\""
+    );
+    let error = resumed
+        .unwrap()
+        .expect("cancel must release start lock")
+        .unwrap_err();
+    assert!(
+        error.starts_with("The local embedding engine is not installed."),
+        "{error}"
+    );
+    assert!(!engine.status().running);
+}
