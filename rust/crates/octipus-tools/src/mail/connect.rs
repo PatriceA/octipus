@@ -11,7 +11,7 @@ use std::time::Duration;
 use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
 use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 use super::{
@@ -137,15 +137,19 @@ impl<S: Io> Pop3Client<S> {
         }
     }
 
-    async fn line(&mut self, buf: &mut Vec<u8>) -> Result<(), String> {
-        let n = tokio::time::timeout(self.timeout, self.s.read_until(b'\n', buf))
+    /// One line of at most `budget` bytes; reading stops one byte past it,
+    /// so a server that never sends a line break cannot grow `buf`.
+    async fn line(&mut self, buf: &mut Vec<u8>, budget: usize) -> Result<(), String> {
+        let cap = u64::try_from(budget).unwrap_or(u64::MAX).saturating_add(1);
+        let mut capped = (&mut self.s).take(cap);
+        let n = tokio::time::timeout(self.timeout, capped.read_until(b'\n', buf))
             .await
             .map_err(|_| "The server stopped answering".to_owned())?
             .map_err(|e| e.to_string())?;
         if n == 0 {
             return Err("The connection closed".into());
         }
-        if buf.len() > self.max {
+        if buf.len() > budget {
             return Err("The message is too large".into());
         }
         Ok(())
@@ -154,7 +158,7 @@ impl<S: Io> Pop3Client<S> {
     /// The status line, and for a multi-line `+OK` the dot-unstuffed body.
     async fn read(&mut self, multi: bool) -> Result<(String, Vec<u8>), String> {
         let mut first = Vec::new();
-        self.line(&mut first).await?;
+        self.line(&mut first, self.max).await?;
         let status = String::from_utf8_lossy(&first)
             .trim_end_matches(['\r', '\n'])
             .to_owned();
@@ -162,7 +166,9 @@ impl<S: Io> Pop3Client<S> {
         if multi && status.starts_with("+OK") {
             loop {
                 let mut l = Vec::new();
-                self.line(&mut l).await?;
+                // The rest of the allowance, plus room for ".\r\n" and a stuffing dot.
+                self.line(&mut l, self.max.saturating_sub(body.len()) + 3)
+                    .await?;
                 if l == b".\r\n" {
                     break;
                 }
@@ -498,6 +504,35 @@ mod tests {
             aggregate.read(true).await.unwrap_err(),
             "The message is too large"
         );
+    }
+
+    /// A server streaming bytes without a line break, in the status line or
+    /// in a body, is cut off at the limit instead of filling memory.
+    #[tokio::test]
+    async fn pop3_unterminated_stream_stops_at_the_limit() {
+        for head in [b"".as_slice(), b"+OK\r\nfirst\r\n".as_slice()] {
+            let (client, mut peer) = tokio::io::duplex(4096);
+            let head = head.to_vec();
+            let feeder = tokio::spawn(async move {
+                let chunk = [b'x'; 1024];
+                let mut sent = peer.write_all(&head).await;
+                while sent.is_ok() {
+                    sent = peer.write_all(&chunk).await;
+                }
+            });
+            // Unbounded, the read would only end at the 2 s timeout.
+            let mut client = Pop3Client {
+                s: BufReader::new(client),
+                timeout: Duration::from_secs(2),
+                max: 64 * 1024,
+            };
+            assert_eq!(
+                client.read(true).await.unwrap_err(),
+                "The message is too large"
+            );
+            drop(client);
+            feeder.await.unwrap();
+        }
     }
 
     #[tokio::test]
