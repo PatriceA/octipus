@@ -17,6 +17,8 @@ mod live;
 mod local;
 mod talk;
 pub use local::stop_workers as stop_speech_workers;
+#[cfg(test)]
+mod conversation_parity;
 mod media;
 mod media_call;
 #[cfg(test)]

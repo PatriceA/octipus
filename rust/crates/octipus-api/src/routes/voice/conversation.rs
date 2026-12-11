@@ -721,30 +721,35 @@ impl Conversation {
                 .unwrap_or(2)
                 .max(2);
         let mut first = true;
+        // Node cuts each chunk its fetch hands over, so its frames follow
+        // the transport; here they are whole 200 ms frames, the rest last.
         let mut whole: Vec<u8> = vec![];
+        let mut emit_frames = |g: &mut Inner, pending: &mut Vec<u8>, all: bool| {
+            let cut = if all {
+                pending.len()
+            } else {
+                pending.len() - pending.len() % frame
+            };
+            for part in pending.drain(..cut).as_slice().chunks(frame) {
+                self.emit(g, part.to_vec(), rate, "pcm", first.then_some(text), None);
+                first = false;
+            }
+        };
         while let Some(chunk) = stream.chunks.recv().await {
             let chunk = chunk?;
             let mut g = self.lock();
             if epoch != g.epoch || g.closed {
                 return Ok(());
             }
-            if self.options.wav {
-                whole.extend_from_slice(&chunk);
-                continue;
-            }
-            for part in chunk.chunks(frame) {
-                self.emit(
-                    &mut g,
-                    part.to_vec(),
-                    rate,
-                    "pcm",
-                    first.then_some(text),
-                    None,
-                );
-                first = false;
+            whole.extend_from_slice(&chunk);
+            if !self.options.wav {
+                emit_frames(&mut g, &mut whole, false);
             }
         }
         let mut g = self.lock();
+        if !self.options.wav && epoch == g.epoch && !g.closed {
+            emit_frames(&mut g, &mut whole, true);
+        }
         if self.options.wav && !whole.is_empty() && epoch == g.epoch && !g.closed {
             let len = whole.len();
             self.emit(

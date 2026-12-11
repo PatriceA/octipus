@@ -191,7 +191,7 @@ async fn run(
         .await
         .map_err(|e| e.to_string())??;
     Ok((
-        used["row"]["name"].as_str().unwrap_or_default().to_owned(),
+        used["model"].as_str().unwrap_or_default().to_owned(),
         used["bound"].as_str().unwrap_or_default().to_owned(),
     ))
 }
