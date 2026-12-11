@@ -44,7 +44,6 @@ mod rank;
 
 use rank::{Zone, note_zone, resolve_tz};
 use space::SpaceScope;
-pub(crate) use space::TouchesNote;
 
 /// `Date.toISOString` of a timestamp column.
 macro_rules! iso {
@@ -209,37 +208,17 @@ async fn line_todo(db: &PgPool, id: &str) -> bool {
 }
 
 /// A task request acting in a space that Node answers: a read (the
-/// quick-add parse is one), and a write that needs a space note Rust cannot
-/// write ([`TouchesNote`], put on the request by the hand-over): a link that
-/// makes a new note, and the status of a to-do made from a note line while
-/// the space's live notes are Node's (`space_notes` unset). The other
-/// writes, note links included, are [`space`]'s.
-pub(crate) async fn node_scope(
-    native: &crate::pipeline::Native,
-    method: &Method,
-    path: &str,
-    principal: &Principal,
-    touches: Option<&TouchesNote>,
-) -> bool {
+/// quick-add parse is one). The writes are [`space`]'s; those that touch a
+/// space note Node owns call Node's notes API as the caller.
+pub(crate) fn node_scope(method: &Method, path: &str, principal: &Principal) -> bool {
     let Some(rest) = path
         .strip_prefix("/api/tasks")
         .filter(|r| r.is_empty() || r.starts_with('/'))
     else {
         return false;
     };
-    if !matches!(principal.workspace, Some(Workspace::Shared { .. })) {
-        return false;
-    }
-    if *method == Method::GET || rest == "/parse" {
-        return true;
-    }
-    match touches {
-        None => false,
-        Some(TouchesNote::NewNote) => true,
-        Some(TouchesNote::Status(id)) => {
-            native.space_notes.get().is_none() && line_todo(&native.db, id).await
-        }
-    }
+    matches!(principal.workspace, Some(Workspace::Shared { .. }))
+        && (*method == Method::GET || rest == "/parse")
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

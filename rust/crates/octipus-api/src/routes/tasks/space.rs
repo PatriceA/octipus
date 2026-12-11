@@ -9,10 +9,12 @@
 //! The note links are written here too (`linkNote`, `unlinkNote`, a to-do
 //! made with a link, in the space's note scope), and the tick of a to-do's
 //! note line goes through this front's live document hub
-//! ([`crate::routes::notes_space::LineWriter`]). Node keeps in a space
-//! ([`super::node_scope`]): the reads, the quick-add parse, a link that
-//! makes a new note (`newNoteFor`: a space note save), and the status of a
-//! note line's to-do while the live notes are Node's.
+//! ([`crate::routes::notes_space::LineWriter`]) once it owns the space's
+//! notes. While Node owns them, the two note writes a task write makes are
+//! Node's, called as the caller ([`node_note_for`], [`node_heal`]): Rust has
+//! no space note save, and cannot merge into a document Node holds open.
+//! Node keeps in a space ([`super::node_scope`]) only the reads and the
+//! quick-add parse.
 
 use std::collections::HashSet;
 
@@ -25,6 +27,7 @@ use crate::AppState;
 use crate::gateway::Gateway;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Workspace};
+use crate::proxy::Caller;
 use crate::routes::notes_space::LineWriter;
 use crate::routes::rooms::event_message;
 use crate::routes::spaces::{self, Membership, Read, Refusal, Sp};
@@ -90,7 +93,18 @@ impl SpaceScope {
         } else {
             None
         };
-        let lines = crate::collab_host::docs(state).await.map(|docs| {
+        // The hub writes space notes only once it owns them (`space_notes`:
+        // notes and gateway dark); before, Node's hub may hold them open.
+        let owns = state
+            .native
+            .as_ref()
+            .is_some_and(|n| n.space_notes.get().is_some());
+        let docs = if owns {
+            crate::collab_host::docs(state).await
+        } else {
+            None
+        };
+        let lines = docs.map(|docs| {
             let folders = guest.as_ref().map(|g| g.folders.clone());
             LineWriter::new(&sp, docs, (id, &user.id, role, *archived), folders)
         });
@@ -355,31 +369,41 @@ async fn task_changed(
     Ok(())
 }
 
-/// What a task write carries that decides, in a space, whether Node answers
-/// it ([`super::node_scope`]); put on the request by the hand-over, which
-/// buffered its body.
-#[derive(Clone)]
-pub(crate) enum TouchesNote {
-    /// A link that makes a new note (`{ title }`: a space note save).
-    NewNote,
-    /// A status change of this to-do: Node's when it was made from a note line.
-    Status(String),
-}
-
-/// [`TouchesNote`] of a task write (`rest` follows `/api/tasks`).
-pub(crate) fn touches_note(method: &Method, rest: &str, body: &[u8]) -> Option<TouchesNote> {
-    let parts: Vec<&str> = rest.split('/').skip(1).collect();
-    let has = |key: &str| {
-        serde_json::from_slice::<Value>(body)
-            .ok()
-            .is_some_and(|b| b.get(key).is_some())
-    };
-    match (method, parts.as_slice()) {
-        (&Method::POST, [_, "notes"]) if has("title") => Some(TouchesNote::NewNote),
-        (&Method::PATCH, [id]) if *id != "lists" && has("status") => {
-            Some(TouchesNote::Status((*id).to_owned()))
+/// `syncNoteLines` while Node owns the space's notes: the ticks this
+/// write owed its note lines (`pending_checked`, set by
+/// [`super::note_lines::sync`] without a writer) are made by Node as the
+/// caller opening each note (`GET /api/notes/{id}` runs `healNoteLines`
+/// through Node's live hub). Never fails the write: a tick Node could not
+/// make stays owed, as in Node.
+pub(super) async fn node_heal(state: &AppState, caller: &Caller, db: &PgPool, task: &str) {
+    let notes: Vec<String> = match sqlx::query_scalar(
+        "SELECT note_id::text FROM task_note_links
+          WHERE task_id = $1::uuid AND anchor IS NOT NULL AND pending_checked IS NOT NULL",
+    )
+    .bind(task)
+    .fetch_all(db)
+    .await
+    {
+        Ok(notes) => notes,
+        Err(err) => {
+            tracing::warn!(%err, task_id = task, "The owed note lines of a to-do were not read");
+            return;
         }
-        _ => None,
+    };
+    for note in notes {
+        match state
+            .upstream
+            .call(caller, Method::GET, &format!("/api/notes/{note}"), None)
+            .await
+        {
+            Ok((status, _)) if status.is_success() => {}
+            Ok((status, _)) => {
+                tracing::warn!(%status, task_id = task, note_id = note, "Node did not open the note: its line tick stays owed");
+            }
+            Err(err) => {
+                tracing::warn!(%err, task_id = task, note_id = note, "Node did not open the note: its line tick stays owed");
+            }
+        }
     }
 }
 
@@ -437,67 +461,5 @@ mod tests {
             Err(Fail::Space("archived", _))
         ));
         assert!(editor.can("read").is_ok());
-    }
-
-    #[test]
-    fn note_marker_uses_top_level_keys_and_exact_write_paths() {
-        // Even a null title must reach Node's validator; nested keys must not.
-        for body in [br#"{"title":null}"#.as_slice(), br#"{"title":""}"#] {
-            assert!(matches!(
-                touches_note(&Method::POST, "/task/notes", body),
-                Some(TouchesNote::NewNote)
-            ));
-        }
-        for body in [
-            b"".as_slice(),
-            b"{",
-            b"null",
-            b"[]",
-            br#"{"metadata":{"title":"x","status":"done"}}"#,
-        ] {
-            assert!(touches_note(&Method::POST, "/task/notes", body).is_none());
-            assert!(touches_note(&Method::PATCH, "/task", body).is_none());
-        }
-        for (method, path) in [
-            (Method::GET, "/task"),
-            (Method::PUT, "/task"),
-            (Method::PATCH, "/task/comments"),
-            (Method::POST, "/task/notes-extra"),
-        ] {
-            assert!(touches_note(&method, path, br#"{"title":"x","status":"done"}"#).is_none());
-        }
-        assert!(
-            matches!(touches_note(&Method::PATCH, "/task", br#"{"status":null}"#), Some(TouchesNote::Status(id)) if id == "task")
-        );
-    }
-
-    #[test]
-    fn note_touching_writes_are_marked() {
-        let post = Method::POST;
-        // Links, unlinks and to-dos made with a link are native.
-        assert!(
-            touches_note(
-                &post,
-                "",
-                br#"{"title":"a","noteId":"x","noteAnchor":"abcdef"}"#
-            )
-            .is_none()
-        );
-        assert!(touches_note(&post, "", br#"{"title":"a"}"#).is_none());
-        assert!(touches_note(&post, "/abc/notes", br#"{"noteId":"x"}"#).is_none());
-        assert!(touches_note(&Method::DELETE, "/abc/notes/def", b"").is_none());
-        // A link that makes a new note is Node's.
-        assert!(matches!(
-            touches_note(&post, "/abc/notes", br#"{"title":"Plan"}"#),
-            Some(TouchesNote::NewNote)
-        ));
-        assert!(touches_note(&Method::DELETE, "/abc/notes", br#"{"title":"Plan"}"#).is_none());
-        assert!(matches!(
-            touches_note(&Method::PATCH, "/abc", br#"{"status":"done"}"#),
-            Some(TouchesNote::Status(id)) if id == "abc"
-        ));
-        assert!(touches_note(&Method::PATCH, "/abc", br#"{"title":"x"}"#).is_none());
-        assert!(touches_note(&Method::PATCH, "/lists", br#"{"status":"x"}"#).is_none());
-        assert!(touches_note(&post, "/abc/comments", br#"{"body":"x"}"#).is_none());
     }
 }

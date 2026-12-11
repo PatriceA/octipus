@@ -342,12 +342,15 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             }
             Group::Artifacts => artifacts::to_node(native, &parts.method, &rest, &bytes).await,
         };
-    // What decides, once the workspace is known, whether a task write in a
-    // space is Node's (`tasks::node_scope`).
-    if matches!(group, Group::Tasks)
-        && let Some(touches) = tasks::space::touches_note(&parts.method, &rest, &bytes)
-    {
-        parts.extensions.insert(touches);
+    // A space task write calls Node's notes as its caller while Node owns
+    // the space's notes (`tasks::space`).
+    if matches!(group, Group::Tasks) {
+        let peer = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|axum::extract::ConnectInfo(a)| a.ip());
+        let caller = crate::proxy::Caller::of(&parts.headers, peer);
+        parts.extensions.insert(caller);
     }
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);

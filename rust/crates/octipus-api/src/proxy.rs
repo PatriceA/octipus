@@ -123,6 +123,86 @@ impl Upstream {
     }
 }
 
+/// Deadline of a [`Upstream::call`]: a native route waits on it before it
+/// answers, so it must end.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The headers of a request as Node should see them (cookies, bearer token,
+/// workspace and CSRF headers included), kept for the calls a native route
+/// makes to Node as its caller ([`Upstream::call`]). Put on the request by
+/// the hand-over, which knows the TCP peer.
+#[derive(Clone)]
+pub(crate) struct Caller(HeaderMap);
+
+impl Caller {
+    pub(crate) fn of(headers: &HeaderMap, peer: Option<IpAddr>) -> Self {
+        let mut headers = headers.clone();
+        // The call carries its own body, and reads a plain one.
+        for name in [
+            header::CONTENT_LENGTH,
+            header::CONTENT_TYPE,
+            header::ACCEPT_ENCODING,
+        ] {
+            headers.remove(name);
+        }
+        let host = headers.get(header::HOST).cloned();
+        forwarded_request_headers(&mut headers, host, peer, None);
+        Self(headers)
+    }
+}
+
+impl Upstream {
+    /// `method path` on Node as `caller`, with a JSON `body`: Node's status
+    /// and JSON reply (`null` when empty or not JSON), or why it failed.
+    pub(crate) async fn call(
+        &self,
+        caller: &Caller,
+        method: axum::http::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(StatusCode, serde_json::Value), String> {
+        use http_body_util::BodyExt;
+        let path = Uri::try_from(path).map_err(|err| error_chain(&err))?;
+        let uri = self.uri_for(&path).map_err(|err| error_chain(&err))?;
+        let mut headers = caller.0.clone();
+        let body = match body {
+            Some(b) => {
+                headers.insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        let mut req = Request::new(body);
+        *req.method_mut() = method;
+        *req.uri_mut() = uri;
+        *req.headers_mut() = headers;
+        let exchange = async {
+            let res = self
+                .client
+                .request(req)
+                .await
+                .map_err(|err| error_chain(&err))?;
+            let status = res.status();
+            let bytes = res
+                .into_body()
+                .collect()
+                .await
+                .map_err(|err| error_chain(&err))?
+                .to_bytes();
+            Ok((
+                status,
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+            ))
+        };
+        tokio::time::timeout(CALL_TIMEOUT, exchange)
+            .await
+            .map_err(|_| "timed out".to_owned())?
+    }
+}
+
 /// Forward `req` to Node and return its answer.
 pub(crate) async fn forward(state: Arc<AppState>, mut req: Request) -> Response {
     let peer = req

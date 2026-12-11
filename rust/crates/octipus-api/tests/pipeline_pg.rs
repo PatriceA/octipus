@@ -12712,32 +12712,48 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         (StatusCode::NOT_FOUND, json!({ "error": "Link not found" }))
     );
 
-    // Node keeps the reads, a link that makes a new (space) note, and the
-    // status of a note line's to-do while the live notes are Node's (`notes`
-    // is not dark here).
+    // Node keeps the reads and the quick-add parse.
     let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
     let (s, _, kind, _) = w.call("GET", "/api/tasks", &bob).await;
     assert_eq!((s, kind), proxied);
-    for (method, uri, body) in [
-        (
-            "POST",
-            "/api/tasks/parse".to_owned(),
-            json!({ "text": "x" }),
-        ),
-        (
-            "POST",
-            format!("/api/tasks/{PLAIN}/notes"),
-            json!({ "title": "A new note" }),
-        ),
-        (
+    let (s, _, kind) = w
+        .call_json("POST", "/api/tasks/parse", &bob, &json!({ "text": "x" }))
+        .await;
+    assert_eq!((s, kind), proxied);
+    // The note writes Node owns (`notes` is not dark here) are this front's
+    // task writes calling Node as the caller; Node is down in this world.
+    // A line's status is written and its tick owed, as Node's own fallback.
+    let (s, body, kind) = w
+        .call_json(
             "PATCH",
-            format!("/api/tasks/{LINE}"),
-            json!({ "status": "done" }),
-        ),
-    ] {
-        let (s, _, kind) = w.call_json(method, &uri, &bob, &body).await;
-        assert_eq!((s, kind), proxied, "{method} {uri}");
-    }
+            &format!("/api/tasks/{LINE}"),
+            &bob,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind, body["status"].as_str()),
+        (StatusCode::OK, None, Some("done"))
+    );
+    let owed: Option<bool> =
+        sqlx::query_scalar("SELECT pending_checked FROM task_note_links WHERE task_id = $1::uuid")
+            .bind(LINE)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(owed, Some(true), "the tick is owed while Node is down");
+    // A link that makes a new note cannot save it: no link is made.
+    let before = link_count(PLAIN.to_owned()).await;
+    let (s, _, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &bob,
+            &json!({ "title": "A new note" }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
+    assert_eq!(link_count(PLAIN.to_owned()).await, before);
     // A status change of a to-do not made from a line is this front's.
     let (s, body, kind) = w
         .call_json(
@@ -12812,6 +12828,287 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         assert_eq!((s, kind), proxied, "{method} {uri}");
     }
     drop(sockets);
+    server.abort();
+    let _ = server.await;
+    pool.close().await;
+}
+
+/// The two note writes of a space task write while Node owns the space's
+/// notes (3j-3b-8f): a link that makes a new note saves it through Node's
+/// `POST /api/notes` (`newNoteFor`'s input, the next name on `exists`, a
+/// refusal answered as Node answers it), and a line to-do's status has Node
+/// make the owed tick by opening the note (`GET /api/notes/{id}`,
+/// `healNoteLines`). Both are called as the caller, with the front's own
+/// forwarding headers. A stand-in Node records the calls and plays Node's
+/// part on the database.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One stand-in Node, both bridged writes.
+async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
+    use std::sync::Mutex;
+    const PLAIN: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
+    const LINE: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
+    const NOTE: &str = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
+    type Seen = Arc<Mutex<Vec<Value>>>;
+    let (_pg, pool) = start().await;
+    let seen: Seen = Arc::default();
+
+    // The stand-in Node.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    let header = |h: &axum::http::HeaderMap, k: &str| {
+        h.get(k).and_then(|v| v.to_str().ok()).map(str::to_owned)
+    };
+    let (save_seen, save_pool) = (seen.clone(), pool.clone());
+    let (open_seen, open_pool) = (seen.clone(), pool.clone());
+    let node = Router::new()
+        .route(
+            "/api/notes",
+            axum::routing::post(
+                move |h: axum::http::HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+                    save_seen.lock().unwrap().push(json!({
+                        "call": "save", "auth": header(&h, "authorization"),
+                        "ws": header(&h, "x-octipus-workspace"),
+                        "xff": header(&h, "x-forwarded-for"), "body": b,
+                    }));
+                    let (title, slug) = (b["title"].as_str().unwrap(), b["slug"].as_str().unwrap());
+                    if title == "Refused" {
+                        return (
+                            StatusCode::FORBIDDEN,
+                            axum::Json(json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })),
+                        );
+                    }
+                    if slug == "Taken" {
+                        return (
+                            StatusCode::CONFLICT,
+                            axum::Json(json!({ "error": "A note already exists at taken", "code": "exists" })),
+                        );
+                    }
+                    let id: String = sqlx::query_scalar(
+                        "INSERT INTO notes (user_id, workspace_id, slug, title, body, body_sha256)
+                         VALUES ($4::uuid, $5::uuid, $1, $2, $3, 'x') RETURNING id::text",
+                    )
+                    .bind(slug)
+                    .bind(title)
+                    .bind(b["body"].as_str())
+                    .bind(BOB)
+                    .bind(SPACE)
+                    .fetch_one(&save_pool)
+                    .await
+                    .unwrap();
+                    (StatusCode::OK, axum::Json(json!({ "note": { "id": id } })))
+                },
+            ),
+        )
+        .route(
+            "/api/notes/{id}",
+            axum::routing::get(
+                move |h: axum::http::HeaderMap, axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    // `healNoteLines`: what is owed now, made and cleared.
+                    let owed: Option<bool> = sqlx::query_scalar(
+                        "SELECT pending_checked FROM task_note_links WHERE note_id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .fetch_one(&open_pool)
+                    .await
+                    .unwrap();
+                    open_seen.lock().unwrap().push(json!({
+                        "call": "open", "note": id, "owed": owed,
+                        "auth": header(&h, "authorization"),
+                        "ws": header(&h, "x-octipus-workspace"),
+                    }));
+                    sqlx::query(
+                        "UPDATE notes SET body = '- [x] a line ^todo-abc123' WHERE id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .execute(&open_pool)
+                    .await
+                    .unwrap();
+                    sqlx::query(
+                        "UPDATE task_note_links SET pending_checked = NULL WHERE note_id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .execute(&open_pool)
+                    .await
+                    .unwrap();
+                    axum::Json(json!({ "id": id }))
+                },
+            ),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, node).await.unwrap() });
+
+    let state = Arc::new(
+        AppState::new(None, &upstream.parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), Env::default()))
+            .with_dark_groups(vec!["tasks".to_owned()]),
+    );
+    let w = World {
+        pool: pool.clone(),
+        app: router(Arc::clone(&state)),
+    };
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES
+           ('{SPACE}', '{BOB}', 'editor', NULL), ('{SPACE}', '{ADMIN}', 'viewer', NULL);
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES
+           ('{PLAIN}', '{ALICE}', '{SPACE}', 'Plain'), ('{LINE}', '{ALICE}', '{SPACE}', 'A line');
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{ALICE}', '{SPACE}', 'plan', 'Plan', '- [ ] a line ^todo-abc123', 'x');
+         INSERT INTO task_note_links (task_id, note_id, anchor, created_by) VALUES ('{LINE}', '{NOTE}', 'abc123', '{ALICE}');"
+    ))
+    .await;
+    w.session("s-bob", BOB, 3_600_000, 0).await;
+    w.session("s-viewer", ADMIN, 3_600_000, 0).await;
+    // A client's own forwarding header never reaches Node: the TCP peer does.
+    let bob = [
+        ("authorization", "Bearer s-bob"),
+        ("x-octipus-workspace", SPACE),
+        ("x-forwarded-for", "6.6.6.6"),
+    ];
+    let viewer = [
+        ("authorization", "Bearer s-viewer"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let take = || std::mem::take(&mut *seen.lock().unwrap());
+    let links = |task: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT note_id::text FROM task_note_links WHERE task_id = $1::uuid",
+            )
+            .bind(task)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    // A line's status: native, and Node opens the note with the tick owed.
+    let (s, body, kind) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/tasks/{LINE}"),
+            &bob,
+            &json!({ "status": "done" }),
+        )
+        .await;
+    assert_eq!(
+        (s, kind, body["status"].as_str()),
+        (StatusCode::OK, None, Some("done"))
+    );
+    assert_eq!(
+        take(),
+        vec![
+            json!({ "call": "open", "note": NOTE, "owed": true, "auth": "Bearer s-bob", "ws": SPACE })
+        ]
+    );
+    let (note_body, owed): (String, Option<bool>) = sqlx::query_as(
+        "SELECT n.body, l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
+    )
+    .bind(NOTE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (note_body.as_str(), owed),
+        ("- [x] a line ^todo-abc123", None)
+    );
+    // Nothing owed (a field write, the same status again): Node is not called.
+    for patch in [json!({ "title": "Renamed" }), json!({ "status": "done" })] {
+        let (s, _, _) = w
+            .call_json("PATCH", &format!("/api/tasks/{LINE}"), &bob, &patch)
+            .await;
+        assert_eq!(s, StatusCode::OK, "{patch}");
+    }
+    assert_eq!(take(), Vec::<Value>::new());
+
+    // A link that makes a new note: Node saves it (the next name on
+    // `exists`), this front links it.
+    let (s, body, kind) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &bob,
+            &json!({ "title": "  Taken  " }),
+        )
+        .await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
+    let calls = take();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(
+        calls[0],
+        json!({ "call": "save", "auth": "Bearer s-bob", "ws": SPACE, "xff": "127.0.0.1",
+                "body": { "title": "Taken", "slug": "Taken", "body": "Taken\n\n", "createOnly": true } })
+    );
+    let slug = calls[1]["body"]["slug"].as_str().unwrap();
+    assert!(
+        slug.len() == "Taken ".len() + 4 && slug.starts_with("Taken "),
+        "{slug}"
+    );
+    let made: String = sqlx::query_scalar(
+        "SELECT id::text FROM notes WHERE slug = $1 AND workspace_id = $2::uuid",
+    )
+    .bind(slug)
+    .bind(SPACE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            body["note"]["id"].as_str(),
+            body["note"]["title"].as_str(),
+            &body["note"]["anchor"]
+        ),
+        (Some(made.as_str()), Some("Taken"), &Value::Null)
+    );
+    assert_eq!(links(PLAIN).await, vec![made]);
+
+    // Node's refusal is answered as Node answers it; nothing is linked.
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &bob,
+            &json!({ "title": "Refused" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body),
+        (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })
+        )
+    );
+    assert_eq!(take().len(), 1);
+    assert_eq!(links(PLAIN).await.len(), 1);
+    // Refused before Node is called: a missing task, a viewer.
+    let missing = "c9c9c9c9-c9c9-4c9c-8c9c-c9c9c9c9c9c9";
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{missing}/notes"),
+            &bob,
+            &json!({ "title": "X" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("Task not found"))
+    );
+    let (s, body, _) = w
+        .call_json(
+            "POST",
+            &format!("/api/tasks/{PLAIN}/notes"),
+            &viewer,
+            &json!({ "title": "X" }),
+        )
+        .await;
+    assert_eq!(
+        (s, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("forbidden_role"))
+    );
+    assert_eq!(take(), Vec::<Value>::new());
+
     server.abort();
     let _ = server.await;
     pool.close().await;

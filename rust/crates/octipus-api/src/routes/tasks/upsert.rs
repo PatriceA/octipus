@@ -36,7 +36,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use octipus_agent::prompt::BUILTIN_ROLES;
 use serde_json::{Map, Value, json};
@@ -52,6 +52,7 @@ use super::{STATUSES, not_found, quick_parse, scope, with_linked_notes};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
+use crate::proxy::Caller;
 use crate::routes::notes::body_object;
 use crate::routes::notes_write::{self, Refused, SaveInput};
 use crate::routes::spaces::{self, Refusal};
@@ -434,6 +435,48 @@ async fn new_note_for(db: &PgPool, s: &Scope<'_>, title: &str) -> Result<String,
     Err(Failure::internal("Could not find a free name for the note"))
 }
 
+/// `newNoteFor` in a space: Node's own note save (`POST /api/notes`, the
+/// same `NoteService.save` input) as the caller, since Rust has no space
+/// note save. `Err(reply)` is Node's refusal as it answers it (a
+/// `SpaceError`'s `{error, code}` and status, as the task route rethrows it).
+async fn node_note_for(
+    state: &AppState,
+    caller: &Caller,
+    title: &str,
+) -> Result<Result<String, Reply>, Failure> {
+    let body = format!("{title}\n\n");
+    for attempt in 0..3 {
+        let slug = if attempt == 0 {
+            title.to_owned()
+        } else {
+            format!("{title} {}", suffix())
+        };
+        let input = json!({ "title": title, "slug": slug, "body": body, "createOnly": true });
+        let (status, reply) = state
+            .upstream
+            .call(caller, Method::POST, "/api/notes", Some(&input))
+            .await
+            .map_err(|err| Failure::internal(format!("Node's note save failed: {err}")))?;
+        if status.is_success() {
+            return reply["note"]["id"]
+                .as_str()
+                .map(|id| Ok(id.to_owned()))
+                .ok_or_else(|| Failure::internal("saved note without id"));
+        }
+        match reply.get("code").and_then(Value::as_str) {
+            // `NoteExistsError`: the next name.
+            Some("exists") if status == StatusCode::CONFLICT => {}
+            Some(_) if status.is_client_error() => return Ok(Err(Reply::status(status, reply))),
+            _ => {
+                return Err(Failure::internal(format!(
+                    "Node's note save answered {status}"
+                )));
+            }
+        }
+    }
+    Err(Failure::internal("Could not find a free name for the note"))
+}
+
 /// `Math.random().toString(36).slice(2, 6)`: four base-36 characters.
 fn suffix() -> String {
     let mut n = std::time::SystemTime::now()
@@ -701,6 +744,7 @@ fn check_patch(b: &Map<String, Value>) -> Result<(), Failure> {
 pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    caller: Option<Extension<Caller>>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
@@ -726,7 +770,19 @@ pub(crate) async fn update(
     }
     note_zone(s.db, s.user, tz).await;
     Ok(match update_task(&s, &id, &b, &existing).await {
-        Ok(Some(reply)) => reply,
+        Ok(Some(reply)) => {
+            // The note lines this status change owed while Node owns the
+            // space's notes: Node makes them before the reply, as its
+            // `syncNoteLines` does.
+            if let (Some(space), Some(Extension(caller))) = (space.as_ref(), &caller)
+                && space.lines().is_none()
+                && b.contains_key("status")
+                && let Some(task) = str_of(&existing, "id")
+            {
+                super::space::node_heal(&state, caller, s.db, task).await;
+            }
+            reply
+        }
         Ok(None) => not_found(),
         Err(t) => caught(t),
     })
@@ -841,6 +897,7 @@ fn fail(f: Fail) -> Failure {
 pub(crate) async fn link_note(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    caller: Option<Extension<Caller>>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
@@ -865,15 +922,21 @@ pub(crate) async fn link_note(
         return refused(f);
     }
     let note_id = match (note, title) {
-        // A space note save is Node's: `node_scope` hands this one over.
-        (_, Some(_)) if s.space.is_some() => {
-            return Err(Failure::internal("a new space note for a to-do is Node's"));
-        }
         (_, Some(title)) => {
             if s.find(&id).await.map_err(fail)?.is_none() {
                 return Ok(link_reply("not_found", "Task not found"));
             }
-            new_note_for(s.db, &s, js_trim(title)).await?
+            if s.space.is_some() {
+                let Some(Extension(caller)) = &caller else {
+                    return Err(Failure::internal("a space note save without its caller"));
+                };
+                match node_note_for(&state, caller, js_trim(title)).await? {
+                    Ok(id) => id,
+                    Err(reply) => return Ok(reply),
+                }
+            } else {
+                new_note_for(s.db, &s, js_trim(title)).await?
+            }
         }
         (Some(n), None) => n.to_owned(),
         (None, None) => String::new(),
