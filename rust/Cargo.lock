@@ -2192,6 +2192,7 @@ dependencies = [
  "clap",
  "flate2",
  "octipus-api",
+ "octipus-cli",
  "octipus-core",
  "octipus-db",
  "octipus-tools",
@@ -2306,6 +2307,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "octipus-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "octipus-core",
+ "octipus-db",
+ "octipus-security",
+ "pbkdf2",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "octipus-collab"
 version = "0.1.0"
 dependencies = [
@@ -2412,6 +2438,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]

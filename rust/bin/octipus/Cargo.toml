@@ -11,6 +11,7 @@ publish.workspace = true
 octipus-core.workspace = true
 octipus-db.workspace = true
 octipus-api.workspace = true
+octipus-cli = { path = "../../crates/octipus-cli" }
 # `cli-shell-guard`: the CLI agents' shell guard hook.
 octipus-tools = { path = "../../crates/octipus-tools" }
 sqlx.workspace = true

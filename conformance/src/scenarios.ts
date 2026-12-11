@@ -171,4 +171,8 @@ export const SCENARIOS: Scenario[] = [
   // seeded pipeline rows; served by the dark Rust routes when OCTIPUS_RUST_DARK_GROUPS names them
   // (docs/handoffs/e261bee9.md). On voice-recording's fresh stack after agents-recording; last.
   { name: 'artifacts-recording', load: async () => [(await import('./artifacts-scenario.ts')).testArtifactsRecording] },
+  // Conformance-owned (item C4, d9d25684): the boot schemas, artifacts.host and workspace.rootPath writes Node kept,
+  // and the readiness and maintenance probes of enabled runtimes (src/settings-scenario.ts). Last, so no earlier
+  // recording changes.
+  { name: 'settings-leftovers', load: async () => [(await import('./settings-scenario.ts')).testSettingsLeftovers] },
 ];
