@@ -72,6 +72,7 @@ for (const op of JSON.parse(process.argv[2]) as Array<{ tool: string; args: Reco
     answers.push(err instanceof ToolNotExecutedError ? { action, notExecuted: message } : { action, error: message });
   }
 }
-console.log(JSON.stringify(answers));
+// A piped stdout write is async: wait for it before process.exit truncates it.
+await new Promise((resolve) => process.stdout.write(`${JSON.stringify(answers)}\n`, resolve));
 // A refusal's audit write may hold the event loop open (no database here).
 process.exit(0);

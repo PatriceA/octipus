@@ -57,6 +57,10 @@ enum Command {
         #[arg(long, default_value = "node")]
         node: PathBuf,
     },
+    #[command(flatten)]
+    Db(octipus_cli::DbCommand),
+    #[command(flatten)]
+    Cli(octipus_cli::CliCommand),
 }
 
 #[tokio::main]
@@ -67,10 +71,19 @@ async fn main() -> anyhow::Result<()> {
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
+    // Process control, doctor and setup read their own settings and print
+    // their own output; a broken configuration is what doctor reports.
+    if let Command::Cli(command) = &cli.command {
+        std::process::exit(command.run(&cwd, &env).await);
+    }
     let required: &[Requirement] = match cli.command {
         Command::Serve => &[Requirement::Upstream],
         Command::Migrate { .. } | Command::Seed => &[Requirement::DatabaseUrl],
-        Command::CliShellGuard | Command::ImportPglite { .. } => &[],
+        Command::Db(ref c) if c.needs_database() => &[Requirement::DatabaseUrl],
+        Command::Db(_)
+        | Command::Cli(_)
+        | Command::CliShellGuard
+        | Command::ImportPglite { .. } => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
@@ -79,6 +92,11 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
+        Command::Cli(_) => Ok(()),
+        Command::Db(command) => {
+            let code = db_command(&command, &config, &env).await?;
+            std::process::exit(code)
+        }
         Command::ImportPglite { node_install, node } => {
             let data_dir = data_dir(&config, &env);
             let port = match config.storage {
@@ -167,6 +185,33 @@ async fn seed(config: &Config, env: &Env) -> anyhow::Result<()> {
         .map(|(step, err)| format!("{step}: {err}"))
         .collect();
     anyhow::bail!("seed steps failed: {}", steps.join("; "))
+}
+
+/// An ops subcommand ([`octipus_cli::DbCommand`]) with the database it needs.
+async fn db_command(
+    command: &octipus_cli::DbCommand,
+    config: &Config,
+    env: &Env,
+) -> anyhow::Result<i32> {
+    if !command.needs_database() {
+        return command.run(env, None).await;
+    }
+    let (url, db) = database(config, env).await?;
+    let result = async {
+        let url = url.context("DATABASE_URL is required")?;
+        let pool = octipus_db::connect(&url, &config.database).await?;
+        let db = octipus_cli::Database {
+            pool: &pool,
+            url: url.expose(),
+            embedded: matches!(config.storage, StorageMode::Embedded { .. }),
+        };
+        let code = command.run(env, Some(db)).await;
+        pool.close().await;
+        code
+    }
+    .await;
+    stop_embedded(db).await?;
+    result
 }
 
 /// `scripts/migrate.ts` for an external database (`src/db/migrate.ts`).
