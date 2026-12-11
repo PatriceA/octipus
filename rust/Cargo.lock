@@ -2513,6 +2513,7 @@ dependencies = [
  "octipus-api",
  "octipus-core",
  "octipus-db",
+ "octipus-plugins",
  "octipus-tools",
  "postgresql_embedded",
  "serde",

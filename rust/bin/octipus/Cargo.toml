@@ -13,6 +13,8 @@ octipus-db.workspace = true
 octipus-api.workspace = true
 # `cli-shell-guard`: the CLI agents' shell guard hook.
 octipus-tools = { path = "../../crates/octipus-tools" }
+# `octipus plugin new|validate|pack|test`.
+octipus-plugins = { path = "../../crates/octipus-plugins" }
 sqlx.workspace = true
 anyhow.workspace = true
 # STORAGE_MODE=embedded (decision D1): Postgres + pgvector bundled by build.rs,

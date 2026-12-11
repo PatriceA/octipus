@@ -7,6 +7,7 @@
 //! - [`testing`]: the testing kit (fake host API, contract check);
 //! - [`authoring`]: `octipus plugin new|validate|pack|test`.
 
+pub mod authoring;
 pub mod build;
 mod mcp;
 pub mod pack;
