@@ -287,6 +287,20 @@ async fn node_with_workers_on_consumes_the_same_topic() {
     assert!(node.log_text().contains("Starting cron loop"));
 }
 
+/// 1f52a043: a port taken between the pick and Node's bind is reported as
+/// that collision (so `Node::start` retries on a fresh port), not as a
+/// failure of the test under way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn node_start_reports_a_taken_port_as_a_collision() {
+    let (_pg, url, _db) = start_pg().await;
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let Err(log) = Node::spawn_on(port, &url, Some("off"), &[]) else {
+        panic!("Node listened on a taken port");
+    };
+    assert!(log.contains("EADDRINUSE"), "{log}");
+}
+
 #[test]
 fn one_shot_handles_every_json_truthiness_class() {
     use serde_json::json;
