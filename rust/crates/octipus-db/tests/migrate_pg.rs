@@ -612,6 +612,110 @@ async fn extension_permission_failure_does_not_abort_plain_migrations() {
     assert_eq!(journal_rows(&mut admin).await.len(), 1);
 }
 
+// Inject attempts and time so startup retry boundaries can be checked without
+// relying on a slow host to happen to exceed the first-handshake timeout.
+async fn retry_queue_fixture_connect<T, F, Fut>(
+    mut connect: F,
+    mut now: impl FnMut() -> Instant,
+    deadline: Instant,
+) -> Result<T, octipus_db::PoolError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, octipus_db::PoolError>>,
+{
+    loop {
+        match connect().await {
+            Err(octipus_db::PoolError::Connect(sqlx::Error::PoolTimedOut)) if now() < deadline => {
+                eprintln!("first handshake exceeded 200 ms; retrying");
+            }
+            other => return other,
+        }
+    }
+}
+
+#[tokio::test]
+async fn queue_fixture_startup_recovers_only_until_first_success() {
+    use std::collections::VecDeque;
+    use std::future::ready;
+
+    let now = Instant::now();
+    for timeouts in [0, 1, 3] {
+        let mut outcomes = VecDeque::new();
+        for _ in 0..timeouts {
+            outcomes.push_back(Err(octipus_db::PoolError::Connect(
+                sqlx::Error::PoolTimedOut,
+            )));
+        }
+        outcomes.push_back(Ok(42));
+        let result = retry_queue_fixture_connect(
+            || ready(outcomes.pop_front().expect("retried after success")),
+            || now,
+            now + Duration::from_secs(30),
+        )
+        .await;
+        assert_eq!(result.unwrap(), 42);
+        assert!(outcomes.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn queue_fixture_startup_stops_at_deadline_and_preserves_timeout() {
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(30);
+    for exhausted_at in [deadline, deadline + Duration::from_nanos(1)] {
+        let mut times = [
+            deadline.checked_sub(Duration::from_nanos(1)).unwrap(),
+            exhausted_at,
+        ]
+        .into_iter();
+        let mut attempts = 0;
+        let error = retry_queue_fixture_connect(
+            || {
+                attempts += 1;
+                std::future::ready(Err::<(), _>(octipus_db::PoolError::Connect(
+                    sqlx::Error::PoolTimedOut,
+                )))
+            },
+            || times.next().expect("retried after deadline"),
+            deadline,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            octipus_db::PoolError::Connect(sqlx::Error::PoolTimedOut)
+        ));
+        assert_eq!(attempts, 2);
+        assert!(times.next().is_none());
+    }
+}
+
+#[tokio::test]
+async fn queue_fixture_startup_preserves_non_timeout_errors_without_retry() {
+    let now = Instant::now();
+    for error in [
+        octipus_db::PoolError::Connect(sqlx::Error::Io(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused,
+        ))),
+        octipus_db::PoolError::Connect(sqlx::Error::Protocol("handshake rejected".into())),
+        octipus_db::PoolError::Connect(sqlx::Error::PoolClosed),
+        // Even a timeout wrapped as an invalid URL must not be retried.
+        octipus_db::PoolError::InvalidUrl(sqlx::Error::PoolTimedOut),
+    ] {
+        let expected = format!("{error:?}");
+        let mut error = Some(error);
+        let result = retry_queue_fixture_connect(
+            || std::future::ready(Err::<(), _>(error.take().expect("retried a real failure"))),
+            || panic!("real failure consulted retry deadline"),
+            now + Duration::from_secs(30),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(format!("{result:?}"), expected);
+        assert!(error.is_none());
+    }
+}
+
 #[tokio::test]
 async fn pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js() {
     const CONNECT_MS: u64 = 200;
@@ -660,16 +764,13 @@ async fn pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js
     // queue assertions below are about.
     let secret = octipus_core::Secret::new(&pg.url);
     let deadline = Instant::now() + Duration::from_secs(30);
-    let pool = loop {
-        match octipus_db::connect(&secret, &config).await {
-            Err(octipus_db::PoolError::Connect(sqlx::Error::PoolTimedOut))
-                if Instant::now() < deadline =>
-            {
-                eprintln!("first handshake exceeded {CONNECT_MS} ms; retrying");
-            }
-            other => break other.unwrap(),
-        }
-    };
+    let pool = retry_queue_fixture_connect(
+        || octipus_db::connect(&secret, &config),
+        Instant::now,
+        deadline,
+    )
+    .await
+    .unwrap();
     let held = pool.acquire().await.unwrap();
     let started = Instant::now();
     let queued = tokio::spawn({
