@@ -114,16 +114,18 @@ cleanup_docker() {
 	return "$rc"
 }
 
-# Removes the run's own temporary directory (recorded at supervisor start).
+# Removes the run's own temporary directory: $2 when the supervisor passes
+# it (its run directory may be gone, e.g. a test's deleted runs dir), else
+# the path recorded at supervisor start.
 remove_tmp() {
-	local tmp
-	tmp=$(cat "$1/tmpdir" 2>/dev/null) || return 0
+	local tmp=${2-}
+	[ -n "$tmp" ] || tmp=$(cat "$1/tmpdir" 2>/dev/null) || return 0
 	[[ $(basename "$tmp") == ogr.* ]] && rm -rf -- "$tmp"
 	return 0
 }
 
 finish() {
-	remove_tmp "$1"
+	remove_tmp "$1" "${4-}"
 	put "$1/state" "$2"
 	put "$1/exit" "$3" # written last: its presence means "done"
 }
@@ -183,14 +185,14 @@ cmd_supervise() {
 		wait "$child" 2>/dev/null
 		cleanup_docker "$dir"
 		case $signal in INT) code=130 ;; HUP) code=129 ;; *) code=143 ;; esac
-		finish "$dir" interrupted "$code"
+		finish "$dir" interrupted "$code" "$tmp"
 		exit "$code"
 	fi
 	# Normal end: the command may still have left processes (a test's own
 	# process group) or containers (a test killed by nextest's timeout).
 	kill_session $$
 	cleanup_docker "$dir"
-	if [ "$code" -eq 0 ]; then finish "$dir" success 0; else finish "$dir" failed "$code"; fi
+	if [ "$code" -eq 0 ]; then finish "$dir" success 0 "$tmp"; else finish "$dir" failed "$code" "$tmp"; fi
 	exit "$code"
 }
 

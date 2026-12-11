@@ -146,6 +146,16 @@ for _ in $(seq 20); do [ -s "$d/$a/tmpdir" ] && break; sleep 0.2; done
 "$GATE" stop "$a" >/dev/null
 check "stopped run tmp removed" bash -c "! test -e \"\$(cat '$d/$a/tmpdir')\""
 
+# A run whose runs directory is deleted under it (a test's TempDir) still
+# removes its temporary directory.
+gone_runs=$(mktemp -d)
+id=$(OCTIPUS_GATE_RUNS_DIR=$gone_runs "$GATE" start -- sleep 2)
+for _ in $(seq 20); do [ -s "$gone_runs/$id/tmpdir" ] && break; sleep 0.2; done
+gone_tmp=$(cat "$gone_runs/$id/tmpdir")
+rm -rf "$gone_runs"
+for _ in $(seq 40); do [ -e "$gone_tmp" ] || break; sleep 0.5; done
+check "tmp removed after runs dir deleted" test ! -e "$gone_tmp"
+
 # Argument boundaries survive the NUL-delimited command record.
 id=$("$GATE" start -- printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')
 "$GATE" wait "$id" 30 >/dev/null
