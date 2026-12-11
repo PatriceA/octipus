@@ -146,6 +146,11 @@ export const peerReplace: Array<[string, string]> = [];
  * running stack alone.
  */
 export async function startStack(label: string, extraEnv: Record<string, string> | ((port: number) => Record<string, string>) = {}, peer = false): Promise<Stack> {
+  // Node's `mcp` capability probe checks this file at boot; the baseline was recorded with it present, so without it
+  // every recording's `capabilities` digest differs (docs/handoffs/c3815e7e.md). Fail here instead of as a false drift.
+  if (!existsSync(join(REPO, 'mcp-server', 'dist', 'index.js'))) {
+    throw new Error('mcp-server/dist/index.js is missing: run `npm ci --ignore-scripts && npm run build` in mcp-server/ before recording');
+  }
   const command = peer ? NODE_START : startCommand();
   const work = join(tmpdir(), `octipus-${label}-${peer ? 'peer' : target}`);
   rmSync(work, { recursive: true, force: true });
