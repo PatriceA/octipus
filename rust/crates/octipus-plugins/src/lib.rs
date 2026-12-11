@@ -10,6 +10,7 @@
 pub mod build;
 mod mcp;
 pub mod pack;
+pub mod package;
 pub mod testing;
 pub mod wasm;
 
