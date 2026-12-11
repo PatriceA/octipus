@@ -136,6 +136,9 @@ struct Item {
     queue_add: Option<&'static str>,
     /// Implement holds until `laneHistory` has this `event:title` entry.
     await_history: Option<&'static str>,
+    /// Implement holds until this item's lane is merging (its post-merge
+    /// gates run), so this lane cannot overtake it to the merge lane.
+    await_merging: Option<&'static str>,
     /// The first Implement asks for a user decision on this item.
     decide: bool,
 }
@@ -414,6 +417,24 @@ impl Fx {
                     })
                     .await
                     .unwrap_or_else(|_| panic!("{entry} never happened"));
+                }
+                if let Some(first) = item.await_merging {
+                    let merging = format!(
+                        "SELECT EXISTS (SELECT 1 FROM pipelines p, jsonb_each(p.metadata->'lanes') l
+                          WHERE p.id = $1::uuid AND l.value->>'title' = '{first}' AND l.value->>'merge' = 'merging')"
+                    );
+                    tokio::time::timeout(Duration::from_mins(1), async {
+                        while !sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(merging.as_str()))
+                            .bind(&run.pipeline_id)
+                            .fetch_one(&self.pool)
+                            .await
+                            .unwrap()
+                        {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| panic!("{first} never started merging"));
                 }
                 if item.decide {
                     let asked = self.log.lock().unwrap().implement_inputs[&title].len();
@@ -2129,7 +2150,7 @@ async fn pause_while_queued_for_merge_keeps_the_lane_for_resume() {
         },
         Item {
             file: Some("b.txt"),
-            implement_ms: 300,
+            await_merging: Some("A"),
             ..item("B", lane(&["b.txt"]))
         },
     ];
@@ -2212,7 +2233,7 @@ async fn failed_rollback_stops_queued_merges() {
         },
         Item {
             file: Some("b.txt"),
-            implement_ms: 300,
+            await_merging: Some("A"),
             ..item("B", lane(&["b.txt"]))
         },
     ];
