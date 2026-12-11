@@ -591,3 +591,210 @@ async fn phone_assistant_matches_node() {
     );
     assert!(log.contains(r#"["permission","p2",false]"#), "{log}");
 }
+
+/// Exercise lifecycle transitions without concurrent event delivery:
+/// each injected event finishes before the next utterance or close.
+const ASSISTANT_LIFECYCLE: &str = r"
+const root = process.argv[2];
+const { PhoneAssistant } = await import(`${root}/src/voice/telephony/assistant.ts`);
+let raw = '';
+for await (const c of process.stdin) raw += c;
+const output = [];
+for (const test of JSON.parse(raw)) {
+  const log = [];
+  let handler = () => {};
+  const a = new PhoneAssistant({ callId: 'c1', userId: 'u1', sessionId: 's1' }, {
+    send: async (text) => { log.push(['send', text]); return { response: '' }; },
+    subscribe: (h) => { handler = h; return () => { handler = () => {}; }; },
+    answerPermission: async (id, yes) => { log.push(['permission', id, yes]); },
+    answerApproval: async (id, yes, said) => { log.push(['approval', id, yes, said]); },
+  });
+  const replies = [];
+  for (const step of test.steps) {
+    if (step.event) handler(step.event);
+    if (step.heard !== undefined) a.heard(step.heard);
+    if (step.reply) {
+      let text = '';
+      for await (const part of a.reply(new AbortController().signal)) text += part;
+      replies.push(text);
+    }
+    if (step.close) await a.close();
+  }
+  await a.close();
+  output.push({ log, replies });
+}
+console.log(JSON.stringify({ cases: output }));
+";
+
+#[tokio::test]
+async fn phone_assistant_lifecycle_boundaries_match_node() {
+    let permission = json!({ "type": "permission.request", "sessionId": "s1", "userId": "u1", "payload": { "requestId": "p1", "toolName": "shell__run" } });
+    let approval = json!({ "type": "agent.approval_required", "sessionId": "s1", "userId": "u1", "payload": { "requestId": "a1", "question": "Proceed?" } });
+    let mut cases = vec![];
+    for (event, kind, id) in [
+        (&permission, "permission", "p1"),
+        (&approval, "approval", "a1"),
+    ] {
+        for (said, yes, fresh) in [
+            ("YES, please!", true, false),
+            ("Nein danke.", false, false),
+            ("yes but check first", false, true),
+        ] {
+            let answer = if kind == "permission" {
+                json!([kind, id, yes])
+            } else {
+                json!([kind, id, yes, said])
+            };
+            let mut log = vec![answer];
+            if fresh {
+                log.push(json!(["send", said]));
+            }
+            cases.push(json!({
+                "name": format!("{kind}: {said}"),
+                "steps": [{ "event": event }, { "heard": said, "reply": true }],
+                "expected": { "log": log, "replies": [""] },
+            }));
+        }
+        let answer = if kind == "permission" {
+            json!([kind, id, false])
+        } else {
+            json!([kind, id, false, ""])
+        };
+        cases.push(json!({
+            "name": format!("{kind}: close twice refuses once"),
+            "steps": [{ "event": event }, { "close": true }, { "close": true }],
+            "expected": { "log": [answer], "replies": [] },
+        }));
+        let resolved = if kind == "permission" {
+            "permission.resolved"
+        } else {
+            "approval.resolved"
+        };
+        cases.push(json!({
+            "name": format!("{kind}: resolved elsewhere"),
+            "steps": [
+                { "event": event },
+                { "event": { "type": resolved, "sessionId": "s1", "payload": { "requestId": id } } },
+                { "heard": "yes", "reply": true },
+            ],
+            "expected": { "log": [["send", "yes"]], "replies": [""] },
+        }));
+    }
+    for (field, foreign) in [("sessionId", "s2"), ("userId", "u2")] {
+        let mut event = permission.clone();
+        event[field] = json!(foreign);
+        cases.push(json!({
+            "name": format!("ignore foreign {field}"),
+            "steps": [{ "event": event }, { "heard": "yes", "reply": true }],
+            "expected": { "log": [["send", "yes"]], "replies": [""] },
+        }));
+    }
+    cases.extend([
+        json!({
+            "name": "missing request id cannot open question",
+            "steps": [
+                { "event": { "type": "permission.request", "sessionId": "s1", "payload": {} } },
+                { "heard": "yes", "reply": true },
+            ],
+            "expected": { "log": [["send", "yes"]], "replies": [""] },
+        }),
+        json!({
+            "name": "wrong resolution id leaves question open",
+            "steps": [
+                { "event": permission },
+                { "event": { "type": "permission.resolved", "sessionId": "s1", "payload": { "requestId": "p2" } } },
+                { "heard": "yes", "reply": true },
+            ],
+            "expected": { "log": [["permission", "p1", true]], "replies": [""] },
+        }),
+        json!({
+            "name": "blank utterance cannot approve",
+            "steps": [{ "event": permission }, { "heard": "   ", "reply": true }],
+            "expected": { "log": [["permission", "p1", false]], "replies": [""] },
+        }),
+        json!({
+            "name": "utterances coalesce before reply",
+            "steps": [{ "heard": "Hello" }, { "heard": "world", "reply": true }],
+            "expected": { "log": [["send", "Hello world"]], "replies": [""] },
+        }),
+        json!({
+            "name": "closed assistant ignores questions and utterances",
+            "steps": [
+                { "close": true }, { "event": permission },
+                { "heard": "yes", "reply": true }, { "close": true },
+            ],
+            "expected": { "log": [], "replies": [""] },
+        }),
+    ]);
+    let reference = node(ASSISTANT_LIFECYCLE, &json!(cases));
+    for (index, case) in cases.iter().enumerate() {
+        let deps = Arc::new(FakeDeps::default());
+        let a = PhoneAssistant::new(
+            "c1".into(),
+            "u1".into(),
+            "s1".into(),
+            None,
+            Arc::new(Arc::clone(&deps)),
+        );
+        let mut replies = vec![];
+        for step in case["steps"].as_array().unwrap() {
+            if let Some(event) = step.get("event") {
+                a.on_event(&TurnEvent {
+                    kind: event["type"].as_str().unwrap().into(),
+                    session_id: event["sessionId"].as_str().map(str::to_owned),
+                    user_id: event["userId"].as_str().map(str::to_owned),
+                    payload: event["payload"].clone(),
+                });
+            }
+            if let Some(said) = step["heard"].as_str() {
+                a.heard(said);
+            }
+            if step["reply"] == true {
+                let mut rx = a.reply();
+                let mut text = String::new();
+                while let Some(piece) = rx.recv().await {
+                    match piece {
+                        ReplyPiece::Delta(part) => text.push_str(&part),
+                        ReplyPiece::Done { end_call } => {
+                            assert!(!end_call);
+                            break;
+                        }
+                        ReplyPiece::Failed(error) => panic!("{}: {error}", case["name"]),
+                    }
+                }
+                replies.push(text);
+            }
+            if step["close"] == true {
+                a.close().await;
+            }
+        }
+        a.close().await;
+        let result = json!({ "log": deps.log.lock().unwrap().clone(), "replies": replies });
+        assert_eq!(
+            reference["cases"][index], case["expected"],
+            "Node: {}",
+            case["name"]
+        );
+        assert_eq!(result, case["expected"], "Rust: {}", case["name"]);
+    }
+}
+
+/// Report codec work for a fixed 30-second call without a wall-clock assertion:
+/// scheduling load must not turn a correctness gate into a flaky benchmark.
+#[test]
+fn benchmark_voice_media_encoder_thirty_seconds() {
+    let pcm = signal(24_000 * 30, 42, 9000);
+    let started = std::time::Instant::now();
+    let mut encoder = OutboundEncoder::default();
+    let mut frames = vec![];
+    for chunk in pcm.chunks(960) {
+        frames.extend(encoder.push(chunk, 24_000));
+    }
+    frames.extend(encoder.flush());
+    let elapsed = started.elapsed();
+    assert_eq!(frames.len(), 1500, "30 seconds of 20 ms frames");
+    assert!(frames.iter().all(|frame| frame.len() == 160));
+    assert!(encoder.flush().is_none(), "flush cannot duplicate audio");
+    eprintln!("voice media encoder: 30s PCM, 1500 frames, elapsed={elapsed:?}");
+    std::hint::black_box(frames);
+}
