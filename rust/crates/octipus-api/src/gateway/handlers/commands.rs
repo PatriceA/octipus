@@ -5,10 +5,9 @@
 //!
 //! Commands whose runtime is not in Rust yet are recorded deviations
 //! (docs/handoffs/f70ad975.md): `/mcp` and `/reload-extensions` answer as
-//! Node does with no MCP server and no extension loaded; `/compact` with a
-//! session answers with Node's command-error text until session compaction
-//! is ported. Commands contributed by plugin packages or extensions are not
-//! registered.
+//! Node does with no MCP server and no extension loaded; `/compact` runs
+//! the Rust session compaction (2f5227f8). Commands contributed by plugin
+//! packages or extensions are not registered.
 
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
@@ -272,10 +271,6 @@ const CREDENTIAL_REFUSAL: &str = "Vault interpolation is disabled in general too
 
 /// A command whose runtime is not in Rust yet: Node's text for a handler
 /// that threw.
-fn not_served() -> Result<Out, String> {
-    Err("not available on this server yet".into())
-}
-
 /// `stopReply`.
 fn stop_reply(stopped: usize, dropped: usize, none: &str) -> String {
     let agents = if stopped > 0 {
@@ -405,6 +400,15 @@ impl Dispatcher {
             "abort" => text(self.abort(ctx)),
             "plan" => plan(ctx).await,
             "compact" if ctx.session.is_none() => text("No active session to compact."),
+            "compact" => {
+                let (state, db) = self.db()?;
+                text(
+                    super::compaction::compactor(&state, db)
+                        .with_hub(std::sync::Arc::clone(ctx.gw.hub()))
+                        .compact_session_command(ctx.session, ctx.raw)
+                        .await,
+                )
+            }
             "skills" => self.skills(ctx).await,
             "proposals" => proposals(ctx).await,
             "changes" => {
@@ -457,8 +461,7 @@ impl Dispatcher {
             ),
             // ponytail: Node prints its runtime (`Node <version>`).
             "version" => text(format!("Octipus v{} (Rust)", env!("CARGO_PKG_VERSION"))),
-            // compact with a session.
-            _ => not_served(),
+            _ => Err("not available on this server yet".into()),
         }
     }
 

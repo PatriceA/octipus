@@ -423,7 +423,10 @@ async fn topic_params(sp: &Speech<'_>) -> Result<(f64, u32), String> {
 // ponytail: the API providers with a preset and the custom-openai/-anthropic
 // rows; Vertex, the CLI agents and local engines are the agent runtime's
 // provider wiring (not yet in Rust) and fail here as a reply error.
-async fn provider_for(sp: &Speech<'_>, row: &ModelConfigRow) -> Result<Provider, String> {
+pub(crate) async fn provider_for(
+    sp: &Speech<'_>,
+    row: &ModelConfigRow,
+) -> Result<Provider, String> {
     let endpoint = row.endpoint.as_deref().filter(|e| !e.is_empty());
     let custom = match row.provider.as_str() {
         "custom-openai" => Some(Dialect::OpenAi),

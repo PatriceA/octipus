@@ -919,12 +919,13 @@ async fn commands_answer_with_node_texts() {
         "{r}"
     );
 
-    // Session compaction is not ported yet: Node's text for a handler that
-    // failed.
+    // Session compaction runs in Rust (compared with Node in
+    // `compact_with_a_session_matches_live_node_peer`): an empty session has
+    // nothing to summarise.
     let r = command(&mut admin, json!({"name": "compact"})).await;
     assert_eq!(
         result(&r),
-        "Error executing /compact: not available on this server yet"
+        "Session was not compacted: no summarizable history, an empty summary, or the session changed. Recent messages are preserved."
     );
 }
 
@@ -1546,4 +1547,261 @@ async fn queued_voice_switch_after_close_preserves_live_peer() {
     assert!(gateway.connections_by_user(ADMIN).is_empty());
     first.close(None).await.ok();
     second.close(None).await.ok();
+}
+
+// ── `/compact` with a session (2f5227f8) ──
+
+const CHAIN: &str = "88888888-8888-4888-8888-888888888888";
+const LONE: &str = "abababab-abab-4bab-8bab-abababababab";
+const ROOM: &str = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd";
+/// The checkpoint `CHAIN` already carries.
+const OLD_ENTRY: &str = "e0e0e0e0-e0e0-4e0e-8e0e-e0e0e0e0e0e0";
+const OLD_SUMMARY: &str = "[Context Summary - 1 earlier messages compacted]\n\nOLD";
+
+/// An OpenAI-compatible summary model: `SUMMARY`, cut at `length` when the
+/// request asks to `TRUNCATE`; streamed when asked.
+async fn fake_summarizer() -> String {
+    use axum::response::IntoResponse;
+    let app = axum::Router::new().fallback(|body: axum::body::Bytes| async move {
+        let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let finish = if body.windows(8).any(|w| w == b"TRUNCATE") {
+            "length"
+        } else {
+            "stop"
+        };
+        let usage = json!({ "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15 });
+        if req["stream"] == Value::Bool(true) {
+            let chunk = |delta: Value, finish: Value| {
+                json!({ "id": "c", "object": "chat.completion.chunk", "created": 1, "model": "fake-summary",
+                        "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
+            };
+            let tail = json!({ "id": "c", "object": "chat.completion.chunk", "created": 1,
+                               "model": "fake-summary", "choices": [], "usage": usage });
+            let sse = format!(
+                "data: {}\n\ndata: {}\n\ndata: {tail}\n\ndata: [DONE]\n\n",
+                chunk(json!({ "content": "SUMMARY" }), Value::Null),
+                chunk(json!({}), json!(finish))
+            );
+            ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+        } else {
+            let v = json!({ "id": "c", "object": "chat.completion", "created": 1, "model": "fake-summary",
+                "choices": [{ "index": 0, "finish_reason": finish,
+                              "message": { "role": "assistant", "content": "SUMMARY" } }],
+                "usage": usage });
+            ([(axum::http::header::CONTENT_TYPE, "application/json")], v.to_string()).into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/v1")
+}
+
+fn msg_id(session: u8, i: usize) -> String {
+    format!("{session:08x}-0000-4000-8000-{i:012x}")
+}
+
+fn at(i: usize) -> String {
+    format!("2026-12-01T10:00:{i:02}.000Z")
+}
+
+/// The sessions `/compact` runs on, as each step starts: `SESSION` with two
+/// exchanges, `CHAIN` past a checkpoint with four exchanges and a native
+/// snapshot of them, `LONE` with one row, `ROOM` a room with two rows.
+async fn reset_compaction_state(pool: &PgPool) {
+    use std::fmt::Write as _;
+    let mut sql = format!(
+        "DELETE FROM compaction_entries; DELETE FROM messages WHERE session_id IN ('{SESSION}', '{CHAIN}', '{LONE}', '{ROOM}');
+         DELETE FROM sessions WHERE id IN ('{CHAIN}', '{LONE}', '{ROOM}');
+         UPDATE sessions SET context = '{{}}', native_conversation = NULL WHERE id = '{SESSION}';
+         INSERT INTO sessions (id, user_id, channel_type, channel_id, kind, room_visibility) VALUES
+           ('{CHAIN}', '{ADMIN}', 'webchat', 'c', 'chat', NULL), ('{LONE}', '{ADMIN}', 'webchat', 'l', 'chat', NULL),
+           ('{ROOM}', '{ADMIN}', 'webchat', 'r', 'room', 'private');
+         INSERT INTO compaction_entries (id, session_id, summary, file_ops, tokens_before, tokens_after, savings_ratio,
+             messages_summarized, trigger_reason, created_at)
+           VALUES ('{OLD_ENTRY}', '{CHAIN}', 'OLD', '{{\"read\":[\"a.txt\"],\"written\":[],\"edited\":[]}}', 100, 10, 0.9, 1,
+             'first-pass', '2026-12-01T09:00:00Z');"
+    );
+    let row = |sql: &mut String, s: (u8, &str), i: usize, role: &str, content: &str| {
+        write!(
+            sql,
+            "INSERT INTO messages (id, session_id, role, content, created_at) VALUES ('{}', '{}', '{role}', '{content}', '{}');",
+            msg_id(s.0, i), s.1, at(i)
+        )
+        .unwrap();
+    };
+    for i in 0..4 {
+        let role = if i % 2 == 0 { "user" } else { "assistant" };
+        row(
+            &mut sql,
+            (1, SESSION),
+            i,
+            role,
+            &format!("first session line {i} about the deploy"),
+        );
+    }
+    row(&mut sql, (2, CHAIN), 0, "user", "before the checkpoint");
+    let mut native = vec![
+        json!({ "role": "user", "content": format!("[Conversation checkpoint]\n{OLD_SUMMARY}"), "timestamp": at(0) }),
+    ];
+    for i in 1..9 {
+        let role = if i % 2 == 1 { "user" } else { "assistant" };
+        let content = format!("chain line {i}: Read file: notes/{i}.md");
+        row(&mut sql, (2, CHAIN), i, role, &content);
+        let mut m = json!({ "role": role, "content": content, "timestamp": at(i) });
+        if role == "user" {
+            m["sourceMessageId"] = json!(msg_id(2, i));
+        } else {
+            m["providerRaw"] = json!({ "anthropicContent": [{ "type": "thinking", "thinking": "t" }, { "type": "text", "text": content }] });
+        }
+        native.push(m);
+    }
+    row(&mut sql, (3, LONE), 0, "user", "only one");
+    row(&mut sql, (4, ROOM), 0, "user", "room hello");
+    row(&mut sql, (4, ROOM), 1, "assistant", "room hi");
+    let checkpoint = json!({ "checkpoint": { "generation": "", "through": { "id": msg_id(2, 0), "createdAt": at(0) },
+        "summary": OLD_SUMMARY, "fileOps": { "read": ["a.txt"], "written": [], "edited": [] }, "entryId": OLD_ENTRY },
+        "cliSessions": { "Claude Code::child": { "id": "x" } } });
+    let snapshot = json!({ "generation": "", "checkpointId": OLD_ENTRY, "model": "fake-summary", "modelName": "summary",
+        "acknowledged": { "id": msg_id(2, 8), "createdAt": at(8) }, "messages": native });
+    write!(
+        sql,
+        "UPDATE sessions SET context = '{}'::jsonb, native_conversation = '{}'::jsonb WHERE id = '{CHAIN}';",
+        checkpoint.to_string().replace('\'', "''"),
+        snapshot.to_string().replace('\'', "''")
+    )
+    .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// The sessions' `context` and snapshot and the `compaction_entries` rows,
+/// generated ids and clocks replaced.
+async fn compaction_state(pool: &PgPool) -> Value {
+    let text: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT json_build_object(
+           'sessions', (SELECT json_agg(json_build_object('id', id, 'context', context, 'native', native_conversation)
+               ORDER BY id) FROM sessions WHERE id IN ('{SESSION}', '{CHAIN}', '{LONE}', '{ROOM}')),
+           'entries', (SELECT coalesce(json_agg(json_build_object('id', id, 'session', session_id, 'parent', parent_entry_id,
+               'summary', summary, 'fileOps', file_ops, 'instructions', user_instructions, 'before', tokens_before,
+               'after', tokens_after, 'ratio', savings_ratio, 'summarized', messages_summarized,
+               'trigger', trigger_reason) ORDER BY session_id, created_at), '[]') FROM compaction_entries))::text"
+    )))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let new: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM compaction_entries WHERE id <> $1::uuid")
+            .bind(OLD_ENTRY)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let mut text = text;
+    for id in new {
+        text = text.replace(&id, "<entry>");
+    }
+    let mut v: Value = serde_json::from_str(&text).unwrap();
+    for s in v["sessions"].as_array_mut().unwrap() {
+        if let Some(state) = s["context"].get_mut("compactionState") {
+            state["lastCompactedAt"] = json!("<t>");
+        }
+    }
+    v
+}
+
+/// `/compact` and `/compact <focus>` with a session: the reply and what it
+/// wrote equal the live Node peer's on the same database and summary model.
+#[tokio::test]
+async fn compact_with_a_session_matches_live_node_peer() {
+    let (_pg, url, pool) = world_with_url().await;
+    let model = fake_summarizer().await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default)
+         VALUES ('summary', 'custom-openai', 'fake-summary', $1,
+                 '{\"customProvider\": {\"auth\": {\"type\": \"bearer\"}}}', true, true)",
+    )
+    .bind(&model)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let key = [("CUSTOM_OPENAI_API_KEY", "k")];
+    let node = common::Node::start_with(&url, Some("0"), &key);
+    let f = front(&pool, &key).await;
+    let mut got = vec![];
+    let mut rust = open(&f, "admin-token", &mut got).await;
+    let mut reference =
+        open_addr(([127, 0, 0, 1], node.port).into(), "admin-token", &mut got).await;
+    let steps = [
+        json!({"name": "compact", "sessionId": SESSION}),
+        json!({"name": "compact", "sessionId": CHAIN, "args": {"a": "keep", "b": "the", "c": "file", "d": "names"}}),
+        json!({"name": "compact", "sessionId": SESSION, "args": {"a": "TRUNCATE"}}),
+        json!({"name": "compact", "sessionId": LONE}),
+        json!({"name": "compact", "sessionId": ROOM}),
+    ];
+    let mut texts = vec![];
+    let mut states = vec![];
+    for frame in steps {
+        reset_compaction_state(&pool).await;
+        let want = command(&mut reference, frame.clone()).await;
+        let want_state = compaction_state(&pool).await;
+        reset_compaction_state(&pool).await;
+        let actual = command(&mut rust, frame.clone()).await;
+        assert_eq!(actual, want, "reply to {frame}");
+        assert_eq!(
+            compaction_state(&pool).await,
+            want_state,
+            "state after {frame}"
+        );
+        texts.push(want["result"].as_str().unwrap_or_default().to_owned());
+        states.push(want_state);
+    }
+    // Each outcome is covered: compacted, failed, not compacted; a room of
+    // no space is refused before the command (`Session not found`).
+    assert_eq!(
+        texts[..4],
+        [
+            "Session compacted. Older messages summarized, recent messages preserved.",
+            "Session compacted. Older messages summarized, recent messages preserved.",
+            "Compaction failed: Checkpoint summary was empty or truncated",
+            "Session was not compacted: no summarizable history, an empty summary, or the session changed. Recent messages are preserved.",
+        ]
+    );
+    // `CHAIN`: chained onto the old entry, the snapshot rotated onto the new
+    // checkpoint without the retained turns' signed reasoning, and the child
+    // vendor session kept.
+    let chain = states[1]["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == CHAIN)
+        .unwrap()
+        .clone();
+    assert_eq!(chain["context"]["checkpoint"]["entryId"], "<entry>");
+    assert_eq!(chain["native"]["checkpointId"], "<entry>");
+    let native = chain["native"]["messages"].as_array().unwrap();
+    assert!(
+        native[0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("[Conversation checkpoint]\n[Context Summary - ")
+    );
+    assert!(native.iter().all(|m| !m.to_string().contains("thinking")));
+    assert_eq!(
+        chain["context"]["cliSessions"],
+        json!({ "Claude Code::child": { "id": "x" } })
+    );
+    let entry = states[1]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "<entry>")
+        .unwrap()
+        .clone();
+    assert_eq!(entry["parent"], OLD_ENTRY);
+    assert_eq!(entry["instructions"], "keep the file names");
+    assert_eq!(entry["trigger"], "force");
+    rust.close(None).await.unwrap();
+    reference.close(None).await.unwrap();
 }
