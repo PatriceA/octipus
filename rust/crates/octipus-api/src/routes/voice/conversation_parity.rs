@@ -34,7 +34,11 @@ const deps = {
     return {
       model: 'fake tts',
       sampleRate: 24000,
-      chunks: (async function* () { yield Buffer.alloc(text.length * 48, text.length % 251); })(),
+      chunks: (async function* () {
+        const pcm = Buffer.alloc(text.length * 48, text.length % 251);
+        const size = input.chunkSize ?? Math.max(1, pcm.length);
+        for (let at = 0; at < pcm.length; at += size) yield pcm.subarray(at, at + size);
+      })(),
     };
   },
   subscribe: (h) => { handler = h; return () => { handler = null; }; },
@@ -63,6 +67,7 @@ console.log(JSON.stringify({ out }));
 #[derive(Default)]
 struct Fake {
     out: Arc<Mutex<Vec<Value>>>,
+    chunk_size: Option<usize>,
 }
 
 impl ConversationDeps for Fake {
@@ -86,14 +91,19 @@ impl ConversationDeps for Fake {
 
     fn speak(&self, text: String) -> BoxFuture<'static, Result<SpeechStream, String>> {
         self.out.lock().unwrap().push(json!({ "speak": text }));
+        let chunk_size = self.chunk_size;
         Box::pin(async move {
             if text.contains("FAIL") {
                 return Err("synthesis refused".into());
             }
             let n = text.encode_utf16().count();
-            let (tx, chunks) = tokio::sync::mpsc::channel(1);
+            let size = chunk_size.unwrap_or((n * 48).max(1));
             #[allow(clippy::cast_possible_truncation)]
-            tx.send(Ok(vec![(n % 251) as u8; n * 48])).await.unwrap();
+            let pcm = vec![(n % 251) as u8; n * 48];
+            let (tx, chunks) = tokio::sync::mpsc::channel(pcm.len().div_ceil(size).max(1));
+            for chunk in pcm.chunks(size) {
+                tx.send(Ok(chunk.to_vec())).await.unwrap();
+            }
             Ok(SpeechStream {
                 sample_rate: 24_000,
                 chunks,
@@ -125,6 +135,9 @@ async fn rust_session(input: &Value) -> Value {
         },
         Arc::new(Fake {
             out: Arc::clone(&out),
+            chunk_size: input["chunkSize"]
+                .as_u64()
+                .map(|n| usize::try_from(n).unwrap()),
         }),
         Box::new(move |msg, bin| {
             let mut o = sink_out.lock().unwrap();
@@ -232,6 +245,55 @@ fn steps() -> Vec<Value> {
         json!({ "do": "say", "text": "Back again." }),
         played,
     ]
+}
+
+#[tokio::test]
+async fn conversation_provider_chunking_records_frame_parity_gap() {
+    for audio in ["pcm", "wav"] {
+        for chunk_size in [2400, 9602] {
+            let input = json!({
+                "speak": true, "audio": audio, "chunkSize": chunk_size,
+                "steps": [
+                    {"do": "say", "text": format!("{}.", "x".repeat(249))},
+                    {"do": "played"},
+                ],
+            });
+            let n = node(SESSION, &input)["out"].clone();
+            let r = rust_session(&input).await;
+            if audio == "wav" {
+                assert_eq!(r, n, "WAV must remain identical for chunk {chunk_size}");
+                continue;
+            }
+            // This is a known deviation control, NOT a parity pass. Exact PCM
+            // frame parity is blocked on the owner's framing-contract decision.
+            let binaries = |v: &Value| -> Vec<u64> {
+                v.as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|f| f["binary"].as_u64())
+                    .collect()
+            };
+            let node_sizes = if chunk_size == 2400 {
+                vec![2400; 5]
+            } else {
+                vec![9600, 2, 2398]
+            };
+            assert_eq!(binaries(&n), node_sizes);
+            assert_eq!(binaries(&r), [9600, 2400]);
+            assert_ne!(
+                r, n,
+                "remove this deviation control once frame parity is fixed"
+            );
+            let clips: Vec<_> = n
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|frame| frame["type"] == "audio")
+                .collect();
+            assert_eq!(clips.len(), node_sizes.len());
+            assert_eq!(clips[0]["text"], input["steps"][0]["text"]);
+        }
+    }
 }
 
 #[tokio::test]

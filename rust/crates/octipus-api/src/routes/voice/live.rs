@@ -477,6 +477,10 @@ async fn run(
 }
 
 #[cfg(test)]
+#[path = "live_qa.rs"]
+mod qa_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
