@@ -12877,6 +12877,25 @@ async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
                             axum::Json(json!({ "error": "Your role (viewer) cannot write in this space", "code": "forbidden_role" })),
                         );
                     }
+                    match title {
+                        "Exhausted" => return (
+                            StatusCode::CONFLICT,
+                            axum::Json(json!({ "error": "Name taken", "code": "exists" })),
+                        ),
+                        "Unavailable" => return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            axum::Json(json!({ "error": "Unavailable", "code": "exists" })),
+                        ),
+                        "MissingId" => return (
+                            StatusCode::OK,
+                            axum::Json(json!({ "note": {} })),
+                        ),
+                        "WrongIdType" => return (
+                            StatusCode::OK,
+                            axum::Json(json!({ "note": { "id": 42 } })),
+                        ),
+                        _ => {}
+                    }
                     if slug == "Taken" {
                         return (
                             StatusCode::CONFLICT,
@@ -13081,6 +13100,81 @@ async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
     );
     assert_eq!(take().len(), 1);
     assert_eq!(links(PLAIN).await.len(), 1);
+    // Exhaust retries only on 409/exists; server errors and malformed
+    // successes fail immediately. Every failure leaves existing links intact.
+    let before_links = links(PLAIN).await;
+    for (title, attempts) in [
+        ("Exhausted", 3),
+        ("Unavailable", 1),
+        ("MissingId", 1),
+        ("WrongIdType", 1),
+    ] {
+        let started = std::time::Instant::now();
+        let (s, _, kind) = w
+            .call_json(
+                "POST",
+                &format!("/api/tasks/{PLAIN}/notes"),
+                &bob,
+                &json!({ "title": title }),
+            )
+            .await;
+        assert_eq!(
+            (s, kind),
+            (StatusCode::INTERNAL_SERVER_ERROR, None),
+            "{title}"
+        );
+        let calls = take();
+        assert_eq!(calls.len(), attempts, "{title}: {calls:?}");
+        for (index, call) in calls.iter().enumerate() {
+            assert_eq!(call["auth"], "Bearer s-bob");
+            assert_eq!(call["ws"], SPACE);
+            assert_eq!(call["body"]["title"], title);
+            assert_eq!(call["body"]["createOnly"], true);
+            let slug = call["body"]["slug"].as_str().unwrap();
+            if index == 0 {
+                assert_eq!(slug, title);
+            } else {
+                let suffix = slug.strip_prefix(&format!("{title} ")).unwrap();
+                assert_eq!(suffix.len(), 4);
+                assert!(
+                    suffix
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+                );
+            }
+        }
+        assert_eq!(links(PLAIN).await, before_links);
+        eprintln!(
+            "space note bridge {title}: {attempts} calls in {:?}",
+            started.elapsed()
+        );
+    }
+
+    // Invalid inputs cannot trigger a remote save or alter any link.
+    for (input, expected) in [
+        (json!({}), StatusCode::BAD_REQUEST),
+        (json!({ "title": "", }), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({ "title": 42 }), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            json!({ "title": "x".repeat(201) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "title": "X", "noteId": NOTE }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "noteId": "invalid" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (s, _, kind) = w
+            .call_json("POST", &format!("/api/tasks/{PLAIN}/notes"), &bob, &input)
+            .await;
+        assert_eq!((s, kind), (expected, None), "{input}");
+        assert_eq!(take(), Vec::<Value>::new(), "{input}");
+        assert_eq!(links(PLAIN).await, before_links);
+    }
     // Refused before Node is called: a missing task, a viewer.
     let missing = "c9c9c9c9-c9c9-4c9c-8c9c-c9c9c9c9c9c9";
     let (s, body, _) = w

@@ -456,6 +456,32 @@ mod tests {
     }
 
     #[test]
+    fn note_bridge_caller_preserves_identity_without_proxy_credentials() {
+        let headers = map(&[
+            ("authorization", "Bearer fixture-session"),
+            ("cookie", "session=fixture-cookie"),
+            ("x-octipus-workspace", "fixture-space"),
+            ("proxy-authorization", "Basic fixture-proxy"),
+            ("x-forwarded-for", "6.6.6.6"),
+            ("x-real-ip", "6.6.6.6"),
+        ]);
+        for peer in [None, Some("127.0.0.1".parse().unwrap())] {
+            let caller = Caller::of(&headers, peer);
+            assert_eq!(
+                values(&caller.0, "authorization"),
+                ["Bearer fixture-session"]
+            );
+            assert_eq!(values(&caller.0, "cookie"), ["session=fixture-cookie"]);
+            assert_eq!(values(&caller.0, "x-octipus-workspace"), ["fixture-space"]);
+            assert!(caller.0.get("proxy-authorization").is_none());
+            let expected: Vec<String> = peer.map(|ip| ip.to_string()).into_iter().collect();
+            assert_eq!(values(&caller.0, "x-forwarded-for"), expected);
+            assert_eq!(values(&caller.0, "x-real-ip"), expected);
+        }
+        assert_eq!(values(&headers, "x-forwarded-for"), ["6.6.6.6"]);
+    }
+
+    #[test]
     fn response_drops_proxy_challenges_but_keeps_origin_ones() {
         let mut h = map(&[
             ("proxy-authenticate", "Basic realm=\"node\""),
