@@ -91,5 +91,4 @@ const catalog = {
   codemode: entry(codemode),
 };
 writeFileSync(join(HERE, '../src/service/root_tools.json'), `${JSON.stringify(catalog, null, 1)}\n`);
-console.log(JSON.stringify({ roleTools: catalog.roleTools.length, lite: catalog.lite.meta.length, full: catalog.full.meta.length, globals: catalog.globals.length }));
-process.exit(0);
+process.stdout.write(`${JSON.stringify({ roleTools: catalog.roleTools.length, lite: catalog.lite.meta.length, full: catalog.full.meta.length, globals: catalog.globals.length })}\n`, () => process.exit(0));

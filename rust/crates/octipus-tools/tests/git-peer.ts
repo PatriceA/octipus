@@ -74,4 +74,5 @@ for (const op of JSON.parse(process.argv[2]) as Array<{ tool: string; args: Reco
 }
 console.log(JSON.stringify(answers));
 // A refusal's audit write may hold the event loop open (no database here).
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);

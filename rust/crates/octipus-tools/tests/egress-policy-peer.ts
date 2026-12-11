@@ -31,6 +31,7 @@ if (mode === 'eval') {
     hosts: corpus.hosts.map((h) => canonicalHost(h)),
     addresses: corpus.addresses.map((a) => canonicalAddress(a)),
   }));
+  await new Promise((resolve) => process.stdout.write('', resolve));
   process.exit(0);
 }
 
@@ -57,4 +58,5 @@ for (let i = 0; i < 100; i++) {
 }
 console.log(JSON.stringify(messages));
 await closeDb();
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);

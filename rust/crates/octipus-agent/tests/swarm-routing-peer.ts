@@ -173,4 +173,5 @@ for (const op of ops) {
   }
 }
 process.stdout.write(JSON.stringify(out));
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);

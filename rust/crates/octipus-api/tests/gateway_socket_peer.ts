@@ -141,4 +141,5 @@ for (const op of ops) {
   });
 }
 process.stdout.write(`${JSON.stringify({ results: out, ids: Object.fromEntries(ids) })}\n`);
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);
