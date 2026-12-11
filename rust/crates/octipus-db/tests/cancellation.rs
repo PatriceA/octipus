@@ -360,18 +360,75 @@ fn kill_child_holding(kind: &str) {
     kill_group(&mut child);
     eprintln!("{kind} child killed; waiting for its reaper to remove {name}");
 
+    wait_for_removal(&name, &volumes);
+}
+
+fn wait_for_removal(name: &str, volumes: &[&str]) {
     // Above the reaper's retry budget (60 tries, 2 s apart): concurrent gate
     // runs stall the daemon well past 30 s.
     let deadline = Instant::now() + Duration::from_mins(4);
-    while exists("container", &name) {
+    // Container removal can become visible before its volume removal finishes.
+    // Wait for both within the same deadline; neither resource may leak.
+    while exists("container", name) || volumes.iter().any(|v| exists("volume", v)) {
         assert!(
             Instant::now() < deadline,
-            "{name} still exists 4 min after its run was killed"
+            "{name} or its volumes still exist 4 min after its run was killed"
         );
         std::thread::sleep(Duration::from_millis(250));
     }
     for v in volumes {
         assert!(!exists("volume", v), "volume {v} of {name} left behind");
+    }
+}
+
+/// Docker can stop listing a container before its anonymous volume disappears.
+/// Isolate a fake Docker in a child so real-Docker tests keep their own PATH.
+#[test]
+fn container_disappearance_does_not_skip_volume_cleanup() {
+    let scratch = tempfile::tempdir().unwrap();
+    let docker = scratch.path().join("docker");
+    std::fs::write(
+        &docker,
+        r#"#!/bin/sh
+case "$1:$2:$3" in
+  container:inspect:fixture-container) exit 1 ;;
+  volume:inspect:fixture-volume)
+    [ -e "$0.seen" ] && exit 1
+    : > "$0.seen"
+    exit 0 ;;
+  *) exit 42 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut paths = vec![scratch.path().to_path_buf()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "delayed_volume_cleanup_probe",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env("OCTIPUS_DELAYED_VOLUME_PROBE", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(docker.with_file_name("docker.seen").exists());
+}
+
+#[test]
+#[ignore = "isolated child of container_disappearance_does_not_skip_volume_cleanup"]
+fn delayed_volume_cleanup_probe() {
+    if std::env::var("OCTIPUS_DELAYED_VOLUME_PROBE").as_deref() == Ok("1") {
+        wait_for_removal("fixture-container", &["fixture-volume"]);
     }
 }
 
