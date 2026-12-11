@@ -2730,6 +2730,579 @@
   },
   {
    "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/alpha/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/alpha/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "minSimilarity": 0,
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "hybrid",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/alpha/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:40>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Repository beta guide for the renderer.",
+      "headingLevel": null,
+      "id": "<uuid:41>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:40>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/beta/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>",
+     "<uuid:40>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/alpha/README.md"
+     },
+     {
+      "abstract": null,
+      "content": "Repository beta guide for the renderer.",
+      "headingLevel": null,
+      "id": "<uuid:41>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:40>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/beta/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:40>",
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "semantic",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/alpha/README.md"
+     },
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Repository beta guide for the renderer.",
+      "headingLevel": null,
+      "id": "<uuid:41>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:40>",
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/beta/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "minSimilarity": 0,
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>",
+     "<uuid:40>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "hybrid",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/alpha/README.md"
+     },
+     {
+      "abstract": null,
+      "ageDays": 0,
+      "content": "Repository beta guide for the renderer.",
+      "headingLevel": null,
+      "id": "<uuid:41>",
+      "lastVerifiedAt": "<time>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:40>",
+      "sectionPath": null,
+      "similarity": 0.7071067901583552,
+      "sourceId": "/conf/kb/beta/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>",
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/alpha/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "limit": 20,
+    "mode": "keyword",
+    "query": "repository guide"
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Repository beta guide for the renderer.",
+      "headingLevel": null,
+      "id": "<uuid:41>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:40>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/beta/README.md"
+     },
+     {
+      "abstract": null,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/alpha/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:42>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>",
+     "<uuid:42>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>",
+     "<uuid:13>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "not-a-uuid"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search?scope=install",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Repository alpha guide Bob copied.",
+      "headingLevel": null,
+      "id": "<uuid:43>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/bob/alpha.md"
+     },
+     {
+      "abstract": null,
+      "content": "Repository alpha guide for the parser.",
+      "headingLevel": null,
+      "id": "<uuid:39>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:38>",
+      "sectionPath": null,
+      "similarity": 0.05,
+      "sourceId": "/conf/kb/alpha/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search?scope=install",
+   "request": {
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:42>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": []
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:42>"
+    ]
+   },
+   "response": {
+    "minSimilarity": 0,
+    "mode": "keyword",
+    "query": "repository guide",
+    "results": [
+     {
+      "abstract": null,
+      "content": "Repository guide Bob keeps.",
+      "headingLevel": null,
+      "id": "<uuid:44>",
+      "metadata": {},
+      "purpose": "document",
+      "repoId": "<uuid:42>",
+      "sectionPath": null,
+      "similarity": 0.1,
+      "sourceId": "/conf/kb/bob/README.md"
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/knowledge/search",
+   "request": {
+    "mode": "keyword",
+    "query": "repository guide",
+    "repoIds": [
+     "<uuid:38>"
+    ]
+   },
+   "response": {
+    "error": "Unknown or unavailable repository id"
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
    "method": "PUT",
    "path": "/api/topics/embedding/binding",
    "request": {
@@ -2899,7 +3472,7 @@
       "dryRun": false,
       "duplicates": 0,
       "durationMs": "<num>",
-      "id": "<uuid:38>",
+      "id": "<uuid:45>",
       "orphanedDocuments": 0,
       "shortEntries": 3,
       "staleAgentOutputs": 0,
@@ -2913,7 +3486,7 @@
       "dryRun": true,
       "duplicates": 0,
       "durationMs": "<num>",
-      "id": "<uuid:39>",
+      "id": "<uuid:46>",
       "orphanedDocuments": 0,
       "shortEntries": 4,
       "staleAgentOutputs": 0,
@@ -2956,6 +3529,30 @@
   }
  ],
  "provider": [
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
+  {
+   "api": "embeddings",
+   "model": "fake-embed",
+   "path": "/v1/embeddings",
+   "rule": null
+  },
   {
    "api": "embeddings",
    "model": "fake-embed",
@@ -3637,6 +4234,116 @@
   {
    "error": null,
    "name": "embedding: install-scope audit rows",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "seed known repositories",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search one known repo, keyword",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search one known repo, semantic",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search one known repo, hybrid",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search one known repo, other repo",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search two known repos, keyword",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search two known repos, semantic",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search two known repos, hybrid",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search known repo twice",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search known repos, no selection",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search another owner's repo",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search known and foreign repo",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search known and unknown repo",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search repo id not a uuid",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search one known repo, install scope",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search another owner's repo, install scope",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search known repo, another personal workspace",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search known repo, space",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "embedding: search no repo ids, space",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: embedding: search, own repo",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: embedding: search, the admin's repo",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "remove known repositories",
    "passed": true
   },
   {
