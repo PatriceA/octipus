@@ -64,12 +64,34 @@ pub fn build(crate_dir: &Path, bin: &str, target_dir: &Path) -> Result<PathBuf, 
         flags.push(format!("--remap-path-prefix={}=/cargo", home.display()));
     }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    // An ancestor may have an unrelated lockfile: templates declare their
+    // own workspace even when created inside another checkout. Ask Cargo
+    // which workspace owns this manifest instead of scanning ancestors.
+    let workspace = Command::new(&cargo)
+        .args([
+            "locate-project",
+            "--workspace",
+            "--message-format",
+            "plain",
+            "--manifest-path",
+        ])
+        .arg(crate_dir.join("Cargo.toml"))
+        .output()
+        .map_err(|e| PluginError::Load(format!("cannot run cargo: {e}")))?;
+    if !workspace.status.success() {
+        return Err(PluginError::Load(format!(
+            "cargo locate-project failed ({}): {}",
+            workspace.status,
+            String::from_utf8_lossy(&workspace.stderr)
+        )));
+    }
+    let workspace_manifest = PathBuf::from(String::from_utf8_lossy(&workspace.stdout).trim());
     let mut cmd = Command::new(cargo);
     cmd.args(["build", "--release", "--target", TARGET, "--bin", bin]);
     // A committed lockfile pins the dependencies; a new crate gets one on its first build.
-    if crate_dir
-        .ancestors()
-        .any(|d| d.join("Cargo.lock").is_file())
+    if workspace_manifest
+        .parent()
+        .is_some_and(|d| d.join("Cargo.lock").is_file())
     {
         cmd.arg("--locked");
     }
