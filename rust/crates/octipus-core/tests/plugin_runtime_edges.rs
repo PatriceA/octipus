@@ -16,7 +16,10 @@ fn wasm_entry_length_accepts_300_and_rejects_301_characters() {
     for (length, expected) in [
         (299, vec![]),
         (300, vec![]),
-        (301, vec!["entry: at most 300 characters".to_owned()]),
+        (
+            301,
+            vec!["Too big: expected string to have <=300 characters".to_owned()],
+        ),
     ] {
         let entry = format!("{}.wasm", "a".repeat(length - 5));
         assert_eq!(runtime_problems(&manifest(&entry)), expected, "{length}");
@@ -70,17 +73,32 @@ fn malformed_runtime_and_entry_types_return_field_errors() {
         assert_eq!(PluginRuntime::of(&m), None);
         assert_eq!(
             runtime_problems(&m),
-            ["runtime: one of \"package\", \"in-process\", \"wasm\"",]
+            ["Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",]
         );
     }
-    for value in [json!(false), json!(0), json!([]), json!({})] {
+    for (value, kind) in [
+        (json!(false), "boolean"),
+        (json!(0), "number"),
+        (json!([]), "array"),
+        (json!({}), "object"),
+    ] {
         let mut m = manifest("echo.wasm");
         m["entry"] = value;
-        // Field failure takes precedence over missing-tools/server checks.
+        // A type failure skips the missing-tools/server checks, as in zod.
         m["tools"] = Value::Null;
         m["server"] = json!({"command": "unused"});
-        assert_eq!(runtime_problems(&m), ["entry: expected a string"]);
+        assert_eq!(
+            runtime_problems(&m),
+            [format!("Invalid input: expected string, received {kind}")]
+        );
     }
+    // A failed string check does not: the cross-field checks still run.
+    let mut m = manifest("echo.mjs");
+    m["server"] = json!({"command": "unused"});
+    let problems = runtime_problems(&m);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems[0].starts_with("entry: for runtime \"wasm\""));
+    assert!(problems[1].starts_with("server: a wasm plugin"));
 }
 
 #[test]
@@ -112,7 +130,7 @@ fn explicit_null_runtime_and_entry_are_field_errors_not_absent() {
     assert_eq!(PluginRuntime::of(&m), None);
     assert_eq!(
         runtime_problems(&m),
-        ["runtime: one of \"package\", \"in-process\", \"wasm\""]
+        ["Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\""]
     );
     m.as_object_mut().unwrap().remove("runtime");
     assert_eq!(PluginRuntime::of(&m), Some(PluginRuntime::Package));
@@ -123,7 +141,7 @@ fn explicit_null_runtime_and_entry_are_field_errors_not_absent() {
         m["entry"] = Value::Null;
         assert_eq!(
             runtime_problems(&m),
-            ["entry: expected a string"],
+            ["Invalid input: expected string, received null"],
             "{runtime}"
         );
     }
