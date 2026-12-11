@@ -695,6 +695,32 @@ async fn run(fake_port: u16) {
             r_up,
         );
     }
+    // Node drops PCM sent before its realtime socket is open (voice-ws.ts
+    // `st.push` is set only after the async open); Rust keeps it. Rust only:
+    // Node's result depends on that race.
+    {
+        let mut ws = connect(&rust_host, "&engine=live%20mistral").await;
+        for c in &chunks {
+            ws.send(Message::Binary(c.clone().into())).await.unwrap();
+        }
+        ws.send(Message::Text(json!({ "type": "stop" }).to_string().into()))
+            .await
+            .unwrap();
+        let mut frames = vec![];
+        frames_until_quiet(&mut ws, Duration::from_secs(10), &mut frames).await;
+        let up = drain(&seen);
+        let appended = up
+            .iter()
+            .filter(|f| f["frame"]["type"] == "input_audio.append")
+            .count();
+        assert_eq!(appended, 3, "{up:?}");
+        assert!(
+            frames.contains(
+                &json!({ "type": "transcript", "text": "part1 part2 part3 ", "final": true })
+            ),
+            "{frames:?}"
+        );
+    }
     // A windowed local engine fills whole windows.
     let windows_in = [pcm(2500, true), pcm(1700, false)];
     let n = dictation(&node_host, "&engine=local%20fw", &windows_in).await;
@@ -844,8 +870,10 @@ async fn run(fake_port: u16) {
     .unwrap();
     eprintln!("cost_log: {usage:?}");
     for (kind, model, n) in &usage {
+        // The Rust-only early-PCM dictation adds one row.
+        let extra = i64::from(kind == "transcription" && model == "live mistral");
         assert_eq!(
-            n % 2,
+            (n - extra) % 2,
             0,
             "{kind} {model}: {n} rows, not the same from both backends"
         );
