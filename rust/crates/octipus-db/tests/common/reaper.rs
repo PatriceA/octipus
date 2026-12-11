@@ -10,8 +10,8 @@
 //! the reaper exits without a second `docker rm`) only after its own
 //! `docker rm` succeeded, and fires the reaper when it failed, then waits for
 //! the reaper to exit and reports its exit status. A fired reaper retries
-//! `docker rm` (a loaded daemon, e.g. under a full gate run, can fail or
-//! stall single calls) and exits 0 only once removal succeeded. The reaper
+//! `docker rm` up to 60 times, 2 s apart (a loaded daemon, e.g. under
+//! concurrent full gate runs, can fail or stall calls for minutes) and exits 0 only once removal succeeded. The reaper
 //! only ever touches the one container it was armed for; other runs'
 //! containers and `octipus-arena-*` are never listed.
 //!
@@ -40,7 +40,7 @@ impl Reaper {
                 r#"read -r _ && exit 0
 i=0
 until docker rm -f -v "$1" >/dev/null 2>&1; do
-  i=$((i + 1)); [ "$i" -ge 5 ] && exit 1; sleep 2
+  i=$((i + 1)); [ "$i" -ge 60 ] && exit 1; sleep 2
 done"#,
                 "octipus-test-reaper",
                 container,
@@ -93,7 +93,7 @@ done"#,
     pub fn fire(mut self) -> Option<ExitStatus> {
         drop(self.child.stdin.take());
         // ponytail: bounded wait, far above the reaper's own retry budget
-        // (5 tries, 2 s apart) but below nextest's terminate-after (600 s);
+        // (60 tries, 2 s apart) but below nextest's terminate-after (600 s);
         // a hung daemon leaves the reaper running in its own process group,
         // which is still the best available cleanup.
         let deadline = Instant::now() + Duration::from_mins(5);
