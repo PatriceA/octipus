@@ -350,6 +350,8 @@ struct Stored {
     key_version: i32,
     expired: bool,
     access_count: Option<String>,
+    /// `allowedTools` (the `allowed_skills` column) and `allowedAgents`.
+    allowed: (Option<Vec<String>>, Option<Vec<String>>),
 }
 
 /// `vault.getByName(owner, name)` without a workspace: the decrypted value
@@ -368,8 +370,41 @@ pub(crate) async fn get_by_name(
          ORDER BY scope DESC",
         name,
         owner,
+        None,
     )
     .await?;
+    read_entry(db, keys, owner, row).await
+}
+
+/// `vault.getByNameAuthorized({ userId, workspaceId, toolId, agentId }, name)`
+/// for a user (not `system`): the row of the user's scope or, with a
+/// workspace, of that workspace (workspace first); `None` unless its
+/// allowed tools and agents admit the caller. Read as [`get_by_name`] reads.
+pub(crate) async fn get_by_name_authorized(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    workspace_id: Option<&str>,
+    name: &str,
+    tool_id: &str,
+    agent_id: &str,
+) -> Result<Option<String>, Failure> {
+    // One read, like Node: the row authorized is the row decrypted.
+    let row = stored(
+        db,
+        "name = $1 AND user_id = $2 AND is_active
+           AND (scope = $3::vault_scope OR ($4::text IS NOT NULL AND scope = 'workspace' AND workspace_id::text = $4))
+         ORDER BY scope DESC",
+        name,
+        owner,
+        workspace_id,
+    )
+    .await?;
+    let admits = |list: &Option<Vec<String>>, who: &str| {
+        list.as_ref()
+            .is_none_or(|l| l.is_empty() || l.iter().any(|x| x == who))
+    };
+    let row = row.filter(|r| admits(&r.allowed.0, tool_id) && admits(&r.allowed.1, agent_id));
     read_entry(db, keys, owner, row).await
 }
 
@@ -386,17 +421,20 @@ pub(crate) async fn get_by_id(
         "id = $1::uuid AND user_id = $2 AND scope = $3::vault_scope AND is_active",
         id,
         owner,
+        None,
     )
     .await?;
     read_entry(db, keys, owner, row).await
 }
 
-/// The first row matching `filter` (`$1` the key, `$2` the owner, `$3` its scope).
+/// The first row matching `filter` (`$1` the key, `$2` the owner, `$3` its
+/// scope, `$4` a workspace id or null).
 async fn stored(
     db: &PgPool,
     filter: &str,
     key: &str,
     owner: &str,
+    workspace_id: Option<&str>,
 ) -> Result<Option<Stored>, Failure> {
     type Cols = (
         String,
@@ -410,16 +448,20 @@ async fn stored(
         i32,
         bool,
         Option<String>,
+        Option<Vec<String>>,
+        Option<Vec<String>>,
     );
     let row: Option<Cols> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT id::text, scope::text, user_id, workspace_id::text, credential_type::text,
                 encrypted_value, encryption_iv, encryption_auth_tag, key_version,
-                coalesce(expires_at < clock_timestamp(), false) AS expired, access_count
+                coalesce(expires_at < clock_timestamp(), false) AS expired, access_count,
+                allowed_skills, allowed_agents
          FROM vault WHERE {filter} LIMIT 1"
     )))
     .bind(key)
     .bind(owner)
     .bind(infer_scope(owner))
+    .bind(workspace_id)
     .fetch_optional(db)
     .await?;
     Ok(row.map(|c| Stored {
@@ -434,6 +476,7 @@ async fn stored(
         key_version: c.8,
         expired: c.9,
         access_count: c.10,
+        allowed: (c.11, c.12),
     }))
 }
 

@@ -5,11 +5,9 @@
 //! ([`crate::host_schema`]); writes go through `SettingsService.update` /
 //! `set` ([`Ctx::update`], [`Ctx::store`]).
 //!
-//! Node keeps ([`to_node`]) the two probes that run programs in a runtime:
-//! `POST /execution-environments/:id/test` of an enabled environment
-//! (`checkEnvironmentReadiness`) and `POST /companion-maintenance/test` of an
-//! enabled maintenance runtime, plus bodies that are not plain JSON of the
-//! route's shape.
+//! The two probes that run programs in a runtime (`checkEnvironmentReadiness`
+//! and the maintenance write probe) are in [`probe`]. Node keeps
+//! ([`to_node`]) only bodies that are not plain JSON of the route's shape.
 
 use std::collections::HashSet;
 use std::io;
@@ -25,9 +23,12 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::settings::{ADMIN_REQUIRED, Ctx, body, ctx, json_body};
+
+#[path = "settings_probe.rs"]
+mod probe;
 use crate::AppState;
 use crate::host_schema;
-use crate::pipeline::{Failure, Native, Principal, Reply};
+use crate::pipeline::{Failure, Principal, Reply};
 
 const ENVIRONMENTS: &str = "security.executionEnvironments";
 const COMPANION: &str = "security.companionMaintenance";
@@ -45,8 +46,7 @@ const COMPANION_UNAVAILABLE: &str =
 /// Whether Node answers this request (`segments`: the path after
 /// `/api/settings`, split). Anything that is not one of the twelve routes
 /// with a body of its shape goes to Node.
-pub(crate) async fn to_node(
-    native: &Native,
+pub(crate) fn to_node(
     method: &Method,
     segments: &[&str],
     headers: &HeaderMap,
@@ -66,52 +66,19 @@ pub(crate) async fn to_node(
     };
     match (method.as_str(), segments) {
         ("GET", ["execution-environments" | "companion-maintenance" | "cli-tools"])
-        | ("DELETE", ["execution-environments" | "cli-tools", _]) => false,
+        | ("DELETE", ["execution-environments" | "cli-tools", _])
+        | ("POST", ["companion-maintenance", "test"]) => false,
         ("PUT", ["execution-environments", _] | ["companion-maintenance"]) => !object(),
         ("PUT", ["cli-tools-kubeconfig"]) => !path_body(true),
         ("PUT", ["cli-tools", _]) => !path_body(false),
-        ("POST", ["execution-environments", id, "test"]) => {
-            let shaped = match json_body(headers, body) {
-                Some(Value::Object(b)) => b.iter().all(|(k, v)| {
-                    k == "command" && v.as_str().is_some_and(|c| c.encode_utf16().count() <= 4000)
-                }),
-                _ => false,
-            };
-            !shaped || enabled_environment(native, id).await
-        }
-        ("POST", ["companion-maintenance", "test"]) => companion_enabled(native).await,
+        ("POST", ["execution-environments", _, "test"]) => !matches!(
+            json_body(headers, body),
+            Some(Value::Object(b)) if b.iter().all(|(k, v)| {
+                k == "command" && v.as_str().is_some_and(|c| c.encode_utf16().count() <= 4000)
+            })
+        ),
         _ => true,
     }
-}
-
-/// An enabled environment with this id exists (its readiness check runs
-/// programs in the runtime: Node's). No snapshot yet: Node.
-async fn enabled_environment(native: &Native, id: &str) -> bool {
-    let Some(snap) = native.settings().current().await else {
-        return true;
-    };
-    let stored = snap
-        .service
-        .get(ENVIRONMENTS)
-        .cloned()
-        .unwrap_or(Value::Null);
-    stored.as_array().is_none_or(|all| {
-        all.iter().any(|e| {
-            e.get("id").and_then(Value::as_str) == Some(id)
-                && e.get("enabled").and_then(Value::as_bool) != Some(false)
-        })
-    })
-}
-
-/// The configured maintenance runtime is enabled (its probe runs a program:
-/// Node's). No snapshot yet: Node.
-async fn companion_enabled(native: &Native) -> bool {
-    let Some(snap) = native.settings().current().await else {
-        return true;
-    };
-    let config = snap.service.get(COMPANION).cloned().unwrap_or(Value::Null);
-    host_schema::companion(Some(&config))
-        .is_ok_and(|c| c.get("enabled").and_then(Value::as_bool) == Some(true))
 }
 
 // ── guards ───────────────────────────────────────────────────────────────
@@ -612,31 +579,34 @@ pub(crate) async fn delete_environment(
     Ok(Reply::ok(json!({ "success": true })))
 }
 
-/// `POST /api/settings/execution-environments/:id/test` when no enabled
-/// environment has this id (the check itself is Node's, see [`to_node`]).
+/// `POST /api/settings/execution-environments/:id/test` `{ command? }`:
+/// `checkEnvironmentReadiness` of the caller's enabled environment.
 pub(crate) async fn test_environment(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    bytes: Bytes,
 ) -> Result<Reply, Failure> {
+    let mut input = body(&bytes)?;
     let Some(user) = admin(&p, Some(SCOPE_ADMIN)) else {
         return Ok(forbidden());
     };
     let c = ctx(&state).await?;
-    let enabled = stored_environments(&c).await?.into_iter().any(|e| {
-        str_of(&e, "id") == Some(id.as_str())
-            && str_of(&e, "userId") == Some(user)
-            && e["enabled"] == true
-    });
-    if enabled {
-        // ponytail: enabled between the hand-over decision and here; the
-        // client retries and Node runs the probes.
-        return Err(Failure::internal("environment readiness runs in Node"));
-    }
-    Ok(Reply::status(
-        StatusCode::NOT_FOUND,
-        json!({ "error": "Enabled environment not found" }),
-    ))
+    let profile = stored_environments(&c)
+        .await?
+        .into_iter()
+        .find(|e| str_of(e, "id") == Some(id.as_str()) && str_of(e, "userId") == Some(user));
+    let Some(profile) = profile.filter(|e| e["enabled"] == true) else {
+        return Ok(Reply::status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Enabled environment not found" }),
+        ));
+    };
+    let command = match input.remove("command") {
+        Some(Value::String(c)) => Some(c),
+        _ => None,
+    };
+    Ok(Reply::ok(probe::readiness(&c, &profile, command).await?))
 }
 
 // ── companion maintenance ────────────────────────────────────────────────
@@ -704,13 +674,63 @@ pub(crate) async fn put_companion(
     Ok(Reply::ok(json!({ "runtime": runtime, "userId": user })))
 }
 
-/// `POST /api/settings/companion-maintenance/test` when the runtime is not
-/// enabled (`maintenanceRuntime` throws; the probe is Node's, see [`to_node`]).
-pub(crate) async fn test_companion(Extension(p): Extension<Principal>) -> Reply {
-    if admin(&p, None).is_none() {
-        return forbidden();
+/// `POST /api/settings/companion-maintenance/test`: `maintenanceRuntime`
+/// for the caller, then a write probe in its first directory. Any throw is
+/// the one refusal.
+pub(crate) async fn test_companion(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let Some(user) = admin(&p, None) else {
+        return Ok(forbidden());
+    };
+    let c = ctx(&state).await?;
+    let stored = c.get(COMPANION).await?;
+    let Ok(config) = host_schema::companion(Some(&stored)) else {
+        return Ok(bad_request(COMPANION_UNAVAILABLE));
+    };
+    let flag = |k: &str| config[k] == true;
+    let configured: Vec<&str> = config["roots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !flag("enabled") || str_of(&config, "userId") != Some(user) || configured.is_empty() {
+        return Ok(bad_request(COMPANION_UNAVAILABLE));
     }
-    bad_request(COMPANION_UNAVAILABLE)
+    let mut roots = vec![];
+    for root in configured {
+        // `realpathSync` + `statSync().isDirectory()`; a saved path whose
+        // target changed is refused.
+        match realpath(root) {
+            Ok(path) if path == root && std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) => {
+                roots.push(path);
+            }
+            _ => return Ok(bad_request(COMPANION_UNAVAILABLE)),
+        }
+    }
+    let host = probe::HostShell::read(&c).await?;
+    let Some(result) =
+        probe::maintenance(roots, flag("hostServices"), flag("sshAgent"), host).await?
+    else {
+        return Ok(bad_request(COMPANION_UNAVAILABLE));
+    };
+    let passed = result.exit_code == Some(0) && !result.killed;
+    Ok(Reply::ok(json!({
+        "passed": passed,
+        "exitCode": result.exit_code,
+        "summary": if result.exit_code == Some(0) {
+            "Maintenance runtime launched and wrote to the approved directory."
+        } else {
+            "Maintenance runtime failed its write probe. Inspect server sandbox configuration."
+        },
+        "capabilities": {
+            "hostServices": flag("hostServices"),
+            "sshAgent": flag("sshAgent"),
+            "activation": flag("allowActivation"),
+        },
+    })))
 }
 
 // ── CLI tools ────────────────────────────────────────────────────────────
