@@ -138,10 +138,17 @@ export const RULES = {
    *   the Rust port's identical query in octipus-api routes/vault.rs), so rows come in heap order. An UPDATE writes a
    *   new tuple version and page pruning reuses freed line pointers whenever it happens to run, so a row updated
    *   earlier in the scenario lands before or after its siblings from run to run.
+   * - GET /api/scan-folders (`always`): ScanFolderRepo.list orders by label (src/db/repositories/scan-folders.ts:34)
+   *   under the database's en_US.utf8 collation, and 46-documents-native's second folder defaults its label to its
+   *   absolute path under the run's work dir. That collation skips punctuation, so `/tmp/…/scan-other` sorts after
+   *   `Scanner` but `/home/…/scan-other` before it: the order follows TMPDIR, which `<work>` masks.
+   *   ponytail: Node's label order is then not checked by this recording; give the folders fixed labels in a
+   *   re-recorded baseline if a native port must prove it.
    */
   unorderedArrays: [
     { method: 'GET', path: /^\/api\/swarm\/nodes\?/, at: ['nodes'] },
     { method: 'GET', path: /^\/api\/vault(\?|$)/, at: ['credentials'], always: true },
+    { method: 'GET', path: /^\/api\/scan-folders(\?|$)/, at: [], always: true },
   ] as Array<{ method: string; path: RegExp; at: string[]; always?: boolean }>,
   /** Tables whose content is runtime bookkeeping that differs run to run. */
   excludeTables: [
