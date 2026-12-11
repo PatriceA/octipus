@@ -30,6 +30,112 @@ use tower::ServiceExt;
 
 const PASSWORD: &str = "test-only";
 
+/// New space notes must resolve moved links only inside their space and
+/// remain discoverable by the deferred indexer, even with an empty slug.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One isolated database and ordered indexing checks.
+async fn space_task_note_creation_handles_empty_slugs_moved_links_and_indexing() {
+    const TASK: &str = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+    const MOVED: &str = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+    let (_pg, pool) = start().await;
+    // No reachable Node server: every successful write must be native.
+    let (w, _) = dark_world(pool.clone(), &["tasks", "notes", "gateway"]);
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{BOB}', 'editor');
+         INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('{TASK}', '{ALICE}', '{SPACE}', 'Native');
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, frontmatter)
+           VALUES ('{MOVED}', '{ALICE}', '{SPACE}', 'new-name', 'Moved', 'body', 'x', '{{\"movedFrom\":[\"old-name\"]}}');
+         INSERT INTO notes (user_id, slug, title, body, body_sha256)
+           VALUES ('{BOB}', 'private-only', 'Private', 'body', 'x');"
+    ))
+    .await;
+    w.session("edge-bob", BOB, 3_600_000, 0).await;
+    let auth = [
+        ("authorization", "Bearer edge-bob"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    let uri = format!("/api/tasks/{TASK}/notes");
+    let mut created = Vec::new();
+    let started = Instant::now();
+    for title in [
+        "!!!".to_owned(),
+        "See [[old-name]] [[private-only]]".to_owned(),
+        "x".repeat(200),
+    ] {
+        let (status, body, kind) = w
+            .call_json("POST", &uri, &auth, &json!({"title": title}))
+            .await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        let id = body["note"]["id"].as_str().unwrap().to_owned();
+        let (slug, text, author, space): (String, String, String, String) = sqlx::query_as(
+            "SELECT slug, body, user_id::text, workspace_id::text FROM notes WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(text, format!("{title}\n\n"));
+        assert_eq!((author.as_str(), space.as_str()), (BOB, SPACE));
+        if title == "!!!" {
+            assert_eq!(slug, "");
+        }
+        created.push(id);
+    }
+    // Observation only: scheduler load must never make this test fail.
+    eprintln!("three native space note creates: {:?}", started.elapsed());
+    let edges: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT to_ref, to_id::text FROM knowledge_links WHERE from_id = $1::uuid ORDER BY to_ref",
+    )
+    .bind(&created[1])
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        edges,
+        vec![
+            ("old-name".into(), Some(MOVED.into())),
+            ("private-only".into(), None)
+        ]
+    );
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM notes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for invalid in [
+        json!({"title": "x".repeat(201)}),
+        json!({"title": ""}),
+        json!({"title": false}),
+    ] {
+        let (status, _, _) = w.call_json("POST", &uri, &auth, &invalid).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{invalid}");
+    }
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM notes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    // Poll observable completion, not a sleep that assumes indexing is done.
+    tokio::time::timeout(Duration::from_mins(1), async {
+        loop {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM index_backlog WHERE kind = 'note' AND source_id = ANY($1::text[])
+                 AND owner_user_id = $2::uuid AND workspace_id = $3::uuid",
+            ).bind(&created).bind(BOB).bind(SPACE).fetch_one(&pool).await.unwrap();
+            if count == 3 { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await.expect("all new space notes reach their scoped index backlog");
+    let links: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM task_note_links WHERE task_id = $1::uuid")
+            .bind(TASK)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(links, 3);
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn dark_task_writes_coexist_with_space_and_room_routes() {
     let (_pg, pool) = start().await;
