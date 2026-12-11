@@ -1298,6 +1298,81 @@ mod tests {
         assert_eq!(kb.cached().unwrap().binding, "m2");
     }
 
+    #[tokio::test]
+    async fn failed_verdict_is_cached_until_readiness_explicitly_rechecks() {
+        let kb = leaked_kb();
+        let failed = kb
+            .run("m1".into(), async {
+                Verdict::failed("m1".into(), "embedding(unavailable)")
+            })
+            .await;
+        let body = kb
+            .ensure_ready(
+                "m1".into(),
+                async { panic!("cached failure must not trigger another check") },
+                Duration::ZERO,
+            )
+            .await
+            .unwrap();
+        assert_eq!(body["kb"], failed.report);
+        assert_eq!(
+            body["error"],
+            "Knowledge base is not ready: embedding(unavailable)"
+        );
+
+        // A later explicit readiness request must refresh even the same binding.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(
+            kb.run("m1".into(), counted("m1", Duration::ZERO, &runs))
+                .await
+                .ready
+        );
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            kb.ensure_ready(
+                "m1".into(),
+                async { panic!("refreshed success must be cached") },
+                Duration::ZERO,
+            )
+            .await
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn panicked_self_check_returns_failure_without_poisoning_retry() {
+        let kb = leaked_kb();
+        let body = kb
+            .ensure_ready(
+                "m1".into(),
+                async { panic!("probe panic") },
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+        assert_eq!(body["kb"]["ready"], false);
+        assert!(
+            body["kb"]["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("self-check aborted:")
+        );
+        assert!(kb.cached().is_none(), "panic must not cache a verdict");
+        let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(
+            kb.ensure_ready(
+                "m1".into(),
+                counted("m1", Duration::ZERO, &runs),
+                Duration::from_secs(30),
+            )
+            .await
+            .is_none()
+        );
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(kb.cached().unwrap().ready);
+    }
+
     #[test]
     fn search_schema_preserves_empty_unicode_and_numeric_boundaries() {
         for body in [
