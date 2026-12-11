@@ -1139,6 +1139,69 @@ pub(crate) async fn cleanup_history(
 mod tests {
     use super::*;
 
+    #[test]
+    fn search_schema_preserves_empty_unicode_and_numeric_boundaries() {
+        for body in [
+            json!({"query": ""}),
+            json!({"query": "東京 🦀", "mode": "keyword", "limit": 0, "repoIds": []}),
+            json!({"query": "x", "mode": "semantic", "minSimilarity": 0}),
+            json!({"query": "x", "mode": "hybrid", "minSimilarity": 1}),
+            json!({"query": "x", "limit": 9_007_199_254_740_991_u64}),
+            json!({"query": "x", "purpose": "", "repoIds": ["", "same", "same"]}),
+        ] {
+            let bytes = Bytes::from(serde_json::to_vec(&body).unwrap());
+            let parsed = search_body(&bytes).unwrap();
+            for (key, value) in body.as_object().unwrap() {
+                assert_eq!(parsed.get(key), Some(value), "{body}");
+            }
+            assert!(!search_body_to_node(&bytes), "{body}");
+        }
+    }
+
+    #[test]
+    fn search_schema_rejects_nulls_wrong_types_and_mixed_repo_ids() {
+        for body in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"query": 1}),
+            json!({"query": "x", "mode": "Semantic"}),
+            json!({"query": "x", "mode": null}),
+            json!({"query": "x", "limit": true}),
+            json!({"query": "x", "purpose": []}),
+            json!({"query": "x", "minSimilarity": "0.3"}),
+            json!({"query": "x", "repoIds": null}),
+            json!({"query": "x", "repoIds": "repo"}),
+            json!({"query": "x", "repoIds": ["repo", null]}),
+            json!({"query": "x", "repoIds": ["repo", 1]}),
+        ] {
+            let bytes = Bytes::from(serde_json::to_vec(&body).unwrap());
+            assert!(
+                matches!(search_body(&bytes), Err(Failure::Validation(_))),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn search_proxy_boundary_distinguishes_database_errors_from_schema_errors() {
+        for body in [
+            json!({"query": "x", "limit": -0.5}),
+            json!({"query": "x", "limit": 9_007_199_254_740_992_u64}),
+            json!({"query": "x\0y"}),
+            json!({"query": "x", "purpose": "document\0"}),
+        ] {
+            let bytes = Bytes::from(serde_json::to_vec(&body).unwrap());
+            assert!(search_body(&bytes).is_ok(), "{body}");
+            assert!(search_body_to_node(&bytes), "{body}");
+        }
+        // Repo identifiers are validated against the requester's graph, not
+        // passed into a Postgres text query before validation.
+        let body = Bytes::from_static(br#"{"query":"x","repoIds":["\u0000"]}"#);
+        assert!(search_body(&body).is_ok());
+        assert!(!search_body_to_node(&body));
+    }
+
     fn json_headers() -> HeaderMap {
         let mut h = HeaderMap::new();
         h.insert(
