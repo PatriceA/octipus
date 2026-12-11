@@ -10,7 +10,14 @@
 # STORAGE_MODE=embedded (CONFORMANCE_STORAGE=embedded, plan item 4g): the front
 # owns the bundled Postgres, so it starts first; Node then connects to that
 # server as an external database (DATABASE_URL from DATA_DIR/postgres.json).
+#
+# Runner lifeline (5d990e53): the runner starts this script in its own session
+# with the write end of a pipe on fd 3. A runner that dies without stopping it
+# (a cancelled gate run kills the runner, not this session) closes that pipe;
+# the watcher then stops both processes, so no `octipus serve` escapes.
 set -uo pipefail
+# A dead runner's log pipe must not kill this script before it stops the others.
+trap '' PIPE
 
 repo=$(pwd)
 front="$repo/rust/target/release/octipus"
@@ -26,9 +33,27 @@ internal=$(node -e "const s=require('node:net').createServer();s.listen(0,'127.0
 
 node_pid=
 front_pid=
-stop() { kill $node_pid $front_pid 2>/dev/null; wait; }
+watch_pid=
+stop() {
+  kill $node_pid $front_pid 2>/dev/null
+  for _ in $(seq 1 20); do
+    kill -0 $node_pid 2>/dev/null || kill -0 $front_pid 2>/dev/null || break
+    sleep 0.5
+  done
+  kill -KILL $node_pid $front_pid $watch_pid 2>/dev/null
+  wait
+}
 trap 'stop; exit 143' TERM
 trap 'stop; exit 130' INT
+
+if { : <&3; } 2>/dev/null; then
+  # Builtin `read` only: no child that could outlive the watcher. If this
+  # script is gone already, signal the whole process group instead.
+  ( trap '' TERM; while read -r -u 3 _; do :; done; kill -TERM $$ 2>/dev/null || kill -TERM 0 ) &
+  watch_pid=$!
+  exec 3<&-
+  trap 'kill -KILL $watch_pid 2>/dev/null' EXIT
+fi
 
 start_front() {
   # FRONT_METRICS_TOKEN (set by the runner) enables the front's /metrics only;

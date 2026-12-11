@@ -20,7 +20,7 @@ interface Ready {
 
 // Execute the real supervisor with disposable child executables. No database,
 // model, production environment file, or built Rust binary is needed.
-function fixture(binary = true) {
+function fixture(binary = true, lifeline = false) {
   const root = mkdtempSync(join(tmpdir(), 'rust front lifecycle '));
   const childSource = (role: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -49,11 +49,11 @@ setInterval(() => {}, 1000);
     cwd: root,
     detached: true,
     env: { ...process.env, API_HOST: '0.0.0.0', API_PORT: '1', QA_MARKER: 'isolated-test' },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: lifeline ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
-  child.stdout.on('data', (data) => { output += data; });
-  child.stderr.on('data', (data) => { output += data; });
+  child.stdout?.on('data', (data) => { output += data; });
+  child.stderr?.on('data', (data) => { output += data; });
   const exited = new Promise<number | null>((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code) => resolve(code));
@@ -133,6 +133,21 @@ describe('Rust-front start helper lifecycle', () => {
       } finally { await f.close(); }
     });
   }
+
+  it('stops both children when the runner dies without stopping it (5d990e53)', { timeout: 15000 }, async () => {
+    const f = fixture(true, true);
+    try {
+      await Promise.all([f.waitFor('node.ready'), f.waitFor('front.ready')]);
+      // What a killed runner leaves: its lifeline and log pipes closed, no signal sent.
+      for (const fd of [3, 1, 2]) (f.child.stdio[fd] as NodeJS.ReadableStream & { destroy(): void }).destroy();
+      assert.equal(await f.exited, 143);
+      for (const role of ['node', 'front']) {
+        assert.equal(readFileSync(join(f.root, `${role}.stopped`), 'utf8'), 'SIGTERM');
+        assert.throws(() => process.kill(f.ready(role).pid, 0), { code: 'ESRCH' });
+      }
+      assert.throws(() => process.kill(-(f.child.pid as number), 0), { code: 'ESRCH' }, 'a process of the group survived');
+    } finally { await f.close(); }
+  });
 
   it('stops the surviving child after a clean exit too', { timeout: 10000 }, async () => {
     const f = fixture();

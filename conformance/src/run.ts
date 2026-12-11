@@ -13,7 +13,7 @@
  */
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareDirs } from './compare.ts';
@@ -69,7 +69,12 @@ const FIXED_SECRET = (label: string) => Buffer.from(`conformance-${label}`.padEn
 interface Backend { proc: ChildProcess; origin: string; stop(): Promise<void> }
 
 async function startBackend(env: Record<string, string>, logPath: string, port: number, command: string): Promise<Backend> {
-  const proc = spawn('sh', ['-c', command], { cwd: REPO, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // fd 3: lifeline whose write end only this runner holds; scripts/start-rust-front.sh stops its processes on EOF,
+  // so a backend in its own session never outlives a runner killed without running stop() (5d990e53).
+  const proc = spawn('sh', ['-c', command], { cwd: REPO, env, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
+  const lifeline = proc.stdio[3] as Socket;
+  lifeline.unref();
+  proc.once('exit', () => lifeline.destroy());
   const log = createWriteStream(logPath);
   proc.stdout?.pipe(log);
   proc.stderr?.pipe(log);
