@@ -494,6 +494,19 @@ async fn conversation(host: &str, query: &str) -> Vec<Value> {
         1500,
     )
     .await;
+    // A speaking engine ends the `say` with `speaking: false`. Under
+    // full-gate load its audio frames can come more than the quiet window
+    // apart, which put the next step marker inside the `say`; wait for the
+    // end frame instead (both sides send it, so it is no extra assertion).
+    if frames[0]["speak"] == true {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !frames
+            .iter()
+            .any(|f| f["type"] == "speaking" && f["on"] == false)
+            && tokio::time::Instant::now() < deadline
+            && frames_until_quiet(&mut ws, Duration::from_millis(500), &mut frames).await
+        {}
+    }
     step(
         &mut ws,
         &mut frames,
