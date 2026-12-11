@@ -476,6 +476,67 @@ mod tests {
 
     type Script = fn(&str) -> String;
 
+    fn response_client(response: &[u8], max: usize) -> Pop3Client<std::io::Cursor<Vec<u8>>> {
+        Pop3Client {
+            s: BufReader::new(std::io::Cursor::new(response.to_vec())),
+            timeout: Duration::from_secs(1),
+            max,
+        }
+    }
+
+    #[tokio::test]
+    async fn pop3_response_size_boundary_and_dot_unstuffing() {
+        let mut exact = response_client(b"+OK\r\n..x\r\n.\r\n", 5);
+        assert_eq!(exact.read(true).await.unwrap().1, b".x\r\n");
+        let mut too_big = response_client(b"+OK\r\n123456\r\n.\r\n", 5);
+        assert_eq!(
+            too_big.read(true).await.unwrap_err(),
+            "The message is too large"
+        );
+        let mut aggregate = response_client(b"+OK\r\na\r\nb\r\n.\r\n", 5);
+        assert_eq!(
+            aggregate.read(true).await.unwrap_err(),
+            "The message is too large"
+        );
+    }
+
+    #[tokio::test]
+    async fn pop3_truncated_reply_and_refused_status_fail_loudly() {
+        for bytes in [b"".as_slice(), b"+OK\r\nbody\r\n".as_slice()] {
+            let mut client = response_client(bytes, 64);
+            assert_eq!(
+                client.read(true).await.unwrap_err(),
+                "The connection closed"
+            );
+        }
+        let mut client = response_client(b"-ERR unavailable\r\n", 64);
+        assert_eq!(
+            client.expect_ok(true).await.unwrap_err(),
+            "The server answered: -ERR unavailable"
+        );
+    }
+
+    #[tokio::test]
+    async fn pop3_command_injection_writes_no_bytes() {
+        use tokio::io::AsyncReadExt as _;
+        for command in ["USER ann\r\nDELE 1", "PASS value\nQUIT"] {
+            let (client, mut peer) = tokio::io::duplex(128);
+            let mut client = Pop3Client {
+                s: BufReader::new(client),
+                timeout: Duration::from_secs(1),
+                max: 64,
+            };
+            assert_eq!(
+                client.command(command, false).await.unwrap_err(),
+                "A POP3 command cannot contain a line break"
+            );
+            drop(client);
+            let mut sent = Vec::new();
+            peer.read_to_end(&mut sent).await.unwrap();
+            assert!(sent.is_empty());
+        }
+    }
+
     /// A line server: `greeting`, then each command line answered by `script`
     /// ; every line received is logged.
     async fn server(greeting: &'static str, script: Script) -> (u16, Arc<Mutex<Vec<String>>>) {
