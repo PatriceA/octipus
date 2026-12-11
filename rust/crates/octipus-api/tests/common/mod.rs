@@ -217,7 +217,12 @@ impl Node {
             _work: work,
         };
         let deadline = Instant::now() + Duration::from_mins(3);
-        while node.get("/api/health/ready") != Some(200) {
+        // Probe only once Node says it listens: until then the port may
+        // belong to another test's server, which a probe would pollute
+        // (a fake Graph server logged this harness's /api/health/ready).
+        while !node.log_text().contains("API server started")
+            || node.get("/api/health/ready") != Some(200)
+        {
             if node.child.try_wait().unwrap().is_some() {
                 let log = node.log_text();
                 assert!(
