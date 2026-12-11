@@ -7,6 +7,9 @@ set -uo pipefail
 
 GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-run.sh"
 IMAGE=${IMAGE:-pgvector/pgvector:pg18}
+# Setup and Docker cleanup share this watchdog. Completion, not host speed,
+# decides the lifecycle assertions; run this script in a managed background.
+WAIT_SECS=${GATE_TEST_TIMEOUT:-600}
 export OCTIPUS_GATE_RUNS_DIR
 OCTIPUS_GATE_RUNS_DIR=$(mktemp -d)
 fails=0
@@ -25,6 +28,7 @@ alive() { kill -0 "$1" 2>/dev/null; }
 # (as the interop tests' Node processes), then sleeps or exits.
 owner() { # owner PIDFILE EXIT|sleep
 	cat <<EOF
+set -e
 docker create --name gate-test-\$OCTIPUS_GATE_RUN-\$\$ $IMAGE >/dev/null
 docker network create gate-test-\$OCTIPUS_GATE_RUN >/dev/null
 docker volume create gate-test-\$OCTIPUS_GATE_RUN >/dev/null
@@ -39,7 +43,7 @@ d=$OCTIPUS_GATE_RUNS_DIR
 
 # Success.
 id=$("$GATE" start -- bash -c "$(owner "$d/p1" 0)")
-"$GATE" wait "$id" 120 >/dev/null
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null
 check "success exit 0" test $? -eq 0
 check "success state" test "$(field "$id" state)" = success
 check "success cleanup ok" test "$(field "$id" cleanup)" = ok
@@ -52,7 +56,7 @@ check "success grandchild killed" bash -c "! kill -0 $(cat "$d/p1") 2>/dev/null"
 
 # Failure keeps the real exit code.
 id=$("$GATE" start -- bash -c "$(owner "$d/p2" 3)")
-"$GATE" wait "$id" 120 >/dev/null
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null
 check "failure exit 3" test $? -eq 3
 check "failure state" test "$(field "$id" state)" = failed
 "$GATE" wait "$id" 0 >/dev/null
@@ -65,7 +69,23 @@ check "failure grandchild killed" bash -c "! kill -0 $(cat "$d/p2") 2>/dev/null"
 # Interrupted, with a concurrent run that must keep its container.
 a=$("$GATE" start -- bash -c "$(owner "$d/pa" sleep)")
 b=$("$GATE" start -- bash -c "$(owner "$d/pb" sleep)")
-for _ in $(seq 60); do [ -s "$d/pa" ] && [ -s "$d/pb" ] && break; sleep 0.5; done
+# The PID files are published only after container, network and volume setup.
+# Concurrent full gates can keep Docker busy for more than 30 s. Do not start
+# cancellation or sibling assertions until both owners have reached readiness.
+deadline=$((SECONDS + WAIT_SECS))
+while [ "$SECONDS" -lt "$deadline" ]; do
+	[ -s "$d/pa" ] && [ -s "$d/pb" ] && break
+	sleep 0.5
+done
+check "run A setup complete" test -s "$d/pa"
+check "run B setup complete" test -s "$d/pb"
+if [ ! -s "$d/pa" ] || [ ! -s "$d/pb" ]; then
+	"$GATE" stop "$a" >/dev/null
+	"$GATE" stop "$b" >/dev/null
+	rm -rf "$OCTIPUS_GATE_RUNS_DIR"
+	echo "$checks checks, $fails failure(s), $((SECONDS - started))s elapsed"
+	exit 1
+fi
 "$GATE" wait "$a" 2 >/dev/null
 check "running run waits with 124" test $? -eq 124
 check "run A owns one container" test "$(containers "$a")" -eq 1
@@ -115,7 +135,7 @@ EOF
 chmod +x "$d/mockbin/docker"
 touch "$d/refuse-rm"
 id=$(PATH="$d/mockbin:$PATH" "$GATE" start -- bash -c "$(owner "$d/p3" 5)")
-"$GATE" wait "$id" 120 >/dev/null 2>"$d/wait-err"
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null 2>"$d/wait-err"
 check "failed cleanup keeps command exit 5" test $? -eq 5
 check "failed cleanup reported" test "$(field "$id" cleanup)" = failed
 check "failed cleanup warns on wait" grep -q "cleanup of $id failed" "$d/wait-err"
@@ -137,12 +157,12 @@ check "retry keeps exit 5" test $? -eq 5
 starter_tmp=$(mktemp -d)
 id=$(TMPDIR=$starter_tmp "$GATE" start -- bash -c 'sleep 1; echo "$TMPDIR" >"$0/tmp-path"; mktemp >/dev/null && test "$TMP" = "$TMPDIR"' "$d")
 rm -rf "$starter_tmp"
-"$GATE" wait "$id" 30 >/dev/null
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null
 check "run tmp usable after starter tmp removed" test $? -eq 0
 check "run tmp is the run's own" bash -c "basename \"\$(cat '$d/tmp-path')\" | grep -q '^ogr\\.'"
 check "run tmp removed at the end" bash -c "! test -e \"\$(cat '$d/tmp-path')\""
 a=$("$GATE" start -- sleep 600)
-for _ in $(seq 20); do [ -s "$d/$a/tmpdir" ] && break; sleep 0.2; done
+for _ in $(seq "$((WAIT_SECS * 5))"); do [ -s "$d/$a/tmpdir" ] && break; sleep 0.2; done
 "$GATE" stop "$a" >/dev/null
 check "stopped run tmp removed" bash -c "! test -e \"\$(cat '$d/$a/tmpdir')\""
 
@@ -150,21 +170,21 @@ check "stopped run tmp removed" bash -c "! test -e \"\$(cat '$d/$a/tmpdir')\""
 # removes its temporary directory.
 gone_runs=$(mktemp -d)
 id=$(OCTIPUS_GATE_RUNS_DIR=$gone_runs "$GATE" start -- sleep 2)
-for _ in $(seq 20); do [ -s "$gone_runs/$id/tmpdir" ] && break; sleep 0.2; done
+for _ in $(seq "$((WAIT_SECS * 5))"); do [ -s "$gone_runs/$id/tmpdir" ] && break; sleep 0.2; done
 gone_tmp=$(cat "$gone_runs/$id/tmpdir")
 rm -rf "$gone_runs"
-for _ in $(seq 40); do [ -e "$gone_tmp" ] || break; sleep 0.5; done
+for _ in $(seq "$((WAIT_SECS * 2))"); do [ -e "$gone_tmp" ] || break; sleep 0.5; done
 check "tmp removed after runs dir deleted" test ! -e "$gone_tmp"
 
 # Argument boundaries survive the NUL-delimited command record.
 id=$("$GATE" start -- printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')
-"$GATE" wait "$id" 30 >/dev/null
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null
 check "argument roundtrip exit" test $? -eq 0
 printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)' >"$d/expected"
 check "argument roundtrip exact log" cmp -s "$d/expected" "$d/$id/log"
 
 id=$("$GATE" start -- bash -c 'exit 255')
-"$GATE" wait "$id" 30 >/dev/null
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null
 check "maximum exit code preserved" test $? -eq 255
 
 for invalid in '' '.' '..' '../outside' 'with spaces'; do
