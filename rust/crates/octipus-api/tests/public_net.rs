@@ -23,13 +23,17 @@ impl Drop for Owner {
 }
 
 fn exists(name: &str) -> bool {
-    Command::new("docker")
-        .args(["network", "inspect", name])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success()
+    // A daemon failure must fail the test, not masquerade as successful cleanup.
+    common::docker(&[
+        "network",
+        "ls",
+        "--filter",
+        &format!("name={name}"),
+        "--format",
+        "{{.Name}}",
+    ])
+    .lines()
+    .any(|network| network == name)
 }
 
 #[test]
