@@ -90,5 +90,4 @@ try {
 } finally {
   await closeDb();
 }
-console.log(JSON.stringify({ schemas, permissions: probe.getManifest().permissions, answers }));
-process.exit(0);
+process.stdout.write(`${JSON.stringify({ schemas, permissions: probe.getManifest().permissions, answers })}\n`, () => process.exit(0));

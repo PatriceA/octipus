@@ -79,5 +79,4 @@ const meta = {
   handlers: [...probe.handlers].map(([name, h]) => ({ name, description: h.description, parameters: h.parameters, permissionAction: h.permissionAction })),
   permissions: probe.getManifest().permissions.map(p => ({ action: p.action, description: p.description, defaultLevel: p.defaultLevel })),
 };
-console.log(JSON.stringify({ answers, meta }));
-process.exit(0);
+process.stdout.write(`${JSON.stringify({ answers, meta })}\n`, () => process.exit(0));

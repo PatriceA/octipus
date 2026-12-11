@@ -158,4 +158,5 @@ try {
   await closeDb();
 }
 // The gateway hub (loaded by events.ts) keeps handles open: exit explicitly.
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);

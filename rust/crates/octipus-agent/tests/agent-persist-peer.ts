@@ -79,5 +79,4 @@ async function permissions() {
 const run = mode === 'boot' ? boot : mode === 'permissions' ? permissions : null;
 if (!run) throw new Error(`unknown mode ${mode}`);
 const out = await run();
-console.log(JSON.stringify(out));
-process.exit(0);
+process.stdout.write(`${JSON.stringify(out)}\n`, () => process.exit(0));

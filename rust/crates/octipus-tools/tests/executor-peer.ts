@@ -68,5 +68,4 @@ try {
   await closeStorage();
   await closeDb();
 }
-console.log(JSON.stringify(answers));
-process.exit(0);
+process.stdout.write(`${JSON.stringify(answers)}\n`, () => process.exit(0));

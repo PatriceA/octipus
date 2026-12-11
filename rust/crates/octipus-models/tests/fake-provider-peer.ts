@@ -10,5 +10,5 @@ console.log(fake.url);
 process.stdin.resume();
 process.stdin.on('end', () => {
   console.log(JSON.stringify({ log: fake.log, unmatched: fake.unmatched }));
-  void fake.close().then(() => process.exit(0));
+  void fake.close().then(() => process.stdout.write('', () => process.exit(0)));
 });
