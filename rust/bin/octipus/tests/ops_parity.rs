@@ -733,6 +733,34 @@ fn file_only_restore_needs_no_database() {
         "edited"
     );
 
+    // --force authorizes database replacement only; it must not overwrite
+    // existing restored files.
+    let o = sb.rust(
+        &["backup", "restore", &bk_arg, "--files", "--force", &to_arg],
+        &vars,
+    );
+    assert_ne!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("is not empty"));
+    assert_eq!(
+        std::fs::read_to_string(to.join("1-src/note.txt")).unwrap(),
+        "edited"
+    );
+
+    // An existing empty destination is valid, including the numbered root
+    // directory created by a previous interrupted restore.
+    let empty = sb.dir.path().join("empty-target");
+    std::fs::create_dir_all(empty.join("1-src")).unwrap();
+    let empty_arg = format!("--to={}", empty.display());
+    let o = sb.rust(
+        &["backup", "restore", &bk_arg, "--files", &empty_arg],
+        &vars,
+    );
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(
+        std::fs::read_to_string(empty.join("1-src/note.txt")).unwrap(),
+        "kept"
+    );
+
     let o = sb.rust(&["backup", "restore", &bk_arg, "--database"], &vars);
     assert_ne!(o.status.code(), Some(0));
     assert!(

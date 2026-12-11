@@ -250,3 +250,37 @@ async fn files_only_restore_refuses_a_corrupt_archive_before_any_write() {
     assert!(msg.contains("files-1.tar.gz"), "{msg}");
     assert!(!target.exists());
 }
+
+#[tokio::test]
+async fn files_only_restore_still_checks_the_database_dump() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut m = manifest("20260101T000000Z", true);
+    m.files = Some(vec![Part {
+        file: "files-1.tar.gz".into(),
+        kind: None,
+        bytes: 7,
+        sha256: format!("{:x}", Sha256::digest(b"archive")),
+        root: Some("/srv/octipus-files".into()),
+    }]);
+    save(tmp.path(), &m);
+    std::fs::write(tmp.path().join("files-1.tar.gz"), b"archive").unwrap();
+    let target = tmp.path().join("restore-target");
+    let opts = RestoreOpts {
+        files: true,
+        to: Some(target.clone()),
+        ..Default::default()
+    };
+    // Both missing and altered dumps invalidate the whole backup even when
+    // no database connection or database restore was requested.
+    for dump in [None, Some(b"changed".as_slice())] {
+        if let Some(bytes) = dump {
+            std::fs::write(tmp.path().join("database.dump"), bytes).unwrap();
+        }
+        let err = backup::restore(tmp.path(), &opts, None).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("did not pass its check"), "{msg}");
+        assert!(msg.contains("database.dump"), "{msg}");
+        assert!(!msg.contains("files-1.tar.gz"), "{msg}");
+        assert!(!target.exists());
+    }
+}
