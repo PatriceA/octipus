@@ -30,6 +30,8 @@
 mod answers;
 mod files;
 
+pub(crate) use files::changes_command;
+
 pub(crate) use answers::{distill_decide, distill_nudge, inline_ui, inline_ui_promote};
 pub(crate) use files::{attachments, change_diff, changes, read_file, write_file};
 

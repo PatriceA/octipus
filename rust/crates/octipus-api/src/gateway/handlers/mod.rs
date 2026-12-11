@@ -18,9 +18,10 @@
 //!   document hub ([`crate::collab_host`], e9093200), one connection's in
 //!   frame order.
 //!
-//! Still answered `NO_HANDLER`, each with its owner item (see
-//! docs/handoffs/d402553c.md): `command` (the command registry), and the
-//! chat frames until an [`AgentService`] with a production root-agent
+//! - `command` to the slash-command registry ([`commands`], f70ad975).
+//!
+//! Still answered `NO_HANDLER`, with their owner items (see
+//! docs/handoffs/d402553c.md): the chat frames until an [`AgentService`] with a production root-agent
 //! factory is installed (c9da4a2d, c9764a53).
 
 use std::collections::{HashMap, HashSet};
@@ -37,6 +38,8 @@ use octipus_agent::service::{
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+
+mod commands;
 
 use super::connections::error_frame;
 use super::{BoxFut, ConnectionContext, Gateway, MessageHandler, PendingSnapshotProvider};
@@ -191,6 +194,9 @@ pub struct Dispatcher {
     permissions: Arc<PermissionManager>,
     turns: SessionTurns,
     chat: OnceLock<Arc<dyn ChatFrames>>,
+    /// `/model` overrides of a session's root model, by `(session, user)`
+    /// (`session-model-override.ts`, in memory as in Node).
+    model_overrides: Mutex<HashMap<(String, String), String>>,
     /// `(session, user)` pairs in voice mode (`AgentService.setVoiceMode`).
     // ponytail: kept here until the voice gate of `handleMessage` is ported
     // (b04ea41d deviation); it then moves into the AgentService.
@@ -240,6 +246,7 @@ impl Dispatcher {
             permissions,
             turns,
             chat: OnceLock::new(),
+            model_overrides: Mutex::default(),
             voice: Mutex::default(),
             voice_tail: Mutex::default(),
             docs: tokio::sync::OnceCell::new(),
@@ -766,7 +773,7 @@ impl MessageHandler for Dispatcher {
                 }));
             }
             "session.stop" | "replay" | "permission.respond" | "approval.respond" | "voice.set"
-            | "remote.frame" => {}
+            | "remote.frame" | "command" => {}
             "doc.join" | "doc.update" | "doc.awareness" | "doc.leave" if self.docs_enabled => {}
             _ => {
                 no_handler(gateway, connection_id, &kind);
@@ -818,6 +825,7 @@ impl MessageHandler for Dispatcher {
                     out
                 }
                 "remote.frame" => me.remote_frame(&gw, &id, &message).await,
+                "command" => me.command(&gw, &id, &ctx, &message).await,
                 _ if doc_turn.is_some() => {
                     let (before, done) = doc_turn.unzip();
                     if let Some(Some(before)) = before {

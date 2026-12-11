@@ -30,6 +30,7 @@ pub(crate) mod scim;
 pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod settings_host;
+pub(crate) mod skill_proposals;
 pub(crate) mod skill_registry;
 pub(crate) mod skills;
 pub(crate) mod spaces;

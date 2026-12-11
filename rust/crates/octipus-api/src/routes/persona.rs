@@ -702,6 +702,95 @@ async fn use_preset(
     ))
 }
 
+/// `handlePersonaCommand`: `/persona [subcommand] [args...]` of the gateway
+/// command registry, as the text shown to the user.
+///
+/// # Errors
+/// The persona data is unreadable or the database fails.
+pub(crate) async fn command(db: &PgPool, user: &str, raw_args: &str) -> Result<String, String> {
+    let data = data().ok_or("persona data unreadable")?;
+    let args = js_trim(raw_args);
+    let fail = |e: Failure| e.to_string();
+    if args.is_empty() || args == "show" {
+        ensure_profile(db, data, user).await.map_err(fail)?;
+        let p = resolve(db, data, user).await;
+        let mut lines = vec![
+            format!("**Active persona**: {} ({})", p.name, p.preset.id),
+            format!(
+                "Tone: {}   Narration: {}   Pronouns: {}",
+                p.tone, p.narration, p.pronouns
+            ),
+        ];
+        if !p.user_facts.is_empty() {
+            lines.push(String::new());
+            lines.push("Self-facts you added:".into());
+            lines.extend(p.user_facts.iter().map(|f| format!("  • {f}")));
+        }
+        return Ok(lines.join("\n"));
+    }
+    let sub = words(args).next().unwrap_or_default();
+    let rest = js_trim(&args[sub.len()..]);
+    let out = match sub.to_lowercase().as_str() {
+        "name" => rename(db, data, user, rest).await,
+        "tone" => set_tone(db, data, user, rest).await,
+        "narration" => set_narration(db, data, user, rest).await,
+        "say" => add_fact(db, data, user, rest).await,
+        "reset" => reset_persona(db, data, user).await,
+        "personas" | "list" => Ok(format!(
+            "Available personas:\n{}",
+            data.presets
+                .iter()
+                .map(|p| format!(
+                    "  • **{}** — {} (tone: {}){}",
+                    p.id,
+                    p.display_name,
+                    p.tone,
+                    if p.is_default { "  _default_" } else { "" }
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )),
+        "use" => use_preset(db, data, user, rest).await,
+        "arms" => {
+            let profile = find_for_user(db, user).await.map_err(fail)?;
+            let arms = arms(profile.as_ref());
+            let entries = arms.as_object().map(Map::iter).into_iter().flatten();
+            let lines: Vec<String> = entries
+                .map(|(role, preset)| {
+                    format!("  • **{role}** → {}", preset.as_str().unwrap_or_default())
+                })
+                .collect();
+            Ok(if lines.is_empty() {
+                "No arm has its own voice yet — every specialist runs with no persona. Bind one with `/persona arm <role> <preset>`.".into()
+            } else {
+                format!("Arms with their own voice:\n{}", lines.join("\n"))
+            })
+        }
+        "arm" => {
+            // ponytail: ROLE_CONFIGS here is the built-in roles of
+            // contract/persona.json; an install's own role folders are not
+            // known to Rust yet (the same split as `to_node`).
+            let role = words(rest).next().unwrap_or_default().to_lowercase();
+            if !role.is_empty()
+                && words(rest).nth(1).is_some()
+                && !data.builtin_roles.contains(&role)
+            {
+                let mut roles: Vec<&str> = data.builtin_roles.iter().map(String::as_str).collect();
+                roles.sort_unstable();
+                return Ok(format!(
+                    "Unknown role \"{role}\". Valid roles: {}.",
+                    roles.join(", ")
+                ));
+            }
+            set_arm(db, data, user, rest).await
+        }
+        _ => Ok(format!(
+            "Unknown persona subcommand: `{sub}`. Available:\n  `/persona`                — show current persona\n  `/persona name <X>`       — rename\n  `/persona tone <tone>`    — set tone (dry|playful|neutral|professional|terse|verbose)\n  `/persona narration <X>`  — off | minimal | chatty\n  `/persona say <fact>`     — add a self-fact\n  `/persona reset`          — restore Octipus default\n  `/persona personas`       — list available presets\n  `/persona use <preset>`   — switch to a different preset\n  `/persona arms`           — show which arms have their own voice\n  `/persona arm <role> <preset|off>` — shadow one arm's voice"
+        )),
+    };
+    out.map_err(fail)
+}
+
 // ── routes ───────────────────────────────────────────────────────────────
 
 struct Ctx<'a> {
