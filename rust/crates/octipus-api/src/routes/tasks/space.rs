@@ -10,9 +10,10 @@
 //! made with a link, in the space's note scope), and the tick of a to-do's
 //! note line goes through this front's live document hub
 //! ([`crate::routes::notes_space::LineWriter`]) once it owns the space's
-//! notes. While Node owns them, the two note writes a task write makes are
-//! Node's, called as the caller ([`node_note_for`], [`node_heal`]): Rust has
-//! no space note save, and cannot merge into a document Node holds open.
+//! notes. While Node owns them, a line tick is Node's, called as the caller
+//! ([`node_heal`]): Rust cannot merge into a document Node holds open. A
+//! note made for a to-do is new, so no document holds it: it is saved here
+//! ([`crate::routes::notes_write::create_in_space`]).
 //! Node keeps in a space ([`super::node_scope`]) only the reads and the
 //! quick-add parse.
 

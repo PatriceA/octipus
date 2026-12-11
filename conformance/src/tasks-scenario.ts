@@ -407,6 +407,73 @@ export async function testTasksNative(runner: TestRunner, _client: APIClient): P
   await step('space: GET /tasks/:id/comments', 'GET', `/tasks/${SPACE_TASK}/comments`, undefined, ok200, space);
   await step('space: PATCH /tasks/:id', 'PATCH', `/tasks/${SPACE_TASK}`, { priority: 1 }, ok200, space);
 
+  // ── space note links and a note line's tick (plan item 7bf36576) ──
+  // A to-do in the space links a space note, makes a new one (`newNoteFor` in the space scope) and unlinks; a line
+  // to-do's status reaches its note line. The refusals: a link twice, a personal note, a missing task, an archived
+  // space, a viewer. Every row the block makes goes again at its end (and the audit rows of its requests), so no
+  // later recording changes. A second note at a taken slug gets a random name, so it is left to the Rust tests.
+  const SN = (n: number) => `9b9b9b9b-9b9b-4b9b-8b9b-${String(n).padStart(12, '0')}`;
+  const [SN_NOTE, SN_LINE, SN_PLAIN, SN_ARCHIVED, SN_ARCHIVED_TASK, SN_VIEWING, SN_VIEWING_TASK] = [1, 2, 3, 4, 5, 6, 7].map(SN);
+  const archivedSpace = { 'X-Octipus-Workspace': SN_ARCHIVED };
+  const viewingSpace = { 'X-Octipus-Workspace': SN_VIEWING };
+  await runner.test('space notes: seed a space note with a to-do line, its to-do, a plain to-do and two more spaces', async () => {
+    const admin = "(SELECT id FROM users WHERE username = 'conformance_user')";
+    const body = '# Plan\n- [ ] a line ^todo-abc123\n- [ ] other line\n';
+    seedSql(`
+      INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256)
+        SELECT '${SN_NOTE}', id, '${SPACE}', 'space-plan', 'Space plan', E'${body.replace(/\n/g, '\\n')}',
+          encode(sha256(convert_to(E'${body.replace(/\n/g, '\\n')}', 'UTF8')), 'hex') FROM users WHERE username = 'conformance_user';
+      INSERT INTO tasks (id, user_id, workspace_id, title, created_at, updated_at) VALUES
+        ('${SN_LINE}', ${admin}, '${SPACE}', 'a line', '2026-11-01T10:00:00Z', '2026-11-01T10:00:00Z'),
+        ('${SN_PLAIN}', ${admin}, '${SPACE}', 'Plain team task', '2026-11-01T10:01:00Z', '2026-11-01T10:01:00Z');
+      INSERT INTO task_note_links (task_id, note_id, anchor, created_by, created_at)
+        SELECT '${SN_LINE}', '${SN_NOTE}', 'abc123', id, '2026-11-01T10:02:00Z' FROM users WHERE username = 'conformance_user';
+      INSERT INTO workspaces (id, slug, name, files_dir, kind, archived_at) VALUES
+        ('${SN_ARCHIVED}', 'tasks-archived', 'Tasks archived', 'tasks-archived', 'shared', '2026-11-01T10:03:00Z'),
+        ('${SN_VIEWING}', 'tasks-viewing', 'Tasks viewing', 'tasks-viewing', 'shared', NULL);
+      INSERT INTO workspace_members (workspace_id, user_id, role)
+        SELECT '${SN_ARCHIVED}', id, 'owner' FROM users WHERE username = 'conformance_user';
+      INSERT INTO workspace_members (workspace_id, user_id, role)
+        SELECT '${SN_VIEWING}', id, 'viewer' FROM users WHERE username = 'conformance_user';
+      INSERT INTO tasks (id, user_id, workspace_id, title, created_at, updated_at) VALUES
+        ('${SN_ARCHIVED_TASK}', ${admin}, '${SN_ARCHIVED}', 'Archived team task', '2026-11-01T10:04:00Z', '2026-11-01T10:04:00Z'),
+        ('${SN_VIEWING_TASK}', ${admin}, '${SN_VIEWING}', 'Viewed team task', '2026-11-01T10:05:00Z', '2026-11-01T10:05:00Z');
+    `);
+  });
+  const links = `/tasks/${SN_PLAIN}/notes`;
+  await step('space notes: POST /tasks/:id/notes links a space note', 'POST', links, { noteId: SN_NOTE }, ok200, space);
+  await step('space notes: POST /tasks/:id/notes links it again', 'POST', links, { noteId: SN_NOTE }, undefined, space);
+  await step('space notes: POST /tasks/:id/notes with a personal note', 'POST', links, { noteId: LINK_NOTE }, (s) => s === 404, space);
+  await step('space notes: POST /tasks/:id/notes with a title on a missing task', 'POST', `/tasks/${MISSING}/notes`, { title: 'Nowhere' }, (s) => s === 404, space);
+  await step('space notes: POST /tasks/:id/notes with a title makes a space note', 'POST', links, { title: '  Team follow-up  ' }, ok200, space);
+  await step('space notes: GET /tasks/:id with both notes', 'GET', `/tasks/${SN_PLAIN}`, undefined, ok200, space);
+  await step('space notes: DELETE /tasks/:id/notes/:noteId', 'DELETE', `${links}/${SN_NOTE}`, undefined, ok200, space);
+  await step('space notes: DELETE /tasks/:id/notes/:noteId again', 'DELETE', `${links}/${SN_NOTE}`, undefined, (s) => s === 404, space);
+  await step('space notes: POST /tasks/:id/notes with a title in an archived space', 'POST', `/tasks/${SN_ARCHIVED_TASK}/notes`, { title: 'Archived' }, (s) => s === 409, archivedSpace);
+  await step('space notes: POST /tasks/:id/notes with a title as a viewer', 'POST', `/tasks/${SN_VIEWING_TASK}/notes`, { title: 'Viewed' }, (s) => s === 403, viewingSpace);
+  await step('space notes: DELETE /tasks/:id/notes/:noteId as a viewer', 'DELETE', `/tasks/${SN_VIEWING_TASK}/notes/${SN_NOTE}`, undefined, (s) => s === 403, viewingSpace);
+  await step('space notes: PATCH a line to-do done', 'PATCH', `/tasks/${SN_LINE}`, { status: 'done' }, ok200, space);
+  await step('space notes: GET /notes/:id with the line ticked', 'GET', `/notes/${SN_NOTE}`, undefined, ok200, space);
+  await step('space notes: PATCH the line to-do open again', 'PATCH', `/tasks/${SN_LINE}`, { status: 'open' }, ok200, space);
+  await step('space notes: GET /notes/:id with the line unticked', 'GET', `/notes/${SN_NOTE}`, undefined, ok200, space);
+  await step('space notes: GET /notes/:id/revisions', 'GET', `/notes/${SN_NOTE}/revisions`, undefined, ok200, space);
+  await runner.test('space notes: remove the block\'s rows and their audit rows', async () => {
+    const made = `(SELECT id FROM notes WHERE workspace_id = '${SPACE}' AND (id = '${SN_NOTE}' OR created_at >= (SELECT created_at FROM notes WHERE id = '${SN_NOTE}')))`;
+    seedSql(`
+      DELETE FROM audit_log WHERE created_at >= (SELECT created_at FROM notes WHERE id = '${SN_NOTE}');
+      DELETE FROM index_backlog WHERE kind = 'note' AND source_id IN (SELECT id::text FROM ${made} m);
+      DELETE FROM embeddings WHERE source_id IN (SELECT 'note:' || id FROM ${made} m);
+      DELETE FROM knowledge_links WHERE from_id IN ${made} OR to_id IN ${made};
+      DELETE FROM task_note_links WHERE note_id IN ${made} OR task_id::text LIKE '9b9b9b9b-%';
+      DELETE FROM note_revisions WHERE note_id IN ${made};
+      DELETE FROM notes WHERE id IN ${made};
+      DELETE FROM task_user_state WHERE task_id::text LIKE '9b9b9b9b-%';
+      DELETE FROM tasks WHERE id::text LIKE '9b9b9b9b-%';
+      DELETE FROM workspace_members WHERE workspace_id::text LIKE '9b9b9b9b-%';
+      DELETE FROM workspaces WHERE id::text LIKE '9b9b9b9b-%';
+    `);
+  });
+
   // ── unlink, release, delete ──
   await step('DELETE /tasks/:id/notes/:noteId', 'DELETE', `/tasks/${alphaId}/notes/${LINK_NOTE}`, undefined, ok200);
   await step('POST /tasks/:id/release', 'POST', `/tasks/${gammaId}/release`, { actor: 'conformance' }, (s) => s === 200 || s === 409);
