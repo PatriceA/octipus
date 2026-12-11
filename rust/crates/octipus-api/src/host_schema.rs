@@ -1485,7 +1485,11 @@ fn egress_policy(v: Option<&Value>) -> Parsed {
 }
 
 static NOT_AFTER: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$").ok()
+    // JS `\d` is ASCII only; Rust's is Unicode.
+    Regex::new(
+        r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$",
+    )
+    .ok()
 });
 
 /// The `notAfter` refinement: `new Date(v)` is a time and the date part is
@@ -1503,9 +1507,9 @@ fn real_date(text: &str) -> bool {
     if text.len() > 10 {
         let (hours, minutes) = (num(11, 13), num(14, 16));
         let (seconds, rest) = if text.as_bytes().get(16) == Some(&b':') {
-            (num(17, 19), &text[19..])
+            (num(17, 19), text.get(19..).unwrap_or(""))
         } else {
-            (0, &text[16..])
+            (0, text.get(16..).unwrap_or(""))
         };
         let (fraction, zone) = match rest.strip_prefix('.') {
             Some(digits) => digits.split_at(
@@ -1680,6 +1684,22 @@ mod tests {
 
     const FIXTURE: &str =
         include_str!("../../../../contract/fixtures/host-settings-validation.json");
+
+    /// Non-ASCII digits fail JS's ASCII `\d` and must not panic the refine,
+    /// which zod runs after a failed regex too.
+    #[test]
+    fn not_after_rejects_unicode_digits_without_panicking() {
+        let re = NOT_AFTER.as_ref().unwrap();
+        for text in [
+            "2026-01-01T00:0\u{660}Z",
+            "2026-01-01T00:00:0\u{660}Z",
+            "\u{662}026-01-01",
+        ] {
+            assert!(!re.is_match(text), "{text}");
+            assert!(!real_date(text), "{text}");
+        }
+        assert!(re.is_match("2026-01-01T00:00:00Z") && real_date("2026-01-01T00:00:00Z"));
+    }
 
     /// Every probe Node ran through the real schemas: the same output, or the
     /// same issues in the same order with the same key order.
