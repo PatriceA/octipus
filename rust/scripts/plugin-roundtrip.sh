@@ -8,7 +8,7 @@ set -u
 cd "$(dirname "$0")/.."
 cargo build -q -p octipus --bin octipus || exit 2
 bin="$PWD/target/debug/octipus"
-work="$(mktemp -d)"
+work="$(mktemp -d)" || exit 2
 trap 'rm -rf "$work"' EXIT
 fail=0
 step() {
