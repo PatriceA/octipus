@@ -726,6 +726,23 @@ impl PolicyJudge {
     }
 }
 
+/// The judge the native tool registry attaches to a group, from the
+/// install's `security.egressPolicy`: `None` (a plain group) when the policy
+/// changes nothing. `tool`/`path`: `git`/`git`, `github`/`github` (its
+/// `repo_clone` remotes are audited as `git`), `browser`/`browser`. Build
+/// the group with `judge.map_or_else(Git::new, Git::with_egress)`, the same
+/// for `Github`, and `Browser::with_egress` when `Some`.
+#[must_use]
+pub fn judge(
+    policy: &EgressPolicy,
+    tool: &'static str,
+    path: &'static str,
+    db: Option<PgPool>,
+) -> Option<std::sync::Arc<dyn EgressJudge>> {
+    PolicyJudge::active(policy.clone(), tool, path, db)
+        .map(|j| std::sync::Arc::new(j) as std::sync::Arc<dyn EgressJudge>)
+}
+
 impl EgressJudge for PolicyJudge {
     fn refuses(&self, ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
         let subject = Self::subject(self.tool, ctx);
@@ -767,6 +784,19 @@ impl EgressJudge for PolicyJudge {
         scheme: &str,
         rule: &str,
     ) {
+        self.report_as(self.path, ctx, tool, host, port, scheme, rule);
+    }
+
+    fn report_as(
+        &self,
+        path: &'static str,
+        ctx: &ToolContext,
+        tool: &str,
+        host: &str,
+        port: u32,
+        scheme: &str,
+        rule: &str,
+    ) {
         let Some(db) = self.db.clone() else {
             return;
         };
@@ -778,7 +808,7 @@ impl EgressJudge for PolicyJudge {
             );
             return;
         };
-        let details = audit_details(self.path, ctx, tool, host, port, scheme, rule);
+        let details = audit_details(path, ctx, tool, host, port, scheme, rule);
         let user = if ctx.user_id.is_empty() {
             "system".to_owned()
         } else {
@@ -822,6 +852,52 @@ fn audit_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_judge_only_for_an_active_policy_and_git_remotes_audit_as_git() {
+        use std::sync::Mutex;
+        // Which EgressPath a git-remote refusal is audited under.
+        struct Paths(Mutex<Vec<&'static str>>, PolicyJudge);
+        impl EgressJudge for Paths {
+            fn refuses(&self, ctx: &ToolContext, t: &EgressTarget) -> Option<Denial> {
+                self.1.refuses(ctx, t)
+            }
+            fn report(&self, _: &ToolContext, _: &str, _: &str, _: u32, _: &str, _: &str) {
+                self.0.lock().unwrap().push("github");
+            }
+            fn report_as(
+                &self,
+                path: &'static str,
+                _: &ToolContext,
+                _: &str,
+                _: &str,
+                _: u32,
+                _: &str,
+                _: &str,
+            ) {
+                self.0.lock().unwrap().push(path);
+            }
+        }
+        assert!(judge(&EgressPolicy::default(), "git", "git", None).is_none());
+        let policy: EgressPolicy = serde_json::from_value(
+            json!({ "rules": [{ "action": "deny", "host": "denied.example" }] }),
+        )
+        .unwrap();
+        let active = judge(&policy, "github", "github", None).unwrap();
+        let ctx = ToolContext::default();
+        assert!(active.refuses(&ctx, &https("denied.example")).is_some());
+        assert!(active.refuses(&ctx, &https("1.1.1.1")).is_none());
+
+        let paths = Paths(
+            Mutex::new(Vec::new()),
+            PolicyJudge::active(policy, "github", "github", None)
+                .unwrap()
+                .with_resolver(Box::new(|_| None)),
+        );
+        let urls = ["https://denied.example/o/r.git".to_owned()];
+        assert!(crate::git::enforce_git_remotes(&paths, &ctx, "github", &urls).is_err());
+        assert_eq!(*paths.0.lock().unwrap(), ["git"]);
+    }
 
     fn https(host: &str) -> EgressTarget {
         EgressTarget {

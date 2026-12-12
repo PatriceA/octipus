@@ -506,10 +506,41 @@ pub trait EgressJudge: Send + Sync {
         _rule: &str,
     ) {
     }
+    /// [`Self::report`] under another `EgressPath` than the judge's own: a
+    /// `github` group's `repo_clone` remotes are audited as `git`, as
+    /// Node's `enforceGitRemotes` does.
+    #[allow(clippy::too_many_arguments)]
+    fn report_as(
+        &self,
+        _path: &'static str,
+        ctx: &ToolContext,
+        tool: &str,
+        host: &str,
+        port: u32,
+        scheme: &str,
+        rule: &str,
+    ) {
+        self.report(ctx, tool, host, port, scheme, rule);
+    }
 }
 
 pub(crate) fn egress_denied(
     judge: &dyn EgressJudge,
+    ctx: &ToolContext,
+    tool: &str,
+    host: &str,
+    port: u32,
+    scheme: &str,
+    rule: &str,
+) -> ToolError {
+    egress_denied_as(judge, None, ctx, tool, host, port, scheme, rule)
+}
+
+/// [`egress_denied`], audited under `path` instead of the judge's own.
+#[allow(clippy::too_many_arguments)]
+fn egress_denied_as(
+    judge: &dyn EgressJudge,
+    path: Option<&'static str>,
     ctx: &ToolContext,
     tool: &str,
     host: &str,
@@ -522,7 +553,10 @@ pub(crate) fn egress_denied(
         .map(|r| format!(" as role {r}"))
         .unwrap_or_default();
     tracing::warn!(host, port, scheme, tool, rule, "Egress refused by policy");
-    judge.report(ctx, tool, host, port, scheme, rule);
+    match path {
+        Some(path) => judge.report_as(path, ctx, tool, host, port, scheme, rule),
+        None => judge.report(ctx, tool, host, port, scheme, rule),
+    }
     ToolError::Failed(format!(
         "Network access to {host}:{port} ({scheme}) is denied by the operator's egress policy for tool {tool}{as_role} — {rule}. Do not retry this host; use an allowed source or ask the user."
     ))
@@ -541,8 +575,9 @@ pub(crate) fn enforce_git_remotes(
             RemoteTarget::Local => {}
             RemoteTarget::Unjudgeable => {
                 let host: String = url.chars().take(80).collect();
-                return Err(egress_denied(
+                return Err(egress_denied_as(
                     judge,
+                    Some("git"),
                     ctx,
                     tool,
                     &host,
@@ -553,8 +588,9 @@ pub(crate) fn enforce_git_remotes(
             }
             RemoteTarget::Network(target) => {
                 if let Some(d) = judge.refuses(ctx, &target) {
-                    return Err(egress_denied(
+                    return Err(egress_denied_as(
                         judge,
+                        Some("git"),
                         ctx,
                         tool,
                         &d.host,
