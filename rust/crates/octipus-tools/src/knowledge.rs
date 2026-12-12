@@ -5,9 +5,10 @@
 //! (link, backlinks, traverse; `src/core/knowledge/graph.ts`).
 //!
 //! Not ported yet (docs/handoffs/11a4c485.md):
-//! - the query embedding: the Rust backend has no embedding client, so a
+//! - the query embedding is the caller's ([`Knowledge::with_query_embedding`],
+//!   `generateEmbedding(query, 'query')`); without one, or when it fails, a
 //!   `semantic` search answers `[]` and `hybrid`/`graph` rank keyword-only,
-//!   which is what Node does when its embedding provider fails;
+//!   Node's answers when its embedding provider fails;
 //! - `index_file` / `index_directory` (file indexer, moves with 4c) refuse
 //!   while the capability is on;
 //! - `filterRelevance` (a model decision) keeps every hit, Node's answer
@@ -26,7 +27,10 @@
 //!   message; Node throws Drizzle's `Failed query: …` with the SQL.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Duration, SecondsFormat, Utc};
 use octipus_models::js::{number_to_string, utf16_to_byte};
@@ -88,12 +92,19 @@ const LINK_ROW: &str = "json_build_object('id', id, 'fromType', from_type, 'from
 /// `linkScope(userId)`: the user's personal edges, never a space's.
 const LINK_SCOPE: &str = "user_id = $1::uuid AND (workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = workspace_id AND pw.kind = 'personal'))";
 
+/// `generateEmbedding(query, 'query')`: the query embedded by the model bound
+/// to the `embedding` topic, its query prefix prepended (`Err`: the provider
+/// failed). The `octipus_models::embed` client with the install's host.
+pub type QueryEmbedding =
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<f64>, String>> + Send>> + Send + Sync;
+
 /// The `knowledge` group.
 pub struct Knowledge {
     db: PgPool,
     docs: ProductDocs,
     /// The `embedding` capability is on (an install model bound to the topic).
     embedding: bool,
+    query_embedding: Option<Arc<QueryEmbedding>>,
     handlers: Vec<Handler>,
 }
 
@@ -105,7 +116,35 @@ impl Knowledge {
             db,
             docs: ProductDocs::new(docs_root),
             embedding,
+            query_embedding: None,
             handlers: handlers(),
+        }
+    }
+
+    /// The group with the query embedding `semantic`, `hybrid` and `graph`
+    /// searches rank by.
+    #[must_use]
+    pub fn with_query_embedding(mut self, embed: Arc<QueryEmbedding>) -> Self {
+        self.query_embedding = Some(embed);
+        self
+    }
+
+    /// The query's vector, `None` for a keyword search or when embedding
+    /// fails (logged, as Node's search logs it and degrades).
+    async fn query_vector(&self, mode: &str, query: &str) -> Option<Vec<f64>> {
+        if mode == "keyword" {
+            return None;
+        }
+        match (self.query_embedding.as_ref()?)(query.to_owned()).await {
+            Ok(v) if !v.is_empty() => Some(v),
+            Ok(_) => {
+                tracing::error!("knowledge: embedding provider returned an empty vector");
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "knowledge: query embedding failed, degrading");
+                None
+            }
         }
     }
 }
@@ -635,6 +674,51 @@ impl Knowledge {
         }))
     }
 
+    /// The search itself (`service.search` / `ftsSearch` / `hybridSearch`).
+    #[allow(clippy::too_many_arguments)]
+    async fn ranked(
+        &self,
+        search_mode: &str,
+        knowledge: &KnowledgeScope,
+        query: &str,
+        limit: i64,
+        purposes: &[String],
+        min: f64,
+        repo_scope: &SearchScope,
+    ) -> Result<Vec<SearchResult>, octipus_rag::Error> {
+        let vector = self.query_vector(search_mode, query).await;
+        match search_mode {
+            "semantic" => match &vector {
+                Some(v) => {
+                    octipus_rag::vector_search(
+                        &self.db, knowledge, v, limit, purposes, min, repo_scope,
+                    )
+                    .await
+                }
+                // Node's answer when the provider fails.
+                None => Ok(Vec::new()),
+            },
+            "keyword" => {
+                octipus_rag::fts_search(&self.db, knowledge, query, limit, purposes, repo_scope)
+                    .await
+            }
+            _ => {
+                octipus_rag::hybrid_search(
+                    &self.db,
+                    knowledge,
+                    query,
+                    vector.as_deref(),
+                    limit,
+                    purposes,
+                    0.6,
+                    min,
+                    repo_scope,
+                )
+                .await
+            }
+        }
+    }
+
     async fn search(
         &self,
         args: &Map<String, Value>,
@@ -670,32 +754,21 @@ impl Knowledge {
         // ponytail: JavaScript passes a fractional or huge limit to SQL as is; this truncates.
         #[allow(clippy::cast_possible_truncation)]
         let limit = limit as i64;
-        let results = match search_mode {
-            // No query embedding (see the module notes): Node's provider-failed answers.
-            "semantic" => Ok(Vec::new()),
-            "keyword" => {
-                octipus_rag::fts_search(&self.db, &knowledge, &query, limit, &purposes, &repo_scope)
-                    .await
-            }
-            _ => {
-                octipus_rag::hybrid_search(
-                    &self.db,
-                    &knowledge,
-                    &query,
-                    None,
-                    limit,
-                    &purposes,
-                    0.6,
-                    min,
-                    &repo_scope,
-                )
-                .await
-            }
-        }
-        .map_err(|e| {
-            tracing::warn!(error = %e, "knowledge: search failed");
-            ToolError::Failed(QUERY_FAILED.into())
-        })?;
+        let results = self
+            .ranked(
+                search_mode,
+                &knowledge,
+                &query,
+                limit,
+                &purposes,
+                min,
+                &repo_scope,
+            )
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "knowledge: search failed");
+                ToolError::Failed(QUERY_FAILED.into())
+            })?;
         if results.is_empty() {
             return Ok(json!({
                 "results": [],

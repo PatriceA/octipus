@@ -1,0 +1,354 @@
+[
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+          "abstract": "Invoice terms",
+          "similarity": "0.970",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "filePath": "/notes/a.md",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+          "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+          "similarity": "0.970",
+          "purpose": "document",
+          "sourceId": "docs/INVOICES.md",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+          "abstract": "Invoice terms",
+          "similarity": "0.696",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "filePath": "/notes/a.md",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+          "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+          "similarity": "0.696",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+          "ageDays": 2,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+          "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+          "similarity": "0.696",
+          "purpose": "document",
+          "sourceId": "docs/INVOICES.md",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee03",
+          "abstract": "Document chunk about invoices from the uploaded contract, with plenty of text to keep it.",
+          "similarity": "0.970",
+          "purpose": "document",
+          "sourceId": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+          "filePath": "/d/c.pdf",
+          "ageDays": 10,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee04",
+          "abstract": "Orphaned chunk of a deleted document, long enough to survive the short-entry pass.",
+          "similarity": "0.970",
+          "purpose": "document",
+          "sourceId": "dddddddd-dddd-4ddd-8ddd-ddddddddddd9",
+          "ageDays": 40,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee05",
+          "abstract": "An old ephemeral health probe row that retention removes before the legacy pass.",
+          "similarity": "1.000",
+          "purpose": "ephemeral",
+          "sourceId": "probe:1",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee06",
+          "abstract": "short invoice",
+          "similarity": "1.000",
+          "purpose": "message",
+          "sourceId": "msg:1",
+          "ageDays": 1,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee07",
+          "abstract": "A cold knowledge artifact nobody read in years, which the LFU axis of retention reaps.",
+          "similarity": "1.000",
+          "purpose": "knowledge_artifact",
+          "sourceId": "artifact:1",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee08",
+          "abstract": "[link] tiny",
+          "similarity": "1.000",
+          "purpose": "note",
+          "sourceId": "note:x",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee09",
+          "abstract": "Invoice for user two about payment, which user one must never see in search.",
+          "similarity": "0.970",
+          "purpose": "note",
+          "sourceId": "note:u2",
+          "ageDays": 0,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+          "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+          "similarity": "0.970",
+          "purpose": "document",
+          "sourceId": "docs/INVOICES.md",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+          "abstract": "Invoice terms",
+          "similarity": "0.970",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "filePath": "/notes/a.md",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+          "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+          "similarity": "0.000",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+          "ageDays": 2,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee03",
+          "abstract": "Document chunk about invoices from the uploaded contract, with plenty of text to keep it.",
+          "similarity": "0.000",
+          "purpose": "document",
+          "sourceId": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+          "filePath": "/d/c.pdf",
+          "ageDays": 10,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee06",
+          "abstract": "short invoice",
+          "similarity": "0.243",
+          "purpose": "message",
+          "sourceId": "msg:1",
+          "ageDays": 1,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+          "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+          "similarity": "0.970",
+          "purpose": "document",
+          "sourceId": "docs/INVOICES.md",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+          "abstract": "Invoice terms",
+          "similarity": "0.696",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "filePath": "/notes/a.md",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+          "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+          "similarity": "0.696",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+          "ageDays": 2,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+          "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+          "similarity": "0.696",
+          "purpose": "document",
+          "sourceId": "docs/INVOICES.md",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee05",
+          "abstract": "An old ephemeral health probe row that retention removes before the legacy pass.",
+          "similarity": "1.000",
+          "purpose": "ephemeral",
+          "sourceId": "probe:1",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee06",
+          "abstract": "short invoice",
+          "similarity": "1.000",
+          "purpose": "message",
+          "sourceId": "msg:1",
+          "ageDays": 1,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee07",
+          "abstract": "A cold knowledge artifact nobody read in years, which the LFU axis of retention reaps.",
+          "similarity": "1.000",
+          "purpose": "knowledge_artifact",
+          "sourceId": "artifact:1",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee08",
+          "abstract": "[link] tiny",
+          "similarity": "1.000",
+          "purpose": "note",
+          "sourceId": "note:x",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+          "abstract": "Invoice terms",
+          "similarity": "0.970",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          "filePath": "/notes/a.md",
+          "ageDays": 2537,
+          "stale": true
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+          "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+          "similarity": "0.000",
+          "purpose": "note",
+          "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+          "ageDays": 2,
+          "stale": false
+        },
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+          "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+          "similarity": "0.970",
+          "purpose": "document",
+          "sourceId": "docs/INVOICES.md",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id. 'linked' lists entities reached by following authored edges from the matched entries.",
+      "linked": [
+        {
+          "type": "memory",
+          "id": "cccccccc-cccc-4ccc-8ccc-cccccccccc41",
+          "depth": 1,
+          "via": "out"
+        },
+        {
+          "type": "profile",
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+          "depth": 1,
+          "via": "in"
+        }
+      ]
+    }
+  },
+  {
+    "result": {
+      "results": [
+        {
+          "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+          "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+          "similarity": "0.970",
+          "purpose": "document",
+          "sourceId": "docs/INVOICES.md",
+          "ageDays": 0,
+          "stale": false
+        }
+      ],
+      "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+    }
+  }
+]
