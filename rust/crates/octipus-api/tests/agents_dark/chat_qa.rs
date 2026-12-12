@@ -777,6 +777,134 @@ async fn protection_fallback_respects_install_access_and_personal_ownership() {
     drop(pg);
 }
 
+/// Reject malformed classification anywhere in a batch before starting a turn.
+#[tokio::test]
+async fn invalid_attachment_levels_leave_provider_and_session_untouched() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let protection_before: Option<i16> =
+        sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "local-model", "local", true).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    for enabled in [false, true] {
+        setting(
+            &pool,
+            "modules.enabled",
+            if enabled { r#"["protection"]"# } else { "[]" },
+            "json",
+        )
+        .await;
+        for level in [
+            json!(0),
+            json!(-1),
+            json!(5),
+            json!(1.5),
+            json!(3.999_999),
+            json!(1e100),
+            json!("4"),
+            Value::Null,
+            json!(true),
+            json!([]),
+            json!({}),
+        ] {
+            for invalid_first in [false, true] {
+                let valid = json!({"path":"classified.txt", "protectionLevel":4.0});
+                let invalid = json!({"path":"invalid.txt", "protectionLevel":level});
+                let refs = if invalid_first {
+                    vec![invalid, valid]
+                } else {
+                    vec![valid, invalid]
+                };
+                let (status, body) = send(
+                    &app,
+                    "POST",
+                    "/api/chat",
+                    "alice",
+                    json!({"message":"read files", "sessionId":CHAT, "fileRefs":refs}),
+                )
+                .await;
+                assert_eq!(
+                    status,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{enabled} {level} {invalid_first}: {body}"
+                );
+                assert!(fake.calls().is_empty(), "{body}");
+                assert_eq!(counts(&pool).await, before, "{body}");
+                let stored: Option<i16> =
+                    sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+                        .bind(CHAT)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                assert_eq!(
+                    stored, protection_before,
+                    "{enabled} {level} {invalid_first}: {body}"
+                );
+            }
+        }
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Batch order and later lower-classified files cannot reduce carried protection.
+#[tokio::test]
+async fn mixed_attachment_levels_raise_to_maximum_and_never_lower() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "local-model", "local", true).await;
+    let app = app(&pool, &["agents", "chat"]);
+    for enabled in [false, true] {
+        setting(
+            &pool,
+            "modules.enabled",
+            if enabled { r#"["protection"]"# } else { "[]" },
+            "json",
+        )
+        .await;
+        exec(
+            &pool,
+            &format!("UPDATE sessions SET protection_level = 1 WHERE id = '{CHAT}'"),
+        )
+        .await;
+        for levels in [[1.0, 4.0, 2.0], [3.0, 2.0, 1.0]] {
+            let refs: Vec<Value> = levels
+                .into_iter()
+                .map(|level| json!({"path":"missing.txt", "protectionLevel":level}))
+                .collect();
+            let before = fake.calls().len();
+            let (status, body) = send(
+                &app,
+                "POST",
+                "/api/chat",
+                "alice",
+                json!({"message":"read classified files", "sessionId":CHAT, "fileRefs":refs}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{enabled} {levels:?}: {body}");
+            assert!(fake.calls().len() > before, "{body}");
+            let stored: i16 =
+                sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+                    .bind(CHAT)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(stored, 4, "{enabled} {levels:?}: {body}");
+        }
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// JSON integer, decimal and exponent spellings classify identically.
 #[tokio::test]
 async fn attachment_numeric_levels_match_validation_with_protection_on_and_off() {
