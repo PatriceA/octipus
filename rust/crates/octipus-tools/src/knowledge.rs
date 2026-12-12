@@ -1366,6 +1366,48 @@ impl ToolGroup for Knowledge {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn query_vectors_preserve_query_and_skip_keyword_embedding() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let group =
+            Knowledge::new(db, PathBuf::new(), true).with_query_embedding(Arc::new(move |query| {
+                seen.lock().unwrap().push(query);
+                Box::pin(async { Ok(vec![0.0, -0.5, 1.0, 0.25]) })
+            }));
+        // Keyword lookup must work even when the provider is unavailable.
+        assert_eq!(group.query_vector("keyword", "do not embed").await, None);
+        assert!(calls.lock().unwrap().is_empty());
+        let query = "  Überweisung 💶\ninvoice  ";
+        for mode in ["semantic", "hybrid", "graph"] {
+            assert_eq!(
+                group.query_vector(mode, query).await,
+                Some(vec![0.0, -0.5, 1.0, 0.25])
+            );
+        }
+        assert_eq!(*calls.lock().unwrap(), vec![query; 3]);
+    }
+
+    #[tokio::test]
+    async fn query_vectors_degrade_without_provider_on_error_and_on_empty_vector() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        let absent = Knowledge::new(db.clone(), PathBuf::new(), true);
+        let failed =
+            Knowledge::new(db.clone(), PathBuf::new(), true).with_query_embedding(Arc::new(|_| {
+                Box::pin(async { Err("model offline".into()) })
+            }));
+        let empty = Knowledge::new(db, PathBuf::new(), true)
+            .with_query_embedding(Arc::new(|_| Box::pin(async { Ok(Vec::new()) })));
+        for group in [absent, failed, empty] {
+            for mode in ["semantic", "hybrid", "graph", "keyword"] {
+                assert_eq!(group.query_vector(mode, "invoice").await, None);
+            }
+        }
+    }
+
     #[test]
     fn to_fixed_rounds_exact_ties_away_from_zero() {
         assert_eq!(to_fixed(0.0625, 3), "0.063");

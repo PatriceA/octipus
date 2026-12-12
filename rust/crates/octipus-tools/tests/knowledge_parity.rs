@@ -632,6 +632,51 @@ async fn vector_searches_match_the_recorded_fixture() {
     );
 }
 
+/// A failed or empty embedding must retain Node's degraded search behavior:
+/// semantic returns no hits; hybrid/graph retain keyword retrieval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_and_empty_query_embeddings_keep_node_fallbacks() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let mut ops = vector_ops();
+    ops.push(op(
+        U1,
+        "search_knowledge",
+        json!({ "query": "invoice", "mode": "keyword", "limit": 20 }),
+    ));
+    let expected = unordered(mask(&Value::Array(node(&node_url, &ops, true))));
+    assert_eq!(expected[0]["result"]["results"], json!([]));
+    assert!(
+        !expected[5]["result"]["results"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    for empty in [false, true] {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let group =
+            Knowledge::new(db.clone(), docs(), true).with_query_embedding(Arc::new(move |query| {
+                seen.lock().unwrap().push(query);
+                Box::pin(async move {
+                    if empty {
+                        Ok(Vec::new())
+                    } else {
+                        Err("model offline".into())
+                    }
+                })
+            }));
+        let got = unordered(mask(&Value::Array(rust_with(&db, &ops, group).await)));
+        assert_eq!(got, expected, "empty embedding: {empty}");
+        let queries: Vec<_> = ops[..ops.len() - 1]
+            .iter()
+            .map(|op| op["args"]["query"].as_str().unwrap())
+            .collect();
+        assert_eq!(*calls.lock().unwrap(), queries);
+    }
+}
+
 /// Known issue #10, and nothing written by a refused call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
