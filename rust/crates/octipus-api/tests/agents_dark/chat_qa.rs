@@ -694,3 +694,148 @@ async fn approval_answers_preserve_resolved_rows_and_scope_timeout_reasons() {
     pool.close().await;
     drop(pg);
 }
+
+/// Protection fallback must use Node's modelCandidates access boundary.
+#[tokio::test]
+async fn protection_fallback_respects_install_access_and_personal_ownership() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "a-personal-remote", "cloud", false).await;
+    model_row(&pool, &fake, "install-local", "local", true).await;
+    model_row(&pool, &fake, "b-other-local", "local", false).await;
+    model_row(&pool, &fake, "c-disabled-local", "local", false).await;
+    model_row(&pool, &fake, "z-personal-local", "local", false).await;
+    exec(&pool, &format!(
+        "UPDATE users SET is_admin = false, install_models = false WHERE id = '{ALICE}';
+         UPDATE model_config SET owner_user_id = '{ALICE}' WHERE name IN ('a-personal-remote', 'c-disabled-local', 'z-personal-local');
+         UPDATE model_config SET owner_user_id = '{BOB}' WHERE name = 'b-other-local';
+         UPDATE model_config SET is_enabled = false WHERE name IN ('c-disabled-local', 'z-personal-local');
+         UPDATE sessions SET protection_level = 4 WHERE id = '{CHAT}';"
+    )).await;
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    let app = app(&pool, &["agents", "chat"]);
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message":"protected content", "sessionId":CHAT}),
+    )
+    .await;
+    assert!(fake.calls().is_empty(), "{body}");
+    assert!(
+        body.to_string().contains("which stays on local models"),
+        "{body}"
+    );
+
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = true WHERE name = 'z-personal-local'",
+    )
+    .await;
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message":"use my local model", "sessionId":CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    assert!(!calls.is_empty(), "{body}");
+    assert!(
+        calls.iter().all(|c| c["model"] == "z-personal-local"),
+        "{calls:?}"
+    );
+
+    exec(
+        &pool,
+        &format!("UPDATE users SET install_models = true WHERE id = '{ALICE}'"),
+    )
+    .await;
+    let before = fake.calls().len();
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message":"install access restored", "sessionId":CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    assert!(calls.len() > before, "{body}");
+    assert!(
+        calls[before..]
+            .iter()
+            .all(|c| c["model"] == "install-local")
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// JSON integer, decimal and exponent spellings classify identically.
+#[tokio::test]
+async fn attachment_numeric_levels_match_validation_with_protection_on_and_off() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "local-model", "local", true).await;
+    let app = app(&pool, &["agents", "chat"]);
+    for enabled in [false, true] {
+        setting(
+            &pool,
+            "modules.enabled",
+            if enabled { r#"["protection"]"# } else { "[]" },
+            "json",
+        )
+        .await;
+        for (number, expected) in [
+            ("1", 1_i16),
+            ("1.0", 1),
+            ("1e0", 1),
+            ("2.0", 2),
+            ("3e0", 3),
+            ("4.0", 4),
+        ] {
+            exec(
+                &pool,
+                &format!("UPDATE sessions SET protection_level = 1 WHERE id = '{CHAT}'"),
+            )
+            .await;
+            let before = fake.calls().len();
+            // Keep the numeric spelling intact through the HTTP boundary.
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/api/chat")
+                .header("authorization", "Bearer alice")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"message":"read attachment {enabled} {number}","sessionId":"{CHAT}","fileRefs":[{{"path":"missing.txt","protectionLevel":{number}}}]}}"#
+                )))
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+            let response = app.clone().oneshot(req).await.unwrap();
+            let status = response.status();
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                    .unwrap();
+            assert_eq!(status, StatusCode::OK, "{enabled} {number}: {body}");
+            assert!(fake.calls().len() > before, "{enabled} {number}: {body}");
+            let stored: i16 =
+                sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+                    .bind(CHAT)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(stored, expected, "{enabled} {number}: {body}");
+        }
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

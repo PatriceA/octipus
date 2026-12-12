@@ -292,10 +292,13 @@ async fn prepare_attachments(
     if files.is_empty() {
         return Ok(());
     }
+    // Exact equality is required: the four allowed integers are exactly
+    // representable, and fractional values must not classify.
+    #[allow(clippy::float_cmp)]
     let level_of = |f: &Value| {
         f.get("protectionLevel")
-            .and_then(Value::as_i64)
-            .filter(|l| (1..=4).contains(l))
+            .and_then(Value::as_f64)
+            .and_then(|n| (1_i16..=4).find(|level| f64::from(*level) == n))
     };
     if protection_on && files.iter().any(|f| level_of(f).is_none()) {
         return Err(UNCLASSIFIED_ATTACHMENTS.into());
@@ -314,7 +317,7 @@ async fn prepare_attachments(
          WHERE id = $1::uuid",
     )
     .bind(session_id)
-    .bind(i16::try_from(highest).unwrap_or(4))
+    .bind(highest)
     .execute(db)
     .await
     .map(|_| ())
@@ -440,7 +443,7 @@ async fn root_setup(
     // Protected session content stays on local models (root-runner.ts:371).
     let row = {
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
-        local_row_instead(&state, &sp, row, &session_id, true).await?
+        local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?
     };
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
@@ -1056,6 +1059,20 @@ mod tests {
             ..s
         };
         assert!(!is_lite(&row("ollama", "qwen3:8b", json!({})), &full));
+    }
+
+    #[tokio::test]
+    async fn attachment_classification_accepts_integral_float_numbers() -> Result<(), String> {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/unused")
+            .map_err(|e| e.to_string())?;
+        // Non-UUID session avoids persistence: this probes classification only.
+        for level in [1.0, 2.0, 3.0, 4.0] {
+            let files = [json!({"path":"file.txt", "protectionLevel":level})];
+            prepare_attachments(&db, "classification-only", &files, true).await?;
+        }
+        db.close().await;
+        Ok(())
     }
 
     #[test]

@@ -85,14 +85,13 @@ fn serves_tools(row: &ModelConfigRow) -> bool {
 }
 
 /// `localRowInstead(row, sessionId, tools ? 'tools' : 'text', …, PSEUDONYMIZED)`.
-// ponytail: candidates are every registry row, not `modelCandidates(requester)`;
-// narrow to the requester's rows if a local row of another user ever shows up.
 pub(crate) async fn local_row_instead(
     state: &AppState,
     sp: &Speech<'_>,
     row: ModelConfigRow,
     session_id: &str,
     tools: bool,
+    user: Option<&str>,
 ) -> Result<ModelConfigRow, String> {
     let settings = crate::routes::settings::ctx(state)
         .await
@@ -130,11 +129,21 @@ pub(crate) async fn local_row_instead(
     if level < local_from || runs_locally(&row) {
         return Ok(row);
     }
-    let rows = sp
+    // `modelCandidates(requester)`: install access is checked before any
+    // fallback lookup; otherwise only the caller's enabled personal rows.
+    let rows = if sp
         .registry
-        .get_all_models()
+        .may_use_install_models(user)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+    {
+        sp.registry.get_all_models().await
+    } else if let Some(user) = user {
+        sp.registry.get_personal_models(user).await
+    } else {
+        Ok(Vec::new())
+    }
+    .map_err(|e| e.to_string())?;
     let name = row.name.clone();
     std::iter::once(row)
         .chain(rows.into_iter().filter(|r| r.name != name))
@@ -162,7 +171,7 @@ impl SummaryModels for Models {
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or("No model configured for session compaction")?;
-            let row = local_row_instead(&state, &sp, default, session_id, false).await?;
+            let row = local_row_instead(&state, &sp, default, session_id, false, None).await?;
             let provider = provider_for(&sp, &row).await?;
             Ok(SummaryModel { row, provider })
         })
