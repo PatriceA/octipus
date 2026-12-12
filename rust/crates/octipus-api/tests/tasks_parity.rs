@@ -478,9 +478,18 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
 }
 
 fn node(url: &str, ops: &[Value]) -> Vec<Value> {
+    node_with(url, ops, &[])
+}
+
+/// `node` with extra `--import` preloads, run before the peer.
+fn node_with(url: &str, ops: &[Value], preloads: &[&Path]) -> Vec<Value> {
     let root = common::repo();
     let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
+    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
+    for preload in preloads {
+        cmd.arg("--import").arg(preload);
+    }
+    let out = cmd
         .arg("--import")
         .arg(root.join("scripts/md-loader.mjs"))
         .arg(root.join("rust/crates/octipus-api/tests/tasks-peer.ts"))
@@ -667,6 +676,37 @@ async fn rust_matches_node() {
         std::fs::write(fixture(), format!("{text}\n")).unwrap();
     }
     assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
+}
+
+/// The peer's answer outgrows the 64 KiB pipe buffer and still arrives whole
+/// and parseable before it exits. A preload defers every stdout write by one
+/// event-loop turn, so a peer that exits right after `console.log` loses its
+/// output every time, not only under load (C2 run 20261211T190053Z: "EOF
+/// while parsing a string" at column 8192).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn node_answer_above_pipe_buffer_arrives_whole() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, _) = databases(&url, pool).await;
+    let dir = tempfile::tempdir().unwrap();
+    let defer = dir.path().join("defer-stdout.mjs");
+    std::fs::write(
+        &defer,
+        "const write = process.stdout.write.bind(process.stdout);\n\
+         process.stdout.write = (...args) => { setImmediate(() => write(...args)); return false; };\n",
+    )
+    .unwrap();
+    let ops = vec![json!({ "tool": "__schemas", "args": {}, "ctx": {} }); 64];
+    let answers = node_with(&node_url, &ops, &[&defer]);
+    let bytes = Value::Array(answers.clone()).to_string().len();
+    assert!(
+        bytes > 2 * 65_536,
+        "answer too small to cross the pipe buffer: {bytes}"
+    );
+    assert_eq!(answers.len(), ops.len());
+    let schemas = rust_schemas();
+    for (i, answer) in answers.iter().enumerate() {
+        assert_eq!(answer["result"], schemas, "answer {i} differs");
+    }
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).
