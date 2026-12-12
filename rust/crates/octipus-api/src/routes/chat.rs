@@ -369,6 +369,51 @@ mod tests {
     }
 
     #[test]
+    fn body_validation_rejects_null_and_wrong_optional_types() {
+        for field in ["sessionId", "channel", "projectPath"] {
+            for value in [Value::Null, json!(false), json!(1), json!([]), json!({})] {
+                let mut body = json!({"message": "/help"});
+                body[field] = value;
+                assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
+            }
+        }
+        for field in ["oneShot", "spoken", "routedRoles", "toolsUsed", "devMode"] {
+            for value in [Value::Null, json!(0), json!("false"), json!([])] {
+                let mut body = json!({"message": "/help"});
+                body[field] = value;
+                assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
+            }
+        }
+        for field in ["renders", "fileRefs"] {
+            for value in [Value::Null, json!(""), json!({})] {
+                let mut body = json!({"message": "/help"});
+                body[field] = value;
+                assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn body_validation_preserves_turn_options_and_attachment_versions() {
+        let body = json!({
+            "message": " ", "sessionId": "", "channel": "mcp", "oneShot": true,
+            "spoken": true, "outputMode": "file", "renders": [],
+            "fileRefs": [{"path": "notes.txt", "version": "v1", "protectionLevel": 4}]
+        });
+        let parsed = parse_body(body.as_object().unwrap()).unwrap();
+        assert_eq!(parsed.message, " ");
+        assert_eq!(parsed.session_id.as_deref(), Some(""));
+        assert_eq!(parsed.channel.as_deref(), Some("mcp"));
+        assert!(parsed.one_shot);
+        assert!(parsed.spoken);
+        assert_eq!(parsed.output_mode, Some("file"));
+        assert_eq!(
+            parsed.file_refs,
+            body["fileRefs"].as_array().unwrap().clone()
+        );
+    }
+
+    #[test]
     fn body_validation_checks_nested_file_reference_fields() {
         for reference in [
             json!({"path":"file.txt", "version":null}),

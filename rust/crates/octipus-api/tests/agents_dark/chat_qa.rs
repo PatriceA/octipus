@@ -620,3 +620,77 @@ async fn expired_approval_answers_name_their_reason() {
     pool.close().await;
     drop(pg);
 }
+
+/// Only Node's two known expiry reasons are public. Answering never mutates
+/// persisted approvals while Node owns their waiters, even for an admin.
+#[tokio::test]
+async fn approval_answers_preserve_resolved_rows_and_scope_timeout_reasons() {
+    const TIMEOUT: &str = "This approval request has expired: nobody answered in time, so the agent carried on without it.";
+    const NOT_FOUND: &str = "Approval request not found or already resolved";
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    for (state, reason, expected) in [
+        ("expired", Some(TIMEOUT), TIMEOUT),
+        ("expired", Some("private unrecognized reason"), NOT_FOUND),
+        ("expired", None, NOT_FOUND),
+        ("approved", Some(TIMEOUT), NOT_FOUND),
+        ("denied", Some(TIMEOUT), NOT_FOUND),
+        ("pending", Some(TIMEOUT), NOT_FOUND),
+    ] {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO agent_approvals (id, user_id, agent_id, session_id, boot_id, summary, question, status, response)
+             VALUES (gen_random_uuid(), $1::uuid, 'a1', $2::uuid, 'old-boot', 's', 'q', $3, $4)
+             RETURNING id::text",
+        )
+        .bind(ALICE)
+        .bind(CHAT)
+        .bind(state)
+        .bind(reason)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        for (who, error) in [
+            ("alice", expected),
+            ("bob", NOT_FOUND),
+            ("admin", NOT_FOUND),
+        ] {
+            for approved in [false, true] {
+                assert_eq!(
+                    send(
+                        &app,
+                        "POST",
+                        "/api/chat/approve",
+                        who,
+                        json!({"requestId": id, "approved": approved, "response": "replacement"}),
+                    )
+                    .await,
+                    (StatusCode::OK, json!({"error": error})),
+                    "state={state}, caller={who}, approved={approved}"
+                );
+            }
+        }
+        let row: (String, Option<String>) =
+            sqlx::query_as("SELECT status, response FROM agent_approvals WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row, (state.to_owned(), reason.map(str::to_owned)));
+    }
+    for id in ["", "not-a-uuid", "00000000-0000-4000-8000-000000000000"] {
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/api/chat/approve",
+                "alice",
+                json!({"requestId": id, "approved": false}),
+            )
+            .await,
+            (StatusCode::OK, json!({"error": NOT_FOUND}))
+        );
+    }
+    pool.close().await;
+    drop(pg);
+}
