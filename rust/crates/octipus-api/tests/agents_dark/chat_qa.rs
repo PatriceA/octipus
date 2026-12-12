@@ -208,3 +208,356 @@ async fn agent_history_paging_and_foreign_mutations_preserve_scope() {
     pool.close().await;
     drop(pg);
 }
+
+/// A fake OpenAI-compatible provider: every chat call is recorded and
+/// answered with `reply-<n>`, as JSON or as one SSE chunk.
+struct FakeProvider {
+    v1: String,
+    seen: Arc<std::sync::Mutex<Vec<Value>>>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl FakeProvider {
+    async fn start() -> Self {
+        use axum::response::IntoResponse;
+        let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+        let rec = Arc::clone(&seen);
+        let provider = Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let rec = Arc::clone(&rec);
+                async move {
+                    let n = {
+                        let mut seen = rec.lock().unwrap();
+                        seen.push(body.clone());
+                        seen.len()
+                    };
+                    let reply = format!("reply-{n}");
+                    let model = body["model"].clone();
+                    let usage =
+                        json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
+                    if body["stream"] == json!(true) {
+                        let chunk = |delta: Value, finish: Value| {
+                            json!({"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": model,
+                                   "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+                        };
+                        let mut tail = chunk(json!({}), Value::Null);
+                        tail["choices"] = json!([]);
+                        tail["usage"] = usage;
+                        let sse: String = [
+                            chunk(json!({"role": "assistant", "content": reply}), Value::Null),
+                            chunk(json!({}), json!("stop")),
+                            tail,
+                        ]
+                        .iter()
+                        .map(|c| format!("data: {c}\n\n"))
+                        .collect::<Vec<_>>()
+                        .concat()
+                            + "data: [DONE]\n\n";
+                        ([("content-type", "text/event-stream")], sse).into_response()
+                    } else {
+                        axum::Json(json!({"id": "c1", "object": "chat.completion", "created": 0, "model": model,
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+                            "usage": usage}))
+                        .into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let v1 = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            axum::serve(listener, provider)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+        });
+        Self {
+            v1,
+            seen,
+            stop: Some(stop),
+        }
+    }
+
+    fn calls(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl Drop for FakeProvider {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+/// A custom-openai row on the fake provider, `hosting` its data policy.
+async fn model_row(pool: &PgPool, fake: &FakeProvider, name: &str, hosting: &str, default: bool) {
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
+         VALUES ($1, 'custom-openai', $1, $2, $3::jsonb, true, $4, true)",
+    )
+    .bind(name)
+    .bind(&fake.v1)
+    .bind(
+        json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+               "dataPolicy": {"hosting": hosting}})
+            .to_string(),
+    )
+    .bind(default)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(key)
+    .bind(value)
+    .bind(kind)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Every message text the provider was sent on call `i`.
+fn sent_text(call: &Value) -> String {
+    call["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| match &m["content"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Review finding 1: a session holding level-4 content runs on the local
+/// row, never the remote default; with no local row the turn is refused
+/// before anything leaves.
+#[tokio::test]
+async fn protected_session_turns_stay_on_local_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    model_row(&pool, &fake, "local-model", "local", false).await;
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    sqlx::query("UPDATE sessions SET protection_level = 4 WHERE id = $1::uuid")
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, &["agents", "chat"]);
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "hello there", "sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let models: Vec<Value> = fake.calls().iter().map(|c| c["model"].clone()).collect();
+    assert!(!models.is_empty(), "{body}");
+    assert!(models.iter().all(|m| m == "local-model"), "{models:?}");
+
+    sqlx::query("DELETE FROM model_config WHERE name = 'local-model'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = fake.calls().len();
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "and again", "sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(fake.calls().len(), before, "{body}");
+    assert!(
+        body.to_string().contains("which stays on local models"),
+        "{body}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review finding 2: transcript rows written before the first native
+/// snapshot stay in the conversation on every later turn.
+#[tokio::test]
+async fn seeded_transcript_survives_successive_turns() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    sqlx::query(
+        "INSERT INTO messages (session_id, role, content, metadata, created_at) VALUES
+           ($1::uuid, 'user', 'remember the word alpha-7731', '{}', now() - interval '2 minutes'),
+           ($1::uuid, 'assistant', 'noted', '{}', now() - interval '1 minute')",
+    )
+    .bind(CHAT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = app(&pool, &["agents", "chat"]);
+
+    for (turn, message) in ["first turn", "second turn", "third turn"]
+        .iter()
+        .enumerate()
+    {
+        let before = fake.calls().len();
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/chat",
+            "alice",
+            json!({"message": message, "sessionId": CHAT}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "turn {turn}: {body}");
+        let calls = fake.calls();
+        assert!(calls.len() > before, "turn {turn}: {body}");
+        let text = sent_text(&calls[calls.len() - 1]);
+        assert!(
+            text.contains("alpha-7731"),
+            "turn {turn} lost the seeded row:\n{text}"
+        );
+        if turn > 0 {
+            assert!(text.contains("first turn"), "turn {turn}:\n{text}");
+        }
+    }
+    let snapshot: String = sqlx::query_scalar(
+        "SELECT coalesce(native_conversation, context->'nativeConversation')::text FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert!(
+        snapshot["messages"].to_string().contains("alpha-7731"),
+        "{snapshot}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review finding 4: validated `fileRefs` reach the model as the attached
+/// files block; unclassified ones are refused while protection is on.
+#[tokio::test]
+async fn attached_files_reach_the_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("notes.txt"), "attached-content-5521").unwrap();
+    setting(
+        &pool,
+        "workspace.rootPath",
+        &root.path().to_string_lossy(),
+        "string",
+    )
+    .await;
+    let app = app(&pool, &["agents", "chat"]);
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "summarise the file", "sessionId": CHAT,
+               "fileRefs": [{"path": "notes.txt", "protectionLevel": 1}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    let text = sent_text(calls.last().unwrap());
+    assert!(text.contains("--- notes.txt (version "), "{text}");
+    assert!(text.contains("attached-content-5521"), "{text}");
+
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    let app = super::app(&pool, &["agents", "chat"]);
+    let before = fake.calls().len();
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "again", "sessionId": CHAT, "fileRefs": [{"path": "notes.txt"}]}),
+    )
+    .await;
+    assert_eq!(fake.calls().len(), before, "{body}");
+    assert!(
+        body.to_string().contains("have not been classified"),
+        "{body}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review finding 3: an answer to the caller's own request that already
+/// expired gets its recorded reason, as Node's `resolveWithoutWaiter`; a
+/// foreign or unknown id stays not found.
+#[tokio::test]
+async fn expired_approval_answers_name_their_reason() {
+    const ORPHANED: &str = "This approval request has expired: the server restarted while it was waiting, so the agent that asked is no longer running. Ask again to rerun the step.";
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agent_approvals (id, user_id, agent_id, session_id, boot_id, summary, question, status, response)
+         VALUES (gen_random_uuid(), $1::uuid, 'a1', $2::uuid, 'old-boot', 's', 'q', 'expired', $3)
+         RETURNING id::text",
+    )
+    .bind(ALICE)
+    .bind(CHAT)
+    .bind(ORPHANED)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let app = app(&pool, &["agents", "chat"]);
+    let answer = |who: &'static str| {
+        let (app, id) = (app.clone(), id.clone());
+        async move {
+            send(
+                &app,
+                "POST",
+                "/api/chat/approve",
+                who,
+                json!({"requestId": id, "approved": true}),
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        answer("alice").await,
+        (StatusCode::OK, json!({"error": ORPHANED}))
+    );
+    assert_eq!(
+        answer("bob").await,
+        (
+            StatusCode::OK,
+            json!({"error": "Approval request not found or already resolved"})
+        )
+    );
+    pool.close().await;
+    drop(pg);
+}

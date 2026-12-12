@@ -1,9 +1,9 @@
 //! `/api/chat*`, dark (3j-3b-5d): src/api/routes/chat.ts over the
 //! process's [`crate::agent_host::AgentHost`] (`getAgentService()`).
 //!
-//! Approvals: this process has no approval manager yet (the agent
-//! runtime's permission waits are Node's until the cutover, c9764a53), so
-//! nothing is pending and no request id resolves.
+//! Approvals: this process has no root-agent approval manager yet (nothing
+//! here asks for one before the gateway cutover, c9764a53), so nothing is
+//! pending; an answer to an already expired request gets its reason.
 
 use std::sync::Arc;
 
@@ -55,6 +55,8 @@ struct ChatBody {
     one_shot: bool,
     output_mode: Option<&'static str>,
     spoken: bool,
+    /// `fileRefs`, validated.
+    file_refs: Vec<Value>,
 }
 
 fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
@@ -90,8 +92,8 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
                     .all(|v| v.as_str().is_some_and(|s| s.encode_utf16().count() <= 32)) => {}
         Some(_) => return Err(invalid()),
     }
-    match b.get("fileRefs") {
-        None => {}
+    let file_refs = match b.get("fileRefs") {
+        None => Vec::new(),
         Some(Value::Array(r))
             if r.len() <= 10
                 && r.iter().all(|f| {
@@ -101,9 +103,12 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
                             v.as_f64()
                                 .is_some_and(|n| (1.0..=4.0).contains(&n) && n.fract() == 0.0)
                         })
-                }) => {}
+                }) =>
+        {
+            r.clone()
+        }
         Some(_) => return Err(invalid()),
-    }
+    };
     Ok(ChatBody {
         message,
         session_id: string("sessionId")?,
@@ -111,6 +116,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         one_shot: boolean("oneShot")?,
         output_mode,
         spoken: boolean("spoken")?,
+        file_refs,
     })
 }
 
@@ -188,6 +194,7 @@ async fn chat_turn(
                 forced_output_mode: body.output_mode,
                 spoken: body.spoken,
                 reservation: None,
+                attached_files: body.file_refs.clone(),
             },
         )
         .await;
@@ -268,8 +275,45 @@ async fn create_session(
     .await?)
 }
 
+/// `ORPHANED_APPROVAL_MESSAGE` / `TIMED_OUT_APPROVAL_MESSAGE`
+/// (src/core/agent/approval-manager.ts).
+const EXPIRED_APPROVALS: [&str; 2] = [
+    "This approval request has expired: the server restarted while it was waiting, so the agent that asked is no longer running. Ask again to rerun the step.",
+    "This approval request has expired: nobody answered in time, so the agent carried on without it.",
+];
+
+/// `resolveWithoutWaiter` for a row that has already expired: the caller's
+/// own `agent_approvals` row whose recorded reason is a restart or a
+/// timeout answers with that reason; anything else is not found.
+// ponytail: a still-pending row is left alone. Its waiter is Node's while
+// this group runs dark, and expiring it here would cut a live turn; the
+// in-process ApprovalManager (requests, waits, boot-id expiry) comes with
+// its producers (ask_user, pipeline and companion approvals) at the gateway
+// cutover, c9764a53.
+async fn expired_reason(
+    db: &PgPool,
+    request_id: &str,
+    user: &str,
+) -> Result<Option<String>, Failure> {
+    if !crate::pipeline::workspace::is_uuid(request_id) {
+        return Ok(None);
+    }
+    let reason: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT response FROM agent_approvals
+         WHERE id = $1::uuid AND user_id::text = $2 AND status = 'expired'",
+    )
+    .bind(request_id)
+    .bind(user)
+    .fetch_optional(db)
+    .await?;
+    Ok(reason
+        .flatten()
+        .filter(|r| EXPIRED_APPROVALS.contains(&r.as_str())))
+}
+
 /// `POST /api/chat/approve`.
 pub(crate) async fn approve(
+    State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     body: Bytes,
 ) -> Result<Reply, Failure> {
@@ -280,13 +324,19 @@ pub(crate) async fn approve(
     if !valid {
         return Err(Failure::Validation("body".into()));
     }
-    if p.user.is_none() {
+    let Some(user) = p.user.as_ref() else {
         return Ok(Reply::ok(json!({ "error": "Not authenticated" })));
-    }
+    };
     if !has_chat_scope(&p) {
         return Ok(scope_missing());
     }
-    // ponytail: no approval manager here (module doc).
+    let request_id = b
+        .get("requestId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if let Some(reason) = expired_reason(state.db()?, request_id, &user.id).await? {
+        return Ok(Reply::ok(json!({ "error": reason })));
+    }
     Ok(Reply::ok(
         json!({ "error": "Approval request not found or already resolved" }),
     ))

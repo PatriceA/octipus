@@ -176,6 +176,8 @@ pub struct TurnPlan<'a> {
     pub spoken: bool,
     /// The slot `send_status_update` writes (the empty-answer fallback).
     pub last_status: Arc<Mutex<Option<String>>>,
+    /// The message's attached files ([`MessageOptions::attached_files`]).
+    pub attached_files: &'a [Value],
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -352,6 +354,9 @@ pub struct MessageOptions {
     pub spoken: bool,
     /// A place in the session's queue the caller took (a `restart` send).
     pub reservation: Option<TurnReservation>,
+    /// The workspace files attached to the message (`AttachedFileRef[]`:
+    /// `path`, optional `version` and `protectionLevel`).
+    pub attached_files: Vec<Value>,
 }
 
 /// `SteerAttempt`.
@@ -729,6 +734,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 output_forced: opts.forced_output_mode.is_some(),
                 spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
                 last_status: Arc::clone(&last_status),
+                attached_files: &opts.attached_files,
             })
             .await
             .map_err(fail)?;
@@ -795,13 +801,15 @@ impl<F: RootAgentFactory> AgentService<F> {
         // The worker stores the turn's user row once it runs, with what its
         // request carried before the message (`addUserMessage`).
         // `loadHistory`: the session's transcript before this message.
-        let (history, prior_snapshot) = match &self.compactor {
-            Some(c) => (
-                c.history(sid).await.map_err(fail)?,
-                c.native_snapshot(sid).await.map_err(fail)?,
-            ),
-            None => (Vec::new(), None),
+        let loaded = match &self.compactor {
+            Some(c) => c.loaded_conversation(sid).await.map_err(fail)?,
+            None => crate::session_compaction::Loaded::default(),
         };
+        let history: Vec<_> = loaded
+            .messages
+            .iter()
+            .map(crate::session_compaction::native_message)
+            .collect();
         let mut user_meta = json!({"trigger": "user"});
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
@@ -928,10 +936,15 @@ impl<F: RootAgentFactory> AgentService<F> {
             let at = |t: chrono::DateTime<chrono::Utc>| {
                 t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             };
-            // ponytail: each turn adds its user message and final answer; the
-            // tool calls between them stay out until the runner hands its
-            // transcript back.
-            let snapshot = json!({
+            // `AgentWorker.run` saves its whole conversation: what
+            // `loadHistory` read (snapshot plus unseen rows, or checkpoint
+            // summary plus rows), then this turn.
+            // ponytail: the tool calls between the user message and the
+            // answer stay out until the runner hands its transcript back.
+            let mut messages = loaded.messages;
+            messages.push(json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id}));
+            messages.push(json!({"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())}));
+            let mut snapshot = json!({
                 "generation": generation,
                 "model": built.model,
                 "modelName": built.model_name,
@@ -939,25 +952,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                 "ownerAgentId": ran.agent_id,
                 "acknowledged": {"id": answer_cursor.id, "createdAt": answer_cursor.created_at},
                 "prefixFingerprint": c.prefix_fingerprint(),
-                "messages": [],
+                "messages": crate::session_compaction::cap_native_snapshot(messages),
             });
-            // The previous snapshot of this generation continues (Node's
-            // worker keeps its whole conversation).
-            // ponytail: rows written beside the snapshot (`unseen`) are not
-            // folded in; add them when another writer stores chat rows.
-            let mut messages: Vec<Value> = prior_snapshot
-                .as_ref()
-                .filter(|p| {
-                    p.get("generation").and_then(Value::as_str) == Some(generation.as_str())
-                })
-                .and_then(|p| p.get("messages"))
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            messages.push(json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id}));
-            messages.push(json!({"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())}));
-            let mut snapshot = snapshot;
-            snapshot["messages"] = Value::Array(messages);
+            if let Some(id) = loaded.checkpoint_id {
+                snapshot["checkpointId"] = id;
+            }
             let mut patch = Map::new();
             patch.insert("nativeConversation".into(), snapshot);
             if let Err(err) = store
@@ -1290,6 +1289,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             forced_output_mode: forced,
             spoken: send.spoken,
             reservation,
+            attached_files: Vec::new(),
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {

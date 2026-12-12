@@ -76,12 +76,23 @@ fn serves_text(row: &ModelConfigRow) -> bool {
         })
 }
 
-/// `localRowInstead(row, sessionId, 'text', …, PSEUDONYMIZED)`.
-async fn local_row_instead(
+/// `serves(row, 'tools')`: a text row that calls tools and is no reasoner.
+fn serves_tools(row: &ModelConfigRow) -> bool {
+    serves_text(row)
+        && row.supports_tools
+        && !row.model_id.contains("reasoner")
+        && !row.model_id.contains("thinking")
+}
+
+/// `localRowInstead(row, sessionId, tools ? 'tools' : 'text', …, PSEUDONYMIZED)`.
+// ponytail: candidates are every registry row, not `modelCandidates(requester)`;
+// narrow to the requester's rows if a local row of another user ever shows up.
+pub(crate) async fn local_row_instead(
     state: &AppState,
     sp: &Speech<'_>,
     row: ModelConfigRow,
     session_id: &str,
+    tools: bool,
 ) -> Result<ModelConfigRow, String> {
     let settings = crate::routes::settings::ctx(state)
         .await
@@ -127,7 +138,7 @@ async fn local_row_instead(
     let name = row.name.clone();
     std::iter::once(row)
         .chain(rows.into_iter().filter(|r| r.name != name))
-        .find(|r| serves_text(r) && runs_locally(r))
+        .find(|r| (if tools { serves_tools(r) } else { serves_text(r) }) && runs_locally(r))
         .ok_or_else(|| {
             let label = LEVEL_LABELS[usize::try_from(level.clamp(1, 4) - 1).unwrap_or(0)];
             format!(
@@ -151,7 +162,7 @@ impl SummaryModels for Models {
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or("No model configured for session compaction")?;
-            let row = local_row_instead(&state, &sp, default, session_id).await?;
+            let row = local_row_instead(&state, &sp, default, session_id, false).await?;
             let provider = provider_for(&sp, &row).await?;
             Ok(SummaryModel { row, provider })
         })

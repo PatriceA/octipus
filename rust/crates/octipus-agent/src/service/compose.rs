@@ -836,6 +836,8 @@ pub struct ComposeInput<'a> {
     /// The install's modules that are on (`enabledModules`): marked prompt
     /// text of the others is left out.
     pub modules_on: &'a [&'a str],
+    /// `extraSystemContext`: the attached files' block (`Attachments`).
+    pub extra_context: &'a str,
     pub now: DateTime<Utc>,
 }
 
@@ -908,8 +910,12 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
     // The turn tier, tagged for the inspector.
     let c = input.classification;
     let mut tags: HashMap<String, (&'static str, &'static str)> = HashMap::new();
-    let mut volatile = build_pre_hook_volatile_parts(input.now, "", input.guard_flags);
+    let mut volatile =
+        build_pre_hook_volatile_parts(input.now, input.extra_context, input.guard_flags);
     tags.insert(volatile[0].clone(), ("turn", "Current date & time"));
+    if !input.extra_context.is_empty() {
+        tags.insert(input.extra_context.to_owned(), ("turn", "Attachments"));
+    }
     if !input.guard_flags.is_empty() {
         tags.insert(
             build_security_reminder(input.guard_flags),
@@ -1285,6 +1291,8 @@ pub struct TurnSetup<M> {
     pub workspace_root: std::path::PathBuf,
     pub capabilities: Vec<String>,
     pub modules_on: Vec<String>,
+    /// [`ComposeInput::extra_context`].
+    pub extra_context: String,
 }
 
 type Selected<M> = Result<TurnSetup<M>, String>;
@@ -1313,6 +1321,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 workspace_root: workspace_root(plan),
                 capabilities: capabilities.clone(),
                 modules_on: modules_on.clone(),
+                extra_context: String::new(),
             });
             Box::pin(std::future::ready(picked))
         })
@@ -1342,6 +1351,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             workspace_root: root,
             capabilities,
             modules_on,
+            extra_context,
         } = (self.select)(plan).await?;
         let persona = default_persona_block().unwrap_or_default();
         let capabilities: Vec<&str> = capabilities.iter().map(String::as_str).collect();
@@ -1361,6 +1371,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             persona_block: &persona,
             capabilities: &capabilities,
             modules_on: &modules_on,
+            extra_context: &extra_context,
             now: Utc::now(),
         });
         // ponytail: definitions only; each tool group's executor is wired by

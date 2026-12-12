@@ -28,7 +28,7 @@
 )]
 
 mod answers;
-mod files;
+pub(crate) mod files;
 
 pub(crate) use files::changes_command;
 

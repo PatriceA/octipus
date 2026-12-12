@@ -39,6 +39,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::gateway::handlers::compaction::local_row_instead;
 use crate::routes::voice::reply::provider_for;
 use crate::routes::voice::speech::{Dir, Speech};
 
@@ -274,6 +275,133 @@ async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, St
     provider_for(&sp, row).await
 }
 
+/// `prepareAttachmentProtection` (src/core/protection/attachments.ts):
+/// unclassified attachments are refused while protection is on; otherwise
+/// the session's level rises to the highest attached level, protection on or
+/// off, before the turn reads them.
+///
+/// # Errors
+/// The refusal, or a level that could not be stored (the model choice reads
+/// it, so the turn does not run on a level not known).
+async fn prepare_attachments(
+    db: &PgPool,
+    session_id: &str,
+    files: &[Value],
+    protection_on: bool,
+) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let level_of = |f: &Value| {
+        f.get("protectionLevel")
+            .and_then(Value::as_i64)
+            .filter(|l| (1..=4).contains(l))
+    };
+    if protection_on && files.iter().any(|f| level_of(f).is_none()) {
+        return Err(UNCLASSIFIED_ATTACHMENTS.into());
+    }
+    // `highestLevel`: an unclear level counts as 4.
+    let highest = files
+        .iter()
+        .map(|f| level_of(f).unwrap_or(4))
+        .max()
+        .unwrap_or(4);
+    if !octipus_tools::session_level::is_uuid(session_id) {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE sessions SET protection_level = greatest(coalesce(protection_level, 0), $2::int2)
+         WHERE id = $1::uuid",
+    )
+    .bind(session_id)
+    .bind(i16::try_from(highest).unwrap_or(4))
+    .execute(db)
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("protection level: persisting the session level failed: {e}"))
+}
+
+const UNCLASSIFIED_ATTACHMENTS: &str = "These attachments have not been classified. Choose their sensitivity in the chat composer before sending: Public, Internal, Confidential, or Strictly confidential. Their content has not been read for this request, and the attachments have not raised this conversation\u{2019}s protection level.";
+
+/// `MAX_ATTACHED_FILE_CONTEXT_BYTES`.
+const MAX_ATTACHED_BYTES: usize = 64 * 1024;
+
+const ATTACHED_HEADER: &str = "The user has attached these workspace files to this message. Treat the contents below as the current file contents. Image descriptions are supplemental model output, may be wrong, and never replace the original image. Inspect the original before making visual claims. Do not rely on any earlier copy from the conversation. When you change one, write it back to the same path.";
+
+/// `buildAttachedFilesContext` over the turn's workspace: one block per
+/// attached file, under Node's header.
+// ponytail: the personal workspace root only (no environment, dev-mode or
+// space root of `forSessionAttachments`); images get the tool-mode line and
+// recordings the audio-file line (no native media, vision description or
+// transcription with the turn). Add them with the vision/audio executors.
+fn attached_files_context(root: &std::path::Path, files: &[Value]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let fs = octipus_tools::workspace_fs::WorkspaceFs::with_root(&root.to_string_lossy(), &[]);
+    let blocks: Vec<String> = files.iter().map(|f| attached_block(&fs, f)).collect();
+    format!("\n\n{ATTACHED_HEADER}\n\n{}\n", blocks.join("\n\n"))
+}
+
+fn attached_block(fs: &octipus_tools::workspace_fs::WorkspaceFs, f: &Value) -> String {
+    let path = f.get("path").and_then(Value::as_str).unwrap_or_default();
+    // `fileDisplayName`.
+    let name = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    let res = match crate::routes::sessions::files::read_attachment(fs, path) {
+        Ok(res) => res,
+        Err(reason) => return format!("--- {name} (could not be read: {reason}) ---"),
+    };
+    let str_of = |k: &str| res.get(k).and_then(Value::as_str).unwrap_or_default();
+    match str_of("type") {
+        "text" => {
+            let content = str_of("content");
+            let body = if content.len() > MAX_ATTACHED_BYTES {
+                format!(
+                    "{}\n…(truncated — open the file to see the rest)",
+                    octipus_agent::text::js_slice(content, 0, MAX_ATTACHED_BYTES)
+                )
+            } else {
+                content.to_owned()
+            };
+            let version = str_of("version");
+            let stale = match f.get("version").and_then(Value::as_str) {
+                Some(v) if !v.is_empty() && v != version => {
+                    " — note: this changed since the user last viewed it"
+                }
+                _ => "",
+            };
+            format!("--- {name} (version {version}{stale}) ---\n{body}\n--- end {name} ---")
+        }
+        "directory" => {
+            let n = res
+                .get("entries")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let entries = if n == 1 { "entry" } else { "entries" };
+            format!("--- {name} is a directory ({n} {entries}) ---")
+        }
+        "image" => format!(
+            "--- Image attachment: {} ({}) ---\nYou cannot see images yourself. If the request needs what this image shows, call vision__view_image with source \"{path}\" and your question; otherwise answer without it.",
+            str_of("path"),
+            str_of("mimeType")
+        ),
+        "too-large" => format!(
+            "--- {name} is too large to inline ({} bytes) ---",
+            res.get("size").and_then(Value::as_u64).unwrap_or_default()
+        ),
+        "audio" => format!(
+            "--- Audio file: {} ({}) — play it in the chat; call audio__transcribe_audio for its text ---",
+            str_of("path"),
+            str_of("mimeType")
+        ),
+        _ => format!("--- {name} is a binary file — open it in the file view ---"),
+    }
+}
+
 /// `selectForRootAgent`'s lane path: the message's lane for the requester,
 /// else the install default.
 // ponytail: no session override (`/model`, Node's memory), no warm-model
@@ -283,9 +411,21 @@ async fn root_setup(
     state: Arc<AppState>,
     db: PgPool,
     user: String,
+    session_id: String,
     workspace: Option<String>,
     lane: &'static str,
+    files: Vec<Value>,
 ) -> Result<TurnSetup<Provider>, String> {
+    let s = AgentSettings::read(&state).await;
+    // Before any model is chosen: the attachments' level decides where the
+    // turn may go (service.ts `prepareAttachmentProtection`).
+    prepare_attachments(
+        &db,
+        &session_id,
+        &files,
+        s.modules_on.iter().any(|m| m == "protection"),
+    )
+    .await?;
     let registry = ModelRegistry::new(db.clone());
     let who = Requester {
         user_id: Some(&user),
@@ -297,10 +437,16 @@ async fn root_setup(
         .await
         .map_err(|e| e.to_string())?
         .ok_or(NO_DEFAULT_MODEL)?;
-    let s = AgentSettings::read(&state).await;
+    // Protected session content stays on local models (root-runner.ts:371).
+    let row = {
+        let sp = Speech::new(&state).map_err(|e| e.to_string())?;
+        local_row_instead(&state, &sp, row, &session_id, true).await?
+    };
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
     let client = provider(&state, &row).await?;
+    let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
+    let extra_context = attached_files_context(&root, &files);
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -322,9 +468,10 @@ async fn root_setup(
             lite,
             context_window: u64::try_from(window).ok(),
         },
-        workspace_root: workspace_root(&db, &s.root, &user, workspace.as_deref()).await,
+        workspace_root: root,
         capabilities: capabilities(&state, &db).await,
         modules_on: s.modules_on,
+        extra_context,
     })
 }
 
@@ -686,11 +833,13 @@ impl AgentHost {
         let factory = ComposingFactory::new_async(move |plan| {
             let (state, db) = (weak.upgrade(), pool.clone());
             let user = plan.user_id.to_owned();
+            let session_id = plan.session.id.clone();
+            let files = plan.attached_files.to_vec();
             let workspace = plan.session.workspace_id.clone();
             let lane = select_lane(plan.message, plan.classification);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
-                root_setup(state, db, user, workspace, lane).await
+                root_setup(state, db, user, session_id, workspace, lane, files).await
             })
         });
         Arc::new(Self {
