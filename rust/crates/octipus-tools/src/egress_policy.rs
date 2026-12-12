@@ -721,10 +721,7 @@ impl PolicyJudge {
         EgressSubject {
             tool: Some(tool.to_owned()),
             role: Some(ctx.role.clone()).filter(|r| !r.is_empty()),
-            // ponytail: the spawn chain (`egressRoleChain` of the context
-            // metadata) is not on ToolContext yet; the call is judged under
-            // its own role. Add the chain when the swarm spawner sets it.
-            roles: Vec::new(),
+            roles: ctx.egress_role_chain.clone(),
         }
     }
 }

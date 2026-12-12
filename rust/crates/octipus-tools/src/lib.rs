@@ -136,6 +136,26 @@ pub struct ToolContext {
     /// `executionEnvironmentFor(context)` with its vault bindings resolved
     /// (`None`: no environment selected, or a space turn).
     pub environment: Option<environment::ExecutionEnvironment>,
+    /// `egressRoleChain(metadata)`: the spawn chain's roles, root first. A
+    /// call is judged by the egress policy under each of them as well as
+    /// under [`Self::role`]. Fill it with [`egress_role_chain`].
+    pub egress_role_chain: Vec<String>,
+}
+
+/// `egressRoleChain`: the ancestors' roles under the context metadata's
+/// `egressRoleChain` key (set by the swarm spawner and pipeline/hook
+/// workers), root first; non-string entries are dropped.
+#[must_use]
+pub fn egress_role_chain(metadata: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    metadata
+        .get("egressRoleChain")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| r.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A call that threw in Node.

@@ -32,7 +32,7 @@ use octipus_tools::egress_policy::{
     EgressPolicy, EgressSubject, PolicyJudge, canonical_address, canonical_host, evaluate_egress,
 };
 use octipus_tools::git::{EgressJudge, EgressTarget};
-use octipus_tools::{Git, ToolContext, ToolError, call};
+use octipus_tools::{Git, ToolContext, ToolError, call, egress_role_chain};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -623,6 +623,13 @@ fn refusals() -> Vec<Value> {
         json!({ "policy": deny_host, "subject": subject, "url": "git://x.example/r" }),
         json!({ "policy": deny_range, "subject": subject, "url": "ssh://git@resolves.example:2222/r", "resolved": ["203.0.113.4"] }),
         json!({ "policy": deny_range, "subject": { "tool": "git" }, "url": "https://203.0.113.9/r.git" }),
+        // An ancestor's role refuses what the agent's own role allows
+        // (`egressRoleChain`, item 7f62d278).
+        json!({
+            "policy": { "roles": { "general": { "rules": [{ "action": "deny", "host": "chain.example" }] } } },
+            "subject": { "tool": "git", "role": "coding", "roles": ["general"], "userId": USER, "sessionId": SESSION },
+            "url": "https://chain.example/r.git",
+        }),
     ]
 }
 
@@ -679,6 +686,16 @@ async fn a_refusal_writes_the_audit_row_node_writes() {
             user_id: s["userId"].as_str().unwrap_or_default().into(),
             session_id: s["sessionId"].as_str().unwrap_or_default().into(),
             role: s["role"].as_str().unwrap_or_default().into(),
+            egress_role_chain: s
+                .as_object()
+                .map(|o| {
+                    let metadata = Map::from_iter([(
+                        "egressRoleChain".to_owned(),
+                        o.get("roles").cloned().unwrap_or_default(),
+                    )]);
+                    egress_role_chain(&metadata)
+                })
+                .unwrap_or_default(),
             ..ToolContext::default()
         };
         let mut args = Map::new();
@@ -696,7 +713,7 @@ async fn a_refusal_writes_the_audit_row_node_writes() {
     }
     assert_eq!(Value::Array(rust_messages), node_messages);
     let want = node_rows.len();
-    assert_eq!(want, 4, "Node wrote one row per refusal: {node_rows:?}");
+    assert_eq!(want, 5, "Node wrote one row per refusal: {node_rows:?}");
     let rust_rows = wait_for_rows(&db, want).await;
     assert_eq!(rust_rows, node_rows);
 }
