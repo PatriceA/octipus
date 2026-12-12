@@ -509,6 +509,39 @@ async fn attached_files_reach_the_model() {
         body.to_string().contains("have not been classified"),
         "{body}"
     );
+    let level: i16 =
+        sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(level, 1, "refused attachments must not raise protection");
+
+    model_row(&pool, &fake, "local-model", "local", false).await;
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "read confidential attachment", "sessionId": CHAT,
+               "fileRefs": [{"path": "notes.txt", "protectionLevel": 4}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    assert!(calls.len() > before, "{body}");
+    assert!(calls[before..].iter().all(|c| c["model"] == "local-model"));
+    assert!(sent_text(calls.last().unwrap()).contains("attached-content-5521"));
+    let level: i16 =
+        sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        level, 4,
+        "attachment classification must precede model selection"
+    );
     drop(fake);
     pool.close().await;
     drop(pg);
@@ -557,6 +590,32 @@ async fn expired_approval_answers_name_their_reason() {
             StatusCode::OK,
             json!({"error": "Approval request not found or already resolved"})
         )
+    );
+    // Node still owns pending approval waiters while these routes are dark.
+    sqlx::query(
+        "UPDATE agent_approvals SET status = 'pending', response = NULL WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        answer("alice").await,
+        (
+            StatusCode::OK,
+            json!({"error": "Approval request not found or already resolved"})
+        )
+    );
+    let row: (String, Option<String>) =
+        sqlx::query_as("SELECT status, response FROM agent_approvals WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, ("pending".to_owned(), None));
+    assert_eq!(
+        call(&app, "GET", "/api/chat/approvals/pending", Some("alice")).await,
+        (StatusCode::OK, json!({"approvals": []}))
     );
     pool.close().await;
     drop(pg);
