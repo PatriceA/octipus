@@ -54,4 +54,5 @@ try {
   stopMonitors();
   await closeDb();
 }
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);

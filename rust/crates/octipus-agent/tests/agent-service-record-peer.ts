@@ -202,4 +202,5 @@ try {
 } finally {
   await cleanup();
 }
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);

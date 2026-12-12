@@ -64,4 +64,5 @@ for (const c of fixture.cases) {
 
 console.log(JSON.stringify(out));
 // Queued acquires still hold their timeout timers.
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);
