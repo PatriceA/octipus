@@ -12,8 +12,10 @@
 //! repository's `node_modules`.
 //!
 //! Normalized on both sides: the fixture ports (`{P}`, `{T}`, `{X}`) and the
-//! fixture log's order, without the favicon requests and the background
-//! requests Chromium makes on its own schedule ([`background`]).
+//! fixture log's order, without the favicon requests. The browser's own
+//! requests (New Tab Page, component updates, network time) are not
+//! filtered: the Playwright launch switches stop them, so any such request
+//! shows up as a log difference.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -278,19 +280,8 @@ fn ops() -> Vec<Value> {
     ]
 }
 
-/// A request the Chromium made on its own, not for the tool: its New Tab
-/// Page and component updates (unchanged user agent, or refused by the
-/// fixture proxy). Only the chromiumoxide launch makes them; see the
-/// "Known-issue candidates" of docs/handoffs/1beb43b0.md.
-fn background(entry: &Value) -> bool {
-    entry.get("proxy").is_some()
-        || entry["ua"]
-            .as_str()
-            .is_some_and(|ua| ua.contains("HeadlessChrome"))
-}
-
-/// `{P}` / `{T}` / `{X}` for the ports; the fixture log sorted, favicons and
-/// the browser's own requests dropped.
+/// `{P}` / `{T}` / `{X}` for the ports; the fixture log sorted, favicons
+/// dropped.
 fn normalize(v: &Value, f: &Fixture) -> Value {
     match v {
         Value::String(s) => Value::String(
@@ -306,7 +297,7 @@ fn normalize(v: &Value, f: &Fixture) -> Value {
                     ("log", Value::Array(entries)) => {
                         let mut sorted: Vec<Value> = entries
                             .iter()
-                            .filter(|e| e["path"] != "/favicon.ico" && !background(e))
+                            .filter(|e| e["path"] != "/favicon.ico")
                             .map(|e| normalize(e, f))
                             .collect();
                         sorted.sort_by_key(Value::to_string);

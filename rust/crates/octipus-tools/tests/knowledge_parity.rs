@@ -5,11 +5,15 @@
 //! `fixtures/knowledge-docs`. Answers and the resulting `embeddings`,
 //! `cleanup_audit_log` and `knowledge_links` rows must be equal, with fresh
 //! times masked and new ids numbered by first appearance across answers and
-//! rows together. Both capability states run: `embedding` on (Node's query
-//! embedding fails, as Rust has none, so both rank keyword-only) and off
+//! rows together. Both capability states run: `embedding` on (no model is
+//! bound, so the query embedding fails and both rank keyword-only) and off
 //! (the gated functions refuse before their arguments are checked).
 //! `fixtures/knowledge.json` is Node's result, recorded with
 //! `RECORD_KNOWLEDGE_FIXTURE=1`, so the check outlives src/.
+//!
+//! The vector searches run once more with a fake embedding model on both
+//! sides ([`fake_embedding`]; Node's `generateEmbedding` replaced in the
+//! peer), recorded in `fixtures/knowledge-vectors.json`.
 //!
 //! The deliberate fixes (known issue #10: malformed ids and users) are
 //! checked by `rust_fixes_node_defects`; the live test asserts that Node
@@ -31,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use octipus_tools::{Knowledge, ToolContext, ToolGroup, call};
+use octipus_tools::{Knowledge, QueryEmbedding, ToolContext, ToolGroup, call};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -323,7 +327,67 @@ fn mask(v: &Value) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// The fake embedding model: a 4-dimension vector from keywords, the same
+/// as `fakeEmbedding` in knowledge-peer.ts.
+fn fake_embedding(text: &str) -> Vec<f64> {
+    let t = text.to_lowercase();
+    let has = |k: &str| if t.contains(k) { 1.0 } else { 0.0 };
+    vec![has("invoice"), has("remind"), has("contract"), 0.25]
+}
+
+/// The searches that rank by the query vector.
+fn vector_ops() -> Vec<Value> {
+    let search = |user: &str, mut args: Value| {
+        args["limit"] = json!(20);
+        op(user, "search_knowledge", args)
+    };
+    vec![
+        search(U1, json!({ "query": "invoice", "mode": "semantic" })),
+        search(
+            U1,
+            json!({ "query": "invoice reminder", "mode": "semantic" }),
+        ),
+        search(
+            U1,
+            json!({ "query": "contract", "mode": "semantic", "min_similarity": 0.5 }),
+        ),
+        search(U1, json!({ "query": "zebra", "mode": "semantic" })),
+        search(U2, json!({ "query": "invoice", "mode": "semantic" })),
+        search(U1, json!({ "query": "invoice" })),
+        search(U1, json!({ "query": "invoice reminder" })),
+        search(U1, json!({ "query": "zebra", "min_similarity": 0.1 })),
+        search(U1, json!({ "query": "invoice payment", "mode": "graph" })),
+        search(
+            U1,
+            json!({ "query": "invoice", "mode": "semantic", "purpose": "document" }),
+        ),
+    ]
+}
+
+/// The answers with their hits sorted by id. The seed holds equal vectors
+/// (e1/e10, e5–e8): the vector leg's order over equal distances is not
+/// stable in Node or in Rust, so neither is the order of tied hits. The
+/// limit (20) covers every row, so the set of hits and their similarities
+/// are; the ranking SQL itself is octipus-rag's, checked there.
+fn unordered(answers: Value) -> Value {
+    let mut out = answers;
+    for answer in out.as_array_mut().unwrap() {
+        if let Some(hits) = answer["result"]["results"].as_array_mut() {
+            hits.sort_by_key(|h| h["id"].to_string());
+        }
+    }
+    out
+}
+
+fn vectors_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/knowledge-vectors.json")
+}
+
 fn node(url: &str, ops: &[Value], embedding: bool) -> Vec<Value> {
+    node_with(url, ops, embedding, false)
+}
+
+fn node_with(url: &str, ops: &[Value], embedding: bool, fake: bool) -> Vec<Value> {
     let root = common::repo();
     let home = tempfile::tempdir().unwrap();
     let out = Command::new(root.join("node_modules/.bin/tsx"))
@@ -333,6 +397,7 @@ fn node(url: &str, ops: &[Value], embedding: bool) -> Vec<Value> {
         .arg(Value::Array(ops.to_vec()).to_string())
         .arg(if embedding { "on" } else { "off" })
         .arg(docs())
+        .args(fake.then_some("fake"))
         .current_dir(&root)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -362,7 +427,12 @@ fn node(url: &str, ops: &[Value], embedding: bool) -> Vec<Value> {
 }
 
 async fn rust(db: &PgPool, ops: &[Value], embedding: bool) -> Vec<Value> {
-    let group: Arc<dyn ToolGroup> = Arc::new(Knowledge::new(db.clone(), docs(), embedding));
+    rust_with(db, ops, Knowledge::new(db.clone(), docs(), embedding)).await
+}
+
+async fn rust_with(db: &PgPool, ops: &[Value], group: Knowledge) -> Vec<Value> {
+    let _ = db;
+    let group: Arc<dyn ToolGroup> = Arc::new(group);
     let mut answers = Vec::new();
     for op in ops {
         let ctx = ToolContext {
@@ -505,6 +575,106 @@ async fn rust_matches_the_recorded_fixture() {
     let (_, rust_url) = databases(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     assert_eq!(run_rust(&db).await, recorded());
+}
+
+fn fake_group(db: &PgPool) -> Knowledge {
+    let embed: Arc<QueryEmbedding> =
+        Arc::new(|q: String| Box::pin(async move { Ok(fake_embedding(&q)) }));
+    Knowledge::new(db.clone(), docs(), true).with_query_embedding(embed)
+}
+
+/// Semantic, hybrid and graph searches rank by a real query vector as Node's
+/// do (item 76d00f06).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vector_searches_match_node_with_a_fake_embedding_model() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let ops = vector_ops();
+    let got = unordered(mask(&Value::Array(node_with(&node_url, &ops, true, true))));
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let rust_got = unordered(mask(&Value::Array(
+        rust_with(&rust_db, &ops, fake_group(&rust_db)).await,
+    )));
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(rust_got[i], got[i], "vector op {i} differs from Node: {op}");
+    }
+    if std::env::var_os("RECORD_KNOWLEDGE_FIXTURE").is_some() {
+        let text = serde_json::to_string_pretty(&got).unwrap();
+        std::fs::write(vectors_fixture(), format!("{text}\n")).unwrap();
+    }
+    let recorded: Value =
+        serde_json::from_str(&std::fs::read_to_string(vectors_fixture()).unwrap()).unwrap();
+    assert_eq!(
+        recorded, got,
+        "Node no longer gives the recorded vector answers"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vector_searches_match_the_recorded_fixture() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let got = unordered(mask(&Value::Array(
+        rust_with(&db, &vector_ops(), fake_group(&db)).await,
+    )));
+    let recorded: Value = serde_json::from_str(
+        &std::fs::read_to_string(vectors_fixture())
+            .expect("fixtures/knowledge-vectors.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
+    )
+    .unwrap();
+    assert_eq!(got, recorded);
+    // A real ranking, not the keyword fallback: some semantic answer has hits.
+    assert!(
+        recorded[0]["result"]["results"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+    );
+}
+
+/// A failed or empty embedding must retain Node's degraded search behavior:
+/// semantic returns no hits; hybrid/graph retain keyword retrieval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_and_empty_query_embeddings_keep_node_fallbacks() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let mut ops = vector_ops();
+    ops.push(op(
+        U1,
+        "search_knowledge",
+        json!({ "query": "invoice", "mode": "keyword", "limit": 20 }),
+    ));
+    let expected = unordered(mask(&Value::Array(node(&node_url, &ops, true))));
+    assert_eq!(expected[0]["result"]["results"], json!([]));
+    assert!(
+        !expected[5]["result"]["results"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    for empty in [false, true] {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let group =
+            Knowledge::new(db.clone(), docs(), true).with_query_embedding(Arc::new(move |query| {
+                seen.lock().unwrap().push(query);
+                Box::pin(async move {
+                    if empty {
+                        Ok(Vec::new())
+                    } else {
+                        Err("model offline".into())
+                    }
+                })
+            }));
+        let got = unordered(mask(&Value::Array(rust_with(&db, &ops, group).await)));
+        assert_eq!(got, expected, "empty embedding: {empty}");
+        let queries: Vec<_> = ops[..ops.len() - 1]
+            .iter()
+            .map(|op| op["args"]["query"].as_str().unwrap())
+            .collect();
+        assert_eq!(*calls.lock().unwrap(), queries);
+    }
 }
 
 /// Known issue #10, and nothing written by a refused call.
