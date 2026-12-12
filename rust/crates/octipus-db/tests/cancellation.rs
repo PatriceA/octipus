@@ -427,8 +427,61 @@ esac
 #[test]
 #[ignore = "isolated child of container_disappearance_does_not_skip_volume_cleanup"]
 fn delayed_volume_cleanup_probe() {
-    if std::env::var("OCTIPUS_DELAYED_VOLUME_PROBE").as_deref() == Ok("1") {
-        wait_for_removal("fixture-container", &["fixture-volume"]);
+    match std::env::var("OCTIPUS_DELAYED_VOLUME_PROBE").as_deref() {
+        Ok("1") => wait_for_removal("fixture-container", &["fixture-volume"]),
+        Ok("container-only") => wait_for_removal("fixture-container", &[]),
+        Ok("multiple-volumes") => {
+            wait_for_removal("fixture-container", &["already-gone", "late-volume"]);
+        }
+        _ => {}
+    }
+}
+
+/// A missing first volume must not hide a later live volume. Containers with
+/// no anonymous volumes must still be awaited. Fake Docker advances on probes,
+/// so neither case depends on daemon timing or shared process environment.
+#[test]
+fn cleanup_waits_for_container_and_every_anonymous_volume() {
+    for mode in ["container-only", "multiple-volumes"] {
+        let scratch = tempfile::tempdir().unwrap();
+        let docker = scratch.path().join("docker");
+        std::fs::write(
+            &docker,
+            r#"#!/bin/sh
+case "$1:$2:$3" in
+  container:inspect:fixture-container)
+    [ "$OCTIPUS_DELAYED_VOLUME_PROBE" = container-only ] || exit 1 ;;
+  volume:inspect:already-gone) exit 1 ;;
+  volume:inspect:late-volume) ;;
+  *) exit 42 ;;
+esac
+[ -e "$0.seen" ] && exit 1
+: > "$0.seen"
+exit 0
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut paths = vec![scratch.path().to_path_buf()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "delayed_volume_cleanup_probe",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .env("OCTIPUS_DELAYED_VOLUME_PROBE", mode)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{mode}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(docker.with_file_name("docker.seen").exists(), "{mode}");
     }
 }
 
