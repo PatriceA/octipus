@@ -94,8 +94,14 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         None => {}
         Some(Value::Array(r))
             if r.len() <= 10
-                && r.iter()
-                    .all(|f| f.get("path").is_some_and(Value::is_string)) => {}
+                && r.iter().all(|f| {
+                    f.get("path").is_some_and(Value::is_string)
+                        && f.get("version").is_none_or(Value::is_string)
+                        && f.get("protectionLevel").is_none_or(|v| {
+                            v.as_f64()
+                                .is_some_and(|n| (1.0..=4.0).contains(&n) && n.fract() == 0.0)
+                        })
+                }) => {}
         Some(_) => return Err(invalid()),
     }
     Ok(ChatBody {
@@ -159,7 +165,7 @@ async fn chat_turn(
     }
     // ponytail: devMode / projectPath are dropped (the non-admin rule); an
     // admin's dev session comes with the dev-mode tool group.
-    let session_id = match &body.session_id {
+    let session_id = match body.session_id.as_ref().filter(|id| !id.is_empty()) {
         Some(id) => {
             if find_scoped(db, p, id).await?.is_none() {
                 return Ok(Reply::status(
@@ -310,5 +316,59 @@ mod tests {
             json!({"message": "hi", "channel": "mcp", "oneShot": true}),
         ));
         assert!(ok.is_ok_and(|b| b.one_shot && b.channel.as_deref() == Some("mcp")));
+    }
+
+    #[test]
+    fn body_validation_checks_nested_file_reference_fields() {
+        for reference in [
+            json!({"path":"file.txt", "version":null}),
+            json!({"path":"file.txt", "version":3}),
+            json!({"path":"file.txt", "protectionLevel":0}),
+            json!({"path":"file.txt", "protectionLevel":5}),
+            json!({"path":"file.txt", "protectionLevel":1.5}),
+            json!({"path":"file.txt", "protectionLevel":"1"}),
+            json!({"path":"file.txt", "protectionLevel":null}),
+        ] {
+            let body = json!({"message":"hi", "fileRefs":[reference]});
+            assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
+        }
+        for level in 1..=4 {
+            let body = json!({"message":"hi", "fileRefs":[{
+                "path":"", "version":"", "protectionLevel":level
+            }]});
+            assert!(parse_body(body.as_object().unwrap()).is_ok(), "{body}");
+        }
+    }
+
+    #[test]
+    fn body_validation_checks_collection_and_utf16_boundaries() {
+        for (renders, valid) in [
+            (json!([]), true),
+            (json!(vec!["x"; 4]), true),
+            (json!(vec!["x"; 5]), false),
+            (json!(["😀".repeat(16)]), true),
+            (json!([format!("{}x", "😀".repeat(16))]), false),
+            (json!([null]), false),
+        ] {
+            let body = json!({"message":"hi", "renders":renders});
+            assert_eq!(
+                parse_body(body.as_object().unwrap()).is_ok(),
+                valid,
+                "{body}"
+            );
+        }
+        for (count, valid) in [(0, true), (10, true), (11, false)] {
+            let body = json!({"message":"hi", "fileRefs":vec![json!({"path":"x"});count]});
+            assert_eq!(
+                parse_body(body.as_object().unwrap()).is_ok(),
+                valid,
+                "{body}"
+            );
+        }
+        for field in ["oneShot", "spoken", "routedRoles", "toolsUsed", "devMode"] {
+            let mut body = json!({"message":"hi"});
+            body[field] = json!("true");
+            assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
+        }
     }
 }

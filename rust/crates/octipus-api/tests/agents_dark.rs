@@ -11,6 +11,9 @@ mod common;
 #[path = "agents_dark/sessions.rs"]
 mod sessions_qa;
 
+#[path = "agents_dark/chat_qa.rs"]
+mod chat_qa;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
