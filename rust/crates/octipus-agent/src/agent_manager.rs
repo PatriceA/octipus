@@ -324,6 +324,17 @@ impl AgentHandle {
         }
     }
 
+    /// A finished worker given a new task (`AgentWorker.run` after
+    /// `completed`): it runs, reports and finishes once more.
+    pub fn reopen(&self) {
+        let mut s = lock(&self.state);
+        if s.context.status == AgentStatus::Completed {
+            s.terminal_emitted = false;
+            s.context.status = AgentStatus::Idle;
+            s.context.completed_at = None;
+        }
+    }
+
     /// A new iteration (`thought: iteration_update`).
     pub fn next_iteration(&self) -> u64 {
         let n = self.iteration.fetch_add(1, Ordering::Relaxed) + 1;

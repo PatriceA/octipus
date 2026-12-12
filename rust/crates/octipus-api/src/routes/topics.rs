@@ -228,6 +228,24 @@ pub(crate) async fn see_none(db: &PgPool) -> Option<String> {
     }
 }
 
+/// The media capabilities (`see`, `ocr`, `draw`) whose resolver finds a
+/// model (`mediaResolver` in src/core/capabilities/gates.ts); a failed read
+/// is off.
+pub(crate) async fn media_capabilities(db: &PgPool) -> Vec<&'static str> {
+    let registry = ModelRegistry::new(db.clone());
+    let mut on = Vec::new();
+    for (cap, need) in [
+        ("see", Need::See),
+        ("ocr", Need::Ocr),
+        ("draw", Need::Lane("image_generation", DRAW_NONE)),
+    ] {
+        if matches!(resolve_media(&registry, need).await, Ok(Ok(_))) {
+            on.push(cap);
+        }
+    }
+    on
+}
+
 /// The resolved extras of one topic.
 #[derive(Clone, Default)]
 struct Extras {

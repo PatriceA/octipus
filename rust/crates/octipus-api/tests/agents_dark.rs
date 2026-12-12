@@ -1,4 +1,4 @@
-//! The dark `swarm`, `gateway` (3j-3b-5), `topics`, `roles` and `tools` (3j-3b-5b) route groups against a throwaway
+//! The dark `swarm`, `gateway` (3j-3b-5), `topics`, `roles` and `tools` (3j-3b-5b), `agents` and `chat` (3j-3b-5d) route groups against a throwaway
 //! Postgres migrated with the repository's SQL migrations: access rules,
 //! the cancel cascade and the admin gate. Byte parity with Node is the
 //! conformance scenario `agents-recording` (docs/handoffs/7da3a509.md).
@@ -350,10 +350,20 @@ async fn dark_switch_mounts_only_ported_groups() {
     );
     let off = app(&pool, &[]);
     let nodes = format!("/api/swarm/nodes?rootSessionId={CHAT}");
-    for path in ["/api/chat", "/api/agents"] {
+    // 3j-3b-5d: `chat` and `agents` are served dark too.
+    for path in [
+        "/api/agents",
+        "/api/chat/commands",
+        "/api/chat/approvals/pending",
+    ] {
         assert_eq!(
-            call(&all, "GET", path, Some("admin")).await,
-            call(&off, "GET", path, Some("admin")).await,
+            call(&all, "GET", path, Some("admin")).await.0,
+            StatusCode::OK,
+            "{path}"
+        );
+        assert_eq!(
+            call(&off, "GET", path, Some("admin")).await.0,
+            StatusCode::BAD_GATEWAY,
             "{path}"
         );
     }
@@ -402,6 +412,123 @@ async fn dark_switch_mounts_only_ported_groups() {
     assert_eq!(
         call(&gateway, "GET", &nodes, Some("admin")).await.0,
         StatusCode::BAD_GATEWAY
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One database: chat, then the agent routes.
+async fn dark_chat_and_agents_answer_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["chat", "agents"]);
+    // A slash command never reaches a model: Node's `handleCommand` answer,
+    // both rows stored.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "/expert Coder", "sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"response": "Unknown command: `/expert`. Type `/help` to see available commands.",
+               "sessionId": CHAT, "classification": {"type": "casual", "confidence": 1}})
+    );
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT role::text, content FROM messages WHERE session_id = $1::uuid ORDER BY created_at, role DESC",
+    )
+    .bind(CHAT)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    // Another user's session, an empty message.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "bob",
+        json!({"message": "hi", "sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::NOT_FOUND, json!({"error": "Session not found"}))
+    );
+    assert_eq!(
+        send(&app, "POST", "/api/chat", "bob", json!({"message": ""}))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let (_, cmds) = call(&app, "GET", "/api/chat/commands", Some("alice")).await;
+    assert_eq!(cmds["commands"].as_array().map(Vec::len), Some(15));
+    let (_, approve) = send(
+        &app,
+        "POST",
+        "/api/chat/approve",
+        "alice",
+        json!({"requestId": "x", "approved": true}),
+    )
+    .await;
+    assert_eq!(
+        approve,
+        json!({"error": "Approval request not found or already resolved"})
+    );
+    // No model configured: the router says so, a spawn refuses.
+    let (_, routed) = send(
+        &app,
+        "POST",
+        "/api/agents/route",
+        "alice",
+        json!({"message": "Search for weather in Berlin"}),
+    )
+    .await;
+    assert_eq!(
+        routed,
+        json!({"model": null, "topic": "general", "confidence": 0.3,
+               "reason": "No model configured. Please add one in the Models page."})
+    );
+    let (_, spawned) = send(
+        &app,
+        "POST",
+        "/api/agents",
+        "alice",
+        json!({"sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(
+        spawned,
+        json!({"error": "No model configured. Please add one in the Models page."})
+    );
+    // History: alice sees her row, bob none; an unknown id is not found.
+    let (_, list) = call(&app, "GET", "/api/agents", Some("alice")).await;
+    assert_eq!(
+        (list["total"].clone(), list["agents"][0]["id"].clone()),
+        (json!(1), json!("n-a"))
+    );
+    let (_, list) = call(&app, "GET", "/api/agents", Some("bob")).await;
+    assert_eq!(list["total"], json!(0));
+    for (method, path) in [
+        ("GET", "/api/agents/nope"),
+        ("GET", "/api/agents/nope/events"),
+        ("POST", "/api/agents/nope/stop"),
+        ("DELETE", "/api/agents/nope"),
+    ] {
+        assert_eq!(
+            call(&app, method, path, Some("alice")).await.1,
+            json!({"error": "Agent not found"}),
+            "{path}"
+        );
+    }
+    let (_, events) = call(&app, "GET", "/api/agents/n-a/events", Some("alice")).await;
+    assert_eq!(
+        events,
+        json!({"source": "persisted", "nextCursor": 0, "hasMore": false, "events": []})
     );
     pool.close().await;
 }

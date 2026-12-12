@@ -502,6 +502,81 @@ impl SessionCompactor {
         self
     }
 
+    /// `readSessionHistory` as the root worker's `loadHistory` reads it:
+    /// the native snapshot and the rows after it, else the checkpoint
+    /// summary and the rows. Empty for a room or a missing session.
+    ///
+    /// # Errors
+    /// A database failure.
+    // ponytail: a room's attributed transcript is not read (rooms stay Node's
+    // until the room runtime item).
+    pub async fn history(&self, session_id: &str) -> Result<Vec<Message>, String> {
+        let Some(s) = self.session(session_id).await? else {
+            return Ok(Vec::new());
+        };
+        if s.kind == "room" {
+            return Ok(Vec::new());
+        }
+        let generation = generation_of(&s.context);
+        let checkpoint = checkpoint_of(&s.context, &generation).cloned();
+        let rows = self
+            .context_rows(
+                session_id,
+                s.context.get("clearedAt").and_then(Value::as_str),
+                checkpoint.as_ref().and_then(through_of),
+                &generation,
+            )
+            .await?;
+        let entry_id = checkpoint.as_ref().and_then(|c| c.get("entryId"));
+        // The native snapshot continues this checkpoint of this generation.
+        let native = s
+            .context
+            .get("nativeConversation")
+            .filter(|n| truthy(Some(n)))
+            .filter(|n| {
+                n.get("generation").and_then(Value::as_str) == Some(generation.as_str())
+                    && n.get("checkpointId") == entry_id
+            });
+        let ack_id = native
+            .and_then(|n| n.pointer("/acknowledged/id"))
+            .and_then(Value::as_str);
+        let active: Vec<Message> = match native {
+            Some(n) => {
+                let ack = ack_id.and_then(|a| rows.iter().position(|r| r.id == a));
+                native_messages(n)
+                    .iter()
+                    .map(native_message)
+                    .chain(
+                        rows[ack.map_or(0, |i| i + 1)..]
+                            .iter()
+                            .map(to_context_message),
+                    )
+                    .collect()
+            }
+            None => checkpoint
+                .as_ref()
+                .and_then(|c| c.get("summary"))
+                .and_then(Value::as_str)
+                .map(|summary| Message::user(format!("{CHECKPOINT_PREFIX}\n{summary}")))
+                .into_iter()
+                .chain(rows.iter().map(to_context_message))
+                .collect(),
+        };
+        Ok(active)
+    }
+
+    /// The session's native conversation snapshot (column or legacy copy).
+    ///
+    /// # Errors
+    /// A database failure.
+    pub async fn native_snapshot(&self, session_id: &str) -> Result<Option<Value>, String> {
+        Ok(self
+            .session(session_id)
+            .await?
+            .and_then(|s| s.context.get("nativeConversation").cloned())
+            .filter(|n| truthy(Some(n))))
+    }
+
     /// `compactSessionCommand`: `/compact [focus]` with a session.
     pub async fn compact_session_command(&self, session_id: Option<&str>, args: &str) -> String {
         let Some(session_id) = session_id else {

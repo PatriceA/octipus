@@ -19,6 +19,7 @@
 //! commands, plan execution, the voice gate) is listed in the item handoff
 //! `docs/handoffs/b04ea41d.md`.
 
+pub mod commands;
 pub mod compose;
 mod store;
 mod turns;
@@ -32,7 +33,8 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 
 pub use compose::{
-    ComposeInput, ComposedRoot, ComposingFactory, RootModel, compose_root, default_persona_block,
+    ComposeInput, ComposedRoot, ComposingFactory, RootModel, TurnSetup, compose_root,
+    default_persona_block,
 };
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
@@ -184,7 +186,10 @@ pub trait RootAgentFactory: Send + Sync {
     ///
     /// # Errors
     /// No agent can run (no model, …); the text is the turn's failure.
-    fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Self::Model>, String>;
+    fn build(
+        &self,
+        plan: &TurnPlan<'_>,
+    ) -> impl std::future::Future<Output = Result<RootAgent<Self::Model>, String>> + Send;
 }
 
 /// Answers a side question (`answerSideQuestion` without its prefix).
@@ -679,6 +684,23 @@ impl<F: RootAgentFactory> AgentService<F> {
             .failed());
         }
 
+        // `handleCommand` (never by mail: a command changes the account).
+        if opts.channel.as_deref() != Some("email")
+            && let Some(reply) = commands::answer(message)
+        {
+            for (role, content) in [("user", message), ("assistant", reply.as_str())] {
+                store
+                    .create_message(row(sid, role, content, None, json!({})), None)
+                    .await
+                    .map_err(fail)?;
+            }
+            return Ok(MessageResult::plain(
+                reply,
+                Some(sid),
+                Classification::fixed("casual", 1.0),
+            ));
+        }
+
         let mut classification = classify_message(message);
         let output_mode = opts
             .forced_output_mode
@@ -708,6 +730,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
                 last_status: Arc::clone(&last_status),
             })
+            .await
             .map_err(fail)?;
         // The conversation's sticky tool groups and frozen static prompt,
         // before the worker runs (`runRootAgent`).
@@ -771,13 +794,21 @@ impl<F: RootAgentFactory> AgentService<F> {
         let _admitted = StopOnDrop(Arc::clone(&handle));
         // The worker stores the turn's user row once it runs, with what its
         // request carried before the message (`addUserMessage`).
+        // `loadHistory`: the session's transcript before this message.
+        let (history, prior_snapshot) = match &self.compactor {
+            Some(c) => (
+                c.history(sid).await.map_err(fail)?,
+                c.native_snapshot(sid).await.map_err(fail)?,
+            ),
+            None => (Vec::new(), None),
+        };
         let mut user_meta = json!({"trigger": "user"});
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
             if !c.prompt_context().is_empty() {
                 user_meta["promptContext"] = json!(c.prompt_context());
             }
-            let composition = c.measure(message, user_at);
+            let composition = c.measure(message, &history, user_at);
             if let Some(tokens) = composition
                 .pointer("/totals/tokens")
                 .and_then(Value::as_u64)
@@ -816,7 +847,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             provider: built.provider.clone(),
         };
         let sink_store = Arc::clone(store);
-        let agent = built.agent.with_usage_sink(Arc::new(move |call| {
+        let mut agent = built.agent.with_usage_sink(Arc::new(move |call| {
             let (store, usage) = (Arc::clone(&sink_store), usage.clone());
             Box::pin(async move {
                 // A database outage must not fail the answer (Node logs it too).
@@ -825,6 +856,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 }
             })
         }));
+        agent.load_history(history);
         let ran = self
             .runner
             .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
@@ -896,7 +928,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             let at = |t: chrono::DateTime<chrono::Utc>| {
                 t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             };
-            // ponytail: the request's user message and the final answer; the
+            // ponytail: each turn adds its user message and final answer; the
             // tool calls between them stay out until the runner hands its
             // transcript back.
             let snapshot = json!({
@@ -907,11 +939,25 @@ impl<F: RootAgentFactory> AgentService<F> {
                 "ownerAgentId": ran.agent_id,
                 "acknowledged": {"id": answer_cursor.id, "createdAt": answer_cursor.created_at},
                 "prefixFingerprint": c.prefix_fingerprint(),
-                "messages": [
-                    {"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id},
-                    {"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())},
-                ],
+                "messages": [],
             });
+            // The previous snapshot of this generation continues (Node's
+            // worker keeps its whole conversation).
+            // ponytail: rows written beside the snapshot (`unseen`) are not
+            // folded in; add them when another writer stores chat rows.
+            let mut messages: Vec<Value> = prior_snapshot
+                .as_ref()
+                .filter(|p| {
+                    p.get("generation").and_then(Value::as_str) == Some(generation.as_str())
+                })
+                .and_then(|p| p.get("messages"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            messages.push(json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id}));
+            messages.push(json!({"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())}));
+            let mut snapshot = snapshot;
+            snapshot["messages"] = Value::Array(messages);
             let mut patch = Map::new();
             patch.insert("nativeConversation".into(), snapshot);
             if let Err(err) = store

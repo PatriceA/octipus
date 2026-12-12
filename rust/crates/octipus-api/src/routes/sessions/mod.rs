@@ -2563,7 +2563,7 @@ fn project_desk(
     })
 }
 
-mod idempotent {
+pub(crate) mod idempotent {
     //! `idempotent(scope, handler)` (src/api/idempotency.ts over
     //! src/core/idempotency.ts `runIdempotent`), on the shared `kv_store`.
 
@@ -2605,7 +2605,7 @@ mod idempotent {
     }
 
     /// Run `handler` once per (user, scope, key); a retry replays its result.
-    pub(super) async fn run<F, Fut>(
+    pub(crate) async fn run<F, Fut>(
         db: &PgPool,
         headers: &HeaderMap,
         user: &str,
