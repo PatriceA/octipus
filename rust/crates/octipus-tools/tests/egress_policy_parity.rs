@@ -473,6 +473,30 @@ fn rust_matches_node() {
     );
 }
 
+#[test]
+fn spawn_role_metadata_keeps_order_and_drops_only_non_strings() {
+    for value in [
+        Value::Null,
+        json!(false),
+        json!(7),
+        json!("operator"),
+        json!({}),
+    ] {
+        let metadata = json!({ "egressRoleChain": value });
+        assert!(egress_role_chain(metadata.as_object().unwrap()).is_empty());
+    }
+    assert!(egress_role_chain(&serde_json::Map::new()).is_empty());
+    let metadata = json!({
+        "egressRoleChain": ["root", null, "worker", 1, false, {}, [], "root", "", "审阅者"]
+    });
+    assert_eq!(
+        egress_role_chain(metadata.as_object().unwrap()),
+        ["root", "worker", "root", "", "审阅者"]
+    );
+    // Parsing one context must not retain roles from an earlier context.
+    assert!(egress_role_chain(json!({ "egressRoleChain": [] }).as_object().unwrap()).is_empty());
+}
+
 /// The crate alone against the recorded fixture (survives phase 6).
 #[test]
 fn rust_matches_the_recorded_fixture() {
