@@ -23,6 +23,63 @@ use octipus_tools::{ToolContext, ToolGroup, WorkspaceConfig};
 use serde_json::{Map, json};
 use tokio::io::AsyncWriteExt as _;
 
+async fn launcher_output(args: &[&str]) -> std::process::Output {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_octipus-egress-bridge"));
+    command
+        .args(args)
+        .env("OCTIPUS_BRIDGE_TOKEN", "test-token")
+        .env("OCTIPUS_BRIDGE_NO_PROXY", SANDBOX_LOOPBACK)
+        .env("HTTP_PROXY", "http://stale.invalid:9")
+        .env("https_proxy", "http://stale.invalid:9")
+        .kill_on_drop(true);
+    tokio::time::timeout(std::time::Duration::from_secs(10), command.output())
+        .await
+        .expect("bridge launcher timed out")
+        .expect("bridge launcher failed to start")
+}
+
+#[tokio::test]
+async fn launcher_rejects_missing_arguments_and_missing_program() {
+    for args in [
+        Vec::new(),
+        vec!["/unused.sock"],
+        vec!["/unused.sock", "/octipus-test-no-such-program"],
+    ] {
+        let out = launcher_output(&args).await;
+        assert_eq!(out.status.code(), Some(127), "{out:?}");
+        assert!(
+            !out.stderr.is_empty(),
+            "missing failure diagnostic: {out:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn launcher_preserves_child_exit_and_signal_status() {
+    for (script, code) in [("exit 37", 37), ("kill -TERM $$", 128)] {
+        let out = launcher_output(&["/unused.sock", "/bin/sh", "-c", script]).await;
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+    }
+}
+
+#[tokio::test]
+async fn launcher_replaces_stale_proxy_vars_and_removes_bridge_vars() {
+    let script = r#"
+test -z "${OCTIPUS_BRIDGE_TOKEN+x}" || exit 11
+test -z "${OCTIPUS_BRIDGE_NO_PROXY+x}" || exit 12
+test "$NO_PROXY" = 'localhost,127.0.0.1,::1' || exit 13
+test "$no_proxy" = "$NO_PROXY" || exit 14
+case "$HTTP_PROXY" in http://127.0.0.1:*) ;; *) exit 15 ;; esac
+for proxy in "$HTTPS_PROXY" "$ALL_PROXY" "$http_proxy" "$https_proxy" "$all_proxy"; do
+    test "$proxy" = "$HTTP_PROXY" || exit 16
+done
+printf 'bridge-env-ok'
+"#;
+    let out = launcher_output(&["/unused.sock", "/bin/sh", "-c", script]).await;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stdout, b"bridge-env-ok");
+}
+
 fn bwrap_usable() -> bool {
     std::path::Path::new("/usr/bin/bwrap").exists()
         && Command::new("/usr/bin/bwrap")
