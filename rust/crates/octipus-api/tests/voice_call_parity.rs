@@ -850,3 +850,77 @@ fn reserved_fake_port_refuses_competing_binds() {
             drop(reservation);
         });
 }
+
+/// Neither a wildcard listener nor `SO_REUSEADDR` alone may steal the port.
+#[test]
+fn reserved_fake_port_refuses_wildcard_and_reuseaddr_binds() {
+    let (_reservation, port) = reserve_port();
+    let wildcard = std::net::TcpListener::bind(("0.0.0.0", port)).unwrap_err();
+    assert_eq!(wildcard.kind(), std::io::ErrorKind::AddrInUse);
+
+    let competitor = tokio::net::TcpSocket::new_v4().unwrap();
+    competitor.set_reuseaddr(true).unwrap();
+    let error = competitor
+        .bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+}
+
+/// A reservation cannot accept traffic; a bound child keeps ownership after
+/// the parent exits, and closing the last socket releases the port.
+#[tokio::test]
+async fn reserved_fake_port_is_released_only_after_last_socket_drops() {
+    let (reservation, port) = reserve_port();
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::TcpStream::connect(address),
+    )
+    .await
+    .expect("connecting to a non-listening reservation must not hang")
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+
+    let listener = bind_reserved(port);
+    drop(reservation);
+    let error = std::net::TcpListener::bind(address).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    drop(listener);
+
+    // No accepted connections here: no TIME_WAIT to obscure socket ownership.
+    let replacement = std::net::TcpListener::bind(address).unwrap();
+    assert_eq!(replacement.local_addr().unwrap(), address);
+}
+
+/// The child listener carries real traffic after the parent releases its
+/// non-listening socket; `SO_REUSEPORT` must not strand connections there.
+#[tokio::test]
+async fn reserved_fake_listener_serves_after_parent_reservation_drops() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (reservation, port) = reserve_port();
+    let listener = bind_reserved(port);
+    drop(reservation);
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4];
+            stream.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request, b"ping");
+            stream.write_all(b"pong").await.unwrap();
+        };
+        let client = async {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            stream.write_all(b"ping").await.unwrap();
+            let mut reply = [0; 4];
+            stream.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"pong");
+        };
+        tokio::join!(server, client);
+    })
+    .await
+    .expect("the child listener must serve after the parent socket closes");
+}
