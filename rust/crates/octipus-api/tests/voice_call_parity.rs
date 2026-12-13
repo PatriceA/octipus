@@ -21,7 +21,7 @@
 
 mod common;
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -48,12 +48,28 @@ const TEST: &str = "telnyx_and_media_calls_answer_like_node";
 
 type Seen = Arc<Mutex<Vec<Value>>>;
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// Reserves a port for the child's fake Telnyx server until the parent drops
+/// it. The socket is bound with `SO_REUSEPORT` and never listens: the kernel
+/// hands the port to no `:0` bind and refuses any other bind without that
+/// option, while the child's own `SO_REUSEPORT` listener ([`bind_reserved`])
+/// can still take it. A plain free-port probe left a gap until the child bound
+/// it after starting Postgres, and a parallel test won it (`AddrInUse`).
+fn reserve_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_reuseport(true).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
+}
+
+/// The child's listener on the port the parent holds with [`reserve_port`].
+fn bind_reserved(port: u16) -> tokio::net::TcpListener {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_reuseport(true).unwrap();
+    socket
+        .bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .unwrap();
+    socket.listen(1024).unwrap()
 }
 
 /// The size of each multipart file field.
@@ -680,10 +696,8 @@ async fn calls(base: &str, streaming: bool) -> Value {
 }
 
 async fn run(fake_port: u16) {
+    let listener = bind_reserved(fake_port);
     let (pg, url, pool) = common::start_pg().await;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", fake_port))
-        .await
-        .unwrap();
     let fake = listener.local_addr().unwrap();
     let seen = fake_server(listener);
     let signer = Signer::new();
@@ -785,7 +799,8 @@ async fn run(fake_port: u16) {
 #[test]
 fn telnyx_and_media_calls_answer_like_node() {
     if std::env::var_os("OCTIPUS_TELNYX_API_BASE").is_none() {
-        let port = free_port();
+        // Held until the child exits; see `reserve_port`.
+        let (_reservation, port) = reserve_port();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
             .env(
@@ -807,4 +822,31 @@ fn telnyx_and_media_calls_answer_like_node() {
         .build()
         .unwrap()
         .block_on(run(port));
+}
+
+/// While the parent holds the reservation, a competing bind of the fake's
+/// port fails and the kernel never hands it out for `:0`; the child's
+/// listener still binds it and serves.
+#[test]
+fn reserved_fake_port_refuses_competing_binds() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (reservation, port) = reserve_port();
+            let err = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
+            for _ in 0..2000 {
+                let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                assert_ne!(other.local_addr().unwrap().port(), port);
+            }
+            let listener = bind_reserved(port);
+            let accept = tokio::spawn(async move { listener.accept().await.unwrap() });
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            accept.await.unwrap();
+            drop(reservation);
+        });
 }
