@@ -175,4 +175,8 @@ export const SCENARIOS: Scenario[] = [
   // and the readiness and maintenance probes of enabled runtimes (src/settings-scenario.ts). Last, so no earlier
   // recording changes.
   { name: 'settings-leftovers', load: async () => [(await import('./settings-scenario.ts')).testSettingsLeftovers] },
+  // Item 3j-3b-6d-r (docs/handoffs/5d1366fd.md): the artifact engines (bundling, toolbox transforms, widgets and
+  // exports, toolbox/tool/mcp refreshes under the egress policy), served by the dark Rust routes when
+  // OCTIPUS_RUST_DARK_GROUPS names artifacts, a and __artifacts__. Last, so no earlier recording changes.
+  { name: 'artifact-engines', load: async () => [(await import('./artifact-engines-scenario.ts')).testArtifactEngines] },
 ];

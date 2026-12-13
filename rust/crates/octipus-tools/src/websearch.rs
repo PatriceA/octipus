@@ -336,11 +336,15 @@ impl<H: BrowserHost> WebSearch<H> {
     /// inside a tool call, the egress policy), at most 2 MiB in 10 s.
     async fn fetch_api_document(&self, url: &str, ctx: &ToolContext) -> Result<String, String> {
         // The policy judges every hop, redirects included, as `fetchGuarded`.
-        let egress = |hop: &str| {
+        let egress = |hop: &str, addresses: Option<&[std::net::IpAddr]>| {
             let (Some(judge), Some(target)) = (&self.egress, egress_target_of(hop)) else {
                 return Ok(());
             };
-            judge.refuses(ctx, &target).map_or(Ok(()), |d| {
+            let addresses: Option<Vec<String>> = addresses
+                .filter(|a| !a.is_empty())
+                .map(|a| a.iter().map(ToString::to_string).collect());
+            let refused = judge.refuses_resolved(ctx, &target, addresses.as_deref());
+            refused.map_or(Ok(()), |d| {
                 let err = egress_denied(
                     judge.as_ref(),
                     ctx,

@@ -9,10 +9,26 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
+# `localeCompare` (ICU root collation, as V8's ICU) for the toolbox sorts.
+icu_collator = "2"
+# `Math.cos`/`Math.sin` as V8 computes them (fdlibm), for the pie chart.
+libm = "0.2"
 octipus-models.workspace = true
 octipus-security.workspace = true
+# The JS bundler (esbuild's minified IIFE in Node): parse, minify, print.
+# Same pinned oxc release as octipus-tools.
+oxc_allocator = "=0.152.0"
+oxc_ast = "=0.152.0"
+oxc_ast_visit = "=0.152.0"
+oxc_codegen = "=0.152.0"
+oxc_minifier = "=0.152.0"
+oxc_parser = "=0.152.0"
+oxc_semantic = "=0.152.0"
+oxc_span = "=0.152.0"
 # The template patterns are JavaScript RegExps; ECMAScript semantics (\s, \b, /i without u).
 regress = "0.12.0"
+# The toolbox collectors read guarded responses (`octipus_models::ssrf`).
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

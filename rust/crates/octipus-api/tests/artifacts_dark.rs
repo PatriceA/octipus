@@ -635,6 +635,12 @@ async fn dark_pages_serve_embeds_and_viewer_reads() {
         .execute(&pool)
         .await
         .unwrap();
+    let bundles = tempfile::tempdir().unwrap();
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.bundlesDir', $1, 'string', 'artifacts')")
+        .bind(bundles.path().to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
     let app = app(&pool, &["artifacts", "a", "__artifacts__"]);
     let (st, body) = call(
         &app,
@@ -796,28 +802,33 @@ async fn dark_pages_serve_embeds_and_viewer_reads() {
         StatusCode::OK
     );
 
-    // A widget needs the toolbox: the embed goes to Node (unreachable here).
+    // A widget renders here (the toolbox is native). The template places no
+    // `<x-widget>`, so only the layout CSS reaches the page, as in Node.
     sqlx::query("INSERT INTO artifact_widgets (artifact_id, slot, tool_id) VALUES ($1::uuid, 'w', 'art_widget_table')")
         .bind(&id).execute(&pool).await.unwrap();
-    assert_eq!(
-        page(&app, "/a/board/embed", Some("alice"), false).await.0,
-        StatusCode::BAD_GATEWAY
-    );
+    let (st, html, _) = page(&app, "/a/board/embed", Some("alice"), false).await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    assert!(html.contains(".aw-grid {"), "{html}");
     assert_eq!(
         page(&app, "/a/board", Some("alice"), false).await.0,
         StatusCode::OK
     );
-    // So do a script to bundle and an agent refresh run.
-    let (st, _) = call(
+    // A script is bundled here and inlined into the embed.
+    let (st, body) = call(
         &app,
         "PUT",
         &format!("/api/artifacts/{id}"),
         "alice",
         false,
-        Some(json!({ "htmlTemplate": "<p>x</p><script>1</script>" })),
+        Some(json!({ "htmlTemplate": "<p>x</p><script>window.x = 1;</script>" })),
     )
     .await;
-    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["warnings"], json!([]), "{body}");
+    let (st, html, _) = page(&app, "/a/board/embed", Some("alice"), false).await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    assert!(html.contains("window.x=1"), "{html}");
+    // An agent refresh run stays with Node (unreachable here).
     let (st, _) = call(
         &app,
         "POST",
@@ -1344,14 +1355,20 @@ async fn null_http_payload_fails_like_node() {
     drop(net);
 }
 
-/// Review fix: an update whose template carries a script is handed to Node;
-/// its visibility change must still refuse viewer tokens the dark pages
-/// issued (Node's revocation cutoffs live in Node's process only).
+/// Review fix: an update whose template carries a script (once handed to
+/// Node, now bundled here) must refuse the viewer tokens the dark pages
+/// issued when its visibility changes.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn handed_over_visibility_change_revokes_rust_viewers() {
     let (_pg, url, pool) = common::start_pg().await;
     seed(&pool).await;
+    let bundles = tempfile::tempdir().unwrap();
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.bundlesDir', $1, 'string', 'artifacts')")
+        .bind(bundles.path().to_string_lossy().into_owned())
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
         .execute(&pool).await.unwrap();
     let node = common::Node::start(&url, Some("off"));
