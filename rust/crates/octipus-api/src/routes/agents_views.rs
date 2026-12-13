@@ -1543,15 +1543,25 @@ async fn may_control(state: &AppState, session: &Session, user: &str) -> Result<
         .map_err(|_| Failure::internal("room access check failed"))
 }
 
-/// `scope, workspace_id, credential_type` and the ciphertext columns.
-type VaultRow = (String, Option<String>, String, String, String, String, i32);
+/// Scope, credential metadata and ciphertext for diagnostic masking.
+type VaultRow = (
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+    String,
+    i32,
+    String,
+    bool,
+);
 
 /// The vault values to mask (`redactAgentDiagnostics` then
 /// `redactLoginDiagnostics`): the caller's and the system's credentials, and
 /// the caller's Logins with their username, password and Basic pair.
-// ponytail: every listed row is decrypted directly, a superset of Node's
-// `getByName` reads (expired rows, same-name duplicates also masked) and
-// without their access count and audit row; reads only.
+// Match Node's audited name reads, including workspace overrides. The direct
+// decrypt also masks expired rows and same-name duplicates as defense in depth;
+// Login masking remains unaudited, like `redactLoginDiagnostics`.
 async fn vault_values(
     state: &AppState,
     user: &str,
@@ -1567,7 +1577,7 @@ async fn vault_values(
     for owner in [user, "system"] {
         let found: Vec<VaultRow> = sqlx::query_as(
             "SELECT scope::text, workspace_id::text, credential_type::text, encrypted_value, encryption_iv,
-                    encryption_auth_tag, key_version
+                    encryption_auth_tag, key_version, name, is_active
              FROM vault WHERE user_id = $1
                AND (scope = $2::vault_scope OR ($3::uuid IS NOT NULL AND scope = 'workspace' AND workspace_id = $3::uuid))
                AND CASE WHEN credential_type::text = 'login' THEN $4 ELSE is_active END",
@@ -1586,8 +1596,17 @@ async fn vault_values(
             encryption_iv,
             encryption_auth_tag,
             key_version,
+            name,
+            active,
         ) in found
         {
+            if active
+                && !(owner == "system" && name == "federation.identity")
+                && let Some(value) =
+                    super::vault::get_by_name_scoped(&native.db, &keys, owner, ws, &name).await?
+            {
+                values.push(value);
+            }
             let row = VaultKeyRow {
                 scope: &scope,
                 user_id: owner,

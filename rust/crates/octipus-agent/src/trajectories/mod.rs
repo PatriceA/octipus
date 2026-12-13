@@ -320,4 +320,123 @@ mod tests {
         o.content_storage_off = true;
         assert!(TrajectoryRecorder::new(o).is_disabled());
     }
+
+    #[test]
+    fn utc_offset_crosses_year_boundary_without_using_local_day() {
+        for (input, day) in [
+            ("2027-01-01T00:30:00+02:00", "2026-12-31"),
+            ("2026-12-31T23:30:00-02:00", "2027-01-01"),
+        ] {
+            let date = DateTime::parse_from_rfc3339(input)
+                .unwrap()
+                .with_timezone(&Utc);
+            assert_eq!(
+                file_path_for(date, Path::new("root")),
+                Path::new("root")
+                    .join("trajectories")
+                    .join(format!("{day}.jsonl"))
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_appends_keep_every_record_and_unique_pointer() {
+        let dir = tempfile::tempdir().unwrap();
+        let date = DateTime::parse_from_rfc3339("2026-12-31T23:59:59Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut pointers = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|id| {
+                    let root = dir.path();
+                    scope.spawn(move || write_jsonl_line(&json!({"id": id}), root, date).unwrap())
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        pointers.sort_by_key(|p| p.1);
+        assert_eq!(
+            pointers.iter().map(|p| p.1).collect::<Vec<_>>(),
+            (1..=16).collect::<Vec<_>>()
+        );
+        let lines: Vec<Value> = std::fs::read_to_string(&pointers[0].0)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let mut ids: Vec<_> = lines.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..16).collect::<Vec<_>>());
+        for (path, line) in pointers {
+            assert_eq!(path, file_path_for(date, dir.path()));
+            assert!(lines[usize::try_from(line - 1).unwrap()]["id"].is_number());
+        }
+    }
+
+    #[tokio::test]
+    async fn finalize_opt_out_and_io_errors_never_require_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgresql://localhost/unused")
+            .unwrap();
+        db.close().await;
+        let make = |root: &Path, disabled| TrajectoryRecorder {
+            opts: opts(root),
+            started_at: Utc::now(),
+            classification: to_classification(None),
+            disabled,
+        };
+        let missing = dir.path().join("disabled");
+        assert!(
+            make(&missing, true)
+                .finalize(&db, "ok", Outcome::Success, None)
+                .await
+                .is_none()
+        );
+        assert!(!missing.exists());
+        let blocker = dir.path().join("file");
+        std::fs::write(&blocker, b"block directory creation").unwrap();
+        let result = make(&blocker, false)
+            .finalize(&db, "reply", Outcome::Failure, Some("no model"))
+            .await
+            .unwrap();
+        assert_eq!(result["outcome"], "failure");
+        assert_eq!(result["failureReason"], "no model");
+        assert_eq!(
+            std::fs::read(&blocker).unwrap(),
+            b"block directory creation"
+        );
+        // A DB insertion error must keep the valid JSONL record available.
+        let valid = dir.path().join("valid");
+        let result = make(&valid, false)
+            .finalize(&db, "reply to a@b.de", Outcome::Success, None)
+            .await
+            .unwrap();
+        assert_eq!(result["finalResponse"], "reply to [EMAIL]");
+        let files = std::fs::read_dir(valid.join("trajectories"))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        let saved: Value =
+            serde_json::from_str(std::fs::read_to_string(files[0].path()).unwrap().trim()).unwrap();
+        assert_eq!(saved, result);
+    }
+
+    #[test]
+    fn append_benchmark_uses_isolated_data_without_timing_threshold() {
+        let dir = tempfile::tempdir().unwrap();
+        let date = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let start = std::time::Instant::now();
+        for n in 1..=100 {
+            let (_, line) = write_jsonl_line(&json!({"text": "sample"}), dir.path(), date).unwrap();
+            assert_eq!(line, n);
+        }
+        eprintln!("100 isolated trajectory appends: {:?}", start.elapsed());
+    }
 }

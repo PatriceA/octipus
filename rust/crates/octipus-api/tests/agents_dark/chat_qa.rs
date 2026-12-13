@@ -1,6 +1,115 @@
 //! Chat boundaries use isolated databases and model-free slash commands.
 use super::*;
 
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn activity_redaction_counts_scoped_reads_and_rejects_foreign_sessions() {
+    use octipus_security::vault::{VaultKeyRow, VaultKeys};
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!("UPDATE agents SET workspace_id = '{WS_A}', error = 'diagnostic fixture value' WHERE id = 'n-a'"),
+    )
+    .await;
+    let master = "diagnostic-test-fixture-master";
+    let keys = VaultKeys::new(master).unwrap();
+    for (owner, scope, ws, name, active, expired) in [
+        (ALICE, "user", None, "duplicate", true, false),
+        (ALICE, "workspace", Some(WS_A), "duplicate", true, false),
+        ("system", "system", None, "provider", true, false),
+        (ALICE, "user", None, "expired", true, true),
+        (ALICE, "user", None, "inactive", false, false),
+        (BOB, "user", None, "other-user", true, false),
+        ("system", "system", None, "federation.identity", true, false),
+    ] {
+        let ct = keys
+            .encrypt_for_row(
+                VaultKeyRow {
+                    scope,
+                    user_id: owner,
+                    workspace_id: ws,
+                },
+                "diagnostic fixture value",
+            )
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO vault (user_id, scope, workspace_id, name, credential_type,
+            encrypted_value, encryption_iv, encryption_auth_tag, key_version, is_active, expires_at)
+            VALUES ($1, $2::vault_scope, $3::uuid, $4, 'api_key', $5, $6, $7, $8, $9,
+                CASE WHEN $10 THEN now() - interval '1 day' ELSE NULL END)",
+        )
+        .bind(owner)
+        .bind(scope)
+        .bind(ws)
+        .bind(name)
+        .bind(ct.encrypted_value)
+        .bind(ct.encryption_iv)
+        .bind(ct.encryption_auth_tag)
+        .bind(ct.key_version)
+        .bind(active)
+        .bind(expired)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let env: Env = [("MASTER_KEY".into(), master.into())].into();
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_dark_groups(vec!["agents".into(), "chat".into()])
+        .with_native(Native::new(pool.clone(), env));
+    let app = router(Arc::new(state));
+    let uri = format!("/api/agents/activity?sessionId={CHAT}");
+    let read_count = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_log WHERE action = 'credential_accessed'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        call(&app, "GET", &uri, Some("bob")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(read_count().await, 0);
+    for multiplier in 1..=2 {
+        let (status, response) = call(&app, "GET", &uri, Some("alice")).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert!(!response.to_string().contains("diagnostic fixture value"));
+        assert!(response.to_string().contains("[REDACTED_CREDENTIAL]"));
+        assert_eq!(read_count().await, multiplier * 3);
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT name, scope::text, coalesce(access_count, '0') FROM vault ORDER BY name, scope",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        for (name, scope, count) in rows {
+            let expected = match (name.as_str(), scope.as_str()) {
+                ("duplicate", "workspace") => multiplier * 2,
+                ("provider", "system") => multiplier,
+                _ => 0,
+            };
+            assert_eq!(count, expected.to_string(), "{name}/{scope}");
+        }
+    }
+    exec(
+        &pool,
+        "UPDATE vault SET encryption_auth_tag = 'invalid' WHERE name = 'provider'",
+    )
+    .await;
+    let (status, response) = call(&app, "GET", &uri, Some("alice")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response["error"],
+        "Agent history unavailable; credential redaction must succeed before diagnostics can be returned"
+    );
+    assert!(!response.to_string().contains("diagnostic fixture value"));
+    pool.close().await;
+    drop(pg);
+}
+
 async fn counts(pool: &PgPool) -> (i64, i64) {
     sqlx::query_as("SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM messages)")
         .fetch_one(pool)
