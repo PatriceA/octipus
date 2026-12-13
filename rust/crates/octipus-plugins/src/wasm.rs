@@ -1,0 +1,432 @@
+//! Runtime `wasm` (decision D6): a plugin is a `wasm32-wasip2` component whose
+//! `wasi:cli/run` is a stdio MCP server. It runs in-process under `wasmtime`
+//! with nothing but what it is granted:
+//!
+//! - files: its package directory read-only at `/plugin`, its data directory
+//!   (if any) read-write at `/data`; nothing else exists for it;
+//! - network: no sockets and no name lookup; outbound HTTP only through
+//!   `wasi:http`, and only to the Octipus host API origin and the hosts its
+//!   manifest declares in `network` (which must resolve to public addresses);
+//! - environment: only the variables the host sets;
+//! - compute: a fuel budget (instructions), a linear-memory cap, a wall-clock
+//!   deadline and a cap on what it may write to stdout.
+//!
+//! Each MCP exchange runs in a fresh instance ([`WasmPlugin::session`]): the
+//! requests go in on stdin, which then closes, and the server answers on
+//! stdout before its `run` returns. No state survives between calls (plugin
+//! state lives in the host: its store and data directory), and the limits
+//! apply per call.
+// ponytail: one instance per exchange; a long-lived instance with per-call fuel top-up when a plugin needs warm in-memory state.
+
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use http_body_util::BodyExt;
+use serde_json::Value;
+use wasmtime::component::{Component, Linker, ResourceTable};
+use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime_wasi::p2::bindings::CommandPre;
+use wasmtime_wasi::p2::pipe::{MemoryInputPipe, MemoryOutputPipe};
+use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi_http::{
+    Error as HttpError, RequestOptions, WasiBody, WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks,
+    WasiHttpView,
+};
+
+use crate::PluginError;
+
+/// What one call may consume.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Fuel (roughly wasm instructions) for the whole exchange.
+    pub fuel: u64,
+    /// The linear memory the instance may grow to, in bytes.
+    pub memory_bytes: usize,
+    /// Wall-clock deadline for the exchange.
+    pub timeout: Duration,
+    /// What the server may write to stdout, in bytes.
+    pub max_output: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            // About half a minute of tight-loop compute on a current x86-64 core.
+            fuel: 1_000_000_000_000,
+            memory_bytes: 256 * 1024 * 1024,
+            timeout: Duration::from_mins(2),
+            max_output: 16 * 1024 * 1024,
+        }
+    }
+}
+
+/// What a plugin is granted for one call.
+#[derive(Debug, Clone, Default)]
+pub struct Grants {
+    /// The Octipus host API origin (`http://127.0.0.1:3000`); `None`: no host API.
+    pub host_api: Option<String>,
+    /// The manifest's `network` hosts (`api.example.com`, `api.example.com:8443`).
+    pub network: Vec<String>,
+    /// The plugin's data directory, mounted read-write at `/data`.
+    pub data_dir: Option<PathBuf>,
+    /// Environment variables the server sees (nothing else is inherited).
+    pub env: Vec<(String, String)>,
+}
+
+/// The engine every wasm plugin runs on: compiled once, shared.
+pub struct WasmRuntime {
+    engine: Engine,
+    linker: Linker<State>,
+}
+
+impl WasmRuntime {
+    /// An engine with fuel metering and the `wasi:cli` + `wasi:http` imports.
+    ///
+    /// # Errors
+    /// When `wasmtime` cannot set up its engine.
+    pub fn new() -> Result<Self, PluginError> {
+        let mut config = Config::new();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config).map_err(PluginError::engine)?;
+        let mut linker = Linker::new(&engine);
+        wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(PluginError::engine)?;
+        wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)
+            .map_err(PluginError::engine)?;
+        Ok(Self { engine, linker })
+    }
+
+    /// Compile the component of a `wasm` package: `entry` (a `.wasm` file in
+    /// `dir`, checked by the manifest rules) must be a `wasi:cli/command`.
+    ///
+    /// # Errors
+    /// A manifest that is not a valid `wasm` manifest, an entry that cannot
+    /// be read or is not a component with the command world.
+    pub fn load(&self, dir: &Path, manifest: &Value) -> Result<WasmPlugin, PluginError> {
+        let problems = octipus_core::plugin_runtime::runtime_problems(manifest);
+        if !problems.is_empty() {
+            return Err(PluginError::Manifest(problems.join("; ")));
+        }
+        if manifest.get("runtime").and_then(Value::as_str) != Some("wasm") {
+            return Err(PluginError::Manifest("runtime must be \"wasm\"".into()));
+        }
+        let entry = manifest
+            .get("entry")
+            .and_then(Value::as_str)
+            .ok_or_else(|| PluginError::Manifest("entry is required".into()))?;
+        let bytes = std::fs::read(dir.join(entry))
+            .map_err(|e| PluginError::Load(format!("{entry}: {e}")))?;
+        self.load_bytes(dir, &bytes)
+    }
+
+    /// Compile a component from its bytes, the package files served from `dir`.
+    ///
+    /// # Errors
+    /// Bytes that are not a component with the `wasi:cli/command` world.
+    pub fn load_bytes(&self, dir: &Path, bytes: &[u8]) -> Result<WasmPlugin, PluginError> {
+        let component = Component::new(&self.engine, bytes)
+            .map_err(|e| PluginError::Load(format!("not a wasm component: {e:#}")))?;
+        let pre = self
+            .linker
+            .instantiate_pre(&component)
+            .and_then(CommandPre::new)
+            .map_err(|e| PluginError::Load(format!("not a wasi:cli command component: {e:#}")))?;
+        Ok(WasmPlugin {
+            engine: self.engine.clone(),
+            pre,
+            dir: dir.to_path_buf(),
+        })
+    }
+}
+
+/// A compiled plugin, ready to run calls.
+pub struct WasmPlugin {
+    engine: Engine,
+    pre: CommandPre<State>,
+    dir: PathBuf,
+}
+
+pub use crate::mcp::Session;
+
+impl WasmPlugin {
+    /// Run one instance: `requests` as JSON lines on stdin, then EOF; the
+    /// answers it wrote to stdout. The instance is gone when this returns.
+    ///
+    /// # Errors
+    /// A trap (fuel or memory exhausted, a crash), the deadline, or stdout
+    /// that is not JSON lines.
+    pub async fn session(
+        &self,
+        requests: &[Value],
+        grants: &Grants,
+        limits: &Limits,
+    ) -> Result<Session, PluginError> {
+        let mut input = String::new();
+        for r in requests {
+            input.push_str(&r.to_string());
+            input.push('\n');
+        }
+        let stdout = MemoryOutputPipe::new(limits.max_output);
+        let stderr = MemoryOutputPipe::new(64 * 1024);
+        let mut wasi = WasiCtxBuilder::new();
+        wasi.stdin(MemoryInputPipe::new(input))
+            .stdout(stdout.clone())
+            .stderr(stderr.clone())
+            .envs(&grants.env)
+            .allow_tcp(false)
+            .allow_udp(false)
+            .allow_ip_name_lookup(false);
+        wasi.preopened_dir(&self.dir, "/plugin", FsPerms::ReadOnly)
+            .map_err(|e| PluginError::Load(format!("package directory: {e:#}")))?;
+        if let Some(data) = &grants.data_dir {
+            wasi.preopened_dir(data, "/data", FsPerms::ReadWrite)
+                .map_err(|e| PluginError::Load(format!("data directory: {e:#}")))?;
+        }
+        let state = State {
+            wasi: wasi.build(),
+            http: WasiHttpCtx::new(),
+            table: ResourceTable::new(),
+            limits: StoreLimitsBuilder::new()
+                .memory_size(limits.memory_bytes)
+                .trap_on_grow_failure(true)
+                .build(),
+            policy: EgressPolicy {
+                host_api: grants.host_api.clone(),
+                network: grants.network.clone(),
+            },
+        };
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|s| &mut s.limits);
+        store.set_fuel(limits.fuel).map_err(PluginError::engine)?;
+        // Yield to tokio now and then, so the deadline can stop a busy loop.
+        store
+            .fuel_async_yield_interval(Some(10_000_000))
+            .map_err(PluginError::engine)?;
+        let run = async {
+            let command = self.pre.instantiate_async(&mut store).await?;
+            command.wasi_cli_run().call_run(&mut store).await
+        };
+        let outcome = tokio::time::timeout(limits.timeout, run).await;
+        let stderr_text = String::from_utf8_lossy(&stderr.contents()).into_owned();
+        match outcome {
+            Err(_) => return Err(PluginError::Timeout(limits.timeout)),
+            Ok(Err(trap)) => {
+                // A guest `exit(0)` is a clean end; anything else is a crash.
+                if trap
+                    .downcast_ref::<wasmtime_wasi::I32Exit>()
+                    .is_none_or(|e| e.0 != 0)
+                {
+                    return Err(PluginError::trap(&trap, &stderr_text));
+                }
+            }
+            Ok(Ok(Err(()))) => {
+                return Err(PluginError::Crashed(format!(
+                    "the server exited with an error{}",
+                    crate::mcp::stderr_suffix(&stderr_text)
+                )));
+            }
+            Ok(Ok(Ok(()))) => {}
+        }
+        let answers = crate::mcp::parse_answers(&stdout.contents())?;
+        Ok(Session {
+            answers,
+            stderr: stderr_text,
+        })
+    }
+
+    async fn exchange(
+        &self,
+        requests: Vec<(&str, Value)>,
+        grants: &Grants,
+        limits: &Limits,
+    ) -> Result<Vec<Value>, PluginError> {
+        let (lines, ids) = crate::mcp::lines(requests);
+        let session = self.session(&lines, grants, limits).await?;
+        crate::mcp::results(&session, &ids)
+    }
+
+    /// The tools the server lists (`tools/list`).
+    ///
+    /// # Errors
+    /// As [`WasmPlugin::session`], or an answer without a `tools` list.
+    pub async fn list_tools(
+        &self,
+        grants: &Grants,
+        limits: &Limits,
+    ) -> Result<Vec<Value>, PluginError> {
+        crate::mcp::tools_of(
+            self.exchange(vec![crate::mcp::list_request()], grants, limits)
+                .await?,
+        )
+    }
+
+    /// One `tools/call`; `meta` is sent as `params._meta` (the host API grant
+    /// goes in `meta["octipus/host"]`). The MCP result (`content`, `isError`).
+    ///
+    /// # Errors
+    /// As [`WasmPlugin::session`].
+    pub async fn call_tool(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        meta: Option<&Value>,
+        grants: &Grants,
+        limits: &Limits,
+    ) -> Result<Value, PluginError> {
+        let req = crate::mcp::call_request(tool, arguments, meta);
+        Ok(self
+            .exchange(vec![req], grants, limits)
+            .await?
+            .pop()
+            .unwrap_or(Value::Null))
+    }
+}
+
+/// The store data of one instance.
+struct State {
+    wasi: WasiCtx,
+    http: WasiHttpCtx,
+    table: ResourceTable,
+    limits: StoreLimits,
+    policy: EgressPolicy,
+}
+
+impl WasiView for State {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.wasi,
+            table: &mut self.table,
+        }
+    }
+}
+
+impl WasiHttpView for State {
+    fn http(&mut self) -> WasiHttpCtxView<'_> {
+        WasiHttpCtxView {
+            ctx: &mut self.http,
+            table: &mut self.table,
+            hooks: &mut self.policy,
+        }
+    }
+}
+
+/// Where a plugin's `wasi:http` requests may go.
+struct EgressPolicy {
+    host_api: Option<String>,
+    network: Vec<String>,
+}
+
+impl EgressPolicy {
+    /// `Some(true)`: the host API (any address, it is Octipus itself);
+    /// `Some(false)`: a declared host (public addresses only); `None`: refused.
+    fn classify(&self, scheme: &str, authority: &str) -> Option<bool> {
+        let origin = format!("{scheme}://{authority}");
+        if self
+            .host_api
+            .as_deref()
+            .is_some_and(|h| h.trim_end_matches('/').eq_ignore_ascii_case(&origin))
+        {
+            return Some(true);
+        }
+        let default_port = if scheme == "https" { "443" } else { "80" };
+        let (host, port) = split_authority(authority);
+        let declared = self.network.iter().any(|n| {
+            let (nh, np) = split_authority(n);
+            nh.eq_ignore_ascii_case(host)
+                && np.unwrap_or(default_port) == port.unwrap_or(default_port)
+        });
+        declared.then_some(false)
+    }
+}
+
+fn split_authority(a: &str) -> (&str, Option<&str>) {
+    // `[v6]:port`, `host:port`, `host`.
+    if let Some(rest) = a.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((h, p)) => (h, p.strip_prefix(':')),
+            None => (a, None),
+        };
+    }
+    match a.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') => (h, Some(p)),
+        _ => (a, None),
+    }
+}
+
+/// Loopback, private, link-local, unique-local, multicast, unspecified,
+/// documentation or shared (CGNAT) addresses: never reachable by a declared host.
+pub(crate) fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_ip(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || s[0] == 0x2001 && s[1] == 0x0db8
+        }
+    }
+}
+
+impl WasiHttpHooks for EgressPolicy {
+    fn send_request(
+        &mut self,
+        request: http::Request<WasiBody>,
+        options: Option<RequestOptions>,
+        fut: Box<dyn Future<Output = Result<(), HttpError>> + Send>,
+    ) -> Box<dyn Future<Output = Result<(http::Response<WasiBody>, IoFuture), HttpError>> + Send>
+    {
+        drop(fut);
+        let uri = request.uri();
+        let scheme = uri.scheme_str().unwrap_or("http").to_ascii_lowercase();
+        let authority = uri
+            .authority()
+            .map(|a| a.as_str().to_owned())
+            .unwrap_or_default();
+        let class = self.classify(&scheme, &authority);
+        let host = split_authority(&authority).0.to_owned();
+        let port = uri
+            .port_u16()
+            .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        Box::new(async move {
+            let Some(host_api) = class else {
+                return Err(HttpError::HttpRequestDenied);
+            };
+            if !host_api {
+                // ponytail: checked at lookup, the connection resolves again (DNS rebinding window); pin the vetted address in a custom connector to close it.
+                let addrs: Vec<_> = tokio::net::lookup_host((host.as_str(), port))
+                    .await
+                    .map_err(|_| HttpError::DnsError {
+                        rcode: Some("address not available".into()),
+                        info_code: None,
+                    })?
+                    .collect();
+                if addrs.is_empty() || addrs.iter().any(|a| is_private_ip(a.ip())) {
+                    return Err(HttpError::HttpRequestDenied);
+                }
+            }
+            let (res, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
+            Ok((res.map(BodyExt::boxed_unsync), Box::new(io) as IoFuture))
+        })
+    }
+}
+
+/// The connection driver a sent request hands back.
+type IoFuture = Box<dyn Future<Output = Result<(), HttpError>> + Send>;

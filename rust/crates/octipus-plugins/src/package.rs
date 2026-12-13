@@ -1,0 +1,243 @@
+//! Runtime `package`: `server.command` as a stdio MCP server inside the OS
+//! sandbox runner the shell tool uses (`octipus_tools::shell::sandbox`):
+//! no network, the package directory read-only, its data directory the only
+//! writable place besides a private `/tmp`, a clean environment.
+//!
+//! Like [`crate::wasm`], each exchange is a fresh process: requests on
+//! stdin, EOF, answers on stdout, then the process is gone.
+// ponytail: process per exchange; a long-lived server with id-matched requests when start-up latency matters.
+//
+// Not here yet: the egress proxy that gives a package the host API and its
+// declared `network` hosts (Node's src/plugins/packages/network.ts); without
+// it a package runs fully offline.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use octipus_tools::shell::sandbox::{SandboxMode, WrapOptions, wrap_command};
+
+use crate::PluginError;
+use crate::mcp::{self, Session};
+
+/// How a `package` server is started.
+#[derive(Debug, Clone)]
+pub struct Launch {
+    /// The package directory (mounted read-only; the server's working directory).
+    pub dir: PathBuf,
+    /// The data directory (read-write); `None`: a throwaway one.
+    pub data_dir: Option<PathBuf>,
+    /// `server.command` and `server.args`.
+    pub command: String,
+    /// `server.args`.
+    pub args: Vec<String>,
+    /// Environment the server sees (nothing else is inherited but `PATH`).
+    pub env: Vec<(String, String)>,
+    /// `required` refuses to run without a runner; `auto` runs unsandboxed
+    /// (with a warning) where none exists; `off` never sandboxes.
+    pub sandbox: SandboxMode,
+    /// Wall-clock deadline for one exchange.
+    pub timeout: Duration,
+    /// What the server may write to stdout, in bytes.
+    pub max_output: usize,
+}
+
+impl Launch {
+    /// The launch a manifest describes (`server.command`, `server.args`,
+    /// `server.requestTimeoutMs`), sandbox required.
+    ///
+    /// # Errors
+    /// A manifest that is not a valid `package` manifest.
+    pub fn from_manifest(dir: &Path, manifest: &Value) -> Result<Self, PluginError> {
+        let problems = octipus_core::plugin_runtime::runtime_problems(manifest);
+        if !problems.is_empty() {
+            return Err(PluginError::Manifest(problems.join("; ")));
+        }
+        let server = manifest
+            .get("server")
+            .filter(|_| {
+                manifest
+                    .get("runtime")
+                    .and_then(Value::as_str)
+                    .unwrap_or("package")
+                    == "package"
+            })
+            .ok_or_else(|| PluginError::Manifest("a package plugin needs a server".into()))?;
+        let command = server
+            .get("command")
+            .and_then(Value::as_str)
+            .ok_or_else(|| PluginError::Manifest("server.command is required".into()))?;
+        let args = server
+            .get("args")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let timeout = server
+            .get("requestTimeoutMs")
+            .and_then(Value::as_u64)
+            .map_or(Duration::from_mins(1), Duration::from_millis);
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            data_dir: None,
+            command: command.to_owned(),
+            args,
+            env: Vec::new(),
+            sandbox: SandboxMode::Required,
+            timeout,
+            max_output: 16 * 1024 * 1024,
+        })
+    }
+
+    /// One exchange: `lines` on stdin, then EOF; what the server answered.
+    ///
+    /// # Errors
+    /// No runner while one is required, a server that cannot start, the
+    /// deadline, or stdout that is not JSON lines.
+    pub async fn session(&self, lines: &[Value]) -> Result<Session, PluginError> {
+        let scratch;
+        let data = if let Some(d) = &self.data_dir {
+            d.clone()
+        } else {
+            scratch = tempfile::tempdir()
+                .map_err(|e| PluginError::Load(format!("data directory: {e}")))?;
+            scratch.path().to_path_buf()
+        };
+        let dir = self.dir.to_string_lossy().into_owned();
+        // The command as an absolute path, its directory mounted read-only:
+        // a runtime outside the system directories (e.g. a bundled node) exists in the sandbox.
+        let program = resolve_command(&self.command, &self.dir);
+        let mut extra_read_only = vec![dir.clone()];
+        if let Some(bin_dir) = program.parent().filter(|p| p.is_absolute()) {
+            extra_read_only.push(bin_dir.to_string_lossy().into_owned());
+        }
+        let mut argv = vec![program.to_string_lossy().into_owned()];
+        argv.extend(self.args.iter().cloned());
+        let options = WrapOptions {
+            mode: self.sandbox,
+            // The data directory is the writable root; the package is read-only on top.
+            workspace_root: data.to_string_lossy().into_owned(),
+            extra_read_only,
+            path: std::env::var("PATH").ok(),
+            ..WrapOptions::default()
+        };
+        let wrapped = wrap_command(argv.clone(), &options).map_err(PluginError::Load)?;
+        let mut full = wrapped.argv.clone();
+        if wrapped.wrapped() {
+            // The server starts in its package directory (the runner's last --chdir wins).
+            let mut at = full.len() - argv.len();
+            // Before the runner's `--` that ends its options.
+            if at > 0 && full[at - 1] == "--" {
+                at -= 1;
+            }
+            full.splice(at..at, ["--chdir".to_owned(), dir.clone()]);
+        }
+        let (program, rest) = full
+            .split_first()
+            .ok_or_else(|| PluginError::Load("empty command".into()))?;
+        let mut cmd = tokio::process::Command::new(program);
+        cmd.args(rest)
+            .current_dir(&self.dir)
+            .env_clear()
+            .envs(std::env::var("PATH").ok().map(|p| ("PATH".to_owned(), p)))
+            .envs(self.env.iter().cloned())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| PluginError::Load(format!("cannot start {}: {e}", self.command)))?;
+        let mut input = String::new();
+        for l in lines {
+            input.push_str(&l.to_string());
+            input.push('\n');
+        }
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| PluginError::Load("no stdin".into()))?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| PluginError::Load("no stdout".into()))?;
+        let mut stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| PluginError::Load("no stderr".into()))?;
+        let max = u64::try_from(self.max_output).unwrap_or(u64::MAX);
+        let io = async {
+            // A server that exits early closes stdin; what it wrote still counts.
+            let _ = stdin.write_all(input.as_bytes()).await;
+            drop(stdin);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let mut so = (&mut stdout).take(max);
+            let mut se = (&mut stderr).take(64 * 1024);
+            let (o, e) = tokio::join!(so.read_to_end(&mut out), se.read_to_end(&mut err));
+            o.and(e).map(|_| (out, err))
+        };
+        let (out, err) = match tokio::time::timeout(self.timeout, io).await {
+            Err(_) => {
+                let _ = child.kill().await;
+                return Err(PluginError::Timeout(self.timeout));
+            }
+            Ok(r) => r.map_err(|e| PluginError::Crashed(e.to_string()))?,
+        };
+        let _ = child.kill().await;
+        drop(wrapped);
+        Ok(Session {
+            answers: mcp::parse_answers(&out)?,
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+        })
+    }
+
+    /// The tools the server lists.
+    ///
+    /// # Errors
+    /// As [`Launch::session`].
+    pub async fn list_tools(&self) -> Result<Vec<Value>, PluginError> {
+        let (lines, ids) = mcp::lines(vec![mcp::list_request()]);
+        mcp::tools_of(mcp::results(&self.session(&lines).await?, &ids)?)
+    }
+
+    /// One `tools/call`, `meta` as `params._meta`.
+    ///
+    /// # Errors
+    /// As [`Launch::session`].
+    pub async fn call_tool(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        meta: Option<&Value>,
+    ) -> Result<Value, PluginError> {
+        let (lines, ids) = mcp::lines(vec![mcp::call_request(tool, arguments, meta)]);
+        Ok(mcp::results(&self.session(&lines).await?, &ids)?
+            .pop()
+            .unwrap_or(Value::Null))
+    }
+}
+
+/// `command` as the file it runs: a path relative to the package, or the
+/// first match on `PATH`, links resolved; unchanged when none is found.
+fn resolve_command(command: &str, dir: &Path) -> PathBuf {
+    let candidates: Vec<PathBuf> = if command.contains('/') {
+        vec![dir.join(command)]
+    } else {
+        std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).map(|d| d.join(command)).collect())
+            .unwrap_or_default()
+    };
+    candidates
+        .into_iter()
+        .find(|c| c.is_file())
+        .and_then(|c| c.canonicalize().ok())
+        .unwrap_or_else(|| PathBuf::from(command))
+}
