@@ -12,26 +12,34 @@
 //! may have the agent write, the member as git author), never the host's
 //! git configuration, SSH agent or personal caches.
 //!
-//! Refused before anything runs (not ported; the API route hands these
-//! installs to Node): a space turn whose membership was not resolved and a
-//! pipeline stage (its permission profile may rewrite or refuse the
-//! command). The egress proxy and approved kubeconfigs are likewise left to
-//! Node by the route.
+//! Under an active egress policy ([`Shell::with_egress`]) a host command
+//! gets the egress proxy's variables (advisory without a sandbox) or is
+//! refused under `requireEnforcement`; an approved kubeconfig
+//! ([`Shell::with_cli_kubeconfigs`]) reaches a personal host run only.
+//!
+//! Refused before anything runs (not ported): a space turn whose membership
+//! was not resolved, a pipeline stage (its permission profile may rewrite or
+//! refuse the command) and a sandboxed command with network under the
+//! egress policy (the unix-socket bridge).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
 use super::exec::{self, ExecOptions, ShellExecResult};
+use super::kubeconfig::{CliKubeconfig, with_cli_kubeconfig};
 use super::sandbox::{CliRuntime, SandboxMode, approved_cli_runtimes};
 use super::{
     SandboxOptions, effective_shell_timeout, match_elevated_command, permission_action,
     validate_command, with_host_services,
 };
+use crate::egress_proxy::{self, EgressProxy, ProxyOptions};
 use crate::environment::{
     Backend, Env, ToolHome, environment_exec, environment_shell_options, environment_tool_home,
     exec_in_environment, resolve_environment_cwd, set_all, spawn_in_environment, with_tool_home,
 };
+use crate::git::{EgressJudge, EgressTarget};
 use crate::permissions::{Level, Permission};
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
@@ -80,6 +88,8 @@ pub struct ShellConfig {
 pub struct Shell {
     config: ShellConfig,
     handlers: Vec<Handler>,
+    egress: Option<Arc<dyn EgressJudge>>,
+    kubeconfigs: Vec<CliKubeconfig>,
 }
 
 impl Shell {
@@ -88,8 +98,125 @@ impl Shell {
         Self {
             config,
             handlers: handlers(),
+            egress: None,
+            kubeconfigs: Vec::new(),
         }
     }
+
+    /// Under the operator's egress policy (`security.egressPolicy` active):
+    /// a host command's network goes through an egress proxy
+    /// (src/security/shell-egress.ts).
+    #[must_use]
+    pub fn with_egress(mut self, judge: Arc<dyn EgressJudge>) -> Self {
+        self.egress = Some(judge);
+        self
+    }
+
+    /// `security.cliKubeconfigs`: the approved kubeconfig of each user.
+    #[must_use]
+    pub fn with_cli_kubeconfigs(mut self, approved: Vec<CliKubeconfig>) -> Self {
+        self.kubeconfigs = approved;
+        self
+    }
+
+    /// `withCliKubeconfig` laid over a run's options.
+    fn kubeconfig(&self, ctx: &ToolContext, options: &mut ExecOptions) -> Result<(), ToolError> {
+        with_cli_kubeconfig(
+            &self.kubeconfigs,
+            ctx,
+            &mut options.env,
+            &mut options.extra_read_only,
+        )
+        .map_err(ToolError::Failed)
+    }
+
+    /// `prepareShellEgress` for a command on this host: `None` when the
+    /// policy has nothing to do with it (no policy, or a sandboxed command
+    /// without network); otherwise the running proxy, kept until the
+    /// command ends, with its variables laid over the environment.
+    ///
+    /// Unsandboxed, the proxy is advice only (`advisory`), or the command is
+    /// refused under `requireEnforcement`, as in Node.
+    fn shell_egress(
+        &self,
+        ctx: &ToolContext,
+        options: &mut ExecOptions,
+    ) -> Result<Option<EgressProxy>, ToolError> {
+        let Some(judge) = &self.egress else {
+            return Ok(None);
+        };
+        let mode = options.sandbox_mode;
+        let runner = (mode != SandboxMode::Off)
+            .then(super::sandbox::detect_runner)
+            .flatten();
+        if runner.is_some() && !options.allow_network {
+            return Ok(None);
+        }
+        if runner.is_none() && judge.require_enforcement() {
+            let mode = mode.as_str();
+            let why = if mode == "off" {
+                ""
+            } else {
+                ", no working runner"
+            };
+            return Err(ToolError::NotExecuted(format!(
+                "The egress policy requires enforced network confinement (security.egressPolicy.requireEnforcement), but shell commands run without a process sandbox here (security.shellSandbox={mode}{why}), so their network cannot be confined. The command was not run."
+            )));
+        }
+        if runner.is_some() {
+            // ponytail: the bwrap/firejail unix-socket bridge (`bridgedArgv`) is not
+            // ported; refusing keeps the namespace closed instead of handing the
+            // command the host network. Port with the proxy's unix socket.
+            return Err(ToolError::NotExecuted(
+                "A sandboxed shell command with network under the egress policy needs the egress proxy bridge, which this server does not run yet. The command was not run.".into(),
+            ));
+        }
+        ADVISORY_WARNED.call_once(|| tracing::warn!(?mode, "Egress policy NOT enforced for shell commands: no process sandbox confines them, so the egress proxy is advice only (set security.shellSandbox to auto/required with bwrap or firejail installed)"));
+        let (judge, cctx) = (Arc::clone(judge), ctx.clone());
+        let proxy_options = ProxyOptions {
+            decide: Arc::new(move |t: &EgressTarget| {
+                let denial = judge.refuses(&cctx, t)?;
+                judge.report_as(
+                    "shell-proxy",
+                    &cctx,
+                    ID,
+                    &denial.host,
+                    t.port,
+                    t.scheme,
+                    &denial.rule,
+                );
+                Some(denial)
+            }),
+            resolve: Arc::new(|name: String| Box::pin(octipus_models::ssrf::system_resolve(name))),
+            is_private: octipus_models::ssrf::is_private_ip,
+        };
+        let proxy = tokio::runtime::Handle::try_current()
+            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .block_on(egress_proxy::start(proxy_options))
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        set_all(&mut options.env, proxy_env(&proxy.url));
+        Ok(Some(proxy))
+    }
+}
+
+/// `advisoryWarned`: the unenforced-policy warning, once per process.
+static ADVISORY_WARNED: std::sync::Once = std::sync::Once::new();
+
+/// `proxyEnv(url)`: the proxy variables, `NO_PROXY` cleared so nothing
+/// bypasses it.
+fn proxy_env(url: &str) -> Vec<(String, String)> {
+    [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ]
+    .into_iter()
+    .map(|k| (k.to_owned(), url.to_owned()))
+    .chain(["NO_PROXY", "no_proxy"].map(|k| (k.to_owned(), String::new())))
+    .collect()
 }
 
 const ENV_DESC: &str = "Additional non-secret environment variables. Vault interpolation is prohibited in shell arguments, including env. Use a configured authenticated integration for credential-consuming operations.";
@@ -586,6 +713,7 @@ impl Shell {
             shell_run_options(&self.config, ctx, args_env(args), home.as_ref(), Some(&cwd))?;
         options.timeout = Some(timer_duration(timeout));
         options.unsafe_shell = unsafe_shell;
+        self.kubeconfig(ctx, &mut options)?;
         // The environment's `network` wins over the call's (`...shellRunOptions`).
         let result = if let Some(environment) = &ctx.environment {
             exec_in_environment(
@@ -598,6 +726,7 @@ impl Shell {
             )?
         } else {
             options.allow_network = args.get("network") == Some(&Value::Bool(true));
+            let _proxy = self.shell_egress(ctx, &mut options)?;
             exec::exec(command, &cwd, &options)?
         };
         shape(command, timeout, &result, ctx)
@@ -622,6 +751,7 @@ impl Shell {
         let mut options =
             shell_run_options(&self.config, ctx, args_env(args), home.as_ref(), Some(&cwd))?;
         options.unsafe_shell = args.get("useShell") == Some(&Value::Bool(true));
+        self.kubeconfig(ctx, &mut options)?;
         let pid = if let Some(environment) = &ctx.environment {
             spawn_in_environment(
                 environment,
@@ -633,7 +763,10 @@ impl Shell {
             )?
         } else {
             options.allow_network = args.get("network") == Some(&Value::Bool(true));
-            exec::spawn_background(command, &cwd, &options, None)?
+            // The proxy lives as long as the background process.
+            let proxy = self.shell_egress(ctx, &mut options)?;
+            let on_exit = proxy.map(|p| Box::new(move || drop(p)) as Box<dyn FnOnce() + Send>);
+            exec::spawn_background(command, &cwd, &options, on_exit)?
         };
         Ok(json!({ "pid": pid, "command": command, "status": "running" }))
     }
@@ -907,6 +1040,120 @@ mod tests {
         assert!(home.contains("octipus-space-home-"), "{stdout}");
         // The tool home is removed when the run ends.
         assert!(!std::path::Path::new(home).exists());
+    }
+
+    /// `prepareShellEgress` without a sandbox: the command gets the proxy's
+    /// variables (advisory), the proxy refuses and audits a denied host as
+    /// `shell-proxy`, and `requireEnforcement` refuses before anything runs.
+    #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::too_many_lines)]
+    async fn an_unsandboxed_command_gets_the_egress_proxy_or_is_refused_under_enforcement() {
+        use crate::egress_policy::{EgressPolicy, PolicyJudge};
+        use std::sync::Mutex;
+        struct Recorder(Mutex<Vec<String>>, PolicyJudge);
+        impl EgressJudge for Recorder {
+            fn refuses(&self, ctx: &ToolContext, t: &EgressTarget) -> Option<crate::git::Denial> {
+                self.1.refuses(ctx, t)
+            }
+            fn require_enforcement(&self) -> bool {
+                self.1.require_enforcement()
+            }
+            #[allow(clippy::too_many_arguments)]
+            fn report_as(
+                &self,
+                path: &'static str,
+                _: &ToolContext,
+                tool: &str,
+                host: &str,
+                _: u32,
+                _: &str,
+                _: &str,
+            ) {
+                self.0.lock().unwrap().push(format!("{path} {tool} {host}"));
+            }
+        }
+        let judge_for = |require: bool| {
+            let policy: EgressPolicy = serde_json::from_value(json!({
+                "requireEnforcement": require,
+                "rules": [{ "action": "deny", "host": "denied.example" }],
+            }))
+            .unwrap();
+            Arc::new(Recorder(
+                Mutex::new(Vec::new()),
+                PolicyJudge::active(policy, "shell", "shell", None)
+                    .unwrap()
+                    .with_resolver(Box::new(|_| Some(vec!["93.184.216.34".into()]))),
+            ))
+        };
+        let root = tempfile::tempdir().unwrap();
+        let config = ShellConfig {
+            workspace: WorkspaceConfig {
+                root_path: root.path().to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+            sandbox_mode: SandboxMode::Off,
+            ssh_agent: false,
+            cli_runtimes: Vec::new(),
+        };
+        let ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            ..ToolContext::default()
+        };
+        let mut args = Map::new();
+        args.insert(
+            "command".into(),
+            json!("sh -c 'echo \"$HTTPS_PROXY [$NO_PROXY]\"'"),
+        );
+        args.insert("useShell".into(), json!(true));
+
+        let advisory = judge_for(false);
+        let shell = Arc::new(Shell::new(config.clone()).with_egress(advisory.clone()));
+        let (s, a, c) = (Arc::clone(&shell), args.clone(), ctx.clone());
+        let out = tokio::task::spawn_blocking(move || s.run_command(&a, &c))
+            .await
+            .unwrap()
+            .unwrap();
+        let line = out["stdout"].as_str().unwrap().trim().to_owned();
+        assert!(
+            line.starts_with("http://127.0.0.1:") && line.ends_with(" []"),
+            "{out}"
+        );
+
+        let (s, c) = (Arc::clone(&shell), ctx.clone());
+        let (proxy, env) = tokio::task::spawn_blocking(move || {
+            let mut options = ExecOptions::default();
+            let proxy = s.shell_egress(&c, &mut options).unwrap().unwrap();
+            (proxy, options.env)
+        })
+        .await
+        .unwrap();
+        assert_eq!(env, proxy_env(&proxy.url));
+        let client = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::http(&proxy.url).unwrap())
+            .build()
+            .unwrap();
+        let res = client.get("http://denied.example/").send().await.unwrap();
+        assert_eq!(res.status().as_u16(), 403);
+        assert!(
+            res.headers()
+                .contains_key(crate::egress_proxy::EGRESS_REFUSED_HEADER)
+        );
+        assert_eq!(
+            *advisory.0.lock().unwrap(),
+            ["shell-proxy shell denied.example"]
+        );
+
+        let enforced = Arc::new(Shell::new(config).with_egress(judge_for(true)));
+        let (s, a, c) = (enforced, args, ctx);
+        let refused = tokio::task::spawn_blocking(move || s.run_command(&a, &c))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            ToolError::NotExecuted("The egress policy requires enforced network confinement (security.egressPolicy.requireEnforcement), but shell commands run without a process sandbox here (security.shellSandbox=off), so their network cannot be confined. The command was not run.".into())
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@
 
 pub mod exec;
 pub mod exit_code;
+pub mod kubeconfig;
 pub mod owned_temp;
 pub mod policy;
 pub mod positions;

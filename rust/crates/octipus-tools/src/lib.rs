@@ -143,6 +143,10 @@ pub struct ToolContext {
     /// call is judged by the egress policy under each of them as well as
     /// under [`Self::role`]. Fill it with [`egress_role_chain`].
     pub egress_role_chain: Vec<String>,
+    /// `trigger === 'remote'`: a turn started by a remote (federated) caller.
+    pub remote_trigger: bool,
+    /// `audienceFederated`: the turn's audience includes a federated peer.
+    pub audience_federated: bool,
 }
 
 /// `egressRoleChain`: the ancestors' roles under the context metadata's
