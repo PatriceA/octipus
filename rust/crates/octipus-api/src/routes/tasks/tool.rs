@@ -12,8 +12,16 @@
 //! rows, `markRoleHeartbeatDue`, `NOTIFY octipus_task_wakeups`); a close or
 //! reopen ticks the note lines of the to-do ([`super::note_lines`]).
 //!
-//! Not ported (docs/handoffs/770527e1.md): a turn in a shared space (the
-//! space repos), `todos_from_note` while an embedding model is configured
+//! A turn in a shared space runs in the space's `TaskRepo` scope
+//! ([`super::space`]: every member's tasks, a guest's of their rooms,
+//! `can()` per role, a member as the only assignee, `afterSpaceTaskWrite`)
+//! when the group is built [`Tasks::with_state`]; the role is read fresh
+//! from the membership. Without the state a space turn is Node's.
+//!
+//! Not ported (docs/handoffs/770527e1.md): in a shared space
+//! `todos_from_note` (the space's note scope and suggest-mode proposals)
+//! and the `next` / `today` views of `list_tasks`; `todos_from_note` while an
+//! embedding model is configured
 //! (the note's re-index is Node's), the in-process close listeners
 //! (`notifyTaskClosed`), and
 //! the in-memory session protection level and flow label
@@ -136,6 +144,8 @@ pub struct Tasks {
     handlers: Vec<Handler>,
     /// Where `tasks.changed` goes (`publishPersonalTaskChanged`); none: nobody listens.
     hub: Option<Arc<Hub>>,
+    /// The front a space turn reads its membership, gateway and note hub from.
+    state: Option<Arc<crate::AppState>>,
 }
 
 impl Tasks {
@@ -145,7 +155,67 @@ impl Tasks {
             db,
             handlers: handlers(),
             hub: None,
+            state: None,
         }
+    }
+
+    /// The group answering space turns too, in the space `RepoScope`.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<crate::AppState>) -> Self {
+        self.state = Some(state);
+        self
+    }
+
+    /// `agentPrincipal(context)` in a space as [`SpaceScope`]: the space must
+    /// be shared and the user a member of it now (fail closed).
+    async fn space_scope(
+        &self,
+        state: &crate::AppState,
+        user: &str,
+        space: &str,
+    ) -> Result<SpaceScope, ToolError> {
+        let failed = |e: &dyn std::fmt::Display| {
+            tracing::warn!(error = %e, space, "tasks: space context failed");
+            ToolError::Failed(QUERY_FAILED.into())
+        };
+        let gone = || ToolError::Failed("Space not found".into());
+        if !is_uuid(space) || !is_uuid(user) {
+            return Err(gone());
+        }
+        let found: Option<(bool, Option<String>)> = sqlx::query_as(
+            "SELECT w.archived_at IS NOT NULL,
+                    (SELECT m.role FROM workspace_members m JOIN users u ON u.id = m.user_id
+                      WHERE m.workspace_id = w.id AND m.user_id = $2::uuid
+                        AND u.is_active = true AND u.kind = 'local' LIMIT 1)
+               FROM workspaces w WHERE w.id = $1::uuid AND w.kind = 'shared'",
+        )
+        .bind(space)
+        .bind(user)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| failed(&e))?;
+        let Some((archived, Some(role))) = found else {
+            return Err(gone());
+        };
+        let principal = crate::pipeline::Principal {
+            user: Some(crate::pipeline::User {
+                id: user.to_owned(),
+                username: String::new(),
+                is_admin: false,
+                scopes: Vec::new(),
+                credential: crate::pipeline::Credential::ApiToken,
+                actor_user_id: None,
+            }),
+            workspace: Some(crate::pipeline::Workspace::Shared {
+                id: space.to_owned(),
+                role,
+                archived,
+            }),
+        };
+        SpaceScope::of(state, &principal)
+            .await
+            .map_err(|e| failed(&format!("{e:?}")))?
+            .ok_or_else(gone)
     }
 
     /// The group publishing its writes' `tasks.changed` on `hub`, as Node's
@@ -526,18 +596,44 @@ impl Tasks {
         if ctx.user_id.is_empty() {
             return Err(ToolError::Failed(NO_USER.into()));
         }
-        if ctx.in_space {
-            return Err(ToolError::NotExecuted(IN_SPACE.into()));
-        }
+        let space_id = match &ctx.space {
+            Some(space) => Some(space.workspace_id.as_str()),
+            None if ctx.in_space => Some(ctx.workspace_id.as_deref().unwrap_or_default()),
+            None => None,
+        };
+        let space = match (space_id, &self.state) {
+            (None, _) => None,
+            (Some(_), None) => return Err(ToolError::NotExecuted(IN_SPACE.into())),
+            // ponytail: the note scope / suggest mode and nextActions / myDay
+            // read the personal scope only; in a space these stay Node's.
+            (Some(_), Some(_))
+                if name == "todos_from_note"
+                    || (name == "list_tasks"
+                        && matches!(
+                            args.get("view").and_then(Value::as_str),
+                            Some("next" | "today")
+                        )) =>
+            {
+                return Err(ToolError::NotExecuted(IN_SPACE.into()));
+            }
+            (Some(id), Some(state)) => Some(self.space_scope(state, &ctx.user_id, id).await?),
+        };
+        let gateway = self.state.as_ref().and_then(|st| st.gateway());
         let s = Scope {
             db: &self.db,
             user: &ctx.user_id,
-            ws: ctx.workspace_id.as_deref(),
+            ws: space
+                .as_ref()
+                .map(|sp| sp.id.as_str())
+                .or(ctx.workspace_id.as_deref()),
             admin: false,
             tz: None,
-            hub: self.hub.as_deref(),
-            space: None,
-            gateway: None,
+            hub: match &space {
+                Some(_) => gateway.map(|g| g.hub().as_ref()),
+                None => self.hub.as_deref(),
+            },
+            space: space.as_ref(),
+            gateway: space.as_ref().and(gateway.map(AsRef::as_ref)),
         };
         let thrown = |f: Fail| ToolError::Failed(f.message());
         let caught = |f: Fail| json!({ "error": f.message() });
@@ -892,12 +988,13 @@ impl Scope<'_> {
     async fn list_raw(&self, f: &ListFilter<'_>, limit: i64) -> R<Vec<Value>> {
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {ROW_JSON} FROM tasks t
-             WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND {FILTERS}
+             WHERE {} AND {FILTERS}
                AND ($8::timestamptz IS NULL OR t.due_at <= $8::timestamptz)
              ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'open' THEN 1 WHEN 'done' THEN 2 WHEN 'archived' THEN 3 ELSE 4 END,
                CASE WHEN t.status NOT IN ('open', 'in_progress') THEN coalesce(t.completed_at, t.updated_at) END DESC NULLS LAST,
                t.priority DESC, t.due_at ASC, t.created_at DESC
-             LIMIT $9"
+             LIMIT $9",
+            self.rows("t")
         )))
         .bind(self.user)
         .bind(self.ws)
@@ -3191,6 +3288,13 @@ async fn add_task_comment(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCo
     let Some(task) = s.find(id).await? else {
         return Ok(json!({ "error": "Task not found" }));
     };
+    s.can("comment")?;
+    // In a space the comment is the member's; personally the task owner's.
+    let author = if s.space.is_some() {
+        s.user
+    } else {
+        str_of(&task, "userId").unwrap_or(s.user)
+    };
     let (cid, text, at): (String, String, String) = sqlx::query_as(concat!(
         "INSERT INTO task_comments (task_id, user_id, author_kind, author_ref, body)
          VALUES ($1::uuid, $2::uuid, 'agent', $3, $4)
@@ -3198,7 +3302,7 @@ async fn add_task_comment(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCo
         iso!("created_at")
     ))
     .bind(id)
-    .bind(str_of(&task, "userId").unwrap_or(s.user))
+    .bind(author)
     .bind(agent_actor(ctx))
     .bind(body)
     .fetch_one(s.db)
