@@ -8,16 +8,18 @@
 //! minified with oxc (compress + mangle). Accepted deviation (user decision
 //! 2026-12-13, item 5d1366fd): the output bytes, and so the SHA-256, differ
 //! from esbuild's, and so does a build error's text after `bundler: build
-//! failed: `. A top-level `export` is a syntax error here (esbuild drops it).
+//! failed: `. Entry-point exports are discarded while their declarations
+//! and side effects are retained, as for esbuild's IIFE output.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use oxc_allocator::Allocator;
+use oxc_ast::ast::{ExportDefaultDeclarationKind, Statement};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_minifier::{Minifier, MinifierOptions};
 use oxc_parser::Parser;
-use oxc_span::SourceType;
+use oxc_span::{GetSpan, SourceType};
 use sha2::{Digest, Sha256};
 
 use crate::version_writer::bundle_file_path;
@@ -66,6 +68,7 @@ pub fn validate_user_bundle(source: &str) -> Result<(), String> {
 /// `bundler: build failed: <parser diagnostics>`.
 pub fn build(source: &str) -> Result<String, String> {
     validate_user_bundle(source)?;
+    let source = entry_body(source)?;
     // The newline keeps a trailing `//` comment from swallowing the closer.
     let wrapped = format!("(()=>{{\n{source}\n}})();");
     let allocator = Allocator::default();
@@ -89,6 +92,57 @@ pub fn build(source: &str) -> Result<String, String> {
         .code;
     // esbuild ends its output with a newline.
     Ok(format!("{code}\n"))
+}
+
+/// An IIFE has no exports. Use parser spans so strings, comments and nested
+/// identifiers are untouched; removing exports with a regex changes programs.
+fn entry_body(source: &str) -> Result<String, String> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::unambiguous()).parse();
+    if parsed.diagnostics.has_errors() {
+        let messages = parsed
+            .diagnostics
+            .errors()
+            .map(|e| e.message.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        tracing::error!(messages, "artifact.bundle.failed");
+        return Err(format!("bundler: build failed: {messages}"));
+    }
+    let mut out = String::new();
+    let mut last = 0;
+    for statement in &parsed.program.body {
+        let span = statement.span();
+        let replacement = match statement {
+            Statement::ExportDeclaration(export) => {
+                Some(export.declaration.span().source_text(source).to_owned())
+            }
+            Statement::ExportNamedDeclaration(_) => Some(String::new()),
+            Statement::ExportDefaultDeclaration(export) => {
+                let declaration = export.declaration.span().source_text(source);
+                let named = match &export.declaration {
+                    ExportDefaultDeclarationKind::FunctionDeclaration(f) => f.id.is_some(),
+                    ExportDefaultDeclarationKind::ClassDeclaration(c) => c.id.is_some(),
+                    _ => false,
+                };
+                Some(if named {
+                    declaration.to_owned()
+                } else {
+                    format!("void ({declaration});")
+                })
+            }
+            _ => None,
+        };
+        if let Some(replacement) = replacement {
+            out.push_str(&source[last..span.start as usize]);
+            out.push_str(&replacement);
+            // A declaration can omit its terminator from its span.
+            out.push(';');
+            last = span.end as usize;
+        }
+    }
+    out.push_str(&source[last..]);
+    Ok(out)
 }
 
 /// `buildAndStoreBundle`: build, write `entry.js` and `bundle.js` under the

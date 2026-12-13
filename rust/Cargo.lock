@@ -2702,6 +2702,7 @@ dependencies = [
  "octipus-models",
  "octipus-security",
  "oxc_allocator",
+ "oxc_ast",
  "oxc_codegen",
  "oxc_minifier",
  "oxc_parser",

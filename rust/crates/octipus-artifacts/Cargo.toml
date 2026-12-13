@@ -18,6 +18,7 @@ octipus-security.workspace = true
 # The JS bundler (esbuild's minified IIFE in Node): parse, minify, print.
 # Same pinned oxc release as octipus-tools.
 oxc_allocator = "=0.152.0"
+oxc_ast = "=0.152.0"
 oxc_codegen = "=0.152.0"
 oxc_minifier = "=0.152.0"
 oxc_parser = "=0.152.0"

@@ -633,6 +633,13 @@ async fn bundles_behave_like_esbuild() {
         "var counter = 0; function inc() { counter++ } inc(); inc(); out.push(counter, typeof inc);",
         "try { null.x } catch (e) { out.push(e instanceof TypeError) } label: for (;;) { break label }",
         "out.push(`t${1 + 1}`, 0.1 + 0.2, 2 ** 10, /a+/.test('caa'), 'x'.padStart(3, '-'));",
+        "export const answer = 6; document.title = String(answer);",
+        "const answer = 6; export { answer }; document.title = String(answer);",
+        "export default (out.push('default effect'), 6);",
+        "export default function answer() { return 6; } document.title = String(answer());",
+        "export default class Answer { static value = 6; } document.title = String(Answer.value);",
+        "export default class { static { out.push('class effect'); } };",
+        "const text = 'export const x = 1'; /* export default 1; */ out.push(text);",
     ];
     let cases: Vec<Value> = sources
         .iter()
