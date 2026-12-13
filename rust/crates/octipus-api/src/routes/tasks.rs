@@ -341,6 +341,8 @@ enum Statuses<'a> {
 
 /// One `listOwn` page as viewed rows (`withState`), each with its lease end
 /// when `lease` (`withLeases`); `my_day` keeps the caller's My Day of that date.
+/// `rows` is the scope's row rule on alias `t` (a space's `rows(t)`); None
+/// is the personal one (the caller's, in the workspace rule).
 #[allow(clippy::too_many_arguments)]
 async fn list_own(
     db: &PgPool,
@@ -350,14 +352,17 @@ async fn list_own(
     my_day: Option<&str>,
     (limit, offset): (i64, i64),
     lease: bool,
+    rows: Option<&str>,
 ) -> Result<Vec<Value>, Failure> {
+    let personal = format!("t.user_id = $1::uuid AND {IN_WORKSPACE}");
+    let rows = rows.unwrap_or(&personal);
     let (status, statuses) = match statuses {
         Statuses::One(s) => (Some(s), None),
         Statuses::Any(s) => (None, Some(s)),
     };
     let texts: Vec<Viewed> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {VIEW_JSON}, {STATE_COLUMNS}, {LEASE} FROM tasks t {STATE}
-         WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND {FILTERS}
+         WHERE {rows} AND {FILTERS}
            AND ($10::date IS NULL OR EXISTS (SELECT 1 FROM task_user_state d
                 WHERE d.task_id = t.id AND d.user_id = $1::uuid AND d.my_day_on = $10::date))
          ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'open' THEN 1 WHEN 'done' THEN 2 WHEN 'archived' THEN 3 ELSE 4 END,
@@ -553,6 +558,7 @@ pub(crate) async fn list(
             None,
             (as_i64(limit), as_i64(offset)),
             true,
+            None,
         )
         .await?;
         let total = count_own(db, (user, ws), &f, status).await?;
@@ -571,6 +577,7 @@ pub(crate) async fn list(
             None,
             (ACTIVE_LIST_MAX, 0),
             true,
+            None,
         )
         .await?;
         let done = if done_limit > 0.0 {
@@ -582,6 +589,7 @@ pub(crate) async fn list(
                 None,
                 (as_i64(done_limit), as_i64(done_offset)),
                 true,
+                None,
             )
             .await?
         } else {
@@ -613,6 +621,7 @@ async fn next_actions(
     zone: Zone<'_>,
     now_ms: i64,
     lease: bool,
+    rows: Option<&str>,
 ) -> Result<(Vec<Value>, Vec<rank::Ranked>, rank::Wall), Failure> {
     let rows = list_own(
         db,
@@ -622,6 +631,7 @@ async fn next_actions(
         None,
         (ACTIVE_LIST_MAX, 0),
         lease,
+        rows,
     )
     .await?;
     let (today, days) = zone.day_bounds(now_ms).await?;
@@ -656,7 +666,7 @@ async fn next_view(
     let timezone = resolve_tz(db, scope.0, q.get("tz").map(String::as_str)).await?;
     let zone = Zone { db, tz: &timezone };
     let now = chrono::Utc::now().timestamp_millis();
-    let (rows, ranked, _) = next_actions(db, scope, zone, now, true).await?;
+    let (rows, ranked, _) = next_actions(db, scope, zone, now, true, None).await?;
     let category = q.get("category").map(|c| js_trim(c));
     let wanted = |t: &Value| {
         let own = t.get("category").and_then(Value::as_str);
@@ -711,7 +721,7 @@ pub(crate) async fn my_day(
     let timezone = resolve_tz(db, user, tz).await?;
     let zone = Zone { db, tz: &timezone };
     let now = chrono::Utc::now().timestamp_millis();
-    let (active, ranked, today) = next_actions(db, (user, ws), zone, now, false).await?;
+    let (active, ranked, today) = next_actions(db, (user, ws), zone, now, false, None).await?;
     let date = today.date.format("%Y-%m-%d").to_string();
     let mut picked = list_own(
         db,
@@ -721,6 +731,7 @@ pub(crate) async fn my_day(
         Some(&date),
         (500, 0),
         false,
+        None,
     )
     .await?;
     let str_of = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);

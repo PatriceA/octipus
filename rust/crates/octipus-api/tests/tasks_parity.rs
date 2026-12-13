@@ -1785,6 +1785,16 @@ fn space_ops() -> Vec<Value> {
             "create_task",
             json!({ "title": "For bob", "assigneeKind": "user", "assigneeRef": U2 }),
         ),
+        // The next / today views read the space's rows: another member's
+        // task is in them, the caller's personal ones are not.
+        op_as(owner.clone(), "list_tasks", json!({ "view": "next" })),
+        op_as(
+            owner.clone(),
+            "list_tasks",
+            json!({ "view": "next", "category": "none", "limit": 1 }),
+        ),
+        op_as(owner.clone(), "list_tasks", json!({ "view": "today" })),
+        op_as(commenter.clone(), "list_tasks", json!({ "view": "next" })),
         op_as(
             owner.clone(),
             "create_task",
@@ -1807,6 +1817,7 @@ fn space_ops() -> Vec<Value> {
         ),
         op_as(owner.clone(), "checkout_task", json!({ "id": SPACE_TASK })),
         op_as(owner.clone(), "complete_task", json!({ "id": SPACE_TASK })),
+        op_as(owner.clone(), "list_tasks", json!({ "view": "today" })),
         op_as(owner, "list_tasks", json!({ "status": "all" })),
         // A personal turn never reaches the space's tasks.
         op("update_task", json!({ "id": SPACE_TASK, "title": "mine" })),
@@ -1870,6 +1881,12 @@ async fn space_turns_match_node() {
         answers.push(run_one(Arc::clone(&group), op, space_context(&op["ctx"])).await);
     }
     let rust_got = snapshot(answers, rows(&rust_db).await);
+    // The space's next view holds another member's task and no personal one.
+    let next = got["answers"][2].to_string();
+    assert!(
+        next.contains("Team chore") && next.contains("For bob") && !next.contains("error"),
+        "{next}"
+    );
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(
             rust_got["answers"][i], got["answers"][i],

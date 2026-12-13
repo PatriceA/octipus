@@ -18,10 +18,12 @@
 //! when the group is built [`Tasks::with_state`]; the role is read fresh
 //! from the membership. Without the state a space turn is Node's.
 //!
-//! Not ported (docs/handoffs/770527e1.md): in a shared space
-//! `todos_from_note` (the space's note scope and suggest-mode proposals)
-//! and the `next` / `today` views of `list_tasks`; `todos_from_note` while an
-//! embedding model is configured
+//! In a space `todos_from_note` reads and marks the note through this
+//! front's live document hub (a suggest-mode space only links it); while
+//! the hub is Node's, Node answers it.
+//!
+//! Not ported (docs/handoffs/770527e1.md): personal `todos_from_note` while
+//! an embedding model is configured
 //! (the note's re-index is Node's), the in-process close listeners
 //! (`notifyTaskClosed`), and
 //! the in-memory session protection level and flow label
@@ -69,6 +71,9 @@ const QUERY_FAILED: &str = "Task query failed.";
 const NO_USER: &str =
     "Agent context has no userId: a tool reading user data needs the user it works for";
 const IN_SPACE: &str = "The tasks tool is not ported for a shared space yet; Node answers it";
+const SPACE_NOTES: &str = "todos_from_note in a space reads and marks the note through the live document hub, which is Node's here; Node answers it";
+/// `makeTodosFromNote`'s reason when the note takes changes as proposals.
+const PROPOSALS: &str = "the note takes changes as proposals here";
 const FROM_NOTE: &str = "todos_from_note writes the note, whose re-index needs the configured embedding model; Node answers it";
 /// `TASK_CHECKOUT_TTL_MS` in seconds.
 const LEASE_SECONDS: i64 = 1800;
@@ -604,18 +609,6 @@ impl Tasks {
         let space = match (space_id, &self.state) {
             (None, _) => None,
             (Some(_), None) => return Err(ToolError::NotExecuted(IN_SPACE.into())),
-            // ponytail: the note scope / suggest mode and nextActions / myDay
-            // read the personal scope only; in a space these stay Node's.
-            (Some(_), Some(_))
-                if name == "todos_from_note"
-                    || (name == "list_tasks"
-                        && matches!(
-                            args.get("view").and_then(Value::as_str),
-                            Some("next" | "today")
-                        )) =>
-            {
-                return Err(ToolError::NotExecuted(IN_SPACE.into()));
-            }
             (Some(id), Some(state)) => Some(self.space_scope(state, &ctx.user_id, id).await?),
         };
         let gateway = self.state.as_ref().and_then(|st| st.gateway());
@@ -645,11 +638,28 @@ impl Tasks {
             "complete_task" => complete_task(&s, args, ctx).await.map_err(thrown),
             "checkout_task" => checkout_task(&s, args, ctx).await.map_err(thrown),
             "add_task_comment" => add_task_comment(&s, args, ctx).await.map_err(thrown),
-            // Unknown capability state: Node decides.
-            "todos_from_note" if embedding_on(&self.db).await.unwrap_or(true) => {
+            // Unknown capability state: Node decides. A space note's write
+            // does not re-index it (the hub's refresh does).
+            "todos_from_note"
+                if s.space.is_none() && embedding_on(&self.db).await.unwrap_or(true) =>
+            {
                 Err(ToolError::NotExecuted(FROM_NOTE.into()))
             }
-            "todos_from_note" => todos_from_note(&s, args, ctx).await.map_err(thrown),
+            "todos_from_note" => {
+                // `notesAreProposals` (suggest mode) is read before the call, as Node's.
+                let proposals = match s.space {
+                    Some(sp) if sp.lines().is_none() => {
+                        return Err(ToolError::NotExecuted(SPACE_NOTES.into()));
+                    }
+                    Some(sp) => notes_are_proposals(&self.db, &sp.id)
+                        .await
+                        .map_err(thrown)?,
+                    None => false,
+                };
+                todos_from_note(&s, args, ctx, proposals)
+                    .await
+                    .map_err(thrown)
+            }
             other => Err(ToolError::Failed(format!("Unknown tool: {other}"))),
         }
     }
@@ -2402,7 +2412,9 @@ async fn next_view(s: &Scope<'_>, args: &Map<String, Value>) -> R<Value> {
     let tz = s.zone().await?;
     let zone = Zone { db: s.db, tz: &tz };
     let now = Utc::now().timestamp_millis();
-    let (rows, ranked, _) = next_actions(s.db, (s.user, s.ws), zone, now, false).await?;
+    let scope = s.space.map(|sp| sp.rows("t"));
+    let (rows, ranked, _) =
+        next_actions(s.db, (s.user, s.ws), zone, now, false, scope.as_deref()).await?;
     let category = args.get("category").and_then(Value::as_str).map(js_trim);
     let tasks: Vec<&Value> = ranked.iter().map(|r| &rows[r.index]).collect();
     let started = s.occurrences_started(&tasks, &tz).await?;
@@ -2455,6 +2467,7 @@ async fn today_view(s: &Scope<'_>) -> R<Value> {
         .map(|w| w.date.format("%Y-%m-%d").to_string())
         .unwrap_or_default();
     let none = super::Filter::default();
+    let scope = s.space.map(|sp| sp.rows("t"));
     let active = list_own(
         s.db,
         (s.user, s.ws),
@@ -2463,6 +2476,7 @@ async fn today_view(s: &Scope<'_>) -> R<Value> {
         None,
         (5000, 0),
         false,
+        scope.as_deref(),
     )
     .await?;
     let rows = list_own(
@@ -2473,6 +2487,7 @@ async fn today_view(s: &Scope<'_>) -> R<Value> {
         None,
         (5000, 0),
         false,
+        scope.as_deref(),
     )
     .await?;
     // `myDay`'s "earlier" suggestions: top-level, left in My Day before today.
@@ -2658,11 +2673,30 @@ async fn link_note(s: &Scope<'_>, task: &str, note: &str) -> R<()> {
     Ok(())
 }
 
-/// `todos_from_note` (`makeTodosFromNote` in the caller's personal scope):
-/// a to-do of each task line that is not one yet, each line marked and
-/// linked. Lines that cannot be marked leave the to-dos linked as
-/// attachments, with a notice.
-async fn todos_from_note(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolContext) -> R<Value> {
+/// `notesAreProposals`: whether space `id` takes the agent's note changes as
+/// proposals (`agentEditModeOf` is `suggest`).
+async fn notes_are_proposals(db: &PgPool, id: &str) -> R<bool> {
+    let mode: Option<String> = sqlx::query_scalar(
+        "SELECT agent_edit_mode FROM workspaces WHERE id = $1::uuid AND kind = 'shared'",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    mode.map(|m| m == "suggest")
+        .ok_or_else(|| Fail::msg("Space not found"))
+}
+
+/// `todos_from_note` (`makeTodosFromNote` in the caller's note scope): a
+/// to-do of each task line that is not one yet, each line marked and
+/// linked. Lines that cannot be marked, or a note that takes changes as
+/// `proposals`, leave the to-dos linked as attachments, with a notice. In a
+/// space the note is read and marked through the hub ([`SpaceScope::lines`]).
+async fn todos_from_note(
+    s: &Scope<'_>,
+    args: &Map<String, Value>,
+    ctx: &ToolContext,
+    proposals: bool,
+) -> R<Value> {
     // `Math.trunc(Number(n))`, finite and not negative.
     #[allow(clippy::cast_possible_truncation)]
     let wanted: Option<HashSet<i64>> = match args.get("lines") {
@@ -2687,7 +2721,13 @@ async fn todos_from_note(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCon
         user: s.user,
         ws: s.ws,
     };
-    let Some(note) = notes_write::note_by_id(s.db, scope, &note_id).await? else {
+    // `repos.can('write')`, then `getById(repos.noteScope)`.
+    s.can("write")?;
+    let found = match s.space.and_then(SpaceScope::lines) {
+        Some(hub) => hub.read(s.db, &note_id).await?,
+        None => notes_write::note_by_id(s.db, scope, &note_id).await?,
+    };
+    let Some(note) = found else {
         return Ok(json!({ "error": "Note not found" }));
     };
     let note_id = text(&note, "id");
@@ -2718,6 +2758,11 @@ async fn todos_from_note(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCon
     }
     let reason = if tasks.is_empty() {
         None
+    } else if proposals {
+        for task in &tasks {
+            put_link(s, str_of(task, "id"), note_id, None).await?;
+        }
+        Some(PROPOSALS.to_owned())
     } else {
         mark_lines(s, scope, note_id, &known, &tasks, &made, &lines).await?
     };
@@ -2757,22 +2802,13 @@ async fn mark_lines(
     lines: &[note_lines::Candidate],
 ) -> R<Option<String>> {
     for (task, (_, anchor)) in tasks.iter().zip(made) {
-        // `putLink`: a taken anchor is left as it is, as Node's (its answer unread).
-        sqlx::query(
-            "INSERT INTO task_note_links (task_id, note_id, anchor, created_by)
-             VALUES ($1::uuid, $2::uuid, $3, $4::uuid) ON CONFLICT DO NOTHING",
-        )
-        .bind(str_of(task, "id"))
-        .bind(note_id)
-        .bind(anchor)
-        .bind(s.user)
-        .execute(s.db)
-        .await?;
+        put_link(s, str_of(task, "id"), note_id, Some(anchor)).await?;
     }
-    let wrote = note_lines::write_marks(s.db, scope, note_id, |body| {
-        note_lines::mark(body, known, made, lines)
-    })
-    .await;
+    let change = |body: &str| note_lines::mark(body, known, made, lines);
+    let wrote = match s.space.and_then(SpaceScope::lines) {
+        Some(hub) => hub.write(s.db, note_id, |body| Some(change(body))).await,
+        None => note_lines::write_marks(s.db, scope, note_id, change).await,
+    };
     let why = match wrote {
         Ok(true) => return Ok(None),
         Ok(false) => "the note changed and the lines were not found".to_owned(),
@@ -2788,6 +2824,21 @@ async fn mark_lines(
     .execute(s.db)
     .await?;
     Ok(Some(why))
+}
+
+/// `putLink`: a taken anchor is left as it is, as Node's (its answer unread).
+async fn put_link(s: &Scope<'_>, task: Option<&str>, note: &str, anchor: Option<&str>) -> R<()> {
+    sqlx::query(
+        "INSERT INTO task_note_links (task_id, note_id, anchor, created_by)
+         VALUES ($1::uuid, $2::uuid, $3, $4::uuid) ON CONFLICT DO NOTHING",
+    )
+    .bind(task)
+    .bind(note)
+    .bind(anchor)
+    .bind(s.user)
+    .execute(s.db)
+    .await?;
+    Ok(())
 }
 
 /// One backlog item (`BacklogItem`).
