@@ -358,6 +358,83 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             in_group("PATCH", "/api/admin/users/{id}", "admin"),
             patch(routes::admin_users::update),
         ),
+        // The rest of admin.ts (ac4f80c9): no gateway effects.
+        (
+            in_group("GET", "/api/admin/quotas", "admin"),
+            get(routes::admin_rest::quotas),
+        ),
+        (
+            in_group("GET", "/api/admin/quotas/{userId}", "admin"),
+            get(routes::admin_rest::quota),
+        ),
+        (
+            in_group("PATCH", "/api/admin/quotas/{userId}", "admin"),
+            patch(routes::admin_rest::set_quota),
+        ),
+        (
+            in_group("DELETE", "/api/admin/quotas/{userId}", "admin"),
+            delete(routes::admin_rest::clear_quota),
+        ),
+        (
+            in_group("GET", "/api/admin/spend-budgets", "admin"),
+            get(routes::admin_rest::budgets),
+        ),
+        (
+            in_group("PUT", "/api/admin/spend-budgets", "admin"),
+            put(routes::admin_rest::set_budget),
+        ),
+        (
+            in_group("DELETE", "/api/admin/spend-budgets/{id}", "admin"),
+            delete(routes::admin_rest::delete_budget),
+        ),
+        (
+            in_group("POST", "/api/admin/spend-budgets/{id}/resume", "admin"),
+            post(routes::admin_rest::resume_budget),
+        ),
+        (
+            in_group("GET", "/api/admin/users/{id}/workspaces", "admin"),
+            get(routes::admin_rest::user_workspaces),
+        ),
+        (
+            in_group("GET", "/api/admin/group-channels", "admin"),
+            get(routes::admin_rest::group_channels),
+        ),
+        (
+            in_group("PATCH", "/api/admin/group-channels/{id}", "admin"),
+            patch(routes::admin_rest::set_group_channel),
+        ),
+        (
+            in_group("DELETE", "/api/admin/group-channels/{id}", "admin"),
+            delete(routes::admin_rest::delete_group_channel),
+        ),
+        (
+            in_group("GET", "/api/admin/notification-destinations", "admin"),
+            get(routes::admin_rest::destinations),
+        ),
+        (
+            in_group("POST", "/api/admin/notification-destinations", "admin"),
+            post(routes::admin_rest::add_destination),
+        ),
+        (
+            in_group(
+                "DELETE",
+                "/api/admin/notification-destinations/{id}",
+                "admin",
+            ),
+            delete(routes::admin_rest::remove_destination),
+        ),
+        (
+            in_group("GET", "/api/admin/impersonate", "admin"),
+            get(routes::admin_rest::impersonations),
+        ),
+        (
+            in_group("POST", "/api/admin/impersonate/stop", "admin"),
+            post(routes::admin_rest::stop_impersonation),
+        ),
+        (
+            in_group("POST", "/api/admin/impersonate/{userId}", "admin"),
+            post(routes::admin_rest::impersonate),
+        ),
         (
             in_group("GET", "/api/scim/v2/Users", "scim"),
             get(routes::scim::list_users),
