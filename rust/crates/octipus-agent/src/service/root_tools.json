@@ -16,7 +16,18 @@
   "vision",
   "audio"
  ],
- "modulesOn": [],
+ "modulesOn": [
+  "artifacts",
+  "business",
+  "channels",
+  "inbox",
+  "mail",
+  "people",
+  "protection",
+  "recall",
+  "scan-folders",
+  "voice"
+ ],
  "roleTools": [
   {
    "name": "companion__find_sessions",
@@ -2771,6 +2782,185 @@
    "toolId": "websearch"
   },
   {
+   "name": "messaging__send_message",
+   "description": "Send a message to a specific channel and target ID. The target must be one of your own linked chats (Settings → Channels), `webchat:<your user id>` for the web app, or a shared destination an admin approved under Admin → Notification destinations; anything else is refused. Use list_channels to see available channels.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "channel": {
+      "type": "string",
+      "description": "Channel type: telegram, slack, teams, whatsapp, webchat"
+     },
+     "target": {
+      "type": "string",
+      "description": "Target chat id: your own linked chat, your user id for webchat, or an approved shared destination"
+     },
+     "message": {
+      "type": "string",
+      "description": "Message content to send"
+     },
+     "reply_to": {
+      "type": "string",
+      "description": "Thread or message ID to reply to (optional)"
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Workspace files to send with it (images, audio, documents; at most 5)",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "channel",
+     "target",
+     "message"
+    ]
+   },
+   "toolId": "messaging",
+   "module": "channels"
+  },
+  {
+   "name": "messaging__send_to_user",
+   "description": "Send a message to a user on their linked channels (all verified ones, or one channel). You can only message yourself; admins can message any user, but only from an attended session (never from hooks, cron or heartbeat runs).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "user_id": {
+      "type": "string",
+      "description": "User ID to send to (your own, unless you are an admin in an attended session)"
+     },
+     "message": {
+      "type": "string",
+      "description": "Message content"
+     },
+     "channel": {
+      "type": "string",
+      "description": "Specific channel to use (optional — sends to all verified channels if omitted)"
+     },
+     "attachments": {
+      "type": "array",
+      "description": "Workspace files to send with it (images, audio, documents; at most 5)",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "user_id",
+     "message"
+    ]
+   },
+   "toolId": "messaging",
+   "module": "channels"
+  },
+  {
+   "name": "messaging__list_channels",
+   "description": "List all registered messaging channels and their connection status.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "toolId": "messaging",
+   "module": "channels"
+  },
+  {
+   "name": "messaging__list_contacts",
+   "description": "List users who have linked channel accounts. Shows which channels each user can be reached on.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "toolId": "messaging",
+   "module": "channels"
+  },
+  {
+   "name": "messaging__channel_history",
+   "description": "Read recent messages from a Slack channel or a Microsoft Teams channel or chat — this is how you answer \"what did the team decide yesterday\". Slack: `target` is the channel name (with or without the #) or its id, and the bot must be in the channel. Teams: `target` is \"Team/Channel\" (e.g. \"Engineering/General\") or a chat id, and it reads as the signed-in user, so you see exactly what they can see. Pass `thread` with a message id to read one thread instead of the channel.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "channel": {
+      "type": "string",
+      "description": "slack or teams",
+      "enum": [
+       "slack",
+       "teams"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "description": "Slack: channel name or id. Teams: \"Team/Channel\" or a chat id."
+     },
+     "limit": {
+      "type": "number",
+      "description": "Maximum messages to return (default 50, max 200)",
+      "default": 50
+     },
+     "after": {
+      "type": "string",
+      "description": "Only messages at or after this ISO-8601 time"
+     },
+     "before": {
+      "type": "string",
+      "description": "Only messages at or before this ISO-8601 time"
+     },
+     "thread": {
+      "type": "string",
+      "description": "Read the replies to this message id instead of the channel"
+     }
+    },
+    "required": [
+     "channel",
+     "target"
+    ]
+   },
+   "toolId": "messaging",
+   "module": "channels"
+  },
+  {
+   "name": "messaging__channel_search",
+   "description": "Search messages. Teams searches everything the signed-in user can see. Slack needs either a configured user token (Slack does not let bots search) or a `target` channel to scan — without one of those it will tell you so rather than return nothing.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "channel": {
+      "type": "string",
+      "description": "slack or teams",
+      "enum": [
+       "slack",
+       "teams"
+      ]
+     },
+     "query": {
+      "type": "string",
+      "description": "Search terms. Quote a phrase to match it whole."
+     },
+     "target": {
+      "type": "string",
+      "description": "Restrict to one channel (Slack: required when no user token is configured)"
+     },
+     "limit": {
+      "type": "number",
+      "description": "Maximum messages to return (default 25, max 100)",
+      "default": 25
+     },
+     "after": {
+      "type": "string",
+      "description": "Only messages at or after this ISO-8601 time"
+     }
+    },
+    "required": [
+     "channel",
+     "query"
+    ]
+   },
+   "toolId": "messaging",
+   "module": "channels"
+  },
+  {
    "name": "knowledge__search_product_docs",
    "description": "Search the bundled Octipus manual locally by keywords. No model, embeddings or knowledge database required. Returns source files and lines; read_product_doc retrieves more context.",
    "parameters": {
@@ -3775,6 +3965,587 @@
    "toolId": "tasks"
   },
   {
+   "name": "cases__list_cases",
+   "description": "List cases, active ones (open, waiting) first. Default: active cases only; status \"all\" for every case.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string",
+      "description": "Filter by status; \"all\" for every status",
+      "enum": [
+       "open",
+       "waiting",
+       "done",
+       "archived",
+       "all"
+      ]
+     },
+     "kind": {
+      "type": "string",
+      "description": "Only cases of this kind, e.g. \"invoice\" or \"complaint\""
+     },
+     "query": {
+      "type": "string",
+      "description": "Text to match in title and summary"
+     },
+     "limit": {
+      "type": "number",
+      "description": "Max cases (default 50)"
+     }
+    },
+    "required": []
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__get_case",
+   "description": "Read one case with everything linked to it (contacts, documents, tasks, notes, …).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Case id"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__create_case",
+   "description": "File a new case for a matter of business (an incoming invoice, a complaint, an inquiry). Set kind to name what it is. With externalKey (the matter's id in the system it came from), a case that already exists for that key is returned instead of a duplicate.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "Case title"
+     },
+     "kind": {
+      "type": "string",
+      "description": "What kind of matter, e.g. \"invoice\", \"complaint\", \"inquiry\""
+     },
+     "summary": {
+      "type": "string",
+      "description": "What the case is about"
+     },
+     "status": {
+      "type": "string",
+      "description": "Initial status (default open)",
+      "enum": [
+       "open",
+       "waiting",
+       "done",
+       "archived"
+      ]
+     },
+     "assigneeUserId": {
+      "type": "string",
+      "description": "User responsible for the case"
+     },
+     "externalKey": {
+      "type": "string",
+      "description": "Id of the matter in its source system, e.g. \"mail:<message-id>\""
+     }
+    },
+    "required": [
+     "title"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__update_case",
+   "description": "Change a case. Status: open (being worked), waiting (on someone outside), done, archived.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Case id"
+     },
+     "title": {
+      "type": "string",
+      "description": "New title"
+     },
+     "kind": {
+      "type": "string",
+      "description": "New kind; empty string clears it"
+     },
+     "status": {
+      "type": "string",
+      "description": "New status",
+      "enum": [
+       "open",
+       "waiting",
+       "done",
+       "archived"
+      ]
+     },
+     "summary": {
+      "type": "string",
+      "description": "New summary"
+     },
+     "assigneeUserId": {
+      "type": "string",
+      "description": "User responsible; empty string unassigns"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__link_to_case",
+   "description": "Link an entity (the types in entityType) to a case, with an optional role (\"client\", \"sender\", \"invoice\"). Linking the same entity again changes its role.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "caseId": {
+      "type": "string",
+      "description": "Case id"
+     },
+     "entityType": {
+      "type": "string",
+      "description": "What to link",
+      "enum": [
+       "contact",
+       "document",
+       "task",
+       "note",
+       "artifact",
+       "record",
+       "mail"
+      ]
+     },
+     "entityId": {
+      "type": "string",
+      "description": "Id of the entity"
+     },
+     "role": {
+      "type": "string",
+      "description": "What it is to the case"
+     }
+    },
+    "required": [
+     "caseId",
+     "entityType",
+     "entityId"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__unlink_from_case",
+   "description": "Remove a link from a case (the linked entity itself stays).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "caseId": {
+      "type": "string",
+      "description": "Case id"
+     },
+     "linkId": {
+      "type": "string",
+      "description": "Link id, from get_case"
+     }
+    },
+    "required": [
+     "caseId",
+     "linkId"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__add_follow_up",
+   "description": "Set a follow-up (\"Wiedervorlage\") on a case: a task linked to the case that reminds its assignee at remindAt. The assignee defaults to the case's.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "caseId": {
+      "type": "string",
+      "description": "Case id"
+     },
+     "title": {
+      "type": "string",
+      "description": "What to follow up on"
+     },
+     "remindAt": {
+      "type": "string",
+      "description": "When to remind, ISO 8601; a bare date is the start of that day"
+     },
+     "dueAt": {
+      "type": "string",
+      "description": "Optional due date, ISO 8601; a bare date is the end of that day"
+     },
+     "notes": {
+      "type": "string",
+      "description": "Optional details"
+     },
+     "assigneeUserId": {
+      "type": "string",
+      "description": "User to remind; defaults to the case's assignee"
+     }
+    },
+    "required": [
+     "caseId",
+     "title",
+     "remindAt"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__find_contacts",
+   "description": "Find contacts by name, email or phone (query), tag (\"client\", \"relative\") or kind.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Text to match in name, email and phone"
+     },
+     "tag": {
+      "type": "string",
+      "description": "Only contacts with this tag"
+     },
+     "kind": {
+      "type": "string",
+      "description": "person or organization",
+      "enum": [
+       "person",
+       "organization"
+      ]
+     },
+     "organizationId": {
+      "type": "string",
+      "description": "Only the people of this organisation"
+     },
+     "limit": {
+      "type": "number",
+      "description": "Max contacts (default 50)"
+     }
+    },
+    "required": []
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__get_contact",
+   "description": "Read one contact with the cases it is linked to.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Contact id"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__create_contact",
+   "description": "Add a person or organisation. Search with find_contacts first so the same person is not added twice. With externalKey (their id in the system they came from), an existing contact for that key is returned instead.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Full name or organisation name"
+     },
+     "kind": {
+      "type": "string",
+      "description": "person (default) or organization",
+      "enum": [
+       "person",
+       "organization"
+      ]
+     },
+     "email": {
+      "type": "string",
+      "description": "Email address"
+     },
+     "phone": {
+      "type": "string",
+      "description": "Phone number"
+     },
+     "street": {
+      "type": "string",
+      "description": "Street and number"
+     },
+     "postalCode": {
+      "type": "string",
+      "description": "Postal code"
+     },
+     "city": {
+      "type": "string",
+      "description": "City"
+     },
+     "country": {
+      "type": "string",
+      "description": "Country"
+     },
+     "organizationId": {
+      "type": "string",
+      "description": "The organisation (a contact of kind organization) this person belongs to"
+     },
+     "tags": {
+      "type": "array",
+      "description": "What the contact is to the business, e.g. [\"client\"]",
+      "items": {
+       "type": "string"
+      }
+     },
+     "notes": {
+      "type": "string",
+      "description": "Free notes"
+     },
+     "externalKey": {
+      "type": "string",
+      "description": "Id of the contact in its source system"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "cases__update_contact",
+   "description": "Change a contact. Fields not given stay as they are; an empty string clears a field. Address fields replace the whole address when any is given.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Contact id"
+     },
+     "name": {
+      "type": "string",
+      "description": "New name"
+     },
+     "kind": {
+      "type": "string",
+      "description": "person (default) or organization",
+      "enum": [
+       "person",
+       "organization"
+      ]
+     },
+     "email": {
+      "type": "string",
+      "description": "Email address"
+     },
+     "phone": {
+      "type": "string",
+      "description": "Phone number"
+     },
+     "street": {
+      "type": "string",
+      "description": "Street and number"
+     },
+     "postalCode": {
+      "type": "string",
+      "description": "Postal code"
+     },
+     "city": {
+      "type": "string",
+      "description": "City"
+     },
+     "country": {
+      "type": "string",
+      "description": "Country"
+     },
+     "organizationId": {
+      "type": "string",
+      "description": "The organisation (a contact of kind organization) this person belongs to"
+     },
+     "tags": {
+      "type": "array",
+      "description": "What the contact is to the business, e.g. [\"client\"]",
+      "items": {
+       "type": "string"
+      }
+     },
+     "notes": {
+      "type": "string",
+      "description": "Free notes"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "cases",
+   "module": "business"
+  },
+  {
+   "name": "records__list_record_types",
+   "description": "List the record types defined here, each with its key and fields. Read this before creating a record.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "toolId": "records",
+   "module": "business"
+  },
+  {
+   "name": "records__define_record_type",
+   "description": "Define a record type, or change the one with this key. fields is a list of { key, label, type, required?, options?, help? }; type is one of text, textarea, number, money, date, boolean, select, email, phone, url; a select needs options. Keys are lower-case letters, digits and _. Changing a type keeps existing records' data.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "Machine key, e.g. \"invoice\""
+     },
+     "name": {
+      "type": "string",
+      "description": "Display name, e.g. \"Invoice\""
+     },
+     "description": {
+      "type": "string",
+      "description": "What records of this type are"
+     },
+     "fields": {
+      "type": "array",
+      "description": "The fields",
+      "items": {
+       "type": "object"
+      }
+     },
+     "titleField": {
+      "type": "string",
+      "description": "Key of the text field a record is titled by; empty string clears it"
+     }
+    },
+    "required": [
+     "key",
+     "name",
+     "fields"
+    ]
+   },
+   "toolId": "records",
+   "module": "business"
+  },
+  {
+   "name": "records__list_records",
+   "description": "List records of a type (by key or id), newest first, optionally matching a text in the title.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "description": "Type key or id"
+     },
+     "query": {
+      "type": "string",
+      "description": "Text to match in the title"
+     },
+     "limit": {
+      "type": "number",
+      "description": "Max records (default 50)"
+     }
+    },
+    "required": [
+     "type"
+    ]
+   },
+   "toolId": "records",
+   "module": "business"
+  },
+  {
+   "name": "records__get_record",
+   "description": "Read one record with its data and the cases it is linked to.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Record id"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "records",
+   "module": "business"
+  },
+  {
+   "name": "records__create_record",
+   "description": "Create a record of a type. data maps field keys to values: text as strings, number/money as numbers, date as YYYY-MM-DD, boolean as true/false, select as one of its options. With externalKey (its id in the source system), an existing record for that key is returned instead.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "description": "Type key or id"
+     },
+     "data": {
+      "type": "object",
+      "description": "Field values by key"
+     },
+     "externalKey": {
+      "type": "string",
+      "description": "Id of the record in its source system"
+     }
+    },
+    "required": [
+     "type",
+     "data"
+    ]
+   },
+   "toolId": "records",
+   "module": "business"
+  },
+  {
+   "name": "records__update_record",
+   "description": "Change some fields of a record. Fields not in data keep their value; null clears one.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Record id"
+     },
+     "data": {
+      "type": "object",
+      "description": "Field values to change, by key"
+     }
+    },
+    "required": [
+     "id",
+     "data"
+    ]
+   },
+   "toolId": "records",
+   "module": "business"
+  },
+  {
    "name": "task_state__list_recent_session_tasks",
    "description": "Discover what sibling agents have produced in this session. Use this BEFORE re-doing work a peer already finished — task_kind=\"agent_output\" rows from role X mean role X already ran. Returns newest first; output is a preview only, call read_task_state for the full payload. Returns [] when no peers have completed (you may be the first specialist).",
    "parameters": {
@@ -4285,6 +5056,916 @@
     ]
    },
    "toolId": "monitor"
+  },
+  {
+   "name": "profiles__list_profiles",
+   "description": "List all profiles (people, organizations, pets) for the current user.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "profiles__get_profile",
+   "description": "Get a profile by ID or name. Provide either id or name.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Profile ID (UUID)"
+     },
+     "name": {
+      "type": "string",
+      "description": "Profile name (fuzzy search)"
+     }
+    },
+    "required": []
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "profiles__create_profile",
+   "description": "Create a new profile for a person, organization, or pet.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Name of the person/entity"
+     },
+     "relationship": {
+      "type": "string",
+      "description": "Relationship to user (self, mother, father, friend, colleague, boss, partner, sibling, etc.)"
+     },
+     "category": {
+      "type": "string",
+      "description": "Category: person, organization, or pet",
+      "default": "person"
+     },
+     "is_user_profile": {
+      "type": "boolean",
+      "description": "Set to true if this is the user's own profile",
+      "default": false
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "profiles__update_profile",
+   "description": "Update profile fields (name, relationship, category).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Profile ID"
+     },
+     "name": {
+      "type": "string",
+      "description": "New name"
+     },
+     "relationship": {
+      "type": "string",
+      "description": "New relationship"
+     },
+     "category": {
+      "type": "string",
+      "description": "New category"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "profiles__add_fact",
+   "description": "Add or update a fact on the profile of someone the USER KNOWS (a colleague, a family member, a contact). If the key already exists, it is replaced. For a fact about the USER THEMSELVES, prefer `remember_this` when you have it — that writes to long-term memory, which is re-read on every future turn, whereas a profile fact about the user is only surfaced for people-related queries.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Profile ID"
+     },
+     "key": {
+      "type": "string",
+      "description": "Fact key (e.g., location, birthday, likes, email, phone, job, hobby)"
+     },
+     "value": {
+      "type": "string",
+      "description": "Fact value"
+     },
+     "source": {
+      "type": "string",
+      "description": "How this fact was learned (e.g., \"user told us\", \"learned from conversation\")",
+      "default": "user told us"
+     }
+    },
+    "required": [
+     "id",
+     "key",
+     "value"
+    ]
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "profiles__remove_fact",
+   "description": "Remove a fact from a profile by its key.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Profile ID"
+     },
+     "key": {
+      "type": "string",
+      "description": "Fact key to remove"
+     }
+    },
+    "required": [
+     "id",
+     "key"
+    ]
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "profiles__delete_profile",
+   "description": "Delete a profile permanently.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Profile ID to delete"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "profiles__search_profiles",
+   "description": "Search profiles by name or fact values. Use this to find people by any attribute.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Search query (matches name and fact values)"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   },
+   "toolId": "profiles",
+   "module": "people"
+  },
+  {
+   "name": "mail__list_mail_accounts",
+   "description": "The mailboxes you can read: personally your own, in a space the space's functional mailboxes.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "toolId": "mail",
+   "module": "mail"
+  },
+  {
+   "name": "mail__list_mail",
+   "description": "List messages, newest first. Default: received mail of every account.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "account_id": {
+      "type": "string",
+      "description": "Only this account"
+     },
+     "status": {
+      "type": "string",
+      "description": "received (default), draft, sent, failed, or all",
+      "enum": [
+       "received",
+       "draft",
+       "sending",
+       "sent",
+       "failed",
+       "all"
+      ]
+     },
+     "unread": {
+      "type": "boolean",
+      "description": "Only unread received mail"
+     },
+     "query": {
+      "type": "string",
+      "description": "Text to match in subject, preview and sender"
+     },
+     "limit": {
+      "type": "number",
+      "description": "Max messages (default 20, at most 100)"
+     }
+    },
+    "required": []
+   },
+   "toolId": "mail",
+   "module": "mail"
+  },
+  {
+   "name": "mail__read_mail",
+   "description": "Read one message: sender, recipients, subject, text and attachment names.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The message id"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "mail",
+   "module": "mail"
+  },
+  {
+   "name": "mail__save_mail_draft",
+   "description": "Save a draft. With reply_to, a reply to that received message (recipients, subject and threading taken from it, the original quoted). Otherwise a new message from account_id to the given recipients. Saving never sends.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "reply_to": {
+      "type": "string",
+      "description": "Id of the received message to answer"
+     },
+     "reply_all": {
+      "type": "boolean",
+      "description": "With reply_to: also to the other recipients (cc)"
+     },
+     "account_id": {
+      "type": "string",
+      "description": "For a new message: the account to send from"
+     },
+     "to": {
+      "type": "string",
+      "description": "For a new message: recipients, comma-separated (\"a@x.de, Jane <j@y.de>\")"
+     },
+     "cc": {
+      "type": "string",
+      "description": "For a new message: cc recipients, comma-separated"
+     },
+     "subject": {
+      "type": "string",
+      "description": "For a new message: the subject"
+     },
+     "body": {
+      "type": "string",
+      "description": "The text (for a reply: your answer only; the original is quoted below it)"
+     }
+    },
+    "required": [
+     "body"
+    ]
+   },
+   "toolId": "mail",
+   "module": "mail"
+  },
+  {
+   "name": "mail__send_mail_draft",
+   "description": "Send a saved draft to its recipients. Asks the owner for approval first.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "The draft id"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "mail",
+   "module": "mail"
+  },
+  {
+   "name": "protection__raise_protection_level",
+   "description": "Raise the protection level of a document, case, record or mail message. Levels: 1 public, 2 internal, 3 confidential (personal data), 4 strictly confidential (health, HR, legal, special categories). Raise only; only a person can lower a level.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "description": "What it is",
+      "enum": [
+       "document",
+       "case",
+       "record",
+       "mail"
+      ]
+     },
+     "id": {
+      "type": "string",
+      "description": "Its id"
+     },
+     "level": {
+      "type": "number",
+      "description": "The new level, 1-4, at least the current one",
+      "enum": [
+       1,
+       2,
+       3,
+       4
+      ]
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why, in a few words (for the owner)"
+     }
+    },
+    "required": [
+     "kind",
+     "id",
+     "level"
+    ]
+   },
+   "toolId": "protection",
+   "module": "protection"
+  },
+  {
+   "name": "artifacts__create_live_artifact",
+   "description": "Create a persistent hosted artifact (dashboard, news feed, RSS reader, table). Returns `{ embedUrl, outerUrl, appUrl, shareUrl, visibility, warnings }`. `shareUrl` is the link to hand the user: `outerUrl` for `public`, in-app `appUrl` for `workspace` / `private` / `signed`. Signed external sharing requires a share-link token; never hand out a bare signed outerUrl. RECOMMENDED FLOW (toolbox-first — no hand-authored HTML): (a) `art_toolbox_search` / `art_toolbox_describe` to pick collector + widget + export tool ids; (b) call this with `sources: [{ name, kind: \"toolbox\", tool_id, config }]` and leave `html_template` empty; (c) after create, call `add_artifact_transform` / `add_artifact_widget` / `add_artifact_export` to fill in the page — widgets without a template render via the default CSS grid; (d) call `art_toolbox_validate` BEFORE add_* calls to fail fast on bad wiring. IMPORTANT: (1) If you DO pass `html_template` with `{{data.<name>.…}}` placeholders, every `<name>` MUST exist in `sources[]` or in a transform attached later. (2) Default `visibility` is `workspace`, which means the public URL returns 404 to anyone not signed in. Pass `visibility: \"public\"` for a shareable link or `\"signed\"` for share-token only. (3) After create, the page only auto-refreshes when at least one viewer has loaded it recently — open the `outerUrl` to confirm the first render. (4) Interactive pages work: `<script>` blocks and `onclick=\"…\"` handlers in `html_template` are compiled into a CSP-pinned bundle served with the page. Third-party/CDN `<script src>` is not allowed — inline the code. (5) If you author `html_template` or `css` BY HAND, call `art_toolbox_design` first — it returns the product palette, type scale and layout rules. Without it hand-authored pages come out looking like a generic default, which is the most common complaint about this feature.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "slug": {
+      "type": "string",
+      "description": "URL slug (lowercase, digits, dashes, 1-64 chars)"
+     },
+     "title": {
+      "type": "string",
+      "description": "Display title"
+     },
+     "type": {
+      "type": "string",
+      "description": "Artifact type",
+      "enum": [
+       "dashboard",
+       "table",
+       "rss",
+       "news",
+       "html"
+      ]
+     },
+     "visibility": {
+      "type": "string",
+      "description": "`private` (only creator), `workspace` (default — anonymous URL returns 404), `signed` (requires share token), `public` (anyone with URL).",
+      "enum": [
+       "private",
+       "workspace",
+       "signed",
+       "public"
+      ]
+     },
+     "html_template": {
+      "type": "string",
+      "description": "Template body. Use `{{data.<sourceName>.<path>}}` to bind to a data source — every `<sourceName>` referenced must appear in `sources[]`."
+     },
+     "css": {
+      "type": "string",
+      "description": "Optional CSS"
+     },
+     "sources": {
+      "type": "array",
+      "description": "Initial data sources. PREFERRED: pass `{ name, kind: \"toolbox\", tool_id: \"<art_collect_*>\", config: <params>, refresh_seconds? }` — discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. DEPRECATED inline kinds (kept for back-compat, do not author new artifacts with these): `http` / `rss` / `tool` / `mcp` / `skill_query` with config matching the legacy shape — see docs/ARTIFACTS.md. Example: `[{ \"name\": \"feed\", \"kind\": \"toolbox\", \"tool_id\": \"art_collect_rss\", \"config\": { \"url\": \"https://hnrss.org/frontpage\" } }]`. For widgets (table/list/charts/diagrams) and exports (csv/json/markdown), attach AFTER create with `add_artifact_widget` / `add_artifact_export` so you do not have to author HTML by hand.",
+      "items": {
+       "type": "object"
+      }
+     },
+     "refresh_instruction": {
+      "type": "string",
+      "description": "Optional. The instruction an agent re-runs later to regenerate this page with current information (e.g. \"Summarise the five most-discussed Rust releases this week as a table with links\"). The refresh agent gets ONLY this text (not the current page) and read-only web search, and must reply with a complete ```html page. It is stored as \"set by agent\" for the owner to review; it runs only when the owner clicks \"Refresh with agent\" or sets a schedule on the artifact page, as the owner and on their budget. Write it self-contained: say what to look up, how to lay the page out, and what to leave out."
+     }
+    },
+    "required": [
+     "slug",
+     "title",
+     "type"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__update_live_artifact",
+   "description": "Update an artifact. Body changes (template/css) create a new version. For most edits prefer the granular tools — add/remove sources, transforms, widgets, exports — which preserve the existing version and snapshot history. Use this tool when you genuinely need a new HTML template version. Same template/source coupling applies as `create_live_artifact` — if you reference a new `{{data.<name>.…}}`, attach the source first via `add_artifact_data_source`.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "title": {
+      "type": "string",
+      "description": "New title"
+     },
+     "visibility": {
+      "type": "string",
+      "description": "`private` | `workspace` (anonymous URL 404s) | `signed` | `public`",
+      "enum": [
+       "private",
+       "workspace",
+       "signed",
+       "public"
+      ]
+     },
+     "html_template": {
+      "type": "string",
+      "description": "New template body. Must reference only `{{data.<name>.…}}` sources that already exist (see list_live_artifacts → sources, or call add_artifact_data_source first)."
+     },
+     "css": {
+      "type": "string",
+      "description": "New CSS"
+     },
+     "change_summary": {
+      "type": "string",
+      "description": "Short description of the change"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__add_artifact_data_source",
+   "description": "Attach a data source to an artifact. The `name` you pick is what templates and transforms bind to (`{{data.<name>.…}}` / `inputName: \"<name>\"`). PREFERRED: `kind: \"toolbox\"` + `tool_id` — discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. Legacy inline kinds (`http`/`rss`/`tool`/`mcp`/`skill_query`) still work for back-compat but should not be used for new sources.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "name": {
+      "type": "string",
+      "description": "Source name (unique per artifact). Must match the `{{data.<name>.…}}` placeholders in the artifact template, and `inputName` in any transform that feeds off it."
+     },
+     "kind": {
+      "type": "string",
+      "description": "Source kind. Prefer `toolbox` and set `tool_id`.",
+      "enum": [
+       "toolbox",
+       "tool",
+       "http",
+       "rss",
+       "mcp",
+       "skill_query"
+      ]
+     },
+     "tool_id": {
+      "type": "string",
+      "description": "Required when `kind = \"toolbox\"`. Registered collector id, e.g. `art_collect_http_json`, `art_collect_rss`, `art_collect_html_scrape`. Discover via `art_toolbox_list({ family: \"collect\" })`."
+     },
+     "config": {
+      "type": "object",
+      "description": "Source params. toolbox: whatever the collector takes — call `art_toolbox_describe({ id: tool_id })` for the parameter schema and a worked example. http: `{ url, method?, headers? }`. rss: `{ url }` (returns `items[]` with title/link/pubDate/summary). tool: `{ tool, params? }`. mcp: `{ server, tool, params? }`. skill_query: `{ skill, prompt }`."
+     },
+     "refresh_seconds": {
+      "type": "number",
+      "description": "Refresh interval in seconds (default 300, minimum 30). Refresh only runs while the artifact has recent viewers."
+     }
+    },
+    "required": [
+     "artifact_id",
+     "name",
+     "kind"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__remove_artifact_data_source",
+   "description": "Detach a data source.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "source_id": {
+      "type": "string",
+      "description": "Source id"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "source_id"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__delete_live_artifact",
+   "description": "Soft-delete an artifact (cleanup task purges after 30d). Pass purge_now=true to drop it immediately.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "purge_now": {
+      "type": "boolean",
+      "description": "Skip soft-delete and remove immediately"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__list_live_artifacts",
+   "description": "List all live artifacts in the current workspace.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__get_live_artifact",
+   "description": "Read the full pipeline spec of one artifact in the current workspace. Pass `slug` (preferred) or `id`. Returns the artifact metadata together with its current `sources`, `transforms`, `widgets`, `exports`, and the active version body (`html_template`, `css`). Use this BEFORE `art_toolbox_validate` when validating an existing artifact — feed the returned arrays back to the validator verbatim. Returns `{ error: \"not found\" }` when slug/id does not resolve in the workspace.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "slug": {
+      "type": "string",
+      "description": "Artifact slug (preferred — stable, user-facing)"
+     },
+     "id": {
+      "type": "string",
+      "description": "Artifact UUID (alternative to slug)"
+     }
+    },
+    "required": []
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__refresh_live_artifact",
+   "description": "Force-refresh all sources of an artifact.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Artifact id"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__add_artifact_transform",
+   "description": "Attach a toolbox transform to an artifact. The transform runs at render time over the named upstream source/transform output. Use art_toolbox_search to find a transform id.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "name": {
+      "type": "string",
+      "description": "Unique transform name (data-bus key). Must be a valid identifier."
+     },
+     "tool_id": {
+      "type": "string",
+      "description": "Toolbox transform id, e.g. `art_transform_group_count`."
+     },
+     "input_name": {
+      "type": "string",
+      "description": "Upstream source or transform name to feed in."
+     },
+     "params": {
+      "type": "object",
+      "description": "Transform-specific parameters."
+     },
+     "position": {
+      "type": "number",
+      "description": "Lower runs earlier. Default 0."
+     }
+    },
+    "required": [
+     "artifact_id",
+     "name",
+     "tool_id",
+     "input_name"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__remove_artifact_transform",
+   "description": "Detach a transform by name.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "name": {
+      "type": "string",
+      "description": "Transform name to remove"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "name"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__add_artifact_widget",
+   "description": "Attach a toolbox widget instance. The widget renders into a `<x-widget id=\"<slot>\"/>` placeholder in the template, or into the default CSS-grid layout when no template is set. `bind` maps widget param names to data-bus paths like `\"issues.items\"`.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "slot": {
+      "type": "string",
+      "description": "Unique slot id (matches `<x-widget id=\"...\"/>`). Pattern [a-zA-Z0-9_-]+."
+     },
+     "tool_id": {
+      "type": "string",
+      "description": "Toolbox widget id, e.g. `art_widget_table`."
+     },
+     "bind": {
+      "type": "object",
+      "description": "Map of widget-param-name → data-bus path, e.g. `{ rows: \"issues.items\" }`."
+     },
+     "params": {
+      "type": "object",
+      "description": "Static widget params merged with resolved binds. Set `span` (1-4) to influence the default layout column span."
+     },
+     "position": {
+      "type": "number",
+      "description": "Order in the default layout. Default 0."
+     }
+    },
+    "required": [
+     "artifact_id",
+     "slot",
+     "tool_id"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__remove_artifact_widget",
+   "description": "Detach a widget by slot.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "slot": {
+      "type": "string",
+      "description": "Widget slot to remove"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "slot"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__add_artifact_export",
+   "description": "Register a download exporter on an artifact. Exposes `GET /a/:slug/export/<export_id>`; data is built fresh from sources + transforms on every request. `bind` maps the exporter's param names to data-bus paths.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "export_id": {
+      "type": "string",
+      "description": "Public id used in the URL. Pattern [a-zA-Z0-9_-]+."
+     },
+     "tool_id": {
+      "type": "string",
+      "description": "Toolbox export id, e.g. `art_export_csv`."
+     },
+     "bind": {
+      "type": "object",
+      "description": "Map of export-param-name → data-bus path, e.g. `{ rows: \"issues.items\" }`."
+     },
+     "params": {
+      "type": "object",
+      "description": "Static params merged with resolved binds (filename, columns, etc)."
+     }
+    },
+    "required": [
+     "artifact_id",
+     "export_id",
+     "tool_id"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts__remove_artifact_export",
+   "description": "Remove a registered export by public id.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "artifact_id": {
+      "type": "string",
+      "description": "Artifact id"
+     },
+     "export_id": {
+      "type": "string",
+      "description": "Public export id"
+     }
+    },
+    "required": [
+     "artifact_id",
+     "export_id"
+    ]
+   },
+   "toolId": "artifacts",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts_toolbox__list",
+   "description": "List artifact-toolbox tools (collectors, transforms, widgets, exporters) as a compact one-line-per-tool index. Optional `family` filter. Pair with `art_toolbox_describe` to get parameters / examples once you have a candidate id.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "family": {
+      "type": "string",
+      "description": "Optional family filter: collect | transform | widget | export.",
+      "enum": [
+       "collect",
+       "transform",
+       "widget",
+       "export"
+      ]
+     }
+    },
+    "required": []
+   },
+   "toolId": "artifacts_toolbox",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts_toolbox__search",
+   "description": "Search the toolbox by free-form query (substring + keyword match against id + description + keywords). Returns up to `k` ranked entries. Use this before authoring a pipeline so you do not invent tool ids that do not exist.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Free-form query."
+     },
+     "k": {
+      "type": "number",
+      "description": "Max results.",
+      "default": 8
+     }
+    },
+    "required": [
+     "query"
+    ]
+   },
+   "toolId": "artifacts_toolbox",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts_toolbox__describe",
+   "description": "Get the full manifest for one toolbox tool: parameter schema, return shape, worked examples, default permission tier, common gotchas. Call after `art_toolbox_search` narrows the candidate down to one.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Tool id to describe."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "toolId": "artifacts_toolbox",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts_toolbox__design",
+   "description": "Get the house design brief for a hand-authored artifact: the product palette, the type scale, layout rules, and what the artifact host enforces (self-contained, no CDN). Call it BEFORE writing `html_template` or `css` by hand — an artifact built without it comes out looking like a generic default page. Not needed for toolbox-only artifacts (sources + widgets), which render through the shared grid.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "toolId": "artifacts_toolbox",
+   "module": "artifacts"
+  },
+  {
+   "name": "artifacts_toolbox__validate",
+   "description": "Dry-run a pipeline spec (sources only in Phase 1) against the registry: checks tool ids exist, required parameters present, types match, source names unique. Returns `{ ok, errors[], warnings[] }`. Call before `create_live_artifact` / `update_live_artifact`.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "sources": {
+      "type": "array",
+      "description": "Array of `{ name, toolId, params, refreshSeconds? }`.",
+      "items": {
+       "type": "object"
+      }
+     },
+     "transforms": {
+      "type": "array",
+      "description": "Array of `{ name, toolId, inputName, params, position? }`.",
+      "items": {
+       "type": "object"
+      }
+     },
+     "widgets": {
+      "type": "array",
+      "description": "Array of `{ slot, toolId, bind: { paramName: dataBusPath }, params?, position? }`.",
+      "items": {
+       "type": "object"
+      }
+     },
+     "exports": {
+      "type": "array",
+      "description": "Array of `{ exportId, toolId, bind, params? }`.",
+      "items": {
+       "type": "object"
+      }
+     }
+    },
+    "required": [
+     "sources"
+    ]
+   },
+   "toolId": "artifacts_toolbox",
+   "module": "artifacts"
   },
   {
    "name": "documents__list_documents",

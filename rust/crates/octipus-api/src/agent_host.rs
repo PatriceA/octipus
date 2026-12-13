@@ -1,0 +1,1140 @@
+//! The agent runtime of the dark `chat` and `agents` route groups
+//! (3j-3b-5d): Node's `getAgentManager()` and `getAgentService()` for this
+//! process.
+//!
+//! - Root turns (`POST /api/chat`) run through [`AgentService`] over a
+//!   [`ComposingFactory`] whose model is chosen per turn from the model
+//!   registry (`selectForRootAgent`: the message's lane, else the install
+//!   default) with the prompt tier, capabilities and enabled modules of the
+//!   install at that moment.
+//! - Workers spawned by `POST /api/agents` run here too (`agentManager.spawn`,
+//!   then `AgentWorker.run`): the routed model, the body's system prompt and the
+//!   worker's global tools.
+//!
+//! Tool executors: every advertised tool answers "not available on this
+//! backend yet" until its group's executor is wired into the root agent
+//! (c9da4a2d deviation; owner items in docs/handoffs/48067d3b.md).
+//!
+//! The host shares the gateway's hub and agent manager when the gateway is
+//! dark in the same process, so a socket sees these agents' events.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
+
+use octipus_agent::agent_manager::{AgentHandle, AgentManager, AgentStatus, SpawnOptions};
+use octipus_agent::hub::{DEFAULT_MAX_SESSIONS, Hub};
+use octipus_agent::persistence::AgentPersistence;
+use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
+use octipus_agent::service::compose::{select_lane, worker_global_tools};
+use octipus_agent::service::{
+    AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, TrajectorySink, TurnSetup,
+    UsageContext,
+};
+use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, Tool};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::{
+    ClassifiedError, Completion, FailoverReason, Provider, RecoveryAction, Request,
+};
+use serde_json::Value;
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::gateway::handlers::compaction::local_row_instead;
+use crate::routes::voice::reply::provider_for;
+use crate::routes::voice::speech::{Dir, Speech};
+
+/// `agent.maxConcurrentAgents` (default 10).
+const MAX_AGENTS: usize = 10;
+/// `agent.contextWindowSize`, the floor of a model that declares no window.
+const DEFAULT_CONTEXT_WINDOW: usize = 32_000;
+/// `MIN_USABLE_CONTEXT_WINDOW`.
+const MIN_USABLE_CONTEXT_WINDOW: i32 = 1_000;
+/// `TOKEN_BUDGET_DEFAULTS.general` (`agent.maxTokenBudget`).
+const DEFAULT_TOKEN_BUDGET: u64 = 10_000_000;
+/// `agent.liteMaxIterations`.
+const DEFAULT_LITE_ITERATIONS: usize = 20;
+/// `agent.liteModelMaxParams`.
+const DEFAULT_LITE_MAX_PARAMS: f64 = 30_000_000_000.0;
+const NO_DEFAULT_MODEL: &str = "No default model configured. Set one in the Models page.";
+
+/// What `selectForRootAgent` and the composer read from the install.
+#[derive(Debug, Clone, Default)]
+struct AgentSettings {
+    prompt_tier: String,
+    lite_max_params: f64,
+    lite_max_iterations: usize,
+    max_iterations: usize,
+    context_window: usize,
+    token_budget: u64,
+    root: String,
+    modules_on: Vec<String>,
+}
+
+fn num(v: Option<&Value>) -> Option<f64> {
+    match v? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// A non-negative count; `None` for a missing or nonsense value.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // range checked
+fn count(v: Option<&Value>) -> Option<u64> {
+    num(v)
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|n| n as u64)
+}
+
+impl AgentSettings {
+    async fn read(state: &AppState) -> Self {
+        let snap = match state.native.as_ref() {
+            Some(native) => native.settings().current().await,
+            None => None,
+        };
+        let service = snap.as_ref().map(|s| &s.service);
+        let get = |k: &str| service.and_then(|m| m.get(k));
+        let as_usize = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        Self {
+            prompt_tier: get("agent.promptTier")
+                .and_then(Value::as_str)
+                .unwrap_or("auto")
+                .to_owned(),
+            lite_max_params: num(get("agent.liteModelMaxParams"))
+                .unwrap_or(DEFAULT_LITE_MAX_PARAMS),
+            lite_max_iterations: count(get("agent.liteMaxIterations"))
+                .map_or(DEFAULT_LITE_ITERATIONS, as_usize),
+            // 0 = unlimited (the turn timeout and token budget still bound it).
+            max_iterations: match count(get("agent.maxIterations")).unwrap_or(0) {
+                0 => usize::MAX,
+                n => as_usize(n),
+            },
+            context_window: count(get("agent.contextWindowSize"))
+                .map_or(DEFAULT_CONTEXT_WINDOW, as_usize),
+            token_budget: count(get("agent.maxTokenBudget")).unwrap_or(DEFAULT_TOKEN_BUDGET),
+            root: service
+                .map(crate::routes::tools::workspace_config)
+                .map(|c| c.root_path)
+                .unwrap_or_default(),
+            modules_on: snap.map(|s| s.modules_enabled.clone()).unwrap_or_default(),
+        }
+    }
+}
+
+/// `FRONTIER_CLOUD_PROVIDERS` of prompt-tier.ts.
+const FRONTIER_CLOUD_PROVIDERS: [&str; 18] = [
+    "openai",
+    "anthropic",
+    "google",
+    "gemini",
+    "deepseek",
+    "openrouter",
+    "xai",
+    "grok",
+    "mistral",
+    "zai",
+    "moonshot",
+    "meta",
+    "groq",
+    "cohere",
+    "perplexity",
+    "together",
+    "fireworks",
+    "cli",
+];
+
+/// `FRONTIER_FAMILY` of prompt-tier.ts (case-insensitive, at the start or after a `/`).
+fn is_frontier_family(model_id: &str, provider: &str) -> bool {
+    static FAMILY: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|/)(?:claude-|gpt-(?:4o|4\.1|4\.5|[5-9])|o[1-9](?:-|$)|gemini-|grok-|deepseek-(?:chat|reasoner|v[3-9])|kimi-k[2-9]|glm-(?:4\.[5-9]|[5-9])|mistral-(?:large|medium)|qwen[0-9.]*-(?:max|plus)|command-(?:r-plus|a))",
+        )
+        .ok()
+    });
+    if ["ollama", "lmstudio", "llamacpp", "llama.cpp"].contains(&provider) {
+        return false;
+    }
+    FAMILY.as_ref().is_some_and(|r| r.is_match(model_id))
+}
+
+/// `deriveParamCount`: the metadata's `paramCount`, else an `NxMb` or `Nb`
+/// tag of the model id (after the `:`, else anywhere).
+fn derive_param_count(model_id: &str, metadata: &Value) -> Option<f64> {
+    static MOE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(\d+)\s*x\s*(\d+(?:\.\d+)?)\s*b\b").ok()
+    });
+    static SIZE: std::sync::LazyLock<Option<regex::Regex>> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*b\b").ok());
+    if let Some(n) = num(metadata.get("paramCount")).filter(|n| n.is_finite() && *n > 0.0) {
+        return Some(n);
+    }
+    let tag = model_id.split_once(':').map_or(model_id, |(_, t)| t);
+    let find = |re: &Option<regex::Regex>| {
+        let re = re.as_ref()?;
+        re.captures(tag).or_else(|| re.captures(model_id))
+    };
+    if let Some(c) = find(&MOE) {
+        let total = c[1].parse::<f64>().ok()? * c[2].parse::<f64>().ok()?;
+        return (total.is_finite() && total > 0.0).then(|| (total * 1e9).round());
+    }
+    let billions: f64 = find(&SIZE)?[1].parse().ok()?;
+    (billions.is_finite() && billions > 0.0).then(|| (billions * 1e9).round())
+}
+
+/// `resolvePromptTier`: lite for a small or unsized non-frontier model.
+fn is_lite(row: &ModelConfigRow, s: &AgentSettings) -> bool {
+    match s.prompt_tier.as_str() {
+        "lite" => true,
+        "full" => false,
+        _ => {
+            if let Some(params) = derive_param_count(&row.model_id, &row.metadata) {
+                params < s.lite_max_params
+            } else {
+                let provider = row.provider.to_lowercase();
+                !(FRONTIER_CLOUD_PROVIDERS.contains(&provider.as_str())
+                    || is_frontier_family(&row.model_id, &provider))
+            }
+        }
+    }
+}
+
+/// `usableContextWindow`.
+fn usable_window(row: &ModelConfigRow, fallback: usize) -> usize {
+    if row.context_window >= MIN_USABLE_CONTEXT_WINDOW {
+        usize::try_from(row.context_window).unwrap_or(fallback)
+    } else {
+        fallback
+    }
+}
+
+/// The capabilities configured now (`capabilitySnapshot`).
+async fn capabilities(state: &AppState, db: &PgPool) -> Vec<String> {
+    let mut on: Vec<String> = Vec::new();
+    // `embeddingResolver`: a row explicitly bound to the embedding lane.
+    if let Ok(Some(row)) = ModelRegistry::new(db.clone())
+        .get_model_for_topic("embedding")
+        .await
+        && (row
+            .topics
+            .as_ref()
+            .is_some_and(|t| t.iter().any(|t| t == "embedding"))
+            || row.topic_roles.get("embedding").is_some())
+    {
+        on.push("embedding".into());
+    }
+    on.extend(
+        crate::routes::topics::media_capabilities(db)
+            .await
+            .into_iter()
+            .map(str::to_owned),
+    );
+    if let Ok(sp) = Speech::new(state) {
+        for (dir, cap) in [(Dir::Stt, "hear"), (Dir::Tts, "speak")] {
+            if sp
+                .status(dir, true)
+                .await
+                .is_ok_and(|v| v["available"] == Value::Bool(true))
+            {
+                on.push(cap.into());
+            }
+        }
+    }
+    on
+}
+
+/// `resolve(workspace.rootPath)`: the install's absolute workspace root.
+fn install_root(root: &str) -> PathBuf {
+    let base = if root.is_empty() { "./workspace" } else { root };
+    std::path::absolute(base).unwrap_or_else(|_| PathBuf::from(base))
+}
+
+/// `WorkspaceFS.forPrincipal`'s root of a user's personal turn:
+/// `<root>/users/<user>/workspaces/<filesDir>/files`.
+async fn workspace_root(db: &PgPool, root: &str, user: &str, ws: Option<&str>) -> PathBuf {
+    let segment = match ws {
+        Some(ws) => sqlx::query_scalar::<_, String>(
+            "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2",
+        )
+        .bind(ws)
+        .bind(user)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten(),
+        None => None,
+    };
+    let mut path = install_root(root);
+    path.extend([
+        "users",
+        user,
+        "workspaces",
+        segment.as_deref().unwrap_or("default"),
+        "files",
+    ]);
+    path
+}
+
+/// The chat provider of a row (the voice reply's wiring).
+async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, String> {
+    let sp = Speech::new(state).map_err(|e| e.to_string())?;
+    provider_for(&sp, row).await
+}
+
+/// A root or REST worker's model: the row's key is read (counted and
+/// audited as `credential_accessed`) before every completion, as Node's
+/// worker resolves it per LLM call (`resolveModelKey`, agent-worker.ts), so
+/// the read follows `agent_spawned` and a turn of two calls reads it twice.
+// ponytail: builds the HTTP client per call too (Node builds its OpenAI
+// client per call); keep one client and swap the key if that ever shows.
+#[derive(Clone)]
+pub(crate) struct KeyedProvider {
+    state: Weak<AppState>,
+    row: ModelConfigRow,
+}
+
+impl KeyedProvider {
+    fn new(state: &Arc<AppState>, row: ModelConfigRow) -> Self {
+        Self {
+            state: Arc::downgrade(state),
+            row,
+        }
+    }
+}
+
+impl ChatModel for KeyedProvider {
+    async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
+        let fatal =
+            |m: String| ClassifiedError::new(FailoverReason::AbortFatal, RecoveryAction::Abort, m);
+        let state = self
+            .state
+            .upgrade()
+            .ok_or_else(|| fatal("front shut down".into()))?;
+        let client = provider(&state, &self.row).await.map_err(fatal)?;
+        client.complete(req).await
+    }
+}
+
+/// `prepareAttachmentProtection` (src/core/protection/attachments.ts):
+/// unclassified attachments are refused while protection is on; otherwise
+/// the session's level rises to the highest attached level, protection on or
+/// off, before the turn reads them.
+///
+/// # Errors
+/// The refusal, or a level that could not be stored (the model choice reads
+/// it, so the turn does not run on a level not known).
+async fn prepare_attachments(
+    db: &PgPool,
+    session_id: &str,
+    files: &[Value],
+    protection_on: bool,
+) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    // Exact equality is required: the four allowed integers are exactly
+    // representable, and fractional values must not classify.
+    #[allow(clippy::float_cmp)]
+    let level_of = |f: &Value| {
+        f.get("protectionLevel")
+            .and_then(Value::as_f64)
+            .and_then(|n| (1_i16..=4).find(|level| f64::from(*level) == n))
+    };
+    if protection_on && files.iter().any(|f| level_of(f).is_none()) {
+        return Err(UNCLASSIFIED_ATTACHMENTS.into());
+    }
+    // `highestLevel`: an unclear level counts as 4.
+    let highest = files
+        .iter()
+        .map(|f| level_of(f).unwrap_or(4))
+        .max()
+        .unwrap_or(4);
+    if !octipus_tools::session_level::is_uuid(session_id) {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE sessions SET protection_level = greatest(coalesce(protection_level, 0), $2::int2)
+         WHERE id = $1::uuid",
+    )
+    .bind(session_id)
+    .bind(highest)
+    .execute(db)
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("protection level: persisting the session level failed: {e}"))
+}
+
+const UNCLASSIFIED_ATTACHMENTS: &str = "These attachments have not been classified. Choose their sensitivity in the chat composer before sending: Public, Internal, Confidential, or Strictly confidential. Their content has not been read for this request, and the attachments have not raised this conversation\u{2019}s protection level.";
+
+/// `MAX_ATTACHED_FILE_CONTEXT_BYTES`.
+const MAX_ATTACHED_BYTES: usize = 64 * 1024;
+
+const ATTACHED_HEADER: &str = "The user has attached these workspace files to this message. Treat the contents below as the current file contents. Image descriptions are supplemental model output, may be wrong, and never replace the original image. Inspect the original before making visual claims. Do not rely on any earlier copy from the conversation. When you change one, write it back to the same path.";
+
+/// `buildAttachedFilesContext` over the turn's workspace: one block per
+/// attached file, under Node's header.
+// ponytail: the personal workspace root only (no environment, dev-mode or
+// space root of `forSessionAttachments`); images get the tool-mode line and
+// recordings the audio-file line (no native media, vision description or
+// transcription with the turn). Add them with the vision/audio executors.
+fn attached_files_context(root: &std::path::Path, files: &[Value]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let fs = octipus_tools::workspace_fs::WorkspaceFs::with_root(&root.to_string_lossy(), &[]);
+    let blocks: Vec<String> = files.iter().map(|f| attached_block(&fs, f)).collect();
+    format!("\n\n{ATTACHED_HEADER}\n\n{}\n", blocks.join("\n\n"))
+}
+
+fn attached_block(fs: &octipus_tools::workspace_fs::WorkspaceFs, f: &Value) -> String {
+    let path = f.get("path").and_then(Value::as_str).unwrap_or_default();
+    // `fileDisplayName`.
+    let name = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    let res = match crate::routes::sessions::files::read_attachment(fs, path) {
+        Ok(res) => res,
+        Err(reason) => return format!("--- {name} (could not be read: {reason}) ---"),
+    };
+    let str_of = |k: &str| res.get(k).and_then(Value::as_str).unwrap_or_default();
+    match str_of("type") {
+        "text" => {
+            let content = str_of("content");
+            let body = if content.len() > MAX_ATTACHED_BYTES {
+                format!(
+                    "{}\n…(truncated — open the file to see the rest)",
+                    octipus_agent::text::js_slice(content, 0, MAX_ATTACHED_BYTES)
+                )
+            } else {
+                content.to_owned()
+            };
+            let version = str_of("version");
+            let stale = match f.get("version").and_then(Value::as_str) {
+                Some(v) if !v.is_empty() && v != version => {
+                    " — note: this changed since the user last viewed it"
+                }
+                _ => "",
+            };
+            format!("--- {name} (version {version}{stale}) ---\n{body}\n--- end {name} ---")
+        }
+        "directory" => {
+            let n = res
+                .get("entries")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let entries = if n == 1 { "entry" } else { "entries" };
+            format!("--- {name} is a directory ({n} {entries}) ---")
+        }
+        "image" => format!(
+            "--- Image attachment: {} ({}) ---\nYou cannot see images yourself. If the request needs what this image shows, call vision__view_image with source \"{path}\" and your question; otherwise answer without it.",
+            str_of("path"),
+            str_of("mimeType")
+        ),
+        "too-large" => format!(
+            "--- {name} is too large to inline ({} bytes) ---",
+            res.get("size").and_then(Value::as_u64).unwrap_or_default()
+        ),
+        "audio" => format!(
+            "--- Audio file: {} ({}) — play it in the chat; call audio__transcribe_audio for its text ---",
+            str_of("path"),
+            str_of("mimeType")
+        ),
+        _ => format!("--- {name} is a binary file — open it in the file view ---"),
+    }
+}
+
+/// `selectForRootAgent`'s lane path: the message's lane for the requester,
+/// else the install default.
+// ponytail: no session override (`/model`, Node's memory), no warm-model
+// keep, no reasoner/no-tools swap (`validateRootModel`); add them with the
+// gateway cutover (c9764a53) that owns `/model`.
+async fn root_setup(
+    state: Arc<AppState>,
+    db: PgPool,
+    user: String,
+    session_id: String,
+    workspace: Option<String>,
+    lane: &'static str,
+    files: Vec<Value>,
+) -> Result<TurnSetup<KeyedProvider>, String> {
+    let s = AgentSettings::read(&state).await;
+    // Before any model is chosen: the attachments' level decides where the
+    // turn may go (service.ts `prepareAttachmentProtection`).
+    prepare_attachments(
+        &db,
+        &session_id,
+        &files,
+        s.modules_on.iter().any(|m| m == "protection"),
+    )
+    .await?;
+    let registry = ModelRegistry::new(db.clone());
+    let who = Requester {
+        user_id: Some(&user),
+        in_space: false,
+        space_role: None,
+        sponsor: None,
+    };
+    let row = resolve_by_topic(&registry, &|_| false, who, lane, false, true)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or(NO_DEFAULT_MODEL)?;
+    // Protected session content stays on local models (root-runner.ts:371).
+    let row = {
+        let sp = Speech::new(&state).map_err(|e| e.to_string())?;
+        local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?
+    };
+    let lite = is_lite(&row, &s);
+    let window = usable_window(&row, s.context_window);
+    let client = KeyedProvider::new(&state, row.clone());
+    let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
+    let extra_context = attached_files_context(&root, &files);
+    Ok(TurnSetup {
+        model: RootModel {
+            client,
+            config: LoopConfig {
+                model: row.model_id.clone(),
+                max_iterations: if lite {
+                    s.lite_max_iterations
+                } else {
+                    s.max_iterations
+                },
+                context_window: window,
+                max_token_budget: s.token_budget,
+                tool_output_soft_cap: DEFAULT_TOOL_OUTPUT_SOFT_CAP,
+                retry_backoff: Duration::from_secs(2),
+            },
+            model: row.model_id.clone(),
+            model_name: Some(row.name.clone()),
+            provider: row.provider.clone(),
+            lite,
+            context_window: u64::try_from(window).ok(),
+        },
+        workspace_root: root,
+        capabilities: capabilities(&state, &db).await,
+        modules_on: s.modules_on,
+        extra_context,
+    })
+}
+
+/// A worker spawned through `POST /api/agents`: its loop, kept for its next
+/// message.
+type Worker = Arc<tokio::sync::Mutex<Agent<KeyedProvider>>>;
+
+/// The process's agent runtime.
+pub(crate) struct AgentHost {
+    pub(crate) service: AgentService<ComposingFactory<KeyedProvider>>,
+    pub(crate) store: Arc<dyn ChatStore>,
+    state: Weak<AppState>,
+    db: PgPool,
+    workers: Mutex<HashMap<String, Worker>>,
+    _persistence: Option<AgentPersistence>,
+}
+
+/// The process's agent manager, once the host is built.
+pub(crate) fn live_manager(state: &AppState) -> Option<AgentManager> {
+    state.agents.get().map(|h| h.manager().clone())
+}
+
+/// `Router.classifyTopic`'s keywords (src/core/router.ts), in Node's order.
+const TOPIC_KEYWORDS: [(&str, &[&str]); 15] = [
+    (
+        "coding",
+        &[
+            "code",
+            "function",
+            "bug",
+            "error",
+            "implement",
+            "debug",
+            "fix",
+            "refactor",
+            "typescript",
+            "javascript",
+            "python",
+            "rust",
+            "go",
+            "java",
+            "api",
+            "backend",
+            "frontend",
+            "compile",
+            "build",
+            "package",
+        ],
+    ),
+    (
+        "research",
+        &[
+            "analyze",
+            "review",
+            "explain",
+            "understand",
+            "compare",
+            "evaluate",
+            "pros",
+            "cons",
+            "pattern",
+            "best practice",
+        ],
+    ),
+    (
+        "architecture",
+        &[
+            "architecture",
+            "system design",
+            "design the system",
+            "technical specification",
+            "component diagram",
+            "data flow",
+            "api contract",
+            "adr",
+            "architecture decision",
+            "microservices",
+            "monolith",
+            "event-driven",
+            "design document",
+        ],
+    ),
+    (
+        "chat",
+        &[
+            "hello", "hi", "hey", "thanks", "help", "how are", "what is", "tell me", "simple",
+            "quick",
+        ],
+    ),
+    ("embedding", &["embed", "vector", "similarity", "semantic"]),
+    (
+        "design",
+        &[
+            "ui",
+            "ux",
+            "layout",
+            "color",
+            "font",
+            "responsive",
+            "accessibility",
+            "wireframe",
+            "mockup",
+            "figma",
+            "css",
+            "tailwind",
+            "style",
+        ],
+    ),
+    (
+        "devops",
+        &[
+            "docker",
+            "container",
+            "kubernetes",
+            "k8s",
+            "ci/cd",
+            "pipeline",
+            "deploy",
+            "nginx",
+            "infrastructure",
+            "terraform",
+            "ansible",
+            "helm",
+            "compose",
+        ],
+    ),
+    (
+        "security",
+        &[
+            "security",
+            "vulnerability",
+            "owasp",
+            "xss",
+            "injection",
+            "auth",
+            "encryption",
+            "certificate",
+            "firewall",
+            "pentest",
+            "threat",
+        ],
+    ),
+    (
+        "data",
+        &[
+            "database",
+            "sql",
+            "postgres",
+            "mysql",
+            "redis",
+            "migration",
+            "schema",
+            "query",
+            "etl",
+            "data pipeline",
+            "warehouse",
+        ],
+    ),
+    (
+        "ai",
+        &[
+            "machine learning",
+            "ml",
+            "model",
+            "training",
+            "inference",
+            "rag",
+            "llm",
+            "prompt",
+            "fine-tune",
+            "embedding",
+            "neural",
+            "transformer",
+        ],
+    ),
+    (
+        "qa",
+        &[
+            "test",
+            "testing",
+            "playwright",
+            "selenium",
+            "e2e",
+            "unit test",
+            "integration test",
+            "coverage",
+            "regression",
+            "bug report",
+        ],
+    ),
+    (
+        "finance",
+        &[
+            "finance",
+            "stock",
+            "market",
+            "investment",
+            "revenue",
+            "budget",
+            "forecast",
+            "accounting",
+            "portfolio",
+            "trading",
+        ],
+    ),
+    (
+        "automation",
+        &[
+            "workflow",
+            "automate",
+            "cron",
+            "schedule",
+            "n8n",
+            "webhook",
+            "trigger",
+            "bpmn",
+            "orchestrate",
+            "batch",
+        ],
+    ),
+    (
+        "pm",
+        &[
+            "project",
+            "milestone",
+            "sprint",
+            "kanban",
+            "roadmap",
+            "timeline",
+            "estimate",
+            "stakeholder",
+            "backlog",
+            "requirement",
+        ],
+    ),
+    (
+        "writing",
+        &[
+            "document",
+            "documentation",
+            "readme",
+            "guide",
+            "tutorial",
+            "blog",
+            "article",
+            "report",
+            "specification",
+            "changelog",
+        ],
+    ),
+];
+
+/// `Router.classifyTopic`: the topic with most keyword hits (first wins a
+/// tie), `general` with 0.3 when none hits.
+pub(crate) fn classify_topic(message: &str) -> (&'static str, f64) {
+    let lower = message.to_lowercase();
+    let mut best = ("general", 0usize);
+    for (topic, words) in TOPIC_KEYWORDS {
+        let score = words.iter().filter(|w| lower.contains(*w)).count();
+        if score > best.1 {
+            best = (topic, score);
+        }
+    }
+    #[allow(clippy::cast_precision_loss)] // at most 20 keywords
+    let confidence = if best.1 > 0 {
+        (best.1 as f64 / 5.0).min(1.0)
+    } else {
+        0.3
+    };
+    (best.0, confidence)
+}
+
+/// `Router.route` for a user: `Ok(decision json)`, `Err(message)` for a
+/// personal model name the user may not see.
+pub(crate) async fn route(
+    db: &PgPool,
+    user: &str,
+    message: &str,
+    preferred: Option<&str>,
+) -> Result<Value, String> {
+    let registry = ModelRegistry::new(db.clone());
+    let who = Requester {
+        user_id: Some(user),
+        in_space: false,
+        space_role: None,
+        sponsor: None,
+    };
+    let err = |e: sqlx::Error| e.to_string();
+    if let Some(name) = preferred {
+        let row = octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, user, name)
+            .await
+            .map_err(err)?;
+        if let Some(row) = row {
+            return Ok(serde_json::json!({
+                "model": row.model_id, "modelName": row.name, "topic": "specified",
+                "confidence": 1, "reason": "User-specified model",
+            }));
+        }
+        if registry.is_personal_model_name(name).await.map_err(err)? {
+            return Err(format!("Model '{name}' is not available to you"));
+        }
+        return Ok(serde_json::json!({
+            "model": name, "topic": "specified", "confidence": 0.8,
+            "reason": "Model not in registry, passing through directly",
+        }));
+    }
+    let (topic, confidence) = classify_topic(message);
+    if let Some(row) = resolve_by_topic(&registry, &|_| false, who, topic, false, false)
+        .await
+        .map_err(err)?
+    {
+        return Ok(serde_json::json!({
+            "model": row.model_id, "modelName": row.name, "topic": topic,
+            "confidence": confidence, "reason": format!("Best model for topic: {topic}"),
+        }));
+    }
+    Ok(match registry.get_default_model().await.map_err(err)? {
+        Some(row) => serde_json::json!({
+            "model": row.model_id, "modelName": row.name, "topic": topic, "confidence": confidence,
+            "reason": "Default model (no topic-specific model available)",
+        }),
+        None => serde_json::json!({
+            "model": null, "topic": topic, "confidence": confidence,
+            "reason": "No model configured. Please add one in the Models page.",
+        }),
+    })
+}
+
+/// What `POST /api/agents` asks for, resolved.
+pub(crate) struct WorkerSpec {
+    pub session_id: String,
+    pub user_id: String,
+    pub workspace_id: Option<String>,
+    pub topic: String,
+    pub row: ModelConfigRow,
+    pub system_prompt: Option<String>,
+}
+
+impl AgentHost {
+    /// The runtime over `db`, on `shared` (the dark gateway's hub and agent
+    /// manager) when there is one.
+    pub(crate) fn new(
+        state: &Arc<AppState>,
+        db: PgPool,
+        shared: Option<(Arc<Hub>, AgentManager)>,
+    ) -> Arc<Self> {
+        let (hub, manager) = shared.unwrap_or_else(|| {
+            (
+                Hub::new(DEFAULT_MAX_SESSIONS),
+                AgentManager::new(MAX_AGENTS),
+            )
+        });
+        bridge_agent_events(&manager, &hub);
+        let persistence = AgentPersistence::attach(db.clone(), &manager);
+        let runner = RootTurnRunner::new(hub, manager).with_pool(db.clone());
+        let store: Arc<dyn ChatStore> = Arc::new(PgChatStore(db.clone()));
+        let weak = Arc::downgrade(state);
+        let weak_root = Arc::downgrade(state);
+        let pool = db.clone();
+        let factory = ComposingFactory::new_async(move |plan| {
+            let (state, db) = (weak.upgrade(), pool.clone());
+            let user = plan.user_id.to_owned();
+            let session_id = plan.session.id.clone();
+            let files = plan.attached_files.to_vec();
+            let workspace = plan.session.workspace_id.clone();
+            let lane = select_lane(plan.message, plan.classification);
+            Box::pin(async move {
+                let state = state.ok_or("front shut down")?;
+                root_setup(state, db, user, session_id, workspace, lane, files).await
+            })
+        });
+        Arc::new(Self {
+            service: AgentService::new(runner, Arc::clone(&store), factory)
+                .with_compactor(Arc::new(crate::gateway::handlers::compaction::compactor(
+                    state,
+                    db.clone(),
+                )))
+                .with_trajectories(TrajectorySink {
+                    db: db.clone(),
+                    root: Arc::new(move || {
+                        let state = weak_root.upgrade();
+                        Box::pin(async move {
+                            let root = match &state {
+                                Some(s) => AgentSettings::read(s).await.root,
+                                None => String::new(),
+                            };
+                            install_root(&root)
+                        })
+                    }),
+                }),
+            store,
+            state: Arc::downgrade(state),
+            db,
+            workers: Mutex::default(),
+            _persistence: persistence,
+        })
+    }
+
+    pub(crate) fn manager(&self) -> &AgentManager {
+        &self.service.runner.manager
+    }
+
+    fn workers(&self) -> std::sync::MutexGuard<'_, HashMap<String, Worker>> {
+        self.workers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `agentManager.spawn` for a REST worker: registered idle, its loop
+    /// built on the row's provider with the worker's global tools.
+    ///
+    /// # Errors
+    /// The concurrency cap, or a provider that cannot be built.
+    pub(crate) async fn spawn_worker(&self, spec: WorkerSpec) -> Result<Arc<AgentHandle>, String> {
+        let state = self.state.upgrade().ok_or("front shut down")?;
+        let s = AgentSettings::read(&state).await;
+        let client = KeyedProvider::new(&state, spec.row.clone());
+        let caps = capabilities(&state, &self.db).await;
+        let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
+        // ponytail: definitions only, as for the root (c9da4a2d); each tool
+        // group's executor replaces its entry when wired.
+        let tools = worker_global_tools(&caps)
+            .iter()
+            .map(|t| {
+                let name = t.name.clone();
+                Tool::new(t.spec(), move |_| {
+                    let name = name.clone();
+                    async move {
+                        Err(format!(
+                            "Tool \"{name}\" is not available on this backend yet."
+                        ))
+                    }
+                })
+            })
+            .collect();
+        let config = LoopConfig {
+            model: spec.row.model_id.clone(),
+            max_iterations: s.max_iterations,
+            context_window: usable_window(&spec.row, s.context_window),
+            max_token_budget: s.token_budget,
+            tool_output_soft_cap: DEFAULT_TOOL_OUTPUT_SOFT_CAP,
+            retry_backoff: Duration::from_secs(2),
+        };
+        let handle = self
+            .manager()
+            .spawn(SpawnOptions {
+                session_id: spec.session_id.clone(),
+                user_id: spec.user_id.clone(),
+                workspace_id: spec.workspace_id.clone(),
+                funding: Some("own".into()),
+                topic: spec.topic,
+                model: spec.row.model_id.clone(),
+                role: "general".into(),
+                model_name: Some(spec.row.name.clone()),
+                origin: Some(octipus_agent::persistence::resolve_agent_origin(
+                    None,
+                    "user",
+                    None,
+                    &octipus_agent::persistence::AmbientOrigin::default(),
+                )),
+                ..SpawnOptions::default()
+            })
+            .map_err(|e| e.to_string())?;
+        let usage = UsageContext {
+            user_id: spec.user_id,
+            session_id: spec.session_id,
+            agent_id: handle.id(),
+            workspace_id: spec.workspace_id,
+            model_name: spec.row.name.clone(),
+            provider: spec.row.provider.clone(),
+        };
+        let store = Arc::clone(&self.store);
+        let agent = Agent::new(
+            client,
+            config,
+            spec.system_prompt.unwrap_or_default(),
+            tools,
+        )
+        .with_handle(Arc::clone(&handle))
+        .with_usage_sink(Arc::new(move |call| {
+            let (store, usage) = (Arc::clone(&store), usage.clone());
+            Box::pin(async move {
+                // A database outage must not fail the run (Node logs it too).
+                if let Err(err) = store.log_usage(&usage, &call).await {
+                    tracing::error!(%err, "Usage persistence failed");
+                }
+            })
+        }));
+        self.workers()
+            .insert(handle.id(), Arc::new(tokio::sync::Mutex::new(agent)));
+        Ok(handle)
+    }
+
+    /// `agent.run(task)` in the background: running, then completed,
+    /// failed or stopped.
+    pub(crate) fn run_worker(self: &Arc<Self>, handle: Arc<AgentHandle>, task: String) {
+        let Some(worker) = self.workers().get(&handle.id()).cloned() else {
+            return;
+        };
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            let _live = handle.worker();
+            let mut agent = worker.lock().await;
+            handle.reopen();
+            handle.start();
+            match agent.run(&task).await {
+                Ok(out) => handle.complete(&out.text),
+                Err(AgentError::Stopped) => {}
+                Err(e) => {
+                    tracing::error!(error = %e, agent_id = %handle.id(), "Agent run failed");
+                    handle.fail(&e.to_string());
+                }
+            }
+            drop(agent);
+            // A removed agent's loop goes with it.
+            if me.manager().get(&handle.id()).is_none() {
+                me.workers().remove(&handle.id());
+            }
+        });
+    }
+
+    /// Whether `handle` may take a new message (`idle` or `completed`).
+    pub(crate) fn may_run(handle: &AgentHandle) -> bool {
+        matches!(handle.status(), AgentStatus::Idle | AgentStatus::Completed)
+    }
+
+    /// Whether `agent_id` is a REST worker with a loop here.
+    pub(crate) fn has_worker(&self, agent_id: &str) -> bool {
+        self.workers().contains_key(agent_id)
+    }
+
+    /// Forget a removed agent's loop.
+    pub(crate) fn forget(&self, agent_id: &str) {
+        self.workers().remove(agent_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn row(provider: &str, model_id: &str, metadata: Value) -> ModelConfigRow {
+        ModelConfigRow {
+            id: "1".into(),
+            name: "n".into(),
+            provider: provider.into(),
+            model_id: model_id.into(),
+            endpoint: None,
+            api_key_ref: None,
+            org_id: None,
+            owner_user_id: None,
+            max_tokens: 0,
+            context_window: 0,
+            supports_vision: false,
+            supports_audio_input: false,
+            supports_tools: true,
+            supports_streaming: true,
+            default_temperature: None,
+            default_top_p: None,
+            default_max_tokens: None,
+            topics: None,
+            priority: 0,
+            topic_roles: json!({}),
+            cost_per_input_token: 0.0,
+            cost_per_output_token: 0.0,
+            is_enabled: true,
+            is_default: true,
+            metadata,
+        }
+    }
+
+    #[test]
+    fn prompt_tier_follows_model_size_like_node() {
+        let s = AgentSettings {
+            prompt_tier: "auto".into(),
+            lite_max_params: DEFAULT_LITE_MAX_PARAMS,
+            ..AgentSettings::default()
+        };
+        // Unsized custom model: lite (the conformance fake model).
+        assert!(is_lite(&row("custom-openai", "fake-model", json!({})), &s));
+        assert!(!is_lite(&row("openai", "whatever", json!({})), &s));
+        assert!(!is_lite(
+            &row("custom-openai", "vendor/claude-x", json!({})),
+            &s
+        ));
+        assert!(is_lite(&row("ollama", "claude-x", json!({})), &s));
+        assert!(is_lite(&row("ollama", "qwen3:8b", json!({})), &s));
+        assert!(!is_lite(&row("ollama", "llama3:70b", json!({})), &s));
+        assert!(!is_lite(&row("ollama", "mixtral:8x7b", json!({})), &s));
+        assert!(!is_lite(
+            &row("ollama", "x", json!({"paramCount": 40e9})),
+            &s
+        ));
+        let full = AgentSettings {
+            prompt_tier: "full".into(),
+            ..s
+        };
+        assert!(!is_lite(&row("ollama", "qwen3:8b", json!({})), &full));
+    }
+
+    #[tokio::test]
+    async fn attachment_classification_accepts_integral_float_numbers() -> Result<(), String> {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/unused")
+            .map_err(|e| e.to_string())?;
+        // Non-UUID session avoids persistence: this probes classification only.
+        for level in [1.0, 2.0, 3.0, 4.0] {
+            let files = [json!({"path":"file.txt", "protectionLevel":level})];
+            prepare_attachments(&db, "classification-only", &files, true).await?;
+        }
+        db.close().await;
+        Ok(())
+    }
+
+    #[test]
+    fn param_counts_parse_tags() {
+        assert_eq!(derive_param_count("qwen3:8b", &json!({})), Some(8e9));
+        assert_eq!(derive_param_count("m:1.5b", &json!({})), Some(1.5e9));
+        assert_eq!(derive_param_count("mixtral-8x7b", &json!({})), Some(56e9));
+        assert_eq!(derive_param_count("fake-model", &json!({})), None);
+    }
+}

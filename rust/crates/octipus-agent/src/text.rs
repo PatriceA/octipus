@@ -21,7 +21,8 @@ fn byte_at(s: &str, units: usize) -> usize {
 }
 
 /// `s.slice(start, end)` in JavaScript, for `start <= end`.
-pub(crate) fn js_slice(s: &str, start: usize, end: usize) -> &str {
+#[must_use]
+pub fn js_slice(s: &str, start: usize, end: usize) -> &str {
     let a = byte_at(s, start);
     let b = byte_at(s, end).max(a);
     &s[a..b]

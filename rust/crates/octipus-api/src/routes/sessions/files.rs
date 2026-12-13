@@ -393,6 +393,16 @@ fn read_session_file(fs: &WorkspaceFs, path: &str) -> Result<Result<Value, FileE
     Ok(Ok(Value::Object(ordered)))
 }
 
+/// `readSessionFile` for a turn's attached files: the result, or the
+/// `SessionFileError` (or I/O) message `buildAttachedFilesContext` shows.
+pub(crate) fn read_attachment(fs: &WorkspaceFs, path: &str) -> Result<Value, String> {
+    match read_session_file(fs, path) {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e.2),
+        Err(f) => Err(f.to_string()),
+    }
+}
+
 fn with_etag(body: Value) -> Response {
     let tag = body
         .get("version")

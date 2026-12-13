@@ -62,7 +62,7 @@ struct Factory;
 
 impl RootAgentFactory for Factory {
     type Model = Ok;
-    fn build(&self, _plan: &TurnPlan<'_>) -> Result<RootAgent<Ok>, String> {
+    async fn build(&self, _plan: &TurnPlan<'_>) -> Result<RootAgent<Ok>, String> {
         Result::Ok(RootAgent {
             agent: Agent::new(
                 Ok,
@@ -368,9 +368,9 @@ struct LoggingFactory(Arc<Mutex<Vec<&'static str>>>);
 
 impl RootAgentFactory for LoggingFactory {
     type Model = Ok;
-    fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Ok>, String> {
+    async fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Ok>, String> {
         self.0.lock().unwrap().push("turn-build");
-        Factory.build(plan)
+        Factory.build(plan).await
     }
 }
 

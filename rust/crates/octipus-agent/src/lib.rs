@@ -30,7 +30,8 @@ pub mod service;
 pub mod session_compaction;
 mod steering;
 pub mod swarm;
-mod text;
+pub mod text;
+pub mod trajectories;
 pub mod work_plan;
 
 pub use compaction::{
