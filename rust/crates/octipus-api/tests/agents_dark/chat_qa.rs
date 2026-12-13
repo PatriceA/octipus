@@ -1,0 +1,1136 @@
+//! Chat boundaries use isolated databases and model-free slash commands.
+use super::*;
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn activity_redaction_counts_scoped_reads_and_rejects_foreign_sessions() {
+    use octipus_security::vault::{VaultKeyRow, VaultKeys};
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!("UPDATE agents SET workspace_id = '{WS_A}', error = 'diagnostic fixture value' WHERE id = 'n-a'"),
+    )
+    .await;
+    let master = "diagnostic-test-fixture-master";
+    let keys = VaultKeys::new(master).unwrap();
+    for (owner, scope, ws, name, active, expired) in [
+        (ALICE, "user", None, "duplicate", true, false),
+        (ALICE, "workspace", Some(WS_A), "duplicate", true, false),
+        ("system", "system", None, "provider", true, false),
+        (ALICE, "user", None, "expired", true, true),
+        (ALICE, "user", None, "inactive", false, false),
+        (BOB, "user", None, "other-user", true, false),
+        ("system", "system", None, "federation.identity", true, false),
+    ] {
+        let ct = keys
+            .encrypt_for_row(
+                VaultKeyRow {
+                    scope,
+                    user_id: owner,
+                    workspace_id: ws,
+                },
+                "diagnostic fixture value",
+            )
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO vault (user_id, scope, workspace_id, name, credential_type,
+            encrypted_value, encryption_iv, encryption_auth_tag, key_version, is_active, expires_at)
+            VALUES ($1, $2::vault_scope, $3::uuid, $4, 'api_key', $5, $6, $7, $8, $9,
+                CASE WHEN $10 THEN now() - interval '1 day' ELSE NULL END)",
+        )
+        .bind(owner)
+        .bind(scope)
+        .bind(ws)
+        .bind(name)
+        .bind(ct.encrypted_value)
+        .bind(ct.encryption_iv)
+        .bind(ct.encryption_auth_tag)
+        .bind(ct.key_version)
+        .bind(active)
+        .bind(expired)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let env: Env = [("MASTER_KEY".into(), master.into())].into();
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_dark_groups(vec!["agents".into(), "chat".into()])
+        .with_native(Native::new(pool.clone(), env));
+    let app = router(Arc::new(state));
+    let uri = format!("/api/agents/activity?sessionId={CHAT}");
+    let read_count = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_log WHERE action = 'credential_accessed'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        call(&app, "GET", &uri, Some("bob")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(read_count().await, 0);
+    for multiplier in 1..=2 {
+        let (status, response) = call(&app, "GET", &uri, Some("alice")).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert!(!response.to_string().contains("diagnostic fixture value"));
+        assert!(response.to_string().contains("[REDACTED_CREDENTIAL]"));
+        assert_eq!(read_count().await, multiplier * 3);
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT name, scope::text, coalesce(access_count, '0') FROM vault ORDER BY name, scope",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        for (name, scope, count) in rows {
+            let expected = match (name.as_str(), scope.as_str()) {
+                ("duplicate", "workspace") => multiplier * 2,
+                ("provider", "system") => multiplier,
+                _ => 0,
+            };
+            assert_eq!(count, expected.to_string(), "{name}/{scope}");
+        }
+    }
+    exec(
+        &pool,
+        "UPDATE vault SET encryption_auth_tag = 'invalid' WHERE name = 'provider'",
+    )
+    .await;
+    let (status, response) = call(&app, "GET", &uri, Some("alice")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response["error"],
+        "Agent history unavailable; credential redaction must succeed before diagnostics can be returned"
+    );
+    assert!(!response.to_string().contains("diagnostic fixture value"));
+    pool.close().await;
+    drop(pg);
+}
+
+async fn counts(pool: &PgPool) -> (i64, i64) {
+    sqlx::query_as("SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM messages)")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn empty_session_id_creates_personal_one_shot_session() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    let started = std::time::Instant::now();
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message":"/unknown", "sessionId":"", "oneShot":true, "channel":""}),
+    )
+    .await;
+    eprintln!(
+        "benchmark: isolated model-free chat turn: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["response"]
+            .as_str()
+            .unwrap()
+            .starts_with("Unknown command:")
+    );
+    let id = body["sessionId"].as_str().unwrap();
+    assert!(!id.is_empty());
+    assert_ne!(id, CHAT);
+    let row: (String, String, String, String, String) = sqlx::query_as(
+        "SELECT user_id::text, workspace_id::text, channel_type, title, context::text FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            row.0.as_str(),
+            row.1.as_str(),
+            row.2.as_str(),
+            row.3.as_str()
+        ),
+        (ALICE, WS_A, "webchat", "/unknown")
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&row.4).unwrap(),
+        json!({"oneShot":true})
+    );
+    assert_eq!(counts(&pool).await, (before.0 + 1, before.1 + 2));
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            "/api/chat",
+            "bob",
+            json!({"message":"/help", "sessionId":id})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn refused_chat_turns_do_not_create_sessions_or_messages() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    for (token, body, expected) in [
+        (
+            "bob",
+            json!({"message":"/help", "sessionId":CHAT}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "alice",
+            json!({"message":"/help", "sessionId":SPACE_CHAT}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "alice",
+            json!({"message":"/help", "sessionId":"missing"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "alice",
+            json!({"message":"/help", "channel":"mobile-voice"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "alice",
+            json!({"message":""}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "alice",
+            json!({"message":"/help", "renders":vec!["x";5]}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, response) = send(&app, "POST", "/api/chat", token, body.clone()).await;
+        assert_eq!(status, expected, "{body}: {response}");
+        assert_eq!(counts(&pool).await, before, "{body}");
+    }
+    assert_eq!(
+        call(&app, "GET", "/api/chat/commands", None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(counts(&pool).await, before);
+    pool.close().await;
+    drop(pg);
+}
+
+async fn keyed(app: &Router, token: &str, body: Value) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/api/chat")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("idempotency-key", "chat-qa-isolated-key")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn chat_replay_is_once_only_and_key_is_scoped_to_user() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    let body = json!({"message":"/unknown"});
+    let first = keyed(&app, "alice", body.clone()).await;
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    assert_eq!(keyed(&app, "alice", body.clone()).await, first);
+    assert_eq!(counts(&pool).await, (before.0 + 1, before.1 + 2));
+    assert_eq!(
+        keyed(&app, "alice", json!({"message":"/help"})).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(counts(&pool).await, (before.0 + 1, before.1 + 2));
+    let second = keyed(&app, "bob", body).await;
+    assert_eq!(second.0, StatusCode::OK, "{second:?}");
+    assert_ne!(second.1["sessionId"], first.1["sessionId"]);
+    assert_eq!(counts(&pool).await, (before.0 + 2, before.1 + 4));
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn concurrent_chat_retries_create_one_turn() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    let body = json!({"message":"/unknown"});
+    let started = std::time::Instant::now();
+    let (first, second, third) = tokio::join!(
+        keyed(&app, "alice", body.clone()),
+        keyed(&app, "alice", body.clone()),
+        keyed(&app, "alice", body.clone()),
+    );
+    eprintln!(
+        "benchmark: three concurrent model-free chat retries: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    assert_eq!(second, first);
+    assert_eq!(third, first);
+    assert_eq!(keyed(&app, "alice", body).await, first);
+    assert_eq!(counts(&pool).await, (before.0 + 1, before.1 + 2));
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn rejected_chat_does_not_reserve_the_retry_key() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    for rejected in [
+        json!({"message":""}),
+        json!({"message":"/help", "sessionId":SPACE_CHAT}),
+        json!({"message":"/help", "sessionId":"missing"}),
+    ] {
+        let expected = if rejected["message"] == "" {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        let response = keyed(&app, "alice", rejected).await;
+        assert_eq!(response.0, expected, "{response:?}");
+        assert_eq!(counts(&pool).await, before);
+    }
+    let valid = json!({"message":"/unknown"});
+    let accepted = keyed(&app, "alice", valid.clone()).await;
+    assert_eq!(accepted.0, StatusCode::OK, "{accepted:?}");
+    assert_eq!(keyed(&app, "alice", valid).await, accepted);
+    let conflict = keyed(&app, "alice", json!({"message":"/help"})).await;
+    assert_eq!(conflict.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(conflict.1["code"], "idempotency_key_reused");
+    assert_eq!(counts(&pool).await, (before.0 + 1, before.1 + 2));
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn agent_history_paging_and_foreign_mutations_preserve_scope() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    for (query, limit, offset, length) in [
+        ("limit=0&offset=-1", 50, 0, 1),
+        ("limit=-5", 1, 0, 1),
+        ("limit=201", 200, 0, 1),
+        ("limit=1&offset=1", 1, 1, 0),
+    ] {
+        let (status, page) =
+            call(&app, "GET", &format!("/api/agents?{query}"), Some("alice")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["limit"], limit);
+        assert_eq!(page["offset"], offset);
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["agents"].as_array().unwrap().len(), length);
+        assert_eq!(page["hasMore"], false);
+    }
+    for (method, path) in [
+        ("GET", "/api/agents/n-a"),
+        ("GET", "/api/agents/n-a/events"),
+        ("POST", "/api/agents/n-a/stop"),
+        ("DELETE", "/api/agents/n-a"),
+    ] {
+        assert_eq!(
+            call(&app, method, path, Some("bob")).await.1,
+            json!({"error":"Agent not found"})
+        );
+    }
+    let status: String = sqlx::query_scalar("SELECT status::text FROM agents WHERE id = 'n-a'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "running");
+    let (_, own) = call(&app, "GET", "/api/agents/n-a", Some("alice")).await;
+    assert_eq!(own["id"], "n-a", "{own}");
+    pool.close().await;
+    drop(pg);
+}
+
+/// A fake OpenAI-compatible provider: every chat call is recorded and
+/// answered with `reply-<n>`, as JSON or as one SSE chunk.
+struct FakeProvider {
+    v1: String,
+    seen: Arc<std::sync::Mutex<Vec<Value>>>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl FakeProvider {
+    async fn start() -> Self {
+        use axum::response::IntoResponse;
+        let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+        let rec = Arc::clone(&seen);
+        let provider = Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let rec = Arc::clone(&rec);
+                async move {
+                    let n = {
+                        let mut seen = rec.lock().unwrap();
+                        seen.push(body.clone());
+                        seen.len()
+                    };
+                    let reply = format!("reply-{n}");
+                    let model = body["model"].clone();
+                    let usage =
+                        json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
+                    if body["stream"] == json!(true) {
+                        let chunk = |delta: Value, finish: Value| {
+                            json!({"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": model,
+                                   "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+                        };
+                        let mut tail = chunk(json!({}), Value::Null);
+                        tail["choices"] = json!([]);
+                        tail["usage"] = usage;
+                        let sse: String = [
+                            chunk(json!({"role": "assistant", "content": reply}), Value::Null),
+                            chunk(json!({}), json!("stop")),
+                            tail,
+                        ]
+                        .iter()
+                        .map(|c| format!("data: {c}\n\n"))
+                        .collect::<Vec<_>>()
+                        .concat()
+                            + "data: [DONE]\n\n";
+                        ([("content-type", "text/event-stream")], sse).into_response()
+                    } else {
+                        axum::Json(json!({"id": "c1", "object": "chat.completion", "created": 0, "model": model,
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+                            "usage": usage}))
+                        .into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let v1 = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            axum::serve(listener, provider)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+        });
+        Self {
+            v1,
+            seen,
+            stop: Some(stop),
+        }
+    }
+
+    fn calls(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl Drop for FakeProvider {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+/// A custom-openai row on the fake provider, `hosting` its data policy.
+async fn model_row(pool: &PgPool, fake: &FakeProvider, name: &str, hosting: &str, default: bool) {
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
+         VALUES ($1, 'custom-openai', $1, $2, $3::jsonb, true, $4, true)",
+    )
+    .bind(name)
+    .bind(&fake.v1)
+    .bind(
+        json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+               "dataPolicy": {"hosting": hosting}})
+            .to_string(),
+    )
+    .bind(default)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(key)
+    .bind(value)
+    .bind(kind)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Every message text the provider was sent on call `i`.
+fn sent_text(call: &Value) -> String {
+    call["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| match &m["content"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Review finding 1: a session holding level-4 content runs on the local
+/// row, never the remote default; with no local row the turn is refused
+/// before anything leaves.
+#[tokio::test]
+async fn protected_session_turns_stay_on_local_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    model_row(&pool, &fake, "local-model", "local", false).await;
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    sqlx::query("UPDATE sessions SET protection_level = 4 WHERE id = $1::uuid")
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, &["agents", "chat"]);
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "hello there", "sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let models: Vec<Value> = fake.calls().iter().map(|c| c["model"].clone()).collect();
+    assert!(!models.is_empty(), "{body}");
+    assert!(models.iter().all(|m| m == "local-model"), "{models:?}");
+
+    sqlx::query("DELETE FROM model_config WHERE name = 'local-model'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = fake.calls().len();
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "and again", "sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(fake.calls().len(), before, "{body}");
+    assert!(
+        body.to_string().contains("which stays on local models"),
+        "{body}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review finding 2: transcript rows written before the first native
+/// snapshot stay in the conversation on every later turn.
+#[tokio::test]
+async fn seeded_transcript_survives_successive_turns() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    sqlx::query(
+        "INSERT INTO messages (session_id, role, content, metadata, created_at) VALUES
+           ($1::uuid, 'user', 'remember the word alpha-7731', '{}', now() - interval '2 minutes'),
+           ($1::uuid, 'assistant', 'noted', '{}', now() - interval '1 minute')",
+    )
+    .bind(CHAT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = app(&pool, &["agents", "chat"]);
+
+    for (turn, message) in ["first turn", "second turn", "third turn"]
+        .iter()
+        .enumerate()
+    {
+        let before = fake.calls().len();
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/chat",
+            "alice",
+            json!({"message": message, "sessionId": CHAT}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "turn {turn}: {body}");
+        let calls = fake.calls();
+        assert!(calls.len() > before, "turn {turn}: {body}");
+        let text = sent_text(&calls[calls.len() - 1]);
+        assert!(
+            text.contains("alpha-7731"),
+            "turn {turn} lost the seeded row:\n{text}"
+        );
+        if turn > 0 {
+            assert!(text.contains("first turn"), "turn {turn}:\n{text}");
+        }
+    }
+    let snapshot: String = sqlx::query_scalar(
+        "SELECT coalesce(native_conversation, context->'nativeConversation')::text FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    assert!(
+        snapshot["messages"].to_string().contains("alpha-7731"),
+        "{snapshot}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review finding 4: validated `fileRefs` reach the model as the attached
+/// files block; unclassified ones are refused while protection is on.
+#[tokio::test]
+async fn attached_files_reach_the_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("notes.txt"), "attached-content-5521").unwrap();
+    setting(
+        &pool,
+        "workspace.rootPath",
+        &root.path().to_string_lossy(),
+        "string",
+    )
+    .await;
+    let app = app(&pool, &["agents", "chat"]);
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "summarise the file", "sessionId": CHAT,
+               "fileRefs": [{"path": "notes.txt", "protectionLevel": 1}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    let text = sent_text(calls.last().unwrap());
+    assert!(text.contains("--- notes.txt (version "), "{text}");
+    assert!(text.contains("attached-content-5521"), "{text}");
+
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    let app = super::app(&pool, &["agents", "chat"]);
+    let before = fake.calls().len();
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "again", "sessionId": CHAT, "fileRefs": [{"path": "notes.txt"}]}),
+    )
+    .await;
+    assert_eq!(fake.calls().len(), before, "{body}");
+    assert!(
+        body.to_string().contains("have not been classified"),
+        "{body}"
+    );
+    let level: i16 =
+        sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(level, 1, "refused attachments must not raise protection");
+
+    model_row(&pool, &fake, "local-model", "local", false).await;
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "read confidential attachment", "sessionId": CHAT,
+               "fileRefs": [{"path": "notes.txt", "protectionLevel": 4}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    assert!(calls.len() > before, "{body}");
+    assert!(calls[before..].iter().all(|c| c["model"] == "local-model"));
+    assert!(sent_text(calls.last().unwrap()).contains("attached-content-5521"));
+    let level: i16 =
+        sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        level, 4,
+        "attachment classification must precede model selection"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review finding 3: an answer to the caller's own request that already
+/// expired gets its recorded reason, as Node's `resolveWithoutWaiter`; a
+/// foreign or unknown id stays not found.
+#[tokio::test]
+async fn expired_approval_answers_name_their_reason() {
+    const ORPHANED: &str = "This approval request has expired: the server restarted while it was waiting, so the agent that asked is no longer running. Ask again to rerun the step.";
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agent_approvals (id, user_id, agent_id, session_id, boot_id, summary, question, status, response)
+         VALUES (gen_random_uuid(), $1::uuid, 'a1', $2::uuid, 'old-boot', 's', 'q', 'expired', $3)
+         RETURNING id::text",
+    )
+    .bind(ALICE)
+    .bind(CHAT)
+    .bind(ORPHANED)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let app = app(&pool, &["agents", "chat"]);
+    let answer = |who: &'static str| {
+        let (app, id) = (app.clone(), id.clone());
+        async move {
+            send(
+                &app,
+                "POST",
+                "/api/chat/approve",
+                who,
+                json!({"requestId": id, "approved": true}),
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        answer("alice").await,
+        (StatusCode::OK, json!({"error": ORPHANED}))
+    );
+    assert_eq!(
+        answer("bob").await,
+        (
+            StatusCode::OK,
+            json!({"error": "Approval request not found or already resolved"})
+        )
+    );
+    // Node still owns pending approval waiters while these routes are dark.
+    sqlx::query(
+        "UPDATE agent_approvals SET status = 'pending', response = NULL WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        answer("alice").await,
+        (
+            StatusCode::OK,
+            json!({"error": "Approval request not found or already resolved"})
+        )
+    );
+    let row: (String, Option<String>) =
+        sqlx::query_as("SELECT status, response FROM agent_approvals WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, ("pending".to_owned(), None));
+    assert_eq!(
+        call(&app, "GET", "/api/chat/approvals/pending", Some("alice")).await,
+        (StatusCode::OK, json!({"approvals": []}))
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+/// Only Node's two known expiry reasons are public. Answering never mutates
+/// persisted approvals while Node owns their waiters, even for an admin.
+#[tokio::test]
+async fn approval_answers_preserve_resolved_rows_and_scope_timeout_reasons() {
+    const TIMEOUT: &str = "This approval request has expired: nobody answered in time, so the agent carried on without it.";
+    const NOT_FOUND: &str = "Approval request not found or already resolved";
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    for (state, reason, expected) in [
+        ("expired", Some(TIMEOUT), TIMEOUT),
+        ("expired", Some("private unrecognized reason"), NOT_FOUND),
+        ("expired", None, NOT_FOUND),
+        ("approved", Some(TIMEOUT), NOT_FOUND),
+        ("denied", Some(TIMEOUT), NOT_FOUND),
+        ("pending", Some(TIMEOUT), NOT_FOUND),
+    ] {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO agent_approvals (id, user_id, agent_id, session_id, boot_id, summary, question, status, response)
+             VALUES (gen_random_uuid(), $1::uuid, 'a1', $2::uuid, 'old-boot', 's', 'q', $3, $4)
+             RETURNING id::text",
+        )
+        .bind(ALICE)
+        .bind(CHAT)
+        .bind(state)
+        .bind(reason)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        for (who, error) in [
+            ("alice", expected),
+            ("bob", NOT_FOUND),
+            ("admin", NOT_FOUND),
+        ] {
+            for approved in [false, true] {
+                assert_eq!(
+                    send(
+                        &app,
+                        "POST",
+                        "/api/chat/approve",
+                        who,
+                        json!({"requestId": id, "approved": approved, "response": "replacement"}),
+                    )
+                    .await,
+                    (StatusCode::OK, json!({"error": error})),
+                    "state={state}, caller={who}, approved={approved}"
+                );
+            }
+        }
+        let row: (String, Option<String>) =
+            sqlx::query_as("SELECT status, response FROM agent_approvals WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row, (state.to_owned(), reason.map(str::to_owned)));
+    }
+    for id in ["", "not-a-uuid", "00000000-0000-4000-8000-000000000000"] {
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/api/chat/approve",
+                "alice",
+                json!({"requestId": id, "approved": false}),
+            )
+            .await,
+            (StatusCode::OK, json!({"error": NOT_FOUND}))
+        );
+    }
+    pool.close().await;
+    drop(pg);
+}
+
+/// Protection fallback must use Node's modelCandidates access boundary.
+#[tokio::test]
+async fn protection_fallback_respects_install_access_and_personal_ownership() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "a-personal-remote", "cloud", false).await;
+    model_row(&pool, &fake, "install-local", "local", true).await;
+    model_row(&pool, &fake, "b-other-local", "local", false).await;
+    model_row(&pool, &fake, "c-disabled-local", "local", false).await;
+    model_row(&pool, &fake, "z-personal-local", "local", false).await;
+    exec(&pool, &format!(
+        "UPDATE users SET is_admin = false, install_models = false WHERE id = '{ALICE}';
+         UPDATE model_config SET owner_user_id = '{ALICE}' WHERE name IN ('a-personal-remote', 'c-disabled-local', 'z-personal-local');
+         UPDATE model_config SET owner_user_id = '{BOB}' WHERE name = 'b-other-local';
+         UPDATE model_config SET is_enabled = false WHERE name IN ('c-disabled-local', 'z-personal-local');
+         UPDATE sessions SET protection_level = 4 WHERE id = '{CHAT}';"
+    )).await;
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    let app = app(&pool, &["agents", "chat"]);
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message":"protected content", "sessionId":CHAT}),
+    )
+    .await;
+    assert!(fake.calls().is_empty(), "{body}");
+    assert!(
+        body.to_string().contains("which stays on local models"),
+        "{body}"
+    );
+
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = true WHERE name = 'z-personal-local'",
+    )
+    .await;
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message":"use my local model", "sessionId":CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    assert!(!calls.is_empty(), "{body}");
+    assert!(
+        calls.iter().all(|c| c["model"] == "z-personal-local"),
+        "{calls:?}"
+    );
+
+    exec(
+        &pool,
+        &format!("UPDATE users SET install_models = true WHERE id = '{ALICE}'"),
+    )
+    .await;
+    let before = fake.calls().len();
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message":"install access restored", "sessionId":CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = fake.calls();
+    assert!(calls.len() > before, "{body}");
+    assert!(
+        calls[before..]
+            .iter()
+            .all(|c| c["model"] == "install-local")
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Reject malformed classification anywhere in a batch before starting a turn.
+#[tokio::test]
+async fn invalid_attachment_levels_leave_provider_and_session_untouched() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let protection_before: Option<i16> =
+        sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "local-model", "local", true).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    for enabled in [false, true] {
+        setting(
+            &pool,
+            "modules.enabled",
+            if enabled { r#"["protection"]"# } else { "[]" },
+            "json",
+        )
+        .await;
+        for level in [
+            json!(0),
+            json!(-1),
+            json!(5),
+            json!(1.5),
+            json!(3.999_999),
+            json!(1e100),
+            json!("4"),
+            Value::Null,
+            json!(true),
+            json!([]),
+            json!({}),
+        ] {
+            for invalid_first in [false, true] {
+                let valid = json!({"path":"classified.txt", "protectionLevel":4.0});
+                let invalid = json!({"path":"invalid.txt", "protectionLevel":level});
+                let refs = if invalid_first {
+                    vec![invalid, valid]
+                } else {
+                    vec![valid, invalid]
+                };
+                let (status, body) = send(
+                    &app,
+                    "POST",
+                    "/api/chat",
+                    "alice",
+                    json!({"message":"read files", "sessionId":CHAT, "fileRefs":refs}),
+                )
+                .await;
+                assert_eq!(
+                    status,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{enabled} {level} {invalid_first}: {body}"
+                );
+                assert!(fake.calls().is_empty(), "{body}");
+                assert_eq!(counts(&pool).await, before, "{body}");
+                let stored: Option<i16> =
+                    sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+                        .bind(CHAT)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                assert_eq!(
+                    stored, protection_before,
+                    "{enabled} {level} {invalid_first}: {body}"
+                );
+            }
+        }
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Batch order and later lower-classified files cannot reduce carried protection.
+#[tokio::test]
+async fn mixed_attachment_levels_raise_to_maximum_and_never_lower() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "local-model", "local", true).await;
+    let app = app(&pool, &["agents", "chat"]);
+    for enabled in [false, true] {
+        setting(
+            &pool,
+            "modules.enabled",
+            if enabled { r#"["protection"]"# } else { "[]" },
+            "json",
+        )
+        .await;
+        exec(
+            &pool,
+            &format!("UPDATE sessions SET protection_level = 1 WHERE id = '{CHAT}'"),
+        )
+        .await;
+        for levels in [[1.0, 4.0, 2.0], [3.0, 2.0, 1.0]] {
+            let refs: Vec<Value> = levels
+                .into_iter()
+                .map(|level| json!({"path":"missing.txt", "protectionLevel":level}))
+                .collect();
+            let before = fake.calls().len();
+            let (status, body) = send(
+                &app,
+                "POST",
+                "/api/chat",
+                "alice",
+                json!({"message":"read classified files", "sessionId":CHAT, "fileRefs":refs}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{enabled} {levels:?}: {body}");
+            assert!(fake.calls().len() > before, "{body}");
+            let stored: i16 =
+                sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+                    .bind(CHAT)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(stored, 4, "{enabled} {levels:?}: {body}");
+        }
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// JSON integer, decimal and exponent spellings classify identically.
+#[tokio::test]
+async fn attachment_numeric_levels_match_validation_with_protection_on_and_off() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "local-model", "local", true).await;
+    let app = app(&pool, &["agents", "chat"]);
+    for enabled in [false, true] {
+        setting(
+            &pool,
+            "modules.enabled",
+            if enabled { r#"["protection"]"# } else { "[]" },
+            "json",
+        )
+        .await;
+        for (number, expected) in [
+            ("1", 1_i16),
+            ("1.0", 1),
+            ("1e0", 1),
+            ("2.0", 2),
+            ("3e0", 3),
+            ("4.0", 4),
+        ] {
+            exec(
+                &pool,
+                &format!("UPDATE sessions SET protection_level = 1 WHERE id = '{CHAT}'"),
+            )
+            .await;
+            let before = fake.calls().len();
+            // Keep the numeric spelling intact through the HTTP boundary.
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/api/chat")
+                .header("authorization", "Bearer alice")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"message":"read attachment {enabled} {number}","sessionId":"{CHAT}","fileRefs":[{{"path":"missing.txt","protectionLevel":{number}}}]}}"#
+                )))
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+            let response = app.clone().oneshot(req).await.unwrap();
+            let status = response.status();
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                    .unwrap();
+            assert_eq!(status, StatusCode::OK, "{enabled} {number}: {body}");
+            assert!(fake.calls().len() > before, "{enabled} {number}: {body}");
+            let stored: i16 =
+                sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+                    .bind(CHAT)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(stored, expected, "{enabled} {number}: {body}");
+        }
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

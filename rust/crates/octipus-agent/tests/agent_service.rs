@@ -223,7 +223,7 @@ struct ScriptedFactory(Scripted);
 
 impl RootAgentFactory for ScriptedFactory {
     type Model = Scripted;
-    fn build(&self, _plan: &TurnPlan<'_>) -> Result<RootAgent<Scripted>, String> {
+    async fn build(&self, _plan: &TurnPlan<'_>) -> Result<RootAgent<Scripted>, String> {
         Ok(RootAgent {
             agent: Agent::new(self.0.clone(), config(), "sys", Vec::new()),
             model: "fake-model".into(),
@@ -1674,9 +1674,9 @@ struct StatusFactory(Scripted, &'static str);
 
 impl RootAgentFactory for StatusFactory {
     type Model = Scripted;
-    fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Scripted>, String> {
+    async fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Scripted>, String> {
         *plan.last_status.lock().unwrap() = Some(self.1.to_owned());
-        ScriptedFactory(self.0.clone()).build(plan)
+        ScriptedFactory(self.0.clone()).build(plan).await
     }
 }
 

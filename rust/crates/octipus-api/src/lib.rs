@@ -15,6 +15,7 @@
 //! guards, rate limits, error shapes and audit shadow; without a database
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
+mod agent_host;
 pub mod collab_host;
 pub mod cron;
 pub mod data_host;
@@ -169,6 +170,8 @@ pub struct AppState {
     gateway: std::sync::OnceLock<Arc<gateway::Gateway>>,
     /// The gateway's c2s handler, installed with the gateway.
     dispatcher: std::sync::OnceLock<Arc<gateway::handlers::Dispatcher>>,
+    /// The agent runtime of the dark `chat` and `agents` groups.
+    agents: std::sync::OnceLock<Arc<agent_host::AgentHost>>,
     bridge: Arc<gateway::BrowserBridge>,
 }
 
@@ -194,6 +197,7 @@ impl AppState {
             ),
             gateway: std::sync::OnceLock::new(),
             dispatcher: std::sync::OnceLock::new(),
+            agents: std::sync::OnceLock::new(),
             bridge: Arc::default(),
         })
     }
@@ -1284,6 +1288,18 @@ pub fn router(state: Arc<AppState>) -> Router {
             .set(gateway::handlers::install(&state, &gw, native.db.clone()));
         let _ = state.gateway.set(gw);
     }
+    if let Some(native) = state.native.as_ref().filter(|_| {
+        (state.is_dark("chat") || state.is_dark("agents")) && state.agents.get().is_none()
+    }) {
+        // One runtime per process: the dark gateway's hub and agents when present.
+        let shared = state
+            .gateway
+            .get()
+            .zip(state.dispatcher.get())
+            .map(|(gw, d)| (Arc::clone(gw.hub()), d.agents().clone()));
+        let host = agent_host::AgentHost::new(&state, native.db.clone(), shared);
+        let _ = state.agents.set(host);
+    }
     if dark_gateway
         && state.is_dark("notes")
         && let Some(native) = state.native.as_ref()
@@ -1473,6 +1489,33 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
     }
     if state.native.is_some() && state.is_dark("pipelines") {
         dark_api.extend(routes::pipelines::api_routes());
+    }
+    if state.native.is_some() && state.agents.get().is_some() && state.is_dark("agents") {
+        use routes::agents as a;
+        use routes::agents_views as v;
+        dark_api.extend([
+            ("/api/agents", get(a::list).post(a::spawn)),
+            ("/api/agents/activity", get(v::activity)),
+            ("/api/agents/overview", get(v::overview)),
+            ("/api/agents/pulse", get(v::pulse)),
+            ("/api/agents/roster", get(v::roster)),
+            ("/api/agents/triggers", get(v::triggers)),
+            ("/api/agents/route", post(a::route)),
+            ("/api/agents/{id}", get(a::get_one).delete(a::remove)),
+            ("/api/agents/{id}/run", get(v::run_detail)),
+            ("/api/agents/{id}/message", post(a::message)),
+            ("/api/agents/{id}/stop", post(a::stop)),
+            ("/api/agents/{id}/events", get(a::events)),
+        ]);
+    }
+    if state.native.is_some() && state.agents.get().is_some() && state.is_dark("chat") {
+        use routes::chat as c;
+        dark_api.extend([
+            ("/api/chat", post(c::chat)),
+            ("/api/chat/commands", get(c::commands)),
+            ("/api/chat/approve", post(c::approve)),
+            ("/api/chat/approvals/pending", get(c::pending)),
+        ]);
     }
     if state.native.is_some() && state.is_dark("swarm") {
         use routes::swarm as s;

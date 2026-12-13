@@ -376,6 +376,28 @@ pub(crate) async fn get_by_name(
     read_entry(db, keys, owner, row).await
 }
 
+/// Diagnostic reads follow `getByName(owner, name, {workspaceId})`, including
+/// workspace precedence and the normal read audit, without tool ACL checks.
+pub(crate) async fn get_by_name_scoped(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    workspace_id: Option<&str>,
+    name: &str,
+) -> Result<Option<String>, Failure> {
+    let row = stored(
+        db,
+        "name = $1 AND user_id = $2 AND is_active
+           AND (scope = $3::vault_scope OR ($4::text IS NOT NULL AND scope = 'workspace' AND workspace_id::text = $4))
+         ORDER BY scope DESC",
+        name,
+        owner,
+        workspace_id,
+    )
+    .await?;
+    read_entry(db, keys, owner, row).await
+}
+
 /// `vault.getByNameAuthorized({ userId, workspaceId, toolId, agentId }, name)`
 /// for a user (not `system`): the row of the user's scope or, with a
 /// workspace, of that workspace (workspace first); `None` unless its

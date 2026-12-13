@@ -2538,6 +2538,7 @@ dependencies = [
  "insta",
  "octipus-core",
  "octipus-db",
+ "octipus-memory",
  "octipus-models",
  "regex",
  "regress",
