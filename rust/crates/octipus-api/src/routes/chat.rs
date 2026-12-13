@@ -436,6 +436,32 @@ mod tests {
     }
 
     #[test]
+    fn body_validation_rejects_malformed_reference_among_valid_files() {
+        for invalid in [
+            Value::Null,
+            json!("file.txt"),
+            json!([]),
+            json!({}),
+            json!({"path":null}),
+            json!({"path":false}),
+            json!({"path":1}),
+            json!({"path":[]}),
+            json!({"path":{}}),
+        ] {
+            for first in [true, false] {
+                let valid = json!({"path":"ok.txt", "protectionLevel":4});
+                let files = if first {
+                    json!([invalid, valid])
+                } else {
+                    json!([valid, invalid])
+                };
+                let body = json!({"message":"hi", "fileRefs":files});
+                assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
+            }
+        }
+    }
+
+    #[test]
     fn body_validation_checks_collection_and_utf16_boundaries() {
         for (renders, valid) in [
             (json!([]), true),

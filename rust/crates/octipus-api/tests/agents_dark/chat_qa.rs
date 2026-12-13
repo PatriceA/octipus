@@ -168,6 +168,64 @@ async fn chat_replay_is_once_only_and_key_is_scoped_to_user() {
 }
 
 #[tokio::test]
+async fn concurrent_chat_retries_create_one_turn() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    let body = json!({"message":"/unknown"});
+    let started = std::time::Instant::now();
+    let (first, second, third) = tokio::join!(
+        keyed(&app, "alice", body.clone()),
+        keyed(&app, "alice", body.clone()),
+        keyed(&app, "alice", body.clone()),
+    );
+    eprintln!(
+        "benchmark: three concurrent model-free chat retries: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    assert_eq!(second, first);
+    assert_eq!(third, first);
+    assert_eq!(keyed(&app, "alice", body).await, first);
+    assert_eq!(counts(&pool).await, (before.0 + 1, before.1 + 2));
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn rejected_chat_does_not_reserve_the_retry_key() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let before = counts(&pool).await;
+    for rejected in [
+        json!({"message":""}),
+        json!({"message":"/help", "sessionId":SPACE_CHAT}),
+        json!({"message":"/help", "sessionId":"missing"}),
+    ] {
+        let expected = if rejected["message"] == "" {
+            StatusCode::UNPROCESSABLE_ENTITY
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        let response = keyed(&app, "alice", rejected).await;
+        assert_eq!(response.0, expected, "{response:?}");
+        assert_eq!(counts(&pool).await, before);
+    }
+    let valid = json!({"message":"/unknown"});
+    let accepted = keyed(&app, "alice", valid.clone()).await;
+    assert_eq!(accepted.0, StatusCode::OK, "{accepted:?}");
+    assert_eq!(keyed(&app, "alice", valid).await, accepted);
+    let conflict = keyed(&app, "alice", json!({"message":"/help"})).await;
+    assert_eq!(conflict.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(conflict.1["code"], "idempotency_key_reused");
+    assert_eq!(counts(&pool).await, (before.0 + 1, before.1 + 2));
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
 async fn agent_history_paging_and_foreign_mutations_preserve_scope() {
     let (pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
