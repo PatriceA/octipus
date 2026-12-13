@@ -17,6 +17,7 @@ use tracing_subscriber::filter::LevelFilter;
 
 mod embedded;
 mod pglite_import;
+mod plugin_cli;
 
 #[derive(Parser)]
 #[command(name = "octipus", version, about)]
@@ -61,6 +62,9 @@ enum Command {
     Db(octipus_cli::DbCommand),
     #[command(flatten)]
     Cli(octipus_cli::CliCommand),
+    /// Author plugins of runtime `wasm`: `new`, `validate`, `pack`, `test`.
+    #[command(subcommand)]
+    Plugin(plugin_cli::PluginCommand),
 }
 
 #[tokio::main]
@@ -68,6 +72,11 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if matches!(cli.command, Command::CliShellGuard) {
         return cli_shell_guard();
+    }
+    if let Command::Plugin(cmd) = cli.command {
+        // Authoring needs no configuration, database or upstream.
+        let code = plugin_cli::run(cmd).await;
+        std::process::exit(code);
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
@@ -83,7 +92,8 @@ async fn main() -> anyhow::Result<()> {
         Command::Db(_)
         | Command::Cli(_)
         | Command::CliShellGuard
-        | Command::ImportPglite { .. } => &[],
+        | Command::ImportPglite { .. }
+        | Command::Plugin(_) => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
@@ -92,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
-        Command::Cli(_) => Ok(()),
+        Command::Plugin(_) | Command::Cli(_) => Ok(()),
         Command::Db(command) => {
             let code = db_command(&command, &config, &env).await?;
             std::process::exit(code)

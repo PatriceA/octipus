@@ -379,6 +379,27 @@ fn unordered(answers: Value) -> Value {
     out
 }
 
+/// `ageDays` of a row seeded on 2020-01-01 grows by one each UTC day, so a
+/// recording made yesterday would no longer match. Fresh rows (written by the
+/// run, days 0..40) keep their exact value.
+// ponytail: a year cut-off separates seeded from fresh rows; seed fresher rows
+// than 365 days and this needs the seed date passed in instead.
+fn mask_seeded_age(mut v: Value) -> Value {
+    if let Some(answers) = v.as_array_mut() {
+        for answer in answers {
+            let Some(hits) = answer["result"]["results"].as_array_mut() else {
+                continue;
+            };
+            for hit in hits {
+                if hit["ageDays"].as_u64().is_some_and(|d| d >= 365) {
+                    hit["ageDays"] = json!("<seeded age>");
+                }
+            }
+        }
+    }
+    v
+}
+
 fn vectors_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/knowledge-vectors.json")
 }
@@ -590,11 +611,13 @@ async fn vector_searches_match_node_with_a_fake_embedding_model() {
     let (_pg, url, pool) = common::start_pg().await;
     let (node_url, rust_url) = databases(&url, pool).await;
     let ops = vector_ops();
-    let got = unordered(mask(&Value::Array(node_with(&node_url, &ops, true, true))));
+    let got = mask_seeded_age(unordered(mask(&Value::Array(node_with(
+        &node_url, &ops, true, true,
+    )))));
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_got = unordered(mask(&Value::Array(
+    let rust_got = mask_seeded_age(unordered(mask(&Value::Array(
         rust_with(&rust_db, &ops, fake_group(&rust_db)).await,
-    )));
+    ))));
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(rust_got[i], got[i], "vector op {i} differs from Node: {op}");
     }
@@ -602,8 +625,9 @@ async fn vector_searches_match_node_with_a_fake_embedding_model() {
         let text = serde_json::to_string_pretty(&got).unwrap();
         std::fs::write(vectors_fixture(), format!("{text}\n")).unwrap();
     }
-    let recorded: Value =
-        serde_json::from_str(&std::fs::read_to_string(vectors_fixture()).unwrap()).unwrap();
+    let recorded = mask_seeded_age(
+        serde_json::from_str(&std::fs::read_to_string(vectors_fixture()).unwrap()).unwrap(),
+    );
     assert_eq!(
         recorded, got,
         "Node no longer gives the recorded vector answers"
@@ -615,14 +639,16 @@ async fn vector_searches_match_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
     let (_, rust_url) = databases(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
-    let got = unordered(mask(&Value::Array(
+    let got = mask_seeded_age(unordered(mask(&Value::Array(
         rust_with(&db, &vector_ops(), fake_group(&db)).await,
-    )));
-    let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(vectors_fixture())
-            .expect("fixtures/knowledge-vectors.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
-    )
-    .unwrap();
+    ))));
+    let recorded = mask_seeded_age(
+        serde_json::from_str(
+            &std::fs::read_to_string(vectors_fixture())
+                .expect("fixtures/knowledge-vectors.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
+        )
+        .unwrap(),
+    );
     assert_eq!(got, recorded);
     // A real ranking, not the keyword fallback: some semantic answer has hits.
     assert!(

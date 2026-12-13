@@ -1,0 +1,13 @@
+{
+  "name": "{{project-name}}",
+  "version": "0.1.0",
+  "apiVersion": "1.0.0",
+  "title": "{{project-name}}",
+  "description": "An Octipus plugin written in Rust.",
+  "publisher": "",
+  "runtime": "wasm",
+  "entry": "{{project-name}}.wasm",
+  "tools": {
+    "hello": { "effect": "read", "description": "Say hello" }
+  }
+}
