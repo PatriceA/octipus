@@ -834,6 +834,36 @@ impl EgressJudge for PolicyJudge {
     }
 }
 
+/// One hop of a guarded fetch inside a tool call (`precheckEgressUrl` and
+/// `enforceEgressForUrl` in `fetchGuarded`): `Err` with the refusal message,
+/// logged and audited, when the policy refuses the URL's host. Pass it as the
+/// [`octipus_models::ssrf::HopCheck`] so every redirect hop is judged too.
+///
+/// # Errors
+/// The `EgressDeniedError` message.
+pub(crate) fn hop_refusal(
+    judge: &dyn crate::git::EgressJudge,
+    ctx: &ToolContext,
+    tool: &str,
+    url: &str,
+) -> Result<(), String> {
+    let Some(target) = crate::browser::egress_target_of(url) else {
+        return Ok(());
+    };
+    judge.refuses(ctx, &target).map_or(Ok(()), |d| {
+        let err = crate::git::egress_denied(
+            judge,
+            ctx,
+            tool,
+            &d.host,
+            target.port,
+            target.scheme,
+            &d.rule,
+        );
+        Err(err.message().to_owned())
+    })
+}
+
 /// `reportEgressDenial`'s details: host, port, scheme, tool, role, rule and
 /// path — never a path of the URL, query, header or body.
 fn audit_details(
@@ -905,6 +935,49 @@ mod tests {
             port: 443,
             scheme: "https",
         }
+    }
+
+    /// A guarded-fetch hop (image downloads, linked schemas): a refused host
+    /// is reported once with the denial message; allowed hosts and URLs that
+    /// are not http(s) pass without a report.
+    #[test]
+    fn hop_refusal_reports_a_refused_host_and_passes_the_rest() {
+        use std::sync::Mutex;
+        struct Recorder(Mutex<Vec<String>>, PolicyJudge);
+        impl EgressJudge for Recorder {
+            fn refuses(&self, ctx: &ToolContext, t: &EgressTarget) -> Option<Denial> {
+                self.1.refuses(ctx, t)
+            }
+            fn report(&self, _: &ToolContext, tool: &str, host: &str, port: u32, _: &str, _: &str) {
+                self.0.lock().unwrap().push(format!("{tool} {host}:{port}"));
+            }
+        }
+        let policy: EgressPolicy = serde_json::from_value(
+            json!({ "rules": [{ "action": "deny", "host": "cdn.denied.example" }] }),
+        )
+        .unwrap();
+        let judge = Recorder(
+            Mutex::new(Vec::new()),
+            PolicyJudge::active(policy, "imagegen", "fetch", None)
+                .unwrap()
+                .with_resolver(Box::new(|_| Some(vec!["93.184.216.34".into()]))),
+        );
+        let ctx = ToolContext::default();
+        let err =
+            hop_refusal(&judge, &ctx, "imagegen", "https://cdn.denied.example/a.png").unwrap_err();
+        assert!(err.starts_with("Network access to cdn.denied.example:443 (https) is denied by the operator's egress policy for tool imagegen"), "{err}");
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", "https://ok.example/a.png"),
+            Ok(())
+        );
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", "data:image/png;base64,AA"),
+            Ok(())
+        );
+        assert_eq!(
+            *judge.0.lock().unwrap(),
+            ["imagegen cdn.denied.example:443"]
+        );
     }
 
     #[test]

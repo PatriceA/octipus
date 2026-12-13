@@ -551,7 +551,13 @@ impl VisionToolHost for Host {
     fn image_input(&self) -> Option<String> {
         self.env["imageInput"].as_str().map(Into::into)
     }
-    async fn fetch_image(&self, url: &str, max: u64) -> Result<FetchedImage, String> {
+    async fn fetch_image(
+        &self,
+        url: &str,
+        max: u64,
+        egress: &octipus_models::ssrf::HopCheck<'_>,
+    ) -> Result<FetchedImage, String> {
+        egress(url)?;
         // The peer's fetchGuarded is plain fetch (the fake is on loopback).
         let mut res = reqwest::Client::new()
             .get(url)

@@ -151,6 +151,20 @@ pub struct ImageRequest<'a> {
     pub references: &'a [ImageData],
     /// The row's key, already resolved under the row's owner.
     pub api_key: Option<&'a str>,
+    /// The tool call's egress policy, run on every hop of a foreign image
+    /// download (`fetchGuarded`'s `precheckEgressUrl`/`enforceEgressForUrl`
+    /// inside a tool call); `None` outside one.
+    pub egress: Option<EgressCheck<'a>>,
+}
+
+/// A caller's egress judgement of a hop's URL (see [`crate::ssrf::HopCheck`]).
+#[derive(Clone, Copy)]
+pub struct EgressCheck<'a>(pub &'a crate::ssrf::HopCheck<'a>);
+
+impl std::fmt::Debug for EgressCheck<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EgressCheck")
+    }
 }
 
 /// `ImageGenerationResult`.
@@ -432,7 +446,7 @@ impl ImageBackend {
                 .get("url")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                && let Some(img) = self.fetch_image_url(http, url).await
+                && let Some(img) = self.fetch_image_url(http, url, req.egress).await
             {
                 images.push(img);
             }
@@ -455,14 +469,27 @@ impl ImageBackend {
     /// An image a server returned by URL (`fetchImageUrl`): from the server
     /// already called (a local one too), or through the SSRF guard from
     /// anywhere else; capped while streaming, stopped after a minute.
-    async fn fetch_image_url(&self, http: &reqwest::Client, url: &str) -> Option<ImageData> {
-        tokio::time::timeout(Duration::from_mins(1), self.fetch_image_body(http, url))
-            .await
-            .ok()
-            .flatten()
+    async fn fetch_image_url(
+        &self,
+        http: &reqwest::Client,
+        url: &str,
+        egress: Option<EgressCheck<'_>>,
+    ) -> Option<ImageData> {
+        tokio::time::timeout(
+            Duration::from_mins(1),
+            self.fetch_image_body(http, url, egress),
+        )
+        .await
+        .ok()
+        .flatten()
     }
 
-    async fn fetch_image_body(&self, http: &reqwest::Client, url: &str) -> Option<ImageData> {
+    async fn fetch_image_body(
+        &self,
+        http: &reqwest::Client,
+        url: &str,
+        egress: Option<EgressCheck<'_>>,
+    ) -> Option<ImageData> {
         let origin = |u: &str| {
             url::Url::parse(u)
                 .ok()
@@ -477,9 +504,22 @@ impl ImageBackend {
                 headers: Vec::new(),
                 body: None,
             };
-            crate::ssrf::fetch_guarded_response(url, &get, 5, &crate::ssrf::system_resolve)
-                .await
-                .ok()?
+            // The egress policy judges every hop, redirects included; the
+            // provider's own origin above is not a tool-call egress (Node).
+            let none = |_: &str| Ok(());
+            let check = egress.map_or(&none as &crate::ssrf::HopCheck<'_>, |e| e.0);
+            let refused = |e: String| tracing::warn!(error = %e, "Image download refused");
+            crate::ssrf::fetch_guarded_response_with(
+                url,
+                &get,
+                5,
+                &crate::ssrf::system_resolve,
+                crate::ssrf::is_private_ip,
+                check,
+            )
+            .await
+            .map_err(refused)
+            .ok()?
         };
         if !res.status().is_success()
             || res
@@ -920,6 +960,7 @@ mod tests {
                 aspect: ImageAspect::Square,
                 references: &[],
                 api_key: None,
+                egress: None,
             })
             .await
             .unwrap_err();
@@ -1015,8 +1056,15 @@ mod tests {
         }).await;
         let backend = redirect_backend(&server);
         let http = reqwest::Client::new();
-        assert!(backend.fetch_image_url(&http, &redirect).await.is_none());
+        assert!(
+            backend
+                .fetch_image_url(&http, &redirect, None)
+                .await
+                .is_none()
+        );
         assert_eq!(blocked_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        assert_egress_judges_every_hop(&backend, &http, &net.1).await;
 
         // Sniff bytes rather than trusting a remote content-type header.
         for (status, body, expected) in [
@@ -1027,7 +1075,7 @@ mod tests {
             let (url, hits) = peer_at(&net.1, move |_| {
                 format!("HTTP/1.1 {status}\r\ncontent-type: image/png\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
             }).await;
-            let result = backend.fetch_image_url(&http, &url).await;
+            let result = backend.fetch_image_url(&http, &url, None).await;
             assert_eq!(
                 result.map(|image| image.mime_type),
                 expected.map(str::to_owned)
@@ -1038,6 +1086,77 @@ mod tests {
         // Exercise the streaming response returned by the guard, including
         // responses that cannot be rejected from Content-Length alone.
         assert_download_size_limits(&backend, &net.1).await;
+    }
+
+    /// Inside a tool call the egress policy judges every hop: a refused
+    /// first hop or redirect target gets no request at all.
+    async fn assert_egress_judges_every_hop(
+        backend: &ImageBackend,
+        http: &reqwest::Client,
+        ip: &str,
+    ) {
+        let gif = |_: &str| {
+            "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF89a\x04\x00\x03\x00"
+                .to_owned()
+        };
+        let seen = std::sync::Mutex::new(Vec::new());
+        let (target, target_hits) = peer_at(ip, gif).await;
+        let target_host = target.clone();
+        let (hop, hop_hits) = peer_at(ip, move |_| {
+            format!("HTTP/1.1 302 Found\r\nlocation: {target_host}/t.gif\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+        }).await;
+        let deny_target = |url: &str| {
+            seen.lock().unwrap().push(url.to_owned());
+            if url.starts_with(&target) {
+                Err("denied".to_owned())
+            } else {
+                Ok(())
+            }
+        };
+        let check = Some(EgressCheck(&deny_target));
+        assert!(
+            backend
+                .fetch_image_url(http, &format!("{hop}/r.gif"), check)
+                .await
+                .is_none()
+        );
+        assert_eq!(hop_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [format!("{hop}/r.gif"), format!("{target}/t.gif")]
+        );
+        let deny_all = |_: &str| Err("denied".to_owned());
+        assert!(
+            backend
+                .fetch_image_url(
+                    http,
+                    &format!("{target}/t.gif"),
+                    Some(EgressCheck(&deny_all))
+                )
+                .await
+                .is_none()
+        );
+        assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let allow = |_: &str| Ok(());
+        assert!(
+            backend
+                .fetch_image_url(http, &format!("{target}/t.gif"), Some(EgressCheck(&allow)))
+                .await
+                .is_some()
+        );
+        assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The provider's own origin is not a tool-call egress (Node's sameServer).
+        let same = redirect_backend(&target);
+        assert!(
+            same.fetch_image_url(
+                http,
+                &format!("{target}/t.gif"),
+                Some(EgressCheck(&deny_all))
+            )
+            .await
+            .is_some()
+        );
     }
 
     async fn assert_download_size_limits(backend: &ImageBackend, ip: &str) {
@@ -1069,7 +1188,9 @@ mod tests {
                         let _ = socket.write_all(b"\r\n0\r\n\r\n").await;
                     }
                 });
-                let result = backend.fetch_image_url(&reqwest::Client::new(), &url).await;
+                let result = backend
+                    .fetch_image_url(&reqwest::Client::new(), &url, None)
+                    .await;
                 if size == MAX_FETCHED_IMAGE_BYTES {
                     let image = result.expect("the inclusive 25 MiB limit must be accepted");
                     assert_eq!(image.data.len(), size);
@@ -1103,7 +1224,7 @@ mod tests {
                 }
             }).await;
             let result = backend
-                .fetch_image_url(&reqwest::Client::new(), &format!("{url}/0"))
+                .fetch_image_url(&reqwest::Client::new(), &format!("{url}/0"), None)
                 .await;
             if redirects == 5 {
                 let image = result.expect("five vetted public redirects must be accepted");
@@ -1141,7 +1262,7 @@ mod tests {
             .await;
             assert!(
                 backend
-                    .fetch_image_url(&reqwest::Client::new(), &url)
+                    .fetch_image_url(&reqwest::Client::new(), &url, None)
                     .await
                     .is_none(),
                 "incomplete framing must fail even with a sniffable image: {header}"
@@ -1161,7 +1282,7 @@ mod tests {
         ] {
             assert!(
                 backend
-                    .fetch_image_url(&reqwest::Client::new(), url)
+                    .fetch_image_url(&reqwest::Client::new(), url, None)
                     .await
                     .is_none(),
                 "{url}"
@@ -1212,10 +1333,11 @@ mod tests {
             // Hold the connection open with six bytes still outstanding.
             let _ = release_rx.await;
         });
-        let download =
-            tokio::spawn(
-                async move { backend.fetch_image_url(&reqwest::Client::new(), &url).await },
-            );
+        let download = tokio::spawn(async move {
+            backend
+                .fetch_image_url(&reqwest::Client::new(), &url, None)
+                .await
+        });
         ready_rx.await.unwrap();
         clock_hold.abort();
         tokio::time::advance(Duration::from_secs(59)).await;
@@ -1240,6 +1362,7 @@ mod tests {
             aspect: ImageAspect::Square,
             references: &[],
             api_key: None,
+            egress: None,
         }
     }
 

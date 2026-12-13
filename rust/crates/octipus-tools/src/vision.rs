@@ -22,10 +22,11 @@ use octipus_models::media::{
     ImageRegion, MEDIA_CACHE_DIR, MediaError, MediaRef, crop_image_bytes, normalize_image_bytes,
     sha256_hex,
 };
+use octipus_models::ssrf::HopCheck;
 use octipus_models::vision::{VisionHost, VisionRequest, complete_vision, resolve_see};
 use serde_json::{Map, Value, json};
 
-use crate::git::js_string;
+use crate::git::{EgressJudge, js_string};
 use crate::paths::basename;
 use crate::permissions::{Level, Permission};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, WorkspaceConfig, WorkspaceFs};
@@ -53,14 +54,18 @@ pub trait VisionToolHost: VisionHost {
     fn agent_row(&self, model_name: &str) -> impl Future<Output = Option<ModelRow>> + Send;
     /// `getConfig().media?.imageInput`.
     fn image_input(&self) -> Option<String>;
-    /// `fetchGuarded` of an image, body capped at `max` bytes.
+    /// `fetchGuarded` of an image, body capped at `max` bytes. `egress` is
+    /// the tool call's egress policy: run it on every hop's URL, redirects
+    /// included, before that hop is resolved (as
+    /// [`octipus_models::ssrf::fetch_guarded_response_with`] does).
     ///
     /// # Errors
-    /// The guard's refusal or a transport failure (its message).
+    /// The guard's or the policy's refusal, or a transport failure (its message).
     fn fetch_image(
         &self,
         url: &str,
         max: u64,
+        egress: &HopCheck<'_>,
     ) -> impl Future<Output = Result<FetchedImage, String>> + Send;
     /// `documentProcessor.extractText(path, mimeType, name, { sessionId, userId })`.
     ///
@@ -175,6 +180,7 @@ pub struct Vision<H> {
     host: H,
     workspace: WorkspaceConfig,
     handlers: Vec<Handler>,
+    egress: Option<std::sync::Arc<dyn EgressJudge>>,
 }
 
 impl<H: VisionToolHost> Vision<H> {
@@ -212,7 +218,16 @@ impl<H: VisionToolHost> Vision<H> {
             host,
             workspace,
             handlers,
+            egress: None,
         }
+    }
+
+    /// Under the operator's egress policy: an http(s) source is judged on
+    /// every hop before it is fetched (path `fetch`).
+    #[must_use]
+    pub fn with_egress(mut self, judge: std::sync::Arc<dyn EgressJudge>) -> Self {
+        self.egress = Some(judge);
+        self
     }
 
     fn workspace_of(&self, ctx: &ToolContext) -> Result<WorkspaceFs, ToolError> {
@@ -227,9 +242,14 @@ impl<H: VisionToolHost> Vision<H> {
         let limit = MAX_SOURCE_IMAGE_BYTES / MB;
         let lower = source.get(..8).unwrap_or(source).to_ascii_lowercase();
         if lower.starts_with("http://") || lower.starts_with("https://") {
+            let hop = |url: &str| {
+                self.egress.as_ref().map_or(Ok(()), |judge| {
+                    crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, url)
+                })
+            };
             let res = self
                 .host
-                .fetch_image(source, MAX_SOURCE_IMAGE_BYTES)
+                .fetch_image(source, MAX_SOURCE_IMAGE_BYTES, &hop)
                 .await
                 .map_err(ToolError::Failed)?;
             if !(200..300).contains(&res.status) {
