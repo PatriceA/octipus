@@ -130,6 +130,20 @@ impl Shell {
         .map_err(ToolError::Failed)
     }
 
+    /// [`Self::shell_egress`] for a command in a selected environment:
+    /// `None` for SSH (`shellEgressFor` skips a `remoteTransport`).
+    fn environment_egress(
+        &self,
+        environment: &crate::environment::ExecutionEnvironment,
+        ctx: &ToolContext,
+        options: &mut ExecOptions,
+    ) -> Result<Option<EgressProxy>, ToolError> {
+        if environment.backend == Backend::Ssh {
+            return Ok(None);
+        }
+        self.shell_egress(ctx, options)
+    }
+
     /// `prepareShellEgress` for a command on this host: `None` when the
     /// policy has nothing to do with it (no policy, or a sandboxed command
     /// without network); otherwise the running proxy, kept until the
@@ -197,6 +211,11 @@ impl Shell {
         set_all(&mut options.env, proxy_env(&proxy.url));
         Ok(Some(proxy))
     }
+}
+
+/// The exit hook that keeps a background command's proxy until it ends.
+fn on_exit(proxy: Option<EgressProxy>) -> Option<Box<dyn FnOnce() + Send>> {
+    proxy.map(|p| Box::new(move || drop(p)) as Box<dyn FnOnce() + Send>)
 }
 
 /// `advisoryWarned`: the unenforced-policy warning, once per process.
@@ -716,6 +735,10 @@ impl Shell {
         self.kubeconfig(ctx, &mut options)?;
         // The environment's `network` wins over the call's (`...shellRunOptions`).
         let result = if let Some(environment) = &ctx.environment {
+            // A local (host or sandbox) environment runs on this machine, so the
+            // egress policy holds its network as for any host command; an SSH
+            // command runs elsewhere (Node's `remoteTransport`).
+            let _proxy = self.environment_egress(environment, ctx, &mut options)?;
             exec_in_environment(
                 environment,
                 ID,
@@ -753,6 +776,7 @@ impl Shell {
         options.unsafe_shell = args.get("useShell") == Some(&Value::Bool(true));
         self.kubeconfig(ctx, &mut options)?;
         let pid = if let Some(environment) = &ctx.environment {
+            let proxy = self.environment_egress(environment, ctx, &mut options)?;
             spawn_in_environment(
                 environment,
                 ID,
@@ -760,13 +784,13 @@ impl Shell {
                 &cwd,
                 options,
                 ctx.account_authority,
+                on_exit(proxy),
             )?
         } else {
             options.allow_network = args.get("network") == Some(&Value::Bool(true));
             // The proxy lives as long as the background process.
             let proxy = self.shell_egress(ctx, &mut options)?;
-            let on_exit = proxy.map(|p| Box::new(move || drop(p)) as Box<dyn FnOnce() + Send>);
-            exec::spawn_background(command, &cwd, &options, on_exit)?
+            exec::spawn_background(command, &cwd, &options, on_exit(proxy))?
         };
         Ok(json!({ "pid": pid, "command": command, "status": "running" }))
     }
@@ -1154,6 +1178,108 @@ mod tests {
             refused,
             ToolError::NotExecuted("The egress policy requires enforced network confinement (security.egressPolicy.requireEnforcement), but shell commands run without a process sandbox here (security.shellSandbox=off), so their network cannot be confined. The command was not run.".into())
         );
+    }
+
+    /// Review finding (C1bc): a command in a selected local (host-backend)
+    /// environment is held by the egress policy like any host command, in
+    /// the foreground and in the background; `requireEnforcement` refuses
+    /// both before anything runs (Node's `LocalShellOperations`, which only
+    /// skips the SSH `remoteTransport`).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_local_environment_command_is_held_by_the_egress_policy() {
+        use crate::egress_policy::{EgressPolicy, PolicyJudge};
+        use crate::environment::ExecutionEnvironment;
+        let judge = |require: bool| -> Arc<dyn EgressJudge> {
+            let policy: EgressPolicy = serde_json::from_value(json!({
+                "requireEnforcement": require,
+                "rules": [{ "action": "deny", "host": "denied.example" }],
+            }))
+            .unwrap();
+            Arc::new(PolicyJudge::active(policy, "shell", "shell", None).unwrap())
+        };
+        let root = tempfile::tempdir().unwrap();
+        let env_root = tempfile::tempdir().unwrap();
+        let env_dir = std::fs::canonicalize(env_root.path())
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let config = ShellConfig {
+            workspace: WorkspaceConfig {
+                root_path: root.path().to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+            sandbox_mode: SandboxMode::Off,
+            ssh_agent: false,
+            cli_runtimes: Vec::new(),
+        };
+        let ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            environment: Some(ExecutionEnvironment {
+                id: "env-local".into(),
+                backend: crate::environment::Backend::Host,
+                host_identity: true,
+                roots: vec![env_dir.clone()],
+                network: true,
+                ..ExecutionEnvironment::default()
+            }),
+            ..ToolContext::default()
+        };
+        let args = |command: &str| {
+            let mut a = Map::new();
+            a.insert("command".into(), json!(command));
+            a.insert("useShell".into(), json!(true));
+            a
+        };
+        let fg = args("echo \"$HTTPS_PROXY\"");
+        let bg = args("echo \"$HTTPS_PROXY\" > bg.out");
+
+        let advisory = Arc::new(Shell::new(config.clone()).with_egress(judge(false)));
+        let (s, a, c) = (Arc::clone(&advisory), fg.clone(), ctx.clone());
+        let out = tokio::task::spawn_blocking(move || s.run_command(&a, &c))
+            .await
+            .unwrap()
+            .unwrap();
+        let line = out["stdout"].as_str().unwrap().trim().to_owned();
+        assert!(line.starts_with("http://127.0.0.1:"), "{out}");
+
+        let (s, a, c) = (advisory, bg.clone(), ctx.clone());
+        tokio::task::spawn_blocking(move || s.run_background(&a, &c))
+            .await
+            .unwrap()
+            .unwrap();
+        let written = std::path::Path::new(&env_dir).join("bg.out");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let text = loop {
+            match std::fs::read_to_string(&written) {
+                Ok(t) if t.ends_with('\n') => break t,
+                _ if std::time::Instant::now() > deadline => panic!("background output missing"),
+                _ => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            }
+        };
+        assert!(text.starts_with("http://127.0.0.1:"), "{text}");
+        std::fs::remove_file(&written).unwrap();
+
+        let enforced = Arc::new(Shell::new(config).with_egress(judge(true)));
+        for background in [false, true] {
+            let (s, c) = (Arc::clone(&enforced), ctx.clone());
+            let a = if background { bg.clone() } else { fg.clone() };
+            let err = tokio::task::spawn_blocking(move || {
+                if background {
+                    s.run_background(&a, &c)
+                } else {
+                    s.run_command(&a, &c)
+                }
+            })
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert!(
+                matches!(&err, ToolError::NotExecuted(m) if m.contains("requireEnforcement")),
+                "{err:?}"
+            );
+        }
+        assert!(!written.exists(), "refused background command ran");
     }
 
     /// A returned background job owns its proxy until its process exits.

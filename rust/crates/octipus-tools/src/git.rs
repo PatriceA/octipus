@@ -486,6 +486,22 @@ pub struct Denial {
 pub trait EgressJudge: Send + Sync {
     /// `Some` when the policy refuses `target` for this call.
     fn refuses(&self, ctx: &ToolContext, target: &EgressTarget) -> Option<Denial>;
+    /// One hop of a guarded fetch: `None` before the name is resolved
+    /// (`precheckEgressName`), then `Some` with the vetted addresses the
+    /// connection is pinned to (`enforceEgress`). By default the name is
+    /// judged once, at the precheck; a policy judge overrides this so the
+    /// addresses it judges are the ones connected to.
+    fn refuses_hop(
+        &self,
+        ctx: &ToolContext,
+        target: &EgressTarget,
+        resolved: Option<&[String]>,
+    ) -> Option<Denial> {
+        resolved
+            .is_none()
+            .then(|| self.refuses(ctx, target))
+            .flatten()
+    }
     /// The subject's role as `EgressDeniedError` names it.
     fn role(&self, _ctx: &ToolContext) -> Option<String> {
         None

@@ -352,7 +352,10 @@ where
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
     let (res, parsed, pin) =
-        guarded_hops(url, req, max_redirects, resolve, is_private_ip, &|_| Ok(())).await?;
+        guarded_hops(url, req, max_redirects, resolve, is_private_ip, &|_, _| {
+            Ok(())
+        })
+        .await?;
     let status = res.status().as_u16();
     let bytes = res
         .bytes()
@@ -379,13 +382,18 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-    fetch_guarded_response_with(url, req, max_redirects, resolve, is_private_ip, &|_| Ok(())).await
+    fetch_guarded_response_with(url, req, max_redirects, resolve, is_private_ip, &|_, _| {
+        Ok(())
+    })
+    .await
 }
 
 /// [`fetch_guarded_response`] with the private-address test given (see
-/// [`validate_external_url_with`]) and `check` run on every hop's URL before
-/// it is resolved, as `fetchGuarded` runs the egress policy on each redirect
-/// hop: an `Err` ends the fetch with that message.
+/// [`validate_external_url_with`]) and `check` run twice on every hop, as
+/// `fetchGuarded` runs the egress policy on each redirect hop: with `None`
+/// before the name is resolved (`precheckEgressUrl`), then with the vetted
+/// addresses the hop is pinned to (`enforceEgressForUrl`). An `Err` ends the
+/// fetch with that message.
 ///
 /// # Errors
 /// As [`fetch_guarded`], before the body is read.
@@ -408,8 +416,10 @@ where
     )
 }
 
-/// A caller's judgement of one hop's URL (the egress policy).
-pub type HopCheck<'a> = dyn Fn(&str) -> Result<(), String> + Sync + 'a;
+/// A caller's judgement of one hop's URL (the egress policy): `None` before
+/// the name is resolved, then `Some` with the vetted addresses the
+/// connection is pinned to, never addresses of another lookup.
+pub type HopCheck<'a> = dyn Fn(&str, Option<&[IpAddr]>) -> Result<(), String> + Sync + 'a;
 
 /// The hops of [`fetch_guarded`]: the final response, its URL and pin.
 async fn guarded_hops<R, F>(
@@ -427,10 +437,11 @@ where
     let mut url = url.to_owned();
     let mut left = max_redirects;
     loop {
-        check(&url)?;
+        check(&url, None)?;
         let addresses = validate_external_url_with(&url, resolve, is_private_ip)
             .await
             .map_err(|reason| format!("URL blocked (SSRF guard): {reason}"))?;
+        check(&url, Some(&addresses))?;
         let parsed = Url::parse(&url).map_err(|_| "Invalid URL".to_owned())?;
         let pin = addresses.first().copied();
         let res = hop(&parsed, pin, req).await?;
@@ -624,7 +635,7 @@ mod tests {
             body: None,
         };
         let start = format!("http://allowed.test:{port}/start");
-        let deny = |hop: &str| {
+        let deny = |hop: &str, _: Option<&[IpAddr]>| {
             if Url::parse(hop)
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_owned))
@@ -642,12 +653,32 @@ mod tests {
         assert_eq!(refused.err().as_deref(), Some("denied by policy"));
         assert_eq!(hits.load(Ordering::SeqCst), 1, "denied hop was requested");
 
-        // Control: without the refusal the same redirect is followed.
-        let res = fetch_guarded_response_with(&start, &get, 5, &loopback, |_| false, &|_| Ok(()))
+        // Control: without the refusal the same redirect is followed. Each
+        // hop is judged by name first, then on the exact addresses it is
+        // pinned to (no second lookup of its own).
+        let seen = std::sync::Mutex::new(Vec::new());
+        let record = |hop: &str, addrs: Option<&[IpAddr]>| {
+            seen.lock()
+                .unwrap()
+                .push((hop.to_owned(), addrs.map(<[IpAddr]>::to_vec)));
+            Ok(())
+        };
+        let res = fetch_guarded_response_with(&start, &get, 5, &loopback, |_| false, &record)
             .await
             .unwrap();
         assert_eq!(res.status().as_u16(), 200);
         assert_eq!(hits.load(Ordering::SeqCst), 3);
+        let pinned = Some(vec![ip("127.0.0.1")]);
+        let target = format!("http://denied.test:{port}/schema.json");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (start.clone(), None),
+                (start.clone(), pinned.clone()),
+                (target.clone(), None),
+                (target, pinned),
+            ]
+        );
     }
 
     async fn none(_: String) -> io::Result<Vec<IpAddr>> {

@@ -506,7 +506,7 @@ impl ImageBackend {
             };
             // The egress policy judges every hop, redirects included; the
             // provider's own origin above is not a tool-call egress (Node).
-            let none = |_: &str| Ok(());
+            let none = |_: &str, _: Option<&[std::net::IpAddr]>| Ok(());
             let check = egress.map_or(&none as &crate::ssrf::HopCheck<'_>, |e| e.0);
             let refused = |e: String| tracing::warn!(error = %e, "Image download refused");
             crate::ssrf::fetch_guarded_response_with(
@@ -1105,8 +1105,11 @@ mod tests {
         let (hop, hop_hits) = peer_at(ip, move |_| {
             format!("HTTP/1.1 302 Found\r\nlocation: {target_host}/t.gif\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
         }).await;
-        let deny_target = |url: &str| {
-            seen.lock().unwrap().push(url.to_owned());
+        // Recorded at the name-only precheck; the pinned call follows it.
+        let deny_target = |url: &str, resolved: Option<&[std::net::IpAddr]>| {
+            if resolved.is_none() {
+                seen.lock().unwrap().push(url.to_owned());
+            }
             if url.starts_with(&target) {
                 Err("denied".to_owned())
             } else {
@@ -1126,7 +1129,7 @@ mod tests {
             *seen.lock().unwrap(),
             [format!("{hop}/r.gif"), format!("{target}/t.gif")]
         );
-        let deny_all = |_: &str| Err("denied".to_owned());
+        let deny_all = |_: &str, _: Option<&[std::net::IpAddr]>| Err("denied".to_owned());
         assert!(
             backend
                 .fetch_image_url(
@@ -1138,7 +1141,7 @@ mod tests {
                 .is_none()
         );
         assert_eq!(target_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
-        let allow = |_: &str| Ok(());
+        let allow = |_: &str, _: Option<&[std::net::IpAddr]>| Ok(());
         assert!(
             backend
                 .fetch_image_url(http, &format!("{target}/t.gif"), Some(EgressCheck(&allow)))
@@ -1222,7 +1225,13 @@ mod tests {
             (None, 3, 3),
         ] {
             let seen = std::sync::Mutex::new(Vec::new());
-            let judge = |target: &str| {
+            let pinned = std::sync::Mutex::new(Vec::new());
+            let judge = |target: &str, resolved: Option<&[std::net::IpAddr]>| {
+                // The second call of a hop carries the address it is pinned to.
+                if let Some(addrs) = resolved {
+                    pinned.lock().unwrap().push(addrs.to_vec());
+                    return Ok(());
+                }
                 seen.lock().unwrap().push(target.to_owned());
                 if blocked.is_some_and(|path| target == format!("{url}{path}")) {
                     Err("fixture policy refusal".into())
@@ -1251,6 +1260,12 @@ mod tests {
                 .map(|p| format!("{url}{p}"))
                 .collect();
             assert_eq!(*seen.lock().unwrap(), expected);
+            // An IP-literal hop has no resolved addresses (Node: `[]`); the
+            // policy judges the literal itself.
+            assert_eq!(
+                *pinned.lock().unwrap(),
+                vec![Vec::<std::net::IpAddr>::new(); expected_requests]
+            );
         }
         eprintln!(
             "six allowed HTTP requests across four isolated policy chains: {:?} (observational)",

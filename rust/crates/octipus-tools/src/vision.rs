@@ -56,7 +56,8 @@ pub trait VisionToolHost: VisionHost {
     fn image_input(&self) -> Option<String>;
     /// `fetchGuarded` of an image, body capped at `max` bytes. `egress` is
     /// the tool call's egress policy: run it on every hop's URL, redirects
-    /// included, before that hop is resolved (as
+    /// included, before that hop is resolved and again with the vetted
+    /// addresses it is pinned to (as
     /// [`octipus_models::ssrf::fetch_guarded_response_with`] does).
     ///
     /// # Errors
@@ -242,9 +243,9 @@ impl<H: VisionToolHost> Vision<H> {
         let limit = MAX_SOURCE_IMAGE_BYTES / MB;
         let lower = source.get(..8).unwrap_or(source).to_ascii_lowercase();
         if lower.starts_with("http://") || lower.starts_with("https://") {
-            let hop = |url: &str| {
+            let hop = |url: &str, resolved: Option<&[std::net::IpAddr]>| {
                 self.egress.as_ref().map_or(Ok(()), |judge| {
-                    crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, url)
+                    crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, url, resolved)
                 })
             };
             let res = self

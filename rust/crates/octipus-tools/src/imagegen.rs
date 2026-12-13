@@ -79,9 +79,14 @@ impl<H: LaneHost> ImageGen<H> {
     }
 
     /// One download hop under the egress policy, if any.
-    fn hop(&self, ctx: &ToolContext, url: &str) -> Result<(), String> {
+    fn hop(
+        &self,
+        ctx: &ToolContext,
+        url: &str,
+        resolved: Option<&[std::net::IpAddr]>,
+    ) -> Result<(), String> {
         self.egress.as_ref().map_or(Ok(()), |judge| {
-            crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, url)
+            crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, url, resolved)
         })
     }
 
@@ -95,7 +100,7 @@ impl<H: LaneHost> ImageGen<H> {
         ctx: &ToolContext,
     ) -> Result<GeneratedImages, ToolError> {
         let lane_ctx = lane_context(ctx);
-        let hop = |url: &str| self.hop(ctx, url);
+        let hop = |url: &str, resolved: Option<&[std::net::IpAddr]>| self.hop(ctx, url, resolved);
         let egress = self.egress.is_some().then_some(EgressCheck(&hop));
         generate_with_lane(&self.host, prompt, n, aspect, references, &lane_ctx, egress)
             .await

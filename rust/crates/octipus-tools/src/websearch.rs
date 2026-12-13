@@ -336,9 +336,9 @@ impl<H: BrowserHost> WebSearch<H> {
     /// inside a tool call, the egress policy), at most 2 MiB in 10 s.
     async fn fetch_api_document(&self, url: &str, ctx: &ToolContext) -> Result<String, String> {
         // The policy judges every hop, redirects included, as `fetchGuarded`.
-        let egress = |hop: &str| {
+        let egress = |hop: &str, resolved: Option<&[std::net::IpAddr]>| {
             self.egress.as_ref().map_or(Ok(()), |judge| {
-                crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, hop)
+                crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, hop, resolved)
             })
         };
         let host = self.browser.host();

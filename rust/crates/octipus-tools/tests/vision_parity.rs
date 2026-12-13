@@ -557,7 +557,8 @@ impl VisionToolHost for Host {
         max: u64,
         egress: &octipus_models::ssrf::HopCheck<'_>,
     ) -> Result<FetchedImage, String> {
-        egress(url)?;
+        // The peer resolves nothing: only the name-only precheck applies.
+        egress(url, None)?;
         // The peer's fetchGuarded is plain fetch (the fake is on loopback).
         let mut res = reqwest::Client::new()
             .get(url)
