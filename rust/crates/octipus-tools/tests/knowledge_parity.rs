@@ -500,6 +500,96 @@ async fn rust_with(db: &PgPool, ops: &[Value], group: Knowledge) -> Vec<Value> {
     answers
 }
 
+/// Exercise the `FileIndexer` hook with a real database and a deterministic
+/// embedder. Replacing a file must replace its chunks, preserve another
+/// owner's rows of the same source, and retain the path/model metadata.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn file_indexing_replaces_owned_chunks_without_deleting_another_users_source() {
+    use octipus_tools::knowledge::FileIndexer;
+    use octipus_tools::workspace_fs::WorkspaceConfig;
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{U1}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    let path = files.join("guide.md");
+    let source = path.to_str().unwrap();
+    std::fs::write(&path, "# Original\n\nOriginal document body.").unwrap();
+    sqlx::query("INSERT INTO embeddings (user_id, purpose, source_id, content, embedding, model, content_sha256, embedding_version) VALUES ($1::uuid, 'document', $2, 'other owner', '[1,0,0,0]'::vector, 'fake', 'sentinel', 'fake/4')")
+        .bind(U2).bind(source).execute(&db).await.unwrap();
+    let make_group = || {
+        Knowledge::new(db.clone(), PathBuf::new(), true)
+            .with_workspace(WorkspaceConfig {
+                root_path: root.path().to_str().unwrap().into(),
+                additional_paths: vec![],
+                session_folders: true,
+            })
+            .with_indexer(FileIndexer {
+                model: octipus_rag::EmbeddingModel {
+                    model_id: "fake".into(),
+                    ..Default::default()
+                },
+                embed: Arc::new(|texts| {
+                    Box::pin(async move {
+                        texts
+                            .into_iter()
+                            .map(|_| Ok(vec![1.0, 0.0, 0.0, 0.0]))
+                            .collect()
+                    })
+                }),
+                summarize: None,
+            })
+    };
+    let call_index = || vec![op(U1, "index_file", json!({"path": "guide.md"}))];
+    let first = rust_with(&db, &call_index(), make_group()).await;
+    assert_eq!(first[0]["result"]["indexed"], true, "{first:?}");
+    assert_eq!(first[0]["result"]["chunks"], 1, "{first:?}");
+    assert_eq!(first[0]["result"]["path"], source);
+    std::fs::write(&path, "# Replacement\n\nReplacement document body.").unwrap();
+    let started = std::time::Instant::now();
+    for _ in 0..5 {
+        let answer = rust_with(&db, &call_index(), make_group()).await;
+        assert_eq!(answer[0]["result"]["chunks"], 1, "{answer:?}");
+    }
+    eprintln!(
+        "5 isolated file re-index calls: {:?} (observational)",
+        started.elapsed()
+    );
+    let stored: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT user_id::text, content, model, metadata ->> 'filePath', metadata ->> 'language' FROM embeddings WHERE source_id = $1 AND user_id = $2::uuid")
+        .bind(source).bind(U1).fetch_all(&db).await.unwrap();
+    assert_eq!(
+        stored.len(),
+        1,
+        "re-index must replace, not append: {stored:?}"
+    );
+    assert_eq!(
+        stored[0],
+        (
+            U1.into(),
+            "# Replacement\n\nReplacement document body.".into(),
+            "fake".into(),
+            source.into(),
+            "markdown".into()
+        )
+    );
+    let other: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM embeddings WHERE source_id = $1 AND user_id = $2::uuid",
+    )
+    .bind(source)
+    .bind(U2)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(other, vec!["other owner"]);
+    db.close().await;
+}
+
 /// The rows the group writes (access counts left out: `recordAccess` is
 /// fire-and-forget on both sides).
 async fn rows(db: &PgPool) -> Value {

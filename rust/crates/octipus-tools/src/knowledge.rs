@@ -2477,6 +2477,47 @@ mod tests {
         assert_eq!(to_fixed(1.0, 3), "1.000");
     }
 
+    #[tokio::test]
+    async fn repo_registry_failure_never_expands_scope_or_queries_for_anonymous_users() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_repos(Arc::new(
+            move |_, _| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err("registry unavailable".into()) })
+            },
+        ));
+        let anonymous = ToolContext::default();
+        let empty = group.repo_scope(None, &anonymous).await.unwrap();
+        assert_eq!(empty.allowed_repo_ids, Some(vec![]));
+        assert!(empty.repo_ids.is_empty());
+        assert_eq!(
+            group
+                .repo_scope(Some("private"), &anonymous)
+                .await
+                .unwrap_err()
+                .message(),
+            "Repository-scoped search requires an authenticated user"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let signed_in = ToolContext {
+            user_id: "user".into(),
+            ..ToolContext::default()
+        };
+        for requested in [None, Some("private"), Some(" , ")] {
+            assert_eq!(
+                group
+                    .repo_scope(requested, &signed_in)
+                    .await
+                    .unwrap_err()
+                    .message(),
+                "registry unavailable"
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
     #[test]
     fn entity_refs_follow_the_source_id_convention() {
         let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
