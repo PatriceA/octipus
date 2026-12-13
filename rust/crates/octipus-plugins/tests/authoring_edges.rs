@@ -174,3 +174,62 @@ fn nested_wasm_entry_packs_without_existing_parent_directory() {
     assert_eq!(packed.root, "nested-edge-0.1.0");
     assert!(!dir.join("dist").exists(), "source tree left untouched");
 }
+
+#[test]
+fn repacking_excludes_only_its_root_archive_and_preserves_other_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(pack::MANIFEST_FILE),
+        r#"{"name":"archive-edge","version":"1.0.0","runtime":"wasm","entry":"p.wasm","tools":{}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("p.wasm"), b"\0asm").unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    for path in ["dependency.tgz", "assets/archive-edge-1.0.0.tgz"] {
+        std::fs::write(dir.path().join(path), b"bundled asset").unwrap();
+    }
+    let expected =
+        pack::pack(&pack::entries(dir.path()).unwrap(), "archive-edge", "1.0.0").unwrap();
+    let previous = dir.path().join("archive-edge-1.0.0.tgz");
+    std::fs::write(&previous, b"previous archive").unwrap();
+    let actual = authoring::pack_dir(dir.path(), &dir.path().join("target")).unwrap();
+    assert_eq!(actual.tarball, expected.tarball);
+    assert_eq!(actual.content_hash, expected.content_hash);
+    assert_eq!(std::fs::read(previous).unwrap(), b"previous archive");
+    for path in ["dependency.tgz", "assets/archive-edge-1.0.0.tgz"] {
+        assert_eq!(
+            std::fs::read(dir.path().join(path)).unwrap(),
+            b"bundled asset"
+        );
+    }
+}
+
+#[test]
+fn nested_entry_with_a_file_as_parent_fails_without_overwriting_source() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("blocked-edge");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"blocked-edge\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(
+        dir.join(pack::MANIFEST_FILE),
+        r#"{"name":"blocked-edge","version":"0.1.0","runtime":"wasm","entry":"dist/blocked-edge.wasm","tools":{}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("dist"), b"keep this file").unwrap();
+    let error = authoring::pack_dir(&dir, &root.path().join("target")).unwrap_err();
+    assert!(
+        error.to_string().contains("dist/blocked-edge.wasm"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(dir.join("dist")).unwrap(), b"keep this file");
+    assert_eq!(
+        std::fs::read(dir.join("src/main.rs")).unwrap(),
+        b"fn main() {}\n"
+    );
+    assert!(!dir.join("blocked-edge-0.1.0.tgz").exists());
+}
