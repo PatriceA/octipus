@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 
 use octipus_models::js::stringify;
 use regress::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -23,7 +23,7 @@ use crate::paths::{is_inside, resolve};
 use crate::shell::policy::{match_destructive_command, tokenize_safe};
 
 /// `executionScope` of a profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExecutionScope {
     /// Legacy exact-command / command-family approval.
@@ -34,7 +34,7 @@ pub enum ExecutionScope {
 }
 
 /// `pipelinePermissionProfileSchema` (strict; defaults as zod's).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)] // the stored schema's own flags
 pub struct PermissionProfile {
@@ -90,6 +90,17 @@ impl PermissionProfile {
                 .all(|m| ["npm", "pnpm", "yarn", "go"].contains(&m.as_str()))
             && p.docker_projects.iter().all(|d| is(&DOCKER_PROJECT, d)))
         .then_some(p)
+    }
+
+    /// The overnight denial's `profileRevision`: the first 12 hex digits of
+    /// sha256 over `JSON.stringify` of the parsed profile (schema key order,
+    /// defaults filled, as zod's output).
+    #[must_use]
+    pub fn revision(&self) -> String {
+        let body = serde_json::to_value(self).map_or_else(|_| String::new(), |v| stringify(&v));
+        let mut hex = crate::cli_agent::args::hex(&Sha256::digest(body.as_bytes()));
+        hex.truncate(12);
+        hex
     }
 
     fn repositories(&self) -> impl Iterator<Item = &str> {

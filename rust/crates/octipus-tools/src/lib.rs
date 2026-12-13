@@ -43,6 +43,7 @@ pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
 pub mod repos;
+pub mod run_grants;
 pub mod run_profile;
 pub mod scheduling;
 pub mod scorers;
@@ -237,6 +238,16 @@ pub trait ToolGroup: Send + Sync {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError>;
+    /// `effectiveProfileCall`'s arguments: the call as a run permission
+    /// profile and a run-wide grant see it (the shell resolves its `cwd`).
+    fn profile_args(
+        &self,
+        _name: &str,
+        args: &Map<String, Value>,
+        _ctx: &ToolContext,
+    ) -> Map<String, Value> {
+        args.clone()
+    }
 }
 
 /// `createParameterSchema`: `(name, type, description, required, default)`.

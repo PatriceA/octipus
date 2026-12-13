@@ -12,13 +12,13 @@
 //!   one without a space scope;
 //! - execution environments (account authority, automatic approval, host
 //!   services): the native route hands such installs to Node;
-//! - grants that only Node can see (pipeline stage approvals, run permission
-//!   profiles, companion goals and maintenance, dispatch receipts): an ASK
-//!   they would have turned into `execute` stays ASK here, which refuses
-//!   more, never less;
-//! - an attended ASK of a pipeline caller (its run profile may grant or
-//!   remember the call): refused with [`DispatchError::Failed`]; any other
-//!   attended ASK waits for a person through [`crate::approval`];
+//! - pipeline grants are native ([`crate::run_grants`]): a call approved for
+//!   this stage (`isApprovedCall`), the run permission profile, a person's
+//!   approval remembered run-wide (`rememberRunDecision`), the overnight
+//!   profile's recorded denials, and `askStillAuthorized` before the
+//!   handler runs. Grants Node can see but this server cannot (companion
+//!   goals and maintenance, dispatch receipts) stay ASK, which refuses more,
+//!   never less;
 //! - extension hooks (`tool:before`/`tool:after` subscribers other than the
 //!   run log; the native route hands every install that may hold one to
 //!   Node), module gates (no wave-1 group has one),
@@ -31,7 +31,11 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::permissions::{self, Level, Rules, Scope};
-use crate::recovery::{self, ASK_NOT_NATIVE, Outcome};
+use crate::recovery::{self, Outcome};
+use crate::run_grants;
+use crate::run_profile::{
+    Call, ExecutionScope, profile_allows, profile_explicitly_allows, profile_mismatch,
+};
 use crate::{ToolContext, ToolError, ToolGroup, missing_required_params};
 
 /// The fields of Node's `AgentContext` the dispatch reads.
@@ -144,19 +148,62 @@ async fn shared_workspace(db: &PgPool, id: Option<&str>) -> Result<bool, sqlx::E
     Ok(kind.as_deref() == Some("shared"))
 }
 
-/// `routeApprovalFor` for a caller outside a space (see the module docs).
+/// The call a decision is about (`SpaceToolCall`), with
+/// `effectiveProfileCall`'s arguments (`scoped_args`) for the run profile
+/// and run-wide grants.
+#[derive(Debug, Clone, Default)]
+pub struct ApprovalCall {
+    pub tool_id: String,
+    pub action: String,
+    pub tool_name: Option<String>,
+    pub args: Option<Map<String, Value>>,
+    pub scoped_args: Map<String, Value>,
+}
+
+impl ApprovalCall {
+    /// A call without arguments (no grant can name it).
+    #[must_use]
+    pub fn bare(tool_id: &str, action: &str) -> Self {
+        Self {
+            tool_id: tool_id.into(),
+            action: action.into(),
+            ..Self::default()
+        }
+    }
+
+    fn call(&self) -> Call {
+        Call {
+            tool_id: self.tool_id.clone(),
+            tool_name: self.tool_name.clone(),
+            action: self.action.clone(),
+            args: self.args.clone(),
+        }
+    }
+
+    fn scoped(&self) -> Call {
+        Call {
+            args: Some(self.scoped_args.clone()),
+            ..self.call()
+        }
+    }
+}
+
+/// `routeApprovalFor` for a caller outside a space (see the module docs),
+/// with the pipeline grants: a call the person approved for this stage
+/// (`isApprovedCall`), the run permission profile (`runPermissionProfile`,
+/// `profileAllows`), and the overnight profile's recorded denials.
 ///
 /// # Errors
 /// A database failure.
 pub async fn route_approval(
     db: &PgPool,
     caller: &Caller,
-    tool_id: &str,
-    action: &str,
+    call: &ApprovalCall,
     level: Level,
     reason: Option<String>,
     source: Option<String>,
 ) -> Result<Routed, DispatchError> {
+    let (tool_id, action) = (call.tool_id.as_str(), call.action.as_str());
     if shared_workspace(db, caller.workspace_id.as_deref())
         .await
         .map_err(|e| DispatchError::Failed(e.to_string()))?
@@ -168,16 +215,79 @@ pub async fn route_approval(
             source: Some("space-role".into()),
         });
     }
+    let remote = caller.trigger == "remote";
+    let flow_guard = source.as_deref() == Some("flow-guard");
+    let pipeline = |level| Routed {
+        route: Route::Execute,
+        level,
+        reason: None,
+        source: Some("pipeline-approval".into()),
+    };
     let (route, why) = route_level(level, can_prompt(caller));
-    if caller.trigger == "remote" && route == Route::AskHuman {
+    // The user already approved this exact call for this stage: only a
+    // plain policy ASK (a DENY never gets here).
+    if matches!(route, Route::AskHuman | Route::Blocked)
+        && !remote
+        && run_grants::is_approved_call(db, caller, &call.call(), &call.scoped_args, flow_guard)
+            .await
+    {
+        return Ok(pipeline(level));
+    }
+    if remote && route == Route::AskHuman {
         return Ok(Routed {
             route: Route::Deny,
             level: Level::Deny,
             reason: Some(format!(
-                "{tool_id}.{action} needs an approval, and this turn was asked for from another install: a host member must run this"
+                "{tool_id}.{} needs an approval, and this turn was asked for from another install: a host member must run this",
+                call.tool_name.as_deref().unwrap_or(action)
             )),
             source: Some("space-role".into()),
         });
+    }
+    // ponytail: companion coordination/activation/goal/maintenance grants are
+    // not ported (their permissions live with the companion runtime); such a
+    // call keeps asking. Port with the companion permissions.
+    if level == Level::Ask
+        && !remote
+        && let Some(run) = run_grants::run_permission_profile(db, caller).await
+    {
+        let scoped = call.scoped();
+        let space_source = matches!(
+            source.as_deref(),
+            Some("space-flow" | "space-room" | "space-federated")
+        );
+        let allowed = !space_source
+            && if flow_guard {
+                profile_explicitly_allows(&run.profile, &scoped)
+            } else {
+                profile_allows(&run.profile, &scoped)
+                    || run_grants::is_approved_call(
+                        db,
+                        caller,
+                        &call.call(),
+                        &call.scoped_args,
+                        false,
+                    )
+                    .await
+            };
+        if allowed {
+            return Ok(pipeline(level));
+        }
+        if run.profile.overnight {
+            return Ok(overnight_denial(db, &run, call, level, reason.as_deref(), source).await);
+        }
+    }
+    if level == Level::Deny
+        && let Some(run) = run_grants::run_permission_profile(db, caller).await
+        && run.profile.overnight
+    {
+        let mut entry = json!({ "toolId": tool_id, "action": action });
+        if let Some(c) = call.args.as_ref().and_then(|a| a.get("command")) {
+            entry["command"] = c.clone();
+        }
+        entry["reason"] = json!(reason.as_deref().unwrap_or("Denied by existing policy"));
+        entry["at"] = json!(now_iso());
+        record_denial(db, &run.pipeline_id, &entry).await?;
     }
     Ok(Routed {
         route,
@@ -185,6 +295,99 @@ pub async fn route_approval(
         reason: reason.or_else(|| why.map(str::to_owned)),
         source,
     })
+}
+
+/// `new Date().toISOString()`.
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+async fn record_denial(db: &PgPool, pipeline_id: &str, entry: &Value) -> Result<(), DispatchError> {
+    run_grants::append_run_metadata(db, pipeline_id, "deniedRequests", entry)
+        .await
+        .map_err(|e| failed(&e))
+}
+
+/// The overnight profile's refusal of an ASK it does not cover, recorded on
+/// the pipeline for the morning summary (`deniedRequests`).
+async fn overnight_denial(
+    db: &PgPool,
+    run: &run_grants::Run,
+    call: &ApprovalCall,
+    level: Level,
+    reason: Option<&str>,
+    source: Option<String>,
+) -> Routed {
+    let scoped = call.scoped();
+    let mismatch = if source.as_deref() == Some("flow-guard")
+        && run.profile.execution_scope != ExecutionScope::Run
+    {
+        format!(
+            "flow guard requires consent for this command or its verification target: {}; command-family approval is insufficient",
+            reason.unwrap_or("data egress")
+        )
+    } else {
+        profile_mismatch(&run.profile, &scoped)
+    };
+    let revision = run.profile.revision();
+    let approved_at = run
+        .metadata
+        .get("permissionProfile")
+        .and_then(|p| p.get("approvedAt"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let detail = format!(
+        "Outside the approved overnight profile: {mismatch}. Approval: {approved_at}; pipeline {}, profile revision {revision}.",
+        run.pipeline_id
+    );
+    let mut entry = json!({ "toolId": call.tool_id, "action": call.action });
+    if let Some(c) = call.args.as_ref().and_then(|a| a.get("command")) {
+        entry["command"] = c.clone();
+    }
+    if let Some(cwd) = call.scoped_args.get("cwd") {
+        entry["cwd"] = cwd.clone();
+    }
+    if let Some(s) = &source {
+        entry["decisionSource"] = json!(s);
+    }
+    entry["profileRevision"] = json!(revision);
+    entry["reason"] = json!(detail);
+    entry["at"] = json!(now_iso());
+    // Denied either way; Node's failed append throws, which also runs nothing.
+    if let Err(err) = record_denial(db, &run.pipeline_id, &entry).await {
+        tracing::error!(%err, pipeline_id = run.pipeline_id, "Overnight denial could not be recorded");
+    }
+    Routed {
+        route: Route::Deny,
+        level,
+        reason: Some(format!(
+            "{detail} Not executed. This denial was recorded for the morning summary; do not bypass it."
+        )),
+        source: Some("pipeline-profile".into()),
+    }
+}
+
+/// `askStillAuthorized` for an ASK that runs on a pipeline grant
+/// (`pipeline-approval`): the grant or the profile must still cover the
+/// call when it executes.
+async fn pipeline_grant_holds(
+    db: &PgPool,
+    caller: &Caller,
+    call: &ApprovalCall,
+    flow_guard: bool,
+) -> bool {
+    if run_grants::is_approved_call(db, caller, &call.call(), &call.scoped_args, flow_guard).await {
+        return true;
+    }
+    run_grants::run_permission_profile(db, caller)
+        .await
+        .is_some_and(|run| {
+            if flow_guard {
+                profile_explicitly_allows(&run.profile, &call.scoped())
+            } else {
+                profile_allows(&run.profile, &call.scoped())
+            }
+        })
 }
 
 /// `assertNoCredentialTemplates`.
@@ -362,16 +565,15 @@ pub async fn dispatch(
     }
     let (id, action) = (group.id(), group.permission_action(handler, args));
     let check = checked(db, rules, caller, group.as_ref(), action, args, false).await?;
-    let decision = route_approval(
-        db,
-        caller,
-        id,
-        action,
-        check.level,
-        check.reason,
-        check.source,
-    )
-    .await?;
+    let call = ApprovalCall {
+        tool_id: id.into(),
+        action: action.into(),
+        tool_name: Some(name.into()),
+        args: Some(args.clone()),
+        scoped_args: group.profile_args(name, args, ctx),
+    };
+    let decision =
+        route_approval(db, caller, &call, check.level, check.reason, check.source).await?;
     if decision.route == Route::Deny {
         return Err(DispatchError::NotExecuted(format!(
             "Permission denied for {id}.{action}: {}",
@@ -385,9 +587,6 @@ pub async fn dispatch(
                 "{id}.{action}: {}",
                 decision.reason.as_deref().unwrap_or("undefined")
             )));
-        }
-        if !crate::approval::promptable(caller) {
-            return Err(DispatchError::Failed(ASK_NOT_NATIVE.into()));
         }
         let request_id =
             crate::approval::request(db, caller, id, action, &Value::Object(args.clone()), name)
@@ -426,6 +625,12 @@ pub async fn dispatch(
     .await
     .map_err(|e| failed(&e))?;
 
+    // `rememberRunDecision`: a person's approval in a run that remembers
+    // decisions becomes a run-wide grant of these exact arguments.
+    if let Some(approval) = source.strip_prefix("approval:") {
+        run_grants::remember_run_decision(db, caller, &call.call(), &call.scoped_args, approval)
+            .await;
+    }
     let start = Instant::now();
     // Node's `try` around the execution: a refused recovery review is an
     // outcome `tool:after` (the run log) sees too.
@@ -437,11 +642,17 @@ pub async fn dispatch(
         // `beforeExecute`: the permission must still hold now the lock is ours;
         // an ASK stays authorized by the person's approval (`askStillAuthorized`).
         let recheck = checked(db, rules, caller, group.as_ref(), action, args, true).await;
+        // `askStillAuthorized`: a pipeline grant must still cover the call.
+        let holds = match &recheck {
+            Ok(c) if c.level == Level::Deny => false,
+            Ok(_) if source == "pipeline-approval" => {
+                pipeline_grant_holds(db, caller, &call, false).await
+            }
+            Ok(c) => c.level == Level::Allow || source.starts_with("approval:"),
+            Err(_) => false,
+        };
         match recheck {
-            Ok(c)
-                if c.level == Level::Allow
-                    || (c.level == Level::Ask && source.starts_with("approval:")) =>
-            {
+            Ok(_) if holds => {
                 let result = run_handler(group, name, args, ctx).await;
                 let status = match &result {
                     Ok(v) if recovery::uncertain_result(group.id(), v) => Outcome::Uncertain,

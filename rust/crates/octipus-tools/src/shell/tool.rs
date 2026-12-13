@@ -544,6 +544,24 @@ impl ToolGroup for Shell {
         }
     }
 
+    /// `effectiveProfileCall`: `run`/`run_background` with the `cwd` they
+    /// will execute in. An unresolvable `cwd` stays as given (no profile
+    /// matches it, so the call asks).
+    fn profile_args(
+        &self,
+        name: &str,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Map<String, Value> {
+        let mut args = args.clone();
+        if matches!(name, "run" | "run_background")
+            && let Ok(cwd) = resolve_shell_cwd(args.get("cwd"), ctx, &self.config.workspace)
+        {
+            args.insert("cwd".into(), json!(cwd));
+        }
+        args
+    }
+
     fn run(
         &self,
         name: &str,
