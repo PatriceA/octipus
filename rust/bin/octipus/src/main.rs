@@ -102,8 +102,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
-        Command::Plugin(_) => Ok(()),
-        Command::Cli(_) => Ok(()),
+        Command::Plugin(_) | Command::Cli(_) => Ok(()),
         Command::Db(command) => {
             let code = db_command(&command, &config, &env).await?;
             std::process::exit(code)
