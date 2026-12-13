@@ -194,6 +194,20 @@ fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// `openSpaceToolHome` over the caller-resolved space: the token only when
+/// the member may have the agent write, and the member as git author.
+///
+/// # Errors
+/// See [`create_space_tool_home`].
+pub fn open_space_tool_home(space: &SpaceRun) -> Result<ToolHome, ToolError> {
+    let seed = space
+        .github_token
+        .as_ref()
+        .filter(|_| space.may_write)
+        .map(|t| t.0.as_str());
+    create_space_tool_home(&space.workspace_id, seed, space.author.as_ref())
+}
+
 /// `createSpaceToolHome`: a fresh 0700 directory seeded with the space's
 /// token (`gh` login + a github.com credential helper) and the member as
 /// git author.

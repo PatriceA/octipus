@@ -7,9 +7,15 @@
 //! ([`crate::environment`]: host, bubblewrap sandbox or SSH, with its vault
 //! bindings and credential masking).
 //!
+//! A turn in a shared space runs in the space's files with its own tool
+//! home (`openSpaceToolHome`: the space's GitHub token only for a member who
+//! may have the agent write, the member as git author), never the host's
+//! git configuration, SSH agent or personal caches.
+//!
 //! Refused before anything runs (not ported; the API route hands these
-//! installs to Node): a space turn and a pipeline stage (its permission
-//! profile may rewrite or refuse the command). The egress proxy and approved kubeconfigs are likewise left to
+//! installs to Node): a space turn whose membership was not resolved and a
+//! pipeline stage (its permission profile may rewrite or refuse the
+//! command). The egress proxy and approved kubeconfigs are likewise left to
 //! Node by the route.
 
 use std::path::Path;
@@ -218,7 +224,7 @@ impl ToolGroup for Shell {
 
 /// The parts of a context this server does not run natively yet.
 fn refuse_unported(ctx: &ToolContext) -> Result<(), ToolError> {
-    let what = if ctx.in_space || ctx.space.is_some() {
+    let what = if ctx.in_space && ctx.space.is_none() {
         "Shell commands in a shared space"
     } else if ctx.pipeline_id.is_some() {
         "Pipeline-stage shell commands (run permission profiles)"
@@ -692,8 +698,12 @@ fn shape(
     Ok(out)
 }
 
-/// `toolHomeFor(context)` outside a space: the environment's private home.
+/// `toolHomeFor(context)`: a space's tool home, else the environment's
+/// private home.
 fn tool_home(ctx: &ToolContext) -> Result<Option<ToolHome>, ToolError> {
+    if let Some(space) = &ctx.space {
+        return crate::environment::open_space_tool_home(space).map(Some);
+    }
     match &ctx.environment {
         Some(environment) => environment_tool_home(environment),
         None => Ok(None),
@@ -853,6 +863,50 @@ mod tests {
                 .any(|(k, v)| k == "HOME" && *v == space.dir.to_string_lossy())
         );
         assert!(shared.unset_env.iter().any(|k| k == "GH_TOKEN"));
+    }
+
+    #[test]
+    fn a_space_turn_runs_in_the_space_with_its_own_home_and_an_unresolved_one_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let s = Shell::new(ShellConfig {
+            workspace: WorkspaceConfig {
+                root_path: root.path().to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+            sandbox_mode: SandboxMode::Off,
+            ssh_agent: false,
+            cli_runtimes: Vec::new(),
+        });
+        let space = "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
+        let mut ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            in_space: true,
+            workspace_id: Some(space.into()),
+            ..ToolContext::default()
+        };
+        let mut args = Map::new();
+        args.insert("command".into(), json!("sh -c 'pwd; echo $HOME'"));
+        args.insert("useShell".into(), json!(true));
+        let refused = s.run_command(&args, &ctx).unwrap_err();
+        assert!(matches!(refused, ToolError::NotExecuted(_)), "{refused:?}");
+        ctx.space = Some(crate::environment::SpaceRun {
+            workspace_id: space.into(),
+            ..Default::default()
+        });
+        let out = s.run_command(&args, &ctx).unwrap();
+        assert_eq!(out["exitCode"], 0, "{out}");
+        let stdout = out["stdout"].as_str().unwrap();
+        let mut lines = stdout.lines();
+        let files = root.path().join(format!("spaces/{space}/files"));
+        assert_eq!(
+            lines.next().unwrap(),
+            std::fs::canonicalize(&files).unwrap().to_string_lossy()
+        );
+        let home = lines.next().unwrap();
+        assert!(home.contains("octipus-space-home-"), "{stdout}");
+        // The tool home is removed when the run ends.
+        assert!(!std::path::Path::new(home).exists());
     }
 
     #[test]
