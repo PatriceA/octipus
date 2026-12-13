@@ -1322,3 +1322,705 @@ async fn dark_admin_boundaries_reject_writes_and_preserve_replayed_state() {
     pool.close().await;
     drop(pg);
 }
+
+const GROUP: &str = "6a6a6a6a-0000-4000-8000-000000000001";
+
+/// The rest of admin.ts (ac4f80c9): quotas (and the front's rate-limit cap
+/// cache), spend budgets with their statuses, a user's workspaces, group
+/// channels (a bound channel's removal ends its space binding and takes its
+/// budget), notification destinations and impersonation (the started
+/// window hands the admin's next request to Node). Without the switch every
+/// op is Node's.
+#[tokio::test]
+#[allow(clippy::too_many_lines, clippy::many_single_char_names)] // One database: every remaining admin.ts op.
+async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_switch() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    session(&pool, "root", ADMIN).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE impersonation_sessions SET ended_at = now(), ended_reason = 'explicit';
+             INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+               VALUES ('{ADMIN}', 'admin-default', 'Default', 'admin-default', true, 'personal');
+             INSERT INTO group_channels (id, channel_type, channel_id, label, owner_user_id, workspace_id)
+               VALUES ('{GROUP}', 'slack', 'C1', '#release', '{ALICE}', '{SPACE}');
+             INSERT INTO settings (key, value, value_type, category)
+               VALUES ('modules.enabled', '[\"channels\"]', 'json', 'modules');"
+        ),
+    )
+    .await;
+
+    let ops = [
+        ("GET", "/api/admin/quotas".to_owned()),
+        ("PATCH", format!("/api/admin/quotas/{ALICE}")),
+        ("PUT", "/api/admin/spend-budgets".to_owned()),
+        ("DELETE", format!("/api/admin/group-channels/{GROUP}")),
+        ("POST", "/api/admin/notification-destinations".to_owned()),
+        ("POST", format!("/api/admin/impersonate/{ALICE}")),
+        ("GET", "/api/admin/impersonate".to_owned()),
+    ];
+    let (off, _) = app(&pool, &[]);
+    for (method, path) in &ops {
+        let body = (*method != "GET" && *method != "DELETE").then(|| json!({}));
+        let (st, _) = call(&off, method, path, "root", body).await;
+        assert_eq!(
+            st,
+            StatusCode::BAD_GATEWAY,
+            "{method} {path} without the switch"
+        );
+    }
+
+    let (app, _) = app(&pool, &["admin"]);
+    for (method, path) in &ops {
+        let body = (*method != "GET" && *method != "DELETE").then(|| json!({}));
+        let (st, res) = call(&app, method, path, "alice", body).await;
+        // A schema failure (422) precedes the admin check, as in Node.
+        assert!(
+            st == StatusCode::FORBIDDEN || st == StatusCode::UNPROCESSABLE_ENTITY,
+            "{method} {path} as a member: {st} {res}"
+        );
+    }
+
+    // ── Quotas ──
+    let one = format!("/api/admin/quotas/{ALICE}");
+    let (st, q) = call(&app, "GET", &one, "root", None).await;
+    assert_eq!(st, StatusCode::OK, "{q}");
+    assert_eq!(q["quota"]["overrides"]["maxConcurrentAgents"], json!(false));
+    assert_eq!(q["usage"]["concurrentAgents"], json!(0));
+    let (st, _) = call(
+        &app,
+        "GET",
+        &format!("/api/admin/quotas/{UNKNOWN}"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, e) = call(
+        &app,
+        "PATCH",
+        &one,
+        "root",
+        Some(json!({ "maxTokensPerDay": 0 })),
+    )
+    .await;
+    assert_eq!(
+        (st, e),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "maxTokensPerDay must be a positive integer or null" })
+        )
+    );
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &one,
+        "root",
+        Some(json!({ "maxTokensPerDay": "1" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, row) = call(
+        &app,
+        "PATCH",
+        &one,
+        "root",
+        Some(json!({ "maxConcurrentAgents": 2, "x": 1 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{row}");
+    assert_eq!(
+        (
+            row["maxConcurrentAgents"].clone(),
+            row["maxTokensPerDay"].clone()
+        ),
+        (json!(2), Value::Null)
+    );
+    // A second patch keeps the stored value it does not name; null clears.
+    let (_, row) = call(
+        &app,
+        "PATCH",
+        &one,
+        "root",
+        Some(json!({ "maxTokensPerDay": 500, "maxApiCallsPerMinute": null })),
+    )
+    .await;
+    assert_eq!(
+        (
+            row["maxConcurrentAgents"].clone(),
+            row["maxTokensPerDay"].clone()
+        ),
+        (json!(2), json!(500))
+    );
+    let (_, q) = call(&app, "GET", &one, "root", None).await;
+    assert_eq!(q["quota"]["maxConcurrentAgents"], json!(2));
+    assert_eq!(
+        q["quota"]["overrides"]["maxApiCallsPerMinute"],
+        json!(false)
+    );
+    let changes: Vec<String> = sqlx::query_scalar(
+        "SELECT (details->'changes')::text FROM audit_log WHERE resource_type = 'user_quota' ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            r#"["maxConcurrentAgents", "x"]"#,
+            r#"["maxTokensPerDay", "maxApiCallsPerMinute"]"#
+        ]
+    );
+    let (st, c) = call(&app, "DELETE", &one, "root", None).await;
+    assert_eq!((st, c), (StatusCode::OK, json!({ "cleared": true })));
+    let (st, _) = call(&app, "DELETE", &one, "root", None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (_, list) = call(&app, "GET", "/api/admin/quotas", "root", None).await;
+    assert_eq!(
+        list["quotas"].as_array().unwrap().len(),
+        3,
+        "local users only"
+    );
+
+    // ── Spend budgets ──
+    let put = |b: Value| call(&app, "PUT", "/api/admin/spend-budgets", "root", Some(b));
+    let (st, e) =
+        put(json!({ "userId": ALICE, "scopeKind": "role", "period": "day", "limitUsd": 5 })).await;
+    assert_eq!(
+        (st, e),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "scopeRef is required for a role budget" })
+        )
+    );
+    let (st, e) =
+        put(json!({ "userId": ALICE, "scopeKind": "user", "period": "day", "limitUsd": 0 })).await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!("limitUsd must be a positive number")
+        )
+    );
+    let (st, e) = put(json!({ "userId": ALICE, "scopeKind": "group_channel", "scopeRef": UNKNOWN, "period": "day", "limitUsd": 5 })).await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (StatusCode::NOT_FOUND, json!("Group channel not found"))
+    );
+    let (st, b) = put(json!({ "userId": ALICE, "scopeKind": "user", "period": "month", "limitUsd": 5.5, "warnRatio": 0.5 })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (
+            b["limitUsd"].clone(),
+            b["warnRatio"].clone(),
+            b["scopeRef"].clone()
+        ),
+        (json!("5.5"), json!(0.5), Value::Null)
+    );
+    let (_, again) =
+        put(json!({ "userId": ALICE, "scopeKind": "user", "period": "month", "limitUsd": 6 }))
+            .await;
+    assert_eq!(
+        (again["id"].clone(), again["warnRatio"].clone()),
+        (b["id"].clone(), json!(0.5)),
+        "upsert keeps the warn ratio"
+    );
+    // Filed under the channel's owner, whoever the request names.
+    let (_, g) = put(json!({ "userId": CAROL, "scopeKind": "group_channel", "scopeRef": format!(" {GROUP} "), "period": "day", "limitUsd": 1 })).await;
+    assert_eq!(
+        (g["userId"].clone(), g["scopeRef"].clone()),
+        (json!(ALICE), json!(GROUP))
+    );
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO cost_log (user_id, model_name, input_tokens, output_tokens, total_cost)
+           VALUES ('{ALICE}', 'm', 1, 1, 0.75)"
+        ),
+    )
+    .await;
+    let (st, l) = call(
+        &app,
+        "GET",
+        &format!("/api/admin/spend-budgets?userId={ALICE}"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{l}");
+    assert_eq!(l["budgets"].as_array().unwrap().len(), 2);
+    let statuses = l["statuses"].as_array().unwrap();
+    assert_eq!(
+        statuses[0]["scopeKind"],
+        json!("user"),
+        "user before group_channel"
+    );
+    assert_eq!(
+        (
+            statuses[0]["spentUsd"].clone(),
+            statuses[0]["percent"].clone(),
+            statuses[0]["state"].clone()
+        ),
+        (json!(0.75), json!(12.5), json!("ok"))
+    );
+    assert_eq!(
+        (
+            statuses[1]["scopeName"].clone(),
+            statuses[1]["spentUsd"].clone()
+        ),
+        (json!("#release"), json!(0))
+    );
+    let (st, _) = call(
+        &app,
+        "GET",
+        "/api/admin/spend-budgets?userId=x",
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    exec(
+        &pool,
+        "UPDATE spend_budgets SET paused_at = now() WHERE scope_kind = 'user'",
+    )
+    .await;
+    let id = b["id"].as_str().unwrap();
+    let (st, r) = call(
+        &app,
+        "POST",
+        &format!("/api/admin/spend-budgets/{id}/resume"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!((st, r["pausedAt"].clone()), (StatusCode::OK, Value::Null));
+    let (st, d) = call(
+        &app,
+        "DELETE",
+        &format!("/api/admin/spend-budgets/{id}"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!((st, d), (StatusCode::OK, json!({ "deleted": true })));
+    let (st, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/admin/spend-budgets/{id}"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, w) = call(
+        &app,
+        "GET",
+        &format!("/api/admin/users/{ALICE}/workspaces"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(w["workspaces"][0]["isDefault"], json!(true));
+    let (st, _) = call(&app, "GET", "/api/admin/users/x/workspaces", "root", None).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // ── Group channels ──
+    let gpath = format!("/api/admin/group-channels/{GROUP}");
+    let (_, gl) = call(&app, "GET", "/api/admin/group-channels", "root", None).await;
+    let view = &gl["groupChannels"][0];
+    assert_eq!(
+        (view["ownerName"].clone(), view["spaceName"].clone()),
+        (json!("alice"), json!("Team"))
+    );
+    assert_eq!(view["budgets"][0]["limitUsd"], json!(1));
+    let (st, e) = call(
+        &app,
+        "PATCH",
+        &gpath,
+        "root",
+        Some(json!({ "quietHoursStart": 1 })),
+    )
+    .await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!("Set both quiet-hour bounds, or clear both")
+        )
+    );
+    let (st, e) = call(
+        &app,
+        "PATCH",
+        &gpath,
+        "root",
+        Some(json!({ "timezone": "Mars/Base" })),
+    )
+    .await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (StatusCode::BAD_REQUEST, json!("Unknown time zone"))
+    );
+    let (st, e) = call(&app, "PATCH", &gpath, "root", Some(json!({}))).await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (StatusCode::BAD_REQUEST, json!("Nothing to change"))
+    );
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &gpath,
+        "root",
+        Some(json!({ "ownerUserId": ADMIN })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, p) = call(&app, "PATCH", &gpath, "root", Some(json!({ "mode": "listen", "timezone": "Europe/Berlin", "quietHoursStart": 22, "quietHoursEnd": 6 }))).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(
+        (
+            p["groupChannel"]["mode"].clone(),
+            p["groupChannel"]["quietHoursEnd"].clone()
+        ),
+        (json!("listen"), json!(6))
+    );
+    let (st, d) = call(&app, "DELETE", &gpath, "root", None).await;
+    assert_eq!((st, d), (StatusCode::OK, json!({ "deleted": true })));
+    let (st, _) = call(&app, "DELETE", &gpath, "root", None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM spend_budgets WHERE scope_kind = 'group_channel'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(left, 0, "the channel's budget goes with it");
+    let audits: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT action::text, workspace_id::text, details::text FROM audit_log
+         WHERE resource_type = 'group_channel' ORDER BY created_at, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits.len(), 3, "{audits:?}");
+    assert!(
+        audits[0].2.contains(r#""settings": {"mode": "listen""#),
+        "{audits:?}"
+    );
+    assert_eq!(audits[1].0, "space_updated");
+    assert_eq!(audits[1].1.as_deref(), Some(SPACE));
+    assert!(audits[1].2.contains(r#""reason": "channel_removed""#));
+    assert!(
+        audits[2].2.contains(r#""deleted": true"#) && audits[2].2.contains(r#""byAdmin": true"#)
+    );
+
+    // ── Notification destinations ──
+    let dest = "/api/admin/notification-destinations";
+    let (st, e) = call(
+        &app,
+        "POST",
+        dest,
+        "root",
+        Some(json!({ "channelType": "irc", "channelId": "x" })),
+    )
+    .await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!("channelType must be one of telegram, slack, teams, whatsapp")
+        )
+    );
+    let (st, e) = call(
+        &app,
+        "POST",
+        dest,
+        "root",
+        Some(json!({ "channelType": "slack", "channelId": "  " })),
+    )
+    .await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (StatusCode::BAD_REQUEST, json!("channelId is required"))
+    );
+    let (st, e) = call(
+        &app,
+        "POST",
+        dest,
+        "root",
+        Some(json!({ "channelType": "slack", "channelId": "C", "orgId": UNKNOWN })),
+    )
+    .await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (StatusCode::NOT_FOUND, json!("Organization not found"))
+    );
+    let (st, made) = call(
+        &app,
+        "POST",
+        dest,
+        "root",
+        Some(json!({ "channelType": " Slack ", "channelId": " C0 ", "label": "  " })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{made}");
+    assert_eq!(
+        (
+            made["channelType"].clone(),
+            made["channelId"].clone(),
+            made["label"].clone(),
+            made["createdBy"].clone()
+        ),
+        (json!("slack"), json!("C0"), Value::Null, json!(ADMIN))
+    );
+    let (st, _) = call(
+        &app,
+        "POST",
+        dest,
+        "root",
+        Some(json!({ "channelType": "slack", "channelId": "C0" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    let (_, all) = call(&app, "GET", dest, "root", None).await;
+    assert_eq!(all["destinations"].as_array().unwrap().len(), 1);
+    let did = made["id"].as_str().unwrap();
+    let (st, _) = call(&app, "DELETE", &format!("{dest}/{did}"), "root", None).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = call(&app, "DELETE", &format!("{dest}/{did}"), "root", None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // ── Impersonation ──
+    let (st, e) = call(
+        &app,
+        "POST",
+        &format!("/api/admin/impersonate/{ADMIN}"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (
+            StatusCode::BAD_REQUEST,
+            json!("Cannot impersonate yourself")
+        )
+    );
+    let (st, _) = call(
+        &app,
+        "POST",
+        &format!("/api/admin/impersonate/{UNKNOWN}"),
+        "root",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = call(
+        &app,
+        "POST",
+        &format!("/api/admin/impersonate/{CAROL}"),
+        "root",
+        Some(json!({ "reason": 1 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, e) = call(&app, "POST", "/api/admin/impersonate/stop", "root", None).await;
+    assert_eq!(
+        (st, e["error"].clone()),
+        (
+            StatusCode::NOT_FOUND,
+            json!("No active impersonation session")
+        )
+    );
+    let (st, s) = call(
+        &app,
+        "POST",
+        &format!("/api/admin/impersonate/{CAROL}"),
+        "root",
+        Some(json!({ "reason": "check" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{s}");
+    assert_eq!(s["targetUsername"], json!("carol"));
+    let (st, _) = call(&app, "GET", "/api/admin/impersonate", "root", None).await;
+    assert_eq!(
+        st,
+        StatusCode::BAD_GATEWAY,
+        "inside the window Node owns the identity swap"
+    );
+    let logins: Vec<(String, String)> = sqlx::query_as(
+        "SELECT user_id, details::text FROM audit_log WHERE resource_type = 'impersonation_session' ORDER BY created_at, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        logins.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>(),
+        [ADMIN, CAROL]
+    );
+    assert!(logins[0].1.contains(r#""reason": "check""#) && logins[0].1.contains("expiresAt"));
+    // An expired window is closed natively by stop.
+    exec(&pool, "UPDATE impersonation_sessions SET expires_at = now() - interval '1 minute' WHERE ended_at IS NULL").await;
+    let (_, list) = call(&app, "GET", "/api/admin/impersonate?limit=1", "root", None).await;
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(list["sessions"][0]["ipAddress"], json!("127.0.0.1"));
+    let (st, stopped) = call(&app, "POST", "/api/admin/impersonate/stop", "root", None).await;
+    assert_eq!(
+        (st, stopped["stopped"].clone()),
+        (StatusCode::OK, json!(true))
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+/// Boundary rejections must leave both stored state and mutation audits alone.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn dark_admin_rest_boundaries_preserve_state_and_audits() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    session(&pool, "root", ADMIN).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE impersonation_sessions SET ended_at = now();
+             INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+               VALUES ('{ADMIN}', 'admin-default', 'Default', 'admin-default', true, 'personal');
+             INSERT INTO settings (key, value, value_type, category)
+               VALUES ('modules.enabled', '[\"channels\"]', 'json', 'modules')"
+        ),
+    )
+    .await;
+    let (app, _) = app(&pool, &["admin"]);
+    let quota = format!("/api/admin/quotas/{ALICE}");
+    let (status, original) = call(
+        &app,
+        "PATCH",
+        &quota,
+        "root",
+        Some(json!({ "maxConcurrentAgents": 1, "maxTokensPerDay": 2_147_483_647 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{original}");
+    for key in [
+        "maxConcurrentAgents",
+        "maxTokensPerDay",
+        "maxApiCallsPerMinute",
+    ] {
+        for value in [json!(-1), json!(0), json!(1.5), json!("1"), json!(true)] {
+            let expected = if value.is_number() {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            };
+            let (status, body) =
+                call(&app, "PATCH", &quota, "root", Some(json!({ key: value }))).await;
+            assert_eq!(status, expected, "{key}={value}: {body}");
+        }
+    }
+    // Schema-valid overflow reaches Postgres, but must not partially update.
+    let (status, _) = call(
+        &app,
+        "PATCH",
+        &quota,
+        "root",
+        Some(json!({
+            "maxConcurrentAgents": 3, "maxTokensPerDay": 2_147_483_648_i64
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let stored: (i32, i32) = sqlx::query_as(
+        "SELECT max_concurrent_agents, max_tokens_per_day FROM user_quotas WHERE user_id = $1::uuid"
+    ).bind(ALICE).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, (1, i32::MAX));
+    let quota_audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE resource_type = 'user_quota'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(quota_audits, 1);
+
+    let budget_path = "/api/admin/spend-budgets";
+    let budget = |ratio: Value| {
+        json!({
+            "userId": ALICE, "scopeKind": "user", "period": "day",
+            "limitUsd": 2, "warnRatio": ratio
+        })
+    };
+    let (status, saved) = call(&app, "PUT", budget_path, "root", Some(budget(json!(1)))).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["warnRatio"], 1);
+    for ratio in [json!(-0.1), json!(0), json!(1.01), json!(null), json!("1")] {
+        let expected = if ratio.is_number() {
+            StatusCode::BAD_REQUEST
+        } else {
+            StatusCode::UNPROCESSABLE_ENTITY
+        };
+        let (status, body) = call(
+            &app,
+            "PUT",
+            budget_path,
+            "root",
+            Some(budget(ratio.clone())),
+        )
+        .await;
+        assert_eq!(status, expected, "ratio={ratio}: {body}");
+    }
+    let stored: (String, f32) =
+        sqlx::query_as("SELECT limit_usd::text, warn_ratio FROM spend_budgets WHERE id = $1::uuid")
+            .bind(saved["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, ("2".into(), 1.0));
+    let budget_audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE resource_type = 'spend_budget'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(budget_audits, 1);
+
+    let destinations = "/api/admin/notification-destinations";
+    let boundary =
+        json!({ "channelType": "slack", "channelId": "C-boundary", "label": "😀".repeat(100) });
+    // Valid write denied to ordinary members; no record or mutation audit.
+    let (status, _) = call(&app, "POST", destinations, "alice", Some(boundary.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, saved) = call(&app, "POST", destinations, "root", Some(boundary)).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["label"], "😀".repeat(100));
+    for (field, value) in [
+        ("label", "😀".repeat(101)),
+        ("channelId", "x".repeat(513)),
+        ("channelType", "x".repeat(33)),
+    ] {
+        let mut body = json!({ "channelType": "slack", "channelId": "C-rejected" });
+        body[field] = json!(value);
+        let (status, reply) = call(&app, "POST", destinations, "root", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{field}: {reply}");
+    }
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM notification_destinations),
+                (SELECT count(*) FROM audit_log WHERE resource_type = 'notification_destination')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (1, 1));
+
+    // Observe authenticated route cost without a flaky wall-clock assertion.
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let (status, body) = call(&app, "GET", &quota, "root", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["quota"]["maxConcurrentAgents"], 1);
+    }
+    println!(
+        "Admin authenticated quota: 20 reads in {:?}",
+        started.elapsed()
+    );
+    pool.close().await;
+    drop(pg);
+}
