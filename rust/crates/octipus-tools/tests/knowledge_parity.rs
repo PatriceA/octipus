@@ -379,20 +379,39 @@ fn unordered(answers: Value) -> Value {
     out
 }
 
-/// `ageDays` of a row seeded on 2020-01-01 grows by one each UTC day, so a
-/// recording made yesterday would no longer match. Fresh rows (written by the
-/// run, days 0..40) keep their exact value.
-// ponytail: a year cut-off separates seeded from fresh rows; seed fresher rows
-// than 365 days and this needs the seed date passed in instead.
-fn mask_seeded_age(mut v: Value) -> Value {
+/// The fixture's stand-in for the `ageDays` of a row seeded on 2020-01-01.
+const SEEDED_AGE: &str = "<days since 2020-01-01>";
+
+/// The `ageDays` Node and Rust report at `at` for a row seeded on
+/// 2020-01-01T00:00Z: JS `Math.round` of the elapsed days, so it steps at
+/// 12:00 UTC, not at midnight.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+fn seeded_age(at: chrono::DateTime<chrono::Utc>) -> i64 {
+    let seed = chrono::DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z").unwrap();
+    ((at - seed.to_utc()).num_milliseconds() as f64 / 86_400_000.0 + 0.5).floor() as i64
+}
+
+/// `ageDays` of a seeded row grows each day, so a recording made yesterday
+/// would no longer match. Replaces it with [`SEEDED_AGE`] only when it equals
+/// the age a 2020-01-01 row has between `from` and `to` (the run's window); a
+/// wrong age, and `stale`, stay as they are and fail the comparison.
+fn mask_seeded_age(
+    mut v: Value,
+    from: chrono::DateTime<chrono::Utc>,
+    to: chrono::DateTime<chrono::Utc>,
+) -> Value {
+    let expected = seeded_age(from)..=seeded_age(to);
     if let Some(answers) = v.as_array_mut() {
         for answer in answers {
             let Some(hits) = answer["result"]["results"].as_array_mut() else {
                 continue;
             };
             for hit in hits {
-                if hit["ageDays"].as_u64().is_some_and(|d| d >= 365) {
-                    hit["ageDays"] = json!("<seeded age>");
+                if hit["ageDays"]
+                    .as_i64()
+                    .is_some_and(|d| expected.contains(&d))
+                {
+                    hit["ageDays"] = json!(SEEDED_AGE);
                 }
             }
         }
@@ -611,13 +630,15 @@ async fn vector_searches_match_node_with_a_fake_embedding_model() {
     let (_pg, url, pool) = common::start_pg().await;
     let (node_url, rust_url) = databases(&url, pool).await;
     let ops = vector_ops();
-    let got = mask_seeded_age(unordered(mask(&Value::Array(node_with(
-        &node_url, &ops, true, true,
-    )))));
+    let from = chrono::Utc::now();
+    let node_got = unordered(mask(&Value::Array(node_with(&node_url, &ops, true, true))));
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_got = mask_seeded_age(unordered(mask(&Value::Array(
+    let rust_got = unordered(mask(&Value::Array(
         rust_with(&rust_db, &ops, fake_group(&rust_db)).await,
-    ))));
+    )));
+    let to = chrono::Utc::now();
+    let got = mask_seeded_age(node_got, from, to);
+    let rust_got = mask_seeded_age(rust_got, from, to);
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(rust_got[i], got[i], "vector op {i} differs from Node: {op}");
     }
@@ -625,9 +646,8 @@ async fn vector_searches_match_node_with_a_fake_embedding_model() {
         let text = serde_json::to_string_pretty(&got).unwrap();
         std::fs::write(vectors_fixture(), format!("{text}\n")).unwrap();
     }
-    let recorded = mask_seeded_age(
-        serde_json::from_str(&std::fs::read_to_string(vectors_fixture()).unwrap()).unwrap(),
-    );
+    let recorded: Value =
+        serde_json::from_str(&std::fs::read_to_string(vectors_fixture()).unwrap()).unwrap();
     assert_eq!(
         recorded, got,
         "Node no longer gives the recorded vector answers"
@@ -639,16 +659,16 @@ async fn vector_searches_match_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
     let (_, rust_url) = databases(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
-    let got = mask_seeded_age(unordered(mask(&Value::Array(
+    let from = chrono::Utc::now();
+    let got = unordered(mask(&Value::Array(
         rust_with(&db, &vector_ops(), fake_group(&db)).await,
-    ))));
-    let recorded = mask_seeded_age(
-        serde_json::from_str(
-            &std::fs::read_to_string(vectors_fixture())
-                .expect("fixtures/knowledge-vectors.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
-        )
-        .unwrap(),
-    );
+    )));
+    let got = mask_seeded_age(got, from, chrono::Utc::now());
+    let recorded: Value = serde_json::from_str(
+        &std::fs::read_to_string(vectors_fixture())
+            .expect("fixtures/knowledge-vectors.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
+    )
+    .unwrap();
     assert_eq!(got, recorded);
     // A real ranking, not the keyword fallback: some semantic answer has hits.
     assert!(
@@ -838,6 +858,45 @@ async fn database_failures_never_expose_queries() {
         rust(&db, &calls, true).await,
         vec![json!({ "error": "Knowledge query failed." }); calls.len()]
     );
+}
+
+/// The seeded-age mask across controlled UTC dates: the fixture matches on
+/// any day, a wrong age or `stale` flag still differs.
+#[test]
+fn seeded_age_mask_follows_the_calendar_and_rejects_wrong_ages() {
+    let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().to_utc();
+    let answer = |age: i64, stale: bool| {
+        json!([{ "result": { "results": [
+            { "id": "seeded", "ageDays": age, "stale": stale },
+            { "id": "fresh", "ageDays": 10, "stale": false }
+        ] } }])
+    };
+    let fixture = json!([{ "result": { "results": [
+        { "id": "seeded", "ageDays": SEEDED_AGE, "stale": true },
+        { "id": "fresh", "ageDays": 10, "stale": false }
+    ] } }]);
+    let (dec12, dec13) = (at("2026-12-12T10:00:00Z"), at("2026-12-13T10:25:00Z"));
+    assert_eq!(seeded_age(dec12), 2537);
+    assert_eq!(seeded_age(dec13), 2538);
+    // Math.round: the age steps at noon UTC.
+    assert_eq!(seeded_age(at("2026-12-12T11:59:59Z")), 2537);
+    assert_eq!(seeded_age(at("2026-12-12T12:00:00Z")), 2538);
+    // Each day's true age matches the one fixture.
+    assert_eq!(mask_seeded_age(answer(2537, true), dec12, dec12), fixture);
+    assert_eq!(mask_seeded_age(answer(2538, true), dec13, dec13), fixture);
+    // A run across the noon step accepts either side of it.
+    let (before, after) = (at("2026-12-12T11:59:00Z"), at("2026-12-12T12:01:00Z"));
+    assert_eq!(mask_seeded_age(answer(2537, true), before, after), fixture);
+    assert_eq!(mask_seeded_age(answer(2538, true), before, after), fixture);
+    // Yesterday's age, a day too many, a fresh-looking age or a lost stale flag fail.
+    for wrong in [
+        answer(2537, true),
+        answer(2539, true),
+        answer(0, true),
+        answer(2538, false),
+    ] {
+        assert_ne!(mask_seeded_age(wrong, dec13, dec13), fixture);
+    }
 }
 
 mod boundaries {
