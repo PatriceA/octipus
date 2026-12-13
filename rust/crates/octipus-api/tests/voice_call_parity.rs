@@ -866,10 +866,10 @@ fn reserved_fake_port_refuses_wildcard_and_reuseaddr_binds() {
     assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 }
 
-/// A reservation cannot accept traffic; a bound child keeps ownership after
-/// the parent exits, and closing the last socket releases the port.
+/// A reservation cannot accept traffic. Either socket keeps ownership when
+/// the other drops; never probe a released port that another test could take.
 #[tokio::test]
-async fn reserved_fake_port_is_released_only_after_last_socket_drops() {
+async fn reserved_fake_port_stays_owned_in_both_socket_drop_orders() {
     let (reservation, port) = reserve_port();
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let error = tokio::time::timeout(
@@ -882,14 +882,15 @@ async fn reserved_fake_port_is_released_only_after_last_socket_drops() {
     assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
 
     let listener = bind_reserved(port);
+    drop(listener);
+    let error = std::net::TcpListener::bind(address).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+
+    let listener = bind_reserved(port);
     drop(reservation);
     let error = std::net::TcpListener::bind(address).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
     drop(listener);
-
-    // No accepted connections here: no TIME_WAIT to obscure socket ownership.
-    let replacement = std::net::TcpListener::bind(address).unwrap();
-    assert_eq!(replacement.local_addr().unwrap(), address);
 }
 
 /// The child listener carries real traffic after the parent releases its
