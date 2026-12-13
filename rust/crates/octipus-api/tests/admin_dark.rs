@@ -1873,3 +1873,154 @@ async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_sw
     pool.close().await;
     drop(pg);
 }
+
+/// Boundary rejections must leave both stored state and mutation audits alone.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn dark_admin_rest_boundaries_preserve_state_and_audits() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    session(&pool, "root", ADMIN).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE impersonation_sessions SET ended_at = now();
+             INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+               VALUES ('{ADMIN}', 'admin-default', 'Default', 'admin-default', true, 'personal');
+             INSERT INTO settings (key, value, value_type, category)
+               VALUES ('modules.enabled', '[\"channels\"]', 'json', 'modules')"
+        ),
+    )
+    .await;
+    let (app, _) = app(&pool, &["admin"]);
+    let quota = format!("/api/admin/quotas/{ALICE}");
+    let (status, original) = call(
+        &app,
+        "PATCH",
+        &quota,
+        "root",
+        Some(json!({ "maxConcurrentAgents": 1, "maxTokensPerDay": 2_147_483_647 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{original}");
+    for key in [
+        "maxConcurrentAgents",
+        "maxTokensPerDay",
+        "maxApiCallsPerMinute",
+    ] {
+        for value in [json!(-1), json!(0), json!(1.5), json!("1"), json!(true)] {
+            let expected = if value.is_number() {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            };
+            let (status, body) =
+                call(&app, "PATCH", &quota, "root", Some(json!({ key: value }))).await;
+            assert_eq!(status, expected, "{key}={value}: {body}");
+        }
+    }
+    // Schema-valid overflow reaches Postgres, but must not partially update.
+    let (status, _) = call(
+        &app,
+        "PATCH",
+        &quota,
+        "root",
+        Some(json!({
+            "maxConcurrentAgents": 3, "maxTokensPerDay": 2_147_483_648_i64
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let stored: (i32, i32) = sqlx::query_as(
+        "SELECT max_concurrent_agents, max_tokens_per_day FROM user_quotas WHERE user_id = $1::uuid"
+    ).bind(ALICE).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, (1, i32::MAX));
+    let quota_audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE resource_type = 'user_quota'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(quota_audits, 1);
+
+    let budget_path = "/api/admin/spend-budgets";
+    let budget = |ratio: Value| {
+        json!({
+            "userId": ALICE, "scopeKind": "user", "period": "day",
+            "limitUsd": 2, "warnRatio": ratio
+        })
+    };
+    let (status, saved) = call(&app, "PUT", budget_path, "root", Some(budget(json!(1)))).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["warnRatio"], 1);
+    for ratio in [json!(-0.1), json!(0), json!(1.01), json!(null), json!("1")] {
+        let expected = if ratio.is_number() {
+            StatusCode::BAD_REQUEST
+        } else {
+            StatusCode::UNPROCESSABLE_ENTITY
+        };
+        let (status, body) = call(
+            &app,
+            "PUT",
+            budget_path,
+            "root",
+            Some(budget(ratio.clone())),
+        )
+        .await;
+        assert_eq!(status, expected, "ratio={ratio}: {body}");
+    }
+    let stored: (String, f32) =
+        sqlx::query_as("SELECT limit_usd::text, warn_ratio FROM spend_budgets WHERE id = $1::uuid")
+            .bind(saved["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, ("2".into(), 1.0));
+    let budget_audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE resource_type = 'spend_budget'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(budget_audits, 1);
+
+    let destinations = "/api/admin/notification-destinations";
+    let boundary =
+        json!({ "channelType": "slack", "channelId": "C-boundary", "label": "😀".repeat(100) });
+    // Valid write denied to ordinary members; no record or mutation audit.
+    let (status, _) = call(&app, "POST", destinations, "alice", Some(boundary.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, saved) = call(&app, "POST", destinations, "root", Some(boundary)).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["label"], "😀".repeat(100));
+    for (field, value) in [
+        ("label", "😀".repeat(101)),
+        ("channelId", "x".repeat(513)),
+        ("channelType", "x".repeat(33)),
+    ] {
+        let mut body = json!({ "channelType": "slack", "channelId": "C-rejected" });
+        body[field] = json!(value);
+        let (status, reply) = call(&app, "POST", destinations, "root", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{field}: {reply}");
+    }
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM notification_destinations),
+                (SELECT count(*) FROM audit_log WHERE resource_type = 'notification_destination')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (1, 1));
+
+    // Observe authenticated route cost without a flaky wall-clock assertion.
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let (status, body) = call(&app, "GET", &quota, "root", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["quota"]["maxConcurrentAgents"], 1);
+    }
+    println!(
+        "Admin authenticated quota: 20 reads in {:?}",
+        started.elapsed()
+    );
+    pool.close().await;
+    drop(pg);
+}

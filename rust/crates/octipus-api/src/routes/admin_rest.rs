@@ -1476,6 +1476,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reason_counts_utf16_and_distinguishes_absent_from_null() {
+        assert_eq!(reason(&Bytes::new()).unwrap(), None);
+        assert_eq!(reason(&Bytes::from_static(b"{}")).unwrap(), None);
+        for value in [String::new(), "x".repeat(500), "😀".repeat(250)] {
+            let body = Bytes::from(json!({ "reason": value }).to_string());
+            assert_eq!(reason(&body).unwrap(), Some(value));
+        }
+        for value in [
+            json!(null),
+            json!(false),
+            json!(1),
+            json!([]),
+            json!("x".repeat(501)),
+            json!("😀".repeat(251)),
+        ] {
+            assert!(reason(&Bytes::from(json!({ "reason": value }).to_string())).is_err());
+        }
+        for bytes in ["null", "[]", "{", "\"text\""] {
+            assert!(reason(&Bytes::from(bytes.to_owned())).is_err());
+        }
+    }
+
+    #[test]
+    fn group_patch_bounds_are_inclusive_and_use_utf16() {
+        for (key, low, high) in [
+            ("quietHoursStart", 0, 23),
+            ("quietHoursEnd", 0, 23),
+            ("maxUnpromptedPerDay", 1, 48),
+            ("minMinutesBetween", 10, 1440),
+        ] {
+            for value in [low, high] {
+                assert!(
+                    group_patch(json!({ key: value }).as_object().unwrap()).is_ok(),
+                    "{key}={value}"
+                );
+            }
+            for value in [
+                json!(low - 1),
+                json!(high + 1),
+                json!(f64::from(low) + 0.5),
+                json!("1"),
+                json!(true),
+            ] {
+                assert!(
+                    group_patch(json!({ key: value }).as_object().unwrap()).is_err(),
+                    "{key}={value}"
+                );
+            }
+        }
+        assert!(group_patch(json!({ "timezone": "😀".repeat(32) }).as_object().unwrap()).is_ok());
+        assert!(group_patch(json!({ "timezone": "😀".repeat(33) }).as_object().unwrap()).is_err());
+        assert!(group_patch(json!({ "unknown": true }).as_object().unwrap()).is_err());
+    }
+
+    #[test]
     fn list_limit_is_javascripts() {
         assert_eq!(list_limit(None), 50);
         assert_eq!(list_limit(Some("abc")), 50);
