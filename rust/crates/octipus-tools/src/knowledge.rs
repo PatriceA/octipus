@@ -9,8 +9,9 @@
 //!   `generateEmbedding(query, 'query')`); without one, or when it fails, a
 //!   `semantic` search answers `[]` and `hybrid`/`graph` rank keyword-only,
 //!   Node's answers when its embedding provider fails;
-//! - `index_file` / `index_directory` (file indexer, moves with 4c) refuse
-//!   while the capability is on;
+//! - `index_file` / `index_directory` (`FileIndexer`) index through the
+//!   caller's document embedder ([`Knowledge::with_indexer`]); without one
+//!   they refuse while the capability is on;
 //! - `filterRelevance` is the caller's decision
 //!   ([`Knowledge::with_relevance`]); without one every hit is kept, Node's
 //!   answer when no decision model is available;
@@ -143,6 +144,24 @@ pub type RelevanceDecision = dyn Fn(Value, Value) -> Pin<Box<dyn Future<Output =
     + Send
     + Sync;
 
+/// `embedBatch(texts, 'document')`: one result per text, in order.
+pub type BatchEmbedding = dyn Fn(Vec<String>) -> Pin<Box<dyn Future<Output = Vec<Result<Vec<f64>, String>>> + Send>>
+    + Send
+    + Sync;
+
+/// The L0 abstract of one chunk (`generateAbstracts`' model call).
+pub type Summarize =
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync;
+
+/// What `index_file` / `index_directory` write with: the `embedding`
+/// topic's model and its document embedder, and the abstract model
+/// (`None`: rows keep no abstract until a later backfill).
+pub struct FileIndexer {
+    pub model: octipus_rag::EmbeddingModel,
+    pub embed: Arc<BatchEmbedding>,
+    pub summarize: Option<Arc<Summarize>>,
+}
+
 /// relevance.ts `DROP_BELOW`.
 const DROP_BELOW: f64 = 0.2;
 
@@ -155,8 +174,10 @@ pub struct Knowledge {
     query_embedding: Option<Arc<QueryEmbedding>>,
     relevance: Option<Arc<RelevanceDecision>>,
     levels: Option<Arc<SessionLevels>>,
-    /// `workspace.rootPath` for a space's files root (guest scope).
+    /// `workspace.rootPath` for a space's files root (guest scope) and the
+    /// indexing sandbox.
     workspace: Option<WorkspaceConfig>,
+    indexer: Option<Arc<FileIndexer>>,
     handlers: Vec<Handler>,
 }
 
@@ -172,6 +193,7 @@ impl Knowledge {
             relevance: None,
             levels: None,
             workspace: None,
+            indexer: None,
             handlers: handlers(),
         }
     }
@@ -204,6 +226,161 @@ impl Knowledge {
     pub fn with_workspace(mut self, config: WorkspaceConfig) -> Self {
         self.workspace = Some(config);
         self
+    }
+
+    /// The group indexing files with `indexer`.
+    #[must_use]
+    pub fn with_indexer(mut self, indexer: FileIndexer) -> Self {
+        self.indexer = Some(Arc::new(indexer));
+        self
+    }
+
+    fn workspace_config(&self) -> WorkspaceConfig {
+        self.workspace.clone().unwrap_or(WorkspaceConfig {
+            root_path: String::new(),
+            additional_paths: Vec::new(),
+            session_folders: true,
+        })
+    }
+
+    /// `workspaceFor(context)`: the agent's workspace sandbox, its root created.
+    fn index_sandbox(&self, ctx: &ToolContext) -> Result<WorkspaceFs, ToolError> {
+        let fs =
+            WorkspaceFs::for_agent(&self.workspace_config(), ctx).map_err(ToolError::Failed)?;
+        fs.ensure_root()
+            .map_err(|e| ToolError::Failed(format!("{e}")))?;
+        Ok(fs)
+    }
+
+    /// `FileIndexer.indexFile(agentKnowledgeOwner(context), path, 'document')`:
+    /// the chunks stored (0 for a blank file).
+    async fn index_one(
+        &self,
+        indexer: &FileIndexer,
+        owner: &octipus_rag::KnowledgeOwner,
+        path: &str,
+    ) -> Result<usize, String> {
+        if octipus_rag::is_code_file(path) {
+            return Err(octipus_rag::Error::CodeFileNotIndexable(path.to_owned()).to_string());
+        }
+        let content = match std::fs::read(path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!("File not found: {path}"));
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if content.trim().is_empty() {
+            return Ok(0);
+        }
+        octipus_rag::delete_by_source(&self.db, owner, "document", path)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut metadata = Map::new();
+        metadata.insert("filePath".into(), json!(path));
+        if let Some(language) = detect_language(path) {
+            metadata.insert("language".into(), json!(language));
+        }
+        let embed = Arc::clone(&indexer.embed);
+        let stored = octipus_rag::index_text(
+            &self.db,
+            &octipus_rag::IndexRequest {
+                owner,
+                purpose: "document",
+                source_id: path,
+                content: &content,
+                metadata: Some(&metadata),
+                document_id: None,
+                repo_id: None,
+            },
+            &indexer.model,
+            move |texts| embed(texts),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let chunks = stored.ids.len();
+        if let Some(summarize) = indexer.summarize.clone() {
+            // Node starts the abstracts in the background and does not wait.
+            let db = self.db.clone();
+            tokio::spawn(async move {
+                octipus_rag::generate_abstracts(&db, &stored, |text| summarize(text)).await;
+            });
+        }
+        Ok(chunks)
+    }
+
+    async fn index_file(
+        &self,
+        indexer: &FileIndexer,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let fs = self.index_sandbox(ctx)?;
+        let path = js_string(args.get("path").unwrap_or(&Value::Null));
+        let safe = outside_refusal(&fs, &path)?;
+        if octipus_rag::is_code_file(&safe) {
+            return Ok(json!({ "indexed": false, "error": octipus_rag::CODE_NOT_INDEXED_MESSAGE }));
+        }
+        let owner = agent_owner(ctx)?;
+        let chunks = self
+            .index_one(indexer, &owner, &safe)
+            .await
+            .map_err(ToolError::Failed)?;
+        Ok(json!({ "indexed": true, "chunks": chunks, "path": safe }))
+    }
+
+    async fn index_directory(
+        &self,
+        indexer: &FileIndexer,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let patterns: Vec<String> = truthy_text(args, "patterns")
+            .unwrap_or_else(|| "**/*.md,**/*.txt".into())
+            .split(',')
+            .map(|p| p.trim().to_owned())
+            .collect();
+        let fs = self.index_sandbox(ctx)?;
+        let path = js_string(args.get("path").unwrap_or(&Value::Null));
+        let dir = outside_refusal(&fs, &path)?;
+        let owner = agent_owner(ctx)?;
+        let files = walk_files(std::path::Path::new(&dir));
+        let (mut indexed_files, mut chunks, mut errors) = (0_usize, 0_usize, Vec::<String>::new());
+        for pattern in &patterns {
+            let pattern: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+            for rel in files
+                .iter()
+                .filter(|rel| glob_match(&pattern, &rel.split('/').collect::<Vec<_>>()))
+            {
+                let file = format!("{}/{rel}", dir.trim_end_matches('/'));
+                // The per-file check closes the symlink-leaf gap (a link inside to a file outside).
+                if fs.resolve(&file).is_err() {
+                    tracing::warn!(
+                        path = file,
+                        dir,
+                        "Skipped indexing file that resolves outside the workspace"
+                    );
+                    errors.push(format!(
+                        "{file}: skipped — resolves outside the allowed workspace"
+                    ));
+                    continue;
+                }
+                if octipus_rag::is_code_file(&file) {
+                    continue;
+                }
+                match self.index_one(indexer, &owner, &file).await {
+                    Ok(n) => {
+                        indexed_files += 1;
+                        chunks += n;
+                    }
+                    Err(message) => {
+                        tracing::error!(path = file, %message, "Failed to index file");
+                        errors.push(format!("{file}: {message}"));
+                    }
+                }
+            }
+        }
+        Ok(json!({ "filesIndexed": indexed_files, "chunksStored": chunks, "errors": errors }))
     }
 
     /// `agentKnowledgeScope(context)`: the space's knowledge in a space (a
@@ -751,6 +928,102 @@ fn keeps(answer: Option<&Value>) -> bool {
         || a.get("p")
             .and_then(Value::as_f64)
             .is_some_and(|p| p >= DROP_BELOW)
+}
+
+/// `resolveInWorkspace`.
+fn outside_refusal(fs: &WorkspaceFs, path: &str) -> Result<String, ToolError> {
+    fs.resolve(path).map_err(|_| {
+        ToolError::Failed(format!(
+            "Path '{path}' is outside allowed workspace directories"
+        ))
+    })
+}
+
+/// `agentKnowledgeOwner(context)`: the member, with the space's id in a space.
+fn agent_owner(ctx: &ToolContext) -> Result<octipus_rag::KnowledgeOwner, ToolError> {
+    Ok(octipus_rag::KnowledgeOwner::User {
+        owner_user_id: require_user(ctx, "Knowledge indexing")?.to_owned(),
+        workspace_id: ctx
+            .space
+            .as_ref()
+            .map(|s| s.workspace_id.clone())
+            .or_else(|| ctx.workspace_id.clone()),
+    })
+}
+
+/// `FileIndexer.detectLanguage`.
+fn detect_language(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit('.').next()?.to_lowercase();
+    Some(match ext.as_str() {
+        "ts" => "typescript",
+        "js" => "javascript",
+        "py" => "python",
+        "rs" => "rust",
+        "go" => "go",
+        "java" => "java",
+        "md" => "markdown",
+        "txt" => "text",
+        _ => return None,
+    })
+}
+
+/// The files under `dir` as posix paths relative to it, symlinked
+/// directories not followed (`globFiles`).
+// ponytail: no brace sets or character classes in patterns and dot files
+// match; Node's fs.glob supports both. Add them when a caller passes them.
+fn walk_files(dir: &std::path::Path) -> Vec<String> {
+    fn walk(dir: &std::path::Path, rel: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                walk(&entry.path(), &path, out);
+            } else if kind.is_file()
+                || (kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file()))
+            {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out);
+    out
+}
+
+/// A glob of `/`-separated segments (`**`: any number of segments) against a path.
+fn glob_match(pattern: &[&str], path: &[&str]) -> bool {
+    match pattern.split_first() {
+        None => path.is_empty(),
+        Some((&"**", rest)) => {
+            glob_match(rest, path) || (!path.is_empty() && glob_match(pattern, &path[1..]))
+        }
+        Some((seg, rest)) => path.split_first().is_some_and(|(name, tail)| {
+            wildcard(seg.as_bytes(), name.as_bytes()) && glob_match(rest, tail)
+        }),
+    }
+}
+
+/// `*` and `?` within one path segment.
+fn wildcard(p: &[u8], s: &[u8]) -> bool {
+    match (p.split_first(), s.split_first()) {
+        (None, _) => s.is_empty(),
+        (Some((b'*', rest)), _) => wildcard(rest, s) || (!s.is_empty() && wildcard(p, &s[1..])),
+        (Some((b'?', rest)), Some((_, tail))) => wildcard(rest, tail),
+        (Some((c, rest)), Some((d, tail))) => c == d && wildcard(rest, tail),
+        (Some(_), None) => false,
+    }
 }
 
 /// The search hit as the model sees it.
@@ -1598,7 +1871,17 @@ impl Knowledge {
             "link_knowledge" => self.link(args, ctx).await,
             "get_backlinks" => self.backlinks(args, ctx).await,
             "traverse_knowledge" => self.traverse_handler(args, ctx).await,
-            // index_file, index_directory: the file indexer moves with 4c.
+            "index_file" | "index_directory" if self.indexer.is_some() => {
+                let Some(indexer) = self.indexer.as_deref() else {
+                    return Err(ToolError::Failed(QUERY_FAILED.into()));
+                };
+                if name == "index_file" {
+                    self.index_file(indexer, args, ctx).await
+                } else {
+                    self.index_directory(indexer, args, ctx).await
+                }
+            }
+            // index_file, index_directory without the caller's embedder.
             _ => Err(ToolError::Failed(format!(
                 "knowledge__{name} is not available on this backend yet: indexing needs the embedding client."
             ))),
@@ -1890,6 +2173,130 @@ mod tests {
         assert!(
             sql.contains("from_type = 'note'") && sql.contains("to_id IS NULL OR"),
             "{sql}"
+        );
+    }
+
+    #[test]
+    fn globs_match_segments_and_double_stars() {
+        let m = |p: &str, path: &str| {
+            glob_match(
+                &p.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+                &path.split('/').collect::<Vec<_>>(),
+            )
+        };
+        assert!(m("**/*.md", "a.md"));
+        assert!(m("**/*.md", "x/y/a.md"));
+        assert!(!m("**/*.md", "x/a.mdx"));
+        assert!(m("docs/*.t?t", "docs/a.txt"));
+        assert!(!m("docs/*.txt", "docs/sub/a.txt"));
+        assert!(m("*", "a"));
+        assert!(!m("*.md", "x/a.md"));
+    }
+
+    fn indexer(calls: Arc<std::sync::atomic::AtomicUsize>) -> FileIndexer {
+        FileIndexer {
+            model: octipus_rag::EmbeddingModel::default(),
+            embed: Arc::new(move |texts| {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async move { texts.iter().map(|_| Ok(vec![0.1, 0.2])).collect() })
+            }),
+            summarize: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn indexing_stays_in_the_workspace_and_skips_code_blank_and_outside_files() {
+        let root = tempfile::tempdir().unwrap();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let user = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true)
+            .with_workspace(WorkspaceConfig {
+                root_path: root.path().to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            })
+            .with_indexer(indexer(Arc::clone(&calls)));
+        let ctx = ToolContext {
+            user_id: user.into(),
+            ..ToolContext::default()
+        };
+        let files = root
+            .path()
+            .join(format!("users/{user}/workspaces/default/files"));
+        let args = |v: Value| v.as_object().cloned().unwrap();
+        // The root is created on first use; a path outside it is refused.
+        let err = group
+            .run_async("index_file", &args(json!({"path": "/etc/passwd"})), &ctx)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Path '/etc/passwd' is outside allowed workspace directories"
+        );
+        assert!(files.is_dir());
+        std::fs::create_dir_all(files.join("notes/deep")).unwrap();
+        std::fs::write(files.join("main.rs"), "fn main() {}").unwrap();
+        std::fs::write(files.join("notes/blank.md"), "  \n").unwrap();
+        std::fs::write(files.join("notes/deep/a.md"), "# A\n\nbody").unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", files.join("notes/leak.txt")).unwrap();
+        let code = group
+            .run_async("index_file", &args(json!({"path": "main.rs"})), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            code,
+            json!({ "indexed": false, "error": octipus_rag::CODE_NOT_INDEXED_MESSAGE })
+        );
+        let blank = group
+            .run_async("index_file", &args(json!({"path": "notes/blank.md"})), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(blank["chunks"], 0);
+        let missing = group
+            .run_async("index_file", &args(json!({"path": "nope.md"})), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            missing.message().starts_with("File not found: "),
+            "{}",
+            missing.message()
+        );
+        let dir = group
+            .run_async(
+                "index_directory",
+                &args(json!({"path": "notes", "patterns": "**/*.md, **/*.txt, *.rs"})),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let notes = files.join("notes").to_string_lossy().into_owned();
+        // blank.md counts (0 chunks); a.md reaches the (closed) database and fails;
+        // the symlink to a file outside is skipped.
+        assert_eq!(dir["filesIndexed"], 1);
+        assert_eq!(dir["chunksStored"], 0);
+        let errors: Vec<&str> = dir["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors[0].starts_with(&format!("{notes}/deep/a.md: ")),
+            "{errors:?}"
+        );
+        assert_eq!(
+            errors[1],
+            format!("{notes}/leak.txt: skipped — resolves outside the allowed workspace")
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // Without the caller's embedder the functions keep refusing.
+        let plain = Knowledge::new(closed_pool().await, PathBuf::new(), true);
+        assert!(
+            plain
+                .run_async("index_file", &args(json!({"path": "a.md"})), &ctx)
+                .await
+                .is_err()
         );
     }
 

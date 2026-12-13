@@ -145,6 +145,47 @@ pub async fn store(
     Ok(id)
 }
 
+/// `deleteBySource(owner, purpose, sourceId)`: the owner's rows of one
+/// source (`ownerPredicate(owner, { exactWorkspace: false })`: a space's
+/// rows or the owner's personal ones), the number deleted.
+///
+/// # Errors
+/// The database's error.
+pub async fn delete_by_source(
+    db: &PgPool,
+    owner: &KnowledgeOwner,
+    purpose: &str,
+    source_id: &str,
+) -> Result<u64, Error> {
+    let mut qb = QueryBuilder::<Postgres>::new("DELETE FROM embeddings WHERE purpose = ");
+    qb.push_bind(purpose.to_owned())
+        .push(" AND source_id = ")
+        .push_bind(source_id.to_owned())
+        .push(" AND ");
+    match owner {
+        KnowledgeOwner::Product => crate::scope::push_product_docs(&mut qb),
+        KnowledgeOwner::User {
+            owner_user_id,
+            workspace_id,
+        } => {
+            qb.push("(user_id = ")
+                .push_bind(owner_user_id.clone())
+                .push("::uuid");
+            if let Some(ws) = workspace_id {
+                qb.push(" AND (workspace_id = ")
+                    .push_bind(ws.clone())
+                    .push("::uuid OR ")
+                    .push(crate::scope::NOT_IN_SPACE)
+                    .push(")");
+            } else {
+                qb.push(" AND ").push(crate::scope::NOT_IN_SPACE);
+            }
+            qb.push(")");
+        }
+    }
+    Ok(qb.build().execute(db).await?.rows_affected())
+}
+
 /// What `index_text` indexes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexRequest<'a> {
