@@ -17,9 +17,10 @@
 //!   answer when no decision model is available;
 //! - `readKnowledge` raises the session's protection level for `doc:` hits
 //!   through the shared [`SessionLevels`] ([`Knowledge::with_session_levels`]);
-//! - repository scoping (`repos`): no repo registry yet, so repository
-//!   rows are not searched (`allowedRepoIds: []`) and a `repos` argument
-//!   is refused;
+//! - repository scoping (`resolveRepoScope`) reads the caller's repo
+//!   registry ([`Knowledge::with_repos`], octipus-api's `load_repo_graph`);
+//!   without one repository rows are not searched (`allowedRepoIds: []`)
+//!   and a `repos` argument is refused;
 //! - a turn in a shared space searches, reads, verifies, cleans and links
 //!   the space's knowledge (`agentKnowledgeScope`, a guest only their
 //!   folders); a context flagged `in_space` without its [`SpaceRun`] is
@@ -162,6 +163,22 @@ pub struct FileIndexer {
     pub summarize: Option<Arc<Summarize>>,
 }
 
+/// One visible repository of `loadRepoGraph({ userId, workspaceId })`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleRepo {
+    pub id: String,
+    pub name: String,
+    pub root_path: String,
+}
+
+/// `loadRepoGraph({ userId, workspaceId }).repos` (`Err`: the message).
+pub type RepoList = dyn Fn(
+        String,
+        Option<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<VisibleRepo>, String>> + Send>>
+    + Send
+    + Sync;
+
 /// relevance.ts `DROP_BELOW`.
 const DROP_BELOW: f64 = 0.2;
 
@@ -178,6 +195,7 @@ pub struct Knowledge {
     /// indexing sandbox.
     workspace: Option<WorkspaceConfig>,
     indexer: Option<Arc<FileIndexer>>,
+    repos: Option<Arc<RepoList>>,
     handlers: Vec<Handler>,
 }
 
@@ -194,6 +212,7 @@ impl Knowledge {
             levels: None,
             workspace: None,
             indexer: None,
+            repos: None,
             handlers: handlers(),
         }
     }
@@ -233,6 +252,67 @@ impl Knowledge {
     pub fn with_indexer(mut self, indexer: FileIndexer) -> Self {
         self.indexer = Some(Arc::new(indexer));
         self
+    }
+
+    /// The group scoping searches to the user's visible repositories.
+    #[must_use]
+    pub fn with_repos(mut self, repos: Arc<RepoList>) -> Self {
+        self.repos = Some(repos);
+        self
+    }
+
+    /// `resolveRepoScope(reposArg, userId, workspaceId)`: repository rows
+    /// limited to the visible repositories, `repos` narrowing to those named.
+    async fn repo_scope(
+        &self,
+        repos_arg: Option<&str>,
+        ctx: &ToolContext,
+    ) -> Result<SearchScope, ToolError> {
+        let refs: Vec<&str> = repos_arg
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let none = SearchScope {
+            allowed_repo_ids: Some(Vec::new()),
+            ..SearchScope::default()
+        };
+        let Some(list) = &self.repos else {
+            if refs.is_empty() {
+                return Ok(none);
+            }
+            return Err(ToolError::Failed(
+                "Repository-scoped knowledge search is not available on this backend yet; omit repos.".into(),
+            ));
+        };
+        if ctx.user_id.is_empty() {
+            if refs.is_empty() {
+                return Ok(none);
+            }
+            return Err(ToolError::Failed(
+                "Repository-scoped search requires an authenticated user".into(),
+            ));
+        }
+        let repos = list(ctx.user_id.clone(), ctx.workspace_id.clone())
+            .await
+            .map_err(ToolError::Failed)?;
+        let mut ids: Vec<String> = Vec::new();
+        for r in refs {
+            let id = resolve_repo(&repos, r)?.ok_or_else(|| {
+                ToolError::Failed(format!(
+                    "Unknown or unavailable repository \"{r}\". Call list_repos and use its id or path."
+                ))
+            })?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        Ok(SearchScope {
+            allowed_repo_ids: Some(repos.into_iter().map(|r| r.id).collect()),
+            repo_ids: ids,
+            ..SearchScope::default()
+        })
     }
 
     fn workspace_config(&self) -> WorkspaceConfig {
@@ -930,6 +1010,23 @@ fn keeps(answer: Option<&Value>) -> bool {
             .is_some_and(|p| p >= DROP_BELOW)
 }
 
+/// `resolveRepo`: by id or root path, else by name (case-insensitive),
+/// refusing an ambiguous name.
+fn resolve_repo(repos: &[VisibleRepo], reference: &str) -> Result<Option<String>, ToolError> {
+    let value = reference.trim();
+    if let Some(r) = repos.iter().find(|r| r.id == value || r.root_path == value) {
+        return Ok(Some(r.id.clone()));
+    }
+    let lower = value.to_lowercase();
+    let mut named = repos.iter().filter(|r| r.name.to_lowercase() == lower);
+    match (named.next(), named.next()) {
+        (Some(_), Some(_)) => Err(ToolError::Failed(format!(
+            "Repository name \"{value}\" is ambiguous. Use a repository id or absolute path from list_repos."
+        ))),
+        (first, _) => Ok(first.map(|r| r.id.clone())),
+    }
+}
+
 /// `resolveInWorkspace`.
 fn outside_refusal(fs: &WorkspaceFs, path: &str) -> Result<String, ToolError> {
     fs.resolve(path).map_err(|_| {
@@ -1227,14 +1324,15 @@ impl Knowledge {
                 "keyword" => 0.0,
                 _ => 0.3,
             });
-        if truthy_text(args, "repos").is_some_and(|r| r.split(',').any(|s| !s.trim().is_empty())) {
-            return Err(ToolError::Failed(
-                "Repository-scoped knowledge search is not available on this backend yet; omit repos.".into(),
-            ));
-        }
-        let repo_scope = SearchScope {
-            allowed_repo_ids: Some(Vec::new()),
-            ..SearchScope::default()
+        // The repo registry is personal: no repo scope in a space.
+        let repo_scope = if ctx.space.is_some() {
+            SearchScope {
+                allowed_repo_ids: Some(Vec::new()),
+                ..SearchScope::default()
+            }
+        } else {
+            let repos = args.get("repos").and_then(Value::as_str);
+            self.repo_scope(repos, ctx).await?
         };
         // ponytail: JavaScript passes a fractional or huge limit to SQL as is; this truncates.
         #[allow(clippy::cast_possible_truncation)]
@@ -2298,6 +2396,75 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn repo_scope_limits_to_visible_repos_and_resolves_names_ids_and_paths() {
+        let repo = |id: &str, name: &str| VisibleRepo {
+            id: id.into(),
+            name: name.into(),
+            root_path: format!("/w/{id}"),
+        };
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_repos(Arc::new(
+            move |user, ws| {
+                log.lock().unwrap().push((user, ws));
+                let repos = vec![repo("r1", "Api"), repo("r2", "web"), repo("r3", "WEB")];
+                Box::pin(async move { Ok(repos) })
+            },
+        ));
+        let ctx = ToolContext {
+            user_id: "u".into(),
+            workspace_id: Some("w".into()),
+            ..ToolContext::default()
+        };
+        let all = Some(vec!["r1".to_owned(), "r2".to_owned(), "r3".to_owned()]);
+        let scope = group.repo_scope(None, &ctx).await.unwrap();
+        assert_eq!(
+            (scope.allowed_repo_ids.clone(), scope.repo_ids),
+            (all.clone(), vec![])
+        );
+        let scope = group
+            .repo_scope(Some(" api , /w/r2,r1 "), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            (scope.allowed_repo_ids, scope.repo_ids),
+            (all, vec!["r1".into(), "r2".into()])
+        );
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            ("u".to_owned(), Some("w".to_owned()))
+        );
+        let err = group.repo_scope(Some("web"), &ctx).await.unwrap_err();
+        assert!(err.message().contains("is ambiguous"), "{}", err.message());
+        let err = group.repo_scope(Some("gone"), &ctx).await.unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Unknown or unavailable repository \"gone\". Call list_repos and use its id or path."
+        );
+        let anonymous = ToolContext::default();
+        assert_eq!(
+            group
+                .repo_scope(None, &anonymous)
+                .await
+                .unwrap()
+                .allowed_repo_ids,
+            Some(vec![])
+        );
+        assert!(group.repo_scope(Some("api"), &anonymous).await.is_err());
+        // Without a registry: no repo rows, and a repos argument is refused.
+        let plain = Knowledge::new(closed_pool().await, PathBuf::new(), true);
+        assert_eq!(
+            plain
+                .repo_scope(Some(" , "), &ctx)
+                .await
+                .unwrap()
+                .allowed_repo_ids,
+            Some(vec![])
+        );
+        assert!(plain.repo_scope(Some("api"), &ctx).await.is_err());
     }
 
     #[test]

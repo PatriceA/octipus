@@ -72,7 +72,10 @@ pub use git::Git;
 pub use github::Github;
 pub use google_workspace::GoogleWorkspace;
 pub use imagegen::ImageGen;
-pub use knowledge::{Knowledge, QueryEmbedding};
+pub use knowledge::{
+    BatchEmbedding, FileIndexer, Knowledge, QueryEmbedding, RelevanceDecision, RepoList, Summarize,
+    VisibleRepo,
+};
 pub use mail::Mail;
 pub use microsoft365::Microsoft365;
 pub use monitor::Monitor;
