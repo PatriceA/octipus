@@ -348,6 +348,15 @@ impl Knowledge {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(format!("File not found: {path}"));
             }
+            // Node's `readFile` messages: a glob also yields matching directories.
+            Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => {
+                return Err(format!(
+                    "EISDIR: illegal operation on a directory, read '{path}'"
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(format!("EACCES: permission denied, open '{path}'"));
+            }
             Err(e) => return Err(e.to_string()),
         };
         if content.trim().is_empty() {
@@ -424,15 +433,9 @@ impl Knowledge {
         let path = js_string(args.get("path").unwrap_or(&Value::Null));
         let dir = outside_refusal(&fs, &path)?;
         let owner = agent_owner(ctx)?;
-        let files = walk_files(std::path::Path::new(&dir));
         let (mut indexed_files, mut chunks, mut errors) = (0_usize, 0_usize, Vec::<String>::new());
         for pattern in &patterns {
-            let pattern: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
-            for rel in files
-                .iter()
-                .filter(|rel| glob_match(&pattern, &rel.split('/').collect::<Vec<_>>()))
-            {
-                let file = format!("{}/{rel}", dir.trim_end_matches('/'));
+            for file in glob_files(std::path::Path::new(&dir), pattern) {
                 // The per-file check closes the symlink-leaf gap (a link inside to a file outside).
                 if fs.resolve(&file).is_err() {
                     tracing::warn!(
@@ -1064,63 +1067,177 @@ fn detect_language(path: &str) -> Option<&'static str> {
     })
 }
 
-/// The files under `dir` as posix paths relative to it, symlinked
-/// directories not followed (`globFiles`).
-// ponytail: no brace sets or character classes in patterns and dot files
-// match; Node's fs.glob supports both. Add them when a caller passes them.
-fn walk_files(dir: &std::path::Path) -> Vec<String> {
-    fn walk(dir: &std::path::Path, rel: &str, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
+/// Node's `globFiles(pattern, { cwd })` (`fs.glob` with minimatch rules): the
+/// matching files and directories, joined onto `cwd`, each once. Brace sets
+/// expand first; `\\` separates like `/` (Node's `fs.glob` has no escapes).
+/// A segment matches with `*`, `?` and `[…]`; wildcards and `**` skip dot entries unless the segment itself starts with
+/// `.`; `**` does not descend through symlinked directories. Literal
+/// segments (`..`, an absolute prefix) are followed as written, so the
+/// caller's per-file workspace check decides what is outside.
+// ponytail: no extglob (`!(…)`, `+(…)`, `@(…)`) and no `{1..3}` ranges; such
+// segments match literally. Add them when a caller passes them.
+fn glob_files(cwd: &std::path::Path, pattern: &str) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for pattern in expand_braces(&pattern.replace('\\', "/")) {
+        let (base, rest) = match pattern.strip_prefix('/') {
+            Some(rest) => (PathBuf::from("/"), rest),
+            None => (cwd.to_path_buf(), pattern.as_str()),
         };
-        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = if rel.is_empty() {
-                name.clone()
-            } else {
-                format!("{rel}/{name}")
-            };
-            let Ok(kind) = entry.file_type() else {
+        let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        glob_walk(&base, &segments, &mut out);
+    }
+    out.into_iter().collect()
+}
+
+fn glob_walk(
+    path: &std::path::Path,
+    segments: &[&str],
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    let Some((&segment, rest)) = segments.split_first() else {
+        out.insert(lexical_normal(path));
+        return;
+    };
+    if segment == "**" {
+        glob_walk(path, rest, out);
+        for (name, child) in glob_children(path) {
+            if name.starts_with('.') {
                 continue;
-            };
-            if kind.is_dir() {
-                walk(&entry.path(), &path, out);
-            } else if kind.is_file()
-                || (kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file()))
-            {
-                out.push(path);
+            }
+            if std::fs::symlink_metadata(&child).is_ok_and(|m| m.is_dir()) {
+                glob_walk(&child, segments, out);
+            } else if rest.is_empty() {
+                out.insert(lexical_normal(&child));
+            }
+        }
+    } else if !segment.contains(['*', '?', '[']) {
+        let child = path.join(segment);
+        if matches!(segment, "." | "..") || std::fs::symlink_metadata(&child).is_ok() {
+            glob_walk(&child, rest, out);
+        }
+    } else {
+        let pattern: Vec<char> = segment.chars().collect();
+        for (name, child) in glob_children(path) {
+            let hidden = name.starts_with('.') && !segment.starts_with('.');
+            if !hidden && segment_match(&pattern, &name.chars().collect::<Vec<_>>()) {
+                glob_walk(&child, rest, out);
             }
         }
     }
-    let mut out = Vec::new();
-    walk(dir, "", &mut out);
+}
+
+/// The entries of a directory by name; none for a file or an unreadable one.
+fn glob_children(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    out.sort();
     out
 }
 
-/// A glob of `/`-separated segments (`**`: any number of segments) against a path.
-fn glob_match(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => {
-            glob_match(rest, path) || (!path.is_empty() && glob_match(pattern, &path[1..]))
+/// `path.join`'s normalisation: `.` dropped, `..` pops a component.
+fn lexical_normal(path: &std::path::Path) -> String {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
         }
-        Some((seg, rest)) => path.split_first().is_some_and(|(name, tail)| {
-            wildcard(seg.as_bytes(), name.as_bytes()) && glob_match(rest, tail)
-        }),
+    }
+    out.to_string_lossy().into_owned()
+}
+
+/// Brace sets (`a{b,c}d`: `abd`, `acd`), nested ones too. A set without a
+/// top-level comma or without its `}` stays literal.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '{' => {
+                let (mut depth, mut j, mut bounds) = (0_usize, i, vec![i]);
+                while j < chars.len() {
+                    match chars[j] {
+                        '{' => depth += 1,
+                        ',' if depth == 1 => bounds.push(j),
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if j < chars.len() && bounds.len() > 1 {
+                    bounds.push(j);
+                    let pre: String = chars[..i].iter().collect();
+                    let post: String = chars[j + 1..].iter().collect();
+                    return bounds
+                        .windows(2)
+                        .flat_map(|w| {
+                            let alt: String = chars[w[0] + 1..w[1]].iter().collect();
+                            expand_braces(&format!("{pre}{alt}{post}"))
+                        })
+                        .collect();
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    vec![pattern.to_owned()]
+}
+
+/// One path segment against `*`, `?`, `[…]` (`!`/`^` negate, `a-z` ranges; an
+/// unclosed `[` is literal).
+fn segment_match(p: &[char], s: &[char]) -> bool {
+    match p.split_first() {
+        None => s.is_empty(),
+        Some(('*', rest)) => segment_match(rest, s) || (!s.is_empty() && segment_match(p, &s[1..])),
+        Some((&head, rest)) => {
+            let Some((&c, tail)) = s.split_first() else {
+                return false;
+            };
+            match head {
+                '?' => segment_match(rest, tail),
+                '[' => match char_class(rest, c) {
+                    Some((hit, after)) => hit && segment_match(after, tail),
+                    None => c == '[' && segment_match(rest, tail),
+                },
+                _ => c == head && segment_match(rest, tail),
+            }
+        }
     }
 }
 
-/// `*` and `?` within one path segment.
-fn wildcard(p: &[u8], s: &[u8]) -> bool {
-    match (p.split_first(), s.split_first()) {
-        (None, _) => s.is_empty(),
-        (Some((b'*', rest)), _) => wildcard(rest, s) || (!s.is_empty() && wildcard(p, &s[1..])),
-        (Some((b'?', rest)), Some((_, tail))) => wildcard(rest, tail),
-        (Some((c, rest)), Some((d, tail))) => c == d && wildcard(rest, tail),
-        (Some(_), None) => false,
+/// The class after its `[`: whether `c` is in it and the pattern after `]`,
+/// `None` when it never closes.
+fn char_class(p: &[char], c: char) -> Option<(bool, &[char])> {
+    let negate = matches!(p.first(), Some('!' | '^'));
+    let start = usize::from(negate);
+    let (mut i, mut hit) = (start, false);
+    while let Some(&x) = p.get(i) {
+        if x == ']' && i > start {
+            return Some((hit != negate, &p[i + 1..]));
+        }
+        if p.get(i + 1) == Some(&'-') && p.get(i + 2).is_some_and(|&y| y != ']') {
+            hit |= (x..=p[i + 2]).contains(&c);
+            i += 3;
+        } else {
+            hit |= x == c;
+            i += 1;
+        }
     }
+    None
 }
 
 /// The search hit as the model sees it.
@@ -2275,20 +2392,86 @@ mod tests {
     }
 
     #[test]
-    fn globs_match_segments_and_double_stars() {
-        let m = |p: &str, path: &str| {
-            glob_match(
-                &p.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>(),
-                &path.split('/').collect::<Vec<_>>(),
+    fn globs_match_nodes_glob_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ws");
+        for dir in ["a/.hid", "b/c", ".dot", "d.md", "../side/deep"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            "a/x.md",
+            "a/.h.md",
+            "a/.hid/y.md",
+            "b/c/z.txt",
+            "b/c/Q.MD",
+            ".top.md",
+            "r.md",
+            "d.md/inner.txt",
+            "b/c/w[1].md",
+            "b/c/w1.md",
+            "b/c/wx.md",
+            ".dot/v.md",
+            "../side/deep/s.md",
+            "../side/t.txt",
+        ] {
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        std::os::unix::fs::symlink("../b", root.join("a/lnk")).unwrap();
+        let abs = root.to_string_lossy();
+        let patterns = [
+            "**/*.md".to_owned(),
+            "*.md".into(),
+            "**/*.{md,txt}".into(),
+            "{*,r}.md".into(),
+            "b/c/w[0-9].md".into(),
+            "b/c/w[!0-9].md".into(),
+            "b/c/w\\[1\\].md".into(),
+            "b\\c\\w1.md".into(),
+            "b/c/w[1.md".into(),
+            "b/**".into(),
+            "**/*.MD".into(),
+            "a/**/*.md".into(),
+            "**/.*.md".into(),
+            ".*/*.md".into(),
+            "**".into(),
+            "../*/**/*.md".into(),
+            "./b/../*.md".into(),
+            "nope/*.md".into(),
+            "a/lnk/*/*.txt".into(),
+            "{a,b/{c,x}}/*.md".into(),
+            "x{y}.md".into(),
+            format!("{abs}/b/*/*.txt"),
+        ];
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let out = std::process::Command::new(repo.join("node_modules/.bin/tsx"))
+            .current_dir(&repo)
+            .env("GLOB_CWD", &root)
+            .env("GLOB_PATTERNS", serde_json::to_string(&patterns).unwrap())
+            .arg("-e")
+            .arg(
+                "import { globFiles } from './src/utils/fs-file.ts';
+                (async () => {
+                  const out = [];
+                  for (const p of JSON.parse(process.env.GLOB_PATTERNS)) {
+                    const hits = [];
+                    for await (const f of globFiles(p, { cwd: process.env.GLOB_CWD })) hits.push(f);
+                    out.push(hits.sort());
+                  }
+                  process.stdout.write(JSON.stringify(out));
+                })();",
             )
-        };
-        assert!(m("**/*.md", "a.md"));
-        assert!(m("**/*.md", "x/y/a.md"));
-        assert!(!m("**/*.md", "x/a.mdx"));
-        assert!(m("docs/*.t?t", "docs/a.txt"));
-        assert!(!m("docs/*.txt", "docs/sub/a.txt"));
-        assert!(m("*", "a"));
-        assert!(!m("*.md", "x/a.md"));
+            .output()
+            .expect("the repository's node_modules (tsx) is required");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let node: Vec<Vec<String>> = serde_json::from_slice(&out.stdout).unwrap();
+        for (pattern, mut node) in patterns.iter().zip(node) {
+            node.sort();
+            assert_eq!(glob_files(&root, pattern), node, "pattern {pattern}");
+        }
     }
 
     fn indexer(calls: Arc<std::sync::atomic::AtomicUsize>) -> FileIndexer {
@@ -2336,6 +2519,9 @@ mod tests {
         std::fs::write(files.join("main.rs"), "fn main() {}").unwrap();
         std::fs::write(files.join("notes/blank.md"), "  \n").unwrap();
         std::fs::write(files.join("notes/deep/a.md"), "# A\n\nbody").unwrap();
+        // Node's glob skips dot files and yields a matching directory.
+        std::fs::write(files.join("notes/.hidden.md"), "# H\n\nbody").unwrap();
+        std::fs::create_dir_all(files.join("notes/dir.md")).unwrap();
         std::os::unix::fs::symlink("/etc/hostname", files.join("notes/leak.txt")).unwrap();
         let code = group
             .run_async("index_file", &args(json!({"path": "main.rs"})), &ctx)
@@ -2369,7 +2555,8 @@ mod tests {
             .unwrap();
         let notes = files.join("notes").to_string_lossy().into_owned();
         // blank.md counts (0 chunks); a.md reaches the (closed) database and fails;
-        // the symlink to a file outside is skipped.
+        // dir.md fails to read as Node's readFile does; the symlink to a file
+        // outside is skipped.
         assert_eq!(dir["filesIndexed"], 1);
         assert_eq!(dir["chunksStored"], 0);
         let errors: Vec<&str> = dir["errors"]
@@ -2378,13 +2565,19 @@ mod tests {
             .iter()
             .filter_map(Value::as_str)
             .collect();
-        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors.len(), 3, "{errors:?}");
         assert!(
             errors[0].starts_with(&format!("{notes}/deep/a.md: ")),
             "{errors:?}"
         );
         assert_eq!(
             errors[1],
+            format!(
+                "{notes}/dir.md: EISDIR: illegal operation on a directory, read '{notes}/dir.md'"
+            )
+        );
+        assert_eq!(
+            errors[2],
             format!("{notes}/leak.txt: skipped — resolves outside the allowed workspace")
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
