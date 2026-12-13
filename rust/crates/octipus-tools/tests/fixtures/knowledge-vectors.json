@@ -9,7 +9,7 @@
           "purpose": "note",
           "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
           "filePath": "/notes/a.md",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -35,7 +35,7 @@
           "purpose": "note",
           "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
           "filePath": "/notes/a.md",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -95,7 +95,7 @@
           "similarity": "1.000",
           "purpose": "ephemeral",
           "sourceId": "probe:1",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -113,7 +113,7 @@
           "similarity": "1.000",
           "purpose": "knowledge_artifact",
           "sourceId": "artifact:1",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -164,7 +164,7 @@
           "purpose": "note",
           "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
           "filePath": "/notes/a.md",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -218,7 +218,7 @@
           "purpose": "note",
           "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
           "filePath": "/notes/a.md",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -252,7 +252,7 @@
           "similarity": "1.000",
           "purpose": "ephemeral",
           "sourceId": "probe:1",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -270,7 +270,7 @@
           "similarity": "1.000",
           "purpose": "knowledge_artifact",
           "sourceId": "artifact:1",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
@@ -296,7 +296,7 @@
           "purpose": "note",
           "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
           "filePath": "/notes/a.md",
-          "ageDays": 2537,
+          "ageDays": "<days since 2020-01-01>",
           "stale": true
         },
         {
