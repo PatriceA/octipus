@@ -650,6 +650,16 @@ async fn bundles_behave_like_esbuild() {
         // A computed class key is evaluated in the enclosing scope (outer `this`).
         "this.k = 'm'; class C { [this.k]() { return this === c } [(() => this.k + 2)()] = 1; static [this.k + 's'] = typeof this } const c = new C(); out.push(c.m(), c.m2, C.ms, Object.keys(exports));",
         "export const v = 1; class C { [String(this)]() { return 1 } static [typeof this] = this === C } out.push(new C().undefined(), C.undefined);",
+        // Class heritage and nested computed keys keep the enclosing lexical scope.
+        "this.k = 'outer'; class C extends (() => { out.push(this.k); return class { [this.k]() { return this === c } }; })() {} const c = new C(); out.push(c.outer());",
+        "export {}; const C = class extends (out.push(this === undefined), Object) { [(() => String(this))()]() { return this === c } }; const c = new C(); out.push(c.undefined());",
+        // Only the key uses outer `this`: fields, static blocks and methods use the class/instance.
+        "this.k = 'slot'; class C { [this.k] = () => this; static [this.k] = () => this; static { out.push(this === C); } method() { return this } } const c = new C(); out.push(c.slot() === c, C.slot() === C, c.method() === c);",
+        "export {}; class C { [String(this)] = this; static [typeof this] = this; static { out.push(this === C); } } const c = new C(); out.push(c.undefined === c, C.undefined === C);",
+        // An ordinary function in a computed key establishes its own `this`.
+        "this.k = 'outer'; class C { [(function () { return this.k }).call({ k: 'inner' })]() { return 7 } } out.push(new C().inner(), exports.k);",
+        // UTF-8 before edited spans and trailing comments must not shift/suppress the closer.
+        "export const label = '雪🦀'; class C { [String(this)]() { return label } } out.push(new C().undefined()); // 終",
     ];
     let cases: Vec<Value> = sources
         .iter()
