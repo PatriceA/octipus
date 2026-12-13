@@ -56,6 +56,7 @@ use crate::root_turn::{
 };
 use crate::runner::Agent;
 use crate::swarm::{LevelDefaults, NodeBudget};
+use crate::trajectories::{self, RecorderOptions, TrajectoryRecorder};
 
 /// What a turn cleared while it ran answers.
 pub const CLEARED_RESPONSE: &str = "Conversation was cleared while this turn was running.";
@@ -442,6 +443,17 @@ pub struct AgentService<F> {
     /// `recordContextFill`: the last composed prompt's tokens and the model's
     /// window per session, for `session.stats`.
     context_fills: Mutex<HashMap<String, (u64, Option<u64>)>>,
+    /// Where root turns are recorded (`TrajectoryRecorder`); `None`: not.
+    trajectories: Option<TrajectorySink>,
+}
+
+/// The trajectory recorder's database and workspace root.
+#[derive(Clone)]
+pub struct TrajectorySink {
+    pub db: sqlx::PgPool,
+    /// The install's absolute workspace root (`workspace.rootPath`), read
+    /// when a turn starts.
+    pub root: Arc<dyn Fn() -> BoxFuture<'static, std::path::PathBuf> + Send + Sync>,
 }
 
 /// Sessions whose prompt fill is kept (`MAX_TRACKED_SESSIONS`).
@@ -453,6 +465,16 @@ enum TurnError {
     Failed(String),
     /// The spawn was refused.
     Refused(SpawnRefused),
+}
+
+impl TurnError {
+    /// The thrown error's `message` (the trajectory's `failureReason`).
+    fn message(&self) -> String {
+        match self {
+            Self::Failed(e) => e.clone(),
+            Self::Refused(r) => r.to_string(),
+        }
+    }
 }
 
 impl<F: RootAgentFactory> AgentService<F> {
@@ -468,7 +490,68 @@ impl<F: RootAgentFactory> AgentService<F> {
             config: ServiceConfig::default(),
             interjects: Mutex::default(),
             context_fills: Mutex::default(),
+            trajectories: None,
         }
+    }
+
+    /// Record every root turn ([`TrajectorySink`]), as Node's `runTurn`.
+    #[must_use]
+    pub fn with_trajectories(mut self, sink: TrajectorySink) -> Self {
+        self.trajectories = Some(sink);
+        self
+    }
+
+    /// The recorder of a turn of `session` (`new TrajectoryRecorder` in
+    /// `runTurn`): the pointer row names the turn's workspace, the user's
+    /// default when the session has none (`resolveAgentScope`).
+    async fn trajectory(
+        &self,
+        session: &SessionRow,
+        user_id: &str,
+        message: &str,
+        opts: &MessageOptions,
+    ) -> Option<TrajectoryRecorder> {
+        let sink = self.trajectories.as_ref()?;
+        let workspace_id = match &session.workspace_id {
+            Some(w) => Some(w.clone()),
+            None => trajectories::default_workspace(&sink.db, user_id).await,
+        };
+        Some(TrajectoryRecorder::new(RecorderOptions {
+            root_session_id: session.id.clone(),
+            user_id: user_id.to_owned(),
+            user_message: message.to_owned(),
+            channel: opts.channel.clone(),
+            workspace_id,
+            workspace_root: (sink.root)().await,
+            // "Ask my agent" in a space on another install (F-D11).
+            content_storage_off: session
+                .context
+                .get("remoteRoom")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false)),
+        }))
+    }
+
+    /// `trajectory.finalize(...)`, not awaited: recording never delays or
+    /// fails the turn.
+    fn finalize_trajectory(
+        &self,
+        recorder: Option<TrajectoryRecorder>,
+        classification: Option<&Classification>,
+        final_response: String,
+        outcome: trajectories::Outcome,
+        failure_reason: Option<String>,
+    ) {
+        let (Some(mut rec), Some(sink)) = (recorder, self.trajectories.as_ref()) else {
+            return;
+        };
+        if let Some(c) = classification {
+            rec.set_classification(c);
+        }
+        let db = sink.db.clone();
+        tokio::spawn(async move {
+            rec.finalize(&db, &final_response, outcome, failure_reason.as_deref())
+                .await;
+        });
     }
 
     /// `recordContextFill`.
@@ -601,12 +684,29 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
         };
         let mut saved = false;
+        let mut trajectory = self.trajectory(&session, user_id, message, opts).await;
         match self
-            .run_turn(&session, user_id, message, opts, &mut saved)
+            .run_turn(
+                &session,
+                user_id,
+                message,
+                opts,
+                &mut saved,
+                &mut trajectory,
+            )
             .await
         {
             Ok(r) => r,
-            Err(e) => self.turn_failed(e, &session.id, message, saved).await,
+            Err(e) => {
+                self.finalize_trajectory(
+                    trajectory,
+                    None,
+                    String::new(),
+                    trajectories::Outcome::Failure,
+                    Some(e.message()),
+                );
+                self.turn_failed(e, &session.id, message, saved).await
+            }
         }
     }
 
@@ -618,6 +718,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         message: &str,
         opts: &MessageOptions,
         saved: &mut bool,
+        trajectory: &mut Option<TrajectoryRecorder>,
     ) -> Result<MessageResult, TurnError> {
         let sid = session.id.as_str();
         let store = &self.store;
@@ -984,6 +1085,17 @@ impl<F: RootAgentFactory> AgentService<F> {
                 }
             });
         }
+        self.finalize_trajectory(
+            trajectory.take(),
+            Some(&classification),
+            answer.clone(),
+            if ran.outcome == TurnOutcome::Success {
+                trajectories::Outcome::Success
+            } else {
+                trajectories::Outcome::Failure
+            },
+            None,
+        );
         Ok(MessageResult {
             response: answer,
             session_id: Some(sid.to_owned()),

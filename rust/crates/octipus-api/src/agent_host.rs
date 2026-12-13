@@ -29,12 +29,15 @@ use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
 use octipus_agent::service::compose::{select_lane, worker_global_tools};
 use octipus_agent::service::{
-    AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, TurnSetup, UsageContext,
+    AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, TrajectorySink, TurnSetup,
+    UsageContext,
 };
-use octipus_agent::{Agent, AgentError, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, Tool};
-use octipus_models::Provider;
+use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, Tool};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::{
+    ClassifiedError, Completion, FailoverReason, Provider, RecoveryAction, Request,
+};
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -242,6 +245,12 @@ async fn capabilities(state: &AppState, db: &PgPool) -> Vec<String> {
     on
 }
 
+/// `resolve(workspace.rootPath)`: the install's absolute workspace root.
+fn install_root(root: &str) -> PathBuf {
+    let base = if root.is_empty() { "./workspace" } else { root };
+    std::path::absolute(base).unwrap_or_else(|_| PathBuf::from(base))
+}
+
 /// `WorkspaceFS.forPrincipal`'s root of a user's personal turn:
 /// `<root>/users/<user>/workspaces/<filesDir>/files`.
 async fn workspace_root(db: &PgPool, root: &str, user: &str, ws: Option<&str>) -> PathBuf {
@@ -257,8 +266,7 @@ async fn workspace_root(db: &PgPool, root: &str, user: &str, ws: Option<&str>) -
         .flatten(),
         None => None,
     };
-    let base = if root.is_empty() { "./workspace" } else { root };
-    let mut path = std::path::absolute(base).unwrap_or_else(|_| PathBuf::from(base));
+    let mut path = install_root(root);
     path.extend([
         "users",
         user,
@@ -273,6 +281,40 @@ async fn workspace_root(db: &PgPool, root: &str, user: &str, ws: Option<&str>) -
 async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, String> {
     let sp = Speech::new(state).map_err(|e| e.to_string())?;
     provider_for(&sp, row).await
+}
+
+/// A root or REST worker's model: the row's key is read (counted and
+/// audited as `credential_accessed`) before every completion, as Node's
+/// worker resolves it per LLM call (`resolveModelKey`, agent-worker.ts), so
+/// the read follows `agent_spawned` and a turn of two calls reads it twice.
+// ponytail: builds the HTTP client per call too (Node builds its OpenAI
+// client per call); keep one client and swap the key if that ever shows.
+#[derive(Clone)]
+pub(crate) struct KeyedProvider {
+    state: Weak<AppState>,
+    row: ModelConfigRow,
+}
+
+impl KeyedProvider {
+    fn new(state: &Arc<AppState>, row: ModelConfigRow) -> Self {
+        Self {
+            state: Arc::downgrade(state),
+            row,
+        }
+    }
+}
+
+impl ChatModel for KeyedProvider {
+    async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
+        let fatal =
+            |m: String| ClassifiedError::new(FailoverReason::AbortFatal, RecoveryAction::Abort, m);
+        let state = self
+            .state
+            .upgrade()
+            .ok_or_else(|| fatal("front shut down".into()))?;
+        let client = provider(&state, &self.row).await.map_err(fatal)?;
+        client.complete(req).await
+    }
 }
 
 /// `prepareAttachmentProtection` (src/core/protection/attachments.ts):
@@ -418,7 +460,7 @@ async fn root_setup(
     workspace: Option<String>,
     lane: &'static str,
     files: Vec<Value>,
-) -> Result<TurnSetup<Provider>, String> {
+) -> Result<TurnSetup<KeyedProvider>, String> {
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
@@ -447,7 +489,7 @@ async fn root_setup(
     };
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
-    let client = provider(&state, &row).await?;
+    let client = KeyedProvider::new(&state, row.clone());
     let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
     let extra_context = attached_files_context(&root, &files);
     Ok(TurnSetup {
@@ -480,11 +522,11 @@ async fn root_setup(
 
 /// A worker spawned through `POST /api/agents`: its loop, kept for its next
 /// message.
-type Worker = Arc<tokio::sync::Mutex<Agent<Provider>>>;
+type Worker = Arc<tokio::sync::Mutex<Agent<KeyedProvider>>>;
 
 /// The process's agent runtime.
 pub(crate) struct AgentHost {
-    pub(crate) service: AgentService<ComposingFactory<Provider>>,
+    pub(crate) service: AgentService<ComposingFactory<KeyedProvider>>,
     pub(crate) store: Arc<dyn ChatStore>,
     state: Weak<AppState>,
     db: PgPool,
@@ -832,6 +874,7 @@ impl AgentHost {
         let runner = RootTurnRunner::new(hub, manager).with_pool(db.clone());
         let store: Arc<dyn ChatStore> = Arc::new(PgChatStore(db.clone()));
         let weak = Arc::downgrade(state);
+        let weak_root = Arc::downgrade(state);
         let pool = db.clone();
         let factory = ComposingFactory::new_async(move |plan| {
             let (state, db) = (weak.upgrade(), pool.clone());
@@ -846,12 +889,24 @@ impl AgentHost {
             })
         });
         Arc::new(Self {
-            service: AgentService::new(runner, Arc::clone(&store), factory).with_compactor(
-                Arc::new(crate::gateway::handlers::compaction::compactor(
+            service: AgentService::new(runner, Arc::clone(&store), factory)
+                .with_compactor(Arc::new(crate::gateway::handlers::compaction::compactor(
                     state,
                     db.clone(),
-                )),
-            ),
+                )))
+                .with_trajectories(TrajectorySink {
+                    db: db.clone(),
+                    root: Arc::new(move || {
+                        let state = weak_root.upgrade();
+                        Box::pin(async move {
+                            let root = match &state {
+                                Some(s) => AgentSettings::read(s).await.root,
+                                None => String::new(),
+                            };
+                            install_root(&root)
+                        })
+                    }),
+                }),
             store,
             state: Arc::downgrade(state),
             db,
@@ -876,7 +931,7 @@ impl AgentHost {
     pub(crate) async fn spawn_worker(&self, spec: WorkerSpec) -> Result<Arc<AgentHandle>, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
         let s = AgentSettings::read(&state).await;
-        let client = provider(&state, &spec.row).await?;
+        let client = KeyedProvider::new(&state, spec.row.clone());
         let caps = capabilities(&state, &self.db).await;
         let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
         // ponytail: definitions only, as for the root (c9da4a2d); each tool

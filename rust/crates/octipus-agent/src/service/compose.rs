@@ -475,6 +475,8 @@ pub struct CatalogTool {
     pub is_final: bool,
     /// Capabilities the run must have, else the executor hides it (`requires`).
     pub requires: Vec<String>,
+    /// The module owning the tool (`moduleOfTool`); `None` for a core tool.
+    pub module: Option<String>,
 }
 
 impl CatalogTool {
@@ -517,14 +519,16 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     })
 });
 
-/// `runRootAgent`'s turn tools on the lazy path: the role's tools, tool
-/// discovery, the meta-tools, `capabilities` (what `registeredToolCount` counts).
+/// `runRootAgent`'s turn tools on the lazy path: the role's tools (a
+/// module's only while it is on, `getToolHandlersForTools`), tool discovery,
+/// the meta-tools, `capabilities` (what `registeredToolCount` counts).
 #[must_use]
-pub fn registered_root_tools(lite: bool) -> Vec<CatalogTool> {
+pub fn registered_root_tools(lite: bool, modules_on: &[&str]) -> Vec<CatalogTool> {
     let c = &*CATALOG;
     let v = if lite { &c.lite } else { &c.full };
     c.role_tools
         .iter()
+        .filter(|t| t.module.as_deref().is_none_or(|m| modules_on.contains(&m)))
         .chain(&v.discovery)
         .chain(&v.meta)
         .chain(std::iter::once(&v.self_report))
@@ -901,7 +905,7 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         groups["ids"] = json!(group_ids);
         context_patch.insert("toolGroups".into(), groups);
     }
-    let registered = registered_root_tools(lite);
+    let registered = registered_root_tools(lite, input.modules_on);
     let tools: Vec<ToolSpec> = advertised_root_tools(&registered, input.capabilities)
         .iter()
         .map(CatalogTool::spec)
@@ -1422,8 +1426,31 @@ mod tests {
     fn the_catalog_matches_nodes_root_turn() {
         // runRootAgent's lite lazy path: 142 role tools, list_tools /
         // describe_tool, 8 meta-tools, capabilities.
-        assert_eq!(registered_root_tools(true).len(), 153);
-        let shown: Vec<String> = advertised_root_tools(&registered_root_tools(true), &[])
+        assert_eq!(registered_root_tools(true, &[]).len(), 153);
+        // 26-mcp-tools enables artifacts, people, inbox and channels: Node
+        // then counts 186 (19 + 8 + 0 + 6 module tools more).
+        let on = ["artifacts", "people", "inbox", "channels"];
+        assert_eq!(registered_root_tools(true, &on).len(), 186);
+        // Every module's tools: 198 role tools.
+        let all = [
+            "artifacts",
+            "business",
+            "channels",
+            "inbox",
+            "mail",
+            "people",
+            "protection",
+            "recall",
+            "scan-folders",
+            "voice",
+        ];
+        assert_eq!(registered_root_tools(true, &all).len(), 209);
+        // Module tools are scriptable: they never change what is advertised.
+        assert_eq!(
+            advertised_root_tools(&registered_root_tools(true, &all), &[]).len(),
+            advertised_root_tools(&registered_root_tools(true, &[]), &[]).len()
+        );
+        let shown: Vec<String> = advertised_root_tools(&registered_root_tools(true, &[]), &[])
             .into_iter()
             .map(|t| t.name)
             .collect();
@@ -1431,7 +1458,8 @@ mod tests {
         assert!(
             shown.contains(&"codemode".to_owned()) && !shown.contains(&"remember_this".to_owned())
         );
-        let with_embedding = advertised_root_tools(&registered_root_tools(true), &["embedding"]);
+        let with_embedding =
+            advertised_root_tools(&registered_root_tools(true, &[]), &["embedding"]);
         assert!(with_embedding.iter().any(|t| t.name == "remember_this"));
     }
 

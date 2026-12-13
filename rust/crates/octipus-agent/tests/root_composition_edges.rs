@@ -81,7 +81,7 @@ fn lane_confidence_floor_is_inclusive_and_untrusted_numbers_use_heuristics() {
 
 #[test]
 fn capability_filter_requires_embedding_and_does_not_mutate_registered_catalog() {
-    let registered = registered_root_tools(true);
+    let registered = registered_root_tools(true, &[]);
     let before: Vec<_> = registered.iter().map(|t| t.name.clone()).collect();
     for capabilities in [
         vec![],
