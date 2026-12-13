@@ -524,6 +524,18 @@ async fn rows(db: &PgPool) -> Value {
 
 /// One seeded database per side, copied from the migrated one.
 async fn databases(url: &str, pool: PgPool) -> (String, String) {
+    databases_at(url, pool, None).await
+}
+
+/// [`databases`], with SQL `now()` frozen at `at` when given: a `public.now()`
+/// shadows `pg_catalog.now()` through the database's `search_path`, so the
+/// seed's relative rows and the `ageDays` both sides compute (in SQL) see the
+/// same controlled instant. Test-only clock control; no product code involved.
+async fn databases_at(
+    url: &str,
+    pool: PgPool,
+    at: Option<chrono::DateTime<chrono::Utc>>,
+) -> (String, String) {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
@@ -535,9 +547,35 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
         .execute(&admin)
         .await
         .unwrap();
+        if at.is_some() {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "ALTER DATABASE {name} SET search_path = public, pg_catalog"
+            )))
+            .execute(&admin)
+            .await
+            .unwrap();
+        }
         let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
             .await
             .unwrap();
+        if let Some(at) = at {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "CREATE FUNCTION public.now() RETURNS timestamptz LANGUAGE sql STABLE \
+                 AS $$ SELECT '{}'::timestamptz $$",
+                at.to_rfc3339()
+            )))
+            .execute(&db)
+            .await
+            .unwrap();
+            let frozen: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT now() = '{}'::timestamptz AND pg_catalog.now() <> now()",
+                at.to_rfc3339()
+            )))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            assert!(frozen, "{name}: SQL clock not frozen at {at}");
+        }
         sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
             .execute(&db)
             .await
@@ -630,22 +668,81 @@ fn fake_group(db: &PgPool) -> Knowledge {
 /// do (item 76d00f06).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vector_searches_match_node_with_a_fake_embedding_model() {
+    vector_node_parity(None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vector_searches_match_the_recorded_fixture() {
+    vector_fixture_replay(None).await;
+}
+
+/// Two SQL clocks frozen years apart, on either side of the noon step of
+/// `Math.round`: both live vector tests pass against the one fixture, with
+/// no re-recording.
+const CONTROLLED_DATES: [&str; 2] = ["2026-12-12T11:59:59Z", "2031-03-01T12:00:00Z"];
+
+fn controlled(date: &str) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339(date).unwrap().to_utc()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vector_searches_match_node_on_two_controlled_dates() {
+    for date in CONTROLLED_DATES {
+        vector_node_parity(Some(controlled(date))).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vector_searches_match_the_recorded_fixture_on_two_controlled_dates() {
+    for date in CONTROLLED_DATES {
+        vector_fixture_replay(Some(controlled(date))).await;
+    }
+}
+
+/// The run's `[from, to]` window: the frozen instant, or the wall clock around `run`.
+fn window(at: Option<chrono::DateTime<chrono::Utc>>) -> impl Fn() -> chrono::DateTime<chrono::Utc> {
+    move || at.unwrap_or_else(chrono::Utc::now)
+}
+
+/// With a frozen clock, the answers masked as of the other controlled date
+/// must not match: the seeded ages really came from the frozen SQL clock.
+fn assert_other_date_rejected(
+    at: Option<chrono::DateTime<chrono::Utc>>,
+    raw: &Value,
+    recorded: &Value,
+) {
+    let Some(at) = at else { return };
+    for other in CONTROLLED_DATES
+        .map(controlled)
+        .into_iter()
+        .filter(|d| *d != at)
+    {
+        assert_ne!(
+            &mask_seeded_age(raw.clone(), other, other),
+            recorded,
+            "{at}: ages also match {other}"
+        );
+    }
+}
+
+async fn vector_node_parity(at: Option<chrono::DateTime<chrono::Utc>>) {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let (node_url, rust_url) = databases_at(&url, pool, at).await;
     let ops = vector_ops();
-    let from = chrono::Utc::now();
-    let node_got = unordered(mask(&Value::Array(node_with(&node_url, &ops, true, true))));
+    let now = window(at);
+    let from = now();
+    let node_raw = unordered(mask(&Value::Array(node_with(&node_url, &ops, true, true))));
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_got = unordered(mask(&Value::Array(
+    let rust_raw = unordered(mask(&Value::Array(
         rust_with(&rust_db, &ops, fake_group(&rust_db)).await,
     )));
-    let to = chrono::Utc::now();
-    let got = mask_seeded_age(node_got, from, to);
-    let rust_got = mask_seeded_age(rust_got, from, to);
+    let to = now();
+    let got = mask_seeded_age(node_raw.clone(), from, to);
+    let rust_got = mask_seeded_age(rust_raw.clone(), from, to);
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(rust_got[i], got[i], "vector op {i} differs from Node: {op}");
     }
-    if std::env::var_os("RECORD_KNOWLEDGE_FIXTURE").is_some() {
+    if at.is_none() && std::env::var_os("RECORD_KNOWLEDGE_FIXTURE").is_some() {
         let text = serde_json::to_string_pretty(&got).unwrap();
         std::fs::write(vectors_fixture(), format!("{text}\n")).unwrap();
     }
@@ -653,32 +750,37 @@ async fn vector_searches_match_node_with_a_fake_embedding_model() {
         serde_json::from_str(&std::fs::read_to_string(vectors_fixture()).unwrap()).unwrap();
     assert_eq!(
         recorded, got,
-        "Node no longer gives the recorded vector answers"
+        "Node no longer gives the recorded vector answers (clock {at:?})"
     );
+    assert_other_date_rejected(at, &node_raw, &recorded);
+    assert_other_date_rejected(at, &rust_raw, &recorded);
+    rust_db.close().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn vector_searches_match_the_recorded_fixture() {
+async fn vector_fixture_replay(at: Option<chrono::DateTime<chrono::Utc>>) {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let (_, rust_url) = databases_at(&url, pool, at).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
-    let from = chrono::Utc::now();
-    let got = unordered(mask(&Value::Array(
+    let now = window(at);
+    let from = now();
+    let raw = unordered(mask(&Value::Array(
         rust_with(&db, &vector_ops(), fake_group(&db)).await,
     )));
-    let got = mask_seeded_age(got, from, chrono::Utc::now());
+    let got = mask_seeded_age(raw.clone(), from, now());
     let recorded: Value = serde_json::from_str(
         &std::fs::read_to_string(vectors_fixture())
             .expect("fixtures/knowledge-vectors.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
     )
     .unwrap();
-    assert_eq!(got, recorded);
+    assert_eq!(got, recorded, "clock {at:?}");
+    assert_other_date_rejected(at, &raw, &recorded);
     // A real ranking, not the keyword fallback: some semantic answer has hits.
     assert!(
         recorded[0]["result"]["results"]
             .as_array()
             .is_some_and(|r| !r.is_empty())
     );
+    db.close().await;
 }
 
 /// A failed or empty embedding must retain Node's degraded search behavior:
