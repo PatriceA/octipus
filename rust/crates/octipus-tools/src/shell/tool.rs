@@ -1156,6 +1156,151 @@ mod tests {
         );
     }
 
+    /// A returned background job owns its proxy until its process exits.
+    #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::too_many_lines)]
+    async fn background_job_keeps_advisory_proxy_until_exit_and_enforcement_never_spawns() {
+        use crate::egress_policy::{EgressPolicy, PolicyJudge};
+        use std::time::{Duration, Instant};
+
+        struct Job(rustix::process::Pid);
+        impl Drop for Job {
+            fn drop(&mut self) {
+                let _ = rustix::process::kill_process(self.0, rustix::process::Signal::KILL);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while rustix::process::test_kill_process(self.0).is_ok() {
+                    if Instant::now() >= deadline {
+                        eprintln!("background fixture process did not exit: {:?}", self.0);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let config = ShellConfig {
+            workspace: WorkspaceConfig {
+                root_path: root.path().to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+            sandbox_mode: SandboxMode::Off,
+            ssh_agent: false,
+            cli_runtimes: Vec::new(),
+        };
+        let judge = |enforced| {
+            Arc::new(
+                PolicyJudge::active(
+                    serde_json::from_value::<EgressPolicy>(json!({
+                        "requireEnforcement": enforced,
+                        "rules": [{"action": "deny", "host": "denied.example"}],
+                    }))
+                    .unwrap(),
+                    "shell",
+                    "shell",
+                    None,
+                )
+                .unwrap()
+                .with_resolver(Box::new(|_| Some(vec!["93.184.216.34".into()]))),
+            )
+        };
+        let ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            ..ToolContext::default()
+        };
+        let mut args = Map::new();
+        args.insert("command".into(), json!(
+            "printf '%s\\n%s\\n%s\\n' \"$HTTPS_PROXY\" \"$NO_PROXY\" \"$TMPDIR\" > ready; exec sleep 30"
+        ));
+        let workspace = WorkspaceFs::for_agent(&config.workspace, &ctx)
+            .unwrap()
+            .root;
+        args.insert("cwd".into(), json!(workspace));
+        args.insert("useShell".into(), json!(true));
+        let started = Instant::now();
+        let shell = Shell::new(config.clone()).with_egress(judge(false));
+        let (a, c) = (args.clone(), ctx.clone());
+        let out = tokio::task::spawn_blocking(move || shell.run_background(&a, &c))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out["status"], "running");
+        let pid =
+            rustix::process::Pid::from_raw(i32::try_from(out["pid"].as_u64().unwrap()).unwrap())
+                .unwrap();
+        let job = Job(pid);
+        let ready = std::path::Path::new(&workspace).join("ready");
+        let content = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(&ready)
+                    && text.lines().count() == 3
+                {
+                    break text;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("background fixture writes complete readiness record");
+        let lines: Vec<_> = content.lines().collect();
+        let proxy = lines[0];
+        let scratch = std::path::Path::new(lines[2]);
+        assert!(proxy.starts_with("http://127.0.0.1:"), "{content}");
+        assert_eq!(lines[1], "", "NO_PROXY must not bypass policy");
+        assert!(scratch.is_dir());
+        assert!(rustix::process::test_kill_process(pid).is_ok());
+        let client = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::http(proxy).unwrap())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let response = client.get("http://denied.example/").send().await.unwrap();
+        assert_eq!(response.status().as_u16(), 403);
+        assert!(
+            response
+                .headers()
+                .contains_key(crate::egress_proxy::EGRESS_REFUSED_HEADER)
+        );
+        drop(response);
+        drop(client);
+
+        // Terminate only our job; the reaper must release proxy and scratch.
+        tokio::task::spawn_blocking(move || drop(job))
+            .await
+            .unwrap();
+        assert_eq!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH)
+        );
+        let address = proxy.strip_prefix("http://").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if !scratch.exists() && tokio::net::TcpStream::connect(address).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("background proxy and scratch released after exit");
+        eprintln!(
+            "background advisory proxy startup, refusal and teardown: {:?} (observational)",
+            started.elapsed()
+        );
+
+        // With mandatory enforcement the exact same launch cannot create its marker.
+        std::fs::remove_file(&ready).unwrap();
+        let enforced = Shell::new(config).with_egress(judge(true));
+        let refused = tokio::task::spawn_blocking(move || enforced.run_background(&args, &ctx))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(refused, ToolError::NotExecuted(ref message)
+            if message.contains("requires enforced network confinement")));
+        assert!(!ready.exists(), "refused background command ran");
+    }
+
     #[test]
     fn timer_and_env_values_follow_javascript() {
         assert_eq!(timer_duration(150.7), std::time::Duration::from_millis(150));

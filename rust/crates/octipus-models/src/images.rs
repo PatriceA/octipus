@@ -1204,6 +1204,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn egress_policy_checks_relative_redirect_chains_before_each_request() {
+        let net = PublicNet::create();
+        let (url, hits) = peer_at(&net.1, |line| match line {
+            "GET /start HTTP/1.1" => "HTTP/1.1 302 Found\r\nlocation: /middle\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned(),
+            "GET /middle HTTP/1.1" => "HTTP/1.1 307 Temporary Redirect\r\nlocation: /final.gif\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned(),
+            "GET /final.gif HTTP/1.1" => "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nGIF89a\x04\x00\x03\x00".to_owned(),
+            other => panic!("unexpected request: {other}"),
+        }).await;
+        let backend = redirect_backend("http://127.0.0.1:1");
+        let http = reqwest::Client::new();
+        let started = std::time::Instant::now();
+        for (blocked, expected_requests, expected_checks) in [
+            (Some("/start"), 0, 1),
+            (Some("/middle"), 1, 2),
+            (Some("/final.gif"), 2, 3),
+            (None, 3, 3),
+        ] {
+            let seen = std::sync::Mutex::new(Vec::new());
+            let judge = |target: &str| {
+                seen.lock().unwrap().push(target.to_owned());
+                if blocked.is_some_and(|path| target == format!("{url}{path}")) {
+                    Err("fixture policy refusal".into())
+                } else {
+                    Ok(())
+                }
+            };
+            let before = hits.load(std::sync::atomic::Ordering::SeqCst);
+            let result = backend
+                .fetch_image_url(&http, &format!("{url}/start"), Some(EgressCheck(&judge)))
+                .await;
+            if blocked.is_none() {
+                let image = result.expect("all judged hops allowed");
+                assert_eq!(image.data, b"GIF89a\x04\x00\x03\x00");
+                assert_eq!(image.mime_type, "image/gif");
+            } else {
+                assert!(result.is_none(), "refused hop {blocked:?}");
+            }
+            assert_eq!(
+                hits.load(std::sync::atomic::Ordering::SeqCst) - before,
+                expected_requests
+            );
+            let expected: Vec<_> = ["/start", "/middle", "/final.gif"]
+                .into_iter()
+                .take(expected_checks)
+                .map(|p| format!("{url}{p}"))
+                .collect();
+            assert_eq!(*seen.lock().unwrap(), expected);
+        }
+        eprintln!(
+            "six allowed HTTP requests across four isolated policy chains: {:?} (observational)",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
     async fn foreign_image_redirect_budget_is_inclusive() {
         let net = PublicNet::create();
         let backend = redirect_backend("http://127.0.0.1:1");

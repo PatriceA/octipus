@@ -171,6 +171,78 @@ mod tests {
     }
 
     #[test]
+    fn inspection_size_limit_is_inclusive_and_invalid_utf8_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config");
+        let file = path.to_str().unwrap();
+        let mut body = GOOD.to_owned();
+        body.push('#');
+        body.push_str(&"x".repeat(1024 * 1024 - body.len()));
+        assert_eq!(body.len(), 1024 * 1024);
+        std::fs::write(&path, &body).unwrap();
+        assert_eq!(inspect_cli_kubeconfig(file).unwrap().1, "dev");
+
+        body.push('x');
+        std::fs::write(&path, &body).unwrap();
+        assert_eq!(inspect_cli_kubeconfig(file).unwrap_err(), UNUSABLE);
+        for bytes in [&b""[..], &[0xff, 0xfe][..]] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(inspect_cli_kubeconfig(file).unwrap_err(), UNUSABLE);
+        }
+    }
+
+    #[test]
+    fn approved_symlink_retargeting_is_refused_without_mutating_run_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = approved(dir.path(), GOOD);
+        let alternate = dir.path().join("alternate");
+        std::fs::write(&alternate, GOOD).unwrap();
+        let link = dir.path().join("selected");
+        std::os::unix::fs::symlink(&original.path, &link).unwrap();
+        let entry = CliKubeconfig {
+            path: link.to_string_lossy().into_owned(),
+            ..original.clone()
+        };
+        let ctx = ToolContext {
+            user_id: "u1".into(),
+            ..ToolContext::default()
+        };
+        let sentinel_env = vec![("KEEP".to_owned(), "value".to_owned())];
+        let sentinel_mounts = vec!["/already-approved".to_owned()];
+        let apply = || {
+            let (mut env, mut mounts) = (sentinel_env.clone(), sentinel_mounts.clone());
+            let result =
+                with_cli_kubeconfig(std::slice::from_ref(&entry), &ctx, &mut env, &mut mounts);
+            (result, env, mounts)
+        };
+        let (result, env, mounts) = apply();
+        result.unwrap();
+        assert_eq!(
+            env.last().unwrap(),
+            &("KUBECONFIG".into(), original.resolved_path.clone())
+        );
+        assert_eq!(mounts.last().unwrap(), &original.resolved_path);
+
+        // Same context and bytes, different resolved file: approval does not transfer.
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&alternate, &link).unwrap();
+        let (result, env, mounts) = apply();
+        assert_eq!(result.unwrap_err(), CHANGED);
+        assert_eq!(env, sentinel_env);
+        assert_eq!(mounts, sentinel_mounts);
+
+        std::fs::remove_file(&alternate).unwrap();
+        let (result, env, mounts) = apply();
+        assert_eq!(result.unwrap_err(), UNUSABLE);
+        assert_eq!(env, sentinel_env);
+        assert_eq!(mounts, sentinel_mounts);
+
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&original.path, &link).unwrap();
+        apply().0.unwrap();
+    }
+
+    #[test]
     fn only_a_personal_host_run_of_the_approved_user_gets_it() {
         let dir = tempfile::tempdir().unwrap();
         let entry = approved(dir.path(), GOOD);
