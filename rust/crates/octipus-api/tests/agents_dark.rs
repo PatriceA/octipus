@@ -419,6 +419,63 @@ async fn dark_switch_mounts_only_ported_groups() {
     pool.close().await;
 }
 
+/// Agents and chat must stay independently opt-in, including when unrelated
+/// or repeated group names appear in the switch.
+#[tokio::test]
+async fn dark_agents_and_chat_switches_are_independent() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let started = std::time::Instant::now();
+    for (groups, agents_on, chat_on) in [
+        (vec![], false, false),
+        (vec!["unknown"], false, false),
+        (vec!["agents"], true, false),
+        (vec!["chat"], false, true),
+        (vec!["agents", "chat"], true, true),
+        (vec!["chat", "unknown", "agents", "chat"], true, true),
+    ] {
+        let app = app(&pool, &groups);
+        for (path, enabled) in [
+            ("/api/agents", agents_on),
+            ("/api/chat/commands", chat_on),
+            ("/api/chat/approvals/pending", chat_on),
+        ] {
+            let expected = if enabled {
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            assert_eq!(
+                call(&app, "GET", path, Some("admin")).await.0,
+                expected,
+                "groups={groups:?} path={path}"
+            );
+            if enabled {
+                for token in [None, Some("invalid-session")] {
+                    assert_eq!(
+                        call(&app, "GET", path, token).await.0,
+                        StatusCode::UNAUTHORIZED,
+                        "groups={groups:?} path={path} token={token:?}"
+                    );
+                }
+            }
+        }
+        // Neither switch may silently activate an unrelated dark group.
+        assert_eq!(
+            call(&app, "GET", "/api/gateway/status", Some("admin"))
+                .await
+                .0,
+            StatusCode::BAD_GATEWAY,
+            "groups={groups:?}"
+        );
+    }
+    eprintln!(
+        "benchmark: six agents/chat switch combinations: {:?} (observational)",
+        started.elapsed()
+    );
+    pool.close().await;
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One database: chat, then the agent routes.
 async fn dark_chat_and_agents_answer_like_node() {
