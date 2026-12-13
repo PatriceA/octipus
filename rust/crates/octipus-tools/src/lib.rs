@@ -43,6 +43,7 @@ pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
 pub mod repos;
+pub mod run_profile;
 pub mod scheduling;
 pub mod scorers;
 pub mod session_level;
@@ -147,6 +148,9 @@ pub struct ToolContext {
     pub remote_trigger: bool,
     /// `audienceFederated`: the turn's audience includes a federated peer.
     pub audience_federated: bool,
+    /// `authorizationSource`: what authorized this call (`approval:<id>`,
+    /// `rule`, `execution-environment:<id>`, …); set by the dispatcher.
+    pub authorization_source: Option<String>,
 }
 
 /// `egressRoleChain`: the ancestors' roles under the context metadata's

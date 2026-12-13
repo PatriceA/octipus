@@ -408,6 +408,10 @@ pub async fn dispatch(
     let source = approved
         .or(decision.source)
         .unwrap_or_else(|| "policy".into());
+    let ctx = &ToolContext {
+        authorization_source: Some(source.clone()),
+        ..ctx.clone()
+    };
     let session = Some(caller.session_id.as_str())
         .filter(|s| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
     audit(

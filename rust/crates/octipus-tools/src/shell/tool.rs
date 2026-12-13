@@ -17,13 +17,24 @@
 //! refused under `requireEnforcement`; an approved kubeconfig
 //! ([`Shell::with_cli_kubeconfigs`]) reaches a personal host run only.
 //!
+//! A pipeline stage's command goes through its run permission profile
+//! (`profileCommand`, [`Shell::with_run_profiles`]): an approved
+//! verification variant runs as the approved command, and an SSH Compose
+//! shorthand without a current approval is refused.
+//!
 //! Refused before anything runs (not ported): a space turn whose membership
-//! was not resolved, a pipeline stage (its permission profile may rewrite or
-//! refuse the command) and a sandboxed command with network under the
-//! egress policy (the unix-socket bridge).
+//! was not resolved, a pipeline stage without the run-profile lookups, and a
+//! sandboxed command with network under the egress policy (the unix-socket
+//! bridge).
 
 use std::path::Path;
 use std::sync::Arc;
+
+use crate::cli_agent::command::redacted_command;
+use crate::run_profile::{
+    Call, ExecutionScope, PermissionProfile, implicit_verification_command, profile_allows,
+    profile_verification_rewrite,
+};
 
 use serde_json::{Map, Value, json};
 
@@ -85,11 +96,22 @@ pub struct ShellConfig {
     pub cli_runtimes: Vec<CliRuntime>,
 }
 
+/// The pipeline lookups `profileCommand` reads; the agent-turn builder
+/// supplies them over the pipeline row and the session's flow label.
+pub trait RunProfiles: Send + Sync {
+    /// `runPermissionProfile(context)`: the live pipeline's profile, approved
+    /// by the caller, for this stage (`None`: no such profile).
+    fn profile(&self, ctx: &ToolContext) -> Option<PermissionProfile>;
+    /// `isApprovedCall(context, call, { requireFlowConsent: true })`.
+    fn approved_with_flow_consent(&self, ctx: &ToolContext, call: &Call) -> bool;
+}
+
 pub struct Shell {
     config: ShellConfig,
     handlers: Vec<Handler>,
     egress: Option<Arc<dyn EgressJudge>>,
     kubeconfigs: Vec<CliKubeconfig>,
+    run_profiles: Option<Arc<dyn RunProfiles>>,
 }
 
 impl Shell {
@@ -100,7 +122,79 @@ impl Shell {
             handlers: handlers(),
             egress: None,
             kubeconfigs: Vec::new(),
+            run_profiles: None,
         }
+    }
+
+    /// Pipeline-stage commands run under their run permission profile.
+    #[must_use]
+    pub fn with_run_profiles(mut self, profiles: Arc<dyn RunProfiles>) -> Self {
+        self.run_profiles = Some(profiles);
+        self
+    }
+
+    /// The parts of a context this server does not run natively yet.
+    fn refuse_unported(&self, ctx: &ToolContext) -> Result<(), ToolError> {
+        let what = if ctx.in_space && ctx.space.is_none() {
+            "Shell commands in a shared space"
+        } else if ctx.pipeline_id.is_some() && self.run_profiles.is_none() {
+            "Pipeline-stage shell commands (run permission profiles)"
+        } else {
+            return Ok(());
+        };
+        // ponytail: refuse rather than run without the identity/profile Node applies.
+        Err(ToolError::NotExecuted(format!(
+            "{what} are not supported by this server yet. No command was executed."
+        )))
+    }
+
+    /// `profileCommand`: the command a pipeline stage executes for
+    /// `requested` (an approved verification rewrite), or a refusal.
+    fn profile_command(
+        &self,
+        requested: &str,
+        args: &Map<String, Value>,
+        cwd: &str,
+        ctx: &ToolContext,
+        tool_name: &str,
+    ) -> Result<String, ToolError> {
+        let Some(hook) = self
+            .run_profiles
+            .as_ref()
+            .filter(|_| ctx.pipeline_id.is_some())
+        else {
+            return Ok(requested.to_owned());
+        };
+        let mut call_args = args.clone();
+        call_args.insert("cwd".into(), json!(cwd));
+        let call = Call {
+            tool_id: ID.into(),
+            tool_name: Some(tool_name.into()),
+            action: permission_action(requested).into(),
+            args: Some(call_args),
+        };
+        let source = ctx.authorization_source.as_deref().unwrap_or("");
+        if source.starts_with("execution-environment:") {
+            return Ok(requested.to_owned());
+        }
+        let run = hook.profile(ctx);
+        if let Some(p) = &run {
+            if p.execution_scope == ExecutionScope::Run && profile_allows(p, &call)
+                || p.commands.iter().any(|c| c == requested)
+            {
+                return Ok(requested.to_owned());
+            }
+            if let Some(rewritten) = profile_verification_rewrite(p, &call) {
+                return Ok(rewritten);
+            }
+        }
+        if implicit_verification_command(requested)
+            && !source.starts_with("approval:")
+            && !hook.approved_with_flow_consent(ctx, &call)
+        {
+            return Err(ToolError::NotExecuted("The current approved Compose anchor is unavailable. No remote command was executed; use an explicit approved -f command or obtain consent for discovery.".into()));
+        }
+        Ok(requested.to_owned())
     }
 
     /// Under the operator's egress policy (`security.egressPolicy` active):
@@ -366,21 +460,6 @@ impl ToolGroup for Shell {
             _ => Ok(json!({ "error": format!("Tool 'shell__{name}' not found") })),
         }
     }
-}
-
-/// The parts of a context this server does not run natively yet.
-fn refuse_unported(ctx: &ToolContext) -> Result<(), ToolError> {
-    let what = if ctx.in_space && ctx.space.is_none() {
-        "Shell commands in a shared space"
-    } else if ctx.pipeline_id.is_some() {
-        "Pipeline-stage shell commands (run permission profiles)"
-    } else {
-        return Ok(());
-    };
-    // ponytail: refuse rather than run without the identity/profile Node applies; port with the agent runtime.
-    Err(ToolError::NotExecuted(format!(
-        "{what} are not supported by this server yet. No command was executed."
-    )))
 }
 
 /// `resolveShellCwd(requested, context)` without an execution environment:
@@ -708,10 +787,11 @@ impl Shell {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let command = Self::command(args, ToolError::NotExecuted)?;
-        refuse_unported(ctx)?;
+        let requested = Self::command(args, ToolError::NotExecuted)?;
+        self.refuse_unported(ctx)?;
         let cwd = resolve_shell_cwd(args.get("cwd"), ctx, &self.config.workspace)?;
-        let timeout = effective_shell_timeout(args.get("timeout"), None);
+        let command = &self.profile_command(requested, args, &cwd, ctx, "run")?;
+        let timeout = effective_shell_timeout(args.get("timeout"), pipeline_metadata(ctx).as_ref());
         let unsafe_shell = args.get("useShell") == Some(&Value::Bool(true));
         validate_command(command, ctx.account_authority)?;
         if let Some(elevated) = match_elevated_command(command) {
@@ -752,7 +832,7 @@ impl Shell {
             let _proxy = self.shell_egress(ctx, &mut options)?;
             exec::exec(command, &cwd, &options)?
         };
-        shape(command, timeout, &result, ctx)
+        shape(command, requested, timeout, &result, ctx)
     }
 
     fn run_background(
@@ -760,9 +840,10 @@ impl Shell {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let command = Self::command(args, ToolError::Failed)?;
-        refuse_unported(ctx)?;
+        let requested = Self::command(args, ToolError::Failed)?;
+        self.refuse_unported(ctx)?;
         let cwd = resolve_shell_cwd(args.get("cwd"), ctx, &self.config.workspace)?;
+        let command = &self.profile_command(requested, args, &cwd, ctx, "run_background")?;
         validate_command(command, ctx.account_authority)?;
         tracing::info!(
             cwd,
@@ -792,7 +873,11 @@ impl Shell {
             let proxy = self.shell_egress(ctx, &mut options)?;
             exec::spawn_background(command, &cwd, &options, on_exit(proxy))?
         };
-        Ok(json!({ "pid": pid, "command": command, "status": "running" }))
+        let mut out = json!({ "pid": pid, "command": command, "status": "running" });
+        if let (Some(o), Some(r)) = (out.as_object_mut(), rewrite_fields(requested, command)) {
+            o.extend(r);
+        }
+        Ok(out)
     }
 }
 
@@ -810,8 +895,37 @@ fn timer_duration(ms: f64) -> std::time::Duration {
 /// The `run` result: the process outcome, a browser-runtime diagnostic and
 /// the exit code's interpretation (a killed command is an error, with which
 /// kill and the budget it had).
+/// `metadata.pipelineId` for `effectiveShellTimeout`'s pipeline floor.
+fn pipeline_metadata(ctx: &ToolContext) -> Option<Map<String, Value>> {
+    let id = ctx.pipeline_id.as_ref()?;
+    let mut m = Map::new();
+    m.insert("pipelineId".into(), json!(id));
+    Some(m)
+}
+
+/// The disclosure of an executed run-profile rewrite (redacted, for the model).
+fn rewrite_fields(requested: &str, command: &str) -> Option<Map<String, Value>> {
+    if command == requested {
+        return None;
+    }
+    let reason = if command.starts_with("ssh ") {
+        "Anchored to the explicitly approved Compose file"
+    } else {
+        "Execute the approved verification command without its fallback comment"
+    };
+    let mut m = Map::new();
+    m.insert(
+        "requestedCommand".into(),
+        json!(redacted_command(requested)),
+    );
+    m.insert("executedCommand".into(), json!(redacted_command(command)));
+    m.insert("rewriteReason".into(), json!(reason));
+    Some(m)
+}
+
 fn shape(
     command: &str,
+    requested: &str,
     timeout: f64,
     r: &ShellExecResult,
     ctx: &ToolContext,
@@ -845,6 +959,9 @@ fn shape(
         "stdout": &r.stdout, "stderr": &r.stderr, "exitCode": r.exit_code, "killed": r.killed,
         "timedOut": r.timed_out, "aborted": r.aborted, "signal": r.signal,
     });
+    if let (Some(o), Some(f)) = (out.as_object_mut(), rewrite_fields(requested, command)) {
+        o.extend(f);
+    }
     if let Some(d) = browser_runtime_diagnostic(&r.stderr) {
         out["environmentDiagnostic"] = json!(d);
     }
@@ -1064,6 +1181,141 @@ mod tests {
         assert!(home.contains("octipus-space-home-"), "{stdout}");
         // The tool home is removed when the run ends.
         assert!(!std::path::Path::new(home).exists());
+    }
+
+    /// `profileCommand`: a stage command runs under its run permission
+    /// profile; without the lookups a stage is refused, an approved
+    /// verification variant executes as the approved command and an SSH
+    /// Compose shorthand needs a current approval.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn a_pipeline_stage_command_goes_through_its_run_profile() {
+        struct Fixed(Option<PermissionProfile>, bool, String);
+        impl RunProfiles for Fixed {
+            fn profile(&self, _: &ToolContext) -> Option<PermissionProfile> {
+                self.0.clone()
+            }
+            fn approved_with_flow_consent(&self, _: &ToolContext, call: &Call) -> bool {
+                assert_eq!(call.args.as_ref().unwrap()["cwd"], json!(self.2));
+                self.1
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let config = ShellConfig {
+            workspace: WorkspaceConfig {
+                root_path: root.path().to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+            sandbox_mode: SandboxMode::Off,
+            ssh_agent: false,
+            cli_runtimes: Vec::new(),
+        };
+        let ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            pipeline_id: Some("p".into()),
+            ..ToolContext::default()
+        };
+        // The stage cwd as the shell resolves it (the user\'s workspace files).
+        let repo = resolve_shell_cwd(None, &ctx, &config.workspace).unwrap();
+        let health = "curl --fail --silent --max-time 2 http://127.0.0.1:9/api/health";
+        let ssh = "ssh root@192.168.1.156 'cd /opt/stacks/app && docker compose ps'";
+        let profile = PermissionProfile::parse(&json!({ "repoPath": repo,
+            "commands": [health, "ssh root@192.168.1.156 'docker compose -f /opt/stacks/app/compose.yaml ps'"] }));
+        let mut args = Map::new();
+        args.insert(
+            "command".into(),
+            json!(format!("{health}\n# octipus-fallback: approved GET")),
+        );
+        let refused = Shell::new(config.clone())
+            .run_command(&args, &ctx)
+            .unwrap_err();
+        assert!(
+            refused
+                .message()
+                .starts_with("Pipeline-stage shell commands"),
+            "{refused:?}"
+        );
+
+        let s = Shell::new(config.clone()).with_run_profiles(Arc::new(Fixed(
+            profile.clone(),
+            false,
+            repo.clone(),
+        )));
+        let requested = args["command"].as_str().unwrap();
+        assert_eq!(
+            s.profile_command(requested, &args, &repo, &ctx, "run")
+                .unwrap(),
+            health
+        );
+        // Executed as the approved command, disclosed with the request.
+        let out = s.run_command(&args, &ctx).unwrap();
+        assert_eq!(out["executedCommand"], json!(health), "{out}");
+        assert_eq!(out["requestedCommand"], json!(requested));
+        assert_eq!(
+            out["rewriteReason"],
+            json!("Execute the approved verification command without its fallback comment")
+        );
+        let mut ssh_args = args.clone();
+        ssh_args.insert("command".into(), json!(ssh));
+        // The shorthand is anchored to the approved file ...
+        assert_eq!(
+            s.profile_command(ssh, &ssh_args, &repo, &ctx, "run")
+                .unwrap(),
+            "ssh root@192.168.1.156 'docker compose -f /opt/stacks/app/compose.yaml ps'"
+        );
+        // ... and without that profile needs a current approval.
+        let bare = Shell::new(config.clone()).with_run_profiles(Arc::new(Fixed(
+            None,
+            false,
+            repo.clone(),
+        )));
+        let err = bare
+            .profile_command(ssh, &ssh_args, &repo, &ctx, "run")
+            .unwrap_err();
+        assert!(
+            matches!(err, ToolError::NotExecuted(ref m) if m.starts_with("The current approved Compose anchor is unavailable")),
+            "{err:?}"
+        );
+        let granted =
+            Shell::new(config.clone()).with_run_profiles(Arc::new(Fixed(None, true, repo.clone())));
+        assert_eq!(
+            granted
+                .profile_command(ssh, &ssh_args, &repo, &ctx, "run")
+                .unwrap(),
+            ssh
+        );
+        for source in ["approval:1", "execution-environment:e"] {
+            let approved = ToolContext {
+                authorization_source: Some(source.into()),
+                ..ctx.clone()
+            };
+            assert_eq!(
+                bare.profile_command(ssh, &ssh_args, &repo, &approved, "run")
+                    .unwrap(),
+                ssh
+            );
+        }
+        // An execution-environment authorization runs the request as asked.
+        let env = ToolContext {
+            authorization_source: Some("execution-environment:e".into()),
+            ..ctx.clone()
+        };
+        assert_eq!(
+            s.profile_command(requested, &args, &repo, &env, "run")
+                .unwrap(),
+            requested
+        );
+        // Outside a pipeline nothing is rewritten.
+        let personal = ToolContext {
+            pipeline_id: None,
+            ..ctx
+        };
+        assert_eq!(
+            s.profile_command(requested, &args, &repo, &personal, "run")
+                .unwrap(),
+            requested
+        );
     }
 
     /// `prepareShellEgress` without a sandbox: the command gets the proxy's
