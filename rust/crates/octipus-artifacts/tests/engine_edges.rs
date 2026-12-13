@@ -57,7 +57,8 @@ fn bundle_io_failure_returns_error_without_replacing_existing_file() {
 
 #[tokio::test]
 async fn every_http_collector_propagates_egress_refusal_before_network() {
-    let denied = |url: &str| Err(format!("test policy refused {url}"));
+    let denied =
+        |url: &str, _: Option<&[std::net::IpAddr]>| Err(format!("test policy refused {url}"));
     for (tool, extra) in [
         ("art_collect_http_json", json!({})),
         ("art_collect_http_text", json!({})),
@@ -79,7 +80,7 @@ async fn every_http_collector_propagates_egress_refusal_before_network() {
 
 #[tokio::test]
 async fn collector_runtime_boundary_agrees_with_dispatch_for_falsy_params() {
-    let pass = |_: &str| Ok(());
+    let pass = |_: &str, _: Option<&[std::net::IpAddr]>| Ok(());
     for falsy in [Value::Null, json!(false), json!(0), json!("")] {
         for (tool, input) in [
             ("art_collect_octipus_tool", json!({"tool": falsy})),

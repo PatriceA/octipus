@@ -20,7 +20,7 @@ import { artifactsRepository } from '@/db/repositories/artifacts-repository';
 import { validateUserBundle } from '@/core/artifacts/bundler';
 import { buildDataBus } from '@/core/artifacts/pipeline';
 import { BUILTIN_TEMPLATES, renderTemplate } from '@/core/artifacts/render';
-import { dispatchCollector, ensureToolboxLoaded, getToolboxRegistry } from '@/core/artifacts/toolbox';
+import { dispatchCollector, ensureToolboxLoaded, getToolboxRegistry, validatePipeline } from '@/core/artifacts/toolbox';
 import {
   ARTIFACT_BASE_CSS,
   DEFAULT_LAYOUT_CSS,
@@ -153,6 +153,16 @@ try {
           return built ? { ok: true } : { error: 'bundler: build failed' };
         }));
         break;
+      case 'registry': {
+        const r = getToolboxRegistry();
+        out.push({
+          list: r.list(),
+          search: (op.searches as [string, number][]).map(([q, k]) => r.search(q, k)),
+          describe: (op.ids as string[]).map((id) => r.describe(id)),
+          validate: await Promise.all((op.specs as Op[]).map((s) => guard(async () => validatePipeline(s as never)))),
+        });
+        break;
+      }
       case 'bundles':
         out.push(await Promise.all((op.cases as { source: string; rust: string }[]).map(async (c) => {
           const built = await build({ stdin: { contents: c.source }, bundle: true, platform: 'browser', format: 'iife', minify: true, write: false, logLevel: 'silent' });

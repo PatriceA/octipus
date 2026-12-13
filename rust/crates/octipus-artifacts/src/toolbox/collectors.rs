@@ -662,7 +662,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_checks_registry_and_params() {
-        let pass: &HopCheck<'_> = &|_| Ok(());
+        let pass: &HopCheck<'_> = &|_, _| Ok(());
         let run = |id: &'static str, p: Value| async move { dispatch(id, &p, pass).await };
         assert_eq!(
             run("art_collect_nope", json!({})).await.unwrap_err(),
@@ -702,7 +702,7 @@ mod tests {
             blocked.starts_with("URL blocked (SSRF guard): "),
             "{blocked}"
         );
-        let denied: &HopCheck<'_> = &|u| Err(format!("denied {u}"));
+        let denied: &HopCheck<'_> = &|u, _| Err(format!("denied {u}"));
         assert_eq!(
             dispatch("art_collect_rss", &json!({"url": "https://e.x/f"}), denied)
                 .await

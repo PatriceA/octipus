@@ -441,7 +441,7 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
             Ok(None) => json!({ "noBody": true }),
             Err(e) => err(e),
         },
-        "collect" => match dispatch(s(op, "id"), &op["params"], &|_| Ok(())).await {
+        "collect" => match dispatch(s(op, "id"), &op["params"], &|_, _| Ok(())).await {
             Ok(Collected::Payload(v)) => json!({ "value": v }),
             Ok(Collected::NeedsAgentRuntime) => err("needs the agent runtime".into()),
             Err(e) => err(e),
@@ -640,6 +640,13 @@ async fn bundles_behave_like_esbuild() {
         "export default class Answer { static value = 6; } document.title = String(Answer.value);",
         "export default class { static { out.push('class effect'); } };",
         "const text = 'export const x = 1'; /* export default 1; */ out.push(text);",
+        // Script vs module semantics: top-level `this`, CommonJS bindings, `return`.
+        "out.push(this === window ? 'window' : typeof this, JSON.stringify(this));",
+        "this.a = 1; out.push(typeof module, typeof exports, exports.a); (() => out.push(this.a))();",
+        "module.exports = 5; out.push(typeof module, module.exports); function f() { return this === window } out.push(f());",
+        "export const k = 1; out.push(this === undefined, (() => this)() === undefined, typeof window);",
+        "out.push(1); if (out.length) return; out.push(2);",
+        "const module = { id: 'own' }; out.push(module.id, typeof exports, this === window);",
     ];
     let cases: Vec<Value> = sources
         .iter()
@@ -658,6 +665,94 @@ async fn bundles_behave_like_esbuild() {
             "source {i} threw in Node: {}",
             r["node"]
         );
+    }
+}
+
+/// The registry's read side and the validator answer as Node's.
+#[tokio::test]
+async fn registry_and_validator_like_node() {
+    use octipus_artifacts::toolbox::{describe, list, search, validate_pipeline};
+    let searches = [
+        ("heatmap", 8),
+        ("http json", 3),
+        ("CHART bar", 8),
+        ("", 5),
+        ("   ", 50),
+        ("export csv markdown", 50),
+        ("zzz", 8),
+        ("a", 50),
+    ];
+    let ids: Vec<String> = list()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_owned())
+        .chain(["nope".to_owned()])
+        .collect();
+    let specs = [
+        json!({ "sources": [] }),
+        json!({}),
+        json!({
+            "sources": [{ "name": "feed", "toolId": "art_collect_rss", "params": { "url": "https://x.test/rss" }, "refreshSeconds": 60 }],
+            "transforms": [{ "name": "top", "toolId": "art_transform_top_n", "inputName": "feed", "params": { "n": 3 } }],
+            "widgets": [{ "slot": "main", "toolId": "art_widget_list", "bind": { "items": "top.items" } }],
+            "exports": [{ "exportId": "csv", "toolId": "art_export_csv", "bind": { "rows": "top" } }],
+        }),
+        json!({
+            "sources": [
+                { "name": "9bad", "toolId": "art_widget_list" },
+                { "name": "a", "toolId": "art_collect_rss", "params": { "url": 5, "extra": 1 }, "refreshSeconds": 5 },
+                { "name": "a", "toolId": "art_collect_http_json", "params": { "url": "u", "method": "PATCH", "headers": [] } },
+                { "name": 7, "toolId": 7 },
+                { "name": "b", "toolId": "art_collect_http_text", "refreshSeconds": null, "params": ["x"] },
+                { "toolId": "" },
+                "text",
+            ],
+            "transforms": [
+                { "name": "t2", "toolId": "art_transform_sort", "inputName": "t1", "position": 2 },
+                { "name": "t1", "toolId": "art_transform_filter", "inputName": "b", "position": "1", "params": { "where": "x" } },
+                { "name": "a", "toolId": "nope", "inputName": "zz" },
+                { "name": "t3", "toolId": "art_widget_list" },
+                { "name": "", "toolId": "art_transform_diff" },
+                { "name": "t4", "toolId": "art_transform_top_n" },
+            ],
+            "widgets": [
+                { "slot": "s", "toolId": "art_widget_list", "bind": { "items": "ghost.x", "x": 1 } },
+                { "slot": "s" },
+                { "slot": "bad slot", "toolId": "art_widget_table", "params": { "rows": [] } },
+                { "slot": "k", "toolId": "art_widget_kpi_card" },
+            ],
+            "exports": [
+                { "exportId": "", "toolId": "art_widget_list" },
+                { "exportId": "e", "toolId": "art_export_json", "bind": { "data": "t1.rows" } },
+                { "exportId": "e", "toolId": "art_export_markdown" },
+            ],
+        }),
+        json!({ "sources": [null] }),
+        json!({ "sources": [{ "name": "a", "toolId": "art_collect_rss", "params": { "url": "u" } }], "transforms": [null] }),
+    ];
+    let op = json!({
+        "fn": "registry",
+        "searches": searches,
+        "ids": ids,
+        "specs": specs,
+    });
+    let rust = json!({
+        "list": list(),
+        "search": searches.iter().map(|(q, k)| search(q, *k)).collect::<Vec<_>>(),
+        "describe": ids.iter().map(|id| describe(id)).collect::<Vec<_>>(),
+        "validate": specs
+            .iter()
+            .map(|s| validate_pipeline(s).unwrap_or_else(|e| json!({ "error": e })))
+            .collect::<Vec<_>>(),
+    });
+    let (pg, _db) = seeded().await;
+    let node = node(&pg, &[op]);
+    let node = &node["out"][0];
+    for key in ["list", "search", "describe", "validate"] {
+        let (r, n) = (rust[key].as_array().unwrap(), node[key].as_array().unwrap());
+        assert_eq!(r.len(), n.len(), "{key}");
+        for (i, (r, n)) in r.iter().zip(n).enumerate() {
+            assert_eq!(r, n, "{key}[{i}] differs");
+        }
     }
 }
 

@@ -8,18 +8,20 @@
 //! minified with oxc (compress + mangle). Accepted deviation (user decision
 //! 2026-12-13, item 5d1366fd): the output bytes, and so the SHA-256, differ
 //! from esbuild's, and so does a build error's text after `bundler: build
-//! failed: `. Entry-point exports are discarded while their declarations
-//! and side effects are retained, as for esbuild's IIFE output.
+//! failed: `. The entry keeps esbuild's ES-module and `CommonJS` semantics
+//! (see [`entry_body`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ExportDefaultDeclarationKind, Statement};
+use oxc_ast::ast::{ClassBody, ExportDefaultDeclarationKind, Function, Statement, ThisExpression};
+use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_minifier::{Minifier, MinifierOptions};
-use oxc_parser::Parser;
-use oxc_span::{GetSpan, SourceType};
+use oxc_parser::{ParseOptions, Parser};
+use oxc_semantic::{ScopeFlags, SemanticBuilder};
+use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
 
 use crate::version_writer::bundle_file_path;
@@ -68,20 +70,21 @@ pub fn validate_user_bundle(source: &str) -> Result<(), String> {
 /// `bundler: build failed: <parser diagnostics>`.
 pub fn build(source: &str) -> Result<String, String> {
     validate_user_bundle(source)?;
-    let source = entry_body(source)?;
+    let entry = entry_body(source)?;
     // The newline keeps a trailing `//` comment from swallowing the closer.
-    let wrapped = format!("(()=>{{\n{source}\n}})();");
+    let wrapped = if entry.commonjs {
+        // esbuild's `__commonJS` wrapper: `module`, `exports` and `this` bound.
+        format!(
+            "((module)=>((exports,module)=>{{\n{}\n}})(module.exports,module))({{exports:{{}}}});",
+            entry.body
+        )
+    } else {
+        format!("(()=>{{\n{}\n}})();", entry.body)
+    };
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &wrapped, SourceType::cjs()).parse();
     if parsed.diagnostics.has_errors() {
-        let messages = parsed
-            .diagnostics
-            .errors()
-            .map(|e| e.message.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        tracing::error!(messages, "artifact.bundle.failed");
-        return Err(format!("bundler: build failed: {messages}"));
+        return Err(build_failed(&parsed));
     }
     let mut program = parsed.program;
     let minified = Minifier::new(MinifierOptions::default()).minify(&allocator, &mut program);
@@ -94,55 +97,105 @@ pub fn build(source: &str) -> Result<String, String> {
     Ok(format!("{code}\n"))
 }
 
-/// An IIFE has no exports. Use parser spans so strings, comments and nested
-/// identifiers are untouched; removing exports with a regex changes programs.
-fn entry_body(source: &str) -> Result<String, String> {
+fn build_failed(parsed: &oxc_parser::ParserReturn<'_>) -> String {
+    let messages = parsed
+        .diagnostics
+        .errors()
+        .map(|e| e.message.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    tracing::error!(messages, "artifact.bundle.failed");
+    format!("bundler: build failed: {messages}")
+}
+
+/// The entry as the IIFE's body, and whether it needs the `CommonJS` wrapper.
+struct Entry {
+    body: String,
+    commonjs: bool,
+}
+
+/// esbuild's entry semantics, from the entry's own parse: with `import` or
+/// `export` it is an ES module, whose exports an IIFE drops and whose
+/// top-level `this` is `undefined`; without, a script that references a free
+/// `module` or `exports`, or a top-level `this`, is `CommonJS` (`this` is
+/// `exports`). Edits use parser spans, so strings, comments and nested
+/// identifiers are untouched; a regex would change programs.
+fn entry_body(source: &str) -> Result<Entry, String> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::unambiguous()).parse();
+    let options = ParseOptions {
+        allow_return_outside_function: true,
+        ..ParseOptions::default()
+    };
+    let parsed = Parser::new(&allocator, source, SourceType::unambiguous())
+        .with_options(options)
+        .parse();
     if parsed.diagnostics.has_errors() {
-        let messages = parsed
-            .diagnostics
-            .errors()
-            .map(|e| e.message.to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        tracing::error!(messages, "artifact.bundle.failed");
-        return Err(format!("bundler: build failed: {messages}"));
+        return Err(build_failed(&parsed));
     }
-    let mut out = String::new();
-    let mut last = 0;
-    for statement in &parsed.program.body {
+    let program = &parsed.program;
+    let esm = program.source_type.is_module();
+    let mut this = TopLevelThis(vec![]);
+    this.visit_program(program);
+    let commonjs = !esm && {
+        let semantic = SemanticBuilder::new().build(program).semantic;
+        let free = semantic.scoping().root_unresolved_references();
+        !this.0.is_empty() || free.contains_key("module") || free.contains_key("exports")
+    };
+    let this_as = if esm { "void 0" } else { "exports" };
+    // (start, end, replacement), disjoint.
+    let mut edits: Vec<(u32, u32, &str)> =
+        this.0.iter().map(|s| (s.start, s.end, this_as)).collect();
+    for statement in &program.body {
         let span = statement.span();
-        let replacement = match statement {
+        match statement {
             Statement::ExportDeclaration(export) => {
-                Some(export.declaration.span().source_text(source).to_owned())
+                edits.push((span.start, export.declaration.span().start, ""));
+                // A declaration can omit its terminator from its span.
+                edits.push((span.end, span.end, ";"));
             }
-            Statement::ExportNamedDeclaration(_) => Some(String::new()),
+            Statement::ExportNamedDeclaration(_) => edits.push((span.start, span.end, ";")),
             Statement::ExportDefaultDeclaration(export) => {
-                let declaration = export.declaration.span().source_text(source);
+                let declaration = export.declaration.span();
                 let named = match &export.declaration {
                     ExportDefaultDeclarationKind::FunctionDeclaration(f) => f.id.is_some(),
                     ExportDefaultDeclarationKind::ClassDeclaration(c) => c.id.is_some(),
                     _ => false,
                 };
-                Some(if named {
-                    declaration.to_owned()
+                if named {
+                    edits.push((span.start, declaration.start, ""));
+                    edits.push((span.end, span.end, ";"));
                 } else {
-                    format!("void ({declaration});")
-                })
+                    edits.push((span.start, declaration.start, "void ("));
+                    edits.push((declaration.end, span.end, ");"));
+                }
             }
-            _ => None,
-        };
-        if let Some(replacement) = replacement {
-            out.push_str(&source[last..span.start as usize]);
-            out.push_str(&replacement);
-            // A declaration can omit its terminator from its span.
-            out.push(';');
-            last = span.end as usize;
+            _ => {}
         }
     }
-    out.push_str(&source[last..]);
-    Ok(out)
+    edits.sort_by_key(|e| (e.0, e.1));
+    let mut body = String::new();
+    let mut last = 0;
+    for (start, end, replacement) in edits {
+        body.push_str(&source[last..start as usize]);
+        body.push_str(replacement);
+        last = end as usize;
+    }
+    body.push_str(&source[last..]);
+    Ok(Entry { body, commonjs })
+}
+
+/// Spans of `this` that bind to the entry's top level: not inside a
+/// non-arrow function or a class body.
+// ponytail: a class's computed keys also see the outer `this`; skipped with
+// the body, handle if an artifact ever needs it.
+struct TopLevelThis(Vec<Span>);
+
+impl<'a> Visit<'a> for TopLevelThis {
+    fn visit_this_expression(&mut self, it: &ThisExpression) {
+        self.0.push(it.span);
+    }
+    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    fn visit_class_body(&mut self, _: &ClassBody<'a>) {}
 }
 
 /// `buildAndStoreBundle`: build, write `entry.js` and `bundle.js` under the

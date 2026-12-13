@@ -571,13 +571,13 @@ fn heatmap(p: &Params) -> Result<WidgetOut, String> {
     let xs = unique_sorted(points.iter().map(|p| &p.0).collect());
     let ys = unique_sorted(points.iter().map(|p| &p.1).collect());
     let max = points.iter().map(|p| p.2).fold(1.0, f64::max);
-    // `cellMap`: keyed `${x} ${y}`, the last point of a key wins.
+    // `cellMap`, the last point of a cell wins. Keyed by the (x, y) pair, not
+    // Node's `${x} ${y}`, which merges ("a b", "c") with ("a", "b c").
     let cell = |x: &str, y: &str| {
-        let k = format!("{x} {y}");
         points
             .iter()
             .rev()
-            .find(|p| format!("{} {}", p.0, p.1) == k)
+            .find(|p| p.0 == x && p.1 == y)
             .map(|p| p.2)
     };
     let mut html = String::from("<div class=\"aw-hm-corner\"></div>");
@@ -715,5 +715,14 @@ mod tests {
             h.html,
             "<div class=\"aw-hm\" style=\"grid-template-columns: auto repeat(2, 1fr)\"><div class=\"aw-hm-corner\"></div><div class=\"aw-hm-xlabel\">d9</div><div class=\"aw-hm-xlabel\">d10</div><div class=\"aw-hm-ylabel\">r</div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,1.000)\" title=\"d9 × r: 4\"></div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,0.500)\" title=\"d10 × r: 2\"></div></div>"
         );
+        // ("a b", "c") and ("a", "b c") are distinct cells; a space-joined key merged them.
+        let h = w(
+            "art_widget_heatmap",
+            json!({"data": [{"x": "a b", "y": "c", "v": 1}, {"x": "a", "y": "b c", "v": 2}]}),
+        )
+        .unwrap();
+        assert!(h.html.contains("title=\"a b × c: 1\""), "{}", h.html);
+        assert!(h.html.contains("title=\"a × b c: 2\""), "{}", h.html);
+        assert_eq!(h.html.matches("aw-hm-empty").count(), 2, "{}", h.html);
     }
 }

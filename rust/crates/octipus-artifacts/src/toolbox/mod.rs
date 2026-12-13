@@ -5,7 +5,8 @@
 //! Node's registry is filled by a discovery scan of the 24 modules; here it
 //! is the fixed table [`TOOLS`]. Each family runs through one dispatcher:
 //! [`collectors::dispatch`], [`run_transform`], [`run_widget`] and
-//! [`run_export`]. Where Node's code throws (a bad parameter, `String()` of
+//! [`run_export`]. [`search`], [`describe`] and [`validate_pipeline`] are the
+//! registry's read side and the pipeline dry run. Where Node's code throws (a bad parameter, `String()` of
 //! an object with an own `toString`), these return the error message; the
 //! callers isolate it as Node does (an error block, a `null` bus entry, a
 //! 500 export).
@@ -16,7 +17,9 @@
 pub mod collectors;
 mod css;
 mod exports;
+mod registry;
 mod transforms;
+mod validator;
 mod widgets;
 
 use std::cmp::Ordering;
@@ -30,6 +33,8 @@ use serde_json::{Map, Value};
 
 pub(crate) use css::DEFAULT_LAYOUT_CSS;
 pub use exports::ExportOut;
+pub use registry::{describe, list, search};
+pub use validator::validate_pipeline;
 
 /// A tool's parameters (`params_json`, with bound values spread over).
 pub type Params = Map<String, Value>;

@@ -1145,7 +1145,9 @@ async fn refresh_source(
         user_id: principal.clone(),
         ..Default::default()
     };
-    let check = |hop: &str| egress_check(judge, &ctx, hop);
+    let check = |hop: &str, addresses: Option<&[std::net::IpAddr]>| {
+        egress_check(judge, &ctx, hop, addresses)
+    };
     let fetched = match (refused, kind.as_str()) {
         (Some(e), _) => Err(e),
         (None, "http") => fetch_http(&cfg, &check).await,
@@ -1356,10 +1358,12 @@ async fn fetch_rss(cfg: &Value, check: &HopCheck<'_>) -> Result<Value, String> {
 
 /// The egress policy's judgement of one hop (`enforceEgressForUrl(url, …,
 /// 'fetch')` under the `artifacts` subject): `EgressDeniedError`'s message.
+/// `addresses` are the ones the hop connects to (see [`HopCheck`]).
 fn egress_check(
     judge: Option<&PolicyJudge>,
     ctx: &octipus_tools::ToolContext,
     hop: &str,
+    addresses: Option<&[std::net::IpAddr]>,
 ) -> Result<(), String> {
     let Some(judge) = judge else {
         return Ok(());
@@ -1378,7 +1382,10 @@ fn egress_check(
     }) else {
         return Ok(());
     };
-    let Some(denial) = judge.refuses(ctx, &target) else {
+    let addresses: Option<Vec<String>> = addresses
+        .filter(|a| !a.is_empty())
+        .map(|a| a.iter().map(ToString::to_string).collect());
+    let Some(denial) = judge.refuses_resolved(ctx, &target, addresses.as_deref()) else {
         return Ok(());
     };
     let (host, port, scheme) = (denial.host.as_str(), target.port, target.scheme);

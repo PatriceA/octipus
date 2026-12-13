@@ -745,6 +745,21 @@ pub fn judge(
 
 impl EgressJudge for PolicyJudge {
     fn refuses(&self, ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
+        let named = evaluate_egress(&self.policy, &Self::subject(self.tool, ctx), target, None);
+        if !named.allowed {
+            // Refused by name: no lookup needed.
+            return self.refuses_resolved(ctx, target, None);
+        }
+        let addresses = (self.resolve)(&target.host);
+        self.refuses_resolved(ctx, target, addresses.as_deref())
+    }
+
+    fn refuses_resolved(
+        &self,
+        ctx: &ToolContext,
+        target: &EgressTarget,
+        addresses: Option<&[String]>,
+    ) -> Option<Denial> {
         let subject = Self::subject(self.tool, ctx);
         let deny = |d: EgressDecision| {
             Some(Denial {
@@ -756,8 +771,7 @@ impl EgressJudge for PolicyJudge {
         if !named.allowed {
             return deny(named);
         }
-        let addresses = (self.resolve)(&target.host);
-        let decision = evaluate_egress(&self.policy, &subject, target, addresses.as_deref());
+        let decision = evaluate_egress(&self.policy, &subject, target, addresses);
         if decision.provisional {
             return deny(EgressDecision {
                 rule: "its addresses are not known, and an address rule applies".into(),
