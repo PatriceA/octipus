@@ -678,3 +678,65 @@ fn fixture_is_not_degenerate() {
         .is_some_and(|e| e.starts_with("URL blocked (SSRF guard)"))));
     assert!(has(&|o| o["ok"] == true) && has(&|o| o["error"] == "bundler: import not allowed: y"));
 }
+
+/// A malformed bind is a render failure for widgets, but an export failure
+/// outcome for downloads. Neither operation may mutate the saved definition.
+#[tokio::test]
+async fn malformed_bind_paths_fail_without_rewriting_saved_definitions() {
+    let (_pg, db) = seeded().await;
+    sqlx::query("UPDATE artifact_widgets SET bind_json = '{\"rows\":42}'::jsonb WHERE artifact_id = $1::uuid AND slot = 'top_table'")
+        .bind(E1).execute(&db).await.unwrap();
+    let error = render_embed(&db, E1, "dashboard", "Board", None)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("expr.split is not a function"),
+        "{error}"
+    );
+    sqlx::query("UPDATE artifact_exports SET bind_json = '{\"rows\":42}'::jsonb WHERE artifact_id = $1::uuid AND export_id = 'csv'")
+        .bind(E1).execute(&db).await.unwrap();
+    assert_eq!(
+        run_export(&db, E1, "csv").await.unwrap(),
+        ExportRun::Failed("expr.split is not a function".into())
+    );
+    let saved: String = sqlx::query_scalar(
+        "SELECT bind_json::text FROM artifact_exports WHERE artifact_id = $1::uuid AND export_id = 'csv'",
+    )
+    .bind(E1)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&saved).unwrap(),
+        json!({"rows": 42})
+    );
+    // Missing public ids remain 404 even when another export is malformed.
+    assert_eq!(
+        run_export(&db, E1, "absent").await.unwrap(),
+        ExportRun::NotFound
+    );
+    db.close().await;
+}
+
+/// A missing bind removes a literal fallback; explicit null remains a value.
+#[tokio::test]
+async fn export_binds_distinguish_missing_and_null_without_cross_artifact_reads() {
+    let (_pg, db) = seeded().await;
+    sqlx::query("UPDATE artifact_exports SET tool_id = 'art_export_json', params_json = '{\"data\":\"fallback\"}'::jsonb, bind_json = '{\"data\":\"absent.value\"}'::jsonb WHERE artifact_id = $1::uuid AND export_id = 'csv'")
+        .bind(E1).execute(&db).await.unwrap();
+    assert!(matches!(
+        run_export(&db, E1, "csv").await.unwrap(),
+        ExportRun::Failed(_)
+    ));
+    sqlx::query("UPDATE artifact_exports SET bind_json = '{\"data\":\"empty\"}'::jsonb WHERE artifact_id = $1::uuid AND export_id = 'csv'")
+        .bind(E1).execute(&db).await.unwrap();
+    let ExportRun::Done(export) = run_export(&db, E1, "csv").await.unwrap() else {
+        panic!("a source without snapshots binds explicit null");
+    };
+    assert_eq!(export.body, "null");
+    assert_eq!(
+        run_export(&db, E2, "csv").await.unwrap(),
+        ExportRun::NotFound
+    );
+    db.close().await;
+}
