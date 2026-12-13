@@ -11,15 +11,21 @@
 //!   Node's answers when its embedding provider fails;
 //! - `index_file` / `index_directory` (file indexer, moves with 4c) refuse
 //!   while the capability is on;
-//! - `filterRelevance` (a model decision) keeps every hit, Node's answer
-//!   when no decision model is available;
-//! - `readKnowledge` (raising the session's protection level for `doc:`
-//!   hits): sessions live in Node;
+//! - `filterRelevance` is the caller's decision
+//!   ([`Knowledge::with_relevance`]); without one every hit is kept, Node's
+//!   answer when no decision model is available;
+//! - `readKnowledge` raises the session's protection level for `doc:` hits
+//!   through the shared [`SessionLevels`] ([`Knowledge::with_session_levels`]);
 //! - repository scoping (`repos`): no repo registry yet, so repository
 //!   rows are not searched (`allowedRepoIds: []`) and a `repos` argument
 //!   is refused;
-//! - a turn in a shared space: refused (the context carries no guest
-//!   folders or role).
+//! - a turn in a shared space searches, reads, verifies, cleans and links
+//!   the space's knowledge (`agentKnowledgeScope`, a guest only their
+//!   folders); a context flagged `in_space` without its [`SpaceRun`] is
+//!   refused.
+//!
+//! [`SessionLevels`]: crate::session_level::SessionLevels
+//! [`SpaceRun`]: crate::environment::SpaceRun
 //!
 //! Deliberate fix over Node (docs/plans/octipus-known-issues.md):
 //! - #10: a malformed user id, entity id or entry id finds nothing or is
@@ -34,13 +40,17 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Duration, SecondsFormat, Utc};
 use octipus_models::js::{number_to_string, utf16_to_byte};
-use octipus_rag::{KnowledgeScope, SearchResult, SearchScope, push_scope_predicate, slugify};
+use octipus_rag::{
+    GuestKnowledge, KnowledgeScope, SearchResult, SearchScope, push_scope_predicate, slugify,
+};
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
 use crate::permissions::{Level, Permission};
 use crate::product_docs::{self, ProductDocs};
 use crate::profiles::is_uuid;
+use crate::session_level::{SessionLevels, effective};
+use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
 
 const ID: &str = "knowledge";
@@ -82,8 +92,36 @@ const NEEDS_EMBEDDING: &[&str] = &[
 
 const SPACE_REFUSAL: &str =
     "The knowledge tools are not available in a shared space on this backend yet.";
+/// `assertSpaceCan(space, 'write')` for a member without write rights.
+/// ponytail: Node names the role ("Your role (commenter) cannot write…");
+/// `SpaceRun` carries only `may_write`. Node's route approval refuses first.
+const SPACE_READ_ONLY: &str = "Your role cannot write in this space";
 const QUERY_FAILED: &str = "Knowledge query failed.";
 const MAX_NODES: usize = 200;
+
+/// `linkScope` of a space (`$1`: its workspace id). A guest (S6) sees only
+/// edges between notes of their folders and their notes' unresolved links;
+/// their folder slugs (`guestNoteFolders`) are bound at `$<folders_at>`.
+fn space_link_scope(folders_at: usize, guest: Option<&[String]>) -> (String, Option<Vec<String>>) {
+    let Some(folders) = guest else {
+        return ("workspace_id = $1::uuid".into(), None);
+    };
+    let mut slugs: Vec<String> = Vec::new();
+    for f in folders.iter().map(|f| slugify(f)) {
+        if !f.is_empty() && !slugs.contains(&f) {
+            slugs.push(f);
+        }
+    }
+    let mine = format!(
+        "(SELECT gn.id FROM notes gn WHERE gn.workspace_id = $1::uuid AND EXISTS (SELECT 1 FROM unnest(${folders_at}::text[]) gf WHERE gn.slug = gf OR starts_with(gn.slug, gf || '/')))"
+    );
+    (
+        format!(
+            "workspace_id = $1::uuid AND from_type = 'note' AND from_id IN {mine} AND (to_id IS NULL OR (to_type = 'note' AND to_id IN {mine}))"
+        ),
+        Some(slugs),
+    )
+}
 
 /// One `knowledge_links` row as the graph reads it.
 const LINK_ROW: &str = "json_build_object('id', id, 'fromType', from_type, 'fromId', from_id,
@@ -98,6 +136,16 @@ const LINK_SCOPE: &str = "user_id = $1::uuid AND (workspace_id IS NULL OR EXISTS
 pub type QueryEmbedding =
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<f64>, String>> + Send>> + Send + Sync;
 
+/// `decide(RELEVANCE_SITE, state, questions)` (src/models/decision.ts): the
+/// answers by question key, `None` when no decision model is available or
+/// the decision failed.
+pub type RelevanceDecision = dyn Fn(Value, Value) -> Pin<Box<dyn Future<Output = Option<Map<String, Value>>> + Send>>
+    + Send
+    + Sync;
+
+/// relevance.ts `DROP_BELOW`.
+const DROP_BELOW: f64 = 0.2;
+
 /// The `knowledge` group.
 pub struct Knowledge {
     db: PgPool,
@@ -105,6 +153,10 @@ pub struct Knowledge {
     /// The `embedding` capability is on (an install model bound to the topic).
     embedding: bool,
     query_embedding: Option<Arc<QueryEmbedding>>,
+    relevance: Option<Arc<RelevanceDecision>>,
+    levels: Option<Arc<SessionLevels>>,
+    /// `workspace.rootPath` for a space's files root (guest scope).
+    workspace: Option<WorkspaceConfig>,
     handlers: Vec<Handler>,
 }
 
@@ -117,6 +169,9 @@ impl Knowledge {
             docs: ProductDocs::new(docs_root),
             embedding,
             query_embedding: None,
+            relevance: None,
+            levels: None,
+            workspace: None,
             handlers: handlers(),
         }
     }
@@ -127,6 +182,134 @@ impl Knowledge {
     pub fn with_query_embedding(mut self, embed: Arc<QueryEmbedding>) -> Self {
         self.query_embedding = Some(embed);
         self
+    }
+
+    /// The group with `filterRelevance`'s decision.
+    #[must_use]
+    pub fn with_relevance(mut self, decide: Arc<RelevanceDecision>) -> Self {
+        self.relevance = Some(decide);
+        self
+    }
+
+    /// The group raising the session's protection level for the documents
+    /// its hits come from (`readKnowledge`), shared with the other tool hosts.
+    #[must_use]
+    pub fn with_session_levels(mut self, levels: Arc<SessionLevels>) -> Self {
+        self.levels = Some(levels);
+        self
+    }
+
+    /// The install's workspace configuration (a space's files root).
+    #[must_use]
+    pub fn with_workspace(mut self, config: WorkspaceConfig) -> Self {
+        self.workspace = Some(config);
+        self
+    }
+
+    /// `agentKnowledgeScope(context)`: the space's knowledge in a space (a
+    /// guest only their folders), the user's own otherwise.
+    fn scope(&self, ctx: &ToolContext) -> Result<KnowledgeScope, ToolError> {
+        let Some(space) = &ctx.space else {
+            return scope(ctx);
+        };
+        let guest = match &space.guest_folders {
+            None => None,
+            Some(folders) => {
+                let fallback = WorkspaceConfig {
+                    root_path: String::new(),
+                    additional_paths: Vec::new(),
+                    session_folders: true,
+                };
+                let config = self.workspace.as_ref().unwrap_or(&fallback);
+                let files_root = WorkspaceFs::for_space(config, &space.workspace_id, None)
+                    .map_err(ToolError::Failed)?
+                    .root;
+                Some(GuestKnowledge {
+                    folders: folders.clone(),
+                    files_root,
+                })
+            }
+        };
+        Ok(KnowledgeScope::Space {
+            workspace_id: space.workspace_id.clone(),
+            guest,
+        })
+    }
+
+    /// `filterRelevance`: drops only confidently irrelevant passages; an
+    /// unavailable or uncertain decision keeps every hit.
+    async fn filter_relevance(&self, query: &str, results: Vec<SearchResult>) -> Vec<SearchResult> {
+        let Some(decide) = &self.relevance else {
+            return results;
+        };
+        if results.len() < 2 {
+            return results;
+        }
+        let (passages, questions) = relevance_request(&results);
+        let Some(answers) =
+            decide(json!({ "query": query, "passages": passages }), questions).await
+        else {
+            return results;
+        };
+        results
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| keeps(answers.get(&format!("p{}", i + 1))))
+            .map(|(_, r)| r)
+            .collect()
+    }
+
+    /// `readKnowledge(sessionId, hits)`: the session was handed these hits;
+    /// chunks of a document (`doc:<id>`) raise it to the document's level,
+    /// a document gone since (or levels that cannot be read) to unclear.
+    async fn read_knowledge<'a>(
+        &self,
+        session_id: &str,
+        source_ids: impl Iterator<Item = &'a str>,
+    ) {
+        let Some(levels) = &self.levels else { return };
+        if session_id.is_empty() {
+            return;
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for id in source_ids.filter_map(|s| s.strip_prefix("doc:")) {
+            if !ids.iter().any(|known| known == id) {
+                ids.push(id.to_owned());
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let uuids: Vec<String> = ids.iter().filter(|id| is_uuid(id)).cloned().collect();
+        let stored: Result<Vec<(String, Option<i16>)>, sqlx::Error> = if uuids.is_empty() {
+            Ok(Vec::new())
+        } else {
+            sqlx::query_as(
+                "SELECT id::text, protection_level FROM documents WHERE id = ANY($1::uuid[])",
+            )
+            .bind(&uuids)
+            .fetch_all(&self.db)
+            .await
+        };
+        match stored {
+            Ok(rows) => {
+                let level = ids
+                    .iter()
+                    .map(|id| {
+                        effective(
+                            rows.iter()
+                                .find(|(found, _)| found.eq_ignore_ascii_case(id))
+                                .and_then(|(_, l)| l.map(i64::from)),
+                        )
+                    })
+                    .max();
+                levels.raise(session_id, level);
+            }
+            Err(err) => {
+                tracing::warn!(%err, session_id, documents = ids.len(), "protection level: document levels unreadable — the session counts as holding unclear content");
+                levels.raise(session_id, None);
+            }
+        }
     }
 
     /// The query's vector, `None` for a keyword search or when embedding
@@ -541,6 +724,35 @@ fn entity_ref(source_id: &str) -> Option<(String, String)> {
     ok.then(|| (kind.to_owned(), id.to_owned()))
 }
 
+/// relevance.ts: passage `i+1` is `(abstract || content).slice(0, 1500)`,
+/// question `p<i+1>` asks whether it helps.
+fn relevance_request(results: &[SearchResult]) -> (Map<String, Value>, Value) {
+    let mut passages = Map::new();
+    let mut questions = Map::new();
+    for (i, r) in results.iter().enumerate() {
+        let text = r
+            .abstract_text
+            .as_deref()
+            .filter(|a| !a.is_empty())
+            .unwrap_or(&r.content);
+        passages.insert((i + 1).to_string(), json!(prefix(text, 1500)));
+        questions.insert(
+            format!("p{}", i + 1),
+            json!({ "type": "noul", "instructions": format!("Passage {} contains information that helps answer the query.", i + 1) }),
+        );
+    }
+    (passages, Value::Object(questions))
+}
+
+/// relevance.ts: a hit is dropped only on a `noul` answer below [`DROP_BELOW`].
+fn keeps(answer: Option<&Value>) -> bool {
+    let Some(a) = answer else { return true };
+    a.get("type").and_then(Value::as_str) != Some("noul")
+        || a.get("p")
+            .and_then(Value::as_f64)
+            .is_some_and(|p| p >= DROP_BELOW)
+}
+
 /// The search hit as the model sees it.
 fn hit(r: &SearchResult) -> Value {
     let mut o = Map::new();
@@ -724,7 +936,7 @@ impl Knowledge {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let query = js_string(args.get("query").unwrap_or(&Value::Null));
         let limit = number_or(args, "limit", 5.0);
         let purposes: Vec<String> = truthy_text(args, "purpose").into_iter().collect();
@@ -769,12 +981,18 @@ impl Knowledge {
                 tracing::warn!(error = %e, "knowledge: search failed");
                 ToolError::Failed(QUERY_FAILED.into())
             })?;
+        let results = self.filter_relevance(&query, results).await;
         if results.is_empty() {
             return Ok(json!({
                 "results": [],
                 "message": format!("No knowledge above similarity {} matches \"{query}\". The knowledge base may not contain information on this topic — do NOT fabricate an answer.", to_fixed(min, 2)),
             }));
         }
+        self.read_knowledge(
+            &ctx.session_id,
+            results.iter().map(|r| r.source_id.as_str()),
+        )
+        .await;
         let base = json!({ "results": results.iter().map(hit).collect::<Vec<_>>(), "hint": HINT });
         if mode != "graph" {
             return Ok(base);
@@ -789,6 +1007,15 @@ impl Knowledge {
         if entries.is_empty() {
             out.insert("linked".into(), json!([]));
             out.insert("note".into(), json!("No graph entry points among the hits (their source ids do not address knowledge entities)."));
+            return Ok(Value::Object(out));
+        }
+        // The graph walk is per user; in a space it would reach the member's personal edges.
+        if ctx.space.is_some() {
+            out.insert("linked".into(), json!([]));
+            out.insert(
+                "note".into(),
+                json!("Graph traversal is not available in a shared space; use read_knowledge on the hits."),
+            );
             return Ok(Value::Object(out));
         }
         let user = require_user(ctx, "Knowledge access")?;
@@ -806,7 +1033,7 @@ impl Knowledge {
 
     /// `readById`: the entry with its file path and language.
     async fn read(&self, args: &Map<String, Value>, ctx: &ToolContext) -> Result<Value, ToolError> {
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let id = js_string(args.get("id").unwrap_or(&Value::Null));
         let row: Option<(String, String, String, String, Option<String>)> = if is_uuid(&id) {
             let mut qb = Self::scoped(
@@ -826,6 +1053,8 @@ impl Knowledge {
         let Some((id, content, purpose, source_id, metadata)) = row else {
             return Ok(json!({ "error": "Knowledge entry not found." }));
         };
+        self.read_knowledge(&ctx.session_id, std::iter::once(source_id.as_str()))
+            .await;
         let metadata: Value = metadata
             .and_then(|m| serde_json::from_str::<Value>(&m).ok())
             .unwrap_or(Value::Null);
@@ -856,7 +1085,7 @@ impl Knowledge {
         if ids.is_empty() {
             return Ok(json!({ "error": "Pass the ids of the entries you confirmed." }));
         }
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let mut unique: Vec<&str> = Vec::new();
         for id in ids.iter().filter(|id| is_uuid(id)) {
             if !unique.contains(&id.as_str()) {
@@ -916,7 +1145,7 @@ impl Knowledge {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let max_age_days = number_or(args, "max_age_days", 30.0);
         let min_content_length = number_or(args, "min_content_length", 50.0);
         let dry_run = truthy(args.get("dry_run"));
@@ -1069,15 +1298,41 @@ impl Knowledge {
         }))
     }
 
+    /// The edges of `linkScope` (`$1`: the user, or the space in a space)
+    /// matching `condition` (`$2`…: `binds`).
     async fn links(
         &self,
-        user: &str,
+        ctx: &ToolContext,
+        condition: &str,
+        binds: &[Value],
+    ) -> Result<Vec<Value>, ToolError> {
+        match &ctx.space {
+            None => {
+                let user = require_user(ctx, "Knowledge access")?;
+                self.query_links(user, LINK_SCOPE, None, condition, binds)
+                    .await
+            }
+            Some(space) => {
+                let (sql, folders) =
+                    space_link_scope(binds.len() + 2, space.guest_folders.as_deref());
+                self.query_links(&space.workspace_id, &sql, folders, condition, binds)
+                    .await
+            }
+        }
+    }
+
+    async fn query_links(
+        &self,
+        owner: &str,
+        scope_sql: &str,
+        folders: Option<Vec<String>>,
         condition: &str,
         binds: &[Value],
     ) -> Result<Vec<Value>, ToolError> {
         let sql =
-            format!("SELECT {LINK_ROW} FROM knowledge_links WHERE {LINK_SCOPE} AND {condition}");
-        let mut q = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(user.to_owned());
+            format!("SELECT {LINK_ROW} FROM knowledge_links WHERE {scope_sql} AND {condition}");
+        let mut q =
+            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(owner.to_owned());
         for b in binds {
             q = match b {
                 Value::Array(a) => q.bind(
@@ -1088,6 +1343,9 @@ impl Knowledge {
                 ),
                 other => q.bind(other.as_str().unwrap_or_default().to_owned()),
             };
+        }
+        if let Some(folders) = folders {
+            q = q.bind(folders);
         }
         let rows = q.fetch_all(&self.db).await.map_err(|e| db_failure(&e))?;
         rows.iter()
@@ -1127,7 +1385,13 @@ impl Knowledge {
                 let binds = [json!(t), Value::Array(ids)];
                 if matches!(direction, "out" | "both") {
                     for e in self
-                        .links(user, "from_type = $2 AND from_id = ANY($3::uuid[])", &binds)
+                        .query_links(
+                            user,
+                            LINK_SCOPE,
+                            None,
+                            "from_type = $2 AND from_id = ANY($3::uuid[])",
+                            &binds,
+                        )
                         .await?
                     {
                         level.push((e, "out"));
@@ -1135,7 +1399,13 @@ impl Knowledge {
                 }
                 if matches!(direction, "in" | "both") {
                     for e in self
-                        .links(user, "to_type = $2 AND to_id = ANY($3::uuid[])", &binds)
+                        .query_links(
+                            user,
+                            LINK_SCOPE,
+                            None,
+                            "to_type = $2 AND to_id = ANY($3::uuid[])",
+                            &binds,
+                        )
                         .await?
                     {
                         level.push((e, "in"));
@@ -1191,6 +1461,10 @@ impl Knowledge {
                 "link_knowledge requires either to_id or to_ref to identify the target.".into(),
             ));
         };
+        // In a space the edge is the space's, authored by the member, who must be able to write.
+        if ctx.space.as_ref().is_some_and(|s| !s.may_write) {
+            return Err(ToolError::Failed(SPACE_READ_ONLY.into()));
+        }
         let user = require_user(ctx, "Knowledge access")?;
         let from_id = js_string(args.get("from_id").unwrap_or(&Value::Null));
         for (name, id) in [("from_id", Some(&from_id)), ("to_id", to_id.as_ref())] {
@@ -1231,9 +1505,8 @@ impl Knowledge {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let user = require_user(ctx, "Knowledge access")?;
         let links = if let Some(r) = truthy_text(args, "ref") {
-            self.links(user, "to_ref = $2", &[json!(slugify(&r))])
+            self.links(ctx, "to_ref = $2", &[json!(slugify(&r))])
                 .await?
         } else if let (Some(t), Some(id)) = (
             truthy_text(args, "entity_type"),
@@ -1241,7 +1514,7 @@ impl Knowledge {
         ) {
             if is_uuid(&id) {
                 self.links(
-                    user,
+                    ctx,
                     "to_type = $2 AND to_id = $3::uuid",
                     &[json!(t), json!(id)],
                 )
@@ -1308,7 +1581,8 @@ impl Knowledge {
         if matches!(name, "search_product_docs" | "read_product_doc") {
             return product_docs::run(&self.docs, name, args);
         }
-        if ctx.in_space {
+        let in_space = ctx.in_space || ctx.space.is_some();
+        if in_space && (ctx.space.is_none() || name == "traverse_knowledge") {
             return Err(ToolError::Failed(if name == "traverse_knowledge" {
                 "traverse_knowledge is not available in a shared space: the graph walk is per user. Use get_backlinks instead.".into()
             } else {
@@ -1316,7 +1590,7 @@ impl Knowledge {
             }));
         }
         match name {
-            "knowledge_stats" => self.stats(&scope(ctx)?).await,
+            "knowledge_stats" => self.stats(&self.scope(ctx)?).await,
             "search_knowledge" => self.search(args, ctx).await,
             "read_knowledge" => self.read(args, ctx).await,
             "verify_knowledge" => self.verify(args, ctx).await,
@@ -1406,6 +1680,217 @@ mod tests {
                 assert_eq!(group.query_vector(mode, "invoice").await, None);
             }
         }
+    }
+
+    fn result(i: usize, source_id: &str, abs: Option<&str>) -> SearchResult {
+        SearchResult {
+            id: format!("e{i}"),
+            content: format!("content {i} ").repeat(400),
+            abstract_text: abs.map(str::to_owned),
+            purpose: "document".into(),
+            source_id: source_id.into(),
+            similarity: 0.5,
+            metadata: Value::Null,
+            section_path: None,
+            heading_level: None,
+            repo_id: None,
+            last_verified_at: None,
+            age_days: None,
+        }
+    }
+
+    async fn closed_pool() -> PgPool {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        db
+    }
+
+    #[tokio::test]
+    async fn relevance_drops_only_confident_noul_answers_below_the_threshold() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_relevance(
+            Arc::new(move |state, questions| {
+                log.lock().unwrap().push((state, questions));
+                Box::pin(async {
+                    let answers = json!({
+                        "p1": { "type": "noul", "p": 0.19 },
+                        "p2": { "type": "noul", "p": 0.2 },
+                        "p3": { "type": "other" },
+                        "p5": { "type": "noul" },
+                    });
+                    answers.as_object().cloned()
+                })
+            }),
+        );
+        let hits: Vec<SearchResult> = (1..=5)
+            .map(|i| result(i, "note:x", (i == 2).then_some("short abstract")))
+            .collect();
+        let kept = group.filter_relevance("q", hits).await;
+        // p1 below 0.2 and p5 without a probability drop; p4 has no answer.
+        assert_eq!(
+            kept.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["e2", "e3", "e4"]
+        );
+        let calls = seen.lock().unwrap();
+        let (state, questions) = &calls[0];
+        assert_eq!(state["query"], "q");
+        assert_eq!(state["passages"]["2"], "short abstract");
+        assert_eq!(
+            state["passages"]["1"]
+                .as_str()
+                .unwrap()
+                .encode_utf16()
+                .count(),
+            1500
+        );
+        assert_eq!(
+            questions["p3"]["instructions"],
+            "Passage 3 contains information that helps answer the query."
+        );
+    }
+
+    #[tokio::test]
+    async fn relevance_keeps_everything_without_a_decision_or_for_one_hit() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = Arc::clone(&calls);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_relevance(
+            Arc::new(move |_, _| {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async { None })
+            }),
+        );
+        assert_eq!(
+            group
+                .filter_relevance("q", vec![result(1, "a", None)])
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let two = vec![result(1, "a", None), result(2, "b", None)];
+        assert_eq!(group.filter_relevance("q", two).await.len(), 2);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let plain = Knowledge::new(closed_pool().await, PathBuf::new(), true);
+        let two = vec![result(1, "a", None), result(2, "b", None)];
+        assert_eq!(plain.filter_relevance("q", two).await.len(), 2);
+    }
+
+    fn level(levels: &SessionLevels, session: &str) -> Option<i64> {
+        levels
+            .levels
+            .lock()
+            .unwrap()
+            .1
+            .get(session)
+            .map(|(l, _)| *l)
+    }
+
+    #[tokio::test]
+    async fn read_knowledge_raises_only_for_document_hits_and_unreadable_levels_count_as_unclear() {
+        let db = closed_pool().await;
+        let levels = Arc::new(SessionLevels::new(db.clone(), true));
+        let group =
+            Knowledge::new(db, PathBuf::new(), true).with_session_levels(Arc::clone(&levels));
+        // Notes and other sources carry no level; no session id, nothing raised.
+        group
+            .read_knowledge(
+                "s1",
+                ["note:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "/tmp/a.md"].into_iter(),
+            )
+            .await;
+        group.read_knowledge("", std::iter::once("doc:x")).await;
+        assert_eq!(level(&levels, "s1"), None);
+        // A non-uuid document id is not looked up and counts as unclear (4);
+        // the closed pool makes the level lookup fail, also unclear.
+        group
+            .read_knowledge("s2", std::iter::once("doc:not-a-uuid"))
+            .await;
+        assert_eq!(level(&levels, "s2"), Some(4));
+        group
+            .read_knowledge(
+                "s3",
+                std::iter::once("doc:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"),
+            )
+            .await;
+        assert_eq!(level(&levels, "s3"), Some(4));
+        levels.settle().await;
+    }
+
+    #[tokio::test]
+    async fn a_space_turn_uses_the_space_scope_and_a_guest_only_their_folders() {
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_workspace(
+            WorkspaceConfig {
+                root_path: "/data".into(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+        );
+        let space = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
+        let mut ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            in_space: true,
+            space: Some(crate::environment::SpaceRun {
+                workspace_id: space.into(),
+                ..Default::default()
+            }),
+            ..ToolContext::default()
+        };
+        assert_eq!(
+            group.scope(&ctx).unwrap(),
+            KnowledgeScope::Space {
+                workspace_id: space.into(),
+                guest: None
+            }
+        );
+        if let Some(s) = ctx.space.as_mut() {
+            s.guest_folders = Some(vec!["Plans".into()]);
+        }
+        assert_eq!(
+            group.scope(&ctx).unwrap(),
+            KnowledgeScope::Space {
+                workspace_id: space.into(),
+                guest: Some(GuestKnowledge {
+                    folders: vec!["Plans".into()],
+                    files_root: format!("/data/spaces/{space}/files"),
+                }),
+            }
+        );
+        // Without the resolved space the turn is refused, and the graph walk always is.
+        let bare = ToolContext {
+            in_space: true,
+            ..ToolContext::default()
+        };
+        for (c, name) in [(&bare, "search_knowledge"), (&ctx, "traverse_knowledge")] {
+            let err = group.run_async(name, &Map::new(), c).await.unwrap_err();
+            assert!(err.message().contains("shared space"), "{}", err.message());
+        }
+        // A commenter cannot link.
+        let err = group
+            .run_async(
+                "link_knowledge",
+                json!({"to_ref": "x"}).as_object().unwrap(),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.message(), SPACE_READ_ONLY);
+    }
+
+    #[test]
+    fn space_link_scope_binds_slugged_guest_folders_after_the_condition() {
+        assert_eq!(
+            space_link_scope(3, None),
+            ("workspace_id = $1::uuid".into(), None)
+        );
+        let (sql, folders) =
+            space_link_scope(4, Some(&["Plans".into(), "plans".into(), "!!".into()]));
+        assert_eq!(folders, Some(vec!["plans".into()]));
+        assert!(sql.contains("unnest($4::text[])"), "{sql}");
+        assert!(
+            sql.contains("from_type = 'note'") && sql.contains("to_id IS NULL OR"),
+            "{sql}"
+        );
     }
 
     #[test]
