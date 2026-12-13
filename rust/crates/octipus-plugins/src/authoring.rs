@@ -220,17 +220,6 @@ pub fn pack_dir(dir: &Path, target_dir: &Path) -> Result<pack::Packed, PluginErr
     } else {
         None
     };
-    let staging = tempfile::tempdir().map_err(|e| PluginError::Load(e.to_string()))?;
-    copy_tree(dir, staging.path())?;
-    if let Some(wasm) = built {
-        let entry = manifest
-            .get("entry")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        std::fs::copy(&wasm, staging.path().join(entry))
-            .map_err(|e| PluginError::Load(format!("{}: {e}", wasm.display())))?;
-    }
-    let entries = pack::entries(staging.path())?;
     let name = manifest
         .get("name")
         .and_then(Value::as_str)
@@ -239,6 +228,30 @@ pub fn pack_dir(dir: &Path, target_dir: &Path) -> Result<pack::Packed, PluginErr
         .get("version")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let staging = tempfile::tempdir().map_err(|e| PluginError::Load(e.to_string()))?;
+    copy_tree(dir, staging.path())?;
+    // `octipus plugin pack` run inside the package writes `<name>-<version>.tgz`
+    // there; a later pack must not include its own previous archive.
+    let previous = staging.path().join(format!("{name}-{version}.tgz"));
+    match std::fs::remove_file(&previous) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(PluginError::Load(format!("{}: {e}", previous.display()))),
+    }
+    if let Some(wasm) = built {
+        let entry = manifest
+            .get("entry")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let dst = staging.path().join(entry);
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| PluginError::Load(format!("{entry}: {e}")))?;
+        }
+        std::fs::copy(&wasm, &dst)
+            .map_err(|e| PluginError::Load(format!("{} -> {entry}: {e}", wasm.display())))?;
+    }
+    let entries = pack::entries(staging.path())?;
     pack::pack(&entries, name, version)
 }
 

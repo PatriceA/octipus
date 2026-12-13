@@ -131,3 +131,46 @@ fn benchmark_small_package_packing_without_timing_threshold() {
         start.elapsed()
     );
 }
+
+#[test]
+fn repeated_default_pack_inside_package_ignores_previous_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(pack::MANIFEST_FILE),
+        r#"{"name":"repack-edge","version":"1.0.0","runtime":"wasm","entry":"p.wasm","tools":{}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("p.wasm"), b"\0asm").unwrap();
+    let target = dir.path().join("target");
+    let first = authoring::pack_dir(dir.path(), &target).unwrap();
+    // What `octipus plugin pack` writes by default when run in the package.
+    std::fs::write(
+        dir.path().join(format!("{}.tgz", first.root)),
+        &first.tarball,
+    )
+    .unwrap();
+    let second = authoring::pack_dir(dir.path(), &target).unwrap();
+    assert_eq!(first.content_hash, second.content_hash);
+    assert_eq!(first.sha256, second.sha256);
+}
+
+#[test]
+fn nested_wasm_entry_packs_without_existing_parent_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("nested-edge");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"nested-edge\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(
+        dir.join(pack::MANIFEST_FILE),
+        r#"{"name":"nested-edge","version":"0.1.0","runtime":"wasm","entry":"dist/nested-edge.wasm","tools":{}}"#,
+    )
+    .unwrap();
+    let packed = authoring::pack_dir(&dir, &root.path().join("target")).unwrap();
+    assert_eq!(packed.root, "nested-edge-0.1.0");
+    assert!(!dir.join("dist").exists(), "source tree left untouched");
+}
