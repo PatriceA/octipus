@@ -185,9 +185,8 @@ fn entry_body(source: &str) -> Result<Entry, String> {
 }
 
 /// Spans of `this` that bind to the entry's top level: not inside a
-/// non-arrow function or a class body.
-// ponytail: a class's computed keys also see the outer `this`; skipped with
-// the body, handle if an artifact ever needs it.
+/// non-arrow function or a class body, except a class element's computed
+/// key, which is evaluated in the enclosing scope.
 struct TopLevelThis(Vec<Span>);
 
 impl<'a> Visit<'a> for TopLevelThis {
@@ -195,7 +194,13 @@ impl<'a> Visit<'a> for TopLevelThis {
         self.0.push(it.span);
     }
     fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
-    fn visit_class_body(&mut self, _: &ClassBody<'a>) {}
+    fn visit_class_body(&mut self, body: &ClassBody<'a>) {
+        for element in &body.body {
+            if let Some(key) = element.property_key().filter(|_| element.computed()) {
+                self.visit_property_key(key);
+            }
+        }
+    }
 }
 
 /// `buildAndStoreBundle`: build, write `entry.js` and `bundle.js` under the

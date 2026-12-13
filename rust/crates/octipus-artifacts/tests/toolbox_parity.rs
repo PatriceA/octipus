@@ -647,6 +647,9 @@ async fn bundles_behave_like_esbuild() {
         "export const k = 1; out.push(this === undefined, (() => this)() === undefined, typeof window);",
         "out.push(1); if (out.length) return; out.push(2);",
         "const module = { id: 'own' }; out.push(module.id, typeof exports, this === window);",
+        // A computed class key is evaluated in the enclosing scope (outer `this`).
+        "this.k = 'm'; class C { [this.k]() { return this === c } [(() => this.k + 2)()] = 1; static [this.k + 's'] = typeof this } const c = new C(); out.push(c.m(), c.m2, C.ms, Object.keys(exports));",
+        "export const v = 1; class C { [String(this)]() { return 1 } static [typeof this] = this === C } out.push(new C().undefined(), C.undefined);",
     ];
     let cases: Vec<Value> = sources
         .iter()
