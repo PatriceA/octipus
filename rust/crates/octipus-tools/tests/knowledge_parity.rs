@@ -403,7 +403,10 @@ fn mask_seeded_age(
     let expected = seeded_age(from)..=seeded_age(to);
     if let Some(answers) = v.as_array_mut() {
         for answer in answers {
-            let Some(hits) = answer["result"]["results"].as_array_mut() else {
+            let Some(hits) = answer
+                .pointer_mut("/result/results")
+                .and_then(Value::as_array_mut)
+            else {
                 continue;
             };
             for hit in hits {
@@ -896,6 +899,95 @@ fn seeded_age_mask_follows_the_calendar_and_rejects_wrong_ages() {
         answer(2538, false),
     ] {
         assert_ne!(mask_seeded_age(wrong, dec13, dec13), fixture);
+    }
+}
+
+/// Replay the complete vector transcript at controlled dates, rather than
+/// checking only a synthetic hit. Fresh ages and every other field must survive.
+#[test]
+fn vector_fixture_normalization_preserves_nonvolatile_fields_across_dates() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/knowledge-vectors.json")).unwrap();
+    for (date, age) in [
+        ("2026-12-12T10:00:00Z", 2537),
+        ("2026-12-13T10:00:00Z", 2538),
+    ] {
+        let at = chrono::DateTime::parse_from_rfc3339(date).unwrap().to_utc();
+        let mut live = fixture.clone();
+        let mut seeded_hits = 0;
+        for answer in live.as_array_mut().unwrap() {
+            for hit in answer["result"]["results"].as_array_mut().unwrap() {
+                if hit["ageDays"] == SEEDED_AGE {
+                    hit["ageDays"] = json!(age);
+                    seeded_hits += 1;
+                }
+            }
+        }
+        assert_eq!(seeded_hits, 9, "fixture lost seeded-age coverage");
+        assert_eq!(mask_seeded_age(live.clone(), at, at), fixture);
+
+        // A bad seeded age or stale flag, wrong identity, score or hit order
+        // must still fail the complete transcript comparison on either day.
+        for (field, wrong) in [
+            ("ageDays", json!(age - 1)),
+            ("ageDays", json!(age + 1)),
+            ("stale", json!(false)),
+            ("id", json!("wrong-entry")),
+            ("similarity", json!("0.000")),
+        ] {
+            let mut mutated = live.clone();
+            mutated[0]["result"]["results"][0][field] = wrong;
+            assert_ne!(mask_seeded_age(mutated, at, at), fixture, "{date}: {field}");
+        }
+        let mut reordered = live;
+        reordered[0]["result"]["results"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        assert_ne!(mask_seeded_age(reordered, at, at), fixture);
+    }
+}
+
+#[test]
+fn seeded_age_rounding_has_millisecond_precision_and_no_midnight_step() {
+    for (date, expected) in [
+        ("2020-01-01T00:00:00Z", 0),
+        ("2020-02-29T11:59:59.999Z", 59),
+        ("2020-02-29T12:00:00Z", 60),
+        ("2020-03-01T00:00:00Z", 60),
+        ("2026-12-12T11:59:59.999Z", 2537),
+        ("2026-12-12T12:00:00Z", 2538),
+        ("2026-12-12T23:59:59.999Z", 2538),
+        ("2026-12-13T00:00:00Z", 2538),
+        ("2026-12-12T13:00:00+01:00", 2538),
+        ("2027-01-01T00:00:00Z", 2557),
+    ] {
+        let at = chrono::DateTime::parse_from_rfc3339(date).unwrap().to_utc();
+        assert_eq!(seeded_age(at), expected, "{date}");
+    }
+}
+
+#[test]
+fn seeded_age_mask_leaves_invalid_ages_and_error_answers_unchanged() {
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-13T10:00:00Z")
+        .unwrap()
+        .to_utc();
+    for age in [
+        Value::Null,
+        json!("2538"),
+        json!(2538.5),
+        json!(-1),
+        json!([]),
+    ] {
+        let answer = json!([{ "result": { "results": [{ "ageDays": age }] } }]);
+        assert_eq!(mask_seeded_age(answer.clone(), at, at), answer);
+    }
+    for answer in [
+        json!([{ "error": "model offline" }]),
+        json!([{ "result": { "results": [] } }]),
+        json!([{ "result": { "results": [{ "id": "missing-age" }] } }]),
+    ] {
+        assert_eq!(mask_seeded_age(answer.clone(), at, at), answer);
     }
 }
 
