@@ -233,3 +233,51 @@ fn nested_entry_with_a_file_as_parent_fails_without_overwriting_source() {
     );
     assert!(!dir.join("blocked-edge-0.1.0.tgz").exists());
 }
+
+#[test]
+fn malformed_versions_are_refused_and_never_touch_files_outside_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("pkg");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("p.wasm"), b"\0asm").unwrap();
+    // A victim the traversal versions below would name once joined to staging.
+    let victim = root.path().join("victim.tgz");
+    std::fs::write(&victim, b"keep").unwrap();
+    for version in [
+        "1.2.3-/../../../victim",
+        "1.2.3+a/../../victim",
+        "1.2.3-..",
+        "1.2.3-a..b",
+        "1.2.3-a/b",
+        "1.2.3+",
+        "1.2.3-",
+        "1.2.3-a\\b",
+    ] {
+        std::fs::write(
+            dir.join(pack::MANIFEST_FILE),
+            serde_json::json!({"name":"trav-edge","version":version,"runtime":"wasm","entry":"p.wasm","tools":{}})
+                .to_string(),
+        )
+        .unwrap();
+        let problems = authoring::validate(&dir);
+        assert!(
+            problems.iter().any(|p| p.contains("semantic version")),
+            "{version}: {problems:?}"
+        );
+        assert!(
+            authoring::pack_dir(&dir, &dir.join("target")).is_err(),
+            "{version}"
+        );
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep", "{version}");
+    }
+    for version in ["1.2.3-rc.1", "1.2.3+build-7.x", "1.2.3-alpha-1+sha.0a"] {
+        std::fs::write(
+            dir.join(pack::MANIFEST_FILE),
+            serde_json::json!({"name":"trav-edge","version":version,"runtime":"wasm","entry":"p.wasm","tools":{}})
+                .to_string(),
+        )
+        .unwrap();
+        let packed = authoring::pack_dir(&dir, &dir.join("target")).unwrap();
+        assert_eq!(packed.root, format!("trav-edge-{version}"));
+    }
+}

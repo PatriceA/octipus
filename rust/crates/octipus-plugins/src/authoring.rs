@@ -112,17 +112,7 @@ pub fn validate(dir: &Path) -> Vec<String> {
         .get("version")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let semver = version
-        .split(['-', '+'])
-        .next()
-        .unwrap_or("")
-        .split('.')
-        .collect::<Vec<_>>();
-    if semver.len() != 3
-        || semver
-            .iter()
-            .any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()))
-    {
+    if !valid_version(version) {
         problems.push(format!(
             "version \"{version}\" is not a semantic version (1.2.3)"
         ));
@@ -141,6 +131,28 @@ pub fn validate(dir: &Path) -> Vec<String> {
         problems.push(e.to_string());
     }
     problems
+}
+
+/// `MAJOR.MINOR.PATCH[-pre][+build]`, pre/build identifiers `[0-9A-Za-z-]+`.
+/// The whole string is checked: it names the archive file `pack_dir` removes.
+fn valid_version(version: &str) -> bool {
+    let (rest, build) = version
+        .split_once('+')
+        .map_or((version, None), |(a, b)| (a, Some(b)));
+    let (core, pre) = rest
+        .split_once('-')
+        .map_or((rest, None), |(a, b)| (a, Some(b)));
+    let idents = |s: &str| {
+        s.split('.')
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    };
+    let core = core.split('.').collect::<Vec<_>>();
+    core.len() == 3
+        && core
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        && pre.is_none_or(idents)
+        && build.is_none_or(idents)
 }
 
 /// The package files of a source directory, build output (`target/`) left out.
@@ -232,7 +244,18 @@ pub fn pack_dir(dir: &Path, target_dir: &Path) -> Result<pack::Packed, PluginErr
     copy_tree(dir, staging.path())?;
     // `octipus plugin pack` run inside the package writes `<name>-<version>.tgz`
     // there; a later pack must not include its own previous archive.
-    let previous = staging.path().join(format!("{name}-{version}.tgz"));
+    // Validated name and version keep this one plain file name; refuse
+    // anything else rather than join a path that could leave staging.
+    let archive = format!("{name}-{version}.tgz");
+    if Path::new(&archive)
+        .file_name()
+        .is_none_or(|f| f != archive.as_str())
+    {
+        return Err(PluginError::Manifest(format!(
+            "archive name \"{archive}\" is not a single file name"
+        )));
+    }
+    let previous = staging.path().join(&archive);
     match std::fs::remove_file(&previous) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
