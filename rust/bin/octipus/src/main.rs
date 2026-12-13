@@ -69,6 +69,15 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // The egress bridge launcher a sandboxed shell command runs under: not a
+    // CLI command (its argv is the command's), so before clap.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == octipus_tools::shell::bridge::BRIDGE_ARG)
+    {
+        let args = std::env::args_os().skip(2).collect();
+        std::process::exit(octipus_tools::shell::bridge::run(args).await);
+    }
     let cli = Cli::parse();
     if matches!(cli.command, Command::CliShellGuard) {
         return cli_shell_guard();

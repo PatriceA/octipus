@@ -22,10 +22,14 @@
 //! verification variant runs as the approved command, and an SSH Compose
 //! shorthand without a current approval is refused.
 //!
-//! Refused before anything runs (not ported): a space turn whose membership
-//! was not resolved, a pipeline stage without the run-profile lookups, and a
-//! sandboxed command with network under the egress policy (the unix-socket
-//! bridge).
+//! Under bwrap or firejail a command with network gets no network of its
+//! own but the egress proxy's unix socket, reached through the launcher
+//! bridge ([`super::bridge`], [`Shell::with_bridge_launcher`]): enforced.
+//!
+//! Refused before anything runs: a space turn whose membership was not
+//! resolved, a pipeline stage without the run-profile lookups, and a
+//! sandboxed command with network under the egress policy when no bridge
+//! launcher is known.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -112,6 +116,7 @@ pub struct Shell {
     egress: Option<Arc<dyn EgressJudge>>,
     kubeconfigs: Vec<CliKubeconfig>,
     run_profiles: Option<Arc<dyn RunProfiles>>,
+    bridge_launcher: Option<std::path::PathBuf>,
 }
 
 impl Shell {
@@ -123,7 +128,17 @@ impl Shell {
             egress: None,
             kubeconfigs: Vec::new(),
             run_profiles: None,
+            bridge_launcher: None,
         }
+    }
+
+    /// The egress bridge launcher a sandboxed command with network runs
+    /// under (the `octipus` executable, [`super::bridge`]). Without it such
+    /// a command is refused under an active egress policy.
+    #[must_use]
+    pub fn with_bridge_launcher(mut self, launcher: std::path::PathBuf) -> Self {
+        self.bridge_launcher = Some(launcher);
+        self
     }
 
     /// Pipeline-stage commands run under their run permission profile.
@@ -244,7 +259,9 @@ impl Shell {
     /// command ends, with its variables laid over the environment.
     ///
     /// Unsandboxed, the proxy is advice only (`advisory`), or the command is
-    /// refused under `requireEnforcement`, as in Node.
+    /// refused under `requireEnforcement`, as in Node. Under bwrap/firejail
+    /// the command runs through the bridge launcher in a namespace whose only
+    /// way out is the proxy's unix socket (`enforced`).
     fn shell_egress(
         &self,
         ctx: &ToolContext,
@@ -271,15 +288,19 @@ impl Shell {
                 "The egress policy requires enforced network confinement (security.egressPolicy.requireEnforcement), but shell commands run without a process sandbox here (security.shellSandbox={mode}{why}), so their network cannot be confined. The command was not run."
             )));
         }
-        if runner.is_some() {
-            // ponytail: the bwrap/firejail unix-socket bridge (`bridgedArgv`) is not
-            // ported; refusing keeps the namespace closed instead of handing the
-            // command the host network. Port with the proxy's unix socket.
-            return Err(ToolError::NotExecuted(
-                "A sandboxed shell command with network under the egress policy needs the egress proxy bridge, which this server does not run yet. The command was not run.".into(),
-            ));
+        let confined = runner.is_some();
+        let launcher = match (&self.bridge_launcher, confined) {
+            (Some(l), true) => Some(l.clone()),
+            (None, true) => {
+                return Err(ToolError::NotExecuted(
+                    "A sandboxed shell command with network under the egress policy needs the egress proxy bridge, which this server does not run. The command was not run.".into(),
+                ));
+            }
+            (_, false) => None,
+        };
+        if !confined {
+            ADVISORY_WARNED.call_once(|| tracing::warn!(?mode, "Egress policy NOT enforced for shell commands: no process sandbox confines them, so the egress proxy is advice only (set security.shellSandbox to auto/required with bwrap or firejail installed)"));
         }
-        ADVISORY_WARNED.call_once(|| tracing::warn!(?mode, "Egress policy NOT enforced for shell commands: no process sandbox confines them, so the egress proxy is advice only (set security.shellSandbox to auto/required with bwrap or firejail installed)"));
         let (judge, cctx) = (Arc::clone(judge), ctx.clone());
         let proxy_options = ProxyOptions {
             decide: Arc::new(move |t: &EgressTarget| {
@@ -298,14 +319,91 @@ impl Shell {
             resolve: Arc::new(|name: String| Box::pin(octipus_models::ssrf::system_resolve(name))),
             is_private: octipus_models::ssrf::is_private_ip,
         };
-        let proxy = tokio::runtime::Handle::try_current()
-            .map_err(|e| ToolError::Failed(e.to_string()))?
-            .block_on(egress_proxy::start(proxy_options))
+        let handle =
+            tokio::runtime::Handle::try_current().map_err(|e| ToolError::Failed(e.to_string()))?;
+        let Some(launcher) = launcher else {
+            let proxy = handle
+                .block_on(egress_proxy::start(proxy_options))
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            set_all(&mut options.env, proxy_env(&proxy.url));
+            return Ok(Some(proxy));
+        };
+        let parent = shell_socket_parent();
+        if let Some(parent) = &parent {
+            STALE_CLEANED.call_once(|| {
+                egress_proxy::clean_stale_sockets(
+                    parent,
+                    process_started(),
+                    &egress_proxy::process_alive,
+                );
+            });
+        } else if runner.is_some_and(|r| r.runner == super::sandbox::Runner::Firejail) {
+            tracing::warn!(
+                "Shell egress under firejail without XDG_RUNTIME_DIR: the proxy socket falls back to the temp directory, which firejail hides, so the command will have no network"
+            );
+        }
+        // Not under the workspace root: another sandboxed command, which
+        // mounts workspace folders, must not reach this command's proxy.
+        let proxy = handle
+            .block_on(egress_proxy::start_with_socket(
+                proxy_options,
+                parent.as_deref(),
+            ))
             .map_err(|e| ToolError::Failed(e.to_string()))?;
-        set_all(&mut options.env, proxy_env(&proxy.url));
+        let Some(socket) = proxy.socket.clone() else {
+            return Err(ToolError::Failed(
+                "The egress proxy socket did not open".into(),
+            ));
+        };
+        bridged(&launcher, &socket, options);
         Ok(Some(proxy))
     }
 }
+
+/// The run options of a command bridged to the proxy's socket: the
+/// launcher before it, the bridge's variables, no network of its own, the
+/// socket directory and the launcher mounted in.
+fn bridged(launcher: &Path, socket: &egress_proxy::ProxySocket, options: &mut ExecOptions) {
+    options.argv_prefix = super::bridge::bridged_prefix(launcher, &socket.path);
+    set_all(
+        &mut options.env,
+        [
+            (
+                super::bridge::NO_PROXY_VAR.to_owned(),
+                super::bridge::SANDBOX_LOOPBACK.to_owned(),
+            ),
+            (super::bridge::TOKEN_VAR.to_owned(), socket.token.clone()),
+        ],
+    );
+    // The namespace keeps only loopback; the proxy is the way out.
+    options.allow_network = false;
+    options
+        .extra_read_write
+        .push(socket.dir.to_string_lossy().into_owned());
+    options
+        .extra_read_only
+        .push(launcher.to_string_lossy().into_owned());
+}
+
+/// `shellSocketParent()`: `$XDG_RUNTIME_DIR/octipus-shell-egress`, a private
+/// directory outside any workspace mount.
+fn shell_socket_parent() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|d| std::path::PathBuf::from(d).join("octipus-shell-egress"))
+}
+
+/// When this process started (`Date.now() - process.uptime()`), from
+/// `/proc/self`'s change time; now when unknown (nothing pid-less is
+/// then old enough to remove).
+fn process_started() -> std::time::SystemTime {
+    std::fs::metadata("/proc/self")
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|_| std::time::SystemTime::now())
+}
+
+/// `staleCleaned`: stale socket directories are removed once per process.
+static STALE_CLEANED: std::sync::Once = std::sync::Once::new();
 
 /// The exit hook that keeps a background command's proxy until it ends.
 fn on_exit(proxy: Option<EgressProxy>) -> Option<Box<dyn FnOnce() + Send>> {

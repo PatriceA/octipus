@@ -5,6 +5,7 @@
 //! ([`sandbox`]), the spawn itself ([`exec`], [`temp`]) and the tool group
 //! ([`tool`]).
 
+pub mod bridge;
 pub mod exec;
 pub mod exit_code;
 pub mod kubeconfig;
