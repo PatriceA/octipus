@@ -7,13 +7,19 @@
 //!   network access, ever.
 //! - `postgres/`: the cluster (`initdb` on first start).
 //! - `postgres.credentials` (0600): the generated passwords of the `postgres`
-//!   superuser and the `octipus` application role.
+//!   superuser, the `octipus` application role and the `octipus_scratch`
+//!   role.
 //! - `postgres.json` (0600, while running): port, URLs and binary directory,
 //!   for the Node backend behind the strangler front and for tooling.
 //!
 //! The backend connects as `octipus`, a non-superuser without `BYPASSRLS`
 //! that owns the `octipus` database, so the row-level security policies apply
 //! as with an external server. (Node's PGlite runs as a superuser.)
+//!
+//! `csv_query` runs its SQL on the `octipus_scratch` database as the
+//! `octipus_scratch` role ([`Embedded::scratch_url`]), Node's throwaway PGlite
+//! per call: that role may connect to nothing else and create nothing but
+//! temporary tables, so a query never reaches an application table.
 
 use std::collections::HashMap;
 use std::fs;
@@ -30,6 +36,7 @@ static BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pg-bundle.tar.g
 const BUNDLE_ID: &str = env!("OCTIPUS_PG_BUNDLE_ID");
 pub const APP_ROLE: &str = "octipus";
 pub const APP_DB: &str = "octipus";
+pub const SCRATCH: &str = "octipus_scratch";
 const SUPERUSER: &str = "postgres";
 
 /// The running bundled server. Stop it with [`Embedded::stop`]; dropping it
@@ -52,6 +59,9 @@ pub struct Conn {
 struct Passwords {
     superuser: String,
     app: String,
+    /// Absent in a credentials file written before the scratch database.
+    #[serde(default)]
+    scratch: String,
 }
 
 impl Embedded {
@@ -63,6 +73,16 @@ impl Embedded {
     /// The superuser URL, for the PGlite import only.
     pub fn admin_url(&self) -> Secret {
         Secret::new(self.url(SUPERUSER, &self.passwords.superuser))
+    }
+
+    /// `postgres://octipus_scratch:…@127.0.0.1:<port>/octipus_scratch`, where
+    /// `csv_query` runs (never the application database).
+    pub fn scratch_url(&self) -> Secret {
+        Secret::new(format!(
+            "postgres://{SCRATCH}:{}@127.0.0.1:{}/{SCRATCH}",
+            self.passwords.scratch,
+            self.pg.settings().port
+        ))
     }
 
     /// [`Embedded::app_url`] for a child process, see [`Conn`].
@@ -267,6 +287,7 @@ async fn provision(embedded: &Embedded) -> anyhow::Result<()> {
         .execute(&mut conn)
         .await?;
     }
+    provision_scratch(&mut conn, &embedded.passwords.scratch).await?;
     conn.close().await?;
     // Extensions need a superuser; migrations only `CREATE EXTENSION IF NOT EXISTS`.
     let mut conn = sqlx::PgConnection::connect(admin.expose()).await?;
@@ -276,6 +297,42 @@ async fn provision(embedded: &Embedded) -> anyhow::Result<()> {
     .execute(&mut conn)
     .await?;
     conn.close().await?;
+    Ok(())
+}
+
+/// The `csv_query` scratch database and its role, idempotent: PUBLIC loses
+/// `CONNECT` on the application database, so the role reaches its own
+/// database (and the empty maintenance ones) and creates temporary tables
+/// there, nothing else.
+async fn provision_scratch(conn: &mut sqlx::PgConnection, password: &str) -> anyhow::Result<()> {
+    // The password is generated hex (see `passwords`): safe to inline.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DO $$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{SCRATCH}') THEN \
+         CREATE ROLE {SCRATCH} LOGIN; END IF; END$$; \
+         ALTER ROLE {SCRATCH} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT \
+         CONNECTION LIMIT 20 PASSWORD '{password}';"
+    )))
+    .execute(&mut *conn)
+    .await?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)")
+            .bind(SCRATCH)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !exists {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "CREATE DATABASE {SCRATCH} OWNER {SUPERUSER}"
+        )))
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "REVOKE ALL ON DATABASE {SCRATCH} FROM PUBLIC; \
+         GRANT CONNECT, TEMPORARY ON DATABASE {SCRATCH} TO {SCRATCH}; \
+         REVOKE CONNECT, TEMPORARY ON DATABASE {APP_DB} FROM PUBLIC;"
+    )))
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
@@ -302,12 +359,18 @@ fn passwords(file: &Path) -> anyhow::Result<Passwords> {
     if file.is_file() {
         let raw =
             fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
-        return serde_json::from_str(&raw)
-            .with_context(|| format!("{} is not valid", file.display()));
+        let mut stored: Passwords = serde_json::from_str(&raw)
+            .with_context(|| format!("{} is not valid", file.display()))?;
+        if stored.scratch.is_empty() {
+            stored.scratch = uuid::Uuid::new_v4().simple().to_string();
+            write_private(file, serde_json::to_string(&stored)?.as_bytes())?;
+        }
+        return Ok(stored);
     }
     let new = Passwords {
         superuser: uuid::Uuid::new_v4().simple().to_string(),
         app: uuid::Uuid::new_v4().simple().to_string(),
+        scratch: uuid::Uuid::new_v4().simple().to_string(),
     };
     write_private(file, serde_json::to_string(&new)?.as_bytes())?;
     Ok(new)

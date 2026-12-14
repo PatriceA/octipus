@@ -46,6 +46,4 @@ try {
   await closeStorage();
   await closeDb();
 }
-console.log(JSON.stringify(answers));
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+process.stdout.write(`${JSON.stringify(answers)}\n`, () => process.exit(0));

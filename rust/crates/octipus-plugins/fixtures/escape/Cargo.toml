@@ -1,0 +1,19 @@
+[package]
+name = "octipus-plugin-escape-fixture"
+version = "0.1.0"
+description = "Test component for the wasm runtime's escape scenarios: it tries every way out"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "escape"
+path = "src/main.rs"
+
+[dependencies]
+octipus-plugin-sdk = { path = "../../../octipus-plugin-sdk" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

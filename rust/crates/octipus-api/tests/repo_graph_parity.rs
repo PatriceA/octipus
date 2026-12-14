@@ -250,13 +250,9 @@ async fn env() -> Env {
     .execute(&db)
     .await
     .unwrap();
-    // One base instant for every row: `now()` per insert drifts by more than
-    // the one-second spacing under full-gate load and swaps `updated_at`
-    // order (alias before alpha).
-    let base: String = sqlx::query_scalar("SELECT now()::text")
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    // One transaction: `now()` is its start time, so the 1 s steps below
+    // order the rows even when a loaded host spaces the inserts > 1 s apart.
+    let mut tx = db.begin().await.unwrap();
     for (n, (id, user, path, name, package, dep)) in repos.into_iter().enumerate() {
         let deps = dep.map_or_else(
             || json!([]),
@@ -264,7 +260,7 @@ async fn env() -> Env {
         );
         sqlx::query(
             "INSERT INTO workspace_repos (id, user_id, name, root_path, package_name, dependencies, updated_at)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $8::timestamptz - make_interval(secs => $7))",
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, now() - make_interval(secs => $7))",
         )
         .bind(id)
         .bind(user)
@@ -273,11 +269,11 @@ async fn env() -> Env {
         .bind(package)
         .bind(deps.to_string())
         .bind(f64::from(u32::try_from(n).unwrap()))
-        .bind(&base)
-        .execute(&db)
+        .execute(&mut *tx)
         .await
         .unwrap();
     }
+    tx.commit().await.unwrap();
     Env {
         _pg: pg,
         db,

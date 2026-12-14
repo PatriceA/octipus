@@ -90,6 +90,6 @@ try {
 } finally {
   await closeDb();
 }
-console.log(JSON.stringify({ schemas, permissions: probe.getManifest().permissions, answers }));
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+// A piped stdout write is async: wait for it before process.exit truncates it.
+await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ schemas, permissions: probe.getManifest().permissions, answers })}\n`, resolve));
+process.exit(0);

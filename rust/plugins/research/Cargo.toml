@@ -1,0 +1,19 @@
+[package]
+name = "octipus-plugin-research"
+version = "1.0.0"
+description = "The bundled research plugin as a wasm component (runtime wasm, D6); port of plugins/research/server.mjs"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "research"
+path = "src/main.rs"
+
+[dependencies]
+octipus-plugin-sdk = { path = "../../crates/octipus-plugin-sdk" }
+serde_json = { workspace = true, features = ["preserve_order"] }
+
+[lints]
+workspace = true

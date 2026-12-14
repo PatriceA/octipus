@@ -10,20 +10,26 @@
  *
  * Ops: `{ parse }` / `{ parseAbsent }`, `{ shape }`, `{ requote: [command,
  * cwd] }`, `{ env: { scorers, cwd, beforeSpawn } }`, `{ gate: { scorers,
- * ctx, cancelAfterMs?, deadlineMs? } }`.
+ * ctx, cancelAfterMs?, deadlineMs? } }` (`ctx.channel`: the run's entry
+ * channel, bound with `runWithContext`), `{ sql }` (run before the next
+ * op) and `{ observe: { sessionId, toolId, action, args } }` (`observeFlow`,
+ * the live in-memory label a call of the child's turn gained).
  *
  * Deleted with src/ in phase 6 (the parity it checks ends there).
  */
 import { readFileSync } from 'node:fs';
-import { closeDb, initializeDb } from '@/db/postgres';
+import { closeDb, executeRaw, initializeDb } from '@/db/postgres';
+import { runWithContext } from '@/core/run-context';
+import { observeFlow } from '@/security/flow-guard';
 import { closeStorage, initializeStorage } from '@/db/storage';
 import { commandScorerShapeError, parseScorers, requoteSplitPath, runScorers, scorerEnvironmentError, type Scorer, type ScorerContext } from '@/core/swarm/scorers';
 import { DEFAULT_PERMISSION_RULES, getPermissionRuleEngine } from '@/security/permission-rules';
 
-type Gate = { scorers: Scorer[]; ctx: ScorerContext; cancelAfterMs?: number; deadlineMs?: number };
+type Gate = { scorers: Scorer[]; ctx: ScorerContext & { channel?: string }; cancelAfterMs?: number; deadlineMs?: number };
 type Op = {
   parse?: unknown; parseAbsent?: true; shape?: string; requote?: [string, string];
   env?: { scorers: Scorer[]; cwd: string; beforeSpawn?: boolean }; gate?: Gate;
+  sql?: string; observe?: { sessionId: string; toolId: string; action: string; args?: Record<string, unknown> };
 };
 
 await initializeDb();
@@ -33,7 +39,12 @@ getPermissionRuleEngine().load(DEFAULT_PERMISSION_RULES);
 const answers: unknown[] = [];
 try {
   for (const op of JSON.parse(readFileSync(process.argv[2], 'utf8')) as Op[]) {
-    if (op.parseAbsent) answers.push(parseScorers(undefined));
+    if (op.sql !== undefined) { await executeRaw(op.sql); answers.push(null); }
+    else if (op.observe) {
+      const { sessionId, ...call } = op.observe;
+      observeFlow(sessionId, call);
+      answers.push(null);
+    } else if (op.parseAbsent) answers.push(parseScorers(undefined));
     else if ('parse' in op) answers.push(parseScorers(op.parse));
     else if (op.shape !== undefined) answers.push(commandScorerShapeError(op.shape));
     else if (op.requote) answers.push(requoteSplitPath(...op.requote));
@@ -43,10 +54,12 @@ try {
       const abort = new AbortController();
       if (g.cancelAfterMs === 0) abort.abort();
       else if (g.cancelAfterMs !== undefined) setTimeout(() => abort.abort(), g.cancelAfterMs);
-      const outcome = await runScorers(g.scorers, { output: 'done', notes: '' }, {
-        role: 'general', ...g.ctx, signal: abort.signal,
+      const { channel, ...ctx } = g.ctx;
+      const run = () => runScorers(g.scorers, { output: 'done', notes: '' }, {
+        role: 'general', ...ctx, signal: abort.signal,
         ...(g.deadlineMs !== undefined ? { deadline: Date.now() + g.deadlineMs } : {}),
       });
+      const outcome = await (channel ? runWithContext({ runId: 'run_scorer-peer', channel }, run) : run());
       answers.push(JSON.parse(JSON.stringify(outcome)));
     } else answers.push({ error: 'unknown op' });
   }
@@ -54,6 +67,4 @@ try {
   await closeStorage();
   await closeDb();
 }
-console.log(JSON.stringify(answers));
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+process.stdout.write(`${JSON.stringify(answers)}\n`, () => process.exit(0));

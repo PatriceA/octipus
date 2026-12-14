@@ -64,5 +64,5 @@ for (const c of fixture.cases) {
 
 console.log(JSON.stringify(out));
 // Queued acquires still hold their timeout timers.
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+await new Promise((resolve) => process.stdout.write('', resolve));
+process.exit(0);

@@ -121,9 +121,10 @@ try {
         break;
     }
   }
-  console.log(JSON.stringify(out));
+  // A piped stdout write is async: wait for it before process.exit truncates it.
+  await new Promise((resolve) => process.stdout.write(`${JSON.stringify(out)}\n`, resolve));
 } finally {
   await closeDb();
 }
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+await new Promise((resolve) => process.stdout.write('', resolve));
+process.exit(0);

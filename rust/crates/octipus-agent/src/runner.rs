@@ -40,6 +40,12 @@ use crate::steering::Steering;
 
 type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
+/// Runs a tool by name: `None` when it serves no such tool. As the loop's
+/// fallback ([`Agent::with_tool_fallback`]) it runs a registered tool the
+/// model was not shown (Node's lazy discovery: `describe_tool`, then a call
+/// by name).
+pub type ToolExecutor = Arc<dyn Fn(&str, Value) -> Option<ToolFuture> + Send + Sync>;
+
 /// A tool the model may call: its schema and its handler. The handler's
 /// `Err` text goes back to the model as the tool result.
 pub struct Tool {
@@ -222,6 +228,13 @@ pub struct Agent<M> {
     /// A composed turn tier (`ComposedRoot`): it opens the user message and
     /// the system prompt stays static, as Node's worker splits them.
     prompt_context: Option<String>,
+    /// The static prompt as two system messages, the install tier first
+    /// (`splitSharedPrefix`, Node's `cacheBreak` message).
+    system_split: Option<(String, String)>,
+    /// How many system messages `set_system` placed at the front.
+    system_slots: usize,
+    /// Registered tools not advertised to the model.
+    fallback: Option<ToolExecutor>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -254,7 +267,19 @@ impl<M: ChatModel> Agent<M> {
             handle: None,
             usage_sink: None,
             prompt_context: None,
+            system_split: None,
+            system_slots: 1,
+            fallback: None,
         }
+    }
+
+    /// Run a call to a tool not in the advertised list through `fallback`
+    /// (a registered tool called by name); without it, or when it does not
+    /// serve the name, the call answers `Tool not found`.
+    #[must_use]
+    pub fn with_tool_fallback(mut self, fallback: ToolExecutor) -> Self {
+        self.fallback = Some(fallback);
+        self
     }
 
     /// Send `context` (the composed turn tier: date, alerts, hints) at the
@@ -263,6 +288,13 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_prompt_context(mut self, context: impl Into<String>) -> Self {
         self.prompt_context = Some(context.into());
+        self
+    }
+
+    /// Send the static prompt as `shared` then `rest` (a composed turn only).
+    #[must_use]
+    pub fn with_system_split(mut self, shared: String, rest: String) -> Self {
+        self.system_split = Some((shared, rest));
         self
     }
 
@@ -376,18 +408,28 @@ impl<M: ChatModel> Agent<M> {
     /// The turn's system message: the cacheable prompt, then the date stamp
     /// and, when flagged, the security reminder. Replaces the previous turn's.
     fn set_system(&mut self, flags: &[&str]) {
-        let text = if self.prompt_context.is_some() {
-            self.system_prompt.clone()
-        } else {
-            assemble_system_prompt(
+        // A worker spawned without a system prompt sends none (Node's
+        // `AgentWorker` adds the system message only for a given prompt).
+        if self.system_prompt.is_empty() && self.prompt_context.is_none() {
+            return;
+        }
+        let texts = match (&self.prompt_context, &self.system_split) {
+            (Some(_), Some((shared, rest))) => vec![shared.clone(), rest.clone()],
+            (Some(_), None) => vec![self.system_prompt.clone()],
+            (None, _) => vec![assemble_system_prompt(
                 std::slice::from_ref(&self.system_prompt),
                 &build_pre_hook_volatile_parts(Utc::now(), "", flags),
-            )
+            )],
         };
-        match self.messages.first_mut() {
-            Some(m) if m.role == Role::System => m.content = text,
-            _ => self.messages.insert(0, Message::system(text)),
-        }
+        let lead = self
+            .messages
+            .iter()
+            .take(self.system_slots)
+            .take_while(|m| m.role == Role::System)
+            .count();
+        self.system_slots = texts.len();
+        self.messages
+            .splice(0..lead, texts.into_iter().map(Message::system));
     }
 
     fn drain_steering(&mut self) {
@@ -431,7 +473,14 @@ impl<M: ChatModel> Agent<M> {
                     self.unless_stopped((tool.run)(call.arguments.clone()))
                         .await?
                 }
-                None => Err(format!("Tool not found: {}", call.name)),
+                None => match self
+                    .fallback
+                    .as_ref()
+                    .and_then(|f| f(&call.name, call.arguments.clone()))
+                {
+                    Some(run) => self.unless_stopped(run).await?,
+                    None => Err(format!("Tool not found: {}", call.name)),
+                },
             };
             let content = result.unwrap_or_else(|e| {
                 errors.push(e.clone());

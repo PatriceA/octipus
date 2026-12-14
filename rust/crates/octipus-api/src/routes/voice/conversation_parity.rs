@@ -24,7 +24,7 @@ for await (const c of process.stdin) raw += c;
 const input = JSON.parse(raw);
 const out = [];
 let handler = null;
-const tick = () => new Promise((r) => setTimeout(r, 40));
+const tick = () => new Promise((r) => setTimeout(r, input.tickMs));
 const deps = {
   resolveStt: async () => ({ name: 'fake', engine: { dispose: async () => {} } }),
   transcribe: async () => 'unused',
@@ -63,6 +63,12 @@ for (const step of input.steps) {
 await s.close();
 console.log(JSON.stringify({ out }));
 ";
+
+/// Pause after each step, on both sides. A reply's playback (at most ~80 ms of
+/// fake audio between two steps) must have gone quiet before the next step,
+/// with room for a loaded machine: at 40 ms the margin was 15 ms and the full
+/// workspace run raced it.
+const TICK_MS: u64 = 200;
 
 #[derive(Default)]
 struct Fake {
@@ -166,7 +172,7 @@ async fn rust_session(input: &Value) -> Value {
             "played" => c.playback_ended(),
             other => panic!("unknown step {other}"),
         }
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        tokio::time::sleep(Duration::from_millis(TICK_MS)).await;
     }
     c.close().await;
     let o = out.lock().unwrap().clone();
@@ -252,7 +258,7 @@ async fn conversation_provider_chunking_records_frame_parity_gap() {
     for audio in ["pcm", "wav"] {
         for chunk_size in [2400, 9602] {
             let input = json!({
-                "speak": true, "audio": audio, "chunkSize": chunk_size,
+                "speak": true, "audio": audio, "chunkSize": chunk_size, "tickMs": TICK_MS,
                 "steps": [
                     {"do": "say", "text": format!("{}.", "x".repeat(249))},
                     {"do": "played"},
@@ -299,7 +305,7 @@ async fn conversation_provider_chunking_records_frame_parity_gap() {
 #[tokio::test]
 async fn conversation_replies_match_node() {
     for (speak, audio) in [(true, "pcm"), (true, "wav"), (false, "pcm")] {
-        let input = json!({ "speak": speak, "audio": audio, "steps": steps() });
+        let input = json!({ "speak": speak, "audio": audio, "tickMs": TICK_MS, "steps": steps() });
         let n = node(SESSION, &input)["out"].clone();
         let r = rust_session(&input).await;
         // The client's frames in order, and the synthesis requests in order;

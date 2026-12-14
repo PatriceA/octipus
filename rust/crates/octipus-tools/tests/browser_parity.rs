@@ -1035,9 +1035,51 @@ fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<String> {
     want.iter()
         .zip(got)
         .enumerate()
-        .filter(|(_, (w, g))| w != g)
+        .filter(|(_, (w, g))| untimed(w) != untimed(g))
         .map(|(i, (w, g))| format!("#{i} {}\n  node: {w}\n  rust: {g}", ops[i]))
         .collect()
+}
+
+/// The fixture home page removes `#gone` ("vanishing") and adds `#later`
+/// ("late") 300 ms after it loads. The page-state snapshot taken right after
+/// `open` lands on either side of that timer depending on load, in Node as
+/// in Rust, so those two lines of a page-state `text` are not compared.
+fn untimed(v: &Value) -> Value {
+    match v {
+        Value::Array(a) => Value::Array(a.iter().map(untimed).collect()),
+        Value::Object(o) => {
+            let page_state = o.contains_key("url") && o.contains_key("title");
+            Value::Object(
+                o.iter()
+                    .map(|(k, x)| match (k.as_str(), x) {
+                        ("text", Value::String(t)) if page_state => (
+                            k.clone(),
+                            json!(
+                                t.lines()
+                                    .filter(|l| *l != "vanishing" && *l != "late")
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            ),
+                        ),
+                        _ => (k.clone(), untimed(x)),
+                    })
+                    .collect(),
+            )
+        }
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn page_state_text_ignores_only_the_timed_lines() {
+    let state =
+        |t: &str| json!([{ "decided": [{ "state": { "url": "u", "title": "t", "text": t } }] }]);
+    let ops = [json!({ "tool": "#log" })];
+    assert!(differences(&ops, &state("a\nvanishing\nb"), &state("a\nb\nlate")).is_empty());
+    assert_eq!(
+        differences(&ops, &state("a\nvanishing"), &state("b")).len(),
+        1
+    );
 }
 
 /// Runs `run` (Node's answers, Rust's answers) until both agree, at most

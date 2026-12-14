@@ -106,6 +106,62 @@ if (join(HOME, '.octipus', 'workspace') !== SETTINGS_REGISTRY.find((d) => d.key 
 }
 
 const COMMON: unknown[] = [null, true, false, 0, -1, 1, 1.5, -0.5, 2 ** 53, 2 ** 53 - 1, -(2 ** 53), 1e15, '', 'x', 'debug', [], ['a'], [1], {}, { a: 1 }];
+// Key-specific probes of the schemas Rust ports by hand
+// (settings_registry::ported_issue): each refinement, format and bound.
+const ED = 'MCowBQYDK2VwAyEAERERERERERERERERERERERERERERERERERERERERERE=';
+const X25519 = 'MCowBQYDK2VuAyEAIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=';
+const pem = (body: string, nl = '\n') => `-----BEGIN PUBLIC KEY-----${nl}${body}${nl}-----END PUBLIC KEY-----`;
+const URLS = ['https://a.example', 'http://x', 'x', ' https://a.example ', 'https://exa\nmple.com', 'mailto:a@b', 'https://', 'http://[::1]:80/p', 'http://a b', 'ftp://h/p', 'https://a.example/#f', 'https://u:p@h', `https://h/${'a'.repeat(2000)}`, '//h', 'file:///x', 'https://h:99999'];
+const HOOK = { name: 'test', command: 'npm test', root: '/repo' };
+const REG = { name: 'r', url: 'https://r.example/index.json' };
+const RULE = { action: 'allow', host: 'example.com' };
+const KEY_PROBES: Record<string, unknown[]> = {
+  'litellm.proxyUrl': URLS,
+  'ollama.url': URLS,
+  'n8n.url': URLS,
+  'agent.evidenceHooks': [
+    [HOOK], [{ ...HOOK, timeoutMs: 5000 }], [{ ...HOOK, name: 'bad name' }], [{ ...HOOK, command: '  ' }], [{ ...HOOK, command: 'a\nb' }], [{ ...HOOK, command: 'x'.repeat(501) }],
+    [{ ...HOOK, root: 'rel' }], [{ ...HOOK, root: 'C:\\r' }], [{ ...HOOK, root: '' }], [{ ...HOOK, root: '/r\t' }], [{ ...HOOK, timeoutMs: 999 }], [{ ...HOOK, timeoutMs: 600001 }], [{ ...HOOK, timeoutMs: 1.5 }],
+    [{ ...HOOK, extra: 1 }], [{ name: 'x' }], [HOOK, HOOK], [HOOK, { ...HOOK, root: '/other' }], Array(4).fill(0).map((_, i) => ({ ...HOOK, name: `h${i}`, timeoutMs: 600000 })), Array(51).fill(HOOK),
+    [{ ...HOOK, name: 5, command: 5 }], [{ ...HOOK, timeoutMs: '1' }], [{ ...HOOK, command: ' x ' }, { ...HOOK, command: 'y' }],
+  ],
+  'skills.registries': [
+    [REG], [{ ...REG, publishers: ['p'] }], [{ ...REG, name: '' }], [{ ...REG, name: ' r' }], [{ ...REG, name: 'a\u0001' }], [{ ...REG, name: 'n'.repeat(101) }], [{ ...REG, url: 'http://r' }], [{ ...REG, url: 'x' }],
+    [{ ...REG, url: `https://r/${'a'.repeat(2000)}` }], [{ ...REG, publishers: [''] }], [{ ...REG, publishers: Array(21).fill('p') }], [{ ...REG, extra: 1 }], [REG, { ...REG, name: 'R' }], Array(21).fill(REG), [{ url: 5 }], [{ ...REG, url: ' https://r ' }],
+  ],
+  'security.cliKubeconfigs': [
+    [{ userId: 'u', path: '/k', resolvedPath: '/k', context: 'c' }], [{ userId: '', path: 'k', resolvedPath: 'k', context: '' }], [{ userId: 'u', path: '/k', resolvedPath: '/k', context: 'c', x: 1 }],
+    [{ userId: 'u' }], Array(201).fill({ userId: 'u', path: '/k', resolvedPath: '/k', context: 'c' }), [{ userId: 5, path: '/k', resolvedPath: '/k', context: 'c' }],
+  ],
+  'security.cliRuntimes': [[{ name: 'gh', path: '/usr/bin/gh', resolvedPath: '/usr/bin/gh' }], [{ name: '-x', path: 'p', resolvedPath: '/a\n' }], [{ name: 'a', path: '/a', resolvedPath: '/a' }, { name: 'a', path: '/b', resolvedPath: '/b' }], [{ name: 'a' }]],
+  'security.companionMaintenance': [{ enabled: true }, { enabled: false, userId: null }, { roots: ['rel'] }, { enabled: true, userId: '11111111-1111-4111-8111-111111111111', roots: ['/a'] }, { x: 1 }],
+  'security.egressPolicy': [
+    { default: 'deny' }, { default: 'x' }, { rules: [RULE] }, { rules: [{ action: 'deny', cidr: '10.0.0.0/8' }] }, { rules: [{ action: 'deny', cidr: '10.0.0.0/33' }] }, { rules: [{ action: 'allow' }] }, { rules: [{ ...RULE, cidr: '10.0.0.0/8' }] },
+    { rules: [{ action: 'allow', host: '*.10.0.0.1' }] }, { rules: [{ action: 'allow', host: 'a*b' }] }, { rules: [{ action: 'allow', host: '' }] }, { rules: [{ action: 'allow', host: 'bad host' }] }, { rules: [{ action: 'allow', host: '*' }] },
+    { rules: [{ ...RULE, ports: [] }] }, { rules: [{ ...RULE, ports: [0, 65536, 1.5] }] }, { rules: [{ ...RULE, ports: [443], schemes: ['https', 'ftp'] }] }, { rules: [{ ...RULE, schemes: [] }] }, { rules: [{ ...RULE, note: 'n'.repeat(201) }] },
+    { rules: [{ ...RULE, x: 1 }] }, { rules: [{ action: 'nope', host: 'h' }] }, { tools: { shell: { default: 'deny' } } }, { tools: { 'bad key!': {} } }, { tools: { shell: { x: 1 } } }, { roles: { research: { rules: [RULE] } } },
+    { roles: { 'r:x': {} } }, { tools: Object.fromEntries(Array(201).fill(0).map((_, i) => [`t${i}`, {}])) }, { requireEnforcement: 'yes' }, { extra: 1 }, { rules: [{ action: 'deny', cidr: '::ffff:10.0.0.0/104' }] }, { rules: [{ action: 'deny', cidr: '::ffff:10.0.0.0/64' }] },
+    { tools: 5 }, { rules: [{ action: 'allow', host: 'h'.repeat(261) }] }, { rules: Array(501).fill(RULE) }, { rules: [{ action: 'allow', host: '*.example.com' }] }, { rules: [{ action: 'allow', host: 'EXAMPLE.com.' }] },
+  ],
+  'security.trustedProxies': [['fe80::1%eth0'], ['fe80::1%eth0/64'], ['fe80::1%'], ['fe80::1%a b'], ['1.2.3.4%eth0'], ['::ffff:1.2.3.4%x'], ['fe80::1%a.b:c-d'], ['fe80::1%_x'], ['10.0.0.1', 'fe80::1%x/200']],
+  'federation.lanCidrs': [['fe80::1%eth0'], ['fe80::1%eth0/64'], ['fe80::1%'], ['fe80::1%_x/10']],
+  'plugins.trustedPublishers': [
+    [{ name: 'p', publicKey: 'k' }], [{ name: 'p', publicKey: 'k', extra: 1 }], [{ name: '', publicKey: '' }], [{ name: 'p', publicKey: 'k'.repeat(2001) }], [{ name: 'p', publicKey: 'k', revoked: 'no' }],
+    ...['2027-01-01', '2027-02-30', '2027-13-01', '0050-01-01', '2027-01-01T10:00Z', '2027-01-01T24:00Z', '2027-01-01T24:01Z', '2027-01-01T10:60Z', '2027-01-01T10:00:60Z', '2027-01-01T10:00+24:00', '2027-01-01T10:00+23:59', '2027-01-01T10:00:00.123456Z', '2027-1-1', '2027-01-01T10:00', 'x', '2027-02-29', '2028-02-29']
+      .map((notAfter) => [{ name: 'p', publicKey: 'k', notAfter }]),
+    [{ name: 'p', publicKey: 'k', notAfter: 5 }], [{ name: 'p' }],
+  ],
+  'plugins.registries': [
+    [REG], [{ ...REG, publisher: 'p' }], [{ ...REG, name: ' Marketplace ' }], [{ ...REG, name: '' }], [{ ...REG, url: 'http://r' }], [{ ...REG, url: 'x' }], [{ ...REG, publisher: '' }], [{ ...REG, extra: 1 }], [REG, REG], [REG, { ...REG, name: 'R' }], [{ url: 5 }],
+  ],
+  'plugins.marketplace': [
+    { enabled: false }, { url: 'https://m.example/index.json' }, { url: 'http://m' }, { url: 'https://m/#f' }, { url: 'https://u@m/' }, { url: 'x' }, { x: 1 }, { enabled: 'no' },
+    { rootKeys: { root: pem(ED) } }, { rootKeys: { root: pem(ED), rootBackup: pem(ED) } }, { rootKeys: { root: pem(ED), rootBackup: ` ${pem(ED)}\n` } }, { rootKeys: { root: pem(X25519) } }, { rootKeys: { root: 'nope' } },
+    { rootKeys: { root: pem(ED, '\r\n') } }, { rootKeys: { root: `-----BEGIN PUBLIC KEY-----${ED}-----END PUBLIC KEY-----` } }, { rootKeys: { root: pem(`${ED.slice(0, 20)}\n${ED.slice(20)}`) } }, { rootKeys: { root: pem(`${ED}=`) } },
+    { rootKeys: { root: pem('AAAA') } }, { rootKeys: {} }, { rootKeys: { root: pem(ED), x: 1 } }, { rootKeys: { root: '' } }, { enabled: true, url: 'https://m/i', rootKeys: { root: pem(ED), rootBackup: pem(X25519) } },
+  ],
+};
+
 const probes: Array<{ key: string; value: unknown; error: string | null }> = [];
 for (const def of registry) {
   const values = [...COMMON, def.defaultValue];
@@ -113,7 +169,7 @@ for (const def of registry) {
     if (typeof c.value === 'number') values.push(c.value - 1, c.value - 0.5, c.value, c.value + 0.5, c.value + 1);
   }
   for (const v of (def.check as { values?: string[] }).values ?? []) values.push(v, `${v}x`);
-  for (const value of values) probes.push({ key: def.key, value, error: setError(def.key, value) });
+  for (const value of [...values, ...(KEY_PROBES[def.key] ?? [])]) probes.push({ key: def.key, value, error: setError(def.key, value) });
 }
 
 writeText('settings-registry.json', `${JSON.stringify({ categories: getCategories(), registry }, null, 2)}\n`);

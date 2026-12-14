@@ -15,6 +15,7 @@ pub mod browser_ext;
 #[cfg(unix)]
 pub mod cli_agent;
 pub mod codemode;
+pub mod companion;
 pub mod credential_redaction;
 pub mod cron_date;
 pub mod data;
@@ -25,6 +26,7 @@ pub mod egress_policy;
 pub mod egress_proxy;
 pub mod environment;
 pub mod filesystem;
+pub mod flow_guard;
 pub mod format;
 pub mod git;
 pub mod github;
@@ -42,11 +44,15 @@ pub mod plan;
 pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
+pub mod remote_fs;
 pub mod repos;
+pub mod run_grants;
+pub mod run_profile;
 pub mod scheduling;
 pub mod scorers;
 pub mod session_level;
 pub mod shell;
+pub mod space_route;
 pub mod spill;
 pub mod task_state;
 pub mod tool_media;
@@ -72,7 +78,10 @@ pub use git::Git;
 pub use github::Github;
 pub use google_workspace::GoogleWorkspace;
 pub use imagegen::ImageGen;
-pub use knowledge::Knowledge;
+pub use knowledge::{
+    BatchEmbedding, FileIndexer, Knowledge, QueryEmbedding, RelevanceDecision, RepoList, Summarize,
+    VisibleRepo,
+};
 pub use mail::Mail;
 pub use microsoft365::Microsoft365;
 pub use monitor::Monitor;
@@ -136,6 +145,33 @@ pub struct ToolContext {
     /// `executionEnvironmentFor(context)` with its vault bindings resolved
     /// (`None`: no environment selected, or a space turn).
     pub environment: Option<environment::ExecutionEnvironment>,
+    /// `egressRoleChain(metadata)`: the spawn chain's roles, root first. A
+    /// call is judged by the egress policy under each of them as well as
+    /// under [`Self::role`]. Fill it with [`egress_role_chain`].
+    pub egress_role_chain: Vec<String>,
+    /// `trigger === 'remote'`: a turn started by a remote (federated) caller.
+    pub remote_trigger: bool,
+    /// `audienceFederated`: the turn's audience includes a federated peer.
+    pub audience_federated: bool,
+    /// `authorizationSource`: what authorized this call (`approval:<id>`,
+    /// `rule`, `execution-environment:<id>`, …); set by the dispatcher.
+    pub authorization_source: Option<String>,
+}
+
+/// `egressRoleChain`: the ancestors' roles under the context metadata's
+/// `egressRoleChain` key (set by the swarm spawner and pipeline/hook
+/// workers), root first; non-string entries are dropped.
+#[must_use]
+pub fn egress_role_chain(metadata: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    metadata
+        .get("egressRoleChain")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| r.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A call that threw in Node.
@@ -206,6 +242,16 @@ pub trait ToolGroup: Send + Sync {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError>;
+    /// `effectiveProfileCall`'s arguments: the call as a run permission
+    /// profile and a run-wide grant see it (the shell resolves its `cwd`).
+    fn profile_args(
+        &self,
+        _name: &str,
+        args: &Map<String, Value>,
+        _ctx: &ToolContext,
+    ) -> Map<String, Value> {
+        args.clone()
+    }
 }
 
 /// `createParameterSchema`: `(name, type, description, required, default)`.

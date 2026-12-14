@@ -13,8 +13,9 @@
 //!
 //! Deliberate differences are checked by Rust-only tests below: a database
 //! error answers `Task query failed.` (known issue #10), `dueToday` ends in
-//! the user's zone, and the unported paths (a space turn, `todos_from_note`
-//! with an embedding model) say so. `todos_from_note` runs against Node
+//! the user's zone, and the unported paths (`todos_from_note` in a space or
+//! with an embedding model, a space turn without the front's state) say so.
+//! Space turns run against Node below (`space_turns_match_node`). `todos_from_note` runs against Node
 //! below, note body and links included. Personal note-line ticks also run against
 //! Node below, including Markdown boundaries and unchanged lines.
 //!
@@ -34,7 +35,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use octipus_api::Tasks;
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, Tasks};
+use octipus_core::config::Env;
 use octipus_tools::{ToolContext, ToolError, ToolGroup, call};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -478,9 +481,18 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
 }
 
 fn node(url: &str, ops: &[Value]) -> Vec<Value> {
+    node_with(url, ops, &[])
+}
+
+/// `node` with extra `--import` preloads, run before the peer.
+fn node_with(url: &str, ops: &[Value], preloads: &[&Path]) -> Vec<Value> {
     let root = common::repo();
     let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
+    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
+    for preload in preloads {
+        cmd.arg("--import").arg(preload);
+    }
+    let out = cmd
         .arg("--import")
         .arg(root.join("scripts/md-loader.mjs"))
         .arg(root.join("rust/crates/octipus-api/tests/tasks-peer.ts"))
@@ -667,6 +679,37 @@ async fn rust_matches_node() {
         std::fs::write(fixture(), format!("{text}\n")).unwrap();
     }
     assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
+}
+
+/// The peer's answer outgrows the 64 KiB pipe buffer and still arrives whole
+/// and parseable before it exits. A preload defers every stdout write by one
+/// event-loop turn, so a peer that exits right after `console.log` loses its
+/// output every time, not only under load (C2 run 20261211T190053Z: "EOF
+/// while parsing a string" at column 8192).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn node_answer_above_pipe_buffer_arrives_whole() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, _) = databases(&url, pool).await;
+    let dir = tempfile::tempdir().unwrap();
+    let defer = dir.path().join("defer-stdout.mjs");
+    std::fs::write(
+        &defer,
+        "const write = process.stdout.write.bind(process.stdout);\n\
+         process.stdout.write = (...args) => { setImmediate(() => write(...args)); return false; };\n",
+    )
+    .unwrap();
+    let ops = vec![json!({ "tool": "__schemas", "args": {}, "ctx": {} }); 64];
+    let answers = node_with(&node_url, &ops, &[&defer]);
+    let bytes = Value::Array(answers.clone()).to_string().len();
+    assert!(
+        bytes > 2 * 65_536,
+        "answer too small to cross the pipe buffer: {bytes}"
+    );
+    assert_eq!(answers.len(), ops.len());
+    let schemas = rust_schemas();
+    for (i, answer) in answers.iter().enumerate() {
+        assert_eq!(answer["result"], schemas, "answer {i} differs");
+    }
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).
@@ -1561,4 +1604,327 @@ async fn a_line_made_here_ticks_when_completed() {
     .unwrap();
     assert!(body.starts_with("- [x] call mum ^todo-"), "{body}");
     assert_eq!(owed, None);
+}
+
+const SPACE: &str = "dddddddd-dddd-4ddd-8ddd-00000000000a";
+const SPACE_TASK: &str = "aaaaaaaa-aaaa-4aaa-8aaa-0000000000a1";
+
+/// A space with U1 as owner and U2 as commenter, and one task U2 raised in it.
+const SPACE_SEED: &str = "INSERT INTO workspaces (id, slug, name, files_dir, kind)
+       VALUES ('dddddddd-dddd-4ddd-8ddd-00000000000a', 'team', 'Team', 'team', 'shared');
+     INSERT INTO workspace_members (workspace_id, user_id, role) VALUES
+       ('dddddddd-dddd-4ddd-8ddd-00000000000a', '11111111-1111-4111-8111-111111111111', 'owner'),
+       ('dddddddd-dddd-4ddd-8ddd-00000000000a', '22222222-2222-4222-8222-222222222222', 'commenter');
+     INSERT INTO tasks (id, user_id, workspace_id, title, created_at, updated_at)
+       VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-0000000000a1', '22222222-2222-4222-8222-222222222222',
+               'dddddddd-dddd-4ddd-8ddd-00000000000a', 'Team chore', '2020-01-01 10:00:00+00', '2020-01-01 10:00:00+00');";
+
+async fn space_test_group(db: &PgPool) -> Arc<dyn ToolGroup> {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::raw_sql(SPACE_SEED).execute(db).await.unwrap();
+    let state = AppState::new(None, &"http://127.0.0.1:9".parse().unwrap(), None)
+        .unwrap()
+        .with_native(Native::new(db.clone(), Env::default()));
+    Arc::new(Tasks::new(db.clone()).with_state(Arc::new(state)))
+}
+
+/// A long-lived group must not retain a turn's stale role or active-account
+/// flag. Every refused call must leave tasks, comments, audit and notices alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn space_tool_rechecks_role_membership_and_account_state() {
+    let (_pg, _url, db) = common::start_pg().await;
+    let group = space_test_group(&db).await;
+    // The supplied role claims owner; the database initially says commenter.
+    let ctx = space_context(&json!({"userId": U2, "space": {"role": "owner"}}));
+    let update = op("update_task", json!({"id": SPACE_TASK, "title": "allowed"}));
+    let before = rows(&db).await;
+    let denied = run_one(Arc::clone(&group), &update, ctx.clone()).await;
+    assert!(
+        denied["result"]["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("commenter")),
+        "{denied}"
+    );
+    assert_eq!(rows(&db).await, before);
+
+    sqlx::query("UPDATE workspace_members SET role = 'editor' WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+        .bind(SPACE).bind(U2).execute(&db).await.unwrap();
+    let allowed = run_one(Arc::clone(&group), &update, ctx.clone()).await;
+    assert_eq!(allowed["result"]["updated"], true, "{allowed}");
+    let title: String = sqlx::query_scalar("SELECT title FROM tasks WHERE id = $1::uuid")
+        .bind(SPACE_TASK)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(title, "allowed");
+    let saved = rows(&db).await;
+
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1::uuid")
+        .bind(U2)
+        .execute(&db)
+        .await
+        .unwrap();
+    let denied = run_one(Arc::clone(&group), &update, ctx.clone()).await;
+    assert_eq!(denied, json!({"error": "Space not found"}));
+    assert_eq!(rows(&db).await, saved);
+    sqlx::query("UPDATE users SET is_active = true WHERE id = $1::uuid")
+        .bind(U2)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(SPACE)
+    .bind(U2)
+    .execute(&db)
+    .await
+    .unwrap();
+    for action in [
+        update,
+        op("list_tasks", json!({})),
+        op(
+            "add_task_comment",
+            json!({"id": SPACE_TASK, "body": "refused"}),
+        ),
+    ] {
+        assert_eq!(
+            run_one(Arc::clone(&group), &action, ctx.clone()).await,
+            json!({"error": "Space not found"})
+        );
+        assert_eq!(rows(&db).await, saved);
+    }
+    db.close().await;
+}
+
+/// An archive during a turn permits reads but refuses every mutation. Invalid
+/// or missing space ids must never fall back to the caller's personal tasks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn space_tool_archive_and_invalid_context_do_not_write_or_leak_personal_tasks() {
+    let (_pg, _url, db) = common::start_pg().await;
+    let group = space_test_group(&db).await;
+    let ctx = space_context(&json!({"userId": U1, "space": {"role": "owner"}}));
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        let answer = run_one(
+            Arc::clone(&group),
+            &op("list_tasks", json!({})),
+            ctx.clone(),
+        )
+        .await;
+        let text = answer.to_string();
+        assert!(text.contains("Team chore"), "{answer}");
+        assert!(!text.contains("Write report"), "{answer}");
+    }
+    eprintln!(
+        "10 isolated shared-space task reads: {:?} (observational)",
+        started.elapsed()
+    );
+    sqlx::query("UPDATE workspaces SET archived_at = now() WHERE id = $1::uuid")
+        .bind(SPACE)
+        .execute(&db)
+        .await
+        .unwrap();
+    let before = rows(&db).await;
+    for action in [
+        op("create_task", json!({"title": "refused"})),
+        op("update_task", json!({"id": SPACE_TASK, "title": "refused"})),
+        op("complete_task", json!({"id": SPACE_TASK})),
+        op("checkout_task", json!({"id": SPACE_TASK})),
+        op(
+            "add_task_comment",
+            json!({"id": SPACE_TASK, "body": "refused"}),
+        ),
+    ] {
+        let answer = run_one(Arc::clone(&group), &action, ctx.clone()).await;
+        let error = answer
+            .get("error")
+            .or_else(|| answer["result"].get("error"));
+        assert!(
+            error
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.to_lowercase().contains("archived")),
+            "{action}: {answer}"
+        );
+        assert_eq!(rows(&db).await, before, "{action}");
+    }
+    let read = run_one(
+        Arc::clone(&group),
+        &op("list_tasks", json!({})),
+        ctx.clone(),
+    )
+    .await;
+    assert!(read.to_string().contains("Team chore"), "{read}");
+    for id in ["", "not-a-uuid", ABSENT, S1] {
+        let mut invalid = ctx.clone();
+        invalid.space.as_mut().unwrap().workspace_id = id.into();
+        let answer = run_one(Arc::clone(&group), &op("list_tasks", json!({})), invalid).await;
+        assert_eq!(answer, json!({"error": "Space not found"}), "{id}");
+    }
+    let unresolved = ToolContext {
+        user_id: U1.into(),
+        in_space: true,
+        ..ToolContext::default()
+    };
+    let answer = run_one(group, &op("list_tasks", json!({})), unresolved).await;
+    assert_eq!(answer, json!({"error": "Space not found"}));
+    assert_eq!(rows(&db).await, before);
+    db.close().await;
+}
+
+fn space_ops() -> Vec<Value> {
+    let ctx = |user: &str, role: &str| json!({ "userId": user, "workspaceId": SPACE, "space": { "workspaceId": SPACE, "role": role } });
+    let (owner, commenter) = (ctx(U1, "owner"), ctx(U2, "commenter"));
+    vec![
+        op_as(owner.clone(), "list_tasks", json!({})),
+        op_as(
+            owner.clone(),
+            "create_task",
+            json!({ "title": "For bob", "assigneeKind": "user", "assigneeRef": U2 }),
+        ),
+        // The next / today views read the space's rows: another member's
+        // task is in them, the caller's personal ones are not.
+        op_as(owner.clone(), "list_tasks", json!({ "view": "next" })),
+        op_as(
+            owner.clone(),
+            "list_tasks",
+            json!({ "view": "next", "category": "none", "limit": 1 }),
+        ),
+        op_as(owner.clone(), "list_tasks", json!({ "view": "today" })),
+        op_as(commenter.clone(), "list_tasks", json!({ "view": "next" })),
+        op_as(
+            owner.clone(),
+            "create_task",
+            json!({ "title": "x", "assigneeKind": "role", "assigneeRef": "pm" }),
+        ),
+        op_as(
+            owner.clone(),
+            "create_task",
+            json!({ "title": "x", "assigneeKind": "user", "assigneeRef": ABSENT }),
+        ),
+        op_as(
+            owner.clone(),
+            "update_task",
+            json!({ "id": SPACE_TASK, "priority": 3 }),
+        ),
+        op_as(
+            owner.clone(),
+            "add_task_comment",
+            json!({ "id": SPACE_TASK, "body": "on it" }),
+        ),
+        op_as(owner.clone(), "checkout_task", json!({ "id": SPACE_TASK })),
+        op_as(owner.clone(), "complete_task", json!({ "id": SPACE_TASK })),
+        op_as(owner.clone(), "list_tasks", json!({ "view": "today" })),
+        op_as(owner, "list_tasks", json!({ "status": "all" })),
+        // A personal turn never reaches the space's tasks.
+        op("update_task", json!({ "id": SPACE_TASK, "title": "mine" })),
+        op_as(
+            commenter.clone(),
+            "create_task",
+            json!({ "title": "not allowed" }),
+        ),
+        op_as(
+            commenter.clone(),
+            "add_task_comment",
+            json!({ "id": SPACE_TASK, "body": "noted" }),
+        ),
+        op_as(
+            commenter.clone(),
+            "update_task",
+            json!({ "id": SPACE_TASK, "title": "no" }),
+        ),
+        op_as(commenter, "list_tasks", json!({ "status": "all" })),
+    ]
+}
+
+fn space_context(ctx: &Value) -> ToolContext {
+    let mut c = context(ctx);
+    if let Some(space) = ctx.get("space") {
+        c.in_space = true;
+        c.workspace_id = Some(SPACE.into());
+        c.space = Some(octipus_tools::environment::SpaceRun {
+            workspace_id: SPACE.into(),
+            may_write: matches!(space["role"].as_str(), Some("owner" | "editor")),
+            ..Default::default()
+        });
+    }
+    c
+}
+
+/// A turn in a shared space: the space's `TaskRepo` scope (role rights,
+/// member assignees, the assignee's notice) equals Node's, answers and rows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn space_turns_match_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    for side in [&node_url, &rust_url] {
+        let db = PgPool::connect(side).await.unwrap();
+        sqlx::raw_sql(SPACE_SEED).execute(&db).await.unwrap();
+        db.close().await;
+    }
+    let ops = space_ops();
+    let node_answers = node(&node_url, &ops);
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let got = snapshot(node_answers, rows(&node_db).await);
+
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    let state = AppState::new(None, &"http://127.0.0.1:9".parse().unwrap(), None)
+        .unwrap()
+        .with_native(Native::new(rust_db.clone(), Env::default()));
+    let group: Arc<dyn ToolGroup> =
+        Arc::new(Tasks::new(rust_db.clone()).with_state(Arc::new(state)));
+    let mut answers = Vec::new();
+    for op in &ops {
+        answers.push(run_one(Arc::clone(&group), op, space_context(&op["ctx"])).await);
+    }
+    let rust_got = snapshot(answers, rows(&rust_db).await);
+    // The space's next view holds another member's task and no personal one.
+    let next = got["answers"][2].to_string();
+    assert!(
+        next.contains("Team chore") && next.contains("For bob") && !next.contains("error"),
+        "{next}"
+    );
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(
+            rust_got["answers"][i], got["answers"][i],
+            "op {i} differs from Node: {op}"
+        );
+    }
+    for table in got["rows"].as_object().unwrap().keys() {
+        assert_eq!(
+            rust_got["rows"][table], got["rows"][table],
+            "the {table} rows differ"
+        );
+    }
+    // The ops above wrote: an assignee notice, a comment each, a completion.
+    assert!(
+        got["rows"]["notifications"]
+            .to_string()
+            .contains("task_assigned"),
+        "{}",
+        got["rows"]["notifications"]
+    );
+    // A space turn without the front's state stays Node's; so does todos_from_note in a space.
+    let plain: Arc<dyn ToolGroup> = Arc::new(Tasks::new(rust_db.clone()));
+    for (g, tool) in [(&plain, "list_tasks"), (&group, "todos_from_note")] {
+        let op = op_as(
+            json!({ "userId": U1, "space": { "role": "owner" } }),
+            tool,
+            json!({ "noteId": N1 }),
+        );
+        let ctx = space_context(&op["ctx"]);
+        let g = Arc::clone(g);
+        let args = op["args"].as_object().cloned().unwrap();
+        let tool = tool.to_owned();
+        let refused = tokio::task::spawn_blocking(move || call(g.as_ref(), &tool, &args, &ctx))
+            .await
+            .unwrap();
+        assert!(
+            matches!(refused, Err(ToolError::NotExecuted(_))),
+            "{refused:?}"
+        );
+    }
 }

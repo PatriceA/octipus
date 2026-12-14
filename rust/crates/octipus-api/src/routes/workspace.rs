@@ -121,7 +121,7 @@ fn native(state: &AppState) -> Result<&Native, Failure> {
         .ok_or_else(|| Failure::internal("native route without a database"))
 }
 
-async fn config_paths(native: &Native) -> Result<Paths, Failure> {
+pub(crate) async fn config_paths(native: &Native) -> Result<Paths, Failure> {
     let snap = native
         .settings()
         .current()

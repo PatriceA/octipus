@@ -204,9 +204,8 @@ async fn open_addr(addr: SocketAddr, token: &str, got: &mut Vec<Value>) -> Ws {
                "clientType": "webchat", "clientVersion": "1.0.0"}),
     )
     .await;
-    // Node checks the session token asynchronously and answers a frame that
-    // arrives before `auth_ok` with AUTH_REQUIRED (seen under full-gate
-    // load), so subscribe only once authenticated, as a real client does.
+    // Node answers any frame that arrives while its session lookup is still
+    // running with AUTH_REQUIRED, so a live Node peer needs auth_ok first.
     until(&mut ws, got, |v| v["type"] == "auth_ok").await;
     send(&mut ws, json!({"type": "subscribe", "patterns": ["*"]})).await;
     until(&mut ws, got, |v| v["type"] == "permission.pending").await;

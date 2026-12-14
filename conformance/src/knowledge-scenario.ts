@@ -12,11 +12,14 @@
  * is configured here: readiness says so, stats, search and index answer 409),
  * then the same reads with the fake provider's embedding model bound
  * (readiness probes it, stats count, search in every mode, scope and repo
- * filter; undone afterwards, see `withEmbeddingModel`) and the writes that
+ * filter, successful filtering on known repositories, see `withKnownRepos`; undone afterwards, see
+ * `withEmbeddingModel`) and the writes that
  * stay with Node (delete, cleanup dry run and real run).
  *
  * Runs after skills-native; last, so its writes change no earlier recording.
  */
+import { mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { APIClient } from '../../scripts/e2e/client.ts';
 import { fixtures } from '../../scripts/e2e/fixtures.ts';
 import { fakeEmbedder } from '../../src/test-helpers/fake-embedding.ts';
@@ -261,6 +264,48 @@ export async function testKnowledgeNative(runner: TestRunner, _client: APIClient
       const n = dbValue(`SELECT count(*) FROM audit_log WHERE action = 'knowledge_install_access' AND details->>'op' IN ('stats', 'search') AND user_id = ${ADMIN}::text`);
       check(n === '2', `audit rows: ${n}`);
     });
+
+    await withKnownRepos(runner, async () => {
+      // ── repo filter: known repositories of the requester narrow every mode; another owner's never leak ──
+      const repoHits = (want: string[]) => (s: number, d: Body) => {
+        const results = (d.results ?? []) as Array<{ id: string; repoId: string | null }>;
+        return s === 200 && results.length > 0
+          && results.every((r) => want.includes(r.repoId ?? '') && !BOB_REPO_ROWS.includes(r.id))
+          && want.every((id) => results.some((r) => r.repoId === id));
+      };
+      const repoQuery = 'repository guide';
+      await search('one known repo, keyword', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A] }, repoHits([REPO_A]));
+      await search('one known repo, semantic', { query: repoQuery, mode: 'semantic', minSimilarity: 0, repoIds: [REPO_A] }, repoHits([REPO_A]));
+      await search('one known repo, hybrid', { query: repoQuery, minSimilarity: 0, repoIds: [REPO_A] }, repoHits([REPO_A]));
+      await search('one known repo, other repo', { query: repoQuery, mode: 'keyword', repoIds: [REPO_B] }, repoHits([REPO_B]));
+      await search('two known repos, keyword', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A, REPO_B] }, repoHits([REPO_A, REPO_B]));
+      await search('two known repos, semantic', { query: repoQuery, mode: 'semantic', minSimilarity: 0, repoIds: [REPO_B, REPO_A] }, repoHits([REPO_A, REPO_B]));
+      await search('two known repos, hybrid', { query: repoQuery, minSimilarity: 0, repoIds: [REPO_A, REPO_B] }, repoHits([REPO_A, REPO_B]));
+      await search('known repo twice', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A, REPO_A] }, repoHits([REPO_A]));
+      // Without a selection every known repo and the rows outside any repo are candidates; another owner's rows never.
+      await search('known repos, no selection', { query: repoQuery, mode: 'keyword', limit: 20 }, (s, d) => {
+        const results = d.results as Array<{ id: string; repoId: string | null }>;
+        return s === 200 && results.some((r) => r.repoId === REPO_A) && results.some((r) => r.repoId === REPO_B)
+          && !results.some((r) => BOB_REPO_ROWS.includes(r.id));
+      });
+      await search('another owner\'s repo', { query: repoQuery, repoIds: [BOB_REPO] }, is(400));
+      await search('known and foreign repo', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A, BOB_REPO] }, is(400));
+      await search('known and unknown repo', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A, MISSING] }, is(400));
+      await search('repo id not a uuid', { query: repoQuery, mode: 'keyword', repoIds: ['not-a-uuid'] }, is(400));
+      // The install scope reads every owner's rows; the repo boundary is still the admin's own registry.
+      await search('one known repo, install scope', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A] }, (s, d) =>
+        s === 200 && (d.results as Array<{ repoId: string }>).every((r) => r.repoId === REPO_A), '?scope=install');
+      await search('another owner\'s repo, install scope', { query: repoQuery, repoIds: [BOB_REPO] }, is(400), '?scope=install');
+      // The registry is per personal workspace (its files root): another workspace and a space know none of these.
+      await search('known repo, another personal workspace', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A] }, is(400), '', { 'X-Octipus-Workspace': KB_WS });
+      await search('known repo, space', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A] }, is(400), '', space);
+      await search('no repo ids, space', { query: repoQuery, mode: 'keyword', repoIds: [] }, is(200), '', space);
+      await bob('embedding: search, own repo', 'POST', '/knowledge/search', { query: repoQuery, mode: 'keyword', repoIds: [BOB_REPO] }, (s, d) => {
+        const results = d.results as Array<{ id: string; repoId: string }>;
+        return s === 200 && results.length === 1 && results[0].id === BOB_REPO_DOC;
+      });
+      await bob('embedding: search, the admin\'s repo', 'POST', '/knowledge/search', { query: repoQuery, mode: 'keyword', repoIds: [REPO_A] }, is(400));
+    });
   });
 
   // ── writes: stay with Node ──
@@ -300,6 +345,66 @@ export async function settle(sample: () => string | null, { stableRounds = 3, tr
 function dbValue(sql: string): string {
   return scenarioPsql(['-At', '-c', sql]).trim();
 }
+const REPO_A = '9b9b9b9b-9b9b-4b9b-8b9b-9b9b9b9b9b9b';
+const REPO_B = '9c9c9c9c-9c9c-4c9c-8c9c-9c9c9c9c9c9c';
+const BOB_REPO = '9d9d9d9d-9d9d-4d9d-8d9d-9d9d9d9d9d9d';
+const REPO_A_DOC = '9e9e9e9e-9e9e-4e9e-8e9e-9e9e9e9e9e9e';
+const REPO_B_DOC = '9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f';
+const BOB_REPO_DOC = 'a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a0';
+/** Bob's chunk tagged with the admin's repo A: the owner scope, not the repo id, keeps it from the admin. */
+const BOB_IN_A = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+const BOB_REPO_ROWS = [BOB_REPO_DOC, BOB_IN_A];
+
+/**
+ * Run `body` with two repositories the admin's registry knows (`workspace_repos` rows whose roots are
+ * repositories under the admin's personal files root, so `loadRepoGraph` keeps them), one of Bob's under
+ * his, and chunks tagged with each. Inside `withEmbeddingModel`: its restore deletes the chunks; the rows
+ * and directories are removed here, so no later recording sees them.
+ */
+async function withKnownRepos(runner: TestRunner, body: () => Promise<void>): Promise<void> {
+  const work = process.env.CONFORMANCE_WORK ?? '';
+  const embed = fakeEmbedder();
+  const dirs: string[] = [];
+  /** A repository root (a `.git` directory) under `owner`'s default personal workspace files root. */
+  const repoDir = (owner: string, name: string): string => {
+    const filesDir = dbValue(`SELECT files_dir FROM workspaces WHERE user_id = ${owner} AND is_default AND kind = 'personal'`);
+    const ownerId = dbValue(`SELECT ${owner}::text`);
+    check(filesDir !== '' && ownerId !== '', `no default workspace for ${owner}`);
+    const dir = join(work, 'workspace', 'users', ownerId, 'workspaces', filesDir, 'files', name);
+    mkdirSync(join(dir, '.git'), { recursive: true });
+    dirs.push(dir);
+    return realpathSync(dir);
+  };
+  const chunk = (id: string, user: string, repo: string, sourceId: string, content: string) =>
+    `INSERT INTO embeddings (id, user_id, workspace_id, repo_id, purpose, source_id, content, model, embedding, content_sha256, embedding_version, metadata, last_verified_at, created_at)
+      VALUES ('${id}', ${user}, NULL, '${repo}', 'document', '${sourceId}', '${content}', 'fake-embed', '[${embed(content).join(',')}]', md5('${content}'), 'conf-v1', '{}', now(), '2026-01-01T17:00:00Z');`;
+  await runner.test('seed known repositories', async () => {
+    check(work !== '', 'CONFORMANCE_WORK is not set');
+    const bob = `'${BOB}'::uuid`;
+    const a = repoDir(ADMIN, 'conf-kb-alpha');
+    const b = repoDir(ADMIN, 'conf-kb-beta');
+    const own = repoDir(bob, 'conf-kb-bob');
+    seedSql(`
+      INSERT INTO workspace_repos (id, user_id, name, root_path) VALUES
+        ('${REPO_A}', ${ADMIN}, 'conf-kb-alpha', '${a}'),
+        ('${REPO_B}', ${ADMIN}, 'conf-kb-beta', '${b}'),
+        ('${BOB_REPO}', ${bob}, 'conf-kb-bob', '${own}');
+      ${chunk(REPO_A_DOC, ADMIN, REPO_A, '/conf/kb/alpha/README.md', 'Repository alpha guide for the parser.')}
+      ${chunk(REPO_B_DOC, ADMIN, REPO_B, '/conf/kb/beta/README.md', 'Repository beta guide for the renderer.')}
+      ${chunk(BOB_REPO_DOC, bob, BOB_REPO, '/conf/kb/bob/README.md', 'Repository guide Bob keeps.')}
+      ${chunk(BOB_IN_A, bob, REPO_A, '/conf/kb/bob/alpha.md', 'Repository alpha guide Bob copied.')}
+    `);
+  });
+  try {
+    await body();
+  } finally {
+    await runner.test('remove known repositories', async () => {
+      seedSql(`DELETE FROM workspace_repos WHERE id IN ('${REPO_A}', '${REPO_B}', '${BOB_REPO}');`);
+      for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+    });
+  }
+}
+
 /** An Ollama row (the fake provider at OLLAMA_URL): the bootstrap custom-openai provider has no embeddings. */
 const EMBED_MODEL = 'conf-kb-embed';
 const EMBED_MODEL_ID = '9a9a9a9a-9a9a-4a9a-8a9a-9a9a9a9a9a9a';

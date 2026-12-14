@@ -40,6 +40,7 @@ use crate::git::js_string;
 use crate::permissions::{Level, Permission};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
 
+pub mod connect;
 pub mod pg;
 pub use pg::PgMail;
 

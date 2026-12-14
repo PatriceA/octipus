@@ -172,6 +172,6 @@ for (const op of ops) {
       throw new Error(`unknown op ${String(op.fn)}`);
   }
 }
-process.stdout.write(JSON.stringify(out));
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+// Exit only once the answer is flushed: a piped stdout drops what is still
+// queued past the first pipe-full when process.exit runs.
+process.stdout.write(`${JSON.stringify(out)}\n`, () => process.exit(0));

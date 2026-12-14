@@ -124,6 +124,4 @@ async function pure() {
 }
 
 const result = mode === 'turns' ? await turns() : mode === 'stats' ? await stats() : await pure();
-console.log(JSON.stringify(result));
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0));

@@ -26,13 +26,12 @@ const [mode, input] = process.argv.slice(2);
 
 if (mode === 'eval') {
   const corpus = JSON.parse(input) as { cases: Array<{ policy: unknown; subject: never; target: never; resolved?: string[] }>; hosts: string[]; addresses: string[] };
-  console.log(JSON.stringify({
+  const answer = JSON.stringify({
     decisions: corpus.cases.map((c) => evaluateEgress(egressPolicySchema.parse(c.policy), c.subject, c.target, c.resolved)),
     hosts: corpus.hosts.map((h) => canonicalHost(h)),
     addresses: corpus.addresses.map((a) => canonicalAddress(a)),
-  }));
-  // Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-  await new Promise<void>((done) => process.stdout.write('', () => done()));
+  });
+  await new Promise((resolve) => process.stdout.write(`${answer}\n`, resolve));
   process.exit(0);
 }
 
@@ -57,7 +56,7 @@ for (let i = 0; i < 100; i++) {
   if (rows[0]?.n >= want) break;
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
-console.log(JSON.stringify(messages));
+// A piped stdout write is async: wait for it before process.exit truncates it.
+await new Promise((resolve) => process.stdout.write(`${JSON.stringify(messages)}\n`, resolve));
 await closeDb();
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+process.exit(0);

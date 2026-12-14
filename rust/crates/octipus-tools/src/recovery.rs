@@ -394,8 +394,7 @@ async fn review_pending(
         let decision = route_approval(
             db,
             caller,
-            "action_recovery",
-            "retry",
+            &crate::middleware::ApprovalCall::bare("action_recovery", "retry"),
             Level::Ask,
             None,
             None,
@@ -406,9 +405,6 @@ async fn review_pending(
                 "Previous tool actions have uncertain outcomes. Check external state and obtain recovery approval before another mutation. {}",
                 describe(&conflicting)
             )));
-        }
-        if !crate::approval::promptable(caller) {
-            return Err(DispatchError::Failed(ASK_NOT_NATIVE.into()));
         }
         ask_person(db, caller, &conflicting, &ids, next_tool).await?;
     }
@@ -449,11 +445,6 @@ async fn ask_person(
         .await
         .map_err(|e| db_failure(&e))
 }
-
-/// An attended pipeline call that would wait for a person: its run-profile
-/// grants are not native yet.
-pub(crate) const ASK_NOT_NATIVE: &str =
-    "This call needs an approval prompt, which this server cannot show yet. Nothing was run.";
 
 async fn uuid_v4(db: &PgPool) -> Result<String, sqlx::Error> {
     sqlx::query_scalar("SELECT gen_random_uuid()::text")

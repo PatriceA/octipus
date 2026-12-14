@@ -79,6 +79,9 @@ pub struct ExecOptions {
     pub extra_read_only: Vec<String>,
     /// `approvedCliRuntimes()` (mounted into the sandbox).
     pub cli_runtimes: Vec<CliRuntime>,
+    /// Run before the command inside the sandbox: the egress bridge
+    /// launcher (`bridgedArgv`, [`super::bridge::bridged_prefix`]).
+    pub argv_prefix: Vec<String>,
 }
 
 /// `ShellExecResult`.
@@ -301,6 +304,12 @@ fn prepare_launch(
     let cwd = approved_cwd(cwd, options)?;
     assert_cwd(&cwd)?;
     let ssh_agent = ssh_agent_for(options)?;
+    let base_argv = options
+        .argv_prefix
+        .iter()
+        .cloned()
+        .chain(base_argv)
+        .collect();
     let wrap = sandbox::wrap_command(
         base_argv,
         &WrapOptions {

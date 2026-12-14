@@ -1,0 +1,1145 @@
+{
+  "out": [
+    {
+      "value": [
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": "4",
+          "s": "open",
+          "n": -2.0,
+          "t": "item10"
+        },
+        {
+          "id": 5.0,
+          "s": "open",
+          "t": "item9"
+        }
+      ]
+    },
+    {
+      "value": [
+        {
+          "id": 2.0,
+          "s": "closed",
+          "n": 1.5
+        },
+        {
+          "id": 3.0,
+          "n": 10.0,
+          "t": "Bug"
+        },
+        null,
+        "loose"
+      ]
+    },
+    {
+      "value": [
+        {
+          "id": 3.0,
+          "n": 10.0,
+          "t": "Bug"
+        },
+        null,
+        "loose"
+      ]
+    },
+    {
+      "value": [
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": 3.0,
+          "n": 10.0,
+          "t": "Bug"
+        }
+      ]
+    },
+    {
+      "value": []
+    },
+    {
+      "value": [
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": "4",
+          "s": "open",
+          "n": -2.0,
+          "t": "item10"
+        }
+      ]
+    },
+    {
+      "value": [
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        }
+      ]
+    },
+    {
+      "value": []
+    },
+    {
+      "error": "art_transform_filter: unknown op \"like\" (use eq|neq|in|gt|lt|contains)"
+    },
+    {
+      "error": "art_transform_filter: unknown op \"undefined\" (use eq|neq|in|gt|lt|contains)"
+    },
+    {
+      "error": "art_transform_filter: `where.field` is required"
+    },
+    {
+      "value": [
+        {
+          "id": 5.0,
+          "s": "open",
+          "t": "item9"
+        },
+        null,
+        "loose",
+        {
+          "id": "4",
+          "s": "open",
+          "n": -2.0,
+          "t": "item10"
+        },
+        {
+          "id": 2.0,
+          "s": "closed",
+          "n": 1.5
+        },
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": 3.0,
+          "n": 10.0,
+          "t": "Bug"
+        }
+      ]
+    },
+    {
+      "value": [
+        {
+          "id": 3.0,
+          "n": 10.0,
+          "t": "Bug"
+        },
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": 2.0,
+          "s": "closed",
+          "n": 1.5
+        },
+        {
+          "id": "4",
+          "s": "open",
+          "n": -2.0,
+          "t": "item10"
+        },
+        {
+          "id": 5.0,
+          "s": "open",
+          "t": "item9"
+        },
+        null,
+        "loose"
+      ]
+    },
+    {
+      "value": [
+        {
+          "id": 2.0,
+          "s": "closed",
+          "n": 1.5
+        },
+        null,
+        "loose",
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": 3.0,
+          "n": 10.0,
+          "t": "Bug"
+        },
+        {
+          "id": "4",
+          "s": "open",
+          "n": -2.0,
+          "t": "item10"
+        },
+        {
+          "id": 5.0,
+          "s": "open",
+          "t": "item9"
+        }
+      ]
+    },
+    {
+      "value": [
+        {
+          "id": 5.0,
+          "s": "open",
+          "t": "item9"
+        },
+        {
+          "id": "4",
+          "s": "open",
+          "n": -2.0,
+          "t": "item10"
+        },
+        {
+          "id": 3.0,
+          "n": 10.0,
+          "t": "Bug"
+        },
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": 2.0,
+          "s": "closed",
+          "n": 1.5
+        },
+        null,
+        "loose"
+      ]
+    },
+    {
+      "error": "art_transform_sort: `by` is required"
+    },
+    {
+      "value": [
+        {
+          "id": 1.0,
+          "s": "open",
+          "n": 3.0,
+          "t": "a bug",
+          "tags": [
+            "x"
+          ]
+        },
+        {
+          "id": 2.0,
+          "s": "closed",
+          "n": 1.5
+        }
+      ]
+    },
+    {
+      "error": "art_transform_top_n: `n` must be a positive number"
+    },
+    {
+      "error": "art_transform_top_n: `n` must be a positive number"
+    },
+    {
+      "value": "a bug"
+    },
+    {
+      "undefined": true
+    },
+    {
+      "error": "art_transform_jsonpath: missing `path`"
+    },
+    {
+      "value": [
+        {
+          "key": "open",
+          "count": 3.0
+        },
+        {
+          "key": "closed",
+          "count": 1.0
+        }
+      ]
+    },
+    {
+      "value": [
+        {
+          "key": "x",
+          "count": 1.0
+        }
+      ]
+    },
+    {
+      "value": [
+        {
+          "key": "a bug",
+          "count": 1.0
+        },
+        {
+          "key": "Bug",
+          "count": 1.0
+        },
+        {
+          "key": "item10",
+          "count": 1.0
+        },
+        {
+          "key": "item9",
+          "count": 1.0
+        }
+      ]
+    },
+    {
+      "value": {
+        "added": [
+          {
+            "id": 1.0,
+            "s": "open",
+            "n": 3.0,
+            "t": "a bug",
+            "tags": [
+              "x"
+            ]
+          },
+          {
+            "id": 2.0,
+            "s": "closed",
+            "n": 1.5
+          },
+          {
+            "id": 3.0,
+            "n": 10.0,
+            "t": "Bug"
+          },
+          {
+            "id": "4",
+            "s": "open",
+            "n": -2.0,
+            "t": "item10"
+          },
+          {
+            "id": 5.0,
+            "s": "open",
+            "t": "item9"
+          },
+          null,
+          "loose"
+        ],
+        "removed": [],
+        "changed": [],
+        "unchanged": [],
+        "hasPrevious": false
+      }
+    },
+    {
+      "error": "art_transform_sort: input must be an array"
+    },
+    {
+      "value": [
+        {
+          "key": "_",
+          "count": 1.0
+        },
+        {
+          "key": "10",
+          "count": 1.0
+        },
+        {
+          "key": "2",
+          "count": 1.0
+        },
+        {
+          "key": "9",
+          "count": 1.0
+        },
+        {
+          "key": "a",
+          "count": 1.0
+        },
+        {
+          "key": "b",
+          "count": 1.0
+        },
+        {
+          "key": "B",
+          "count": 1.0
+        },
+        {
+          "key": "e",
+          "count": 1.0
+        },
+        {
+          "key": "é",
+          "count": 1.0
+        },
+        {
+          "key": "f",
+          "count": 1.0
+        }
+      ]
+    },
+    {
+      "value": {
+        "added": [
+          {
+            "id": 4.0,
+            "v": "dup"
+          }
+        ],
+        "removed": [
+          {
+            "id": 3.0
+          }
+        ],
+        "changed": [
+          {
+            "before": {
+              "id": 2.0,
+              "v": "b"
+            },
+            "after": {
+              "id": 2.0,
+              "v": "B"
+            }
+          }
+        ],
+        "unchanged": [
+          {
+            "id": 1.0,
+            "v": "a"
+          },
+          {
+            "id": {
+              "o": 1.0
+            },
+            "v": 1.0
+          }
+        ],
+        "hasPrevious": true
+      }
+    },
+    {
+      "value": {
+        "added": [],
+        "removed": [],
+        "changed": [
+          {
+            "before": {
+              "meta": {
+                "id": "y"
+              },
+              "v": 3.0
+            },
+            "after": {
+              "meta": {
+                "id": "y"
+              },
+              "v": 2.0
+            }
+          }
+        ],
+        "hasPrevious": true
+      }
+    },
+    {
+      "html": "<div class=\"aw-table-wrap\"><table class=\"aw-table\"><thead><tr><th>First Name</th><th>N</th><th>O</th><th>L</th></tr></thead><tbody><tr><td>A&lt;b&gt;</td><td>1.5</td><td>[object Object]</td><td>1,,2</td></tr><tr><td></td><td></td><td></td><td></td></tr></tbody></table></div>",
+      "css": "\n.aw-table-wrap { overflow-x: auto; border: 1px solid #e5e7eb; border-radius: 6px; }\n.aw-table { width: 100%; border-collapse: collapse; font: 14px/1.4 system-ui, sans-serif; }\n.aw-table th, .aw-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #f3f4f6; }\n.aw-table thead th { background: #f9fafb; position: sticky; top: 0; font-weight: 600; }\n.aw-table tbody tr:hover { background: #f9fafb; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<div class=\"aw-table-wrap\"><table class=\"aw-table\"><thead><tr><th>Á &amp; B</th><th>7</th><th>Y Z</th></tr></thead><tbody><tr><td>1</td><td></td><td></td></tr></tbody></table></div>",
+      "css": "\n.aw-table-wrap { overflow-x: auto; border: 1px solid #e5e7eb; border-radius: 6px; }\n.aw-table { width: 100%; border-collapse: collapse; font: 14px/1.4 system-ui, sans-serif; }\n.aw-table th, .aw-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #f3f4f6; }\n.aw-table thead th { background: #f9fafb; position: sticky; top: 0; font-weight: 600; }\n.aw-table tbody tr:hover { background: #f9fafb; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<p class=\"aw-empty\">42</p>"
+    },
+    {
+      "html": "<p class=\"aw-empty\">No rows.</p>"
+    },
+    {
+      "html": "<ul class=\"aw-list\"><li><a href=\"https://e.test/?a=1&amp;b=&quot;2&quot;\" class=\"aw-list-title\">T&lt;</a><div class=\"aw-list-meta\">0</div><p class=\"aw-list-summary\">S</p></li><li><span class=\"aw-list-title\">5</span></li></ul>",
+      "css": "\n.aw-list { list-style: none; padding: 0; margin: 0; font: 14px/1.5 system-ui, sans-serif; }\n.aw-list li { padding: 12px 0; border-bottom: 1px solid #f3f4f6; }\n.aw-list-title { font-weight: 600; color: #111827; text-decoration: none; }\n.aw-list-title:hover { text-decoration: underline; }\n.aw-list-meta { font-size: 12px; color: #6b7280; margin-top: 2px; }\n.aw-list-summary { margin: 6px 0 0; color: #374151; }\n"
+    },
+    {
+      "html": "<ul class=\"aw-list\"><li><a href=\"/u\" class=\"aw-list-title\">H</a><p class=\"aw-list-summary\">D</p></li></ul>",
+      "css": "\n.aw-list { list-style: none; padding: 0; margin: 0; font: 14px/1.5 system-ui, sans-serif; }\n.aw-list li { padding: 12px 0; border-bottom: 1px solid #f3f4f6; }\n.aw-list-title { font-weight: 600; color: #111827; text-decoration: none; }\n.aw-list-title:hover { text-decoration: underline; }\n.aw-list-meta { font-size: 12px; color: #6b7280; margin-top: 2px; }\n.aw-list-summary { margin: 6px 0 0; color: #374151; }\n"
+    },
+    {
+      "html": "<p class=\"aw-empty\">Nothing here yet.</p>"
+    },
+    {
+      "html": "<div class=\"aw-kpi\"><div class=\"aw-kpi-value\">1235</div></div>",
+      "css": "\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n"
+    },
+    {
+      "html": "<div class=\"aw-kpi\"><div class=\"aw-kpi-value\">2.35<span class=\"aw-kpi-unit\">%</span></div><div class=\"aw-kpi-delta pos\">+4</div><div class=\"aw-kpi-label\">Rate</div></div>",
+      "css": "\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n"
+    },
+    {
+      "html": "<div class=\"aw-kpi\"><div class=\"aw-kpi-value\">n/a</div><div class=\"aw-kpi-delta neg\">-3</div></div>",
+      "css": "\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n"
+    },
+    {
+      "html": "<div class=\"aw-kpi\"><div class=\"aw-kpi-value\">1</div></div>",
+      "css": "\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n"
+    },
+    {
+      "html": "<div class=\"aw-kpi\"><div class=\"aw-kpi-value\">1.00</div></div>",
+      "css": "\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n"
+    },
+    {
+      "error": "toFixed() digits argument must be between 0 and 100"
+    },
+    {
+      "html": "<div class=\"aw-kpi\"><div class=\"aw-kpi-value\"></div></div>",
+      "css": "\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n"
+    },
+    {
+      "html": "<div class=\"aw-json\"><details class=\"aw-json-node\" open><summary>{7}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">2:</span> <details class=\"aw-json-node\"><summary>Array(2)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <span class=\"aw-json-num\">1</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">1:</span> <details class=\"aw-json-node\"><summary>Array(1)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <span class=\"aw-json-num\">2</span></div></details></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">s:</span> <span class=\"aw-json-str\">\"x&lt;\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">1e+21</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">b:</span> <span class=\"aw-json-bool\">false</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">z:</span> <span class=\"aw-json-null\">null</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">a:</span> <span class=\"aw-json-empty\">[]</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">o:</span> <span class=\"aw-json-empty\">{}</span></div></details></div>",
+      "css": "\n.aw-json { font: 13px/1.5 ui-monospace, monospace; color: #1f2937; }\n.aw-json-node { margin-left: 0; }\n.aw-json-node summary { cursor: pointer; color: #6b7280; }\n.aw-json-row { margin-left: 16px; }\n.aw-json-key { color: #6b7280; }\n.aw-json-str { color: #047857; }\n.aw-json-num { color: #1d4ed8; }\n.aw-json-bool { color: #b91c1c; }\n.aw-json-null, .aw-json-empty { color: #9ca3af; font-style: italic; }\n"
+    },
+    {
+      "html": "<div class=\"aw-json\"><span class=\"aw-json-unknown\">undefined</span></div>",
+      "css": "\n.aw-json { font: 13px/1.5 ui-monospace, monospace; color: #1f2937; }\n.aw-json-node { margin-left: 0; }\n.aw-json-node summary { cursor: pointer; color: #6b7280; }\n.aw-json-row { margin-left: 16px; }\n.aw-json-key { color: #6b7280; }\n.aw-json-str { color: #047857; }\n.aw-json-num { color: #1d4ed8; }\n.aw-json-bool { color: #b91c1c; }\n.aw-json-null, .aw-json-empty { color: #9ca3af; font-style: italic; }\n"
+    },
+    {
+      "html": "<figure class=\"aw-mermaid\"><pre data-mermaid=\"true\">graph TD\n  A--&gt;B &amp; C</pre><figcaption class=\"aw-mermaid-caption\">&lt;cap&gt;</figcaption></figure>",
+      "css": "\n.aw-mermaid { margin: 0; padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fafafa; }\n.aw-mermaid pre { font: 12px/1.4 ui-monospace, monospace; white-space: pre; overflow-x: auto; margin: 0; color: #1f2937; }\n.aw-mermaid-caption { font: 13px/1.4 system-ui, sans-serif; color: #6b7280; margin-top: 8px; text-align: center; }\n"
+    },
+    {
+      "error": "art_widget_mermaid: `source` is required"
+    },
+    {
+      "html": "<div class=\"aw-md\"><h1>Title <em>x</em></h1>\n<ul><li>one</li><li>two <strong>b</strong></li></ul>\n<pre><code>let a = &lt;b&gt;;</code></pre>\n<h3><a href=\"mailto:a@b.c\">ok</a> [no](ftp://x) <code>c</code> <em>i</em></h3>\n<pre><code>unclosed</code></pre></div>",
+      "css": "\n.aw-md { font: 14px/1.6 system-ui, sans-serif; color: #1f2937; }\n.aw-md h1, .aw-md h2, .aw-md h3, .aw-md h4 { margin: 16px 0 8px; line-height: 1.2; }\n.aw-md h1 { font-size: 24px; }\n.aw-md h2 { font-size: 20px; }\n.aw-md h3 { font-size: 17px; }\n.aw-md p { margin: 0 0 8px; }\n.aw-md ul { padding-left: 20px; margin: 8px 0; }\n.aw-md code { background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 13px; font-family: ui-monospace, monospace; }\n.aw-md pre { background: #1f2937; color: #e5e7eb; padding: 12px; border-radius: 6px; overflow-x: auto; }\n.aw-md pre code { background: none; padding: 0; color: inherit; }\n.aw-md a { color: #2563eb; }\n"
+    },
+    {
+      "html": "<div class=\"aw-md\"><p>42</p></div>",
+      "css": "\n.aw-md { font: 14px/1.6 system-ui, sans-serif; color: #1f2937; }\n.aw-md h1, .aw-md h2, .aw-md h3, .aw-md h4 { margin: 16px 0 8px; line-height: 1.2; }\n.aw-md h1 { font-size: 24px; }\n.aw-md h2 { font-size: 20px; }\n.aw-md h3 { font-size: 17px; }\n.aw-md p { margin: 0 0 8px; }\n.aw-md ul { padding-left: 20px; margin: 8px 0; }\n.aw-md code { background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 13px; font-family: ui-monospace, monospace; }\n.aw-md pre { background: #1f2937; color: #e5e7eb; padding: 12px; border-radius: 6px; overflow-x: auto; }\n.aw-md pre code { background: none; padding: 0; color: inherit; }\n.aw-md a { color: #2563eb; }\n"
+    },
+    {
+      "html": "<div class=\"aw-bar\"><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">b</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:100%\"></div></div>\n          <div class=\"aw-bar-value\">7</div>\n        </div><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">a</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:43%\"></div></div>\n          <div class=\"aw-bar-value\">3</div>\n        </div><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">c</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:2%\"></div></div>\n          <div class=\"aw-bar-value\">-1</div>\n        </div></div>",
+      "css": "\n.aw-bar { display: flex; flex-direction: column; gap: 6px; font: 13px/1.4 system-ui, sans-serif; }\n.aw-bar-row { display: grid; grid-template-columns: minmax(80px, 160px) 1fr 60px; gap: 12px; align-items: center; }\n.aw-bar-key { color: #374151; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.aw-bar-track { background: #f3f4f6; border-radius: 4px; height: 14px; overflow: hidden; }\n.aw-bar-fill { background: linear-gradient(90deg, #6366f1, #818cf8); height: 100%; border-radius: 4px; }\n.aw-bar-value { text-align: right; color: #6b7280; font-variant-numeric: tabular-nums; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<div class=\"aw-bar\"><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">a</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:40%\"></div></div>\n          <div class=\"aw-bar-value\">0.4</div>\n        </div></div>",
+      "css": "\n.aw-bar { display: flex; flex-direction: column; gap: 6px; font: 13px/1.4 system-ui, sans-serif; }\n.aw-bar-row { display: grid; grid-template-columns: minmax(80px, 160px) 1fr 60px; gap: 12px; align-items: center; }\n.aw-bar-key { color: #374151; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.aw-bar-track { background: #f3f4f6; border-radius: 4px; height: 14px; overflow: hidden; }\n.aw-bar-fill { background: linear-gradient(90deg, #6366f1, #818cf8); height: 100%; border-radius: 4px; }\n.aw-bar-value { text-align: right; color: #6b7280; font-variant-numeric: tabular-nums; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<p class=\"aw-empty\">No data.</p>"
+    },
+    {
+      "html": "<div class=\"aw-pie\"><svg viewBox=\"0 0 120 120\" role=\"img\" aria-label=\"pie chart\"><path d=\"M 60 32 L 60 10 A 50 50 0 0 1 102.00129615753858 32.872686806712025 L 83.5207258482216 44.808704611758735 A 28 28 0 0 0 60 32 Z\" fill=\"#6366f1\"><title>a: 1 (15.9%)</title></path><path d=\"M 83.5207258482216 44.808704611758735 L 102.00129615753858 32.872686806712025 A 50 50 0 0 1 67.45211330880873 109.44154131125643 L 64.17318345293289 87.6872631343036 A 28 28 0 0 0 83.5207258482216 44.808704611758735 Z\" fill=\"#10b981\"><title>b: 2 (31.7%)</title></path><path d=\"M 64.17318345293289 87.6872631343036 L 67.45211330880873 109.44154131125643 A 50 50 0 1 1 59.99999999999999 10 L 59.99999999999999 32 A 28 28 0 1 0 64.17318345293289 87.6872631343036 Z\" fill=\"#f59e0b\"><title>c: 3.3 (52.4%)</title></path></svg><ul class=\"aw-pie-legend\"><li><span class=\"aw-pie-swatch\" style=\"background:#6366f1\"></span>a <span class=\"aw-pie-num\">1</span></li><li><span class=\"aw-pie-swatch\" style=\"background:#10b981\"></span>b <span class=\"aw-pie-num\">2</span></li><li><span class=\"aw-pie-swatch\" style=\"background:#f59e0b\"></span>c <span class=\"aw-pie-num\">3.3</span></li></ul></div>",
+      "css": "\n.aw-pie { display: flex; align-items: center; gap: 24px; font: 13px/1.5 system-ui, sans-serif; }\n.aw-pie svg { width: 140px; height: 140px; flex: 0 0 auto; }\n.aw-pie-legend { list-style: none; padding: 0; margin: 0; }\n.aw-pie-legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: #374151; }\n.aw-pie-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }\n.aw-pie-num { color: #6b7280; margin-left: 8px; font-variant-numeric: tabular-nums; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<div class=\"aw-pie\"><svg viewBox=\"0 0 120 120\" role=\"img\" aria-label=\"pie chart\"><path d=\"M 60 60 L 60 10 A 50 50 0 1 1 59.99999999999999 10 Z\" fill=\"#6366f1\"><title>only: 5 (100.0%)</title></path></svg><ul class=\"aw-pie-legend\"><li><span class=\"aw-pie-swatch\" style=\"background:#6366f1\"></span>only <span class=\"aw-pie-num\">5</span></li></ul></div>",
+      "css": "\n.aw-pie { display: flex; align-items: center; gap: 24px; font: 13px/1.5 system-ui, sans-serif; }\n.aw-pie svg { width: 140px; height: 140px; flex: 0 0 auto; }\n.aw-pie-legend { list-style: none; padding: 0; margin: 0; }\n.aw-pie-legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: #374151; }\n.aw-pie-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }\n.aw-pie-num { color: #6b7280; margin-left: 8px; font-variant-numeric: tabular-nums; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<div class=\"aw-pie\"><svg viewBox=\"0 0 120 120\" role=\"img\" aria-label=\"pie chart\"><path d=\"M 60 60 L 60 10 A 50 50 0 1 1 30.61073738537634 19.549150281252636 Z\" fill=\"#6366f1\"><title>big: 9 (90.0%)</title></path><path d=\"M 60 60 L 30.61073738537634 19.549150281252636 A 50 50 0 0 1 59.99999999999999 10 Z\" fill=\"#10b981\"><title>small: 1 (10.0%)</title></path></svg><ul class=\"aw-pie-legend\"><li><span class=\"aw-pie-swatch\" style=\"background:#6366f1\"></span>big <span class=\"aw-pie-num\">9</span></li><li><span class=\"aw-pie-swatch\" style=\"background:#10b981\"></span>small <span class=\"aw-pie-num\">1</span></li></ul></div>",
+      "css": "\n.aw-pie { display: flex; align-items: center; gap: 24px; font: 13px/1.5 system-ui, sans-serif; }\n.aw-pie svg { width: 140px; height: 140px; flex: 0 0 auto; }\n.aw-pie-legend { list-style: none; padding: 0; margin: 0; }\n.aw-pie-legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: #374151; }\n.aw-pie-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }\n.aw-pie-num { color: #6b7280; margin-left: 8px; font-variant-numeric: tabular-nums; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<p class=\"aw-empty\">All values are zero.</p>"
+    },
+    {
+      "html": "<div class=\"aw-hm\" style=\"grid-template-columns: auto repeat(2, 1fr)\"><div class=\"aw-hm-corner\"></div><div class=\"aw-hm-xlabel\">Mon</div><div class=\"aw-hm-xlabel\">Tue</div><div class=\"aw-hm-ylabel\">h9</div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,0.375)\" title=\"Mon × h9: 3\"></div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,1.000)\" title=\"Tue × h9: 8\"></div><div class=\"aw-hm-ylabel\">h10</div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,0.100)\" title=\"Mon × h10: 0.25\"></div><div class=\"aw-hm-cell aw-hm-empty\" title=\"Tue × h10: —\"></div></div>",
+      "css": "\n.aw-hm { display: grid; gap: 2px; font: 11px system-ui, sans-serif; }\n.aw-hm-cell { aspect-ratio: 1 / 1; min-width: 14px; border-radius: 2px; background: #f3f4f6; }\n.aw-hm-empty { background: #f9fafb; }\n.aw-hm-xlabel { text-align: center; color: #6b7280; padding: 2px; transform: rotate(-30deg); transform-origin: center; }\n.aw-hm-ylabel { color: #6b7280; padding-right: 6px; text-align: right; align-self: center; }\n.aw-hm-corner { background: transparent; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "html": "<div class=\"aw-hm\" style=\"grid-template-columns: auto repeat(1, 1fr)\"><div class=\"aw-hm-corner\"></div><div class=\"aw-hm-xlabel\">1</div><div class=\"aw-hm-ylabel\">2</div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,1.000)\" title=\"1 × 2: 3\"></div></div>",
+      "css": "\n.aw-hm { display: grid; gap: 2px; font: 11px system-ui, sans-serif; }\n.aw-hm-cell { aspect-ratio: 1 / 1; min-width: 14px; border-radius: 2px; background: #f3f4f6; }\n.aw-hm-empty { background: #f9fafb; }\n.aw-hm-xlabel { text-align: center; color: #6b7280; padding: 2px; transform: rotate(-30deg); transform-origin: center; }\n.aw-hm-ylabel { color: #6b7280; padding-right: 6px; text-align: right; align-self: center; }\n.aw-hm-corner { background: transparent; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n"
+    },
+    {
+      "filename": "out.csv",
+      "contentType": "text/csv; charset=utf-8",
+      "body": "a,b,c\r\n\"x,y\",\"q\"\"r\",\"{\"\"k\"\":[1]}\"\r\n1e+21,true,\r\n,,\r\n"
+    },
+    {
+      "filename": "export.csv",
+      "contentType": "text/csv; charset=utf-8",
+      "body": "b,a\r\n,1\r\n"
+    },
+    {
+      "filename": "export.csv",
+      "contentType": "text/csv; charset=utf-8",
+      "body": "\r\n"
+    },
+    {
+      "error": "art_export_csv: `rows` must be an array"
+    },
+    {
+      "filename": "export.csv",
+      "contentType": "text/csv; charset=utf-8",
+      "body": "0,1\r\n1,2\r\n"
+    },
+    {
+      "error": "(params.filename ?? \"export\").replace is not a function"
+    },
+    {
+      "filename": "x.json",
+      "contentType": "application/json; charset=utf-8",
+      "body": "{\n  \"1\": \"one\",\n  \"b\": [\n    1,\n    {\n      \"c\": null\n    }\n  ],\n  \"a\": []\n}"
+    },
+    {
+      "filename": "export.json",
+      "contentType": "application/json; charset=utf-8",
+      "body": "[1,2]"
+    },
+    {
+      "filename": "export.json",
+      "contentType": "application/json; charset=utf-8",
+      "body": "\"s\""
+    },
+    {
+      "filename": "export.json",
+      "contentType": "application/json; charset=utf-8",
+      "body": "{\n  \"a\": 1\n}"
+    },
+    {
+      "noBody": true
+    },
+    {
+      "filename": "export.md",
+      "contentType": "text/markdown; charset=utf-8",
+      "body": "# My <T>\n\n| a | b |\n| --- | --- |\n| p\\|q\\\\r | l1 l2 |\n|  | 3 |\n"
+    },
+    {
+      "filename": "notes.md",
+      "contentType": "text/markdown; charset=utf-8",
+      "body": "_(no columns)_\n"
+    },
+    {
+      "filename": "export.md",
+      "contentType": "text/markdown; charset=utf-8",
+      "body": "_(no columns)_\n"
+    },
+    {
+      "error": "toolbox: collector \"art_collect_nope\" is not registered"
+    },
+    {
+      "error": "toolbox: \"art_widget_table\" is a widget tool, not a collector"
+    },
+    {
+      "error": "art_collect_http_json: missing `url`"
+    },
+    {
+      "error": "URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range"
+    },
+    {
+      "error": "Vault interpolation is disabled in general tool arguments and persisted content. Policy credential-boundary blocks general interpolation. Use connections__list and connections__request (or connections__git_fetch/git_push) with a configured connection name; MCP credentials belong in operator-configured credentialConnection bindings. If no profile exists, report missing connection configuration rather than invalid credentials; do not put credential values in commands, files, URLs, plans or notes."
+    },
+    {
+      "error": "URL blocked (SSRF guard): Disallowed scheme: file:"
+    },
+    {
+      "error": "URL blocked (SSRF guard): Localhost URLs are not allowed"
+    },
+    {
+      "error": "art_collect_rss: missing `url`"
+    },
+    {
+      "error": "art_collect_html_scrape: missing `row`"
+    },
+    {
+      "error": "art_collect_html_scrape: `fields` must be an object"
+    },
+    {
+      "error": "URL blocked (SSRF guard): IP 192.168.1.1 is in a private/reserved range"
+    },
+    {
+      "error": "art_collect_mcp: missing `server` or `tool`"
+    },
+    {
+      "error": "art_collect_octipus_tool: missing `tool`"
+    },
+    {
+      "data": {
+        "empty": null,
+        "issues": [
+          {
+            "n": 5.0,
+            "id": 1.0,
+            "state": "open",
+            "title": "Crash on save",
+            "labels": [
+              {
+                "name": "bug"
+              },
+              {
+                "name": "ui"
+              }
+            ]
+          },
+          {
+            "n": 3.5,
+            "id": 3.0,
+            "state": "open",
+            "title": "Slow list",
+            "labels": [
+              {
+                "name": "perf"
+              }
+            ]
+          },
+          {
+            "n": 8.0,
+            "id": 4.0,
+            "state": "open",
+            "title": "Add <export> & more",
+            "labels": [
+              {
+                "name": "bug"
+              }
+            ]
+          },
+          {
+            "n": 2.0,
+            "id": 5.0,
+            "state": "closed",
+            "title": "Login, \"quoted\"",
+            "labels": [
+              {
+                "name": "Bug"
+              },
+              {
+                "name": "auth"
+              }
+            ]
+          }
+        ],
+        "news": {
+          "items": [
+            {
+              "link": "https://e.test/r?a=1&b=2",
+              "title": "Release 2.0",
+              "pubDate": "Mon, 07 Dec 2026",
+              "summary": "Big <b>one</b>"
+            },
+            {
+              "link": "",
+              "title": "No link",
+              "pubDate": null,
+              "summary": ""
+            }
+          ]
+        },
+        "open": [
+          {
+            "n": 5.0,
+            "id": 1.0,
+            "state": "open",
+            "title": "Crash on save",
+            "labels": [
+              {
+                "name": "bug"
+              },
+              {
+                "name": "ui"
+              }
+            ]
+          },
+          {
+            "n": 3.5,
+            "id": 3.0,
+            "state": "open",
+            "title": "Slow list",
+            "labels": [
+              {
+                "name": "perf"
+              }
+            ]
+          },
+          {
+            "n": 8.0,
+            "id": 4.0,
+            "state": "open",
+            "title": "Add <export> & more",
+            "labels": [
+              {
+                "name": "bug"
+              }
+            ]
+          }
+        ],
+        "ranked": [
+          {
+            "n": 8.0,
+            "id": 4.0,
+            "state": "open",
+            "title": "Add <export> & more",
+            "labels": [
+              {
+                "name": "bug"
+              }
+            ]
+          },
+          {
+            "n": 5.0,
+            "id": 1.0,
+            "state": "open",
+            "title": "Crash on save",
+            "labels": [
+              {
+                "name": "bug"
+              },
+              {
+                "name": "ui"
+              }
+            ]
+          },
+          {
+            "n": 3.5,
+            "id": 3.0,
+            "state": "open",
+            "title": "Slow list",
+            "labels": [
+              {
+                "name": "perf"
+              }
+            ]
+          }
+        ],
+        "top": [
+          {
+            "n": 8.0,
+            "id": 4.0,
+            "state": "open",
+            "title": "Add <export> & more",
+            "labels": [
+              {
+                "name": "bug"
+              }
+            ]
+          },
+          {
+            "n": 5.0,
+            "id": 1.0,
+            "state": "open",
+            "title": "Crash on save",
+            "labels": [
+              {
+                "name": "bug"
+              },
+              {
+                "name": "ui"
+              }
+            ]
+          }
+        ],
+        "labels": [
+          {
+            "key": "bug",
+            "count": 2.0
+          },
+          {
+            "key": "auth",
+            "count": 1.0
+          },
+          {
+            "key": "Bug",
+            "count": 1.0
+          },
+          {
+            "key": "perf",
+            "count": 1.0
+          },
+          {
+            "key": "ui",
+            "count": 1.0
+          }
+        ],
+        "delta": {
+          "added": [
+            {
+              "n": 8.0,
+              "id": 4.0,
+              "state": "open",
+              "title": "Add <export> & more",
+              "labels": [
+                {
+                  "name": "bug"
+                }
+              ]
+            },
+            {
+              "n": 2.0,
+              "id": 5.0,
+              "state": "closed",
+              "title": "Login, \"quoted\"",
+              "labels": [
+                {
+                  "name": "Bug"
+                },
+                {
+                  "name": "auth"
+                }
+              ]
+            }
+          ],
+          "removed": [
+            {
+              "n": 1.0,
+              "id": 2.0,
+              "state": "closed",
+              "title": "Docs typo",
+              "labels": [
+                {
+                  "name": "docs"
+                }
+              ]
+            }
+          ],
+          "changed": [
+            {
+              "before": {
+                "n": 5.0,
+                "id": 1.0,
+                "state": "open",
+                "title": "Crash on save",
+                "labels": [
+                  {
+                    "name": "bug"
+                  }
+                ]
+              },
+              "after": {
+                "n": 5.0,
+                "id": 1.0,
+                "state": "open",
+                "title": "Crash on save",
+                "labels": [
+                  {
+                    "name": "bug"
+                  },
+                  {
+                    "name": "ui"
+                  }
+                ]
+              }
+            },
+            {
+              "before": {
+                "n": 3.0,
+                "id": 3.0,
+                "state": "open",
+                "title": "Slow list",
+                "labels": []
+              },
+              "after": {
+                "n": 3.5,
+                "id": 3.0,
+                "state": "open",
+                "title": "Slow list",
+                "labels": [
+                  {
+                    "name": "perf"
+                  }
+                ]
+              }
+            }
+          ],
+          "unchanged": [],
+          "hasPrevious": true
+        },
+        "first": "Crash on save",
+        "ghost": null,
+        "orphan": null,
+        "wrongfam": null,
+        "broken": null
+      },
+      "errors": {
+        "ghost": "unknown transform tool \"art_transform_nope\"",
+        "orphan": "input \"missing\" not found in data bus",
+        "wrongfam": "tool \"art_widget_table\" is a widget, expected transform",
+        "broken": "art_transform_sort: input must be an array",
+        "empty": "transform name \"empty\" collides with an upstream source"
+      }
+    },
+    {
+      "body": "<div class=\"aw-grid\"><div class=\"aw-cell\" style=\"grid-column: span 2\"><div class=\"aw-slot\" data-slot=\"top_table\"><div class=\"aw-table-wrap\"><table class=\"aw-table\"><thead><tr><th>Id</th><th>Title</th><th>Name</th></tr></thead><tbody><tr><td>4</td><td>Add &lt;export&gt; &amp; more</td><td>bug</td></tr><tr><td>1</td><td>Crash on save</td><td>bug</td></tr></tbody></table></div></div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot\" data-slot=\"news\"><ul class=\"aw-list\"><li><a href=\"https://e.test/r?a=1&amp;b=2\" class=\"aw-list-title\">Release 2.0</a><div class=\"aw-list-meta\">Mon, 07 Dec 2026</div><p class=\"aw-list-summary\">Big &lt;b&gt;one&lt;/b&gt;</p></li><li><span class=\"aw-list-title\">No link</span></li></ul></div></div><div class=\"aw-cell\" style=\"grid-column: span 3\"><div class=\"aw-slot\" data-slot=\"kpi\"><div class=\"aw-kpi\"><div class=\"aw-kpi-value\">2.00</div><div class=\"aw-kpi-delta pos\">Crash on save</div><div class=\"aw-kpi-label\">Top label</div></div></div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot\" data-slot=\"bars\"><div class=\"aw-bar\"><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">bug</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:100%\"></div></div>\n          <div class=\"aw-bar-value\">2</div>\n        </div><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">auth</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:50%\"></div></div>\n          <div class=\"aw-bar-value\">1</div>\n        </div><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">Bug</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:50%\"></div></div>\n          <div class=\"aw-bar-value\">1</div>\n        </div><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">perf</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:50%\"></div></div>\n          <div class=\"aw-bar-value\">1</div>\n        </div><div class=\"aw-bar-row\">\n          <div class=\"aw-bar-key\">ui</div>\n          <div class=\"aw-bar-track\"><div class=\"aw-bar-fill\" style=\"width:50%\"></div></div>\n          <div class=\"aw-bar-value\">1</div>\n        </div></div></div></div><div class=\"aw-cell\" style=\"grid-column: span 4\"><div class=\"aw-slot\" data-slot=\"pie\"><div class=\"aw-pie\"><svg viewBox=\"0 0 120 120\" role=\"img\" aria-label=\"pie chart\"><path d=\"M 60 32 L 60 10 A 50 50 0 0 1 103.30127018922194 85 L 84.24871130596429 74 A 28 28 0 0 0 60 32 Z\" fill=\"#6366f1\"><title>bug: 2 (33.3%)</title></path><path d=\"M 84.24871130596429 74 L 103.30127018922194 85 A 50 50 0 0 1 60.000000000000014 110 L 60.00000000000001 88 A 28 28 0 0 0 84.24871130596429 74 Z\" fill=\"#10b981\"><title>auth: 1 (16.7%)</title></path><path d=\"M 60.00000000000001 88 L 60.000000000000014 110 A 50 50 0 0 1 16.698729810778076 85.00000000000001 L 35.75128869403572 74.00000000000001 A 28 28 0 0 0 60.00000000000001 88 Z\" fill=\"#f59e0b\"><title>Bug: 1 (16.7%)</title></path><path d=\"M 35.75128869403572 74.00000000000001 L 16.698729810778076 85.00000000000001 A 50 50 0 0 1 16.698729810778048 35.00000000000003 L 35.75128869403571 46.000000000000014 A 28 28 0 0 0 35.75128869403572 74.00000000000001 Z\" fill=\"#ef4444\"><title>perf: 1 (16.7%)</title></path><path d=\"M 35.75128869403571 46.000000000000014 L 16.698729810778048 35.00000000000003 A 50 50 0 0 1 59.99999999999994 10 L 59.99999999999997 32 A 28 28 0 0 0 35.75128869403571 46.000000000000014 Z\" fill=\"#8b5cf6\"><title>ui: 1 (16.7%)</title></path></svg><ul class=\"aw-pie-legend\"><li><span class=\"aw-pie-swatch\" style=\"background:#6366f1\"></span>bug <span class=\"aw-pie-num\">2</span></li><li><span class=\"aw-pie-swatch\" style=\"background:#10b981\"></span>auth <span class=\"aw-pie-num\">1</span></li><li><span class=\"aw-pie-swatch\" style=\"background:#f59e0b\"></span>Bug <span class=\"aw-pie-num\">1</span></li><li><span class=\"aw-pie-swatch\" style=\"background:#ef4444\"></span>perf <span class=\"aw-pie-num\">1</span></li><li><span class=\"aw-pie-swatch\" style=\"background:#8b5cf6\"></span>ui <span class=\"aw-pie-num\">1</span></li></ul></div></div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot\" data-slot=\"heat\"><div class=\"aw-hm\" style=\"grid-template-columns: auto repeat(2, 1fr)\"><div class=\"aw-hm-corner\"></div><div class=\"aw-hm-xlabel\">w9</div><div class=\"aw-hm-xlabel\">w10</div><div class=\"aw-hm-ylabel\">a</div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,0.333)\" title=\"w9 × a: 1\"></div><div class=\"aw-hm-cell aw-hm-empty\" title=\"w10 × a: —\"></div><div class=\"aw-hm-ylabel\">b</div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,0.167)\" title=\"w9 × b: 0.5\"></div><div class=\"aw-hm-cell\" style=\"background:rgba(99,102,241,1.000)\" title=\"w10 × b: 3\"></div></div></div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot\" data-slot=\"md\"><div class=\"aw-md\"><h2>Notes</h2>\n<ul><li><strong>bold</strong> and <code>code</code></li><li><a href=\"https://e.test\">link</a></li></ul></div></div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot aw-slot-error\" data-slot=\"diagram\">\n    <strong>Widget \"diagram\" failed</strong>\n    <p>art_widget_mermaid: `source` is required</p>\n  </div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot\" data-slot=\"tree\"><div class=\"aw-json\"><details class=\"aw-json-node\" open><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">added:</span> <details class=\"aw-json-node\" open><summary>Array(2)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">8</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">id:</span> <span class=\"aw-json-num\">4</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">state:</span> <span class=\"aw-json-str\">\"open\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">title:</span> <span class=\"aw-json-str\">\"Add &lt;export&gt; &amp; more\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">labels:</span> <details class=\"aw-json-node\"><summary>Array(1)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"bug\"</span></div></details></div></details></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">1:</span> <details class=\"aw-json-node\"><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">2</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">id:</span> <span class=\"aw-json-num\">5</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">state:</span> <span class=\"aw-json-str\">\"closed\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">title:</span> <span class=\"aw-json-str\">\"Login, &quot;quoted&quot;\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">labels:</span> <details class=\"aw-json-node\"><summary>Array(2)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"Bug\"</span></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">1:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"auth\"</span></div></details></div></details></div></details></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">removed:</span> <details class=\"aw-json-node\" open><summary>Array(1)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">1</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">id:</span> <span class=\"aw-json-num\">2</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">state:</span> <span class=\"aw-json-str\">\"closed\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">title:</span> <span class=\"aw-json-str\">\"Docs typo\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">labels:</span> <details class=\"aw-json-node\"><summary>Array(1)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"docs\"</span></div></details></div></details></div></details></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">changed:</span> <details class=\"aw-json-node\" open><summary>Array(2)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{2}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">before:</span> <details class=\"aw-json-node\"><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">5</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">id:</span> <span class=\"aw-json-num\">1</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">state:</span> <span class=\"aw-json-str\">\"open\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">title:</span> <span class=\"aw-json-str\">\"Crash on save\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">labels:</span> <details class=\"aw-json-node\"><summary>Array(1)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"bug\"</span></div></details></div></details></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">after:</span> <details class=\"aw-json-node\"><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">5</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">id:</span> <span class=\"aw-json-num\">1</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">state:</span> <span class=\"aw-json-str\">\"open\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">title:</span> <span class=\"aw-json-str\">\"Crash on save\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">labels:</span> <details class=\"aw-json-node\"><summary>Array(2)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"bug\"</span></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">1:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"ui\"</span></div></details></div></details></div></details></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">1:</span> <details class=\"aw-json-node\"><summary>{2}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">before:</span> <details class=\"aw-json-node\"><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">3</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">id:</span> <span class=\"aw-json-num\">3</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">state:</span> <span class=\"aw-json-str\">\"open\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">title:</span> <span class=\"aw-json-str\">\"Slow list\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">labels:</span> <span class=\"aw-json-empty\">[]</span></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">after:</span> <details class=\"aw-json-node\"><summary>{5}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">n:</span> <span class=\"aw-json-num\">3.5</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">id:</span> <span class=\"aw-json-num\">3</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">state:</span> <span class=\"aw-json-str\">\"open\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">title:</span> <span class=\"aw-json-str\">\"Slow list\"</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">labels:</span> <details class=\"aw-json-node\"><summary>Array(1)</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">0:</span> <details class=\"aw-json-node\"><summary>{1}</summary><div class=\"aw-json-row\"><span class=\"aw-json-key\">name:</span> <span class=\"aw-json-str\">\"perf\"</span></div></details></div></details></div></details></div></details></div></details></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">unchanged:</span> <span class=\"aw-json-empty\">[]</span></div><div class=\"aw-json-row\"><span class=\"aw-json-key\">hasPrevious:</span> <span class=\"aw-json-bool\">true</span></div></details></div></div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot aw-slot-error\" data-slot=\"unknown\">\n    <strong>Widget \"unknown\" failed</strong>\n    <p>unknown widget tool &quot;art_widget_nope&quot;</p>\n  </div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot aw-slot-error\" data-slot=\"wrong\">\n    <strong>Widget \"wrong\" failed</strong>\n    <p>tool &quot;art_export_csv&quot; is a export, expected widget</p>\n  </div></div><div class=\"aw-cell\" style=\"grid-column: span 1\"><div class=\"aw-slot\" data-slot=\"odd slot\"><div class=\"aw-md\"><p>spaced</p></div></div></div></div>",
+      "css": ":root {\n  color-scheme: light dark;\n  --octi-surface: #fafaf9;\n  --octi-surface-container: #f5f5f4;\n  --octi-surface-container-high: #ececeb;\n  --octi-on-surface: #1c1b1f;\n  --octi-on-surface-variant: #49454f;\n  --octi-outline: #d6d3d1;\n  --octi-outline-variant: #e7e5e4;\n  --octi-primary: #6750a4;\n  --octi-link: #4f46e5;\n  --octi-error: #b91c1c;\n  --octi-success: #15803d;\n  --octi-warning: #b45309;\n  --octi-mono: ui-monospace, SFMono-Regular, \"JetBrains Mono\", Menlo, Consolas, monospace;\n  --octi-sans: ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --octi-surface: #1c1b1f;\n    --octi-surface-container: #211f24;\n    --octi-surface-container-high: #2b2930;\n    --octi-on-surface: #e6e1e5;\n    --octi-on-surface-variant: #cac4d0;\n    --octi-outline: #49454f;\n    --octi-outline-variant: #36343b;\n    --octi-link: #a5b4fc;\n  }\n}\n* { box-sizing: border-box; }\nhtml, body { margin: 0; padding: 0; }\nbody {\n  font-family: var(--octi-sans);\n  font-size: 14px;\n  line-height: 1.55;\n  color: var(--octi-on-surface);\n  background: var(--octi-surface);\n  -webkit-font-smoothing: antialiased;\n  -moz-osx-font-smoothing: grayscale;\n}\nh1, h2, h3, h4, h5, h6 { margin: 0 0 0.5em; font-weight: 600; line-height: 1.3; color: var(--octi-on-surface); }\nh1 { font-size: 1.5rem; }\nh2 { font-size: 1.25rem; }\nh3 { font-size: 1.125rem; }\nh4, h5, h6 { font-size: 1rem; }\np { margin: 0 0 1em; }\na { color: var(--octi-link); text-decoration: none; }\na:hover { text-decoration: underline; }\ncode, kbd, samp, pre { font-family: var(--octi-mono); font-size: 0.92em; }\ncode { background: var(--octi-surface-container); padding: 0.1em 0.35em; border-radius: 4px; }\npre {\n  background: var(--octi-surface-container);\n  padding: 12px 14px;\n  border-radius: 6px;\n  overflow-x: auto;\n  border: 1px solid var(--octi-outline-variant);\n}\npre code { background: transparent; padding: 0; }\ntable { border-collapse: collapse; width: 100%; margin: 0 0 1em; font-size: 0.92em; }\nth, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--octi-outline-variant); }\nth { font-weight: 600; color: var(--octi-on-surface-variant); background: var(--octi-surface-container); }\ntbody tr:hover { background: var(--octi-surface-container); }\nul, ol { margin: 0 0 1em; padding-left: 1.5em; }\nli { margin-bottom: 0.25em; }\nhr { border: 0; border-top: 1px solid var(--octi-outline-variant); margin: 1.5em 0; }\nblockquote {\n  margin: 0 0 1em;\n  padding: 0.5em 1em;\n  border-left: 3px solid var(--octi-outline);\n  color: var(--octi-on-surface-variant);\n  background: var(--octi-surface-container);\n}\nimg, svg, canvas { max-width: 100%; }\n.aw-card, .octi-card {\n  background: var(--octi-surface-container);\n  border: 1px solid var(--octi-outline-variant);\n  border-radius: 10px;\n  padding: 16px;\n}\n.octi-page { max-width: 1200px; margin: 0 auto; padding: 24px; }\n\n\n.aw-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 16px; }\n.aw-cell { min-width: 0; }\n.aw-slot { display: block; }\n.aw-slot-error { background: #fef2f2; color: #b91c1c; padding: 12px; border: 1px solid #fecaca; border-radius: 6px; }\n.aw-slot-error p { margin: 6px 0 0; font-size: 13px; }\n\n\n.aw-table-wrap { overflow-x: auto; border: 1px solid #e5e7eb; border-radius: 6px; }\n.aw-table { width: 100%; border-collapse: collapse; font: 14px/1.4 system-ui, sans-serif; }\n.aw-table th, .aw-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #f3f4f6; }\n.aw-table thead th { background: #f9fafb; position: sticky; top: 0; font-weight: 600; }\n.aw-table tbody tr:hover { background: #f9fafb; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n\n\n.aw-list { list-style: none; padding: 0; margin: 0; font: 14px/1.5 system-ui, sans-serif; }\n.aw-list li { padding: 12px 0; border-bottom: 1px solid #f3f4f6; }\n.aw-list-title { font-weight: 600; color: #111827; text-decoration: none; }\n.aw-list-title:hover { text-decoration: underline; }\n.aw-list-meta { font-size: 12px; color: #6b7280; margin-top: 2px; }\n.aw-list-summary { margin: 6px 0 0; color: #374151; }\n\n\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n\n\n.aw-bar { display: flex; flex-direction: column; gap: 6px; font: 13px/1.4 system-ui, sans-serif; }\n.aw-bar-row { display: grid; grid-template-columns: minmax(80px, 160px) 1fr 60px; gap: 12px; align-items: center; }\n.aw-bar-key { color: #374151; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.aw-bar-track { background: #f3f4f6; border-radius: 4px; height: 14px; overflow: hidden; }\n.aw-bar-fill { background: linear-gradient(90deg, #6366f1, #818cf8); height: 100%; border-radius: 4px; }\n.aw-bar-value { text-align: right; color: #6b7280; font-variant-numeric: tabular-nums; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n\n\n.aw-pie { display: flex; align-items: center; gap: 24px; font: 13px/1.5 system-ui, sans-serif; }\n.aw-pie svg { width: 140px; height: 140px; flex: 0 0 auto; }\n.aw-pie-legend { list-style: none; padding: 0; margin: 0; }\n.aw-pie-legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; color: #374151; }\n.aw-pie-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }\n.aw-pie-num { color: #6b7280; margin-left: 8px; font-variant-numeric: tabular-nums; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n\n\n.aw-hm { display: grid; gap: 2px; font: 11px system-ui, sans-serif; }\n.aw-hm-cell { aspect-ratio: 1 / 1; min-width: 14px; border-radius: 2px; background: #f3f4f6; }\n.aw-hm-empty { background: #f9fafb; }\n.aw-hm-xlabel { text-align: center; color: #6b7280; padding: 2px; transform: rotate(-30deg); transform-origin: center; }\n.aw-hm-ylabel { color: #6b7280; padding-right: 6px; text-align: right; align-self: center; }\n.aw-hm-corner { background: transparent; }\n.aw-empty { color: #6b7280; font-style: italic; padding: 16px; }\n\n\n.aw-md { font: 14px/1.6 system-ui, sans-serif; color: #1f2937; }\n.aw-md h1, .aw-md h2, .aw-md h3, .aw-md h4 { margin: 16px 0 8px; line-height: 1.2; }\n.aw-md h1 { font-size: 24px; }\n.aw-md h2 { font-size: 20px; }\n.aw-md h3 { font-size: 17px; }\n.aw-md p { margin: 0 0 8px; }\n.aw-md ul { padding-left: 20px; margin: 8px 0; }\n.aw-md code { background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 13px; font-family: ui-monospace, monospace; }\n.aw-md pre { background: #1f2937; color: #e5e7eb; padding: 12px; border-radius: 6px; overflow-x: auto; }\n.aw-md pre code { background: none; padding: 0; color: inherit; }\n.aw-md a { color: #2563eb; }\n\n\n.aw-json { font: 13px/1.5 ui-monospace, monospace; color: #1f2937; }\n.aw-json-node { margin-left: 0; }\n.aw-json-node summary { cursor: pointer; color: #6b7280; }\n.aw-json-row { margin-left: 16px; }\n.aw-json-key { color: #6b7280; }\n.aw-json-str { color: #047857; }\n.aw-json-num { color: #1d4ed8; }\n.aw-json-bool { color: #b91c1c; }\n.aw-json-null, .aw-json-empty { color: #9ca3af; font-style: italic; }"
+    },
+    {
+      "data": {
+        "issues": [
+          {
+            "n": 5.0,
+            "id": 1.0,
+            "state": "open",
+            "title": "Crash on save",
+            "labels": [
+              {
+                "name": "bug"
+              },
+              {
+                "name": "ui"
+              }
+            ]
+          },
+          {
+            "n": 3.5,
+            "id": 3.0,
+            "state": "open",
+            "title": "Slow list",
+            "labels": [
+              {
+                "name": "perf"
+              }
+            ]
+          },
+          {
+            "n": 8.0,
+            "id": 4.0,
+            "state": "open",
+            "title": "Add <export> & more",
+            "labels": [
+              {
+                "name": "bug"
+              }
+            ]
+          },
+          {
+            "n": 2.0,
+            "id": 5.0,
+            "state": "closed",
+            "title": "Login, \"quoted\"",
+            "labels": [
+              {
+                "name": "Bug"
+              },
+              {
+                "name": "auth"
+              }
+            ]
+          }
+        ]
+      },
+      "errors": {}
+    },
+    {
+      "body": "<h1>Page</h1><div class=\"aw-slot\" data-slot=\"kpi\"><div class=\"aw-kpi\"><div class=\"aw-kpi-value\">8<span class=\"aw-kpi-unit\">pts</span></div></div></div><p>Crash&#32;on&#32;save</p><div class=\"aw-slot\" data-slot=\"md\"><div class=\"aw-md\"><p>Login, &quot;quoted&quot;</p></div></div><x-widget id=\"none\"/>",
+      "css": ":root {\n  color-scheme: light dark;\n  --octi-surface: #fafaf9;\n  --octi-surface-container: #f5f5f4;\n  --octi-surface-container-high: #ececeb;\n  --octi-on-surface: #1c1b1f;\n  --octi-on-surface-variant: #49454f;\n  --octi-outline: #d6d3d1;\n  --octi-outline-variant: #e7e5e4;\n  --octi-primary: #6750a4;\n  --octi-link: #4f46e5;\n  --octi-error: #b91c1c;\n  --octi-success: #15803d;\n  --octi-warning: #b45309;\n  --octi-mono: ui-monospace, SFMono-Regular, \"JetBrains Mono\", Menlo, Consolas, monospace;\n  --octi-sans: ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --octi-surface: #1c1b1f;\n    --octi-surface-container: #211f24;\n    --octi-surface-container-high: #2b2930;\n    --octi-on-surface: #e6e1e5;\n    --octi-on-surface-variant: #cac4d0;\n    --octi-outline: #49454f;\n    --octi-outline-variant: #36343b;\n    --octi-link: #a5b4fc;\n  }\n}\n* { box-sizing: border-box; }\nhtml, body { margin: 0; padding: 0; }\nbody {\n  font-family: var(--octi-sans);\n  font-size: 14px;\n  line-height: 1.55;\n  color: var(--octi-on-surface);\n  background: var(--octi-surface);\n  -webkit-font-smoothing: antialiased;\n  -moz-osx-font-smoothing: grayscale;\n}\nh1, h2, h3, h4, h5, h6 { margin: 0 0 0.5em; font-weight: 600; line-height: 1.3; color: var(--octi-on-surface); }\nh1 { font-size: 1.5rem; }\nh2 { font-size: 1.25rem; }\nh3 { font-size: 1.125rem; }\nh4, h5, h6 { font-size: 1rem; }\np { margin: 0 0 1em; }\na { color: var(--octi-link); text-decoration: none; }\na:hover { text-decoration: underline; }\ncode, kbd, samp, pre { font-family: var(--octi-mono); font-size: 0.92em; }\ncode { background: var(--octi-surface-container); padding: 0.1em 0.35em; border-radius: 4px; }\npre {\n  background: var(--octi-surface-container);\n  padding: 12px 14px;\n  border-radius: 6px;\n  overflow-x: auto;\n  border: 1px solid var(--octi-outline-variant);\n}\npre code { background: transparent; padding: 0; }\ntable { border-collapse: collapse; width: 100%; margin: 0 0 1em; font-size: 0.92em; }\nth, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--octi-outline-variant); }\nth { font-weight: 600; color: var(--octi-on-surface-variant); background: var(--octi-surface-container); }\ntbody tr:hover { background: var(--octi-surface-container); }\nul, ol { margin: 0 0 1em; padding-left: 1.5em; }\nli { margin-bottom: 0.25em; }\nhr { border: 0; border-top: 1px solid var(--octi-outline-variant); margin: 1.5em 0; }\nblockquote {\n  margin: 0 0 1em;\n  padding: 0.5em 1em;\n  border-left: 3px solid var(--octi-outline);\n  color: var(--octi-on-surface-variant);\n  background: var(--octi-surface-container);\n}\nimg, svg, canvas { max-width: 100%; }\n.aw-card, .octi-card {\n  background: var(--octi-surface-container);\n  border: 1px solid var(--octi-outline-variant);\n  border-radius: 10px;\n  padding: 16px;\n}\n.octi-page { max-width: 1200px; margin: 0 auto; padding: 24px; }\n\n\n.aw-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 16px; }\n.aw-cell { min-width: 0; }\n.aw-slot { display: block; }\n.aw-slot-error { background: #fef2f2; color: #b91c1c; padding: 12px; border: 1px solid #fecaca; border-radius: 6px; }\n.aw-slot-error p { margin: 6px 0 0; font-size: 13px; }\n\n\n.aw-kpi { padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font: 14px system-ui, sans-serif; }\n.aw-kpi-value { font-size: 36px; font-weight: 700; color: #111827; line-height: 1.1; }\n.aw-kpi-unit { font-size: 18px; font-weight: 500; color: #6b7280; margin-left: 4px; }\n.aw-kpi-delta { font-size: 13px; margin-top: 4px; font-weight: 500; }\n.aw-kpi-delta.pos { color: #047857; }\n.aw-kpi-delta.neg { color: #b91c1c; }\n.aw-kpi-label { font-size: 13px; color: #6b7280; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.04em; }\n\n\n.aw-md { font: 14px/1.6 system-ui, sans-serif; color: #1f2937; }\n.aw-md h1, .aw-md h2, .aw-md h3, .aw-md h4 { margin: 16px 0 8px; line-height: 1.2; }\n.aw-md h1 { font-size: 24px; }\n.aw-md h2 { font-size: 20px; }\n.aw-md h3 { font-size: 17px; }\n.aw-md p { margin: 0 0 8px; }\n.aw-md ul { padding-left: 20px; margin: 8px 0; }\n.aw-md code { background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 13px; font-family: ui-monospace, monospace; }\n.aw-md pre { background: #1f2937; color: #e5e7eb; padding: 12px; border-radius: 6px; overflow-x: auto; }\n.aw-md pre code { background: none; padding: 0; color: inherit; }\n.aw-md a { color: #2563eb; }\n\n.mine{color:red}"
+    },
+    {
+      "data": {
+        "feed": {
+          "items": [
+            {
+              "link": "https://e.test/r?a=1&b=2",
+              "title": "Release 2.0",
+              "pubDate": "Mon, 07 Dec 2026",
+              "summary": "Big <b>one</b>"
+            },
+            {
+              "link": "",
+              "title": "No link",
+              "pubDate": null,
+              "summary": ""
+            }
+          ]
+        }
+      },
+      "errors": {}
+    },
+    {
+      "body": "<section class=\"artifact-news\">\n  <h1>Feed</h1>\n  <ul>\n    \n      <li><a href=\"https:&#47;&#47;e.test&#47;r?a&#61;1&amp;b&#61;2\">Release&#32;2.0</a><br><small>Mon,&#32;07&#32;Dec&#32;2026</small><p>Big&#32;&lt;b&gt;one&lt;&#47;b&gt;</p></li>\n    \n      <li><a href=\"\">No&#32;link</a><br><small></small><p></p></li>\n    \n  </ul>\n</section>",
+      "css": ":root {\n  color-scheme: light dark;\n  --octi-surface: #fafaf9;\n  --octi-surface-container: #f5f5f4;\n  --octi-surface-container-high: #ececeb;\n  --octi-on-surface: #1c1b1f;\n  --octi-on-surface-variant: #49454f;\n  --octi-outline: #d6d3d1;\n  --octi-outline-variant: #e7e5e4;\n  --octi-primary: #6750a4;\n  --octi-link: #4f46e5;\n  --octi-error: #b91c1c;\n  --octi-success: #15803d;\n  --octi-warning: #b45309;\n  --octi-mono: ui-monospace, SFMono-Regular, \"JetBrains Mono\", Menlo, Consolas, monospace;\n  --octi-sans: ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --octi-surface: #1c1b1f;\n    --octi-surface-container: #211f24;\n    --octi-surface-container-high: #2b2930;\n    --octi-on-surface: #e6e1e5;\n    --octi-on-surface-variant: #cac4d0;\n    --octi-outline: #49454f;\n    --octi-outline-variant: #36343b;\n    --octi-link: #a5b4fc;\n  }\n}\n* { box-sizing: border-box; }\nhtml, body { margin: 0; padding: 0; }\nbody {\n  font-family: var(--octi-sans);\n  font-size: 14px;\n  line-height: 1.55;\n  color: var(--octi-on-surface);\n  background: var(--octi-surface);\n  -webkit-font-smoothing: antialiased;\n  -moz-osx-font-smoothing: grayscale;\n}\nh1, h2, h3, h4, h5, h6 { margin: 0 0 0.5em; font-weight: 600; line-height: 1.3; color: var(--octi-on-surface); }\nh1 { font-size: 1.5rem; }\nh2 { font-size: 1.25rem; }\nh3 { font-size: 1.125rem; }\nh4, h5, h6 { font-size: 1rem; }\np { margin: 0 0 1em; }\na { color: var(--octi-link); text-decoration: none; }\na:hover { text-decoration: underline; }\ncode, kbd, samp, pre { font-family: var(--octi-mono); font-size: 0.92em; }\ncode { background: var(--octi-surface-container); padding: 0.1em 0.35em; border-radius: 4px; }\npre {\n  background: var(--octi-surface-container);\n  padding: 12px 14px;\n  border-radius: 6px;\n  overflow-x: auto;\n  border: 1px solid var(--octi-outline-variant);\n}\npre code { background: transparent; padding: 0; }\ntable { border-collapse: collapse; width: 100%; margin: 0 0 1em; font-size: 0.92em; }\nth, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--octi-outline-variant); }\nth { font-weight: 600; color: var(--octi-on-surface-variant); background: var(--octi-surface-container); }\ntbody tr:hover { background: var(--octi-surface-container); }\nul, ol { margin: 0 0 1em; padding-left: 1.5em; }\nli { margin-bottom: 0.25em; }\nhr { border: 0; border-top: 1px solid var(--octi-outline-variant); margin: 1.5em 0; }\nblockquote {\n  margin: 0 0 1em;\n  padding: 0.5em 1em;\n  border-left: 3px solid var(--octi-outline);\n  color: var(--octi-on-surface-variant);\n  background: var(--octi-surface-container);\n}\nimg, svg, canvas { max-width: 100%; }\n.aw-card, .octi-card {\n  background: var(--octi-surface-container);\n  border: 1px solid var(--octi-outline-variant);\n  border-radius: 10px;\n  padding: 16px;\n}\n.octi-page { max-width: 1200px; margin: 0 auto; padding: 24px; }"
+    },
+    {
+      "status": 200.0,
+      "filename": "issues.csv",
+      "contentType": "text/csv; charset=utf-8",
+      "body": "id,title,labels\r\n1,Crash on save,\"[{\"\"name\"\":\"\"bug\"\"},{\"\"name\"\":\"\"ui\"\"}]\"\r\n3,Slow list,\"[{\"\"name\"\":\"\"perf\"\"}]\"\r\n4,Add <export> & more,\"[{\"\"name\"\":\"\"bug\"\"}]\"\r\n5,\"Login, \"\"quoted\"\"\",\"[{\"\"name\"\":\"\"Bug\"\"},{\"\"name\"\":\"\"auth\"\"}]\"\r\n"
+    },
+    {
+      "status": 200.0,
+      "filename": "export.json",
+      "contentType": "application/json; charset=utf-8",
+      "body": "[\n    {\n        \"key\": \"bug\",\n        \"count\": 2\n    },\n    {\n        \"key\": \"auth\",\n        \"count\": 1\n    },\n    {\n        \"key\": \"Bug\",\n        \"count\": 1\n    },\n    {\n        \"key\": \"perf\",\n        \"count\": 1\n    },\n    {\n        \"key\": \"ui\",\n        \"count\": 1\n    }\n]"
+    },
+    {
+      "status": 200.0,
+      "filename": "export.md",
+      "contentType": "text/markdown; charset=utf-8",
+      "body": "# Top issues\n\n| n | id | state | title | labels |\n| --- | --- | --- | --- | --- |\n| 8 | 4 | open | Add <export> & more | [{\"name\":\"bug\"}] |\n| 5 | 1 | open | Crash on save | [{\"name\":\"bug\"},{\"name\":\"ui\"}] |\n"
+    },
+    {
+      "status": 500.0,
+      "text": "Export failed"
+    },
+    {
+      "status": 500.0,
+      "text": "Export failed"
+    },
+    {
+      "status": 500.0,
+      "text": "Export tool not registered"
+    },
+    {
+      "status": 404.0
+    },
+    {
+      "ok": true
+    },
+    {
+      "error": "bundler: import not allowed: y"
+    },
+    {
+      "error": "bundler: import not allowed: fs"
+    },
+    {
+      "error": "bundler: build failed"
+    },
+    {
+      "ok": true
+    }
+  ]
+}

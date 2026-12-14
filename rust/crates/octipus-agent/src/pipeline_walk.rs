@@ -40,6 +40,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 use tokio_util::sync::CancellationToken;
 
+use crate::companion_stage::{self, StageReservation};
 use crate::handoff::{
     HANDOFF_EMIT_INSTRUCTION, HandoffEnd, create_handoff_context, format_handoff_chain,
     handoff_confidence_by_stage, parse_structured_handoff, strip_handoff_block,
@@ -95,7 +96,7 @@ pub struct StageSpec {
     /// `humanFields`: the answer shape a `human_input` stage advertises.
     pub human_fields: Vec<HumanField>,
     /// The template's default `maxParallelItems` for the loop this stage
-    /// starts; the run's `metadata.maxParallelItems` wins.
+    /// starts, written to `pipelines.max_parallel_items` at creation.
     pub max_parallel_items: Option<u32>,
     /// `producesArtifacts`: the stage is in its auditors' coverage scope.
     pub produces_artifacts: bool,
@@ -601,6 +602,21 @@ pub trait PipelineEffects: Send + Sync {
     fn stage_model(&self, _run: &StageRun) -> impl Future<Output = Map<String, Value>> + Send {
         async { Map::new() }
     }
+    /// `hasPipelineAutonomy(caller) ? executionEnvironmentFor(caller) :
+    /// undefined` for the run's owner, workspace and session `context`
+    /// (`executionEnvironmentId`, `projectPath`), resolved on every call so a
+    /// revoked or edited environment stops granting at once. `Err` is
+    /// `executionEnvironmentFor`'s refusal (a removed, disabled or ambiguous
+    /// environment), which fails the walk as Node's throw does. The default
+    /// holds no environments.
+    fn pipeline_autonomy(
+        &self,
+        _user_id: &str,
+        _workspace_id: Option<&str>,
+        _context: &Value,
+    ) -> impl Future<Output = std::result::Result<Option<AutonomyEnvironment>, String>> + Send {
+        async { Ok(None) }
+    }
     /// Deliver a notification; failures are the effect's to log.
     fn notify(&self, _notice: Notice) -> impl Future<Output = ()> + Send {
         async {}
@@ -697,6 +713,35 @@ pub struct RunConfig {
     pub attended: Option<bool>,
     /// `agent.pipelineTokenBudget`.
     pub default_token_budget: i64,
+    /// `context.trigger === 'remote'`: a remote caller never holds
+    /// environment autonomy (`hasPipelineAutonomy`).
+    pub remote: bool,
+    /// `context.space` is set: a run in a shared space never holds
+    /// environment autonomy (`executionEnvironmentFor` returns nothing for a
+    /// space caller, whatever the owner's own environments say).
+    pub space: bool,
+}
+
+/// The execution environment whose `pipelineAutonomy` lets the walker sign
+/// gates off for its owner (`hasPipelineAutonomy` then
+/// `executionEnvironmentFor`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyEnvironment {
+    pub id: String,
+    pub name: String,
+    pub revision: i64,
+}
+
+/// Who signs a gate off without asking (`autoApproveNode`), strongest first.
+#[derive(Debug, Clone)]
+enum AutoGrant {
+    /// The owner's saved environment policy.
+    Environment(AutonomyEnvironment),
+    /// The run's approved permission profile (`autoApproveGates`), by its
+    /// approver.
+    Profile(String),
+    /// The stage's own `autoApproveUnattended` with nobody watching.
+    Unattended,
 }
 
 // ---------------------------------------------------------------- store
@@ -860,6 +905,32 @@ pub async fn stop_pipeline(
         .execute(db)
         .await?;
     Ok(true)
+}
+
+/// `recordRunEvent`: fire and forget, a failure is
+/// logged and never fails the walk.
+async fn record_run_event(
+    db: &PgPool,
+    run_id: &str,
+    subject: &str,
+    subject_id: &str,
+    event: &str,
+    payload: Value,
+) {
+    if let Err(err) = sqlx::query(
+        "INSERT INTO run_events (run_id, subject, subject_id, event, payload)
+         VALUES ($1::uuid, $2::run_event_subject, $3, $4::run_event_type, $5::jsonb)",
+    )
+    .bind(run_id)
+    .bind(subject)
+    .bind(subject_id)
+    .bind(event)
+    .bind(payload.to_string())
+    .execute(db)
+    .await
+    {
+        tracing::error!(%err, run_id, "Could not record the run event");
+    }
 }
 
 async fn set_status(db: &PgPool, id: &str, status: &str, summary: &str) -> Result<()> {
@@ -1156,6 +1227,72 @@ pub struct PipelineManager<E> {
     controllers: Mutex<HashMap<String, CancellationToken>>,
 }
 
+/// `denialRecords`: the run's recorded denials.
+fn denial_records(metadata: &Value) -> &[Value] {
+    metadata["deniedRequests"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+/// A value as JavaScript's template literal prints it (`undefined` when
+/// missing).
+fn js_interpolate(v: Option<&Value>) -> String {
+    match v {
+        None => "undefined".into(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(_)) => "[object Object]".into(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| match v {
+                Value::Null => String::new(),
+                v => js_interpolate(Some(v)),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(v) => v.to_string(),
+    }
+}
+
+/// `pipelineNewDenialSummary(pipeline, previousCount)`: the body, the new
+/// and the total count, or `None` when nothing was added.
+#[must_use]
+pub fn new_denial_summary(
+    metadata: &Value,
+    status: &str,
+    previous: usize,
+) -> Option<(String, usize, usize)> {
+    let records = denial_records(metadata);
+    let added = records.get(previous..).filter(|a| !a.is_empty())?;
+    let lines: Vec<String> = added[added.len().saturating_sub(50)..]
+        .iter()
+        .map(|row| {
+            let at = row.get("at").filter(|v| !v.is_null()).map_or_else(
+                || "time not recorded".to_owned(),
+                |v| js_interpolate(Some(v)),
+            );
+            let what = match row.get("command").and_then(Value::as_str) {
+                Some(c) => crate::text::js_slice(c, 0, 300).to_owned(),
+                None => js_interpolate(row.get("reason").filter(|v| !v.is_null())),
+            };
+            format!(
+                "- {at} — {}.{}: {what}",
+                js_interpolate(row.get("toolId")),
+                js_interpolate(row.get("action"))
+            )
+        })
+        .collect();
+    Some((
+        format!(
+            "This execution recorded {} new denied requests. Pipeline status: {status}. Historical total: {}.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n{}",
+            added.len(),
+            records.len(),
+            lines.join("\n")
+        ),
+        added.len(),
+        records.len(),
+    ))
+}
+
 /// The compiled template a walk runs over.
 struct Run<'a> {
     id: String,
@@ -1169,6 +1306,10 @@ struct Run<'a> {
     /// Resumed after a policy repair the owner since approved run-wide
     /// (`policyRecheck`).
     recheck_policy: Option<Value>,
+    /// `context.metadata.approvedRunGates`: the run's approved profile had
+    /// `autoApproveGates` when this walk started (a fresh run has none; a
+    /// resume reads it from the run's metadata).
+    approved_run_gates: bool,
 }
 
 /// Whether a recheck record (`{nodeKey, itemId}`) names this node and item.
@@ -1275,10 +1416,22 @@ impl<E: PipelineEffects> PipelineManager<E> {
         if let Some(m) = cfg.max_retries {
             metadata["maxRetries"] = json!(m);
         }
+        // Node `createPipeline`: the loop's template default, else 1.
+        let max_parallel = graph
+            .nodes
+            .iter()
+            .filter(|n| n.parent_key.is_some())
+            .find_map(|n| {
+                usize::try_from(n.template_index)
+                    .ok()
+                    .and_then(|i| specs.get(i))
+                    .and_then(|sp| sp.max_parallel_items)
+            })
+            .map_or(1, |n| i32::try_from(n.clamp(1, 32)).unwrap_or(1));
         let id: String = sqlx::query_scalar(
             "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type,
-                 description, status, current_node_key, metadata)
-             VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, 'running', $8, $9::jsonb)
+                 description, status, current_node_key, metadata, max_parallel_items)
+             VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, 'running', $8, $9::jsonb, $10)
              RETURNING id::text",
         )
         .bind(&cfg.root_agent_id)
@@ -1290,6 +1443,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         .bind(&cfg.description)
         .bind(&graph.entry_key)
         .bind(metadata.to_string())
+        .bind(max_parallel)
         .fetch_one(&self.db)
         .await?;
 
@@ -1367,14 +1521,31 @@ impl<E: PipelineEffects> PipelineManager<E> {
         )
         .await?;
         on_created(&id);
+        // An environment with pipeline autonomy runs the walk unattended
+        // from the start, and the grant is logged once for the run.
+        let mut cfg = cfg.clone();
+        if let Some(env) = self.autonomy(&cfg).await? {
+            record_run_event(
+                &self.db,
+                &cfg.session_id,
+                "pipeline",
+                &id,
+                "result",
+                json!({ "source": "execution-environment", "environmentId": env.id,
+                        "revision": env.revision, "approvedBy": cfg.user_id }),
+            )
+            .await;
+            cfg.attended = Some(false);
+        }
         let run = Run {
             id: id.clone(),
-            cfg,
+            cfg: &cfg,
             specs,
             graph,
             cancel: CancellationToken::new(),
             recheck_environment: None,
             recheck_policy: None,
+            approved_run_gates: false,
         };
         let result = self.run_graph(&run, None).await?;
         Ok((id, result))
@@ -1623,6 +1794,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
             cancel: CancellationToken::new(),
             recheck_environment,
             recheck_policy,
+            approved_run_gates: p.metadata["permissionProfile"]["profile"]["autoApproveGates"]
+                == json!(true),
         };
         Box::pin(self.run_graph(&run, Some(resume))).await
     }
@@ -1637,11 +1810,60 @@ impl<E: PipelineEffects> PipelineManager<E> {
             )));
         }
         lock(&self.controllers).insert(run.id.clone(), run.cancel.clone());
+        // Lanes walk inside this run, so their denials count here too.
+        let previous_denials = match get_pipeline(&self.db, &run.id).await {
+            Ok(p) => p.map_or(0, |p| denial_records(&p.metadata).len()),
+            Err(_) => 0,
+        };
         let outcome = self.walk(run, resume).await;
         let result = self.settle(run, outcome).await;
+        if let Err(err) = self.publish_overnight_summary(run, previous_denials).await {
+            tracing::error!(%err, pipeline_id = run.id, "Could not publish overnight denial summary");
+        }
         lock(&self.walking).remove(&run.id);
         lock(&self.controllers).remove(&run.id);
         result
+    }
+
+    /// `runGraphInner`'s `finally`: an overnight run that recorded new
+    /// denials while it walked posts them to its session as a system message
+    /// and notifies the owner (`pipelineNewDenialSummary`).
+    async fn publish_overnight_summary(&self, run: &Run<'_>, previous: usize) -> Result<()> {
+        let Some(current) = get_pipeline(&self.db, &run.id).await? else {
+            return Ok(());
+        };
+        let overnight = current.metadata["permissionProfile"]["profile"]["overnight"]
+            .as_bool()
+            .unwrap_or(false);
+        let Some((body, new_count, total)) = (if overnight {
+            new_denial_summary(&current.metadata, &current.status, previous)
+        } else {
+            None
+        }) else {
+            return Ok(());
+        };
+        sqlx::query(
+            "INSERT INTO messages (session_id, role, content, metadata) VALUES ($1::uuid, 'system', $2, $3::jsonb)",
+        )
+        .bind(&current.session_id)
+        .bind(&body)
+        .bind(
+            json!({ "pipelineId": run.id, "pipelineEvent": "overnight_summary",
+                    "newDenialCount": new_count, "totalDenialCount": total })
+            .to_string(),
+        )
+        .execute(&self.db)
+        .await?;
+        self.effects
+            .notify(Notice {
+                user_id: current.user_id.clone(),
+                kind: "pipeline_summary",
+                title: "Overnight pipeline summary".to_owned(),
+                body,
+                pipeline_id: run.id.clone(),
+            })
+            .await;
+        Ok(())
     }
 
     async fn settle(&self, run: &Run<'_>, outcome: Result<String>) -> Result<String> {
@@ -1921,10 +2143,26 @@ impl<E: PipelineEffects> PipelineManager<E> {
             let finishing_item = current_item.is_some()
                 && budget_node
                     .is_some_and(|n| n.parent_key.is_some() || n.kind == NodeKind::Foreach);
-            if let Some(summary) = pool_exhausted_summary(pool, spent, &node_name)
-                && !finishing_item
+            // A supervising goal's spent budget pauses even a finishing item.
+            let companion = companion_stage::exhausted(db, id).await?;
+            let summary = if companion {
+                Some(companion_stage::BUDGET_EXHAUSTED.to_owned())
+            } else {
+                pool_exhausted_summary(pool, spent, &node_name)
+            };
+            if let Some(summary) = summary
+                && (companion || !finishing_item)
             {
                 set_status(db, id, "paused", &summary).await?;
+                record_run_event(
+                    db,
+                    &cfg.session_id,
+                    "pipeline",
+                    id,
+                    "budget_exhausted",
+                    json!({ "pool": pool, "spent": spent, "nodeKey": cur }),
+                )
+                .await;
                 return Ok(summary);
             }
             // 80% of the pool: warn once (`budgetWarning`); the current item
@@ -2028,10 +2266,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 let auto = spec.as_ref().is_some_and(|sp| sp.auto_approve_unattended)
                     && cfg.attended == Some(false);
-                match self
-                    .approve_step(id, &node, &s, auto, &cfg.user_id, false)
-                    .await?
-                {
+                match self.approve_step(run, &node, &s, auto, false).await? {
                     Approval::Stop | Approval::Wait => {
                         return Ok(format!("Pipeline stopped at \"{}\".", node.name));
                     }
@@ -2511,7 +2746,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
 
     /// One visit of a `step` node: compose the prompt, run the stage, gate a
     /// QA verdict and decide the outcome.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    ///
+    /// A stage under a supervising companion goal with an explicit budget
+    /// runs on a reserved slice of it (`reserveCompanionStage`), released
+    /// when the visit ends however it ends; nothing left pauses the run with
+    /// the checkpoint kept.
+    #[allow(clippy::too_many_arguments)]
     async fn visit_step(
         &self,
         run: &Run<'_>,
@@ -2527,6 +2767,59 @@ impl<E: PipelineEffects> PipelineManager<E> {
         nodes: &mut HashMap<String, NodeRow>,
         lane_env: Option<(&str, &Arc<tokio::sync::Semaphore>)>,
         ev: &mut Evidence,
+    ) -> Result<StepVisit> {
+        let requested = node.max_tokens.map(i64::from);
+        let cap = match companion_stage::reserve(&self.db, &run.id, requested).await? {
+            StageReservation::Wait => {
+                set_node_status(&self.db, &node.id, "pending").await?;
+                set_status(&self.db, &run.id, "paused", companion_stage::BUDGET_WAIT).await?;
+                return Ok(StepVisit::Stopped(companion_stage::BUDGET_WAIT.to_owned()));
+            }
+            StageReservation::Cap(cap) => Some(i32::try_from(cap).unwrap_or(i32::MAX)),
+            StageReservation::None => None,
+        };
+        let visit = Box::pin(self.visit_step_inner(
+            run,
+            s,
+            gnode,
+            node,
+            spec,
+            item,
+            attempt_id,
+            resumed,
+            partial,
+            previous_raw,
+            nodes,
+            lane_env,
+            ev,
+            cap,
+        ))
+        .await;
+        if cap.is_some()
+            && let Err(err) = companion_stage::release(&self.db, &run.id).await
+        {
+            tracing::error!(%err, pipeline_id = run.id, "Could not release the companion stage reservation");
+        }
+        visit
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn visit_step_inner(
+        &self,
+        run: &Run<'_>,
+        s: &mut WalkState,
+        gnode: &GraphNode,
+        node: &NodeRow,
+        spec: &StageSpec,
+        item: Option<&PlanItem>,
+        attempt_id: &str,
+        resumed: bool,
+        partial: Option<StagePartial>,
+        previous_raw: &mut String,
+        nodes: &mut HashMap<String, NodeRow>,
+        lane_env: Option<(&str, &Arc<tokio::sync::Semaphore>)>,
+        ev: &mut Evidence,
+        companion_cap: Option<i32>,
     ) -> Result<StepVisit> {
         let db = &self.db;
         let lane = lane_env.is_some();
@@ -2933,7 +3226,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 correcting_report: report_under_correction.clone(),
                 acceptance: acceptance.clone(),
             }),
-            max_tokens: node.max_tokens,
+            max_tokens: companion_cap.or(node.max_tokens),
             cancel: run.cancel.clone(),
             cwd: lane_env.map(|(cwd, _)| cwd.to_owned()),
             heavy_gate: lane_env.map(|(_, heavy)| Arc::clone(heavy)),
@@ -4010,22 +4303,24 @@ impl<E: PipelineEffects> PipelineManager<E> {
         .await
     }
 
-    /// `approveStepNode` (auto-approval only for `autoApproveUnattended` with
-    /// nobody watching; environment and profile grants are not ported). In a
+    /// `approveStepNode`: an environment with pipeline autonomy, the run's
+    /// approved profile or the stage's own `autoApproveUnattended` (nobody
+    /// watching) signs off without asking; otherwise the user is asked. In a
     /// `lane` an unanswered approval is `Wait` (only that lane waits) and a
     /// grant leaves the run status alone.
     async fn approve_step(
         &self,
-        id: &str,
+        run: &Run<'_>,
         node: &NodeRow,
         s: &WalkState,
-        auto: bool,
-        user_id: &str,
+        independent: bool,
         lane: bool,
     ) -> Result<Approval> {
         let db = &self.db;
-        if auto {
-            self.auto_approve(id, node, &format!("\"{}\"", node.name))
+        let id = run.id.as_str();
+        let user_id = run.cfg.user_id.as_str();
+        if let Some(grant) = self.auto_grant(run, independent).await? {
+            self.auto_approve(run, node, &format!("\"{}\"", node.name), grant)
                 .await?;
             return Ok(Approval::Go);
         }
@@ -4097,24 +4392,130 @@ impl<E: PipelineEffects> PipelineManager<E> {
         Ok(Approval::Go)
     }
 
-    async fn auto_approve(&self, id: &str, node: &NodeRow, what: &str) -> Result<()> {
+    /// `hasPipelineAutonomy` for the run's owner, read from its session's
+    /// current context (a remote trigger or a shared-space run never has it).
+    async fn autonomy(&self, cfg: &RunConfig) -> Result<Option<AutonomyEnvironment>> {
+        if cfg.remote || cfg.space {
+            return Ok(None);
+        }
+        let context: Option<String> = sqlx::query_scalar(
+            "SELECT COALESCE(context, '{}'::jsonb)::text FROM sessions WHERE id = $1::uuid",
+        )
+        .bind(&cfg.session_id)
+        .fetch_optional(&self.db)
+        .await?;
+        let context = context
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_else(|| json!({}));
+        self.effects
+            .pipeline_autonomy(&cfg.user_id, cfg.workspace_id.as_deref(), &context)
+            .await
+            .map_err(invalid)
+    }
+
+    /// `approvesUnattended` and `autoApproveNode`'s grant, re-read on every
+    /// gate: the environment first, then the run's profile approved by its
+    /// owner with `autoApproveGates` (only when the walk started under it),
+    /// then the stage's `independent` grant.
+    async fn auto_grant(&self, run: &Run<'_>, independent: bool) -> Result<Option<AutoGrant>> {
+        if let Some(env) = self.autonomy(run.cfg).await? {
+            return Ok(Some(AutoGrant::Environment(env)));
+        }
+        if !run.approved_run_gates {
+            return Ok(independent.then_some(AutoGrant::Unattended));
+        }
+        let profile = get_pipeline(&self.db, &run.id)
+            .await?
+            .map_or(Value::Null, |p| p.metadata["permissionProfile"].clone());
+        if profile["approvedBy"].as_str() == Some(run.cfg.user_id.as_str())
+            && profile["profile"]["autoApproveGates"] == json!(true)
+        {
+            return Ok(Some(AutoGrant::Profile(run.cfg.user_id.clone())));
+        }
+        Ok(independent.then_some(AutoGrant::Unattended))
+    }
+
+    /// `autoApproveNode`: sign the gate off, recorded as automatic in the
+    /// run log, the node, the run summary and the chat, so it never reads as
+    /// a person's yes. Gate commands are not approved with it.
+    async fn auto_approve(
+        &self,
+        run: &Run<'_>,
+        node: &NodeRow,
+        what: &str,
+        grant: AutoGrant,
+    ) -> Result<()> {
+        let id = run.id.as_str();
+        let at = chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string();
+        let mut payload = json!({ "pipelineId": id, "kind": "gate_approval", "response": null,
+            "decidedBy": null, "decidedAt": at, "decision": "auto_approved" });
+        let (approved_by, summary, content) = match &grant {
+            AutoGrant::Environment(env) => {
+                payload["environmentId"] = json!(env.id);
+                payload["environmentRevision"] = json!(env.revision);
+                payload["approvedBy"] = json!(run.cfg.user_id);
+                let source = format!(
+                    "environment {} ({}, revision {})",
+                    env.name, env.id, env.revision
+                );
+                (
+                    Some(run.cfg.user_id.as_str()),
+                    format!("Approved under {source}: {what}."),
+                    format!(
+                        "Approved {what} automatically under the owner’s saved {source} policy. Tool execution still checks the current environment and explicit denials."
+                    ),
+                )
+            }
+            AutoGrant::Profile(by) => (
+                Some(by.as_str()),
+                format!("Approved under this run’s permission profile: {what}."),
+                format!(
+                    "Approved {what} under the permission profile approved by {by}. Commands remain limited to that profile."
+                ),
+            ),
+            AutoGrant::Unattended => (
+                None,
+                format!("Approved automatically: {what} (no one was watching this run)."),
+                format!(
+                    "Approved {what} automatically: no one was watching this run, and the step is set to approve itself then. Gate commands still ask for their own permission."
+                ),
+            ),
+        };
+        record_run_event(
+            &self.db,
+            &run.cfg.session_id,
+            "pipeline_node",
+            &node.node_key,
+            "result",
+            payload,
+        )
+        .await;
         update_node(
             &self.db,
             &node.id,
             NodeUpdate {
                 status: Some("approved"),
                 approved_at: true,
+                approved_by,
                 ..NodeUpdate::default()
             },
         )
         .await?;
-        set_status(
-            &self.db,
-            id,
-            "running",
-            &format!("Approved automatically: {what} (no one was watching this run)."),
+        set_status(&self.db, id, "running", &summary).await?;
+        if let Err(err) = sqlx::query(
+            "INSERT INTO messages (session_id, role, content, metadata) VALUES ($1::uuid, 'system', $2, $3::jsonb)",
         )
+        .bind(&run.cfg.session_id)
+        .bind(&content)
+        .bind(json!({ "pipelineId": id, "stageId": node.id, "pipelineEvent": "auto_approved" }).to_string())
+        .execute(&self.db)
         .await
+        {
+            tracing::error!(%err, pipeline_id = id, "Could not post the auto-approval message");
+        }
+        Ok(())
     }
 
     /// `runForeachNode` (budget acknowledgement and queued edits are not
@@ -4189,11 +4590,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .fetch_one(db)
             .await?;
         if node.requires_approval && !signed_off {
-            if auto {
+            if let Some(grant) = self.auto_grant(run, auto).await? {
                 self.auto_approve(
-                    id,
+                    run,
                     node,
                     &format!("the plan ({})", plural(items.len(), "item", "items")),
+                    grant,
                 )
                 .await?;
                 return self.next_item(id, node).await;
@@ -4421,30 +4823,29 @@ impl<E: PipelineEffects> PipelineManager<E> {
         if run.body(head).iter().any(|n| n.kind == NodeKind::Foreach) {
             return Ok(None);
         }
-        let meta = get_pipeline(&self.db, &run.id)
-            .await?
-            .map(|p| p.metadata)
-            .unwrap_or_default();
         let items = get_plan_items(&self.db, &run.id).await?;
         let open = || {
             items
                 .iter()
                 .filter(|i| matches!(i.status.as_str(), "pending" | "running"))
         };
-        // An open item's saved lane checkpoint keeps the lanes, even after
-        // maxParallelItems was lowered to 1, so it resumes in its worktree.
-        let resumable = open().any(|i| {
-            meta.get("lanes")
-                .and_then(|l| l.get(&i.id))
-                .and_then(|l| l.get("checkpoint"))
-                .is_some_and(|c| !c.is_null())
-        });
-        if !resumable && lane_limit(run, head, &meta) <= 1 {
+        // Saved lane state outlives a lowered limit (Node's `laneStateLeft`):
+        // those items go on as lanes, even at 1, so they resume in their
+        // worktrees.
+        let left: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM plan_items WHERE pipeline_id = $1::uuid
+                AND status IN ('pending', 'running') AND lane IS NOT NULL
+                AND lane->>'state' IS DISTINCT FROM 'done')",
+        )
+        .bind(&run.id)
+        .fetch_one(&self.db)
+        .await?;
+        if !left && lane_limit(&self.db, &run.id).await? <= 1 {
             return Ok(None);
         }
         let lanes = Box::pin(load_item_lanes(&self.db, &run.id)).await?;
         let declared = open().any(|i| lanes.get(&i.id).is_some_and(|l| l.touches.is_some()));
-        Ok((resumable || declared).then_some(git))
+        Ok((left || declared).then_some(git))
     }
 
     /// The foreach head with lanes (R2–R7): start eligible items up to the
@@ -4518,10 +4919,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 update_item(db, &i.id, "pending", None, None, false).await?;
             }
         }
-        let keep: Vec<String> = obj(meta.get("lanes"))
-            .filter(|(_, l)| l.get("checkpoint").is_some_and(|c| !c.is_null()))
-            .map(|(k, _)| k.clone())
-            .collect();
+        let keep: Vec<String> = lane_walks(db, id).await?.into_keys().collect();
         let sweep = git.clone();
         blocking(move || sweep.reap(&keep)).await?;
 
@@ -4575,7 +4973,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .filter(|i| matches!(i.status.as_str(), "done" | "skipped"))
                     .map(|i| i.id.clone())
                     .collect();
-                let limit = lane_limit(run, head, &meta);
+                let limit = lane_limit(db, id).await?;
                 // R6: reserve each running item's forecast before starting another.
                 let pool = meta
                     .get("tokenBudget")
@@ -4636,12 +5034,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     if let Some(r) = reason {
                         if reasons.get(&item.id) != Some(&r) {
                             reasons.insert(item.id.clone(), r.clone());
-                            patch_meta(
+                            save_lane(
                                 db,
-                                id,
-                                "lanes",
                                 &item.id,
-                                json!({ "title": item.title, "queue": format!("queued ({r})") }),
+                                json!({ "state": "queued", "queueReason": r }),
                             )
                             .await?;
                             lane_event(db, id, "queued", item, Some(&r)).await?;
@@ -4654,12 +5050,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     lane_event(db, id, "started", item, None).await?;
                     reserved += forecast;
                     in_lane.push((item.id.clone(), spec));
-                    let saved = meta
-                        .get("lanes")
-                        .and_then(|l| l.get(&item.id))
-                        .and_then(|l| l.get("checkpoint"))
-                        .filter(|c| !c.is_null())
-                        .cloned();
+                    let saved = lane_walks(db, id).await?.remove(&item.id);
                     running.push(self.run_lane(
                         &ctx,
                         item.clone(),
@@ -4746,39 +5137,48 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         match end {
                             LaneEnd::Merged(output) => {
                                 update_item(db, &item.id, "done", Some(&self::head(&output, 4000)), None, true).await?;
-                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "queue": null, "merge": "merged", "worktree": null, "checkpoint": null })).await?;
+                                save_lane(db, &item.id, json!({ "state": "done", "mergeState": "merged", "queueReason": null, "walk": null })).await?;
                                 lane_event(db, id, "merged", &item, None).await?;
                                 out.output = output;
                                 out.sources.extend(sources);
                             }
                             LaneEnd::Requeue(why) => {
                                 update_item(db, &item.id, "pending", None, None, false).await?;
-                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "requeued", "serial": true, "worktree": null, "checkpoint": null, "evidence": why })).await?;
+                                // ponytail: requeues are counted, not capped; Node blocks
+                                // the lane after MAX_LANE_REQUEUES (3) failed merges.
+                                let requeues = lane_of(db, &item.id).await?.get("requeues").and_then(Value::as_u64).unwrap_or(0) + 1;
+                                let merge_state = if why.starts_with("merge conflict:") { "conflict" } else { "gate_failed" };
+                                save_lane(db, &item.id, json!({ "state": "queued", "serial": true, "walk": null, "worktree": null,
+                                    "requeues": requeues, "mergeState": merge_state, "evidence": why,
+                                    "queueReason": "requeued to run alone after a failed merge" })).await?;
                                 lane_event(db, id, "requeued_serially", &item, Some(&format!("the touches declaration was wrong: {why}"))).await?;
                                 evidence.insert(item.id.clone(), why);
                             }
                             LaneEnd::Failed(message) => {
                                 update_item(db, &item.id, "failed", None, Some(&message), false).await?;
-                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "failed", "worktree": null, "checkpoint": null })).await?;
+                                save_lane(db, &item.id, json!({ "state": "failed", "worktree": null, "walk": null, "queueReason": null,
+                                    "block": { "kind": "failed", "reason": message, "at": now_iso() } })).await?;
                                 lane_event(db, id, "failed", &item, Some(&message)).await?;
                                 out.failed.push(format!("{}: {message}", item.title));
                             }
                             LaneEnd::Blocked(why) => {
                                 // Worktree and lane checkpoint stay for the answer.
                                 update_item(db, &item.id, "pending", None, None, false).await?;
-                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "queue": format!("blocked ({why})"), "blocked": why })).await?;
+                                save_lane(db, &item.id, json!({ "state": "blocked", "queueReason": null,
+                                    "block": { "kind": "paused", "reason": why, "at": now_iso() } })).await?;
                                 lane_event(db, id, "blocked", &item, Some(&why)).await?;
                                 blocked.insert(item.id.clone(), format!("\"{}\" {why}", item.title));
                             }
                             LaneEnd::Halted => {
                                 update_item(db, &item.id, "pending", None, None, false).await?;
-                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "queue": "halted" })).await?;
+                                // Node's stopped lane: still `running`, resumed from its walk.
+                                save_lane(db, &item.id, json!({ "state": "running", "queueReason": null })).await?;
                                 lane_event(db, id, "halted", &item, None).await?;
                             }
                             LaneEnd::Skipped => {
                                 let (git, iid) = (ctx.git.clone(), item.id.clone());
                                 blocking(move || git.remove(&iid)).await?;
-                                patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "queue": null, "merge": "skipped", "worktree": null, "checkpoint": null, "blocked": null })).await?;
+                                save_lane(db, &item.id, json!({ "state": "done", "worktree": null, "walk": null })).await?;
                                 lane_event(db, id, "skipped", &item, None).await?;
                             }
                         }
@@ -4840,12 +5240,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
         unescalated: &mut Option<StoppedShort>,
     ) -> Result<LaneEnd> {
         let db = &self.db;
-        let id = ctx.run.id.as_str();
         let path = ctx.git.path(&item.id);
         let resumed = saved
             .as_ref()
             .and_then(WalkState::hydrate)
             .filter(|_| path.join(".git").exists());
+        // The base commit of a worktree created now (a resumed one keeps its record).
+        let mut created: Option<String> = None;
         if let Some(state) = resumed {
             *s = state;
         } else {
@@ -4862,12 +5263,30 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 );
             }
             let (git, iid, base) = (ctx.git.clone(), item.id.clone(), lock(&ctx.green).clone());
-            if let Err(e) = blocking(move || git.add(&iid, &base)).await? {
+            let at = base.clone();
+            if let Err(e) = blocking(move || git.add(&iid, &at)).await? {
                 return Ok(LaneEnd::Failed(format!("No lane worktree: {e}")));
             }
+            created = Some(base);
         }
         let cwd = path.to_string_lossy().into_owned();
-        patch_meta(db, id, "lanes", &item.id, json!({ "title": item.title, "worktree": cwd, "queue": null, "merge": "working", "blocked": null })).await?;
+        let saved = lane_of(db, &item.id).await?;
+        let merge_state = saved
+            .get("mergeState")
+            .and_then(Value::as_str)
+            .filter(|m| matches!(*m, "conflict" | "gate_failed"))
+            .unwrap_or("none");
+        let mut update = json!({ "state": "running", "queueReason": null, "block": null,
+            "resumeRequested": null, "mergeState": merge_state });
+        if let Some(base) = created {
+            // Node's `LaneWorktree`.
+            update["worktree"] = json!({
+                "id": path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                "path": cwd, "branch": GitLanes::branch(&item.id), "baseSha": base,
+                "repoRoot": ctx.git.repo.to_string_lossy(),
+            });
+        }
+        save_lane(db, &item.id, update).await?;
         let cursor = s.cursor.clone();
         // A checkpoint at the loop head: the body is done, only the merge is left.
         if cursor != ctx.head {
@@ -4878,14 +5297,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 return Ok(end);
             }
             ctx.head.clone_into(&mut s.cursor);
-            patch_meta(
-                db,
-                id,
-                "lanes",
-                &item.id,
-                json!({ "checkpoint": s.to_json() }),
-            )
-            .await?;
+            save_lane(db, &item.id, json!({ "walk": s.to_json() })).await?;
         }
         self.merge_lane(ctx, item, &s.previous_output).await
     }
@@ -4914,14 +5326,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut previous_raw = String::new();
         loop {
             s.cursor.clone_from(&cursor);
-            patch_meta(
-                db,
-                id,
-                "lanes",
-                &item.id,
-                json!({ "checkpoint": s.to_json() }),
-            )
-            .await?;
+            save_lane(db, &item.id, json!({ "walk": s.to_json() })).await?;
             if get_pipeline(db, id)
                 .await?
                 .is_some_and(|p| truthy(p.metadata.get("pendingItemEdits").unwrap_or(&Value::Null)))
@@ -4942,6 +5347,30 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 return Ok(Some(LaneEnd::Halted));
             }
+            // The supervising goal's budget pauses the whole run, also from a lane (R5).
+            if companion_stage::exhausted(db, id).await? {
+                set_status(db, id, "paused", companion_stage::BUDGET_EXHAUSTED).await?;
+                let pool = get_pipeline(db, id)
+                    .await?
+                    .and_then(|p| p.metadata.get("tokenBudget").and_then(Value::as_i64))
+                    .unwrap_or(run.cfg.default_token_budget);
+                let spent: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM pipeline_nodes WHERE pipeline_id = $1::uuid",
+                )
+                .bind(id)
+                .fetch_one(db)
+                .await?;
+                record_run_event(
+                    db,
+                    &run.cfg.session_id,
+                    "pipeline",
+                    id,
+                    "budget_exhausted",
+                    json!({ "pool": pool, "spent": spent, "nodeKey": cursor }),
+                )
+                .await;
+                return Ok(Some(LaneEnd::Halted));
+            }
             s.steps = s.steps.saturating_add(1);
             if s.steps > MAX_STEPS {
                 return Ok(Some(LaneEnd::Failed(format!(
@@ -4959,12 +5388,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .fetch_one(db)
             .await?;
             let node = node.clone();
-            patch_meta(
+            save_lane(
                 db,
-                id,
-                "lanes",
                 &item.id,
-                json!({ "stage": node.name, "queue": null }),
+                json!({ "stage": node.name, "queueReason": null }),
             )
             .await?;
             let attempt_id = uuid::Uuid::new_v4().to_string();
@@ -4977,15 +5404,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 let auto = spec.as_ref().is_some_and(|sp| sp.auto_approve_unattended)
                     && run.cfg.attended == Some(false);
-                match self
-                    .approve_step(id, &node, s, auto, &run.cfg.user_id, true)
-                    .await?
-                {
+                match self.approve_step(run, &node, s, auto, true).await? {
                     Approval::Stop => return Ok(Some(LaneEnd::Halted)),
                     Approval::Wait => {
                         let why = format!("waiting for approval of \"{}\"", node.name);
-                        return lane_blocked(db, id, item, &node, &attempt_id, "approval", why)
-                            .await;
+                        return Ok(Some(LaneEnd::Blocked(why)));
                     }
                     Approval::Skip => {
                         set_node_status(db, &node.id, "skipped").await?;
@@ -5028,8 +5451,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         .await?
                     else {
                         let why = format!("waiting for an answer to \"{}\"", node.name);
-                        return lane_blocked(db, id, item, &node, &attempt_id, "question", why)
-                            .await;
+                        return Ok(Some(LaneEnd::Blocked(why)));
                     };
                     s.previous_output.clone_from(&answer);
                     previous_raw = answer;
@@ -5074,12 +5496,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             break v;
                         }
                         *s = before;
-                        patch_meta(
+                        save_lane(
                             db,
-                            id,
-                            "lanes",
                             &item.id,
-                            json!({ "queue": "queued (waiting for a free agent slot)" }),
+                            json!({ "queueReason": "waiting for a free agent slot" }),
                         )
                         .await?;
                         tokio::time::sleep(CAPACITY_BACKOFF).await;
@@ -5159,7 +5579,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
     ) -> Result<LaneEnd> {
         let db = &self.db;
         let id = ctx.run.id.as_str();
-        patch_meta(db, id, "lanes", &item.id, json!({ "stage": null, "merge": "queued", "queue": "queued (waiting for the merge lane)" })).await?;
+        save_lane(
+            db,
+            &item.id,
+            json!({ "queueReason": "waiting for the merge lane" }),
+        )
+        .await?;
         let _turn = ctx.merge.lock().await;
         if item_status(db, &item.id).await? == "skipped" {
             return Ok(LaneEnd::Skipped);
@@ -5176,12 +5601,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
         {
             return Ok(LaneEnd::Halted);
         }
-        patch_meta(
+        save_lane(
             db,
-            id,
-            "lanes",
             &item.id,
-            json!({ "merge": "merging", "queue": null }),
+            json!({ "state": "merging", "mergeState": "merging", "queueReason": null }),
         )
         .await?;
         let (git, iid, title) = (ctx.git.clone(), item.id.clone(), item.title.clone());
@@ -5234,12 +5657,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
     ) -> Result<std::result::Result<(), String>> {
         let db = &self.db;
         let id = ctx.run.id.as_str();
-        patch_meta(
+        save_lane(
             db,
-            id,
-            "lanes",
             &item.id,
-            json!({ "queue": "queued (waiting for a heavy gate)" }),
+            json!({ "queueReason": "waiting for a heavy gate" }),
         )
         .await?;
         let _gate = ctx
@@ -5247,12 +5668,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .acquire()
             .await
             .map_err(|e| invalid(e.to_string()))?;
-        patch_meta(
+        save_lane(
             db,
-            id,
-            "lanes",
             &item.id,
-            json!({ "merge": "gating", "queue": null }),
+            json!({ "state": "gating", "mergeState": "gating", "queueReason": null }),
         )
         .await?;
         let repo = ctx.git.repo.to_string_lossy().into_owned();
@@ -5498,25 +5917,35 @@ enum Lanes {
 /// a changed limit).
 const LANE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// `metadata.maxParallelItems` (the user's), else the template default, else 1.
-fn lane_limit(run: &Run<'_>, head: &str, meta: &Value) -> usize {
-    meta.get("maxParallelItems")
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            run.body(head)
-                .iter()
-                .find_map(|n| run.spec(n).and_then(|sp| sp.max_parallel_items))
-                .map(u64::from)
-        })
-        .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or(1)
-        .max(1)
+/// The run's lane count: `pipelines.max_parallel_items` (set at creation
+/// from the template, by `PATCH /api/pipelines/:id/settings` and by
+/// `update_pipeline_items`), re-read every round. Runs that kept it in
+/// `metadata.maxParallelItems` before the column existed get it copied into
+/// the column once and the key dropped.
+async fn lane_limit(db: &PgPool, id: &str) -> Result<usize> {
+    sqlx::query(
+        "UPDATE pipelines SET max_parallel_items = CASE
+                WHEN jsonb_typeof(metadata->'maxParallelItems') = 'number'
+                THEN LEAST(GREATEST(floor((metadata->>'maxParallelItems')::numeric), 1), 32)::int
+                ELSE max_parallel_items END,
+            metadata = metadata - 'maxParallelItems'
+          WHERE id = $1::uuid AND metadata ? 'maxParallelItems'",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    let n: Option<i32> =
+        sqlx::query_scalar("SELECT max_parallel_items FROM pipelines WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    Ok(n.and_then(|n| usize::try_from(n).ok()).unwrap_or(1).max(1))
 }
 
 /// Each item's `dependsOn` / `touches` / `parallel` from the `plan_items`
 /// columns (Node migration `0213_parallel_plan_items`). A lane requeued
-/// after a bad merge (`metadata.lanes[id].serial`) runs alone, as Node's
-/// `LaneState.serial`. Runs started before 0213 kept the fields in
+/// after a bad merge (`plan_items.lane.serial`, Node's `LaneState.serial`)
+/// runs alone. Runs started before 0213 kept the fields in
 /// `metadata.itemLanes`; they are copied into the columns once and the key
 /// is dropped.
 ///
@@ -5541,8 +5970,8 @@ pub async fn load_item_lanes(db: &PgPool, pipeline_id: &str) -> Result<HashMap<S
         .await?;
     let rows = sqlx::query(
         "SELECT p.id::text, p.depends_on::text, p.touches::text, p.parallel,
-                COALESCE(pl.metadata->'lanes'->(p.id::text)->'serial' = 'true'::jsonb, false)
-           FROM plan_items p JOIN pipelines pl ON pl.id = p.pipeline_id WHERE p.pipeline_id = $1::uuid",
+                COALESCE(p.lane->'serial' = 'true'::jsonb, false)
+           FROM plan_items p WHERE p.pipeline_id = $1::uuid",
     )
     .bind(pipeline_id)
     .fetch_all(&mut *tx)
@@ -5586,22 +6015,65 @@ async fn spent_tokens(db: &PgPool, id: &str) -> Result<i64> {
     .await?)
 }
 
-/// Patch `metadata[key][entry]` in one statement (lanes write concurrently).
-async fn patch_meta(db: &PgPool, id: &str, key: &str, entry: &str, patch: Value) -> Result<()> {
+/// Merge `patch` into `plan_items.lane` (Node's `LaneState`) in one
+/// statement, stamping `updatedAt`. A `null` value removes the key, as an
+/// `undefined` field does in Node's spread-and-save.
+async fn save_lane(db: &PgPool, item: &str, patch: Value) -> Result<()> {
+    let Value::Object(mut patch) = patch else {
+        return Err(invalid("lane patch must be an object"));
+    };
+    let removed: Vec<String> = patch
+        .iter()
+        .filter(|(_, v)| v.is_null())
+        .map(|(k, _)| k.clone())
+        .collect();
+    patch.retain(|_, v| !v.is_null());
+    patch.insert("updatedAt".into(), json!(now_iso()));
     sqlx::query(
-        "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), ARRAY[$2::text],
-            COALESCE(metadata->$2::text, '{}'::jsonb) || jsonb_build_object($3::text,
-              COALESCE(metadata->$2::text->$3::text, '{}'::jsonb) || $4::jsonb)),
+        "UPDATE plan_items SET lane = (COALESCE(lane, '{}'::jsonb) - $3::text[]) || $2::jsonb,
             updated_at = now()
           WHERE id = $1::uuid",
     )
-    .bind(id)
-    .bind(key)
-    .bind(entry)
-    .bind(patch.to_string())
+    .bind(item)
+    .bind(Value::Object(patch).to_string())
+    .bind(removed)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// `new Date().toISOString()`.
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// One item's saved `plan_items.lane` (`Null` when it has none).
+async fn lane_of(db: &PgPool, item: &str) -> Result<Value> {
+    let lane: Option<String> =
+        sqlx::query_scalar("SELECT lane::text FROM plan_items WHERE id = $1::uuid")
+            .bind(item)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+    Ok(lane
+        .and_then(|l| serde_json::from_str(&l).ok())
+        .unwrap_or(Value::Null))
+}
+
+/// Open items whose saved lane carries a walker checkpoint (`walk`): they
+/// resume in their worktree.
+async fn lane_walks(db: &PgPool, id: &str) -> Result<HashMap<String, Value>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, (lane->'walk')::text FROM plan_items
+          WHERE pipeline_id = $1::uuid AND jsonb_typeof(lane->'walk') = 'object'",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(k, w)| serde_json::from_str(&w).ok().map(|w| (k, w)))
+        .collect())
 }
 
 /// R7: append one scheduling decision to `metadata.laneHistory`.
@@ -5637,27 +6109,6 @@ async fn item_status(db: &PgPool, item: &str) -> Result<String> {
             .await?
             .unwrap_or_else(|| "skipped".to_owned()),
     )
-}
-
-/// R5: a lane waits on a decision; record which (`metadata.lanes[item].decision`).
-async fn lane_blocked(
-    db: &PgPool,
-    id: &str,
-    item: &PlanItem,
-    node: &NodeRow,
-    attempt: &str,
-    kind: &str,
-    why: String,
-) -> Result<Option<LaneEnd>> {
-    patch_meta(
-        db,
-        id,
-        "lanes",
-        &item.id,
-        json!({ "decision": { "kind": kind, "nodeKey": node.node_key, "node": node.name, "attemptId": attempt } }),
-    )
-    .await?;
-    Ok(Some(LaneEnd::Blocked(why)))
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
@@ -5915,6 +6366,23 @@ mod tests {
         let lenient = WalkState::hydrate(&json!({ "cursor": "n0", "steps": -1, "traversals": [] }))
             .unwrap_or_default();
         assert_eq!((lenient.steps, lenient.traversals.len()), (0, 0));
+    }
+
+    #[test]
+    fn new_denial_summary_is_nodes_text() {
+        let meta = json!({ "deniedRequests": [
+            { "toolId": "shell", "action": "execute", "command": "old", "at": "t0" },
+            { "toolId": "shell", "action": "execute", "command": "make deploy", "at": "2026-12-14T01:00:00.000Z", "reason": "r" },
+            { "toolId": "git", "action": "push", "reason": "Denied by existing policy" },
+        ]});
+        assert!(new_denial_summary(&meta, "completed", 3).is_none());
+        assert!(new_denial_summary(&meta, "completed", 9).is_none());
+        let (body, new, total) = new_denial_summary(&meta, "completed", 1).unwrap();
+        assert_eq!((new, total), (2, 3));
+        assert_eq!(
+            body,
+            "This execution recorded 2 new denied requests. Pipeline status: completed. Historical total: 3.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n- 2026-12-14T01:00:00.000Z — shell.execute: make deploy\n- time not recorded — git.push: Denied by existing policy"
+        );
     }
 
     #[test]

@@ -33371,7 +33371,7 @@
   },
   "contacts": {
    "count": 3,
-   "sha": "75a16649205b306f"
+   "sha": "128ed1f1a3c4f82e"
   },
   "context_hooks": {
    "count": 1,
@@ -33487,7 +33487,7 @@
   },
   "mail_accounts": {
    "count": 1,
-   "sha": "16b1de769c3143e8"
+   "sha": "ce6c710e5f800a9d"
   },
   "mail_messages": {
    "count": 0,
@@ -34164,7 +34164,7 @@
   },
   "workspace_members": {
    "count": 4,
-   "sha": "d781e1ba56daf4cb",
+   "sha": "ef8ff17fea660339",
    "rows": [
     {
      "invited_by": null,
@@ -34180,7 +34180,7 @@
      "role": "owner",
      "scope": null,
      "user_id": "<uuid:131>",
-     "workspace_id": "<uuid:528>"
+     "workspace_id": "<uuid:529>"
     },
     {
      "invited_by": null,
@@ -34206,7 +34206,7 @@
   },
   "workspaces": {
    "count": 6,
-   "sha": "d3530ea21f2b0c95",
+   "sha": "50cea8458007b4fb",
    "rows": [
     {
      "agent_edit_mode": "suggest",
@@ -34251,7 +34251,7 @@
      "created_at": "<time>",
      "created_by": null,
      "files_dir": "conf-mail",
-     "id": "<uuid:528>",
+     "id": "<uuid:529>",
      "is_default": false,
      "kind": "shared",
      "metadata": {},

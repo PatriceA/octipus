@@ -30,7 +30,9 @@ use octipus_tools::environment::{
     Backend, EnvironmentCredential, ExecutionEnvironment, Secret, SshTarget,
 };
 use octipus_tools::workspace_fs::WorkspaceConfig;
-use octipus_tools::{Git, Github, Shell, ShellConfig, ToolContext, ToolError, ToolGroup, call};
+use octipus_tools::{
+    Filesystem, Git, Github, Shell, ShellConfig, ToolContext, ToolError, ToolGroup, call,
+};
 use serde_json::{Map, Value, json};
 
 const CHILD: &str = "OCTIPUS_ENV_RUNTIME_PARITY_CHILD";
@@ -314,9 +316,15 @@ fn answer(op: &Value, ws: &str) -> Value {
         cli_runtimes: Vec::new(),
     });
     let (github, git) = (Github::new(), Git::new());
+    let filesystem = Filesystem::new(WorkspaceConfig {
+        root_path: ws.to_owned(),
+        additional_paths: Vec::new(),
+        session_folders: true,
+    });
     let group: &dyn ToolGroup = match op["group"].as_str().unwrap() {
         "github" => &github,
         "git" => &git,
+        "filesystem" => &filesystem,
         _ => &shell,
     };
     match call(group, op["tool"].as_str().unwrap(), &args, &context(op)) {
@@ -334,6 +342,12 @@ fn portable(v: &Value, w: &Path) -> Value {
         for a in answers {
             if a["result"]["pid"].is_number() {
                 a["result"]["pid"] = json!("<pid>");
+            }
+            // `file_info` times: each side wrote the file anew.
+            for key in ["created", "modified"] {
+                if a["result"][key].is_string() {
+                    a["result"][key] = json!("<time>");
+                }
             }
         }
     }
@@ -481,6 +495,10 @@ fn env_probes(w: &Path, backend: &str) -> Vec<Value> {
 }
 
 fn compare(backend: &str) -> (Value, Value) {
+    compare_ops(backend, ops)
+}
+
+fn compare_ops(backend: &str, ops: fn(&Path, &str) -> Vec<Value>) -> (Value, Value) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -579,6 +597,97 @@ fn ssh_runs_match_node() {
             ])
         );
     }
+}
+
+/// The filesystem tool in an SSH environment: every handler runs Node's
+/// `REMOTE_FILESYSTEM_PROGRAM` on the "remote host" (`environment-operations.ts`).
+fn fs_ops(w: &Path, backend: &str) -> Vec<Value> {
+    let env = environment(w, backend);
+    let op = |tool: &str, args: Value| json!({ "group": "filesystem", "tool": tool, "args": args, "environment": env, "secrets": {}, "userId": USER });
+    vec![
+        op(
+            "write_file",
+            json!({ "path": "notes/a.txt", "content": "hello" }),
+        ),
+        op("read_file", json!({ "path": "notes/a.txt" })),
+        op(
+            "edit_file",
+            json!({ "path": "notes/a.txt", "old_string": "hello", "new_string": "bye" }),
+        ),
+        op(
+            "edit_file",
+            json!({ "path": "notes/a.txt", "old_string": "absent", "new_string": "x" }),
+        ),
+        op(
+            "append_file",
+            json!({ "path": "notes/a.txt", "content": "!" }),
+        ),
+        op("read_file", json!({ "path": "notes/a.txt" })),
+        op("list_directory", json!({ "path": "notes" })),
+        op("file_info", json!({ "path": "notes/a.txt" })),
+        op("create_directory", json!({ "path": "made/deep" })),
+        op(
+            "copy_file",
+            json!({ "source": "notes/a.txt", "destination": "notes/b.txt" }),
+        ),
+        op(
+            "move_file",
+            json!({ "source": "notes/b.txt", "destination": "notes/c.txt" }),
+        ),
+        op("search_files", json!({ "pattern": "*.txt" })),
+        op("search_files", json!({ "pattern": "(a+)+" })),
+        op("delete_file", json!({ "path": "notes/c.txt" })),
+        op("read_file", json!({ "path": "missing.txt" })),
+        op("read_file", json!({ "path": "/etc/hostname" })),
+        op("delete_file", json!({ "path": "." })),
+    ]
+}
+
+#[test]
+fn ssh_filesystem_matches_node() {
+    let (answers, logs) = compare_ops("ssh", fs_ops);
+    let a = |i: usize| &answers[i];
+    assert_eq!(a(1)["result"]["content"], "hello", "{}", a(1));
+    assert_eq!(a(5)["result"]["content"], "bye!", "{}", a(5));
+    assert!(
+        a(3)["notExecuted"]
+            .as_str()
+            .unwrap()
+            .contains("exactly once"),
+        "{}",
+        a(3)
+    );
+    assert_eq!(a(7)["result"]["isFile"], true, "{}", a(7));
+    // notes/a.txt, notes/c.txt and the fixture repository's two files.
+    assert_eq!(
+        a(11)["result"]["results"].as_array().map(Vec::len),
+        Some(4),
+        "{}",
+        a(11)
+    );
+    assert_eq!(
+        a(12)["result"]["error"],
+        "Invalid or too complex regex pattern"
+    );
+    assert!(
+        a(14)["notExecuted"].as_str().unwrap().contains("ENOENT"),
+        "{}",
+        a(14)
+    );
+    assert_eq!(
+        a(15)["notExecuted"],
+        "Path is outside approved remote folders",
+        "{}",
+        a(15)
+    );
+    assert_eq!(
+        a(16)["notExecuted"],
+        "Cannot delete an environment root",
+        "{}",
+        a(16)
+    );
+    // Every handler but the refused search went over SSH.
+    assert_eq!(logs["ssh"].as_array().unwrap().len(), 16);
 }
 
 #[test]

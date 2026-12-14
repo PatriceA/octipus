@@ -28,7 +28,7 @@
 )]
 
 mod answers;
-mod files;
+pub(crate) mod files;
 
 pub(crate) use files::changes_command;
 
@@ -2041,6 +2041,98 @@ pub(crate) fn environment_for<'a>(
     Ok(selected.map(|e| &**e))
 }
 
+/// `hasPipelineAutonomy(caller) ? executionEnvironmentFor(caller) :
+/// undefined` over parsed environments: the selected environment only when
+/// it holds account authority, pipeline autonomy and automatic background
+/// work. A remote trigger or a space never reaches this (the walker and
+/// Node both skip them).
+pub(crate) fn autonomy_in(
+    all: &[Value],
+    user: &str,
+    ws: Option<&str>,
+    context: &Value,
+) -> Result<Option<octipus_agent::pipeline_walk::AutonomyEnvironment>, String> {
+    Ok(environment_for(all, user, ws, context)?
+        .filter(|e| {
+            s_of(e, "authority") == Some("account")
+                && b_of(e, "pipelineAutonomy")
+                && s_of(e, "background") == Some("automatic")
+        })
+        .map(|e| octipus_agent::pipeline_walk::AutonomyEnvironment {
+            id: s_of(e, "id").unwrap_or_default().to_owned(),
+            name: s_of(e, "name").unwrap_or_default().to_owned(),
+            revision: e.get("revision").and_then(Value::as_i64).unwrap_or(0),
+        }))
+}
+
+/// The pipeline walker's `PipelineEffects::pipeline_autonomy`, from the
+/// live `security.executionEnvironments` setting (re-read on every call).
+/// A shared workspace grants nothing, checked fresh on every call like the
+/// session routes do (`executionEnvironmentFor` never answers in a space).
+///
+/// # Errors
+/// The stored setting fails its schema, the shared-workspace lookup fails,
+/// or `executionEnvironmentFor` refuses (removed, disabled or ambiguous
+/// environment).
+pub async fn pipeline_autonomy(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    context: &Value,
+) -> Result<Option<octipus_agent::pipeline_walk::AutonomyEnvironment>, String> {
+    let db = state.db().map_err(|f| f.to_string())?;
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|f| f.to_string())?
+    {
+        return Ok(None);
+    }
+    let all = configured_environments(state)
+        .await
+        .map_err(|f| f.to_string())?;
+    autonomy_in(&all, user, ws, context)
+}
+
+/// `executionEnvironmentFor` for one call of a native turn: the live
+/// setting and the session's context (`metadata`: `executionEnvironmentId`,
+/// `projectPath`), re-read on every call so revocation and edits reach a
+/// running turn. A shared workspace selects none. Answers the profile and
+/// the session's context.
+///
+/// # Errors
+/// As [`pipeline_autonomy`], and an unreadable session row.
+pub(crate) async fn turn_environment(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Option<(Value, Value)>, String> {
+    let db = state.db().map_err(|f| f.to_string())?;
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|f| f.to_string())?
+    {
+        return Ok(None);
+    }
+    // No shortcut for an account without environments: a session that
+    // still selects a deleted one must fail, not fall back to this server.
+    let all = configured_environments(state)
+        .await
+        .map_err(|f| f.to_string())?;
+    let context = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT context::text FROM sessions WHERE id::text = $1",
+    )
+    .bind(session)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?
+    .flatten()
+    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    .filter(Value::is_object)
+    .unwrap_or_else(|| json!({}));
+    Ok(environment_for(&all, user, ws, &context)?.map(|e| (e.clone(), context)))
+}
+
 /// `executionEnvironmentDescription`.
 fn environment_description(profile: Option<&Value>) -> Value {
     let Some(p) = profile else {
@@ -2563,7 +2655,7 @@ fn project_desk(
     })
 }
 
-mod idempotent {
+pub(crate) mod idempotent {
     //! `idempotent(scope, handler)` (src/api/idempotency.ts over
     //! src/core/idempotency.ts `runIdempotent`), on the shared `kv_store`.
 
@@ -2605,7 +2697,7 @@ mod idempotent {
     }
 
     /// Run `handler` once per (user, scope, key); a retry replays its result.
-    pub(super) async fn run<F, Fut>(
+    pub(crate) async fn run<F, Fut>(
         db: &PgPool,
         headers: &HeaderMap,
         user: &str,
@@ -2773,5 +2865,45 @@ mod tests {
             Ok(Some(json!("b")))
         );
         assert_eq!(environment_for(&all, "v", None, &json!({})), Ok(None));
+    }
+
+    #[test]
+    fn pipeline_autonomy_needs_account_authority_autonomy_and_automatic_background() {
+        let env = |id: &str, autonomy: bool, background: &str, authority: &str| {
+            json!({ "id": id, "name": "Box", "revision": 4, "userId": "u", "workspaceId": null, "enabled": true,
+                    "isDefault": false, "roots": ["/"], "authority": authority, "pipelineAutonomy": autonomy,
+                    "background": background })
+        };
+        let all = vec![
+            env("full", true, "automatic", "account"),
+            env("tools", true, "automatic", "tools"),
+            env("asks", true, "ask", "account"),
+            env("off", false, "automatic", "account"),
+        ];
+        let pick =
+            |id: &str| autonomy_in(&all, "u", None, &json!({ "executionEnvironmentId": id }));
+        let granted = pick("full").unwrap().unwrap();
+        assert_eq!(
+            (granted.id.as_str(), granted.name.as_str(), granted.revision),
+            ("full", "Box", 4)
+        );
+        for id in ["tools", "asks", "off"] {
+            assert_eq!(pick(id), Ok(None), "{id}");
+        }
+        // Another account's environment, or none selected, grants nothing;
+        // a removed one refuses like Node's throw.
+        assert_eq!(
+            autonomy_in(
+                &all,
+                "v",
+                None,
+                &json!({ "executionEnvironmentId": "full" })
+            )
+            .map(|e| e.is_some())
+            .ok(),
+            None
+        );
+        assert_eq!(autonomy_in(&all, "u", None, &json!({})), Ok(None));
+        assert!(pick("gone").is_err());
     }
 }

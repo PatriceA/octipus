@@ -19,6 +19,7 @@
 //! commands, plan execution, the voice gate) is listed in the item handoff
 //! `docs/handoffs/b04ea41d.md`.
 
+pub mod commands;
 pub mod compose;
 mod store;
 mod turns;
@@ -32,7 +33,8 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 
 pub use compose::{
-    ComposeInput, ComposedRoot, ComposingFactory, RootModel, compose_root, default_persona_block,
+    ComposeInput, ComposedRoot, ComposingFactory, RootModel, ToolExecutor, TurnSetup, compose_root,
+    default_persona_block, executed_tools,
 };
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
@@ -54,6 +56,7 @@ use crate::root_turn::{
 };
 use crate::runner::Agent;
 use crate::swarm::{LevelDefaults, NodeBudget};
+use crate::trajectories::{self, RecorderOptions, TrajectoryRecorder};
 
 /// What a turn cleared while it ran answers.
 pub const CLEARED_RESPONSE: &str = "Conversation was cleared while this turn was running.";
@@ -174,6 +177,8 @@ pub struct TurnPlan<'a> {
     pub spoken: bool,
     /// The slot `send_status_update` writes (the empty-answer fallback).
     pub last_status: Arc<Mutex<Option<String>>>,
+    /// The message's attached files ([`MessageOptions::attached_files`]).
+    pub attached_files: &'a [Value],
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -184,7 +189,10 @@ pub trait RootAgentFactory: Send + Sync {
     ///
     /// # Errors
     /// No agent can run (no model, …); the text is the turn's failure.
-    fn build(&self, plan: &TurnPlan<'_>) -> Result<RootAgent<Self::Model>, String>;
+    fn build(
+        &self,
+        plan: &TurnPlan<'_>,
+    ) -> impl std::future::Future<Output = Result<RootAgent<Self::Model>, String>> + Send;
 }
 
 /// Answers a side question (`answerSideQuestion` without its prefix).
@@ -347,6 +355,9 @@ pub struct MessageOptions {
     pub spoken: bool,
     /// A place in the session's queue the caller took (a `restart` send).
     pub reservation: Option<TurnReservation>,
+    /// The workspace files attached to the message (`AttachedFileRef[]`:
+    /// `path`, optional `version` and `protectionLevel`).
+    pub attached_files: Vec<Value>,
 }
 
 /// `SteerAttempt`.
@@ -432,6 +443,17 @@ pub struct AgentService<F> {
     /// `recordContextFill`: the last composed prompt's tokens and the model's
     /// window per session, for `session.stats`.
     context_fills: Mutex<HashMap<String, (u64, Option<u64>)>>,
+    /// Where root turns are recorded (`TrajectoryRecorder`); `None`: not.
+    trajectories: Option<TrajectorySink>,
+}
+
+/// The trajectory recorder's database and workspace root.
+#[derive(Clone)]
+pub struct TrajectorySink {
+    pub db: sqlx::PgPool,
+    /// The install's absolute workspace root (`workspace.rootPath`), read
+    /// when a turn starts.
+    pub root: Arc<dyn Fn() -> BoxFuture<'static, std::path::PathBuf> + Send + Sync>,
 }
 
 /// Sessions whose prompt fill is kept (`MAX_TRACKED_SESSIONS`).
@@ -443,6 +465,16 @@ enum TurnError {
     Failed(String),
     /// The spawn was refused.
     Refused(SpawnRefused),
+}
+
+impl TurnError {
+    /// The thrown error's `message` (the trajectory's `failureReason`).
+    fn message(&self) -> String {
+        match self {
+            Self::Failed(e) => e.clone(),
+            Self::Refused(r) => r.to_string(),
+        }
+    }
 }
 
 impl<F: RootAgentFactory> AgentService<F> {
@@ -458,7 +490,68 @@ impl<F: RootAgentFactory> AgentService<F> {
             config: ServiceConfig::default(),
             interjects: Mutex::default(),
             context_fills: Mutex::default(),
+            trajectories: None,
         }
+    }
+
+    /// Record every root turn ([`TrajectorySink`]), as Node's `runTurn`.
+    #[must_use]
+    pub fn with_trajectories(mut self, sink: TrajectorySink) -> Self {
+        self.trajectories = Some(sink);
+        self
+    }
+
+    /// The recorder of a turn of `session` (`new TrajectoryRecorder` in
+    /// `runTurn`): the pointer row names the turn's workspace, the user's
+    /// default when the session has none (`resolveAgentScope`).
+    async fn trajectory(
+        &self,
+        session: &SessionRow,
+        user_id: &str,
+        message: &str,
+        opts: &MessageOptions,
+    ) -> Option<TrajectoryRecorder> {
+        let sink = self.trajectories.as_ref()?;
+        let workspace_id = match &session.workspace_id {
+            Some(w) => Some(w.clone()),
+            None => trajectories::default_workspace(&sink.db, user_id).await,
+        };
+        Some(TrajectoryRecorder::new(RecorderOptions {
+            root_session_id: session.id.clone(),
+            user_id: user_id.to_owned(),
+            user_message: message.to_owned(),
+            channel: opts.channel.clone(),
+            workspace_id,
+            workspace_root: (sink.root)().await,
+            // "Ask my agent" in a space on another install (F-D11).
+            content_storage_off: session
+                .context
+                .get("remoteRoom")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false)),
+        }))
+    }
+
+    /// `trajectory.finalize(...)`, not awaited: recording never delays or
+    /// fails the turn.
+    fn finalize_trajectory(
+        &self,
+        recorder: Option<TrajectoryRecorder>,
+        classification: Option<&Classification>,
+        final_response: String,
+        outcome: trajectories::Outcome,
+        failure_reason: Option<String>,
+    ) {
+        let (Some(mut rec), Some(sink)) = (recorder, self.trajectories.as_ref()) else {
+            return;
+        };
+        if let Some(c) = classification {
+            rec.set_classification(c);
+        }
+        let db = sink.db.clone();
+        tokio::spawn(async move {
+            rec.finalize(&db, &final_response, outcome, failure_reason.as_deref())
+                .await;
+        });
     }
 
     /// `recordContextFill`.
@@ -591,12 +684,29 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
         };
         let mut saved = false;
+        let mut trajectory = self.trajectory(&session, user_id, message, opts).await;
         match self
-            .run_turn(&session, user_id, message, opts, &mut saved)
+            .run_turn(
+                &session,
+                user_id,
+                message,
+                opts,
+                &mut saved,
+                &mut trajectory,
+            )
             .await
         {
             Ok(r) => r,
-            Err(e) => self.turn_failed(e, &session.id, message, saved).await,
+            Err(e) => {
+                self.finalize_trajectory(
+                    trajectory,
+                    None,
+                    String::new(),
+                    trajectories::Outcome::Failure,
+                    Some(e.message()),
+                );
+                self.turn_failed(e, &session.id, message, saved).await
+            }
         }
     }
 
@@ -608,6 +718,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         message: &str,
         opts: &MessageOptions,
         saved: &mut bool,
+        trajectory: &mut Option<TrajectoryRecorder>,
     ) -> Result<MessageResult, TurnError> {
         let sid = session.id.as_str();
         let store = &self.store;
@@ -679,6 +790,23 @@ impl<F: RootAgentFactory> AgentService<F> {
             .failed());
         }
 
+        // `handleCommand` (never by mail: a command changes the account).
+        if opts.channel.as_deref() != Some("email")
+            && let Some(reply) = commands::answer(message)
+        {
+            for (role, content) in [("user", message), ("assistant", reply.as_str())] {
+                store
+                    .create_message(row(sid, role, content, None, json!({})), None)
+                    .await
+                    .map_err(fail)?;
+            }
+            return Ok(MessageResult::plain(
+                reply,
+                Some(sid),
+                Classification::fixed("casual", 1.0),
+            ));
+        }
+
         let mut classification = classify_message(message);
         let output_mode = opts
             .forced_output_mode
@@ -707,7 +835,9 @@ impl<F: RootAgentFactory> AgentService<F> {
                 output_forced: opts.forced_output_mode.is_some(),
                 spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
                 last_status: Arc::clone(&last_status),
+                attached_files: &opts.attached_files,
             })
+            .await
             .map_err(fail)?;
         // The conversation's sticky tool groups and frozen static prompt,
         // before the worker runs (`runRootAgent`).
@@ -771,13 +901,23 @@ impl<F: RootAgentFactory> AgentService<F> {
         let _admitted = StopOnDrop(Arc::clone(&handle));
         // The worker stores the turn's user row once it runs, with what its
         // request carried before the message (`addUserMessage`).
+        // `loadHistory`: the session's transcript before this message.
+        let loaded = match &self.compactor {
+            Some(c) => c.loaded_conversation(sid).await.map_err(fail)?,
+            None => crate::session_compaction::Loaded::default(),
+        };
+        let history: Vec<_> = loaded
+            .messages
+            .iter()
+            .map(crate::session_compaction::native_message)
+            .collect();
         let mut user_meta = json!({"trigger": "user"});
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
             if !c.prompt_context().is_empty() {
                 user_meta["promptContext"] = json!(c.prompt_context());
             }
-            let composition = c.measure(message, user_at);
+            let composition = c.measure(message, &history, user_at);
             if let Some(tokens) = composition
                 .pointer("/totals/tokens")
                 .and_then(Value::as_u64)
@@ -816,7 +956,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             provider: built.provider.clone(),
         };
         let sink_store = Arc::clone(store);
-        let agent = built.agent.with_usage_sink(Arc::new(move |call| {
+        let mut agent = built.agent.with_usage_sink(Arc::new(move |call| {
             let (store, usage) = (Arc::clone(&sink_store), usage.clone());
             Box::pin(async move {
                 // A database outage must not fail the answer (Node logs it too).
@@ -825,6 +965,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 }
             })
         }));
+        agent.load_history(history);
         let ran = self
             .runner
             .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
@@ -896,10 +1037,15 @@ impl<F: RootAgentFactory> AgentService<F> {
             let at = |t: chrono::DateTime<chrono::Utc>| {
                 t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             };
-            // ponytail: the request's user message and the final answer; the
-            // tool calls between them stay out until the runner hands its
-            // transcript back.
-            let snapshot = json!({
+            // `AgentWorker.run` saves its whole conversation: what
+            // `loadHistory` read (snapshot plus unseen rows, or checkpoint
+            // summary plus rows), then this turn.
+            // ponytail: the tool calls between the user message and the
+            // answer stay out until the runner hands its transcript back.
+            let mut messages = loaded.messages;
+            messages.push(json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id}));
+            messages.push(json!({"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())}));
+            let mut snapshot = json!({
                 "generation": generation,
                 "model": built.model,
                 "modelName": built.model_name,
@@ -907,11 +1053,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                 "ownerAgentId": ran.agent_id,
                 "acknowledged": {"id": answer_cursor.id, "createdAt": answer_cursor.created_at},
                 "prefixFingerprint": c.prefix_fingerprint(),
-                "messages": [
-                    {"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id},
-                    {"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())},
-                ],
+                "messages": crate::session_compaction::cap_native_snapshot(messages),
             });
+            if let Some(id) = loaded.checkpoint_id {
+                snapshot["checkpointId"] = id;
+            }
             let mut patch = Map::new();
             patch.insert("nativeConversation".into(), snapshot);
             if let Err(err) = store
@@ -939,6 +1085,17 @@ impl<F: RootAgentFactory> AgentService<F> {
                 }
             });
         }
+        self.finalize_trajectory(
+            trajectory.take(),
+            Some(&classification),
+            answer.clone(),
+            if ran.outcome == TurnOutcome::Success {
+                trajectories::Outcome::Success
+            } else {
+                trajectories::Outcome::Failure
+            },
+            None,
+        );
         Ok(MessageResult {
             response: answer,
             session_id: Some(sid.to_owned()),
@@ -1244,6 +1401,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             forced_output_mode: forced,
             spoken: send.spoken,
             reservation,
+            attached_files: Vec::new(),
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {

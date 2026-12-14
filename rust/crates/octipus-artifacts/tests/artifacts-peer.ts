@@ -158,5 +158,5 @@ try {
   await closeDb();
 }
 // The gateway hub (loaded by events.ts) keeps handles open: exit explicitly.
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+await new Promise((resolve) => process.stdout.write('', resolve));
+process.exit(0);

@@ -81,7 +81,7 @@ fn lane_confidence_floor_is_inclusive_and_untrusted_numbers_use_heuristics() {
 
 #[test]
 fn capability_filter_requires_embedding_and_does_not_mutate_registered_catalog() {
-    let registered = registered_root_tools(true);
+    let registered = registered_root_tools(true, &[]);
     let before: Vec<_> = registered.iter().map(|t| t.name.clone()).collect();
     for capabilities in [
         vec![],
@@ -111,4 +111,41 @@ fn capability_filter_requires_embedding_and_does_not_mutate_registered_catalog()
             .map(|t| t.name.clone())
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn module_switches_are_turn_local_and_ignore_unknown_or_duplicate_ids() {
+    let names = |tools: Vec<octipus_agent::service::compose::CatalogTool>| {
+        tools.into_iter().map(|t| t.name).collect::<Vec<_>>()
+    };
+    for lite in [false, true] {
+        let off = names(registered_root_tools(lite, &[]));
+        assert_eq!(
+            names(registered_root_tools(lite, &["unknown", "ARTIFACTS"])),
+            off
+        );
+        let on = names(registered_root_tools(
+            lite,
+            &["artifacts", "people", "inbox", "channels"],
+        ));
+        assert!(on.len() > off.len());
+        assert_eq!(
+            names(registered_root_tools(
+                lite,
+                &[
+                    "people",
+                    "artifacts",
+                    "people",
+                    "channels",
+                    "inbox",
+                    "unknown"
+                ]
+            )),
+            on
+        );
+        let unique: std::collections::HashSet<_> = on.iter().collect();
+        assert_eq!(unique.len(), on.len());
+        assert!(off.iter().all(|name| unique.contains(name)));
+        assert_eq!(names(registered_root_tools(lite, &[])), off);
+    }
 }

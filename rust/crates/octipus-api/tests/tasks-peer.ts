@@ -6,7 +6,8 @@
  *   tasks-peer.ts '<json ops>'
  *
  * Each op is `{ tool, args, ctx: { userId, agentId?, sessionId?, role?,
- * metadata? } }`; the tool `__schemas` answers every handler's parameter
+ * metadata?, workspaceId?, space? } }` (`space`: `context.space` of a turn in a
+ * shared space); the tool `__schemas` answers every handler's parameter
  * schema by name. Handlers are captured at registration, so a call runs
  * BaseTool's required-parameter check (copied: it is module-private) and the
  * handler, without the middleware. Wakeups are awaited after each call
@@ -21,7 +22,7 @@ import { closeDb, initializeDb } from '@/db/postgres';
 import { TasksTool } from '@/tools/tasks';
 
 type Handler = { parameters: Record<string, unknown>; execute: (args: Record<string, unknown>, context: AgentContext) => Promise<unknown> };
-type Op = { tool: string; args: Record<string, unknown>; ctx: { userId: string; agentId?: string; sessionId?: string; role?: string; metadata?: Record<string, unknown> } };
+type Op = { tool: string; args: Record<string, unknown>; ctx: { userId: string; agentId?: string; sessionId?: string; role?: string; metadata?: Record<string, unknown>; workspaceId?: string; space?: { workspaceId: string; role: string; scope?: unknown } } };
 
 class Probe extends TasksTool {
   readonly handlers = new Map<string, Handler>();
@@ -63,7 +64,8 @@ try {
       userId: op.ctx.userId,
       sessionId: op.ctx.sessionId ?? '',
       role: op.ctx.role ?? 'general',
-      workspaceId: null,
+      workspaceId: op.ctx.workspaceId ?? null,
+      ...(op.ctx.space ? { space: op.ctx.space } : {}),
       metadata: op.ctx.metadata ?? {},
     } as unknown as AgentContext;
     try {
@@ -77,6 +79,6 @@ try {
 } finally {
   await closeDb();
 }
-console.log(JSON.stringify(answers));
-// Exit once stdout has drained: under load a pipe holds as little as 8 KiB.
-process.stdout.write('', () => process.exit(0));
+// A piped stdout write is async: wait for it before process.exit truncates it.
+await new Promise((resolve) => process.stdout.write(`${JSON.stringify(answers)}\n`, resolve));
+process.exit(0);
