@@ -1,4 +1,4 @@
-//! `octipus plugin new|validate|pack|test` (replaces `octi plugin` and the JS
+//! `octipus plugin new|validate|build|pack|test` (replaces `octi plugin` and the JS
 //! templates in `src/plugins/templates/` for runtime `wasm`). Exit codes:
 //! 0 success, 1 the plugin has problems, 2 the command could not run.
 
@@ -25,6 +25,24 @@ pub enum PluginCommand {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Build the wasm entry (reproducibly) into the package directory; with
+    /// `--check`, rebuild it from the source in the OS sandbox instead and
+    /// compare it with the shipped one (what a store runs before it signs).
+    /// `--check` prints JSON: `{ ok, identical, entry, shipped, built }`, or
+    /// `{ ok: false, error }`; exit 1 unless identical.
+    Build {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        check: bool,
+        /// The `octipus-plugin-sdk` crate to build against (`--check`;
+        /// default the SDK this binary was built with).
+        #[arg(long)]
+        sdk: Option<PathBuf>,
+        /// Cargo target directory for the build.
+        #[arg(long)]
+        target_dir: Option<PathBuf>,
+    },
     /// Build (reproducibly) and pack into `<name>-<version>.tgz`.
     Pack {
         #[arg(default_value = ".")]
@@ -44,6 +62,9 @@ pub enum PluginCommand {
         /// Cargo target directory for the build.
         #[arg(long)]
         target_dir: Option<PathBuf>,
+        /// Run the shipped entry as installed, without building it.
+        #[arg(long)]
+        prebuilt: bool,
     },
 }
 
@@ -111,32 +132,88 @@ pub async fn run(cmd: PluginCommand) -> i32 {
                 }
             }
         }
-        PluginCommand::Test { dir, target_dir: t } => {
-            let problems = authoring::validate(&dir);
-            if !problems.is_empty() {
-                for p in &problems {
-                    eprintln!("✗ {p}");
-                }
-                return 1;
-            }
-            let wasm = match authoring::build_entry(&dir, &target_dir(t, &dir)) {
-                Ok(w) => w,
-                Err(e) => {
-                    eprintln!("✗ {e}");
-                    return 1;
-                }
-            };
-            let report = testing::check_plugin(&dir, &wasm).await;
-            for p in &report.passed {
-                println!("✓ {p}");
-            }
-            for w in &report.warnings {
-                println!("! {w}");
-            }
-            for e in &report.errors {
-                eprintln!("✗ {e}");
-            }
-            i32::from(!report.ok())
-        }
+        PluginCommand::Build {
+            dir,
+            check,
+            sdk,
+            target_dir: t,
+        } => build(&dir, check, sdk.as_deref(), &target_dir(t, &dir)),
+        PluginCommand::Test {
+            dir,
+            target_dir: t,
+            prebuilt,
+        } => test(&dir, prebuilt, &target_dir(t, &dir)).await,
     }
+}
+
+fn build(
+    dir: &std::path::Path,
+    check: bool,
+    sdk: Option<&std::path::Path>,
+    target: &std::path::Path,
+) -> i32 {
+    if !check {
+        return match authoring::write_entry(dir, target) {
+            Ok(path) => {
+                println!("{}", path.display());
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        };
+    }
+    let (code, out) = match authoring::check_build(dir, target, sdk) {
+        Ok(c) => (
+            i32::from(!c.identical()),
+            serde_json::json!({ "ok": true, "identical": c.identical(), "entry": c.entry, "shipped": c.shipped, "built": c.built }),
+        ),
+        Err(e) => (
+            1,
+            serde_json::json!({ "ok": false, "error": e.to_string() }),
+        ),
+    };
+    println!("{out}");
+    code
+}
+
+async fn test(dir: &std::path::Path, prebuilt: bool, target: &std::path::Path) -> i32 {
+    let problems = authoring::validate(dir);
+    if !problems.is_empty() {
+        for p in &problems {
+            eprintln!("✗ {p}");
+        }
+        return 1;
+    }
+    let built = if prebuilt {
+        authoring::read_manifest(dir).and_then(|m| {
+            m.get("entry")
+                .and_then(serde_json::Value::as_str)
+                .map(|e| dir.join(e))
+                .ok_or_else(|| {
+                    octipus_plugins::PluginError::Manifest("the manifest has no entry".into())
+                })
+        })
+    } else {
+        authoring::build_entry(dir, target)
+    };
+    let wasm = match built {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("✗ {e}");
+            return 1;
+        }
+    };
+    let report = testing::check_plugin(dir, &wasm).await;
+    for p in &report.passed {
+        println!("✓ {p}");
+    }
+    for w in &report.warnings {
+        println!("! {w}");
+    }
+    for e in &report.errors {
+        eprintln!("✗ {e}");
+    }
+    i32::from(!report.ok())
 }

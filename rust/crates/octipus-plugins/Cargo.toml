@@ -26,6 +26,8 @@ flate2 = "1"
 axum.workspace = true
 # The throwaway data directory of a package run.
 tempfile.workspace = true
+# A store build points the staged Cargo.toml at the pinned SDK.
+toml = "1"
 
 [dev-dependencies]
 tempfile.workspace = true

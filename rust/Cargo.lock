@@ -2906,6 +2906,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "toml",
  "wasmtime",
  "wasmtime-wasi",
  "wasmtime-wasi-http",
