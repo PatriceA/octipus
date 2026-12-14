@@ -287,6 +287,15 @@ impl Fx {
         {
             meta["maxParallelItems"] = n;
         }
+        // A stale pre-column lane map, keyed by the real item ids (other
+        // keys stay as written).
+        if let Some(Value::Object(stale)) = meta.as_object_mut().unwrap().remove("staleLanes") {
+            let rekeyed: serde_json::Map<String, Value> = stale
+                .into_iter()
+                .map(|(k, v)| (ids.get(k.as_str()).cloned().unwrap_or(k), v))
+                .collect();
+            meta["lanes"] = Value::Object(rekeyed);
+        }
         sqlx::query("UPDATE pipelines SET metadata = metadata || $2::jsonb WHERE id = $1::uuid")
             .bind(pipeline)
             .bind(meta.to_string())
@@ -3820,21 +3829,26 @@ async fn qa_legacy_lane_count_boundaries_and_invalid_shapes() {
 async fn qa_lane_column_ignores_stale_metadata_lane_map() {
     let (_pg, pool) = migrated().await;
     let (_dir, git) = repo();
+    // Keyed by the real item ids: A looks merged, B looks blocked mid-walk.
     let stale = json!({
         "A": { "state": "done", "mergeState": "merged", "serial": true },
+        "B": { "state": "blocked", "walk": { "invalid": true }, "queueReason": "stale" },
         "orphan": { "state": "running", "walk": { "invalid": true } }
     });
     let (manager, id) = walk(
         &pool,
         git,
         vec![item("A", lane(&["a.txt"])), item("B", lane(&["b.txt"]))],
-        json!({ "maxParallelItems": 2, "lanes": stale }),
+        json!({ "maxParallelItems": 2, "staleLanes": stale }),
         &["Implement", "QA"],
     )
     .await;
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
-    assert_eq!(o.meta["lanes"], stale);
+    let lanes = &o.meta["lanes"];
+    assert_eq!(lanes[item_id(&o, "A")], stale["A"], "{lanes}");
+    assert_eq!(lanes[item_id(&o, "B")], stale["B"], "{lanes}");
+    assert_eq!(lanes["orphan"], stale["orphan"], "{lanes}");
     for title in ["A", "B"] {
         assert!(o.history.contains(&format!("started:{title}")));
         assert!(o.history.contains(&format!("merged:{title}")));
