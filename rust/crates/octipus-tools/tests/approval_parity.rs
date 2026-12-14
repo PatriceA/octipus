@@ -174,6 +174,7 @@ fn caller(c: &Value) -> (Caller, ToolContext) {
         attended: Some(true),
         trigger: "user".into(),
         metadata: serde_json::Map::new(),
+        companion_maintenance: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),

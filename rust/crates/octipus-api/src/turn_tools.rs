@@ -81,6 +81,8 @@ struct Tools {
     groups: Vec<Arc<dyn ToolGroup>>,
     turn: Turn,
     segment: Option<String>,
+    /// `security.companionMaintenance` (the maintenance grant's runtime).
+    companion_maintenance: Option<Value>,
 }
 
 /// One headless browser per process (Node's singleton), rebuilt when the
@@ -357,6 +359,7 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
         groups,
         turn,
         segment,
+        companion_maintenance: service.get("security.companionMaintenance").cloned(),
     });
     Ok(Arc::new(move |name: &str, args: Value| {
         let (id, handler) = name.split_once("__")?;
@@ -410,6 +413,7 @@ impl Tools {
             attended: None,
             trigger: t.trigger.clone(),
             metadata: Map::new(),
+            companion_maintenance: self.companion_maintenance.clone(),
         };
         let ctx = ToolContext {
             agent_id,

@@ -16,9 +16,9 @@
 //!   this stage (`isApprovedCall`), the run permission profile, a person's
 //!   approval remembered run-wide (`rememberRunDecision`), the overnight
 //!   profile's recorded denials, and `askStillAuthorized` before the
-//!   handler runs. Grants Node can see but this server cannot (companion
-//!   goals and maintenance, dispatch receipts) stay ASK, which refuses more,
-//!   never less;
+//!   handler runs. The companion's grants are native too
+//!   ([`crate::companion`]: coordination, activation, a maintenance
+//!   session's or companion goal's delegated profile);
 //! - extension hooks (`tool:before`/`tool:after` subscribers other than the
 //!   run log; the native route hands every install that may hold one to
 //!   Node), module gates (no wave-1 group has one),
@@ -30,6 +30,7 @@ use std::time::Instant;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use crate::companion;
 use crate::permissions::{self, Level, Rules, Scope};
 use crate::recovery::{self, Outcome};
 use crate::run_grants;
@@ -53,6 +54,9 @@ pub struct Caller {
     /// `AgentTrigger` (`user`, `remote`, `listen`, …).
     pub trigger: String,
     pub metadata: Map<String, Value>,
+    /// The raw `security.companionMaintenance` setting (`None`: not
+    /// configured, so no maintenance grant).
+    pub companion_maintenance: Option<Value>,
 }
 
 /// What a dispatch throws in Node.
@@ -244,9 +248,9 @@ pub async fn route_approval(
             source: Some("space-role".into()),
         });
     }
-    // ponytail: companion coordination/activation/goal/maintenance grants are
-    // not ported (their permissions live with the companion runtime); such a
-    // call keeps asking. Port with the companion permissions.
+    if let Some(granted) = companion_grant(db, caller, call, level, flow_guard).await? {
+        return Ok(granted);
+    }
     if level == Level::Ask
         && !remote
         && let Some(run) = run_grants::run_permission_profile(db, caller).await
@@ -294,6 +298,62 @@ pub async fn route_approval(
         level,
         reason: reason.or_else(|| why.map(str::to_owned)),
         source,
+    })
+}
+
+/// The companion's grants of a plain ASK (`routeApprovalFor`, after the
+/// remote-turn denial): owner-enabled coordination (not for a flow-guard
+/// ask), a maintenance session's activation, and the delegated profile of
+/// a maintenance session or companion goal, which must explicitly allow
+/// the call.
+///
+/// # Errors
+/// A maintenance call whose working directory is outside the roots.
+async fn companion_grant(
+    db: &PgPool,
+    caller: &Caller,
+    call: &ApprovalCall,
+    level: Level,
+    flow_guard: bool,
+) -> Result<Option<Routed>, DispatchError> {
+    if level != Level::Ask || caller.trigger == "remote" {
+        return Ok(None);
+    }
+    let grant = |source: &str| {
+        Some(Routed {
+            route: Route::Execute,
+            level,
+            reason: None,
+            source: Some(source.into()),
+        })
+    };
+    let plain = call.call();
+    if !flow_guard && companion::coordination_allowed(db, caller, &plain).await {
+        return Ok(grant("companion-coordination"));
+    }
+    if companion::activation_allowed(db, caller, &plain).await {
+        return Ok(grant("companion-activation"));
+    }
+    let allowed = if let Some(m) = companion::maintenance_profile(db, caller).await {
+        let scoped = companion::maintenance_profile_call(&m.runtime, &plain)
+            .map_err(DispatchError::Failed)?;
+        profile_explicitly_allows(&m.profile, &scoped)
+    } else if let Some(g) = companion::goal_profile(db, caller).await {
+        // `effectiveProfileCall(companionExecutionCall(call))`: a native
+        // shell call carries its resolved arguments in `scoped_args`.
+        let scoped = if plain.tool_id == "companion" {
+            companion::execution_call(&plain)
+        } else {
+            call.scoped()
+        };
+        profile_explicitly_allows(&g.profile, &scoped)
+    } else {
+        false
+    };
+    Ok(if allowed {
+        grant("companion-goal")
+    } else {
+        None
     })
 }
 

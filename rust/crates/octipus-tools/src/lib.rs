@@ -15,6 +15,7 @@ pub mod browser_ext;
 #[cfg(unix)]
 pub mod cli_agent;
 pub mod codemode;
+pub mod companion;
 pub mod credential_redaction;
 pub mod cron_date;
 pub mod data;

@@ -322,6 +322,8 @@ async fn execute_group(
         attended: Some(false),
         trigger: "user".into(),
         metadata,
+        // No session: no companion grant can apply.
+        companion_maintenance: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),

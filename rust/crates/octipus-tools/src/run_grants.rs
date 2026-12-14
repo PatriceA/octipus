@@ -62,21 +62,30 @@ async fn live_pipeline(db: &PgPool, caller: &Caller, id: &str) -> Option<Map<Str
         })
 }
 
-/// `runPermissionProfile(caller)`.
-///
-/// ponytail: a companion-goal pipeline (`metadata.companionGoalId`) grants
-/// nothing here, because the companion's delegated profile is not ported;
-/// its calls ask instead. Port with the companion permissions.
+/// `runPermissionProfile(caller)`. A companion-goal pipeline
+/// (`metadata.companionGoalId`) holds only while the session still carries
+/// that goal's delegated profile and the pipeline was bound to exactly it.
 pub async fn run_permission_profile(db: &PgPool, caller: &Caller) -> Option<Run> {
     let id = caller.metadata.get("pipelineId")?.as_str()?;
     if caller.root {
         return None;
     }
     let metadata = live_pipeline(db, caller, id).await?;
-    if metadata.contains_key("companionGoalId") {
-        return None;
-    }
     let stored = metadata.get("permissionProfile")?;
+    if let Some(goal) = metadata
+        .get("companionGoalId")
+        .filter(|g| !matches!(g, Value::Null | Value::Bool(false)) && g.as_str() != Some(""))
+    {
+        let delegated = crate::companion::goal_profile(db, caller).await?;
+        // Node compares `JSON.stringify` texts, but the stored profile comes
+        // back from jsonb in jsonb key order, so Node never matches (see the
+        // C1bc-rest handoff); compare the values instead.
+        if goal.as_str() != Some(delegated.goal_id.as_str())
+            || stored.get("profile") != serde_json::to_value(&delegated.profile).ok().as_ref()
+        {
+            return None;
+        }
+    }
     let profile = PermissionProfile::parse(stored.get("profile")?)?;
     if stored.get("approvedBy").and_then(Value::as_str) != Some(caller.user_id.as_str())
         || stored.get("repoPath").and_then(Value::as_str) != Some(profile.repo_path.as_str())
