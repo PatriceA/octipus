@@ -1260,11 +1260,11 @@ mod tests {
                 .map(|p| format!("{url}{p}"))
                 .collect();
             assert_eq!(*seen.lock().unwrap(), expected);
-            // An IP-literal hop has no resolved addresses (Node: `[]`); the
-            // policy judges the literal itself.
+            // An IP-literal hop is judged on the literal it connects to.
+            let literal: std::net::IpAddr = net.1.parse().unwrap();
             assert_eq!(
                 *pinned.lock().unwrap(),
-                vec![Vec::<std::net::IpAddr>::new(); expected_requests]
+                vec![vec![literal]; expected_requests]
             );
         }
         eprintln!(

@@ -7,15 +7,16 @@
 //! rows for their creator only, writes by the space role, nothing for a
 //! guest.
 //!
-//! Not ported here (each marked `ponytail:` where it would run):
-//! - building a version's JS bundle (esbuild in Node): a template with its
-//!   own script is saved with a warning and without a bundle;
-//! - fetching a source (`http`/`rss` with a URL, `tool`, `mcp`, `toolbox`):
-//!   a refresh records an error for it instead of a snapshot; the checks
-//!   Node makes before fetching (paused, archived, membership, missing
-//!   config) answer as in Node;
-//! - starting an agent refresh run (`startAgentRefresh` past its first
-//!   check) and the lifecycle bus (Node in-process listeners only).
+//! A version's JS bundle is built by [`octipus_artifacts::bundler`] (oxc;
+//! its bytes and SHA-256 differ from esbuild's, an accepted deviation). A
+//! refresh fetches `http`, `rss` and `toolbox` sources here, each hop judged
+//! by the operator's egress policy as Node's `fetchGuarded` does.
+//!
+//! Still Node's ([`to_node`]): a refresh with a `tool` or `mcp` source, or a
+//! toolbox source running an agent tool or MCP tool (the agent tool registry
+//! and the MCP bridge), and starting an agent refresh run
+//! (`startAgentRefresh` past its first check). The lifecycle bus is not
+//! emitted (Node in-process listeners only).
 //!
 //! The hosted pages (`/a`, `/__artifacts__`) are 3j-3b-6c.
 
@@ -36,13 +37,17 @@ use octipus_artifacts::repository::{
     list_share_links, list_versions, revoke_share_link,
 };
 use octipus_artifacts::slug::{is_valid_slug, public_slug_conflict};
+use octipus_artifacts::toolbox::collectors::{self, Collected};
 use octipus_artifacts::version_writer::{
     WriteVersion, build_failed_warning, restore_version, write_version,
 };
 use octipus_artifacts::viewer_access::{ARTIFACT_ACCESS_CLOSE_CODE, ViewerRevocations};
 use octipus_models::js;
+use octipus_models::ssrf::{self, HopCheck};
 use octipus_security::crypto::{generate_token, js_trim};
 use octipus_tools::artifacts::ArtifactUrls;
+use octipus_tools::egress_policy::{EgressPolicy, PolicyJudge};
+use octipus_tools::git::{EgressJudge, EgressTarget};
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
@@ -250,12 +255,22 @@ impl<'a> Store<'a> {
             .await
             .map_err(fail)?;
         let mut warnings = written.warnings;
-        if written.build_source.is_some() {
-            // ponytail: no esbuild in Rust yet; the page saves without its
-            // script. Upgrade with the bundler port (3j-3b-6c).
-            warnings.push(build_failed_warning(
-                "the bundler is not available on this server",
-            ));
+        if let Some(source) = &written.build_source {
+            let built = octipus_artifacts::bundler::build_and_store(
+                &self.bundles(),
+                w.artifact_id,
+                &written.version_id,
+                source,
+            );
+            if let Err(message) = built {
+                tracing::error!(
+                    artifact_id = w.artifact_id,
+                    version_id = written.version_id,
+                    messages = message,
+                    "artifact.bundle.failed"
+                );
+                warnings.push(build_failed_warning(&message));
+            }
         }
         Ok((written.version_id, warnings))
     }
@@ -349,40 +364,23 @@ fn ok(body: Value) -> Out<Reply> {
 
 // ── hand-over to Node ────────────────────────────────────────────────────
 
-/// One path segment after `/api/artifacts`: `/{id}`.
-fn single(rest: &str) -> bool {
-    rest.strip_prefix('/')
-        .is_some_and(|r| !r.is_empty() && !r.contains('/'))
+/// Whether the hand-over reads the body: never (a template's script is
+/// bundled here).
+pub(crate) fn reads_body(_method: &axum::http::Method, _rest: &str) -> bool {
+    false
 }
 
-/// Whether the hand-over reads the body: a create or update, whose
-/// template may carry a script to bundle.
-pub(crate) fn reads_body(method: &axum::http::Method, rest: &str) -> bool {
-    (*method == axum::http::Method::POST && rest.is_empty())
-        || (*method == axum::http::Method::PUT && single(rest))
-}
-
-/// Requests Node answers until their engines are ported: a create or update
-/// whose template carries JS (esbuild builds its bundle), a refresh with a
-/// `tool`/`mcp`/`toolbox` source or under an active egress policy (the tool
-/// registry, MCP bridge, toolbox collectors and policy judge are Node's),
-/// and an agent refresh run (the research worker).
+/// Requests Node answers: an agent refresh run (the research worker), and a
+/// refresh of an artifact with a source that runs an agent tool or an MCP
+/// server's tool (a `tool`/`mcp` source, or the toolbox collectors
+/// `art_collect_octipus_tool`/`art_collect_mcp`): the tool registry and the
+/// MCP bridge are Node's.
 pub(crate) async fn to_node(
     native: &crate::pipeline::Native,
     method: &axum::http::Method,
     rest: &str,
-    body: &[u8],
+    _body: &[u8],
 ) -> bool {
-    if reads_body(method, rest) {
-        let template = serde_json::from_slice::<Value>(body).ok().and_then(|b| {
-            b.get("htmlTemplate")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-        return template.is_some_and(|t| {
-            !js_trim(&octipus_artifacts::render::extract_interactive_script(&t).source).is_empty()
-        });
-    }
     if *method != axum::http::Method::POST {
         return false;
     }
@@ -398,17 +396,10 @@ pub(crate) async fn to_node(
     if !is_uuid(id) {
         return false;
     }
-    let policy = native.settings().current().await.and_then(|s| {
-        s.service
-            .get("security.egressPolicy")
-            .map(super::settings_host::egress_policy_active)
-    });
-    if policy.unwrap_or(true) {
-        return true;
-    }
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM artifact_data_sources
-           WHERE artifact_id = $1::uuid AND kind::text NOT IN ('http', 'rss', 'skill_query'))",
+           WHERE artifact_id = $1::uuid AND (kind::text IN ('tool', 'mcp')
+             OR (kind::text = 'toolbox' AND tool_id IN ('art_collect_octipus_tool', 'art_collect_mcp'))))",
     )
     .bind(id)
     .fetch_one(&native.db)
@@ -1085,7 +1076,13 @@ fn dispatch_refusal(kind: &str, tool_id: Option<&str>, id: &str, cfg: &Value) ->
 }
 
 /// `refreshSource`: one source's refresh result.
-async fn refresh_source(state: &AppState, db: &PgPool, source_id: &str) -> Out<Value> {
+#[allow(clippy::too_many_lines)] // Node's checks in order, then the dispatch
+async fn refresh_source(
+    state: &AppState,
+    db: &PgPool,
+    judge: Option<&PolicyJudge>,
+    source_id: &str,
+) -> Out<Value> {
     type Row = (
         String,
         String,
@@ -1143,12 +1140,32 @@ async fn refresh_source(state: &AppState, db: &PgPool, source_id: &str) -> Out<V
     } else {
         dispatch_refusal(&kind, tool_id.as_deref(), source_id, &cfg)
     };
+    // `withEgressSubject({ tool: 'artifacts', userId: principal })`.
+    let ctx = octipus_tools::ToolContext {
+        user_id: principal.clone(),
+        ..Default::default()
+    };
+    let check = |hop: &str, addresses: Option<&[std::net::IpAddr]>| {
+        egress_check(judge, &ctx, hop, addresses)
+    };
     let fetched = match (refused, kind.as_str()) {
         (Some(e), _) => Err(e),
-        (None, "http") => fetch_http(&cfg).await,
-        (None, "rss") => fetch_rss(&cfg).await,
-        // ponytail: tool/mcp/toolbox refreshes are Node's (`to_node`); only a
-        // source added after that check reaches this.
+        (None, "http") => fetch_http(&cfg, &check).await,
+        (None, "rss") => fetch_rss(&cfg, &check).await,
+        (None, "toolbox") => {
+            let tool_id = tool_id.as_deref().unwrap_or_default();
+            match collectors::dispatch(tool_id, &cfg, &check).await {
+                Ok(Collected::Payload(p)) => Ok(p),
+                // ponytail: an agent or MCP tool is Node's (`to_node`); only a
+                // source added after that check reaches this.
+                Ok(Collected::NeedsAgentRuntime) => Err(format!(
+                    "{tool_id} sources are not refreshed by this server yet"
+                )),
+                Err(e) => Err(e),
+            }
+        }
+        // ponytail: tool/mcp refreshes are Node's (`to_node`); only a source
+        // added after that check reaches this.
         (None, _) => Err(format!(
             "{kind} sources are not refreshed by this server yet"
         )),
@@ -1242,7 +1259,7 @@ async fn record_snapshot(
 
 /// `runHttp`: the configured request through the SSRF guard; JSON when the
 /// response says so, else text, then the optional dotted `jsonpath`.
-async fn fetch_http(cfg: &Value) -> Result<Value, String> {
+async fn fetch_http(cfg: &Value, check: &HopCheck<'_>) -> Result<Value, String> {
     let url = js_string_of(cfg.get("url"));
     let mut headers = vec![];
     if let Some(h) = cfg.get("headers").and_then(Value::as_object) {
@@ -1260,11 +1277,13 @@ async fn fetch_http(cfg: &Value) -> Result<Value, String> {
         headers,
         body: cfg.get("body").map(|b| b.to_string().into_bytes()),
     };
-    let res = octipus_models::ssrf::fetch_guarded_response(
+    let res = ssrf::fetch_guarded_response_with(
         &url,
         &req,
         5,
-        &octipus_models::ssrf::system_resolve,
+        &ssrf::system_resolve,
+        ssrf::is_private_ip,
+        check,
     )
     .await?;
     decode_http_source(res, cfg).await
@@ -1310,7 +1329,7 @@ async fn decode_http_source(res: reqwest::Response, cfg: &Value) -> Result<Value
 }
 
 /// `runRss`: `{ items }` of the feed at `config.url`.
-async fn fetch_rss(cfg: &Value) -> Result<Value, String> {
+async fn fetch_rss(cfg: &Value, check: &HopCheck<'_>) -> Result<Value, String> {
     let url = js_string_of(cfg.get("url"));
     let req = octipus_models::ssrf::Request {
         method: "GET".into(),
@@ -1320,13 +1339,75 @@ async fn fetch_rss(cfg: &Value) -> Result<Value, String> {
         )],
         body: None,
     };
-    let res =
-        octipus_models::ssrf::fetch_guarded(&url, &req, 5, &octipus_models::ssrf::system_resolve)
-            .await?;
-    if !res.ok() {
-        return Err(format!("rss {}", res.status));
+    let res = ssrf::fetch_guarded_response_with(
+        &url,
+        &req,
+        5,
+        &ssrf::system_resolve,
+        ssrf::is_private_ip,
+        check,
+    )
+    .await?;
+    if !res.status().is_success() {
+        return Err(format!("rss {}", res.status().as_u16()));
     }
-    Ok(json!({ "items": octipus_artifacts::source::parse_rss(&res.body) }))
+    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
+    let body = ssrf::body_text(&bytes);
+    Ok(json!({ "items": octipus_artifacts::source::parse_rss(&body) }))
+}
+
+/// The egress policy's judgement of one hop (`enforceEgressForUrl(url, …,
+/// 'fetch')` under the `artifacts` subject): `EgressDeniedError`'s message.
+/// `addresses` are the ones the hop connects to (see [`HopCheck`]).
+fn egress_check(
+    judge: Option<&PolicyJudge>,
+    ctx: &octipus_tools::ToolContext,
+    hop: &str,
+    addresses: Option<&[std::net::IpAddr]>,
+) -> Result<(), String> {
+    let Some(judge) = judge else {
+        return Ok(());
+    };
+    let Some(target) = url::Url::parse(hop).ok().and_then(|u| {
+        let scheme = match u.scheme() {
+            "http" => "http",
+            "https" => "https",
+            _ => return None,
+        };
+        Some(EgressTarget {
+            host: u.host_str()?.to_owned(),
+            port: u32::from(u.port_or_known_default()?),
+            scheme,
+        })
+    }) else {
+        return Ok(());
+    };
+    // `None` is the name-only precheck before the lookup (see [`HopCheck`]).
+    let denial = match addresses {
+        None => judge.refuses_hop(ctx, &target, None),
+        Some(a) => {
+            let addresses: Option<Vec<String>> =
+                (!a.is_empty()).then(|| a.iter().map(ToString::to_string).collect());
+            judge.refuses_resolved(ctx, &target, addresses.as_deref())
+        }
+    };
+    let Some(denial) = denial else {
+        return Ok(());
+    };
+    let (host, port, scheme) = (denial.host.as_str(), target.port, target.scheme);
+    tracing::warn!(
+        host,
+        port,
+        scheme,
+        tool = "artifacts",
+        rule = denial.rule,
+        "Egress refused by policy"
+    );
+    judge.report(ctx, "artifacts", host, port, scheme, &denial.rule);
+    Err(format!(
+        "Network access to {host}:{port} ({scheme}) is denied by the operator's egress policy for tool artifacts — {}. Do not retry this host; use an allowed source or ask the user.",
+        denial.rule
+    ))
 }
 
 /// `String(value)` of a config value (`undefined` for a missing one).
@@ -1351,6 +1432,14 @@ pub(crate) async fn refresh(
             let s = Store::open(&state, &p).await?;
             let a = s.require(&id).await?;
             s.assert_write()?;
+            let policy =
+                s.sp.setting("security.egressPolicy")
+                    .cloned()
+                    .map(serde_json::from_value::<EgressPolicy>)
+                    .transpose()
+                    .map_err(fail)?
+                    .unwrap_or_default();
+            let judge = PolicyJudge::active(policy, "artifacts", "fetch", Some(s.db().clone()));
             let ids: Vec<String> = sqlx::query_scalar(
                 "SELECT id::text FROM artifact_data_sources WHERE artifact_id = $1::uuid",
             )
@@ -1361,7 +1450,7 @@ pub(crate) async fn refresh(
             // the first failure then answers.
             let mut results = vec![];
             for source in &ids {
-                results.push(refresh_source(&state, s.db(), source).await);
+                results.push(refresh_source(&state, s.db(), judge.as_ref(), source).await);
             }
             let results = results.into_iter().collect::<Out<Vec<_>>>()?;
             ok(json!({ "refreshed": ids.len(), "results": results }))

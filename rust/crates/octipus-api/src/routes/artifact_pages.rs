@@ -5,12 +5,12 @@
 //! `OCTIPUS_RUST_DARK_GROUPS` names `a` / `__artifacts__`; the joint cutover
 //! (c9764a53) lists them in `native-routes.json`.
 //!
-//! Requests that need the artifact toolbox stay with Node ([`to_node`]): an
-//! embed of an artifact with widgets or transforms, and an export of one
-//! with exports. Everything else (authorization, viewer tokens and their
-//! revocations, the data bus of source snapshots, the inlined bundle, rate
-//! limits, view recording) is answered here. The `artifact:viewed`
-//! lifecycle event is not emitted: Node's bus has no listener.
+//! Everything is answered here: authorization, viewer tokens and their
+//! revocations, the data bus with its transforms and the widgets
+//! ([`octipus_artifacts::pipeline`]), exports, the inlined bundle, rate
+//! limits and view recording. Only a percent-escaped slug goes to Node
+//! ([`to_node`]). The `artifact:viewed` lifecycle event is not emitted:
+//! Node's bus has no listener.
 
 use std::collections::HashMap;
 use std::path::Path as FsPath;
@@ -24,15 +24,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get};
 use base64::Engine as _;
 use octipus_artifacts::page::{
-    ARTIFACT_BASE_CSS, Embed, INERT_CSP, RateLimiter, embed_html, entry_page, outer_csp, outer_html,
+    Embed, INERT_CSP, RateLimiter, embed_html, entry_page, outer_csp, outer_html,
 };
-use octipus_artifacts::render::{builtin_template, render_template};
+use octipus_artifacts::pipeline::{ExportRun, render_embed, run_export};
 use octipus_artifacts::repository::{ARTIFACT_COLUMNS, Artifact, get_by_id, get_version};
 use octipus_artifacts::share_link::verify_share_link_token;
 use octipus_artifacts::version_writer::bundle_file_path;
 use octipus_artifacts::viewer_access::authorize_artifact_viewer_token;
 use octipus_security::artifact_token::{ArtifactClaims, ArtifactTokenKey, sign};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
 use super::artifacts::{VIEWER_REVOCATIONS, bundles_root};
@@ -82,42 +82,15 @@ pub(crate) fn routes(prefix: &str) -> Vec<(&'static str, MethodRouter<Arc<AppSta
     ]
 }
 
-/// Whether a page request needs Node: the toolbox renders widgets and
-/// transforms (embed) and runs export tools (export). A slug that is not
-/// plain (percent-escaped) also goes to Node, which decodes it.
-pub(crate) async fn to_node(db: &PgPool, path: &str) -> bool {
+/// Whether a page request needs Node: a slug that is not plain
+/// (percent-escaped), which Node decodes.
+// ponytail: async with the pool to keep the caller's shape (routes/mod.rs).
+#[allow(clippy::unused_async)]
+pub(crate) async fn to_node(_db: &PgPool, path: &str) -> bool {
     let rest = path.strip_prefix("/__artifacts__").unwrap_or(path);
-    let Some(rest) = rest.strip_prefix("/a/") else {
-        return false;
-    };
-    let mut parts = rest.split('/');
-    let (Some(slug), tail) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    if slug.contains('%') {
-        return true;
-    }
-    let tables: &[&str] = match tail {
-        Some("embed") => &["artifact_widgets", "artifact_transforms"],
-        Some("export") => &["artifact_exports"],
-        _ => return false,
-    };
-    let any = tables
-        .iter()
-        .map(|t| format!("EXISTS (SELECT 1 FROM {t} x WHERE x.artifact_id = a.id)"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    // Any live artifact of the slug, in any workspace: Node answers when unsure.
-    sqlx::query_scalar::<_, bool>(AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM artifacts a WHERE a.slug = $1 AND a.deleted_at IS NULL AND ({any}))"
-    )))
-    .bind(slug)
-    .fetch_one(db)
-    .await
-    .unwrap_or_else(|err| {
-        tracing::error!(%err, slug, "Artifact page toolbox check failed; Node answers");
-        true
-    })
+    rest.strip_prefix("/a/")
+        .and_then(|r| r.split('/').next())
+        .is_some_and(|slug| slug.contains('%'))
 }
 
 // ── responses ────────────────────────────────────────────────────────────
@@ -453,23 +426,19 @@ pub(crate) async fn embed(
         Some(v) => get_version(db, v).await.map_err(internal)?,
         None => None,
     };
-    // ponytail: the bus holds source snapshots only; an artifact with
-    // transforms or widgets is Node's (`to_node`), checked before the request.
-    let data = data_bus(db, &a.id).await?;
-    let template = version
-        .as_ref()
-        .map(|v| v.html_template.as_str())
-        .filter(|t| !t.is_empty())
-        .or_else(|| builtin_template(&a.kind))
-        .or_else(|| builtin_template("dashboard"))
-        .unwrap_or_default();
-    let css = format!(
-        "{}\n\n{}",
-        *ARTIFACT_BASE_CSS,
-        version.as_ref().map_or("", |v| v.css.as_str())
-    );
-    let css = octipus_models::js::trim(&css);
-    let body = match render_template(template, &data, Some(&a.title)) {
+    let rendered = render_embed(
+        db,
+        &a.id,
+        &a.kind,
+        &a.title,
+        version
+            .as_ref()
+            .map(|v| (v.html_template.as_str(), v.css.as_str())),
+    )
+    .await
+    .map_err(internal)?;
+    let css = rendered.css.as_str();
+    let body = match rendered.body {
         Ok(b) => b,
         Err(err) => {
             tracing::error!(%err, artifact_id = a.id, "artifact.render.failed");
@@ -528,8 +497,7 @@ pub(crate) async fn embed(
     ))
 }
 
-/// `handleExport`. An artifact with exports is Node's (`to_node`): the
-/// export tools are the toolbox's.
+/// `handleExport`.
 pub(crate) async fn export(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -547,28 +515,33 @@ pub(crate) async fn export(
     let Some((a, _)) = authorize(sp.db, &slug, user, query_one(&uri, "t").as_deref()).await? else {
         return Ok(not_found());
     };
-    let found: Option<String> = sqlx::query_scalar(
-        "SELECT tool_id FROM artifact_exports WHERE artifact_id = $1::uuid AND export_id = $2 LIMIT 1",
+    Ok(
+        match run_export(sp.db, &a.id, &export_id)
+            .await
+            .map_err(internal)?
+        {
+            ExportRun::NotFound => text(StatusCode::NOT_FOUND, "Export not found"),
+            ExportRun::UnknownTool => text(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Export tool not registered",
+            ),
+            ExportRun::Failed(_) => text(StatusCode::INTERNAL_SERVER_ERROR, "Export failed"),
+            ExportRun::Done(out) => {
+                let mut extra = vec![
+                    (
+                        "content-disposition",
+                        format!("attachment; filename=\"{}\"", out.filename.replace('"', "")),
+                    ),
+                    ("content-security-policy", INERT_CSP.to_owned()),
+                ];
+                extra.extend(document_headers());
+                with(
+                    (StatusCode::OK, [(CONTENT_TYPE, out.content_type)], out.body).into_response(),
+                    &extra,
+                )
+            }
+        },
     )
-    .bind(&a.id)
-    .bind(&export_id)
-    .fetch_optional(sp.db)
-    .await?;
-    let Some(tool_id) = found else {
-        return Ok(text(StatusCode::NOT_FOUND, "Export not found"));
-    };
-    // ponytail: only an export added after `to_node` looked reaches this;
-    // answered as Node answers a tool it does not have.
-    tracing::error!(
-        artifact_id = a.id,
-        export_id,
-        tool_id,
-        "artifact.export.unknown_tool"
-    );
-    Ok(text(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Export tool not registered",
-    ))
 }
 
 /// `handleData`: one source's latest snapshot for the embed's viewer token.
@@ -671,27 +644,6 @@ fn claimed_artifact(token: &str) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|a| is_uuid(a))
         .map(str::to_owned)
-}
-
-/// `buildDataBus` without transforms: each source's latest snapshot by name.
-async fn data_bus(db: &PgPool, artifact_id: &str) -> Result<Value, Failure> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT s.name, (SELECT d.payload_json::text FROM artifact_data_snapshots d
-                          WHERE d.source_id = s.id ORDER BY d.captured_at DESC LIMIT 1)
-         FROM artifact_data_sources s WHERE s.artifact_id = $1::uuid",
-    )
-    .bind(artifact_id)
-    .fetch_all(db)
-    .await?;
-    let mut bus = Map::new();
-    for (name, payload) in rows {
-        let v = match payload {
-            Some(p) => serde_json::from_str(&p).map_err(internal)?,
-            None => Value::Null,
-        };
-        bus.insert(name, v);
-    }
-    Ok(Value::Object(bus))
 }
 
 fn string_list(v: &Value) -> Vec<String> {
