@@ -1,0 +1,9 @@
+# `cargo generate --path <octipus>/rust/crates/octipus-plugin-sdk/template`
+# or `octipus plugin new <name>`, which renders the same files.
+[template]
+cargo_generate_version = ">=0.21"
+
+[placeholders.sdk_path]
+type = "string"
+prompt = "Path to the octipus-plugin-sdk crate"
+default = "../octipus/rust/crates/octipus-plugin-sdk"

@@ -1,12 +1,16 @@
 //! Native contract route groups (one module per `OpenAPI` tag).
 
 pub(crate) mod admin_lifecycle;
+pub(crate) mod admin_rest;
 pub(crate) mod admin_users;
+pub(crate) mod agents;
+pub(crate) mod agents_views;
 pub(crate) mod artifact_client;
 pub(crate) mod artifact_pages;
 pub(crate) mod artifacts;
 pub(crate) mod audit;
 pub(crate) mod cases;
+pub(crate) mod chat;
 pub(crate) mod companion;
 pub(crate) mod context_hooks;
 pub(crate) mod devices;
@@ -243,9 +247,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     let node = has_nul(&parts.uri, &bytes)
         || match group {
             Group::Notifications => false,
-            Group::Settings => {
-                settings::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
-            }
+            Group::Settings => settings::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Persona => persona::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Notes => {
                 notes::to_node(

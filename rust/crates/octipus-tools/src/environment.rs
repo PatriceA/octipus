@@ -194,6 +194,20 @@ fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// `openSpaceToolHome` over the caller-resolved space: the token only when
+/// the member may have the agent write, and the member as git author.
+///
+/// # Errors
+/// See [`create_space_tool_home`].
+pub fn open_space_tool_home(space: &SpaceRun) -> Result<ToolHome, ToolError> {
+    let seed = space
+        .github_token
+        .as_ref()
+        .filter(|_| space.may_write)
+        .map(|t| t.0.as_str());
+    create_space_tool_home(&space.workspace_id, seed, space.author.as_ref())
+}
+
 /// `createSpaceToolHome`: a fresh 0700 directory seeded with the space's
 /// token (`gh` login + a github.com credential helper) and the member as
 /// git author.
@@ -842,7 +856,8 @@ pub fn environment_exec(
     exec::exec(&transport, &home_dir(), &options)
 }
 
-/// `shellOperationsFor(context).spawnBackground`.
+/// `shellOperationsFor(context).spawnBackground`; `on_exit` runs when the
+/// process ends (a command's egress proxy is dropped there).
 ///
 /// # Errors
 /// As [`exec::spawn_background`], and the SSH payload's refusals.
@@ -852,13 +867,14 @@ pub fn environment_spawn_background(
     cwd: &str,
     options: &ExecOptions,
     account: bool,
+    on_exit: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<Option<u32>, ToolError> {
     if environment.backend != Backend::Ssh {
-        return exec::spawn_background(command, cwd, options, None);
+        return exec::spawn_background(command, cwd, options, on_exit);
     }
     let (transport, mut options) = ssh_payload(environment, command, cwd, options, account)?;
     options.timeout = None;
-    exec::spawn_background(&transport, &home_dir(), &options, None)
+    exec::spawn_background(&transport, &home_dir(), &options, on_exit)
 }
 
 /// The credential values a run's answer is masked with.
@@ -975,9 +991,10 @@ pub fn spawn_in_environment(
     cwd: &str,
     mut options: ExecOptions,
     account: bool,
+    on_exit: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<Option<u32>, ToolError> {
     let mask = credential_options(environment, tool_id, &mut options)?;
-    environment_spawn_background(environment, command, cwd, &options, account)
+    environment_spawn_background(environment, command, cwd, &options, account, on_exit)
         .map_err(|e| mask.error(e))
 }
 

@@ -3,10 +3,12 @@
  * knowledge tool's own handlers (src/tools/knowledge/index.ts) against
  * DATABASE_URL and prints one JSON array of answers.
  *
- *   knowledge-peer.ts '<json ops>' <on|off> <docs root>
+ *   knowledge-peer.ts '<json ops>' <on|off> <docs root> [fake]
  *
  * argv[3] sets the `embedding` capability; argv[4] is the product-docs root
- * (the singleton's server/test seam). Each op is `{ tool, args, ctx: {
+ * (the singleton's server/test seam). With argv[5] `fake` the embedding
+ * service's `generateEmbedding` is the fake model of knowledge_parity.rs
+ * (`fake_embedding`); without it the call fails, as no model is bound. Each op is `{ tool, args, ctx: {
  * userId, workspaceId? } }`. Handlers are captured at registration and run
  * behind BaseTool's capability and required-parameter checks (copied: they
  * are module-private), without the middleware (tests/executor_parity.rs).
@@ -16,6 +18,7 @@
  */
 import { capabilityOffMessage, setCapabilitiesForTest } from '@/core/capabilities/gates';
 import { productDocs } from '@/core/product-docs';
+import { getEmbeddingService } from '@/core/rag/embeddings';
 import { closeDb, initializeDb } from '@/db/postgres';
 import type { AgentContext } from '@/core/types';
 import { KnowledgeTool } from '@/tools/knowledge';
@@ -39,6 +42,15 @@ function missingRequiredParams(parameters: Record<string, unknown>, args: Record
 const embedding = process.argv[3] === 'on';
 setCapabilitiesForTest({ embedding });
 (productDocs as unknown as { root: string }).root = process.argv[4];
+
+/** knowledge_parity.rs `fake_embedding`: a 4-dimension vector from keywords. */
+function fakeEmbedding(text: string): number[] {
+  const t = text.toLowerCase();
+  return [t.includes('invoice') ? 1 : 0, t.includes('remind') ? 1 : 0, t.includes('contract') ? 1 : 0, 0.25];
+}
+if (process.argv[5] === 'fake') {
+  (getEmbeddingService() as unknown as { generateEmbedding: (text: string) => Promise<number[]> }).generateEmbedding = async (text) => fakeEmbedding(text);
+}
 
 await initializeDb();
 const probe = new Probe();

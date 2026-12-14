@@ -5,20 +5,29 @@
 //! (link, backlinks, traverse; `src/core/knowledge/graph.ts`).
 //!
 //! Not ported yet (docs/handoffs/11a4c485.md):
-//! - the query embedding: the Rust backend has no embedding client, so a
+//! - the query embedding is the caller's ([`Knowledge::with_query_embedding`],
+//!   `generateEmbedding(query, 'query')`); without one, or when it fails, a
 //!   `semantic` search answers `[]` and `hybrid`/`graph` rank keyword-only,
-//!   which is what Node does when its embedding provider fails;
-//! - `index_file` / `index_directory` (file indexer, moves with 4c) refuse
-//!   while the capability is on;
-//! - `filterRelevance` (a model decision) keeps every hit, Node's answer
-//!   when no decision model is available;
-//! - `readKnowledge` (raising the session's protection level for `doc:`
-//!   hits): sessions live in Node;
-//! - repository scoping (`repos`): no repo registry yet, so repository
-//!   rows are not searched (`allowedRepoIds: []`) and a `repos` argument
-//!   is refused;
-//! - a turn in a shared space: refused (the context carries no guest
-//!   folders or role).
+//!   Node's answers when its embedding provider fails;
+//! - `index_file` / `index_directory` (`FileIndexer`) index through the
+//!   caller's document embedder ([`Knowledge::with_indexer`]); without one
+//!   they refuse while the capability is on;
+//! - `filterRelevance` is the caller's decision
+//!   ([`Knowledge::with_relevance`]); without one every hit is kept, Node's
+//!   answer when no decision model is available;
+//! - `readKnowledge` raises the session's protection level for `doc:` hits
+//!   through the shared [`SessionLevels`] ([`Knowledge::with_session_levels`]);
+//! - repository scoping (`resolveRepoScope`) reads the caller's repo
+//!   registry ([`Knowledge::with_repos`], octipus-api's `load_repo_graph`);
+//!   without one repository rows are not searched (`allowedRepoIds: []`)
+//!   and a `repos` argument is refused;
+//! - a turn in a shared space searches, reads, verifies, cleans and links
+//!   the space's knowledge (`agentKnowledgeScope`, a guest only their
+//!   folders); a context flagged `in_space` without its [`SpaceRun`] is
+//!   refused.
+//!
+//! [`SessionLevels`]: crate::session_level::SessionLevels
+//! [`SpaceRun`]: crate::environment::SpaceRun
 //!
 //! Deliberate fix over Node (docs/plans/octipus-known-issues.md):
 //! - #10: a malformed user id, entity id or entry id finds nothing or is
@@ -26,17 +35,24 @@
 //!   message; Node throws Drizzle's `Failed query: …` with the SQL.
 
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Duration, SecondsFormat, Utc};
 use octipus_models::js::{number_to_string, utf16_to_byte};
-use octipus_rag::{KnowledgeScope, SearchResult, SearchScope, push_scope_predicate, slugify};
+use octipus_rag::{
+    GuestKnowledge, KnowledgeScope, SearchResult, SearchScope, push_scope_predicate, slugify,
+};
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 
 use crate::permissions::{Level, Permission};
 use crate::product_docs::{self, ProductDocs};
 use crate::profiles::is_uuid;
+use crate::session_level::{SessionLevels, effective};
+use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
 
 const ID: &str = "knowledge";
@@ -78,8 +94,36 @@ const NEEDS_EMBEDDING: &[&str] = &[
 
 const SPACE_REFUSAL: &str =
     "The knowledge tools are not available in a shared space on this backend yet.";
+/// `assertSpaceCan(space, 'write')` for a member without write rights.
+/// ponytail: Node names the role ("Your role (commenter) cannot write…");
+/// `SpaceRun` carries only `may_write`. Node's route approval refuses first.
+const SPACE_READ_ONLY: &str = "Your role cannot write in this space";
 const QUERY_FAILED: &str = "Knowledge query failed.";
 const MAX_NODES: usize = 200;
+
+/// `linkScope` of a space (`$1`: its workspace id). A guest (S6) sees only
+/// edges between notes of their folders and their notes' unresolved links;
+/// their folder slugs (`guestNoteFolders`) are bound at `$<folders_at>`.
+fn space_link_scope(folders_at: usize, guest: Option<&[String]>) -> (String, Option<Vec<String>>) {
+    let Some(folders) = guest else {
+        return ("workspace_id = $1::uuid".into(), None);
+    };
+    let mut slugs: Vec<String> = Vec::new();
+    for f in folders.iter().map(|f| slugify(f)) {
+        if !f.is_empty() && !slugs.contains(&f) {
+            slugs.push(f);
+        }
+    }
+    let mine = format!(
+        "(SELECT gn.id FROM notes gn WHERE gn.workspace_id = $1::uuid AND EXISTS (SELECT 1 FROM unnest(${folders_at}::text[]) gf WHERE gn.slug = gf OR starts_with(gn.slug, gf || '/')))"
+    );
+    (
+        format!(
+            "workspace_id = $1::uuid AND from_type = 'note' AND from_id IN {mine} AND (to_id IS NULL OR (to_type = 'note' AND to_id IN {mine}))"
+        ),
+        Some(slugs),
+    )
+}
 
 /// One `knowledge_links` row as the graph reads it.
 const LINK_ROW: &str = "json_build_object('id', id, 'fromType', from_type, 'fromId', from_id,
@@ -88,12 +132,70 @@ const LINK_ROW: &str = "json_build_object('id', id, 'fromType', from_type, 'from
 /// `linkScope(userId)`: the user's personal edges, never a space's.
 const LINK_SCOPE: &str = "user_id = $1::uuid AND (workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = workspace_id AND pw.kind = 'personal'))";
 
+/// `generateEmbedding(query, 'query')`: the query embedded by the model bound
+/// to the `embedding` topic, its query prefix prepended (`Err`: the provider
+/// failed). The `octipus_models::embed` client with the install's host.
+pub type QueryEmbedding =
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Vec<f64>, String>> + Send>> + Send + Sync;
+
+/// `decide(RELEVANCE_SITE, state, questions)` (src/models/decision.ts): the
+/// answers by question key, `None` when no decision model is available or
+/// the decision failed.
+pub type RelevanceDecision = dyn Fn(Value, Value) -> Pin<Box<dyn Future<Output = Option<Map<String, Value>>> + Send>>
+    + Send
+    + Sync;
+
+/// `embedBatch(texts, 'document')`: one result per text, in order.
+pub type BatchEmbedding = dyn Fn(Vec<String>) -> Pin<Box<dyn Future<Output = Vec<Result<Vec<f64>, String>>> + Send>>
+    + Send
+    + Sync;
+
+/// The L0 abstract of one chunk (`generateAbstracts`' model call).
+pub type Summarize =
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync;
+
+/// What `index_file` / `index_directory` write with: the `embedding`
+/// topic's model and its document embedder, and the abstract model
+/// (`None`: rows keep no abstract until a later backfill).
+pub struct FileIndexer {
+    pub model: octipus_rag::EmbeddingModel,
+    pub embed: Arc<BatchEmbedding>,
+    pub summarize: Option<Arc<Summarize>>,
+}
+
+/// One visible repository of `loadRepoGraph({ userId, workspaceId })`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleRepo {
+    pub id: String,
+    pub name: String,
+    pub root_path: String,
+}
+
+/// `loadRepoGraph({ userId, workspaceId }).repos` (`Err`: the message).
+pub type RepoList = dyn Fn(
+        String,
+        Option<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<VisibleRepo>, String>> + Send>>
+    + Send
+    + Sync;
+
+/// relevance.ts `DROP_BELOW`.
+const DROP_BELOW: f64 = 0.2;
+
 /// The `knowledge` group.
 pub struct Knowledge {
     db: PgPool,
     docs: ProductDocs,
     /// The `embedding` capability is on (an install model bound to the topic).
     embedding: bool,
+    query_embedding: Option<Arc<QueryEmbedding>>,
+    relevance: Option<Arc<RelevanceDecision>>,
+    levels: Option<Arc<SessionLevels>>,
+    /// `workspace.rootPath` for a space's files root (guest scope) and the
+    /// indexing sandbox.
+    workspace: Option<WorkspaceConfig>,
+    indexer: Option<Arc<FileIndexer>>,
+    repos: Option<Arc<RepoList>>,
     handlers: Vec<Handler>,
 }
 
@@ -105,7 +207,387 @@ impl Knowledge {
             db,
             docs: ProductDocs::new(docs_root),
             embedding,
+            query_embedding: None,
+            relevance: None,
+            levels: None,
+            workspace: None,
+            indexer: None,
+            repos: None,
             handlers: handlers(),
+        }
+    }
+
+    /// The group with the query embedding `semantic`, `hybrid` and `graph`
+    /// searches rank by.
+    #[must_use]
+    pub fn with_query_embedding(mut self, embed: Arc<QueryEmbedding>) -> Self {
+        self.query_embedding = Some(embed);
+        self
+    }
+
+    /// The group with `filterRelevance`'s decision.
+    #[must_use]
+    pub fn with_relevance(mut self, decide: Arc<RelevanceDecision>) -> Self {
+        self.relevance = Some(decide);
+        self
+    }
+
+    /// The group raising the session's protection level for the documents
+    /// its hits come from (`readKnowledge`), shared with the other tool hosts.
+    #[must_use]
+    pub fn with_session_levels(mut self, levels: Arc<SessionLevels>) -> Self {
+        self.levels = Some(levels);
+        self
+    }
+
+    /// The install's workspace configuration (a space's files root).
+    #[must_use]
+    pub fn with_workspace(mut self, config: WorkspaceConfig) -> Self {
+        self.workspace = Some(config);
+        self
+    }
+
+    /// The group indexing files with `indexer`.
+    #[must_use]
+    pub fn with_indexer(mut self, indexer: FileIndexer) -> Self {
+        self.indexer = Some(Arc::new(indexer));
+        self
+    }
+
+    /// The group scoping searches to the user's visible repositories.
+    #[must_use]
+    pub fn with_repos(mut self, repos: Arc<RepoList>) -> Self {
+        self.repos = Some(repos);
+        self
+    }
+
+    /// `resolveRepoScope(reposArg, userId, workspaceId)`: repository rows
+    /// limited to the visible repositories, `repos` narrowing to those named.
+    async fn repo_scope(
+        &self,
+        repos_arg: Option<&str>,
+        ctx: &ToolContext,
+    ) -> Result<SearchScope, ToolError> {
+        let refs: Vec<&str> = repos_arg
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let none = SearchScope {
+            allowed_repo_ids: Some(Vec::new()),
+            ..SearchScope::default()
+        };
+        let Some(list) = &self.repos else {
+            if refs.is_empty() {
+                return Ok(none);
+            }
+            return Err(ToolError::Failed(
+                "Repository-scoped knowledge search is not available on this backend yet; omit repos.".into(),
+            ));
+        };
+        if ctx.user_id.is_empty() {
+            if refs.is_empty() {
+                return Ok(none);
+            }
+            return Err(ToolError::Failed(
+                "Repository-scoped search requires an authenticated user".into(),
+            ));
+        }
+        let repos = list(ctx.user_id.clone(), ctx.workspace_id.clone())
+            .await
+            .map_err(ToolError::Failed)?;
+        let mut ids: Vec<String> = Vec::new();
+        for r in refs {
+            let id = resolve_repo(&repos, r)?.ok_or_else(|| {
+                ToolError::Failed(format!(
+                    "Unknown or unavailable repository \"{r}\". Call list_repos and use its id or path."
+                ))
+            })?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        Ok(SearchScope {
+            allowed_repo_ids: Some(repos.into_iter().map(|r| r.id).collect()),
+            repo_ids: ids,
+            ..SearchScope::default()
+        })
+    }
+
+    fn workspace_config(&self) -> WorkspaceConfig {
+        self.workspace.clone().unwrap_or(WorkspaceConfig {
+            root_path: String::new(),
+            additional_paths: Vec::new(),
+            session_folders: true,
+        })
+    }
+
+    /// `workspaceFor(context)`: the agent's workspace sandbox, its root created.
+    fn index_sandbox(&self, ctx: &ToolContext) -> Result<WorkspaceFs, ToolError> {
+        let fs =
+            WorkspaceFs::for_agent(&self.workspace_config(), ctx).map_err(ToolError::Failed)?;
+        fs.ensure_root()
+            .map_err(|e| ToolError::Failed(format!("{e}")))?;
+        Ok(fs)
+    }
+
+    /// `FileIndexer.indexFile(agentKnowledgeOwner(context), path, 'document')`:
+    /// the chunks stored (0 for a blank file).
+    async fn index_one(
+        &self,
+        indexer: &FileIndexer,
+        owner: &octipus_rag::KnowledgeOwner,
+        path: &str,
+    ) -> Result<usize, String> {
+        if octipus_rag::is_code_file(path) {
+            return Err(octipus_rag::Error::CodeFileNotIndexable(path.to_owned()).to_string());
+        }
+        let content = match std::fs::read(path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!("File not found: {path}"));
+            }
+            // Node's `readFile` messages: a glob also yields matching directories.
+            Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => {
+                return Err(format!(
+                    "EISDIR: illegal operation on a directory, read '{path}'"
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(format!("EACCES: permission denied, open '{path}'"));
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if content.trim().is_empty() {
+            return Ok(0);
+        }
+        octipus_rag::delete_by_source(&self.db, owner, "document", path)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut metadata = Map::new();
+        metadata.insert("filePath".into(), json!(path));
+        if let Some(language) = detect_language(path) {
+            metadata.insert("language".into(), json!(language));
+        }
+        let embed = Arc::clone(&indexer.embed);
+        let stored = octipus_rag::index_text(
+            &self.db,
+            &octipus_rag::IndexRequest {
+                owner,
+                purpose: "document",
+                source_id: path,
+                content: &content,
+                metadata: Some(&metadata),
+                document_id: None,
+                repo_id: None,
+            },
+            &indexer.model,
+            move |texts| embed(texts),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let chunks = stored.ids.len();
+        if let Some(summarize) = indexer.summarize.clone() {
+            // Node starts the abstracts in the background and does not wait.
+            let db = self.db.clone();
+            tokio::spawn(async move {
+                octipus_rag::generate_abstracts(&db, &stored, |text| summarize(text)).await;
+            });
+        }
+        Ok(chunks)
+    }
+
+    async fn index_file(
+        &self,
+        indexer: &FileIndexer,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let fs = self.index_sandbox(ctx)?;
+        let path = js_string(args.get("path").unwrap_or(&Value::Null));
+        let safe = outside_refusal(&fs, &path)?;
+        if octipus_rag::is_code_file(&safe) {
+            return Ok(json!({ "indexed": false, "error": octipus_rag::CODE_NOT_INDEXED_MESSAGE }));
+        }
+        let owner = agent_owner(ctx)?;
+        let chunks = self
+            .index_one(indexer, &owner, &safe)
+            .await
+            .map_err(ToolError::Failed)?;
+        Ok(json!({ "indexed": true, "chunks": chunks, "path": safe }))
+    }
+
+    async fn index_directory(
+        &self,
+        indexer: &FileIndexer,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let patterns: Vec<String> = truthy_text(args, "patterns")
+            .unwrap_or_else(|| "**/*.md,**/*.txt".into())
+            .split(',')
+            .map(|p| p.trim().to_owned())
+            .collect();
+        let fs = self.index_sandbox(ctx)?;
+        let path = js_string(args.get("path").unwrap_or(&Value::Null));
+        let dir = outside_refusal(&fs, &path)?;
+        let owner = agent_owner(ctx)?;
+        let (mut indexed_files, mut chunks, mut errors) = (0_usize, 0_usize, Vec::<String>::new());
+        for pattern in &patterns {
+            for file in glob_files(std::path::Path::new(&dir), pattern) {
+                // The per-file check closes the symlink-leaf gap (a link inside to a file outside).
+                if fs.resolve(&file).is_err() {
+                    tracing::warn!(
+                        path = file,
+                        dir,
+                        "Skipped indexing file that resolves outside the workspace"
+                    );
+                    errors.push(format!(
+                        "{file}: skipped — resolves outside the allowed workspace"
+                    ));
+                    continue;
+                }
+                if octipus_rag::is_code_file(&file) {
+                    continue;
+                }
+                match self.index_one(indexer, &owner, &file).await {
+                    Ok(n) => {
+                        indexed_files += 1;
+                        chunks += n;
+                    }
+                    Err(message) => {
+                        tracing::error!(path = file, %message, "Failed to index file");
+                        errors.push(format!("{file}: {message}"));
+                    }
+                }
+            }
+        }
+        Ok(json!({ "filesIndexed": indexed_files, "chunksStored": chunks, "errors": errors }))
+    }
+
+    /// `agentKnowledgeScope(context)`: the space's knowledge in a space (a
+    /// guest only their folders), the user's own otherwise.
+    fn scope(&self, ctx: &ToolContext) -> Result<KnowledgeScope, ToolError> {
+        let Some(space) = &ctx.space else {
+            return scope(ctx);
+        };
+        let guest = match &space.guest_folders {
+            None => None,
+            Some(folders) => {
+                let fallback = WorkspaceConfig {
+                    root_path: String::new(),
+                    additional_paths: Vec::new(),
+                    session_folders: true,
+                };
+                let config = self.workspace.as_ref().unwrap_or(&fallback);
+                let files_root = WorkspaceFs::for_space(config, &space.workspace_id, None)
+                    .map_err(ToolError::Failed)?
+                    .root;
+                Some(GuestKnowledge {
+                    folders: folders.clone(),
+                    files_root,
+                })
+            }
+        };
+        Ok(KnowledgeScope::Space {
+            workspace_id: space.workspace_id.clone(),
+            guest,
+        })
+    }
+
+    /// `filterRelevance`: drops only confidently irrelevant passages; an
+    /// unavailable or uncertain decision keeps every hit.
+    async fn filter_relevance(&self, query: &str, results: Vec<SearchResult>) -> Vec<SearchResult> {
+        let Some(decide) = &self.relevance else {
+            return results;
+        };
+        if results.len() < 2 {
+            return results;
+        }
+        let (passages, questions) = relevance_request(&results);
+        let Some(answers) =
+            decide(json!({ "query": query, "passages": passages }), questions).await
+        else {
+            return results;
+        };
+        results
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| keeps(answers.get(&format!("p{}", i + 1))))
+            .map(|(_, r)| r)
+            .collect()
+    }
+
+    /// `readKnowledge(sessionId, hits)`: the session was handed these hits;
+    /// chunks of a document (`doc:<id>`) raise it to the document's level,
+    /// a document gone since (or levels that cannot be read) to unclear.
+    async fn read_knowledge<'a>(
+        &self,
+        session_id: &str,
+        source_ids: impl Iterator<Item = &'a str>,
+    ) {
+        let Some(levels) = &self.levels else { return };
+        if session_id.is_empty() {
+            return;
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for id in source_ids.filter_map(|s| s.strip_prefix("doc:")) {
+            if !ids.iter().any(|known| known == id) {
+                ids.push(id.to_owned());
+            }
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let uuids: Vec<String> = ids.iter().filter(|id| is_uuid(id)).cloned().collect();
+        let stored: Result<Vec<(String, Option<i16>)>, sqlx::Error> = if uuids.is_empty() {
+            Ok(Vec::new())
+        } else {
+            sqlx::query_as(
+                "SELECT id::text, protection_level FROM documents WHERE id = ANY($1::uuid[])",
+            )
+            .bind(&uuids)
+            .fetch_all(&self.db)
+            .await
+        };
+        match stored {
+            Ok(rows) => {
+                let level = ids
+                    .iter()
+                    .map(|id| {
+                        effective(
+                            rows.iter()
+                                .find(|(found, _)| found.eq_ignore_ascii_case(id))
+                                .and_then(|(_, l)| l.map(i64::from)),
+                        )
+                    })
+                    .max();
+                levels.raise(session_id, level);
+            }
+            Err(err) => {
+                tracing::warn!(%err, session_id, documents = ids.len(), "protection level: document levels unreadable — the session counts as holding unclear content");
+                levels.raise(session_id, None);
+            }
+        }
+    }
+
+    /// The query's vector, `None` for a keyword search or when embedding
+    /// fails (logged, as Node's search logs it and degrades).
+    async fn query_vector(&self, mode: &str, query: &str) -> Option<Vec<f64>> {
+        if mode == "keyword" {
+            return None;
+        }
+        match (self.query_embedding.as_ref()?)(query.to_owned()).await {
+            Ok(v) if !v.is_empty() => Some(v),
+            Ok(_) => {
+                tracing::error!("knowledge: embedding provider returned an empty vector");
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "knowledge: query embedding failed, degrading");
+                None
+            }
         }
     }
 }
@@ -502,6 +984,262 @@ fn entity_ref(source_id: &str) -> Option<(String, String)> {
     ok.then(|| (kind.to_owned(), id.to_owned()))
 }
 
+/// relevance.ts: passage `i+1` is `(abstract || content).slice(0, 1500)`,
+/// question `p<i+1>` asks whether it helps.
+fn relevance_request(results: &[SearchResult]) -> (Map<String, Value>, Value) {
+    let mut passages = Map::new();
+    let mut questions = Map::new();
+    for (i, r) in results.iter().enumerate() {
+        let text = r
+            .abstract_text
+            .as_deref()
+            .filter(|a| !a.is_empty())
+            .unwrap_or(&r.content);
+        passages.insert((i + 1).to_string(), json!(prefix(text, 1500)));
+        questions.insert(
+            format!("p{}", i + 1),
+            json!({ "type": "noul", "instructions": format!("Passage {} contains information that helps answer the query.", i + 1) }),
+        );
+    }
+    (passages, Value::Object(questions))
+}
+
+/// relevance.ts: a hit is dropped only on a `noul` answer below [`DROP_BELOW`].
+fn keeps(answer: Option<&Value>) -> bool {
+    let Some(a) = answer else { return true };
+    a.get("type").and_then(Value::as_str) != Some("noul")
+        || a.get("p")
+            .and_then(Value::as_f64)
+            .is_some_and(|p| p >= DROP_BELOW)
+}
+
+/// `resolveRepo`: by id or root path, else by name (case-insensitive),
+/// refusing an ambiguous name.
+fn resolve_repo(repos: &[VisibleRepo], reference: &str) -> Result<Option<String>, ToolError> {
+    let value = reference.trim();
+    if let Some(r) = repos.iter().find(|r| r.id == value || r.root_path == value) {
+        return Ok(Some(r.id.clone()));
+    }
+    let lower = value.to_lowercase();
+    let mut named = repos.iter().filter(|r| r.name.to_lowercase() == lower);
+    match (named.next(), named.next()) {
+        (Some(_), Some(_)) => Err(ToolError::Failed(format!(
+            "Repository name \"{value}\" is ambiguous. Use a repository id or absolute path from list_repos."
+        ))),
+        (first, _) => Ok(first.map(|r| r.id.clone())),
+    }
+}
+
+/// `resolveInWorkspace`.
+fn outside_refusal(fs: &WorkspaceFs, path: &str) -> Result<String, ToolError> {
+    fs.resolve(path).map_err(|_| {
+        ToolError::Failed(format!(
+            "Path '{path}' is outside allowed workspace directories"
+        ))
+    })
+}
+
+/// `agentKnowledgeOwner(context)`: the member, with the space's id in a space.
+fn agent_owner(ctx: &ToolContext) -> Result<octipus_rag::KnowledgeOwner, ToolError> {
+    Ok(octipus_rag::KnowledgeOwner::User {
+        owner_user_id: require_user(ctx, "Knowledge indexing")?.to_owned(),
+        workspace_id: ctx
+            .space
+            .as_ref()
+            .map(|s| s.workspace_id.clone())
+            .or_else(|| ctx.workspace_id.clone()),
+    })
+}
+
+/// `FileIndexer.detectLanguage`.
+fn detect_language(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit('.').next()?.to_lowercase();
+    Some(match ext.as_str() {
+        "ts" => "typescript",
+        "js" => "javascript",
+        "py" => "python",
+        "rs" => "rust",
+        "go" => "go",
+        "java" => "java",
+        "md" => "markdown",
+        "txt" => "text",
+        _ => return None,
+    })
+}
+
+/// Node's `globFiles(pattern, { cwd })` (`fs.glob` with minimatch rules): the
+/// matching files and directories, joined onto `cwd`, each once. Brace sets
+/// expand first; `\\` separates like `/` (Node's `fs.glob` has no escapes).
+/// A segment matches with `*`, `?` and `[…]`; wildcards and `**` skip dot entries unless the segment itself starts with
+/// `.`; `**` does not descend through symlinked directories. Literal
+/// segments (`..`, an absolute prefix) are followed as written, so the
+/// caller's per-file workspace check decides what is outside.
+// ponytail: no extglob (`!(…)`, `+(…)`, `@(…)`) and no `{1..3}` ranges; such
+// segments match literally. Add them when a caller passes them.
+fn glob_files(cwd: &std::path::Path, pattern: &str) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for pattern in expand_braces(&pattern.replace('\\', "/")) {
+        let (base, rest) = match pattern.strip_prefix('/') {
+            Some(rest) => (PathBuf::from("/"), rest),
+            None => (cwd.to_path_buf(), pattern.as_str()),
+        };
+        let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        glob_walk(&base, &segments, &mut out);
+    }
+    out.into_iter().collect()
+}
+
+fn glob_walk(
+    path: &std::path::Path,
+    segments: &[&str],
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    let Some((&segment, rest)) = segments.split_first() else {
+        out.insert(lexical_normal(path));
+        return;
+    };
+    if segment == "**" {
+        glob_walk(path, rest, out);
+        for (name, child) in glob_children(path) {
+            if name.starts_with('.') {
+                continue;
+            }
+            if std::fs::symlink_metadata(&child).is_ok_and(|m| m.is_dir()) {
+                glob_walk(&child, segments, out);
+            } else if rest.is_empty() {
+                out.insert(lexical_normal(&child));
+            }
+        }
+    } else if !segment.contains(['*', '?', '[']) {
+        let child = path.join(segment);
+        if matches!(segment, "." | "..") || std::fs::symlink_metadata(&child).is_ok() {
+            glob_walk(&child, rest, out);
+        }
+    } else {
+        let pattern: Vec<char> = segment.chars().collect();
+        for (name, child) in glob_children(path) {
+            let hidden = name.starts_with('.') && !segment.starts_with('.');
+            if !hidden && segment_match(&pattern, &name.chars().collect::<Vec<_>>()) {
+                glob_walk(&child, rest, out);
+            }
+        }
+    }
+}
+
+/// The entries of a directory by name; none for a file or an unreadable one.
+fn glob_children(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// `path.join`'s normalisation: `.` dropped, `..` pops a component.
+fn lexical_normal(path: &std::path::Path) -> String {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out.to_string_lossy().into_owned()
+}
+
+/// Brace sets (`a{b,c}d`: `abd`, `acd`), nested ones too. A set without a
+/// top-level comma or without its `}` stays literal.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '{' => {
+                let (mut depth, mut j, mut bounds) = (0_usize, i, vec![i]);
+                while j < chars.len() {
+                    match chars[j] {
+                        '{' => depth += 1,
+                        ',' if depth == 1 => bounds.push(j),
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if j < chars.len() && bounds.len() > 1 {
+                    bounds.push(j);
+                    let pre: String = chars[..i].iter().collect();
+                    let post: String = chars[j + 1..].iter().collect();
+                    return bounds
+                        .windows(2)
+                        .flat_map(|w| {
+                            let alt: String = chars[w[0] + 1..w[1]].iter().collect();
+                            expand_braces(&format!("{pre}{alt}{post}"))
+                        })
+                        .collect();
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    vec![pattern.to_owned()]
+}
+
+/// One path segment against `*`, `?`, `[…]` (`!`/`^` negate, `a-z` ranges; an
+/// unclosed `[` is literal).
+fn segment_match(p: &[char], s: &[char]) -> bool {
+    match p.split_first() {
+        None => s.is_empty(),
+        Some(('*', rest)) => segment_match(rest, s) || (!s.is_empty() && segment_match(p, &s[1..])),
+        Some((&head, rest)) => {
+            let Some((&c, tail)) = s.split_first() else {
+                return false;
+            };
+            match head {
+                '?' => segment_match(rest, tail),
+                '[' => match char_class(rest, c) {
+                    Some((hit, after)) => hit && segment_match(after, tail),
+                    None => c == '[' && segment_match(rest, tail),
+                },
+                _ => c == head && segment_match(rest, tail),
+            }
+        }
+    }
+}
+
+/// The class after its `[`: whether `c` is in it and the pattern after `]`,
+/// `None` when it never closes.
+fn char_class(p: &[char], c: char) -> Option<(bool, &[char])> {
+    let negate = matches!(p.first(), Some('!' | '^'));
+    let start = usize::from(negate);
+    let (mut i, mut hit) = (start, false);
+    while let Some(&x) = p.get(i) {
+        if x == ']' && i > start {
+            return Some((hit != negate, &p[i + 1..]));
+        }
+        if p.get(i + 1) == Some(&'-') && p.get(i + 2).is_some_and(|&y| y != ']') {
+            hit |= (x..=p[i + 2]).contains(&c);
+            i += 3;
+        } else {
+            hit |= x == c;
+            i += 1;
+        }
+    }
+    None
+}
+
 /// The search hit as the model sees it.
 fn hit(r: &SearchResult) -> Value {
     let mut o = Map::new();
@@ -635,12 +1373,57 @@ impl Knowledge {
         }))
     }
 
+    /// The search itself (`service.search` / `ftsSearch` / `hybridSearch`).
+    #[allow(clippy::too_many_arguments)]
+    async fn ranked(
+        &self,
+        search_mode: &str,
+        knowledge: &KnowledgeScope,
+        query: &str,
+        limit: i64,
+        purposes: &[String],
+        min: f64,
+        repo_scope: &SearchScope,
+    ) -> Result<Vec<SearchResult>, octipus_rag::Error> {
+        let vector = self.query_vector(search_mode, query).await;
+        match search_mode {
+            "semantic" => match &vector {
+                Some(v) => {
+                    octipus_rag::vector_search(
+                        &self.db, knowledge, v, limit, purposes, min, repo_scope,
+                    )
+                    .await
+                }
+                // Node's answer when the provider fails.
+                None => Ok(Vec::new()),
+            },
+            "keyword" => {
+                octipus_rag::fts_search(&self.db, knowledge, query, limit, purposes, repo_scope)
+                    .await
+            }
+            _ => {
+                octipus_rag::hybrid_search(
+                    &self.db,
+                    knowledge,
+                    query,
+                    vector.as_deref(),
+                    limit,
+                    purposes,
+                    0.6,
+                    min,
+                    repo_scope,
+                )
+                .await
+            }
+        }
+    }
+
     async fn search(
         &self,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let query = js_string(args.get("query").unwrap_or(&Value::Null));
         let limit = number_or(args, "limit", 5.0);
         let purposes: Vec<String> = truthy_text(args, "purpose").into_iter().collect();
@@ -658,50 +1441,46 @@ impl Knowledge {
                 "keyword" => 0.0,
                 _ => 0.3,
             });
-        if truthy_text(args, "repos").is_some_and(|r| r.split(',').any(|s| !s.trim().is_empty())) {
-            return Err(ToolError::Failed(
-                "Repository-scoped knowledge search is not available on this backend yet; omit repos.".into(),
-            ));
-        }
-        let repo_scope = SearchScope {
-            allowed_repo_ids: Some(Vec::new()),
-            ..SearchScope::default()
+        // The repo registry is personal: no repo scope in a space.
+        let repo_scope = if ctx.space.is_some() {
+            SearchScope {
+                allowed_repo_ids: Some(Vec::new()),
+                ..SearchScope::default()
+            }
+        } else {
+            let repos = args.get("repos").and_then(Value::as_str);
+            self.repo_scope(repos, ctx).await?
         };
         // ponytail: JavaScript passes a fractional or huge limit to SQL as is; this truncates.
         #[allow(clippy::cast_possible_truncation)]
         let limit = limit as i64;
-        let results = match search_mode {
-            // No query embedding (see the module notes): Node's provider-failed answers.
-            "semantic" => Ok(Vec::new()),
-            "keyword" => {
-                octipus_rag::fts_search(&self.db, &knowledge, &query, limit, &purposes, &repo_scope)
-                    .await
-            }
-            _ => {
-                octipus_rag::hybrid_search(
-                    &self.db,
-                    &knowledge,
-                    &query,
-                    None,
-                    limit,
-                    &purposes,
-                    0.6,
-                    min,
-                    &repo_scope,
-                )
-                .await
-            }
-        }
-        .map_err(|e| {
-            tracing::warn!(error = %e, "knowledge: search failed");
-            ToolError::Failed(QUERY_FAILED.into())
-        })?;
+        let results = self
+            .ranked(
+                search_mode,
+                &knowledge,
+                &query,
+                limit,
+                &purposes,
+                min,
+                &repo_scope,
+            )
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "knowledge: search failed");
+                ToolError::Failed(QUERY_FAILED.into())
+            })?;
+        let results = self.filter_relevance(&query, results).await;
         if results.is_empty() {
             return Ok(json!({
                 "results": [],
                 "message": format!("No knowledge above similarity {} matches \"{query}\". The knowledge base may not contain information on this topic — do NOT fabricate an answer.", to_fixed(min, 2)),
             }));
         }
+        self.read_knowledge(
+            &ctx.session_id,
+            results.iter().map(|r| r.source_id.as_str()),
+        )
+        .await;
         let base = json!({ "results": results.iter().map(hit).collect::<Vec<_>>(), "hint": HINT });
         if mode != "graph" {
             return Ok(base);
@@ -716,6 +1495,15 @@ impl Knowledge {
         if entries.is_empty() {
             out.insert("linked".into(), json!([]));
             out.insert("note".into(), json!("No graph entry points among the hits (their source ids do not address knowledge entities)."));
+            return Ok(Value::Object(out));
+        }
+        // The graph walk is per user; in a space it would reach the member's personal edges.
+        if ctx.space.is_some() {
+            out.insert("linked".into(), json!([]));
+            out.insert(
+                "note".into(),
+                json!("Graph traversal is not available in a shared space; use read_knowledge on the hits."),
+            );
             return Ok(Value::Object(out));
         }
         let user = require_user(ctx, "Knowledge access")?;
@@ -733,7 +1521,7 @@ impl Knowledge {
 
     /// `readById`: the entry with its file path and language.
     async fn read(&self, args: &Map<String, Value>, ctx: &ToolContext) -> Result<Value, ToolError> {
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let id = js_string(args.get("id").unwrap_or(&Value::Null));
         let row: Option<(String, String, String, String, Option<String>)> = if is_uuid(&id) {
             let mut qb = Self::scoped(
@@ -753,6 +1541,8 @@ impl Knowledge {
         let Some((id, content, purpose, source_id, metadata)) = row else {
             return Ok(json!({ "error": "Knowledge entry not found." }));
         };
+        self.read_knowledge(&ctx.session_id, std::iter::once(source_id.as_str()))
+            .await;
         let metadata: Value = metadata
             .and_then(|m| serde_json::from_str::<Value>(&m).ok())
             .unwrap_or(Value::Null);
@@ -783,7 +1573,7 @@ impl Knowledge {
         if ids.is_empty() {
             return Ok(json!({ "error": "Pass the ids of the entries you confirmed." }));
         }
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let mut unique: Vec<&str> = Vec::new();
         for id in ids.iter().filter(|id| is_uuid(id)) {
             if !unique.contains(&id.as_str()) {
@@ -843,7 +1633,7 @@ impl Knowledge {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let knowledge = scope(ctx)?;
+        let knowledge = self.scope(ctx)?;
         let max_age_days = number_or(args, "max_age_days", 30.0);
         let min_content_length = number_or(args, "min_content_length", 50.0);
         let dry_run = truthy(args.get("dry_run"));
@@ -996,15 +1786,41 @@ impl Knowledge {
         }))
     }
 
+    /// The edges of `linkScope` (`$1`: the user, or the space in a space)
+    /// matching `condition` (`$2`…: `binds`).
     async fn links(
         &self,
-        user: &str,
+        ctx: &ToolContext,
+        condition: &str,
+        binds: &[Value],
+    ) -> Result<Vec<Value>, ToolError> {
+        match &ctx.space {
+            None => {
+                let user = require_user(ctx, "Knowledge access")?;
+                self.query_links(user, LINK_SCOPE, None, condition, binds)
+                    .await
+            }
+            Some(space) => {
+                let (sql, folders) =
+                    space_link_scope(binds.len() + 2, space.guest_folders.as_deref());
+                self.query_links(&space.workspace_id, &sql, folders, condition, binds)
+                    .await
+            }
+        }
+    }
+
+    async fn query_links(
+        &self,
+        owner: &str,
+        scope_sql: &str,
+        folders: Option<Vec<String>>,
         condition: &str,
         binds: &[Value],
     ) -> Result<Vec<Value>, ToolError> {
         let sql =
-            format!("SELECT {LINK_ROW} FROM knowledge_links WHERE {LINK_SCOPE} AND {condition}");
-        let mut q = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(user.to_owned());
+            format!("SELECT {LINK_ROW} FROM knowledge_links WHERE {scope_sql} AND {condition}");
+        let mut q =
+            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(owner.to_owned());
         for b in binds {
             q = match b {
                 Value::Array(a) => q.bind(
@@ -1015,6 +1831,9 @@ impl Knowledge {
                 ),
                 other => q.bind(other.as_str().unwrap_or_default().to_owned()),
             };
+        }
+        if let Some(folders) = folders {
+            q = q.bind(folders);
         }
         let rows = q.fetch_all(&self.db).await.map_err(|e| db_failure(&e))?;
         rows.iter()
@@ -1054,7 +1873,13 @@ impl Knowledge {
                 let binds = [json!(t), Value::Array(ids)];
                 if matches!(direction, "out" | "both") {
                     for e in self
-                        .links(user, "from_type = $2 AND from_id = ANY($3::uuid[])", &binds)
+                        .query_links(
+                            user,
+                            LINK_SCOPE,
+                            None,
+                            "from_type = $2 AND from_id = ANY($3::uuid[])",
+                            &binds,
+                        )
                         .await?
                     {
                         level.push((e, "out"));
@@ -1062,7 +1887,13 @@ impl Knowledge {
                 }
                 if matches!(direction, "in" | "both") {
                     for e in self
-                        .links(user, "to_type = $2 AND to_id = ANY($3::uuid[])", &binds)
+                        .query_links(
+                            user,
+                            LINK_SCOPE,
+                            None,
+                            "to_type = $2 AND to_id = ANY($3::uuid[])",
+                            &binds,
+                        )
                         .await?
                     {
                         level.push((e, "in"));
@@ -1118,6 +1949,10 @@ impl Knowledge {
                 "link_knowledge requires either to_id or to_ref to identify the target.".into(),
             ));
         };
+        // In a space the edge is the space's, authored by the member, who must be able to write.
+        if ctx.space.as_ref().is_some_and(|s| !s.may_write) {
+            return Err(ToolError::Failed(SPACE_READ_ONLY.into()));
+        }
         let user = require_user(ctx, "Knowledge access")?;
         let from_id = js_string(args.get("from_id").unwrap_or(&Value::Null));
         for (name, id) in [("from_id", Some(&from_id)), ("to_id", to_id.as_ref())] {
@@ -1158,9 +1993,8 @@ impl Knowledge {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let user = require_user(ctx, "Knowledge access")?;
         let links = if let Some(r) = truthy_text(args, "ref") {
-            self.links(user, "to_ref = $2", &[json!(slugify(&r))])
+            self.links(ctx, "to_ref = $2", &[json!(slugify(&r))])
                 .await?
         } else if let (Some(t), Some(id)) = (
             truthy_text(args, "entity_type"),
@@ -1168,7 +2002,7 @@ impl Knowledge {
         ) {
             if is_uuid(&id) {
                 self.links(
-                    user,
+                    ctx,
                     "to_type = $2 AND to_id = $3::uuid",
                     &[json!(t), json!(id)],
                 )
@@ -1235,7 +2069,8 @@ impl Knowledge {
         if matches!(name, "search_product_docs" | "read_product_doc") {
             return product_docs::run(&self.docs, name, args);
         }
-        if ctx.in_space {
+        let in_space = ctx.in_space || ctx.space.is_some();
+        if in_space && (ctx.space.is_none() || name == "traverse_knowledge") {
             return Err(ToolError::Failed(if name == "traverse_knowledge" {
                 "traverse_knowledge is not available in a shared space: the graph walk is per user. Use get_backlinks instead.".into()
             } else {
@@ -1243,7 +2078,7 @@ impl Knowledge {
             }));
         }
         match name {
-            "knowledge_stats" => self.stats(&scope(ctx)?).await,
+            "knowledge_stats" => self.stats(&self.scope(ctx)?).await,
             "search_knowledge" => self.search(args, ctx).await,
             "read_knowledge" => self.read(args, ctx).await,
             "verify_knowledge" => self.verify(args, ctx).await,
@@ -1251,7 +2086,17 @@ impl Knowledge {
             "link_knowledge" => self.link(args, ctx).await,
             "get_backlinks" => self.backlinks(args, ctx).await,
             "traverse_knowledge" => self.traverse_handler(args, ctx).await,
-            // index_file, index_directory: the file indexer moves with 4c.
+            "index_file" | "index_directory" if self.indexer.is_some() => {
+                let Some(indexer) = self.indexer.as_deref() else {
+                    return Err(ToolError::Failed(QUERY_FAILED.into()));
+                };
+                if name == "index_file" {
+                    self.index_file(indexer, args, ctx).await
+                } else {
+                    self.index_directory(indexer, args, ctx).await
+                }
+            }
+            // index_file, index_directory without the caller's embedder.
             _ => Err(ToolError::Failed(format!(
                 "knowledge__{name} is not available on this backend yet: indexing needs the embedding client."
             ))),
@@ -1293,6 +2138,528 @@ impl ToolGroup for Knowledge {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn query_vectors_preserve_query_and_skip_keyword_embedding() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let group =
+            Knowledge::new(db, PathBuf::new(), true).with_query_embedding(Arc::new(move |query| {
+                seen.lock().unwrap().push(query);
+                Box::pin(async { Ok(vec![0.0, -0.5, 1.0, 0.25]) })
+            }));
+        // Keyword lookup must work even when the provider is unavailable.
+        assert_eq!(group.query_vector("keyword", "do not embed").await, None);
+        assert!(calls.lock().unwrap().is_empty());
+        let query = "  Überweisung 💶\ninvoice  ";
+        for mode in ["semantic", "hybrid", "graph"] {
+            assert_eq!(
+                group.query_vector(mode, query).await,
+                Some(vec![0.0, -0.5, 1.0, 0.25])
+            );
+        }
+        assert_eq!(*calls.lock().unwrap(), vec![query; 3]);
+    }
+
+    #[tokio::test]
+    async fn query_vectors_degrade_without_provider_on_error_and_on_empty_vector() {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        let absent = Knowledge::new(db.clone(), PathBuf::new(), true);
+        let failed =
+            Knowledge::new(db.clone(), PathBuf::new(), true).with_query_embedding(Arc::new(|_| {
+                Box::pin(async { Err("model offline".into()) })
+            }));
+        let empty = Knowledge::new(db, PathBuf::new(), true)
+            .with_query_embedding(Arc::new(|_| Box::pin(async { Ok(Vec::new()) })));
+        for group in [absent, failed, empty] {
+            for mode in ["semantic", "hybrid", "graph", "keyword"] {
+                assert_eq!(group.query_vector(mode, "invoice").await, None);
+            }
+        }
+    }
+
+    fn result(i: usize, source_id: &str, abs: Option<&str>) -> SearchResult {
+        SearchResult {
+            id: format!("e{i}"),
+            content: format!("content {i} ").repeat(400),
+            abstract_text: abs.map(str::to_owned),
+            purpose: "document".into(),
+            source_id: source_id.into(),
+            similarity: 0.5,
+            metadata: Value::Null,
+            section_path: None,
+            heading_level: None,
+            repo_id: None,
+            last_verified_at: None,
+            age_days: None,
+        }
+    }
+
+    async fn closed_pool() -> PgPool {
+        let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
+        db.close().await;
+        db
+    }
+
+    #[tokio::test]
+    async fn relevance_drops_only_confident_noul_answers_below_the_threshold() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_relevance(
+            Arc::new(move |state, questions| {
+                log.lock().unwrap().push((state, questions));
+                Box::pin(async {
+                    let answers = json!({
+                        "p1": { "type": "noul", "p": 0.19 },
+                        "p2": { "type": "noul", "p": 0.2 },
+                        "p3": { "type": "other" },
+                        "p5": { "type": "noul" },
+                    });
+                    answers.as_object().cloned()
+                })
+            }),
+        );
+        let hits: Vec<SearchResult> = (1..=5)
+            .map(|i| result(i, "note:x", (i == 2).then_some("short abstract")))
+            .collect();
+        let kept = group.filter_relevance("q", hits).await;
+        // p1 below 0.2 and p5 without a probability drop; p4 has no answer.
+        assert_eq!(
+            kept.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["e2", "e3", "e4"]
+        );
+        let calls = seen.lock().unwrap();
+        let (state, questions) = &calls[0];
+        assert_eq!(state["query"], "q");
+        assert_eq!(state["passages"]["2"], "short abstract");
+        assert_eq!(
+            state["passages"]["1"]
+                .as_str()
+                .unwrap()
+                .encode_utf16()
+                .count(),
+            1500
+        );
+        assert_eq!(
+            questions["p3"]["instructions"],
+            "Passage 3 contains information that helps answer the query."
+        );
+    }
+
+    #[tokio::test]
+    async fn relevance_keeps_everything_without_a_decision_or_for_one_hit() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = Arc::clone(&calls);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_relevance(
+            Arc::new(move |_, _| {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async { None })
+            }),
+        );
+        assert_eq!(
+            group
+                .filter_relevance("q", vec![result(1, "a", None)])
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let two = vec![result(1, "a", None), result(2, "b", None)];
+        assert_eq!(group.filter_relevance("q", two).await.len(), 2);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let plain = Knowledge::new(closed_pool().await, PathBuf::new(), true);
+        let two = vec![result(1, "a", None), result(2, "b", None)];
+        assert_eq!(plain.filter_relevance("q", two).await.len(), 2);
+    }
+
+    fn level(levels: &SessionLevels, session: &str) -> Option<i64> {
+        levels
+            .levels
+            .lock()
+            .unwrap()
+            .1
+            .get(session)
+            .map(|(l, _)| *l)
+    }
+
+    #[tokio::test]
+    async fn read_knowledge_raises_only_for_document_hits_and_unreadable_levels_count_as_unclear() {
+        let db = closed_pool().await;
+        let levels = Arc::new(SessionLevels::new(db.clone(), true));
+        let group =
+            Knowledge::new(db, PathBuf::new(), true).with_session_levels(Arc::clone(&levels));
+        // Notes and other sources carry no level; no session id, nothing raised.
+        group
+            .read_knowledge(
+                "s1",
+                ["note:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "/tmp/a.md"].into_iter(),
+            )
+            .await;
+        group.read_knowledge("", std::iter::once("doc:x")).await;
+        assert_eq!(level(&levels, "s1"), None);
+        // A non-uuid document id is not looked up and counts as unclear (4);
+        // the closed pool makes the level lookup fail, also unclear.
+        group
+            .read_knowledge("s2", std::iter::once("doc:not-a-uuid"))
+            .await;
+        assert_eq!(level(&levels, "s2"), Some(4));
+        group
+            .read_knowledge(
+                "s3",
+                std::iter::once("doc:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"),
+            )
+            .await;
+        assert_eq!(level(&levels, "s3"), Some(4));
+        levels.settle().await;
+    }
+
+    #[tokio::test]
+    async fn a_space_turn_uses_the_space_scope_and_a_guest_only_their_folders() {
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_workspace(
+            WorkspaceConfig {
+                root_path: "/data".into(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+        );
+        let space = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
+        let mut ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            in_space: true,
+            space: Some(crate::environment::SpaceRun {
+                workspace_id: space.into(),
+                ..Default::default()
+            }),
+            ..ToolContext::default()
+        };
+        assert_eq!(
+            group.scope(&ctx).unwrap(),
+            KnowledgeScope::Space {
+                workspace_id: space.into(),
+                guest: None
+            }
+        );
+        if let Some(s) = ctx.space.as_mut() {
+            s.guest_folders = Some(vec!["Plans".into()]);
+        }
+        assert_eq!(
+            group.scope(&ctx).unwrap(),
+            KnowledgeScope::Space {
+                workspace_id: space.into(),
+                guest: Some(GuestKnowledge {
+                    folders: vec!["Plans".into()],
+                    files_root: format!("/data/spaces/{space}/files"),
+                }),
+            }
+        );
+        // Without the resolved space the turn is refused, and the graph walk always is.
+        let bare = ToolContext {
+            in_space: true,
+            ..ToolContext::default()
+        };
+        for (c, name) in [(&bare, "search_knowledge"), (&ctx, "traverse_knowledge")] {
+            let err = group.run_async(name, &Map::new(), c).await.unwrap_err();
+            assert!(err.message().contains("shared space"), "{}", err.message());
+        }
+        // A commenter cannot link.
+        let err = group
+            .run_async(
+                "link_knowledge",
+                json!({"to_ref": "x"}).as_object().unwrap(),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.message(), SPACE_READ_ONLY);
+    }
+
+    #[test]
+    fn space_link_scope_binds_slugged_guest_folders_after_the_condition() {
+        assert_eq!(
+            space_link_scope(3, None),
+            ("workspace_id = $1::uuid".into(), None)
+        );
+        let (sql, folders) =
+            space_link_scope(4, Some(&["Plans".into(), "plans".into(), "!!".into()]));
+        assert_eq!(folders, Some(vec!["plans".into()]));
+        assert!(sql.contains("unnest($4::text[])"), "{sql}");
+        assert!(
+            sql.contains("from_type = 'note'") && sql.contains("to_id IS NULL OR"),
+            "{sql}"
+        );
+    }
+
+    #[test]
+    fn globs_match_nodes_glob_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ws");
+        for dir in ["a/.hid", "b/c", ".dot", "d.md", "../side/deep"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            "a/x.md",
+            "a/.h.md",
+            "a/.hid/y.md",
+            "b/c/z.txt",
+            "b/c/Q.MD",
+            ".top.md",
+            "r.md",
+            "d.md/inner.txt",
+            "b/c/w[1].md",
+            "b/c/w1.md",
+            "b/c/wx.md",
+            ".dot/v.md",
+            "../side/deep/s.md",
+            "../side/t.txt",
+        ] {
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        std::os::unix::fs::symlink("../b", root.join("a/lnk")).unwrap();
+        let abs = root.to_string_lossy();
+        let patterns = [
+            "**/*.md".to_owned(),
+            "*.md".into(),
+            "**/*.{md,txt}".into(),
+            "{*,r}.md".into(),
+            "b/c/w[0-9].md".into(),
+            "b/c/w[!0-9].md".into(),
+            "b/c/w\\[1\\].md".into(),
+            "b\\c\\w1.md".into(),
+            "b/c/w[1.md".into(),
+            "b/**".into(),
+            "**/*.MD".into(),
+            "a/**/*.md".into(),
+            "**/.*.md".into(),
+            ".*/*.md".into(),
+            "**".into(),
+            "../*/**/*.md".into(),
+            "./b/../*.md".into(),
+            "nope/*.md".into(),
+            "a/lnk/*/*.txt".into(),
+            "{a,b/{c,x}}/*.md".into(),
+            "x{y}.md".into(),
+            format!("{abs}/b/*/*.txt"),
+        ];
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let out = std::process::Command::new(repo.join("node_modules/.bin/tsx"))
+            .current_dir(&repo)
+            .env("GLOB_CWD", &root)
+            .env("GLOB_PATTERNS", serde_json::to_string(&patterns).unwrap())
+            .arg("-e")
+            .arg(
+                "import { globFiles } from './src/utils/fs-file.ts';
+                (async () => {
+                  const out = [];
+                  for (const p of JSON.parse(process.env.GLOB_PATTERNS)) {
+                    const hits = [];
+                    for await (const f of globFiles(p, { cwd: process.env.GLOB_CWD })) hits.push(f);
+                    out.push(hits.sort());
+                  }
+                  process.stdout.write(JSON.stringify(out));
+                })();",
+            )
+            .output()
+            .expect("the repository's node_modules (tsx) is required");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let node: Vec<Vec<String>> = serde_json::from_slice(&out.stdout).unwrap();
+        for (pattern, mut node) in patterns.iter().zip(node) {
+            node.sort();
+            assert_eq!(glob_files(&root, pattern), node, "pattern {pattern}");
+        }
+    }
+
+    fn indexer(calls: Arc<std::sync::atomic::AtomicUsize>) -> FileIndexer {
+        FileIndexer {
+            model: octipus_rag::EmbeddingModel::default(),
+            embed: Arc::new(move |texts| {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async move { texts.iter().map(|_| Ok(vec![0.1, 0.2])).collect() })
+            }),
+            summarize: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn indexing_stays_in_the_workspace_and_skips_code_blank_and_outside_files() {
+        let root = tempfile::tempdir().unwrap();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let user = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true)
+            .with_workspace(WorkspaceConfig {
+                root_path: root.path().to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            })
+            .with_indexer(indexer(Arc::clone(&calls)));
+        let ctx = ToolContext {
+            user_id: user.into(),
+            ..ToolContext::default()
+        };
+        let files = root
+            .path()
+            .join(format!("users/{user}/workspaces/default/files"));
+        let args = |v: Value| v.as_object().cloned().unwrap();
+        // The root is created on first use; a path outside it is refused.
+        let err = group
+            .run_async("index_file", &args(json!({"path": "/etc/passwd"})), &ctx)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Path '/etc/passwd' is outside allowed workspace directories"
+        );
+        assert!(files.is_dir());
+        std::fs::create_dir_all(files.join("notes/deep")).unwrap();
+        std::fs::write(files.join("main.rs"), "fn main() {}").unwrap();
+        std::fs::write(files.join("notes/blank.md"), "  \n").unwrap();
+        std::fs::write(files.join("notes/deep/a.md"), "# A\n\nbody").unwrap();
+        // Node's glob skips dot files and yields a matching directory.
+        std::fs::write(files.join("notes/.hidden.md"), "# H\n\nbody").unwrap();
+        std::fs::create_dir_all(files.join("notes/dir.md")).unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", files.join("notes/leak.txt")).unwrap();
+        let code = group
+            .run_async("index_file", &args(json!({"path": "main.rs"})), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            code,
+            json!({ "indexed": false, "error": octipus_rag::CODE_NOT_INDEXED_MESSAGE })
+        );
+        let blank = group
+            .run_async("index_file", &args(json!({"path": "notes/blank.md"})), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(blank["chunks"], 0);
+        let missing = group
+            .run_async("index_file", &args(json!({"path": "nope.md"})), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            missing.message().starts_with("File not found: "),
+            "{}",
+            missing.message()
+        );
+        let dir = group
+            .run_async(
+                "index_directory",
+                &args(json!({"path": "notes", "patterns": "**/*.md, **/*.txt, *.rs"})),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let notes = files.join("notes").to_string_lossy().into_owned();
+        // blank.md counts (0 chunks); a.md reaches the (closed) database and fails;
+        // dir.md fails to read as Node's readFile does; the symlink to a file
+        // outside is skipped.
+        assert_eq!(dir["filesIndexed"], 1);
+        assert_eq!(dir["chunksStored"], 0);
+        let errors: Vec<&str> = dir["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(
+            errors[0].starts_with(&format!("{notes}/deep/a.md: ")),
+            "{errors:?}"
+        );
+        assert_eq!(
+            errors[1],
+            format!(
+                "{notes}/dir.md: EISDIR: illegal operation on a directory, read '{notes}/dir.md'"
+            )
+        );
+        assert_eq!(
+            errors[2],
+            format!("{notes}/leak.txt: skipped — resolves outside the allowed workspace")
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // Without the caller's embedder the functions keep refusing.
+        let plain = Knowledge::new(closed_pool().await, PathBuf::new(), true);
+        assert!(
+            plain
+                .run_async("index_file", &args(json!({"path": "a.md"})), &ctx)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn repo_scope_limits_to_visible_repos_and_resolves_names_ids_and_paths() {
+        let repo = |id: &str, name: &str| VisibleRepo {
+            id: id.into(),
+            name: name.into(),
+            root_path: format!("/w/{id}"),
+        };
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_repos(Arc::new(
+            move |user, ws| {
+                log.lock().unwrap().push((user, ws));
+                let repos = vec![repo("r1", "Api"), repo("r2", "web"), repo("r3", "WEB")];
+                Box::pin(async move { Ok(repos) })
+            },
+        ));
+        let ctx = ToolContext {
+            user_id: "u".into(),
+            workspace_id: Some("w".into()),
+            ..ToolContext::default()
+        };
+        let all = Some(vec!["r1".to_owned(), "r2".to_owned(), "r3".to_owned()]);
+        let scope = group.repo_scope(None, &ctx).await.unwrap();
+        assert_eq!(
+            (scope.allowed_repo_ids.clone(), scope.repo_ids),
+            (all.clone(), vec![])
+        );
+        let scope = group
+            .repo_scope(Some(" api , /w/r2,r1 "), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            (scope.allowed_repo_ids, scope.repo_ids),
+            (all, vec!["r1".into(), "r2".into()])
+        );
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            ("u".to_owned(), Some("w".to_owned()))
+        );
+        let err = group.repo_scope(Some("web"), &ctx).await.unwrap_err();
+        assert!(err.message().contains("is ambiguous"), "{}", err.message());
+        let err = group.repo_scope(Some("gone"), &ctx).await.unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Unknown or unavailable repository \"gone\". Call list_repos and use its id or path."
+        );
+        let anonymous = ToolContext::default();
+        assert_eq!(
+            group
+                .repo_scope(None, &anonymous)
+                .await
+                .unwrap()
+                .allowed_repo_ids,
+            Some(vec![])
+        );
+        assert!(group.repo_scope(Some("api"), &anonymous).await.is_err());
+        // Without a registry: no repo rows, and a repos argument is refused.
+        let plain = Knowledge::new(closed_pool().await, PathBuf::new(), true);
+        assert_eq!(
+            plain
+                .repo_scope(Some(" , "), &ctx)
+                .await
+                .unwrap()
+                .allowed_repo_ids,
+            Some(vec![])
+        );
+        assert!(plain.repo_scope(Some("api"), &ctx).await.is_err());
+    }
+
     #[test]
     fn to_fixed_rounds_exact_ties_away_from_zero() {
         assert_eq!(to_fixed(0.0625, 3), "0.063");
@@ -1301,6 +2668,47 @@ mod tests {
         assert_eq!(to_fixed(0.125, 2), "0.13");
         assert_eq!(to_fixed(0.3, 2), "0.30");
         assert_eq!(to_fixed(1.0, 3), "1.000");
+    }
+
+    #[tokio::test]
+    async fn repo_registry_failure_never_expands_scope_or_queries_for_anonymous_users() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let group = Knowledge::new(closed_pool().await, PathBuf::new(), true).with_repos(Arc::new(
+            move |_, _| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err("registry unavailable".into()) })
+            },
+        ));
+        let anonymous = ToolContext::default();
+        let empty = group.repo_scope(None, &anonymous).await.unwrap();
+        assert_eq!(empty.allowed_repo_ids, Some(vec![]));
+        assert!(empty.repo_ids.is_empty());
+        assert_eq!(
+            group
+                .repo_scope(Some("private"), &anonymous)
+                .await
+                .unwrap_err()
+                .message(),
+            "Repository-scoped search requires an authenticated user"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let signed_in = ToolContext {
+            user_id: "user".into(),
+            ..ToolContext::default()
+        };
+        for requested in [None, Some("private"), Some(" , ")] {
+            assert_eq!(
+                group
+                    .repo_scope(requested, &signed_in)
+                    .await
+                    .unwrap_err()
+                    .message(),
+                "registry unavailable"
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]

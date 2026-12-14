@@ -8,6 +8,7 @@
 pub mod agent_manager;
 pub mod classifier;
 mod compaction;
+pub mod companion_stage;
 mod envelope;
 mod guards;
 pub mod handoff;
@@ -30,7 +31,8 @@ pub mod service;
 pub mod session_compaction;
 mod steering;
 pub mod swarm;
-mod text;
+pub mod text;
+pub mod trajectories;
 pub mod work_plan;
 
 pub use compaction::{
@@ -53,5 +55,7 @@ pub use guards::{
     guard_output, strip_swarm_scaffolding,
 };
 pub use model::ChatModel;
-pub use runner::{Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, UsageSink};
+pub use runner::{
+    Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, ToolExecutor, UsageSink,
+};
 pub use steering::Steering;

@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use octipus_models::ToolSpec;
@@ -475,6 +475,8 @@ pub struct CatalogTool {
     pub is_final: bool,
     /// Capabilities the run must have, else the executor hides it (`requires`).
     pub requires: Vec<String>,
+    /// The module owning the tool (`moduleOfTool`); `None` for a core tool.
+    pub module: Option<String>,
 }
 
 impl CatalogTool {
@@ -517,17 +519,36 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     })
 });
 
-/// `runRootAgent`'s turn tools on the lazy path: the role's tools, tool
-/// discovery, the meta-tools, `capabilities` (what `registeredToolCount` counts).
+/// `runRootAgent`'s turn tools on the lazy path: the role's tools (a
+/// module's only while it is on, `getToolHandlersForTools`), tool discovery,
+/// the meta-tools, `capabilities` (what `registeredToolCount` counts).
 #[must_use]
-pub fn registered_root_tools(lite: bool) -> Vec<CatalogTool> {
+pub fn registered_root_tools(lite: bool, modules_on: &[&str]) -> Vec<CatalogTool> {
     let c = &*CATALOG;
     let v = if lite { &c.lite } else { &c.full };
     c.role_tools
         .iter()
+        .filter(|t| t.module.as_deref().is_none_or(|m| modules_on.contains(&m)))
         .chain(&v.discovery)
         .chain(&v.meta)
         .chain(std::iter::once(&v.self_report))
+        .cloned()
+        .collect()
+}
+
+/// The global tools every worker gets (`AgentManager.globalTools`): all a
+/// worker spawned without its own tools advertises (`POST /api/agents`),
+/// without what `capabilities` lacks.
+#[must_use]
+pub fn worker_global_tools(capabilities: &[&str]) -> Vec<CatalogTool> {
+    CATALOG
+        .globals
+        .iter()
+        .filter(|t| {
+            t.requires
+                .iter()
+                .all(|r| capabilities.contains(&r.as_str()))
+        })
         .cloned()
         .collect()
 }
@@ -819,6 +840,8 @@ pub struct ComposeInput<'a> {
     /// The install's modules that are on (`enabledModules`): marked prompt
     /// text of the others is left out.
     pub modules_on: &'a [&'a str],
+    /// `extraSystemContext`: the attached files' block (`Attachments`).
+    pub extra_context: &'a str,
     pub now: DateTime<Utc>,
 }
 
@@ -882,7 +905,7 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         groups["ids"] = json!(group_ids);
         context_patch.insert("toolGroups".into(), groups);
     }
-    let registered = registered_root_tools(lite);
+    let registered = registered_root_tools(lite, input.modules_on);
     let tools: Vec<ToolSpec> = advertised_root_tools(&registered, input.capabilities)
         .iter()
         .map(CatalogTool::spec)
@@ -891,8 +914,12 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
     // The turn tier, tagged for the inspector.
     let c = input.classification;
     let mut tags: HashMap<String, (&'static str, &'static str)> = HashMap::new();
-    let mut volatile = build_pre_hook_volatile_parts(input.now, "", input.guard_flags);
+    let mut volatile =
+        build_pre_hook_volatile_parts(input.now, input.extra_context, input.guard_flags);
     tags.insert(volatile[0].clone(), ("turn", "Current date & time"));
+    if !input.extra_context.is_empty() {
+        tags.insert(input.extra_context.to_owned(), ("turn", "Attachments"));
+    }
     if !input.guard_flags.is_empty() {
         tags.insert(
             build_security_reminder(input.guard_flags),
@@ -1039,9 +1066,13 @@ impl ComposedRoot {
     /// `measureRootRequest` + `withoutText`: the stored `promptComposition`
     /// of a turn whose earlier conversation the worker did not load.
     #[must_use]
-    pub fn measure(&self, user_text: &str, measured_at: DateTime<Utc>) -> Value {
-        // ponytail: no history sections (the Rust root does not load the
-        // native conversation yet) and no repeated-context trimming.
+    pub fn measure(
+        &self,
+        user_text: &str,
+        history: &[octipus_models::Message],
+        measured_at: DateTime<Utc>,
+    ) -> Value {
+        // ponytail: no repeated-context trimming.
         let mut staged: Vec<(usize, Value)> = self
             .parts
             .iter()
@@ -1084,6 +1115,7 @@ impl ComposedRoot {
             );
             all.push(s);
         }
+        all.extend(history_sections(history));
         if !user_text.is_empty() {
             all.push(section(
                 "conversation",
@@ -1155,6 +1187,90 @@ impl ComposedRoot {
     }
 }
 
+/// `historySections`: the loaded history, by kind.
+fn history_sections(history: &[octipus_models::Message]) -> Vec<Value> {
+    use octipus_models::Role;
+    let chars = |m: &octipus_models::Message| {
+        let calls = if m.tool_calls.is_empty() {
+            0
+        } else {
+            let calls: Vec<Value> = m
+                .tool_calls
+                .iter()
+                .map(|c| json!({"id": c.id, "name": c.name, "arguments": c.arguments}))
+                .collect();
+            js_len(&stringify(&Value::Array(calls)))
+        };
+        js_len(&m.content) + calls
+    };
+    let (mut user, mut assistant, mut tool) = ((0, 0), (0, 0), (0, 0));
+    let mut largest: Option<(String, usize)> = None;
+    let mut out = Vec::new();
+    for m in history {
+        match m.role {
+            Role::System => {}
+            Role::User if m.content.starts_with("[Conversation checkpoint]") => {
+                out.push(section(
+                    "conversation",
+                    "history",
+                    "Checkpoint summary",
+                    js_len(&m.content),
+                ));
+            }
+            Role::Tool => {
+                let c = chars(m);
+                tool = (tool.0 + c, tool.1 + 1);
+                if largest.as_ref().is_none_or(|l| c > l.1) {
+                    largest = Some((m.name.clone().unwrap_or_else(|| "tool".into()), c));
+                }
+            }
+            Role::Assistant => assistant = (assistant.0 + chars(m), assistant.1 + 1),
+            Role::User => user = (user.0 + chars(m), user.1 + 1),
+        }
+    }
+    if tool.1 > 0 {
+        let mut s = section("conversation", "history", "Tool results", tool.0);
+        s["count"] = json!(tool.1);
+        if let Some((name, c)) = largest {
+            s["note"] = json!(format!(
+                "largest: {name}, ~{} tokens",
+                group_thousands(c.div_ceil(4))
+            ));
+        }
+        out.push(s);
+    }
+    if assistant.1 > 0 {
+        let mut s = section(
+            "conversation",
+            "history",
+            "Assistant messages and tool calls",
+            assistant.0,
+        );
+        s["count"] = json!(assistant.1);
+        out.push(s);
+    }
+    if user.1 > 0 {
+        let mut s = section("conversation", "history", "Earlier user messages", user.0);
+        s["count"] = json!(user.1);
+        s["note"] = json!("includes the turn context stored with each one");
+        out.push(s);
+    }
+    out
+}
+
+/// `toLocaleString('en-US')` of a count.
+fn group_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 // ── the factory ───────────────────────────────────────────────────────────
 
 /// What the model selection hands the factory for a turn.
@@ -1171,33 +1287,92 @@ pub struct RootModel<M> {
     pub context_window: Option<u64>,
 }
 
-type SelectModel<M> = dyn Fn(&super::TurnPlan<'_>) -> Result<RootModel<M>, String> + Send + Sync;
-type WorkspaceRoot = dyn Fn(&super::TurnPlan<'_>) -> std::path::PathBuf + Send + Sync;
+/// What the factory reads per turn: the model, the workspace root
+/// (`WorkspaceFS.forPrincipal`), the run's capabilities (`embedding`, `see`,
+/// …) and the install's enabled modules.
+pub struct TurnSetup<M> {
+    pub model: RootModel<M>,
+    pub workspace_root: std::path::PathBuf,
+    pub capabilities: Vec<String>,
+    pub modules_on: Vec<String>,
+    /// [`ComposeInput::extra_context`].
+    pub extra_context: String,
+    /// The native tool groups of the turn: a call by name, `None` for a
+    /// name no group serves (it answers that it is not available).
+    pub executor: Option<ToolExecutor>,
+}
+
+pub use crate::ToolExecutor;
+
+/// The agent-loop tools for `specs`: each served by `executor` when it
+/// knows the name, else answering that it is not available on this backend.
+#[must_use]
+pub fn executed_tools(specs: &[ToolSpec], executor: Option<&ToolExecutor>) -> Vec<crate::Tool> {
+    specs
+        .iter()
+        .map(|spec| {
+            let name = spec.name.clone();
+            let executor = executor.cloned();
+            crate::Tool::new(spec.clone(), move |args| {
+                let run = executor.as_ref().and_then(|e| e(&name, args));
+                let name = name.clone();
+                async move {
+                    match run {
+                        Some(run) => run.await,
+                        None => Err(format!(
+                            "Tool \"{name}\" is not available on this backend yet."
+                        )),
+                    }
+                }
+            })
+        })
+        .collect()
+}
+
+type Selected<M> = Result<TurnSetup<M>, String>;
+type SelectModel<M> = dyn Fn(&super::TurnPlan<'_>) -> futures_util::future::BoxFuture<'static, Selected<M>>
+    + Send
+    + Sync;
 
 /// The root agent of a personal turn: the selected model, the composed
 /// prompt ([`compose_root`]) and the advertised tools.
 pub struct ComposingFactory<M> {
     select: Box<SelectModel<M>>,
-    workspace_root: Box<WorkspaceRoot>,
-    capabilities: Vec<String>,
-    modules_on: Vec<String>,
 }
 
-impl<M> ComposingFactory<M> {
+impl<M: Send + 'static> ComposingFactory<M> {
     /// `select` picks the model; `workspace_root` resolves the turn's file
-    /// root (`WorkspaceFS.forPrincipal`); `capabilities` are the run's
-    /// (`embedding`, `see`, …) and `modules_on` the install's enabled modules.
+    /// root; `capabilities` and `modules_on` are fixed for every turn.
     pub fn new(
         select: impl Fn(&super::TurnPlan<'_>) -> Result<RootModel<M>, String> + Send + Sync + 'static,
         workspace_root: impl Fn(&super::TurnPlan<'_>) -> std::path::PathBuf + Send + Sync + 'static,
         capabilities: Vec<String>,
         modules_on: Vec<String>,
     ) -> Self {
+        Self::new_async(move |plan| {
+            let picked = select(plan).map(|model| TurnSetup {
+                model,
+                workspace_root: workspace_root(plan),
+                capabilities: capabilities.clone(),
+                modules_on: modules_on.clone(),
+                extra_context: String::new(),
+                executor: None,
+            });
+            Box::pin(std::future::ready(picked))
+        })
+    }
+
+    /// [`Self::new`] with one `select` that waits (the model registry, the
+    /// settings) for the whole turn setup; it reads what it needs from the
+    /// plan before returning its future.
+    pub fn new_async(
+        select: impl Fn(&super::TurnPlan<'_>) -> futures_util::future::BoxFuture<'static, Selected<M>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
         Self {
             select: Box::new(select),
-            workspace_root: Box::new(workspace_root),
-            capabilities,
-            modules_on,
         }
     }
 }
@@ -1205,12 +1380,18 @@ impl<M> ComposingFactory<M> {
 impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory<M> {
     type Model = M;
 
-    fn build(&self, plan: &super::TurnPlan<'_>) -> Result<super::RootAgent<M>, String> {
-        let m = (self.select)(plan)?;
+    async fn build(&self, plan: &super::TurnPlan<'_>) -> Result<super::RootAgent<M>, String> {
+        let TurnSetup {
+            model: m,
+            workspace_root: root,
+            capabilities,
+            modules_on,
+            extra_context,
+            executor,
+        } = (self.select)(plan).await?;
         let persona = default_persona_block().unwrap_or_default();
-        let root = (self.workspace_root)(plan);
-        let capabilities: Vec<&str> = self.capabilities.iter().map(String::as_str).collect();
-        let modules_on: Vec<&str> = self.modules_on.iter().map(String::as_str).collect();
+        let capabilities: Vec<&str> = capabilities.iter().map(String::as_str).collect();
+        let modules_on: Vec<&str> = modules_on.iter().map(String::as_str).collect();
         let composed = compose_root(&ComposeInput {
             message: plan.message,
             classification: plan.classification,
@@ -1226,27 +1407,40 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             persona_block: &persona,
             capabilities: &capabilities,
             modules_on: &modules_on,
+            extra_context: &extra_context,
             now: Utc::now(),
         });
-        // ponytail: definitions only; each tool group's executor is wired by
-        // its own item, until then a call answers that it is not available.
-        let tools = composed
-            .tools
-            .iter()
-            .map(|spec| {
-                let name = spec.name.clone();
-                crate::Tool::new(spec.clone(), move |_| {
-                    let name = name.clone();
-                    async move {
-                        Err(format!(
-                            "Tool \"{name}\" is not available on this backend yet."
-                        ))
-                    }
+        // A group without a native executor answers that it is not available.
+        let tools = executed_tools(&composed.tools, executor.as_ref());
+        let mut agent =
+            crate::Agent::new(m.client, m.config, composed.system_prompt.clone(), tools)
+                .with_prompt_context(composed.turn_context.clone());
+        // The role's registered tools the lazy path does not show stay
+        // callable by name (after `describe_tool`), as in Node; nothing the
+        // role does not register.
+        if let Some(executor) = executor {
+            let registered: Vec<String> = registered_root_tools(m.lite, &modules_on)
+                .into_iter()
+                .filter(|t| {
+                    t.requires
+                        .iter()
+                        .all(|r| capabilities.contains(&r.as_str()))
                 })
-            })
-            .collect();
-        let agent = crate::Agent::new(m.client, m.config, composed.system_prompt.clone(), tools)
-            .with_prompt_context(composed.turn_context.clone());
+                .map(|t| t.name)
+                .collect();
+            agent = agent.with_tool_fallback(Arc::new(move |name, args| {
+                if registered.iter().any(|n| n == name) {
+                    executor(name, args)
+                } else {
+                    None
+                }
+            }));
+        }
+        if let Some((shared, rest)) =
+            split_shared_prefix(&composed.system_prompt, &composed.install_prefix)
+        {
+            agent = agent.with_system_split(shared, rest);
+        }
         Ok(super::RootAgent {
             agent,
             model: m.model,
@@ -1270,8 +1464,31 @@ mod tests {
     fn the_catalog_matches_nodes_root_turn() {
         // runRootAgent's lite lazy path: 142 role tools, list_tools /
         // describe_tool, 8 meta-tools, capabilities.
-        assert_eq!(registered_root_tools(true).len(), 153);
-        let shown: Vec<String> = advertised_root_tools(&registered_root_tools(true), &[])
+        assert_eq!(registered_root_tools(true, &[]).len(), 153);
+        // 26-mcp-tools enables artifacts, people, inbox and channels: Node
+        // then counts 186 (19 + 8 + 0 + 6 module tools more).
+        let on = ["artifacts", "people", "inbox", "channels"];
+        assert_eq!(registered_root_tools(true, &on).len(), 186);
+        // Every module's tools: 198 role tools.
+        let all = [
+            "artifacts",
+            "business",
+            "channels",
+            "inbox",
+            "mail",
+            "people",
+            "protection",
+            "recall",
+            "scan-folders",
+            "voice",
+        ];
+        assert_eq!(registered_root_tools(true, &all).len(), 209);
+        // Module tools are scriptable: they never change what is advertised.
+        assert_eq!(
+            advertised_root_tools(&registered_root_tools(true, &all), &[]).len(),
+            advertised_root_tools(&registered_root_tools(true, &[]), &[]).len()
+        );
+        let shown: Vec<String> = advertised_root_tools(&registered_root_tools(true, &[]), &[])
             .into_iter()
             .map(|t| t.name)
             .collect();
@@ -1279,7 +1496,8 @@ mod tests {
         assert!(
             shown.contains(&"codemode".to_owned()) && !shown.contains(&"remember_this".to_owned())
         );
-        let with_embedding = advertised_root_tools(&registered_root_tools(true), &["embedding"]);
+        let with_embedding =
+            advertised_root_tools(&registered_root_tools(true, &[]), &["embedding"]);
         assert!(with_embedding.iter().any(|t| t.name == "remember_this"));
     }
 

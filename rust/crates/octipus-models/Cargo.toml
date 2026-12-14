@@ -28,7 +28,7 @@ serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"
 sha2.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 tracing.workspace = true
 # Same-server check of an image URL (`new URL(...).origin`).
 url = "2"
@@ -36,6 +36,8 @@ url = "2"
 uuid.workspace = true
 # Decode, crop and re-encode images for a model (sharp in Node): the formats
 # sharp reads, not BMP (as sharp); AVIF is not decoded (a recorded deviation).
+# Release archives of the local embedding engine (JSZip in Node).
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff"] }
 
 [dev-dependencies]

@@ -139,6 +139,11 @@ impl Def {
 /// reproduces by hand (src/config/schema.ts); [`NodeChecked`] otherwise.
 /// The value already passed [`type_error`] (`string_array`).
 fn ported_issue(key: &str, value: &Value) -> Result<Option<String>, NodeChecked> {
+    if let Some(parsed) = crate::host_schema::boot_schema(key, value) {
+        return Ok(parsed
+            .err()
+            .and_then(|issues| crate::host_schema::messages(&issues).into_iter().next()));
+    }
     let entries = || {
         value
             .as_array()
@@ -146,13 +151,6 @@ fn ported_issue(key: &str, value: &Value) -> Result<Option<String>, NodeChecked>
             .flatten()
             .filter_map(Value::as_str)
     };
-    // ponytail: `isIP` takes an IPv6 zone (`fe80::1%eth0`), Rust's parser does
-    // not; such an address list stays Node's. Port the zone grammar if one is
-    // needed. Key ids never contain '%', so `is_key_id` refuses them natively.
-    let address_list = matches!(key, "security.trustedProxies" | "federation.lanCidrs");
-    if address_list && entries().any(|e| e.contains('%')) {
-        return Err(NodeChecked);
-    }
     let first =
         |ok: fn(&str) -> bool, message: &str| entries().any(|e| !ok(e)).then(|| message.to_owned());
     match key {
@@ -165,10 +163,6 @@ fn ported_issue(key: &str, value: &Value) -> Result<Option<String>, NodeChecked>
             "must be an IP address or a CIDR range (e.g. 192.168.1.0/24)",
         )),
         "plugins.revokedKeys" => Ok(first(is_key_id, "a key id, ed25519:<64 hex>")),
-        // `z.string().url()` refuses '' (both keys' default, so their reset
-        // fails in Node too); `litellm.proxyUrl` allows it by a union.
-        "ollama.url" | "n8n.url" if value.as_str() == Some("") => Ok(Some("Invalid URL".into())),
-        "litellm.proxyUrl" if value.as_str() == Some("") => Ok(None),
         _ => Err(NodeChecked),
     }
 }
@@ -210,10 +204,23 @@ fn is_address_or_cidr(entry: &str) -> bool {
         }
         _ => address,
     };
-    let max = match unmapped.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(_)) => 32.0,
-        Ok(std::net::IpAddr::V6(_)) => 128.0,
-        Err(_) => return false,
+    let max = match unmapped.split_once('%') {
+        // `isIP`'s IPv6 zone: `%` and `[0-9a-zA-Z-.:]+`.
+        Some((ip, zone)) => {
+            let zoned = !zone.is_empty()
+                && zone
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b));
+            if !zoned || ip.parse::<std::net::Ipv6Addr>().is_err() {
+                return false;
+            }
+            128.0
+        }
+        None => match unmapped.parse::<std::net::IpAddr>() {
+            Ok(std::net::IpAddr::V4(_)) => 32.0,
+            Ok(std::net::IpAddr::V6(_)) => 128.0,
+            Err(_) => return false,
+        },
     };
     let Some(prefix) = prefix else { return true };
     // `Number(prefix) - shift`, `/^\d+$/`, then the family's range.
@@ -317,7 +324,7 @@ mod tests {
     }
 
     /// Every probe Node ran through `set`'s checks gives the same error here,
-    /// except keys Rust hands to Node.
+    /// except the key the route refuses before `set`.
     #[test]
     fn set_checks_match_node_probes() {
         let probes: Vec<Probe> = serde_json::from_str(include_str!(
@@ -332,11 +339,12 @@ mod tests {
                 assert_eq!(err, p.error, "{} {}", p.key, p.value);
                 checked += 1;
             } else {
-                assert!(matches!(def.check, Check::Node), "{}", p.key);
+                // The route refuses this key before `set` (Settings → Environments).
+                assert_eq!(p.key, "security.executionEnvironments");
                 handed += 1;
             }
         }
-        assert!(checked > 5000 && handed > 0, "{checked} {handed}");
+        assert!(checked > 5600 && handed > 0, "{checked} {handed}");
     }
 
     /// `reset` writes a Node-checked key's default without running its
@@ -413,11 +421,16 @@ mod tests {
                 .unwrap(),
             "Invalid value for security.trustedProxies: must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)"
         );
-        assert!(
+        // `isIP` takes an IPv6 zone, checked natively.
+        assert_eq!(
             proxies
-                .set_error(&serde_json::json!(["fe80::1%eth0"]))
-                .is_err()
+                .set_error(&serde_json::json!(["fe80::1%eth0/64"]))
+                .unwrap(),
+            None
         );
+        for bad in ["fe80::1%", "fe80::1%_x", "1.2.3.4%eth0", "::ffff:1.2.3.4%x"] {
+            assert!(!is_address_or_cidr(bad), "{bad:?}");
+        }
         let revoked = reg.def("plugins.revokedKeys").unwrap();
         let id = format!("ed25519:{}", "0a".repeat(32));
         assert_eq!(revoked.set_error(&serde_json::json!([id])).unwrap(), None);
@@ -435,11 +448,12 @@ mod tests {
                 .unwrap(),
             "Invalid value for plugins.revokedKeys: a key id, ed25519:<64 hex>"
         );
-        assert!(
+        assert_eq!(
             reg.def("plugins.registries")
                 .unwrap()
                 .set_error(&serde_json::json!([]))
-                .is_err()
+                .unwrap(),
+            None
         );
     }
 

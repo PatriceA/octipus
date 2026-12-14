@@ -1195,6 +1195,15 @@ impl LineWriter {
         }
     }
 
+    /// `NoteService.getById` in this note scope: an open note reads as its
+    /// live text. None for a note the scope does not reach.
+    pub(crate) async fn read(&self, db: &PgPool, note_id: &str) -> Result<Option<Value>, Failure> {
+        if !is_uuid(note_id) {
+            return Ok(None);
+        }
+        live_note(db, &self.docs, &self.space, note_id).await
+    }
+
     /// `writeNoteBody(scope, note, change, { mirror: true })` in the space:
     /// the live text (or the stored one) changed and merged in; a stale
     /// write reads again (five tries). Whether it wrote; a note gone, or a

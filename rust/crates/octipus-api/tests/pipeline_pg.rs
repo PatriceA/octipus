@@ -4321,33 +4321,7 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
     // Hand-overs: no native step runs, Node (absent here) answers 502.
     let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
     for (method, uri, body) in [
-        ("PUT", "/api/settings/n8n.url", json!({"value": "http://x"})),
-        (
-            "PUT",
-            "/api/settings/workspace.rootPath",
-            json!({"value": "relative/dir"}),
-        ),
-        (
-            "PUT",
-            "/api/settings/workspace.rootPath",
-            json!({"value": "/tmp/../tmp"}),
-        ),
-        (
-            "PUT",
-            "/api/settings/security.trustedProxies",
-            json!({"value": ["fe80::1%eth0"]}),
-        ),
-        (
-            "PUT",
-            "/api/settings/artifacts.host",
-            json!({"value": "a.example"}),
-        ),
         ("PUT", "/api/settings/logging.level", json!({})),
-        (
-            "PUT",
-            "/api/settings/batch",
-            json!({"settings": {"n8n.url": "http://x"}}),
-        ),
         ("PUT", "/api/settings/batch", json!({"settings": "nope"})),
         // Host-bound routes hand bodies of another shape to Node.
         (
@@ -4392,9 +4366,47 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             None
         )
     );
-    // Native now: checks Rust reproduces, resets of Node-checked keys,
-    // workspace paths it can check, an empty artifact host.
+    // Native now: every boot-schema check, resets of Node-checked keys,
+    // workspace paths (relative ones against this process's directory),
+    // artifact hosts (item c6c64a58; a set one hands all routing to Node,
+    // so only the refusal and the empty value are asserted here).
     for (method, uri, body, want) in [
+        (
+            "PUT",
+            "/api/settings/n8n.url",
+            json!({"value": "http://x"}),
+            json!({"success": true, "key": "n8n.url"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "relative/dir"}),
+            json!({"error": "Invalid path: relative/dir (does not exist or is not a directory)"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/workspace.rootPath",
+            json!({"value": "/tmp/../tmp"}),
+            json!({"success": true, "key": "workspace.rootPath"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/security.trustedProxies",
+            json!({"value": ["fe80::1%eth0"]}),
+            json!({"success": true, "key": "security.trustedProxies"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/artifacts.host",
+            json!({"value": "not a host"}),
+            json!({"error": "artifacts.host: \"not a host\" is not a host name"}),
+        ),
+        (
+            "PUT",
+            "/api/settings/batch",
+            json!({"settings": {"n8n.url": "x"}}),
+            json!({"updated": [], "errors": {"n8n.url": "Invalid value for n8n.url: Invalid URL"}}),
+        ),
         (
             "PUT",
             "/api/settings/security.trustedProxies",
@@ -4433,7 +4445,11 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
         ),
     ] {
         let (status, got, kind) = w.call_json(method, uri, &admin, &body).await;
-        assert_eq!((status, kind), (StatusCode::OK, None), "{method} {uri}");
+        assert_eq!(
+            (status, kind),
+            (StatusCode::OK, None),
+            "{method} {uri} {got}"
+        );
         if uri.ends_with("egressPolicy/reset") {
             assert_eq!(got["success"], json!(true), "{got}");
         } else {
@@ -4613,14 +4629,14 @@ async fn settings_rejections_and_delegated_batches_leave_no_partial_writes() {
         (
             &admin,
             "/api/settings/batch",
-            json!({"settings": {"logging.level": "error", "n8n.url": "http://example.invalid"}}),
-            true,
+            json!({"settings": {"logging.level": "invalid", "n8n.url": "example.invalid"}}),
+            false,
         ),
         (
             &admin,
             "/api/settings/batch",
-            json!({"settings": {"logging.level": "error", "artifacts.host": "a.example"}}),
-            true,
+            json!({"settings": {"logging.level": "invalid", "artifacts.host": "not a host"}}),
+            false,
         ),
     ] {
         let (status, result, kind) = w.call_json("PUT", uri, headers, &body).await;
@@ -7912,6 +7928,224 @@ async fn host_cli_approval_and_companion_scope_follow_saved_filesystem_identity(
     );
 }
 
+/// Item C4 (d9d25684) review: a credential binding is authorized and read
+/// from one vault row; its allowed tools refuse or admit the readiness check.
+#[tokio::test]
+async fn readiness_credentials_follow_the_vault_row_acl() {
+    let (_pg, pool) = start().await;
+    let home = tempfile::tempdir().unwrap();
+    let home_dir = home.path().to_str().unwrap().to_owned();
+    let w = World::new(
+        pool,
+        &[
+            ("MASTER_KEY", "vault-test-master-key-0123456789abcdef"),
+            ("HOME", &home_dir),
+        ],
+    );
+    seed(&w).await;
+    w.session("tok-acl-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer tok-acl-admin")];
+    let (status, created, kind) = w
+        .call_json(
+            "POST",
+            "/api/vault",
+            &admin,
+            &json!({"name": "probe-key", "value": "s3", "credentialType": "api_key", "allowedTools": ["execution-environment"]}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{created}");
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let uri = "/api/settings/execution-environments/acl-probe";
+    let profile = json!({"id": "acl-probe", "name": "Probe", "userId": ADMIN, "backend": "host", "roots": [root],
+        "credentials": [{"variable": "PROBE_TOKEN", "secret": "probe-key"}]});
+    let (status, response, kind) = w.call_json("PUT", uri, &admin, &profile).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let test = format!("{uri}/test");
+    let (_, ready, _) = w.call_json("POST", &test, &admin, &json!({})).await;
+    assert_eq!(ready["status"], "ready", "{ready}");
+    let id = created["id"].as_str().unwrap();
+    let (status, patched, _) = w
+        .call_json(
+            "PATCH",
+            &format!("/api/vault/{id}"),
+            &admin,
+            &json!({"allowedAgents": ["other-agent"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    let (status, refused, kind) = w.call_json("POST", &test, &admin, &json!({})).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{refused}");
+    assert_eq!(refused["status"], "unreachable", "{refused}");
+    assert!(
+        refused["summary"]
+            .as_str()
+            .unwrap()
+            .contains("not permitted for execution environments")
+    );
+}
+
+/// Item C4 (d9d25684): the readiness check of an enabled host environment
+/// and the write probe of an enabled maintenance runtime run natively, in
+/// the saved folder, and leave no probe file behind.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn enabled_runtime_probes_run_natively() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-probe-admin", ADMIN, 3_600_000, 0).await;
+    let admin = [("authorization", "Bearer tok-probe-admin")];
+    let dir = tempfile::tempdir().unwrap();
+    // Both shell probes must treat quotes and shell syntax as path data.
+    let quoted = dir.path().join("scope ' with spaces ; $(false)");
+    std::fs::create_dir(&quoted).unwrap();
+    let root = std::fs::canonicalize(&quoted).unwrap();
+    let uri = "/api/settings/execution-environments/qa-probe";
+    let profile = json!({"id": "qa-probe", "name": "Probe", "userId": ADMIN, "backend": "host", "roots": [root]});
+    let (status, response, kind) = w.call_json("PUT", uri, &admin, &profile).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let test = format!("{uri}/test");
+    let (status, ready, kind) = w.call_json("POST", &test, &admin, &json!({})).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{ready}");
+    assert_eq!(ready["status"], "ready", "{ready}");
+    assert_eq!(
+        ready["summary"],
+        "Execution and project access work. Account and runtime checks are listed below."
+    );
+    let names: Vec<&str> = ready["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Connected credentials",
+            "Execution",
+            "Project files",
+            "GitHub login (optional)"
+        ]
+    );
+    assert_eq!(ready["checks"][2]["passed"], true);
+    assert!(ready.get("inventory").is_none() && ready.get("result").is_none());
+    // Node's `command ? … : undefined`: an empty command runs no check.
+    let (_, empty, _) = w
+        .call_json("POST", &test, &admin, &json!({"command": ""}))
+        .await;
+    assert_eq!(empty["status"], "ready", "{empty}");
+    assert_eq!(empty["checks"], ready["checks"]);
+    assert!(empty.get("result").is_none());
+    let (_, passing, _) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "printf probe-out"}),
+        )
+        .await;
+    assert_eq!(passing["status"], "ready");
+    assert_eq!(
+        passing["result"],
+        json!({"exitCode": 0, "stdout": "probe-out", "stderr": "", "timedOut": false})
+    );
+    let (_, failing, _) = w
+        .call_json("POST", &test, &admin, &json!({"command": "false"}))
+        .await;
+    assert_eq!(failing["status"], "check_failed", "{failing}");
+    assert_eq!(failing["checks"][4]["name"], "Your runtime check");
+    assert_eq!(failing["result"]["exitCode"], 1);
+    let (status, refused, kind) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "printf out; false"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{refused}");
+    assert_eq!(refused["status"], "unreachable", "{refused}");
+    assert!(
+        refused["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Shell command rejected")
+    );
+    assert!(refused.get("result").is_none());
+    let started = Instant::now();
+    let (status, failing, kind) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "sh -c 'printf out; printf err >&2; exit 7'"}),
+        )
+        .await;
+    eprintln!(
+        "native readiness with failed custom check: {:?}",
+        started.elapsed()
+    );
+    assert_eq!((status, kind), (StatusCode::OK, None), "{failing}");
+    assert_eq!(failing["status"], "check_failed", "{failing}");
+    assert_eq!(
+        failing["result"],
+        json!({"exitCode": 7, "stdout": "out", "stderr": "err", "timedOut": false})
+    );
+    let (status, bounded, kind) = w
+        .call_json(
+            "POST",
+            &test,
+            &admin,
+            &json!({"command": "printf '%08001d' 0"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{bounded}");
+    assert_eq!(bounded["status"], "ready");
+    assert_eq!(bounded["result"]["stdout"], "0".repeat(8000));
+    // A body of another shape still goes to Node (absent here: 502).
+    let (status, _, kind) = w
+        .call_json("POST", &test, &admin, &json!({"command": 5}))
+        .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+
+    let (status, response, kind) = w
+        .call_json(
+            "PUT",
+            "/api/settings/companion-maintenance",
+            &admin,
+            &json!({"enabled": true, "roots": [root], "hostServices": true}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{response}");
+    let (status, probe, kind) = w
+        .call_json(
+            "POST",
+            "/api/settings/companion-maintenance/test",
+            &admin,
+            &json!({}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{probe}");
+    assert_eq!(
+        probe,
+        json!({
+            "passed": true,
+            "exitCode": 0,
+            "summary": "Maintenance runtime launched and wrote to the approved directory.",
+            "capabilities": {"hostServices": true, "sshAgent": false, "activation": false},
+        })
+    );
+    assert_eq!(
+        std::fs::read_dir(&root).unwrap().count(),
+        0,
+        "probe files left behind"
+    );
+}
+
 async fn assert_settings_secret_invalid_values(w: &World, admin: &[(&str, &str)]) {
     for value in [Value::Null, json!(1), json!(false), json!([]), json!({})] {
         let (status, body, kind) = w
@@ -8082,57 +8316,10 @@ async fn settings_secret_lifecycle_counts_access_and_keeps_empty_update_cipherte
     );
 }
 
+/// A percent in a revoked key reaches native validation, and so does an
+/// IPv6 zone in an address list (item c6c64a58).
 #[tokio::test]
-async fn settings_secret_delegated_batch_has_no_vault_or_setting_side_effects() {
-    const MASTER: &str = "vault-test-master-key-0123456789abcdef";
-    let (_pg, pool) = start().await;
-    let home = tempfile::tempdir().unwrap();
-    let w = World::new(
-        pool,
-        &[
-            ("MASTER_KEY", MASTER),
-            ("HOME", home.path().to_str().unwrap()),
-        ],
-    );
-    seed(&w).await;
-    w.session("settings-secret-batch-admin", ADMIN, 3_600_000, 0)
-        .await;
-    let admin = [("authorization", "Bearer settings-secret-batch-admin")];
-    let before = settings_rows(&w.pool).await;
-    let audits = w.scalar("SELECT count(*)::text FROM audit_log").await;
-
-    let (status, _, kind) = w
-        .call_json(
-            "PUT",
-            "/api/settings/batch",
-            &admin,
-            &json!({"settings": {
-                "litellm.apiKey": "qa-settings-batch",
-                "artifacts.host": "example.test"
-            }}),
-        )
-        .await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
-    assert_eq!(settings_rows(&w.pool).await, before);
-    assert_eq!(
-        w.scalar("SELECT count(*)::text FROM vault")
-            .await
-            .as_deref(),
-        Some("0")
-    );
-    assert_eq!(
-        w.scalar("SELECT count(*)::text FROM audit_log").await,
-        audits
-    );
-}
-
-/// A percent in a revoked key must reach native validation, whereas IPv6
-/// zones still delegate the whole request before any settings side effect.
-#[tokio::test]
-async fn settings_percent_values_preserve_native_refusals_and_address_handover() {
+async fn settings_percent_values_are_checked_natively() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     seed(&w).await;
@@ -8187,31 +8374,39 @@ async fn settings_percent_values_preserve_native_refusals_and_address_handover()
         started.elapsed()
     );
 
-    for key in ["security.trustedProxies", "federation.lanCidrs"] {
-        for (uri, request) in [
-            (
-                format!("/api/settings/{key}"),
-                json!({"value": ["fe80::1%eth0"]}),
-            ),
-            (
-                "/api/settings/batch".to_owned(),
-                json!({"settings": {"logging.level": "warn", key: ["fe80::1%eth0"]}}),
-            ),
-        ] {
-            let (status, _, kind) = w.call_json("PUT", &uri, &admin, &request).await;
-            assert_eq!(
-                (status, kind),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-                "{uri} {request}"
-            );
-        }
-    }
     assert_eq!(settings_rows(&w.pool).await, before);
     assert_eq!(w.scalar(audit_query).await, audits);
     let (_, body, kind, _) = w
         .call("GET", "/api/settings/plugins.revokedKeys", &admin)
         .await;
     assert_eq!((body["value"].clone(), kind), (json!([valid]), None));
+
+    for key in ["security.trustedProxies", "federation.lanCidrs"] {
+        for (uri, request, want) in [
+            (
+                format!("/api/settings/{key}"),
+                json!({"value": ["fe80::1%eth0"]}),
+                json!({"success": true, "key": key}),
+            ),
+            (
+                "/api/settings/batch".to_owned(),
+                json!({"settings": {"logging.level": "warn", key: ["fe80::1%_x"]}}),
+                json!({"updated": ["logging.level"], "errors": {key: format!("Invalid value for {key}: {}", if key == "federation.lanCidrs" {
+                    "must be an IP address or a CIDR range (e.g. 192.168.1.0/24)"
+                } else {
+                    "must be an IP address or CIDR range (e.g. 127.0.0.1, 10.0.0.0/8, fd00::/8)"
+                })}}),
+            ),
+        ] {
+            let (status, body, kind) = w.call_json("PUT", &uri, &admin, &request).await;
+            assert_eq!(
+                (status, kind),
+                (StatusCode::OK, None),
+                "{uri} {request} {body}"
+            );
+            assert_eq!(body, want, "{uri} {request}");
+        }
+    }
 }
 
 /// Mounted aliases share personal removal, while other users retain access.
@@ -13363,6 +13558,175 @@ async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
     pool.close().await;
 }
 
+/// The tasks tool's `todos_from_note` in a space whose notes this front's
+/// hub owns: a commenter is refused, a `direct` space marks the lines
+/// through the hub, a `suggest` space only links the note
+/// (`makeTodosFromNote` with `markLines: false`); while Node's hub owns the
+/// space's notes, Node answers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One ordered sequence of modes on the same note.
+async fn dark_space_todos_from_note_marks_through_the_hub_or_links_when_suggesting() {
+    use octipus_tools::environment::SpaceRun;
+    use octipus_tools::{ToolContext, ToolError, ToolGroup};
+    const NOTE: &str = "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4";
+    let body = "# Plan\n- [ ] call ann\n- [x] filed\nprose\n";
+    let (_pg, pool) = start().await;
+    let (w, front) = dark_world(
+        pool.clone(),
+        &["tasks", "gateway", "spaces", "rooms", "notes"],
+    );
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES ('{SPACE}', '{BOB}', 'commenter', NULL);
+         UPDATE workspaces SET agent_edit_mode = 'direct' WHERE id = '{SPACE}';
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{BOB}', '{SPACE}', 'plan', 'Plan', '{body}', '{sha}');",
+        sha = octipus_collab::hub::sha256(body),
+    ))
+    .await;
+    let call = |state: Arc<AppState>, user: &str, args: Value| {
+        let group: Arc<dyn ToolGroup> =
+            Arc::new(octipus_api::Tasks::new(pool.clone()).with_state(state));
+        let ctx = ToolContext {
+            agent_id: "agent-1".into(),
+            user_id: user.into(),
+            role: "general".into(),
+            in_space: true,
+            workspace_id: Some(SPACE.into()),
+            space: Some(SpaceRun {
+                workspace_id: SPACE.into(),
+                may_write: true,
+                ..SpaceRun::default()
+            }),
+            ..ToolContext::default()
+        };
+        let args = args.as_object().cloned().unwrap();
+        tokio::task::spawn_blocking(move || {
+            octipus_tools::call(group.as_ref(), "todos_from_note", &args, &ctx)
+        })
+    };
+    let made = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT coalesce(string_agg(t.title || ':' || t.status || ':' || t.workspace_id || ':' || coalesce(l.anchor, '-'), ',' ORDER BY t.title), '')
+                   FROM tasks t JOIN task_note_links l ON l.task_id = t.id WHERE l.note_id = '{NOTE}'"
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let stored = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+                .await
+                .unwrap()
+        }
+    };
+
+    // A commenter may not write: refused before the note is read.
+    let refused = call(Arc::clone(&front), BOB, json!({ "noteId": NOTE }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(&refused, Err(ToolError::Failed(m)) if m.contains("commenter")),
+        "{refused:?}"
+    );
+    assert_eq!(made().await, "");
+    // A note the space does not hold (or no id) is not found.
+    for missing in [json!("nope"), json!(SPACE)] {
+        let answer = call(Arc::clone(&front), ALICE, json!({ "noteId": missing }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(answer, json!({ "error": "Note not found" }));
+    }
+
+    // Direct: the open line becomes a space to-do, its line marked through the hub.
+    let answer = call(Arc::clone(&front), ALICE, json!({ "noteId": NOTE }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            &answer["created"],
+            &answer["linesMarked"],
+            answer.get("notice")
+        ),
+        (&json!(1), &json!(true), None),
+        "{answer}"
+    );
+    assert_eq!(answer["tasks"][0]["title"], "call ann");
+    let anchor = w
+        .scalar(&format!(
+            "SELECT anchor FROM task_note_links WHERE note_id = '{NOTE}'"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(made().await, format!("call ann:open:{SPACE}:{anchor}"));
+    assert_eq!(
+        stored().await,
+        format!("# Plan\n- [ ] call ann ^todo-{anchor}\n- [x] filed\nprose\n")
+    );
+    // Again: the marked line is a to-do already, the ticked one is not asked for.
+    let again = call(Arc::clone(&front), ALICE, json!({ "noteId": NOTE }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again,
+        json!({ "created": 0, "tasks": [], "linesMarked": true })
+    );
+
+    // Suggest: the asked-for ticked line becomes a done to-do, linked unmarked.
+    w.exec(&format!(
+        "UPDATE workspaces SET agent_edit_mode = 'suggest' WHERE id = '{SPACE}'"
+    ))
+    .await;
+    let before = stored().await;
+    let answer = call(
+        Arc::clone(&front),
+        ALICE,
+        json!({ "noteId": NOTE, "lines": [2] }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (
+            &answer["created"],
+            &answer["linesMarked"],
+            &answer["notice"]
+        ),
+        (
+            &json!(1),
+            &json!(false),
+            &json!("The note's lines were not marked: the note takes changes as proposals here")
+        ),
+        "{answer}"
+    );
+    assert_eq!(
+        made().await,
+        format!("call ann:open:{SPACE}:{anchor},filed:done:{SPACE}:-")
+    );
+    assert_eq!(stored().await, before);
+
+    // Node's hub owns the space's notes: Node answers, nothing is written.
+    let (_, node_front) = dark_world(pool.clone(), &["tasks"]);
+    let handed = call(node_front, ALICE, json!({ "noteId": NOTE, "lines": [1] }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(handed, Err(ToolError::NotExecuted(_))),
+        "{handed:?}"
+    );
+    assert_eq!(
+        made().await,
+        format!("call ann:open:{SPACE}:{anchor},filed:done:{SPACE}:-")
+    );
+}
+
 /// A space to-do made from a note line, with this front's live document hub
 /// (`notes` and `gateway` dark, 3j-3b-8f): its status reaches its line
 /// natively (`syncNoteLines` → `writeNoteBody` with `mirror`). A closed note
@@ -13546,5 +13910,52 @@ async fn dark_task_writes_8f_space_note_line_ticks_through_the_hub() {
     drop(tab);
     server.abort();
     let _ = server.await;
+    pool.close().await;
+}
+
+/// Review finding (C1bc-rest): the walker's production autonomy resolver
+/// answers nothing in a shared workspace, even for the owner's own
+/// unscoped full-autonomy environment (`executionEnvironmentFor` returns
+/// `undefined` for a space caller), and still grants in a personal one.
+#[tokio::test]
+async fn pipeline_autonomy_never_answers_in_a_shared_workspace() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    let env = json!([{
+        "id": "env-1", "name": "Box", "userId": ALICE, "workspaceId": null, "backend": "host", "hostIdentity": true,
+        "roots": ["/"], "enabled": true, "isDefault": true, "authority": "account",
+        "pipelineAutonomy": true, "background": "automatic", "approval": "automatic", "revision": 2
+    }]);
+    w.exec(&format!(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', '{env}', 'json', 'security')"
+    ))
+    .await;
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_native(Native::new(pool.clone(), Env::default()));
+    let ctx = json!({ "executionEnvironmentId": "env-1" });
+    let personal = octipus_api::pipeline_autonomy(&state, ALICE, Some(WS_A), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(
+        personal.map(|e| (e.id, e.revision)),
+        Some(("env-1".into(), 2))
+    );
+    assert_eq!(
+        octipus_api::pipeline_autonomy(&state, ALICE, Some(SPACE), &ctx).await,
+        Ok(None)
+    );
+    // A removed environment selected in a space is not reached either.
+    let gone = json!({ "executionEnvironmentId": "gone" });
+    assert_eq!(
+        octipus_api::pipeline_autonomy(&state, ALICE, Some(SPACE), &gone).await,
+        Ok(None)
+    );
+    assert!(
+        octipus_api::pipeline_autonomy(&state, ALICE, Some(WS_A), &gone)
+            .await
+            .is_err()
+    );
     pool.close().await;
 }

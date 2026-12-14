@@ -23,6 +23,19 @@ fn normalize(address: &str) -> String {
     }
 }
 
+/// `net.isIP` address: an IPv6 zone (`fe80::1%eth0`) is accepted and, as
+/// libuv's `inet_pton` does for `BlockList`, dropped.
+fn ip(address: &str) -> Option<IpAddr> {
+    address.parse().ok().or_else(|| {
+        let (bare, zone) = address.split_once('%')?;
+        let zone_ok = !zone.is_empty()
+            && zone
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b));
+        zone_ok.then(|| bare.parse::<std::net::Ipv6Addr>().ok().map(IpAddr::V6))?
+    })
+}
+
 /// `parseTrustedProxies`.
 pub(crate) fn parse_trusted(entries: &[String]) -> Result<Vec<IpNet>, BadProxyEntry> {
     entries
@@ -34,9 +47,8 @@ pub(crate) fn parse_trusted(entries: &[String]) -> Result<Vec<IpNet>, BadProxyEn
                 .map_or((entry, None), |(a, p)| (a, Some(p)));
             let address = normalize(written);
             let mapped = address != crate::pipeline::js_trim(written);
-            let ip: IpAddr = address
-                .parse()
-                .map_err(|_| BadProxyEntry(raw.clone(), "is not an IP address or CIDR range"))?;
+            let ip = ip(&address)
+                .ok_or_else(|| BadProxyEntry(raw.clone(), "is not an IP address or CIDR range"))?;
             let Some(prefix) = prefix else {
                 return Ok(IpNet::from(ip));
             };
@@ -57,9 +69,7 @@ pub(crate) fn parse_trusted(entries: &[String]) -> Result<Vec<IpNet>, BadProxyEn
 }
 
 fn trusted(list: &[IpNet], address: &str) -> bool {
-    address
-        .parse::<IpAddr>()
-        .is_ok_and(|ip| list.iter().any(|n| n.contains(&ip)))
+    ip(address).is_some_and(|ip| list.iter().any(|n| n.contains(&ip)))
 }
 
 /// Header value as the Fetch API reads it: repeated headers joined by `, `.
@@ -89,7 +99,7 @@ pub(crate) fn client_ip(
             .filter(|h| !h.is_empty())
             .collect();
         for hop in hops.iter().rev() {
-            if hop.parse::<IpAddr>().is_err() {
+            if ip(hop).is_none() {
                 tracing::warn!(%peer, %forwarded, "Trusted proxy sent a malformed X-Forwarded-For; using the proxy address");
                 return Some(peer);
             }
@@ -101,7 +111,7 @@ pub(crate) fn client_ip(
     }
     if let Some(real) = header(headers, "x-real-ip").filter(|v| !v.is_empty()) {
         let address = normalize(&real);
-        if address.parse::<IpAddr>().is_ok() {
+        if ip(&address).is_some() {
             return Some(address);
         }
         tracing::warn!(%peer, %real, "Trusted proxy sent a malformed X-Real-IP; using the proxy address");
@@ -123,6 +133,15 @@ mod tests {
 
     fn list(entries: &[&str]) -> Vec<IpNet> {
         parse_trusted(&entries.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn ipv6_zones_are_accepted_and_dropped_like_node() {
+        let l = list(&["fe80::1%eth0", "fe80::%a.b-c:1/64"]);
+        assert!(trusted(&l, "fe80::1") && trusted(&l, "fe80::9%x"));
+        for bad in ["fe80::1%", "fe80::1%e_0", "10.0.0.1%eth0"] {
+            assert!(parse_trusted(&[bad.to_owned()]).is_err(), "{bad}");
+        }
     }
 
     #[test]

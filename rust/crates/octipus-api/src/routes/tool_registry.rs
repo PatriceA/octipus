@@ -166,7 +166,7 @@ impl Availability {
 }
 
 /// Where Playwright keeps its Chromium (`chromium.executablePath()`).
-fn chromium_path() -> PathBuf {
+pub(crate) fn chromium_path() -> PathBuf {
     let base = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH")
         .filter(|p| !p.is_empty())
         .map_or_else(

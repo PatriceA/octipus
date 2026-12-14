@@ -46,9 +46,7 @@ use super::vendors::{
     prepare_muse_home,
 };
 use crate::credential_redaction::redact_credential_data;
-use crate::environment::{
-    SpaceRun, ToolHome, create_space_tool_home, runtime_path_in, with_tool_home,
-};
+use crate::environment::{SpaceRun, ToolHome, runtime_path_in, with_tool_home};
 use crate::format::FILE_CHANGE_TOOLS;
 
 /// `emptyCounters()`.
@@ -469,13 +467,7 @@ pub fn cli_env_for(
 /// `openSpaceToolHome` over the caller-resolved space: the token only when
 /// the member may have the agent write, and the member as git author.
 fn open_space_tool_home(space: &SpaceRun) -> Result<ToolHome, String> {
-    let seed = space
-        .github_token
-        .as_ref()
-        .filter(|_| space.may_write)
-        .map(|t| t.0.as_str());
-    create_space_tool_home(&space.workspace_id, seed, space.author.as_ref())
-        .map_err(|e| e.to_string())
+    crate::environment::open_space_tool_home(space).map_err(|e| e.to_string())
 }
 
 /// `cliSpaceEnv`: `HOME`, git and gh config move to the run's tool home and

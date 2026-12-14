@@ -25,6 +25,7 @@ pub mod image_lane;
 pub mod images;
 pub mod js;
 mod leak;
+pub mod local_engine;
 pub mod media;
 mod prompt_cache;
 mod provider_settings;

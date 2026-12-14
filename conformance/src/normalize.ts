@@ -8,6 +8,7 @@
  * never to hide a real behaviour difference. Each rule says why it exists.
  */
 import { createHash } from 'node:crypto';
+import { hostname, userInfo } from 'node:os';
 import * as decoding from 'lib0/decoding';
 import * as Y from 'yjs';
 
@@ -195,7 +196,7 @@ export interface NormalizeContext {
  * → fixed placeholders. They vary by run or machine and are not behaviour; an origin is replaced before its host.
  */
 export function runReplacements(run: { work: string; repo: string; providerUrl: string; backendOrigin: string; port: number; dbUrl: string }): Array<[string, string]> {
-  return [[run.work, '<work>'], [run.repo, '<repo>'], [run.providerUrl, '<provider>'], [run.backendOrigin, '<backend>'], [`127.0.0.1:${run.port}`, '<backend-host>'], [run.dbUrl, '<db>']];
+  return [[run.work, '<work>'], [run.repo, '<repo>'], [run.providerUrl, '<provider>'], [run.backendOrigin, '<backend>'], [`127.0.0.1:${run.port}`, '<backend-host>'], [run.dbUrl, '<db>'], [`${userInfo().username}@${hostname()}`, '<account>']];
 }
 
 const CLOCK_PATTERNS = RULES.patterns.filter((p) => p.name === 'long-date' || p.name === 'http-date');

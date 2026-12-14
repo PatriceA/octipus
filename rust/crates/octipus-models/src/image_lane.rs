@@ -259,6 +259,8 @@ async fn record<H: LaneHost>(
 }
 
 /// `generateImageWithLane(prompt, { n, aspect, references }, ctx)`.
+/// `egress` is the tool call's egress policy for image URLs a provider
+/// answers with (see [`ImageRequest::egress`]).
 ///
 /// # Errors
 /// [`LaneError`] as Node throws it.
@@ -269,6 +271,7 @@ pub async fn generate_with_lane<H: LaneHost>(
     aspect: ImageAspect,
     references: &[ImageData],
     ctx: &LaneContext,
+    egress: Option<crate::images::EgressCheck<'_>>,
 ) -> Result<GeneratedImages, LaneError> {
     let rows = candidates(host).await;
     if rows.is_empty() {
@@ -317,6 +320,7 @@ pub async fn generate_with_lane<H: LaneHost>(
             aspect,
             references,
             api_key: key.as_deref(),
+            egress,
         };
         match backend.generate(&request).await {
             Ok(result) => {

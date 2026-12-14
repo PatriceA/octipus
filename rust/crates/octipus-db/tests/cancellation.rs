@@ -234,7 +234,7 @@ fn unspawnable_removal_falls_back_to_reaper() {
 /// and disarming. Fake sleep records backoff without a wall-clock dependency.
 #[test]
 fn reaper_retry_budget_and_exit_status() {
-    for failures in [0, 1, 4, 5, -1] {
+    for failures in [0, 1, 59, 60, -1] {
         let scratch = tempfile::tempdir().unwrap();
         for (name, script) in [
             (
@@ -291,10 +291,13 @@ fn reaper_retry_probe() {
         return;
     }
     let status = reaper.fire().expect("reaper did not exit");
-    assert_eq!(status.code(), Some(i32::from(failures >= 5)));
+    assert_eq!(status.code(), Some(i32::from(failures >= 60)));
     let calls = std::fs::read_to_string(scratch.join("docker.calls")).unwrap();
     let calls: Vec<_> = calls.lines().collect();
-    assert_eq!(calls.len(), usize::try_from((failures + 1).min(5)).unwrap());
+    assert_eq!(
+        calls.len(),
+        usize::try_from((failures + 1).min(60)).unwrap()
+    );
     for call in calls {
         assert_eq!(call, format!("rm -f -v {name}"));
     }
@@ -305,7 +308,7 @@ fn reaper_retry_probe() {
         let sleeps = std::fs::read_to_string(sleeps).unwrap();
         assert_eq!(
             sleeps.lines().count(),
-            usize::try_from(failures.min(4)).unwrap()
+            usize::try_from(failures.min(59)).unwrap()
         );
         assert!(sleeps.lines().all(|seconds| seconds == "2"));
     }
@@ -357,16 +360,128 @@ fn kill_child_holding(kind: &str) {
     kill_group(&mut child);
     eprintln!("{kind} child killed; waiting for its reaper to remove {name}");
 
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while exists("container", &name) {
+    wait_for_removal(&name, &volumes);
+}
+
+fn wait_for_removal(name: &str, volumes: &[&str]) {
+    // Above the reaper's retry budget (60 tries, 2 s apart): concurrent gate
+    // runs stall the daemon well past 30 s.
+    let deadline = Instant::now() + Duration::from_mins(4);
+    // Container removal can become visible before its volume removal finishes.
+    // Wait for both within the same deadline; neither resource may leak.
+    while exists("container", name) || volumes.iter().any(|v| exists("volume", v)) {
         assert!(
             Instant::now() < deadline,
-            "{name} still exists 30 s after its run was killed"
+            "{name} or its volumes still exist 4 min after its run was killed"
         );
         std::thread::sleep(Duration::from_millis(250));
     }
     for v in volumes {
         assert!(!exists("volume", v), "volume {v} of {name} left behind");
+    }
+}
+
+/// Docker can stop listing a container before its anonymous volume disappears.
+/// Isolate a fake Docker in a child so real-Docker tests keep their own PATH.
+#[test]
+fn container_disappearance_does_not_skip_volume_cleanup() {
+    let scratch = tempfile::tempdir().unwrap();
+    let docker = scratch.path().join("docker");
+    std::fs::write(
+        &docker,
+        r#"#!/bin/sh
+case "$1:$2:$3" in
+  container:inspect:fixture-container) exit 1 ;;
+  volume:inspect:fixture-volume)
+    [ -e "$0.seen" ] && exit 1
+    : > "$0.seen"
+    exit 0 ;;
+  *) exit 42 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut paths = vec![scratch.path().to_path_buf()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "delayed_volume_cleanup_probe",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env("OCTIPUS_DELAYED_VOLUME_PROBE", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(docker.with_file_name("docker.seen").exists());
+}
+
+#[test]
+#[ignore = "isolated child of container_disappearance_does_not_skip_volume_cleanup"]
+fn delayed_volume_cleanup_probe() {
+    match std::env::var("OCTIPUS_DELAYED_VOLUME_PROBE").as_deref() {
+        Ok("1") => wait_for_removal("fixture-container", &["fixture-volume"]),
+        Ok("container-only") => wait_for_removal("fixture-container", &[]),
+        Ok("multiple-volumes") => {
+            wait_for_removal("fixture-container", &["already-gone", "late-volume"]);
+        }
+        _ => {}
+    }
+}
+
+/// A missing first volume must not hide a later live volume. Containers with
+/// no anonymous volumes must still be awaited. Fake Docker advances on probes,
+/// so neither case depends on daemon timing or shared process environment.
+#[test]
+fn cleanup_waits_for_container_and_every_anonymous_volume() {
+    for mode in ["container-only", "multiple-volumes"] {
+        let scratch = tempfile::tempdir().unwrap();
+        let docker = scratch.path().join("docker");
+        std::fs::write(
+            &docker,
+            r#"#!/bin/sh
+case "$1:$2:$3" in
+  container:inspect:fixture-container)
+    [ "$OCTIPUS_DELAYED_VOLUME_PROBE" = container-only ] || exit 1 ;;
+  volume:inspect:already-gone) exit 1 ;;
+  volume:inspect:late-volume) ;;
+  *) exit 42 ;;
+esac
+[ -e "$0.seen" ] && exit 1
+: > "$0.seen"
+exit 0
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut paths = vec![scratch.path().to_path_buf()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "delayed_volume_cleanup_probe",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .env("OCTIPUS_DELAYED_VOLUME_PROBE", mode)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{mode}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(docker.with_file_name("docker.seen").exists(), "{mode}");
     }
 }
 

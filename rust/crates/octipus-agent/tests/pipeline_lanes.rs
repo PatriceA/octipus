@@ -26,14 +26,16 @@ use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, EvidenceRequest, HumanField, PipelineEffects, PipelineManager, RunConfig,
-    StageResult, StageRun, StageSpec, VerifyRun, load_item_lanes,
+    Answer, Ask, AutonomyEnvironment, EvidenceRequest, HumanField, Notice, PipelineEffects,
+    PipelineManager, RunConfig, StageResult, StageRun, StageSpec, VerifyRun, load_item_lanes,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const USER: &str = "00000000-0000-4000-8000-0000000000b7";
 const SESSION: &str = "00000000-0000-4000-8000-0000000000d7";
+const OTHER_SESSION: &str = "00000000-0000-4000-8000-0000000000d8";
+const WORKSPACE: &str = "00000000-0000-4000-8000-0000000000e7";
 const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\", \"whatIDidNotCheck\": [\"load\"], \"confidence\": \"high\"}\n```";
 const QA_FAIL: &str =
     "```json\n{\"passed\": false, \"issues\": [\"broken\"], \"feedback\": \"no\"}\n```";
@@ -179,6 +181,13 @@ struct Log {
     busy_from: Option<Instant>,
     /// The Implement node row (status, input, output) as the decision rerun saw it.
     rerun_node: Option<(String, Option<String>, Option<String>)>,
+    /// Notifications delivered: `kind`, `title`, `body`.
+    notices: Vec<(String, String, String)>,
+    /// Session contexts the environment autonomy was resolved for.
+    autonomy_contexts: Vec<Value>,
+    /// `Stage:title`, the stage's token cap and its companion reservation
+    /// while it ran.
+    stage_caps: Vec<(String, Option<i32>, Option<i32>)>,
 }
 
 struct Fx {
@@ -325,6 +334,19 @@ impl Fx {
     async fn work(&self, run: StageRun) -> StageResult {
         if run.name == "Plan" {
             self.plan(&run.pipeline_id).await;
+            // Another supervised session of the goal takes the rest of its budget.
+            if let Some(cap) = self.meta["exhaustAfterPlan"].as_i64() {
+                sqlx::query(
+                    "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, status, token_cap)
+                     SELECT goal_id, gen_random_uuid(), $1::uuid, 'start_session', 'other', 'running', $2
+                       FROM companion_session_links LIMIT 1",
+                )
+                .bind(OTHER_SESSION)
+                .bind(i32::try_from(cap).unwrap())
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            }
             return StageResult::Reply {
                 output: "planned".into(),
                 raw: "planned".into(),
@@ -335,11 +357,51 @@ impl Fx {
         let title = run.item.as_ref().unwrap().1.clone();
         let item = self.item(&title).clone();
         let cwd = run.cwd.clone().map(std::path::PathBuf::from);
+        // The run itself spends the goal's budget in an item's stage.
+        if let Some(tokens) = self.meta["spendIn"][format!("{}:{title}", run.name)].as_i64() {
+            sqlx::query(
+                "INSERT INTO cost_log (user_id, session_id, workspace_id, model_name, input_tokens, output_tokens, total_cost)
+                 VALUES ($1::uuid, $2::uuid, $3::uuid, 'm', $4, 0, 0)",
+            )
+            .bind(USER)
+            .bind(SESSION)
+            .bind(WORKSPACE)
+            .bind(i32::try_from(tokens).unwrap())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+        if self.meta["companion"] == true {
+            let reserved: Option<i32> = sqlx::query_scalar(
+                "SELECT tokens FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+            )
+            .bind(&run.pipeline_id)
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap();
+            self.log.lock().unwrap().stage_caps.push((
+                format!("{}:{title}", run.name),
+                run.max_tokens,
+                reserved,
+            ));
+        }
         self.log
             .lock()
             .unwrap()
             .runs
             .push(format!("{}:{title}", run.name));
+        if run.name == "Implement" && self.meta["denyIn"].get(&title) == Some(&json!(true)) {
+            // A tool call the overnight profile refused during this stage.
+            sqlx::query(
+                "UPDATE pipelines SET metadata = jsonb_set(metadata, '{deniedRequests}',
+                   COALESCE(metadata->'deniedRequests', '[]'::jsonb) || $2::jsonb) WHERE id = $1::uuid",
+            )
+            .bind(&run.pipeline_id)
+            .bind(json!([{ "toolId": "shell", "action": "execute", "command": format!("deploy {title}"), "at": "t" }]).to_string())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
         match run.name.as_str() {
             "Implement" => {
                 {
@@ -505,6 +567,47 @@ impl Fx {
 }
 
 impl PipelineEffects for Fx {
+    /// `meta.autonomy`: the environment granting autonomy (`"error"`:
+    /// `executionEnvironmentFor` refuses); `meta.autonomyCalls` revokes it
+    /// after that many resolutions.
+    async fn pipeline_autonomy(
+        &self,
+        user_id: &str,
+        _workspace_id: Option<&str>,
+        context: &Value,
+    ) -> Result<Option<AutonomyEnvironment>, String> {
+        assert_eq!(user_id, USER);
+        let calls = {
+            let mut l = self.log.lock().unwrap();
+            l.autonomy_contexts.push(context.clone());
+            l.autonomy_contexts.len()
+        };
+        let env = &self.meta["autonomy"];
+        if env == "error" {
+            return Err("The default execution environment is disabled.".into());
+        }
+        if env.is_null()
+            || self.meta["autonomyCalls"]
+                .as_u64()
+                .is_some_and(|n| calls as u64 > n)
+        {
+            return Ok(None);
+        }
+        Ok(Some(AutonomyEnvironment {
+            id: env["id"].as_str().unwrap().into(),
+            name: env["name"].as_str().unwrap().into(),
+            revision: env["revision"].as_i64().unwrap(),
+        }))
+    }
+
+    async fn notify(&self, notice: Notice) {
+        self.log
+            .lock()
+            .unwrap()
+            .notices
+            .push((notice.kind.into(), notice.title, notice.body));
+    }
+
     async fn verify_command(&self, run: VerifyRun) -> String {
         self.log.lock().unwrap().verify_commands.push(run.command);
         "VERIFY COMMAND: exit 0".into()
@@ -754,6 +857,8 @@ fn config() -> RunConfig {
         max_retries: None,
         attended: None,
         default_token_budget: 0,
+        remote: false,
+        space: false,
     }
 }
 
@@ -2634,4 +2739,830 @@ fn concurrent_worktree_add_and_remove_do_not_race() {
     });
     let worktrees = sh(&git.repo, &["worktree", "list"]);
     assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
+}
+
+/// The overnight summary (`runGraphInner`'s `finally`): denials recorded
+/// while the run walked, lanes included, are posted once to the session and
+/// notified once, on the serial and the lane path alike; a run without the
+/// overnight profile posts nothing.
+#[tokio::test]
+async fn overnight_summary_reports_new_denials_on_serial_and_lane_paths() {
+    let (_pg, pool) = migrated().await;
+    let overnight = json!({ "repoPath": "/repo", "overnight": true });
+    for (label, extra, profile, expect) in [
+        ("serial", json!({}), overnight.clone(), true),
+        (
+            "lanes",
+            json!({ "maxParallelItems": 2 }),
+            overnight.clone(),
+            true,
+        ),
+        (
+            "daytime",
+            json!({ "maxParallelItems": 2 }),
+            json!({ "repoPath": "/repo" }),
+            false,
+        ),
+    ] {
+        sqlx::query("DELETE FROM pipelines")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM messages")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (_dir, git) = repo();
+        let mut meta = extra;
+        meta["denyIn"] = json!({ "A": true, "B": true });
+        meta["permissionProfile"] =
+            json!({ "profile": profile, "repoPath": "/repo", "approvedBy": USER });
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+        if label == "lanes" {
+            assert!(o.meta.get("laneHistory").is_some(), "{label} ran in lanes");
+        }
+        let notices = manager.effects().log.lock().unwrap().notices.clone();
+        let posted: Vec<(String, Value)> = sqlx::query_as::<_, (String, String)>(
+            "SELECT content, metadata::text FROM messages WHERE role = 'system' AND metadata->>'pipelineEvent' = 'overnight_summary'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(c, m)| (c, serde_json::from_str(&m).unwrap()))
+        .collect();
+        if !expect {
+            assert!(
+                notices.is_empty() && posted.is_empty(),
+                "{label}: {notices:?}"
+            );
+            continue;
+        }
+        assert_eq!(notices.len(), 1, "{label}: {notices:?}");
+        let (kind, title, body) = &notices[0];
+        assert_eq!(
+            (kind.as_str(), title.as_str()),
+            ("pipeline_summary", "Overnight pipeline summary")
+        );
+        assert!(
+            body.starts_with("This execution recorded 2 new denied requests. Pipeline status: completed. Historical total: 2.\n"),
+            "{label}: {body}"
+        );
+        assert!(
+            body.contains("- t — shell.execute: deploy A")
+                && body.contains("- t — shell.execute: deploy B")
+        );
+        assert_eq!(posted.len(), 1, "{label}");
+        assert_eq!(&posted[0].0, body);
+        assert_eq!(
+            posted[0].1,
+            json!({ "pipelineId": id, "pipelineEvent": "overnight_summary", "newDenialCount": 2, "totalDenialCount": 2 })
+        );
+    }
+}
+
+/// The approvals a walk signed off automatically: the node rows' approver,
+/// the chat messages and the run log entries.
+async fn auto_approvals(pool: &PgPool, id: &str) -> (Vec<Option<String>>, Vec<String>, Vec<Value>) {
+    let approvers: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT approved_by::text FROM pipeline_nodes WHERE pipeline_id = $1::uuid AND approved_at IS NOT NULL ORDER BY name",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let messages: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE metadata->>'pipelineId' = $1 AND metadata->>'pipelineEvent' = 'auto_approved' ORDER BY content",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT json_build_object('subject', subject, 'subjectId', subject_id, 'event', event, 'payload', payload)::text
+           FROM run_events WHERE run_id = $1::uuid AND subject IN ('pipeline', 'pipeline_node') ORDER BY seq",
+    )
+    .bind(SESSION)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    (
+        approvers,
+        messages,
+        events
+            .iter()
+            .map(|e| serde_json::from_str(e).unwrap())
+            .collect(),
+    )
+}
+
+async fn reset(pool: &PgPool) {
+    for table in [
+        "pipelines",
+        "messages",
+        "run_events",
+        "companion_actions",
+        "companion_goals",
+        "cost_log",
+        "agents",
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// `approvesUnattended` / `autoApproveNode` on both walker paths: an
+/// environment with pipeline autonomy or the owner's run profile with
+/// `autoApproveGates` signs the plan and every stage gate off without
+/// asking, records who granted it (node approver, chat, run log), and is
+/// re-resolved at every gate: a revoked environment or a profile approved by
+/// someone else asks again.
+#[tokio::test]
+async fn environment_and_profile_auto_approval_on_serial_and_lane_paths() {
+    let (_pg, pool) = migrated().await;
+    sqlx::query("UPDATE sessions SET context = $1::jsonb WHERE id = $2::uuid")
+        .bind(json!({ "executionEnvironmentId": "env-1", "projectPath": "/repo" }).to_string())
+        .bind(SESSION)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Review asks for sign-off from the start, on the serial path too (its
+    // walker reads the node rows once, before `Fx::plan` could set them).
+    sqlx::raw_sql(
+        "CREATE FUNCTION gate_review() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN IF NEW.name = 'Review' THEN NEW.requires_approval := true; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER gate_review BEFORE INSERT ON pipeline_nodes FOR EACH ROW EXECUTE FUNCTION gate_review();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let env = json!({ "id": "env-1", "name": "Workstation", "revision": 3 });
+    let own = json!({ "profile": { "autoApproveGates": true }, "approvedBy": USER });
+    let foreign = json!({ "profile": { "autoApproveGates": true },
+                          "approvedBy": "00000000-0000-4000-8000-0000000000ff" });
+    for (label, extra, grant) in [
+        (
+            "serial env",
+            json!({ "autonomy": env }),
+            Some("environment"),
+        ),
+        (
+            "lanes env",
+            json!({ "autonomy": env, "maxParallelItems": 2 }),
+            Some("environment"),
+        ),
+        (
+            "serial profile",
+            json!({ "permissionProfile": own }),
+            Some("profile"),
+        ),
+        (
+            "lanes profile",
+            json!({ "permissionProfile": own, "maxParallelItems": 2 }),
+            Some("profile"),
+        ),
+        (
+            "foreign profile",
+            json!({ "permissionProfile": foreign, "maxParallelItems": 2 }),
+            None,
+        ),
+        // A shared-space run never consults the owner's environments.
+        (
+            "serial space env",
+            json!({ "autonomy": env, "space": true }),
+            None,
+        ),
+        (
+            "lanes space env",
+            json!({ "autonomy": env, "space": true, "maxParallelItems": 2 }),
+            None,
+        ),
+        // Granted when the run starts, revoked before its first gate.
+        (
+            "revoked env",
+            json!({ "autonomy": env, "autonomyCalls": 1, "maxParallelItems": 2 }),
+            None,
+        ),
+    ] {
+        reset(&pool).await;
+        let (_dir, git) = repo();
+        let mut meta = extra;
+        // The profile only holds for a walk started under it (Node's
+        // `approvedRunGates`): its first plan approval goes unanswered and
+        // the resume runs under the profile `Fx::plan` stored.
+        let profiled = meta.get("permissionProfile").is_some();
+        if profiled {
+            meta["planExpires"] = json!(1);
+        }
+        let mut specs = specs(&["Implement", "Review", "QA"]);
+        specs[1].requires_approval = true;
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let space = meta.get("space").is_some();
+        let cfg = RunConfig { space, ..config() };
+        let manager = Arc::new(PipelineManager::new(
+            pool.clone(),
+            Fx::new(&pool, git, items, meta.clone()),
+        ));
+        let (id, _) = manager.create_and_run(&cfg, &specs, |_| {}).await.unwrap();
+        if profiled {
+            assert_eq!(outcome(&pool, &id).await.status, "paused", "{label}");
+            manager
+                .resume(&cfg, &id, &specs, None, false)
+                .await
+                .unwrap();
+        }
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+        assert!(o.items.values().all(|s| s == "done"), "{label}");
+        if label.starts_with("lanes") {
+            assert_eq!(lane_peak(&o.history), 2, "{label}: {:?}", o.history);
+        }
+        let (approvers, messages, events) = auto_approvals(&pool, &id).await;
+        let log = manager.effects().log.lock().unwrap();
+        let unanswered = usize::from(profiled);
+        if space {
+            assert!(log.autonomy_contexts.is_empty(), "{label}");
+        }
+        let Some(grant) = grant else {
+            assert_eq!(log.plan_asks, 1 + unanswered, "{label}");
+            assert_eq!(
+                log.step_asks,
+                HashMap::from([("A".into(), 1), ("B".into(), 1)]),
+                "{label}"
+            );
+            assert!(messages.is_empty(), "{label}: {messages:?}");
+            continue;
+        };
+        assert_eq!(log.plan_asks, unanswered, "{label}");
+        assert!(log.step_asks.is_empty(), "{label}: {:?}", log.step_asks);
+        // Plan sign-off plus one Review gate per item, each by the owner.
+        assert_eq!(messages.len(), 3, "{label}: {messages:?}");
+        assert!(
+            approvers.len() >= 2 && approvers.iter().all(|a| a.as_deref() == Some(USER)),
+            "{label}: {approvers:?}"
+        );
+        let gate_events: Vec<&Value> = events
+            .iter()
+            .filter(|e| e["subject"] == "pipeline_node")
+            .collect();
+        assert_eq!(gate_events.len(), 3, "{label}: {events:?}");
+        for e in &gate_events {
+            assert_eq!(e["payload"]["decision"], "auto_approved");
+            assert_eq!(e["payload"]["kind"], "gate_approval");
+            assert_eq!(e["payload"]["pipelineId"], json!(id));
+        }
+        if grant == "environment" {
+            let source = "environment Workstation (env-1, revision 3)";
+            assert!(messages.contains(&format!("Approved the plan (2 items) automatically under the owner’s saved {source} policy. Tool execution still checks the current environment and explicit denials.")), "{label}: {messages:?}");
+            assert!(messages.contains(&format!("Approved \"Review\" automatically under the owner’s saved {source} policy. Tool execution still checks the current environment and explicit denials.")), "{label}: {messages:?}");
+            assert!(
+                gate_events
+                    .iter()
+                    .all(|e| e["payload"]["environmentId"] == "env-1"
+                        && e["payload"]["environmentRevision"] == 3
+                        && e["payload"]["approvedBy"] == USER)
+            );
+            let run_event: Vec<&Value> = events
+                .iter()
+                .filter(|e| e["subject"] == "pipeline")
+                .collect();
+            assert_eq!(run_event.len(), 1, "{label}: {events:?}");
+            assert_eq!(
+                run_event[0]["payload"],
+                json!({ "source": "execution-environment", "environmentId": "env-1", "revision": 3, "approvedBy": USER })
+            );
+            // Resolved from the session's current context at every gate.
+            assert!(log.autonomy_contexts.len() >= 4, "{label}");
+            assert!(
+                log.autonomy_contexts
+                    .iter()
+                    .all(|c| c["executionEnvironmentId"] == "env-1")
+            );
+        } else {
+            assert!(messages.contains(&format!("Approved \"Review\" under the permission profile approved by {USER}. Commands remain limited to that profile.")), "{label}: {messages:?}");
+            assert!(
+                gate_events
+                    .iter()
+                    .all(|e| e["payload"].get("environmentId").is_none())
+            );
+        }
+    }
+}
+
+/// `executionEnvironmentFor` refusing (a removed or disabled environment)
+/// fails the walk before any stage runs, as Node's throw does.
+#[tokio::test]
+async fn environment_refusal_stops_the_walk_before_any_stage() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let fx = Fx::new(
+        &pool,
+        git,
+        vec![item("A", lane(&["a"]))],
+        json!({ "autonomy": "error" }),
+    );
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    let err = manager
+        .create_and_run(&config(), &specs(&["Implement", "QA"]), |_| {})
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("default execution environment is disabled"),
+        "{err}"
+    );
+    assert!(manager.effects().log.lock().unwrap().runs.is_empty());
+}
+
+async fn supervise(pool: &PgPool, budget: Option<i32>) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO workspaces (id, user_id, kind, name, slug, files_dir) VALUES ('{WORKSPACE}', '{USER}', 'personal', 'W', 'w', '/w')
+           ON CONFLICT DO NOTHING;
+         UPDATE sessions SET workspace_id = '{WORKSPACE}' WHERE id = '{SESSION}';
+         INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+           VALUES ('{OTHER_SESSION}', '{USER}', '{WORKSPACE}', 'api', 'other') ON CONFLICT DO NOTHING;"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH g AS (INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome,
+                      acceptance_criteria, state, token_budget)
+                    VALUES ($1::uuid, $2::uuid, gen_random_uuid(), 't', 'r', 'o', '[]', 'active', $4) RETURNING id)
+         INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) SELECT id, $3::uuid, 'work', 'owner' FROM g",
+    )
+    .bind(USER)
+    .bind(WORKSPACE)
+    .bind(SESSION)
+    .bind(budget)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// `reserveCompanionStage` on both walker paths: a run whose session a goal
+/// owns with an explicit budget runs each stage on what is left of it (less
+/// other supervised sessions' running caps, never more than the stage's own
+/// `maxTokens`), releases the slice when the stage ends, and pauses at the
+/// stage with its checkpoint kept when under 1000 tokens are left. A goal
+/// without a budget, or no owning goal, leaves the stage's own cap alone.
+#[tokio::test]
+async fn companion_stage_budgets_on_serial_and_lane_paths() {
+    let (_pg, pool) = migrated().await;
+    for lanes in [false, true] {
+        let label = if lanes { "lanes" } else { "serial" };
+        let par = if lanes { json!(2) } else { json!(1) };
+        // An explicit budget: every stage gets what is left, capped by its own maxTokens.
+        reset(&pool).await;
+        supervise(&pool, Some(50_000)).await;
+        let (_dir, git) = repo();
+        let mut budgeted = specs(&["Implement", "QA"]);
+        budgeted[2].max_tokens = Some(2_000);
+        let fx = Fx::new(
+            &pool,
+            git,
+            vec![item("A", lane(&["a"])), item("B", lane(&["b"]))],
+            json!({ "companion": true, "maxParallelItems": par }),
+        );
+        let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+        let mut cfg = config();
+        cfg.workspace_id = Some(WORKSPACE.into());
+        let (id, _) = manager
+            .create_and_run(&cfg, &budgeted, |_| {})
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+        let caps = manager.effects().log.lock().unwrap().stage_caps.clone();
+        assert_eq!(caps.len(), 4, "{label}: {caps:?}");
+        for (stage, max, reserved) in &caps {
+            let want = if stage.starts_with("QA") {
+                2_000
+            } else {
+                50_000
+            };
+            assert_eq!(*max, Some(want), "{label}: {stage}");
+            // One reservation row per pipeline (Node's
+            // releaseCompanionStage(pipeline.id)): concurrent lane stages
+            // overwrite or release each other's row, so only the serial
+            // walk's snapshot is exact.
+            if !lanes {
+                assert_eq!(*reserved, Some(want), "{label}: {stage}");
+            }
+        }
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM companion_stage_reservations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "{label}: reservations released");
+
+        // Spend while the goal owned the session counts: cost log rows (net
+        // of cached input) and agents without one; usage before the link
+        // and another goal's do not.
+        reset(&pool).await;
+        supervise(&pool, Some(60_000)).await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO cost_log (user_id, session_id, workspace_id, model_name, input_tokens, output_tokens, cached_input_tokens, total_cost, created_at) VALUES
+               ('{USER}', '{SESSION}', '{WORKSPACE}', 'm', 9000, 1500, 500, 0, now()),
+               ('{USER}', '{SESSION}', '{WORKSPACE}', 'm', 7000, 0, 0, 0, now() - interval '1 day');
+             INSERT INTO agents (id, session_id, user_id, workspace_id, role, status, total_tokens, billable_tokens)
+               VALUES ('spent-agent', '{SESSION}', '{USER}', '{WORKSPACE}', 'general', 'completed', 9000, 5000);"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE companion_session_links SET created_at = now() - interval '1 hour'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (_dir, git) = repo();
+        let fx = Fx::new(
+            &pool,
+            git,
+            vec![item("A", lane(&["a"]))],
+            json!({ "companion": true, "maxParallelItems": par }),
+        );
+        let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+        let (id, _) = manager
+            .create_and_run(&cfg, &specs(&["Implement", "QA"]), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(outcome(&pool, &id).await.status, "completed", "{label}");
+        let caps = manager.effects().log.lock().unwrap().stage_caps.clone();
+        assert_eq!(
+            caps[0],
+            ("Implement:A".to_owned(), Some(45_000), Some(45_000)),
+            "{label}"
+        );
+
+        // Exhausted after planning: the first item stage pauses the run.
+        reset(&pool).await;
+        supervise(&pool, Some(10_500)).await;
+        let (_dir, git) = repo();
+        let fx = Fx::new(
+            &pool,
+            git,
+            vec![item("A", lane(&["a"])), item("B", lane(&["b"]))],
+            json!({ "companion": true, "maxParallelItems": par, "exhaustAfterPlan": 10_000 }),
+        );
+        let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+        let (id, _) = manager
+            .create_and_run(&cfg, &specs(&["Implement", "QA"]), |_| {})
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "{label}: {}", o.summary);
+        assert_eq!(
+            o.summary,
+            "Explicit supervised goal token budget is reserved or exhausted; checkpoint preserved.",
+            "{label}"
+        );
+        assert!(
+            manager.effects().log.lock().unwrap().stage_caps.is_empty(),
+            "{label}: no item stage ran"
+        );
+        let pending: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pipeline_nodes WHERE pipeline_id = $1::uuid AND name = 'Implement' AND status = 'pending'",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(pending, 1, "{label}: Implement waits");
+
+        // Spent by A's Implement: the next node boundary pauses the whole
+        // run (in a lane too), before A's QA, and logs it.
+        reset(&pool).await;
+        supervise(&pool, Some(20_000)).await;
+        sqlx::query("UPDATE companion_session_links SET created_at = now() - interval '1 hour'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (_dir, git) = repo();
+        let fx = Fx::new(
+            &pool,
+            git,
+            vec![item("A", lane(&["a"])), item("B", lane(&["b"]))],
+            json!({ "companion": true, "maxParallelItems": par, "spendIn": { "Implement:A": 19_500 } }),
+        );
+        let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+        let (id, _) = manager
+            .create_and_run(&cfg, &specs(&["Implement", "QA"]), |_| {})
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(
+            (o.status.as_str(), o.summary.as_str()),
+            (
+                "paused",
+                "Explicit supervised goal token budget exhausted. Checkpoint preserved; update the goal budget to continue."
+            ),
+            "{label}"
+        );
+        let ran: Vec<String> = manager
+            .effects()
+            .log
+            .lock()
+            .unwrap()
+            .stage_caps
+            .iter()
+            .map(|c| c.0.clone())
+            .collect();
+        assert!(
+            ran.contains(&"Implement:A".to_owned()) && !ran.contains(&"QA:A".to_owned()),
+            "{label}: {ran:?}"
+        );
+        let logged: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM run_events WHERE subject = 'pipeline' AND event = 'budget_exhausted' AND subject_id = $1",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(logged >= 1, "{label}");
+
+        // No explicit budget: the stage keeps its own cap; nothing is reserved.
+        reset(&pool).await;
+        supervise(&pool, None).await;
+        let (_dir, git) = repo();
+        let fx = Fx::new(
+            &pool,
+            git,
+            vec![item("A", lane(&["a"])), item("B", lane(&["b"]))],
+            json!({ "companion": true, "maxParallelItems": par }),
+        );
+        let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+        let (id, _) = manager
+            .create_and_run(&cfg, &budgeted, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(outcome(&pool, &id).await.status, "completed", "{label}");
+        for (stage, max, reserved) in manager.effects().log.lock().unwrap().stage_caps.clone() {
+            let want = stage.starts_with("QA").then_some(2_000);
+            assert_eq!((max, reserved), (want, None), "{label}: {stage}");
+        }
+    }
+}
+
+// Node's scheduling.ts reserves against a real workspace lock. Keep these
+// database cases separate from walker scheduling so exact budget boundaries
+// and competing reservations cannot hide behind scripted stage effects.
+async fn reservation_pipeline(pool: &PgPool) -> String {
+    sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type, status, metadata)
+         VALUES ('reservation-test', $1::uuid, $2::uuid, $3::uuid, 'budget', 'lanes', 'running', '{}')
+         RETURNING id::text",
+    )
+    .bind(SESSION)
+    .bind(USER)
+    .bind(WORKSPACE)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn companion_reservation_boundaries_and_replacement() {
+    use octipus_agent::companion_stage::{self, StageReservation};
+    let (_pg, pool) = migrated().await;
+    supervise(&pool, Some(1000)).await;
+    let id = reservation_pipeline(&pool).await;
+    for (budget, requested, expected) in [
+        (Some(999), None, StageReservation::Wait),
+        (Some(1000), None, StageReservation::Cap(1000)),
+        (Some(1001), Some(1000), StageReservation::Cap(1000)),
+        (Some(1000), Some(999), StageReservation::Wait),
+        (Some(1000), Some(0), StageReservation::Wait),
+        (Some(1000), Some(-1), StageReservation::Wait),
+        (Some(1000), Some(i64::MIN), StageReservation::Wait),
+        (
+            Some(1_000_000_000),
+            Some(i64::MAX),
+            StageReservation::Cap(1_000_000_000),
+        ),
+        (None, Some(1000), StageReservation::None),
+    ] {
+        companion_stage::release(&pool, &id).await.unwrap();
+        sqlx::query("UPDATE companion_goals SET token_budget = $1")
+            .bind(budget)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            companion_stage::reserve(&pool, &id, requested)
+                .await
+                .unwrap(),
+            expected,
+            "budget={budget:?}, requested={requested:?}"
+        );
+        let stored: Option<i32> = sqlx::query_scalar(
+            "SELECT tokens FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            stored.map(i64::from),
+            match expected {
+                StageReservation::Cap(cap) => Some(cap),
+                _ => None,
+            }
+        );
+        assert_eq!(
+            companion_stage::exhausted(&pool, &id).await.unwrap(),
+            budget.is_some_and(|budget| budget < 1000)
+        );
+    }
+    // Invalid stored caps are rejected by the same DB contract Node uses.
+    for invalid in [0_i32, -1, 1_000_000_001, i32::MAX] {
+        let error = sqlx::query("UPDATE companion_goals SET token_budget = $1")
+            .bind(invalid)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.as_database_error().unwrap().code().as_deref(),
+            Some("23514")
+        );
+        let budget: Option<i32> = sqlx::query_scalar("SELECT token_budget FROM companion_goals")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            budget, None,
+            "failed writes must not replace the previous cap"
+        );
+    }
+    sqlx::query("UPDATE companion_goals SET token_budget = 5000")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(4000))
+            .await
+            .unwrap(),
+        StageReservation::Cap(4000)
+    );
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(3000))
+            .await
+            .unwrap(),
+        StageReservation::Cap(3000),
+        "replacement excludes its own previous reservation"
+    );
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(999))
+            .await
+            .unwrap(),
+        StageReservation::Wait
+    );
+    let held: i32 = sqlx::query_scalar(
+        "SELECT tokens FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        held, 3000,
+        "a refused replacement rolls back, matching Node"
+    );
+    companion_stage::release(&pool, &id).await.unwrap();
+    companion_stage::release(&pool, &id).await.unwrap();
+}
+
+#[tokio::test]
+async fn companion_reservation_concurrent_pipelines_share_budget() {
+    use octipus_agent::companion_stage::{self, StageReservation};
+    let (_pg, pool) = migrated().await;
+    supervise(&pool, Some(10000)).await;
+    let first = reservation_pipeline(&pool).await;
+    let second = reservation_pipeline(&pool).await;
+    let (a, b) = tokio::join!(
+        companion_stage::reserve(&pool, &first, Some(7000)),
+        companion_stage::reserve(&pool, &second, Some(7000)),
+    );
+    let mut caps = [a.unwrap(), b.unwrap()].map(|r| match r {
+        StageReservation::Cap(cap) => cap,
+        other => panic!("expected both reservations, got {other:?}"),
+    });
+    caps.sort_unstable();
+    assert_eq!(
+        caps,
+        [3000, 7000],
+        "workspace lock prevents over-reservation"
+    );
+    let total: i64 =
+        sqlx::query_scalar("SELECT sum(tokens)::bigint FROM companion_stage_reservations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(total, 10000);
+    companion_stage::release(&pool, &first).await.unwrap();
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+    )
+    .bind(&second)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 1, "release is pipeline-scoped");
+    companion_stage::release(&pool, &second).await.unwrap();
+
+    let started = Instant::now();
+    for _ in 0..50 {
+        assert_eq!(
+            companion_stage::reserve(&pool, &first, Some(1000))
+                .await
+                .unwrap(),
+            StageReservation::Cap(1000)
+        );
+        companion_stage::release(&pool, &first).await.unwrap();
+    }
+    eprintln!(
+        "50 isolated reserve/release transactions: {:?} (observational)",
+        started.elapsed()
+    );
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM companion_stage_reservations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn companion_reservation_rechecks_live_ownership_and_scope() {
+    use octipus_agent::companion_stage::{self, StageReservation};
+    let (_pg, pool) = migrated().await;
+    supervise(&pool, Some(10000)).await;
+    let id = reservation_pipeline(&pool).await;
+    let other = reservation_pipeline(&pool).await;
+    for change in [
+        "UPDATE companion_session_links SET active = false",
+        "UPDATE companion_session_links SET ownership = 'observer'",
+        "UPDATE companion_session_links SET session_id = '00000000-0000-4000-8000-0000000000d8'",
+        "UPDATE companion_goals SET state = 'completed'",
+        "UPDATE pipelines SET workspace_id = NULL",
+    ] {
+        sqlx::query("UPDATE companion_session_links SET active = true, ownership = 'owner', session_id = $1::uuid")
+            .bind(SESSION).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE companion_goals SET state = 'active'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE pipelines SET workspace_id = $1::uuid")
+            .bind(WORKSPACE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            companion_stage::reserve(&pool, &id, Some(1000))
+                .await
+                .unwrap(),
+            StageReservation::Cap(1000)
+        );
+        companion_stage::release(&pool, &id).await.unwrap();
+        sqlx::raw_sql(change).execute(&pool).await.unwrap();
+        assert_eq!(
+            companion_stage::reserve(&pool, &id, Some(1000))
+                .await
+                .unwrap(),
+            StageReservation::None,
+            "{change}"
+        );
+        assert!(
+            !companion_stage::exhausted(&pool, &id).await.unwrap(),
+            "{change}"
+        );
+    }
+    sqlx::query("UPDATE pipelines SET workspace_id = $1::uuid")
+        .bind(WORKSPACE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE companion_session_links SET pipeline_id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        companion_stage::reserve(&pool, &other, Some(1000))
+            .await
+            .unwrap(),
+        StageReservation::None,
+        "pipeline-bound ownership cannot cross pipelines"
+    );
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(1000))
+            .await
+            .unwrap(),
+        StageReservation::Cap(1000)
+    );
+    companion_stage::release(&pool, &id).await.unwrap();
 }

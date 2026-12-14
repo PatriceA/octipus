@@ -57,7 +57,11 @@ const BIND_HELPER: &str = "function __octiBind(id, ev, fn) {
 }";
 
 /// `s.replace(re /g, fn)`: `f` gets the match and its capture groups.
-fn replace_all(re: &Regex, s: &str, mut f: impl FnMut(&str, &[Option<&str>]) -> String) -> String {
+pub(crate) fn replace_all(
+    re: &Regex,
+    s: &str,
+    mut f: impl FnMut(&str, &[Option<&str>]) -> String,
+) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last = 0;
     for m in re.find_iter(s) {
@@ -74,7 +78,7 @@ fn replace_all(re: &Regex, s: &str, mut f: impl FnMut(&str, &[Option<&str>]) -> 
 /// `String(value)` for a JSON value. Fails where JavaScript throws: an
 /// object with an own `toString` key (a JSON value is never callable, and the
 /// inherited `valueOf` returns the object), also inside arrays.
-fn js_string(v: &Value) -> Result<String> {
+pub(crate) fn js_string(v: &Value) -> Result<String> {
     Ok(match v {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
@@ -287,7 +291,7 @@ pub fn extract_interactive_script(html: &str) -> ExtractedScript {
 }
 
 /// `Number(part)` as an index of an array of `len` elements.
-fn array_index(part: &str, len: usize) -> Option<usize> {
+pub(crate) fn array_index(part: &str, len: usize) -> Option<usize> {
     let n = js::string_to_number(part)?;
     // Any integral value below `len` is exact in f64 (len < 2^53).
     #[allow(
@@ -305,7 +309,7 @@ fn array_index(part: &str, len: usize) -> Option<usize> {
 /// ponytail: own properties only. Node also reaches `Object.prototype`
 /// (`{{data.x.constructor}}` renders `function Object() { [native code] }`);
 /// emulate it when a template is seen relying on that.
-fn resolve_path<'a>(root: &'a Value, expr: &str) -> Option<&'a Value> {
+pub(crate) fn resolve_path<'a>(root: &'a Value, expr: &str) -> Option<&'a Value> {
     let mut cur = root;
     for part in expr.split('.').map(js::trim).filter(|p| !p.is_empty()) {
         cur = match cur {

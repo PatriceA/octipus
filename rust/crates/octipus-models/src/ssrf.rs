@@ -280,15 +280,17 @@ fn io_kind(err: &reqwest::Error) -> Option<io::ErrorKind> {
 
 /// The message Node throws for a failed hop: undici's `fetch` (no `pin`)
 /// says "fetch failed" for every network error; `node:http` names it.
-fn network_error(url: &Url, pin: Option<IpAddr>, e: &reqwest::Error) -> String {
-    match (pin, io_kind(e)) {
+/// The URL is stripped from reqwest's text: its query may carry a
+/// signature or key, and callers log this message.
+fn network_error(url: &Url, pin: Option<IpAddr>, e: reqwest::Error) -> String {
+    match (pin, io_kind(&e)) {
         (None, _) => "fetch failed".into(),
         (Some(ip), Some(io::ErrorKind::ConnectionRefused)) => format!(
             "connect ECONNREFUSED {ip}:{}",
             url.port_or_known_default().unwrap_or_default()
         ),
         // ponytail: other node:http errors (TLS, resets) keep reqwest's text.
-        (Some(_), _) => e.to_string(),
+        (Some(_), _) => e.without_url().to_string(),
     }
 }
 
@@ -329,7 +331,7 @@ async fn hop(url: &Url, pin: Option<IpAddr>, req: &Request) -> Result<reqwest::R
     if let Some(body) = &req.body {
         rb = rb.body(body.clone());
     }
-    rb.send().await.map_err(|e| network_error(url, pin, &e))
+    rb.send().await.map_err(|e| network_error(url, pin, e))
 }
 
 /// `fetchGuarded(url, init)` with `redirect` left at its default: each hop
@@ -352,12 +354,15 @@ where
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
     let (res, parsed, pin) =
-        guarded_hops(url, req, max_redirects, resolve, is_private_ip, &|_| Ok(())).await?;
+        guarded_hops(url, req, max_redirects, resolve, is_private_ip, &|_, _| {
+            Ok(())
+        })
+        .await?;
     let status = res.status().as_u16();
     let bytes = res
         .bytes()
         .await
-        .map_err(|e| network_error(&parsed, pin, &e))?;
+        .map_err(|e| network_error(&parsed, pin, e))?;
     Ok(Response {
         status,
         body: body_text(&bytes),
@@ -379,13 +384,18 @@ where
     R: Fn(String) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-    fetch_guarded_response_with(url, req, max_redirects, resolve, is_private_ip, &|_| Ok(())).await
+    fetch_guarded_response_with(url, req, max_redirects, resolve, is_private_ip, &|_, _| {
+        Ok(())
+    })
+    .await
 }
 
 /// [`fetch_guarded_response`] with the private-address test given (see
-/// [`validate_external_url_with`]) and `check` run on every hop's URL before
-/// it is resolved, as `fetchGuarded` runs the egress policy on each redirect
-/// hop: an `Err` ends the fetch with that message.
+/// [`validate_external_url_with`]) and `check` run twice on every hop, as
+/// `fetchGuarded` runs the egress policy on each redirect hop: with `None`
+/// before the name is resolved (`precheckEgressUrl`), then with the vetted
+/// addresses the hop is pinned to (`enforceEgressForUrl`). An `Err` ends the
+/// fetch with that message.
 ///
 /// # Errors
 /// As [`fetch_guarded`], before the body is read.
@@ -408,8 +418,12 @@ where
     )
 }
 
-/// A caller's judgement of one hop's URL (the egress policy).
-pub type HopCheck<'a> = dyn Fn(&str) -> Result<(), String> + Sync + 'a;
+/// A caller's judgement of one hop (the egress policy): called with `None`
+/// before the name is looked up (`precheckEgressName`, so a name the policy
+/// refuses is never resolved), then with the addresses the hop will connect
+/// to. Judging the same addresses the connection is pinned to leaves no
+/// second lookup a rebinding name could answer differently.
+pub type HopCheck<'a> = dyn Fn(&str, Option<&[IpAddr]>) -> Result<(), String> + Sync + 'a;
 
 /// The hops of [`fetch_guarded`]: the final response, its URL and pin.
 async fn guarded_hops<R, F>(
@@ -427,10 +441,25 @@ where
     let mut url = url.to_owned();
     let mut left = max_redirects;
     loop {
-        check(&url)?;
-        let addresses = validate_external_url_with(&url, resolve, is_private_ip)
-            .await
-            .map_err(|reason| format!("URL blocked (SSRF guard): {reason}"))?;
+        check(&url, None)?;
+        // One lookup per hop, shared by the egress check, the SSRF guard and the pin.
+        let resolved = match Url::parse(&url).ok().as_ref().and_then(Url::host) {
+            Some(Host::Domain(d)) => Some(resolve(d.to_lowercase()).await.unwrap_or_default()),
+            Some(Host::Ipv4(v4)) => Some(vec![IpAddr::V4(v4)]),
+            Some(Host::Ipv6(v6)) => Some(vec![IpAddr::V6(v6)]),
+            None => None,
+        };
+        if let Some(addresses) = &resolved {
+            check(&url, Some(addresses))?;
+        }
+        let cached = resolved.unwrap_or_default();
+        let addresses = validate_external_url_with(
+            &url,
+            &|_| std::future::ready(Ok(cached.clone())),
+            is_private_ip,
+        )
+        .await
+        .map_err(|reason| format!("URL blocked (SSRF guard): {reason}"))?;
         let parsed = Url::parse(&url).map_err(|_| "Invalid URL".to_owned())?;
         let pin = addresses.first().copied();
         let res = hop(&parsed, pin, req).await?;
@@ -624,7 +653,7 @@ mod tests {
             body: None,
         };
         let start = format!("http://allowed.test:{port}/start");
-        let deny = |hop: &str| {
+        let deny = |hop: &str, _: Option<&[IpAddr]>| {
             if Url::parse(hop)
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_owned))
@@ -643,11 +672,86 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 1, "denied hop was requested");
 
         // Control: without the refusal the same redirect is followed.
-        let res = fetch_guarded_response_with(&start, &get, 5, &loopback, |_| false, &|_| Ok(()))
+        let res =
+            fetch_guarded_response_with(&start, &get, 5, &loopback, |_| false, &|_, _| Ok(()))
+                .await
+                .unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+    }
+
+    /// A failed pinned hop reports reqwest's error without the URL: a signed
+    /// image URL's query must not reach the "Image download refused" log.
+    #[tokio::test]
+    async fn pinned_network_error_omits_the_signed_url() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Accept and hang up without a response: not ECONNREFUSED, so the
+        // error is reqwest's own text.
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                drop(sock);
+            }
+        });
+        let loopback = |_: String| async { Ok(vec![ip("127.0.0.1")]) };
+        let get = Request {
+            method: "GET".into(),
+            headers: Vec::new(),
+            body: None,
+        };
+        let url = format!("http://image.test:{port}/image.png?signature=REDACTION_PROBE");
+        let err = fetch_guarded_response_with(&url, &get, 5, &loopback, |_| false, &|_, _| Ok(()))
+            .await
+            .expect_err("hang-up must fail");
+        assert!(!err.contains("REDACTION_PROBE"), "signature leaked: {err}");
+        assert!(!err.contains("image.test"), "URL leaked: {err}");
+    }
+
+    /// A rebinding name answers each lookup differently: the hop is judged,
+    /// guarded and pinned on one answer, never on a second.
+    #[tokio::test]
+    async fn one_lookup_per_hop_feeds_check_guard_and_pin() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .await;
+            }
+        });
+        let lookups = AtomicUsize::new(0);
+        // First answer the approved loopback, then an address the policy refuses.
+        let rebinding = |_: String| {
+            let first = lookups.fetch_add(1, Ordering::SeqCst) == 0;
+            async move { Ok(vec![ip(if first { "127.0.0.1" } else { "192.0.2.1" })]) }
+        };
+        let only_loopback = |_: &str, addresses: Option<&[IpAddr]>| {
+            // `None` is the name-only precheck before the lookup.
+            if addresses.is_none() || addresses == Some(&[ip("127.0.0.1")][..]) {
+                Ok(())
+            } else {
+                Err(format!("refused {addresses:?}"))
+            }
+        };
+        let get = Request {
+            method: "GET".into(),
+            headers: Vec::new(),
+            body: None,
+        };
+        let url = format!("http://rebind.test:{port}/");
+        let res = fetch_guarded_response_with(&url, &get, 5, &rebinding, |_| false, &only_loopback)
             .await
             .unwrap();
         assert_eq!(res.status().as_u16(), 200);
-        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(lookups.load(Ordering::SeqCst), 1, "one lookup per hop");
     }
 
     async fn none(_: String) -> io::Result<Vec<IpAddr>> {

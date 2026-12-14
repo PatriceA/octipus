@@ -1,0 +1,56 @@
+{
+  "name": "signing-fixture",
+  "version": "1.2.3",
+  "apiVersion": "1.3.0",
+  "title": "Signing fixture",
+  "description": "A plugin package for the Rust signing golden tests.",
+  "server": { "command": "node", "args": ["server.mjs"] },
+  "tools": {
+    "zeta": { "effect": "external", "description": "Calls out" },
+    "hello": { "effect": "read", "description": "Greet" },
+    "record": { "effect": "write", "description": "Record something" }
+  },
+  "host": ["store:read", "notes:read"],
+  "network": ["b.example.com", "a.example.com"],
+  "secrets": [{ "key": "TOKEN", "label": "API token" }],
+  "settings": [{ "key": "mode", "type": "text", "label": "Mode" }],
+  "store": { "quotaBytes": 2048 },
+  "commands": [
+    { "name": "greet", "tool": "hello", "description": "Say hello", "input": { "text": "$args", "loud": true } }
+  ],
+  "schedules": [
+    { "id": "tick", "cron": "* * * * *", "tool": "hello", "input": { "z": 1, "a": "tick" } },
+    { "id": "a-tick", "cron": "0 * * * *", "tool": "record" }
+  ],
+  "events": [
+    { "on": "chat.response", "tool": "hello" },
+    { "on": "chat.response", "tool": "record" }
+  ],
+  "prompt": { "file": "prompt.md", "roles": ["general", "coding"] },
+  "context": { "tool": "hello" },
+  "roles": [
+    {
+      "id": "translator",
+      "displayName": "Translator",
+      "description": "translate documents between languages",
+      "prompt": "roles/translator.md",
+      "tools": ["notes", "knowledge"],
+      "coreTools": ["notes"],
+      "lane": "everyday",
+      "spawns": [],
+      "criticalRules": ["second rule", "first rule"],
+      "limits": { "maxTokens": 20000 }
+    }
+  ],
+  "ui": { "pages": [ { "path": "status", "title": "Status", "entry": "index.html" } ] },
+  "dashboards": [
+    { "id": "main", "title": "Main", "widgets": [ { "id": "w", "type": "stat", "title": "W", "tool": "hello", "input": { "kind": "stat" } } ] }
+  ],
+  "companions": [
+    {
+      "id": "agent", "title": "Agent", "description": "A local agent", "optional": true, "runsOn": "your machine",
+      "platforms": ["linux"], "requirements": ["python 3"], "dataAccess": ["none"], "privileges": "user",
+      "installation": "manual", "bundle": "companion/agent.tar.gz", "guide": "companion/README.md"
+    }
+  ]
+}

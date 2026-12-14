@@ -177,6 +177,40 @@ impl Walk<'_> {
     }
 }
 
+/// `workspaceSnapshotConfig(maxFiles)`: the walk's rules for the remote
+/// program (`REMOTE_FILESYSTEM_PROGRAM`'s `snapshot`).
+#[must_use]
+pub fn snapshot_config(max_files: usize) -> serde_json::Value {
+    serde_json::json!({
+        "maxFiles": max_files,
+        "pruned": PRUNED_DIRS,
+        "suffixes": IGNORED_SUFFIXES,
+        "egg": EGG_INFO_FILES,
+        "spill": SPILL_DIR,
+    })
+}
+
+/// The remote program's `{ files: [[path, stamp]], truncated }`; `None`
+/// for any other shape.
+#[must_use]
+pub fn from_remote(answer: &serde_json::Value) -> Option<WorkspaceSnapshot> {
+    let files = answer
+        .get("files")?
+        .as_array()?
+        .iter()
+        .map(|f| {
+            Some((
+                f.get(0)?.as_str()?.to_owned(),
+                f.get(1)?.as_str()?.to_owned(),
+            ))
+        })
+        .collect::<Option<HashMap<_, _>>>()?;
+    Some(WorkspaceSnapshot {
+        files,
+        truncated: answer.get("truncated")?.as_bool()?,
+    })
+}
+
 /// `snapshotWorkspace(root)`: a missing root is an empty snapshot (all that
 /// is written later counts); `None` only when the root exists but cannot be
 /// read.

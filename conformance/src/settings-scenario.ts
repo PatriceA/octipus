@@ -182,3 +182,92 @@ export async function testSettingsNative(runner: TestRunner, client: APIClient):
   await step('GET /settings/category/litellm masked', 'GET', '/settings/category/litellm');
   await step('GET /settings with a vault secret', 'GET', '/settings');
 }
+
+/**
+ * Plan item C4 (d9d25684): what `settings-native` left to Node — the boot
+ * schemas of the URL and JSON keys, IPv6 zones in address lists,
+ * `artifacts.host`, a relative or `..` `workspace.rootPath` — and the two
+ * runtime probes of an enabled runtime: the readiness check of an enabled
+ * host environment and the write probe of an enabled maintenance runtime,
+ * both in `/tmp`. Every value it writes is reset or removed again.
+ *
+ * Runs after artifacts-recording; last, so its writes change no earlier
+ * recording.
+ */
+export async function testSettingsLeftovers(runner: TestRunner, client: APIClient): Promise<void> {
+  const step = (name: string, method: string, path: string, body?: unknown, ok?: (status: number, data: Body) => boolean) =>
+    runner.test(name, async () => {
+      const { status, data } = await client.request<Body>(method, path, body);
+      if (ok) check(ok(status, data), `${method} ${path}: ${status} ${JSON.stringify(data)}`);
+    });
+  const refused = (s: number, d: Body) => s === 200 && typeof d.error === 'string';
+  const written = (s: number, d: Body) => s === 200 && d.success === true;
+
+  // ── boot schemas (refused, then a valid value and its reset) ──
+  const hook = { name: 'test', command: 'npm test', root: '/repo' };
+  const reg = { name: 'r', url: 'https://r.example/index.json' };
+  const refusals: Array<[string, unknown]> = [
+    ['n8n.url', 'not a url'],
+    ['ollama.url', ''],
+    ['litellm.proxyUrl', 'https://'],
+    ['agent.evidenceHooks', [hook, hook]],
+    ['skills.registries', [reg, { ...reg, name: 'R' }]],
+    ['security.egressPolicy', { rules: [{ action: 'allow', host: '*.10.0.0.1' }] }],
+    ['security.cliKubeconfigs', [{ userId: 'u', path: 'k', resolvedPath: '/k', context: 'c' }]],
+    ['security.cliRuntimes', [{ name: '-x', path: '/x', resolvedPath: '/x' }]],
+    ['security.companionMaintenance', { enabled: true }],
+    ['plugins.trustedPublishers', [{ name: 'p', publicKey: 'k', notAfter: '2027-02-30' }]],
+    ['plugins.registries', [{ ...reg, name: ' Marketplace ' }]],
+    ['plugins.marketplace', { url: 'https://u@m.example/' }],
+    ['security.trustedProxies', ['fe80::1%_x']],
+    ['federation.lanCidrs', ['fe80::1%']],
+  ];
+  for (const [key, value] of refusals) await step(`PUT /settings/${key}: schema refused`, 'PUT', `/settings/${key}`, { value }, refused);
+  const valid: Array<[string, unknown]> = [
+    ['n8n.url', ' http://127.0.0.1:5678\t'],
+    ['agent.evidenceHooks', [{ ...hook, command: '  npm test  ' }]],
+    ['skills.registries', [{ ...reg, url: ' https://r.example/index.json ' }]],
+    ['security.egressPolicy', { default: 'allow', rules: [{ action: 'allow', cidr: '::ffff:10.0.0.0/104' }], tools: { shell: {} } }],
+    ['plugins.trustedPublishers', [{ name: 'p', publicKey: 'k', notAfter: '2028-02-29T24:00Z', extra: 1 }]],
+    ['plugins.marketplace', false],
+    ['security.trustedProxies', ['fe80::1%eth0/64']],
+    ['federation.lanCidrs', ['fe80::1%eth0']],
+  ];
+  for (const [key, value] of valid) {
+    await step(`PUT /settings/${key}: accepted`, 'PUT', `/settings/${key}`, { value }, written);
+    await step(`GET /settings/${key} after the write`, 'GET', `/settings/${key}`);
+  }
+  await step('PUT /settings/batch: boot schemas', 'PUT', '/settings/batch', {
+    settings: { 'n8n.url': 'x', 'plugins.registries': [reg, reg], 'security.trustedProxies': ['::1%lo'], 'logging.level': 'info' },
+  });
+  for (const [key] of [...valid, ['security.trustedProxies'], ['logging.level']]) {
+    await step(`POST /settings/${key}/reset`, 'POST', `/settings/${key}/reset`);
+  }
+
+  // ── artifacts.host and workspace.rootPath ──
+  for (const [what, value] of [['wrong type', 5], ['not a host', 'not a host'], ['blank', ' '], ['scheme without host', 'mailto:x'], ['empty', ''], ['null', null]] as const) {
+    await step(`PUT /settings/artifacts.host: ${what}`, 'PUT', '/settings/artifacts.host', { value });
+  }
+  await step('PUT /settings/artifacts.host: a host of its own', 'PUT', '/settings/artifacts.host', { value: 'https://Artifacts.Conformance.invalid:443/' }, written);
+  await step('PUT /settings/batch: artifacts.host refused', 'PUT', '/settings/batch', { settings: { 'artifacts.host': 'a b', 'logging.level': 'warn' } });
+  await step('POST /settings/artifacts.host/reset', 'POST', '/settings/artifacts.host/reset');
+  await step('POST /settings/logging.level/reset', 'POST', '/settings/logging.level/reset');
+  for (const [what, value] of [['relative missing folder', 'conformance-missing-dir/x'], ['dot-dot to /tmp', '/tmp/conformance-missing/../'], ['dot-dot to a file', '/etc/hostname/../hostname']] as const) {
+    await step(`PUT /settings/workspace.rootPath: ${what}`, 'PUT', '/settings/workspace.rootPath', { value });
+  }
+  await step('POST /settings/workspace.rootPath/reset', 'POST', '/settings/workspace.rootPath/reset');
+
+  // ── runtime probes of enabled runtimes ──
+  const me = await client.request<{ id?: string; user?: { id?: string } }>('GET', '/auth/me');
+  const userId = me.data.user?.id ?? me.data.id;
+  const env = { id: 'conf-ready', name: 'Conformance host', userId, backend: 'host', roots: ['/tmp'] };
+  await step('PUT /settings/execution-environments/:id: enabled host environment', 'PUT', '/settings/execution-environments/conf-ready', env, (s) => s === 200);
+  await step('POST /settings/execution-environments/:id/test: ready', 'POST', '/settings/execution-environments/conf-ready/test', {}, (s, d) => s === 200 && d.status === 'ready');
+  await step('POST /settings/execution-environments/:id/test: passing command', 'POST', '/settings/execution-environments/conf-ready/test', { command: 'printf conformance' }, (s, d) => s === 200 && d.status === 'ready');
+  await step('POST /settings/execution-environments/:id/test: failing command', 'POST', '/settings/execution-environments/conf-ready/test', { command: 'false' }, (s) => s === 200);
+  await step('DELETE /settings/execution-environments/:id: enabled host environment', 'DELETE', '/settings/execution-environments/conf-ready', undefined, written);
+  await step('PUT /settings/companion-maintenance: enabled in /tmp', 'PUT', '/settings/companion-maintenance', { enabled: true, roots: ['/tmp'] }, (s) => s === 200);
+  await step('POST /settings/companion-maintenance/test: enabled runtime', 'POST', '/settings/companion-maintenance/test', undefined, (s, d) => s === 200 && d.passed === true);
+  await step('PUT /settings/companion-maintenance: disabled again', 'PUT', '/settings/companion-maintenance', { enabled: false }, (s) => s === 200);
+  await step('POST /settings/companion-maintenance/test: disabled runtime', 'POST', '/settings/companion-maintenance/test', undefined, (s) => s === 400);
+}

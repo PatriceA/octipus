@@ -40,7 +40,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 mod commands;
-mod compaction;
+pub(crate) mod compaction;
 
 use super::connections::error_frame;
 use super::{BoxFut, ConnectionContext, Gateway, MessageHandler, PendingSnapshotProvider};

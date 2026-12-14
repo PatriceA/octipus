@@ -26,6 +26,7 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 | 30 | Pipeline: resuming after an unanswered or rejected plan approval runs the items unsigned | fixed in Rust (#78, pipeline walker) and in Node (#611, `c3a1f4c8`) | Phase 3 (pipelines) |
 | 32 | Pipeline: parallel lanes use the chat session's project folder, not the run's repository | fixed in Node (#613, `28328515`); Rust status per the entry below | Phase 3 (pipeline lanes) |
 | 33 | Workspace FS: a POSIX link name containing a backslash escapes the workspace | Rust not affected (regression test added); fixed in Node (#615, `ac3fa09a`) | Phase 2 (octipus-tools workspace_fs) |
+| 47 | Plugin CLI: `keygen` leaves a private key behind when the public key file exists | fixed in Rust (plugin signing CLI); open in Node | Store backend → Rust (plugin signing) |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -504,3 +505,15 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 - An active or blocked item can be parked in place: `dependsOn` can be set on it, which ends its current attempt and returns it to the queue, without a stop/skip/re-add.
 
 **Regression test.** A run-alone gate item whose acceptance names two pending items is ordered first. The scheduler does not start it, other items run, and the gate starts only after both are merged. Separately, an item whose QA fails 3 times with identical criteria and no commits is parked as blocked, and the next item starts.
+
+## 47. `octi plugin keygen` leaves a private key behind when the public key file exists
+
+**Symptom.** `octi plugin keygen <prefix>` when `<prefix>.pub` already exists but `<prefix>.key` does not: the command exits 1 with "No key was written.", yet a new `<prefix>.key` is on disk. The next `keygen` with the same prefix is refused because of that file, and the stray private key pairs with no published public key.
+
+**Evidence.** Found while porting the command to Rust on 14 Dec 2026. `scripts/plugin-offline.ts`, `keygenCommand`: it writes `${prefix}.key` with flag `wx`, then `${prefix}.pub` with flag `wx`; the second write fails with `EEXIST`, `failure()` reports "No key was written." and nothing removes the first file.
+
+**Root cause.** The two files are written one after the other with no rollback of the first when the second fails.
+
+**Rust requirement.** `octipus plugin keygen` removes the `.key` it just wrote when the `.pub` cannot be written, so "No key was written" is true. Implemented in `rust/crates/octipus-plugins/src/signing.rs` (`keygen`).
+
+**Regression test.** `rust/bin/octipus/tests/plugin_signing_cli.rs`: with `<prefix>.pub` present, `keygen <prefix>` exits 1 and `<prefix>.key` does not exist.

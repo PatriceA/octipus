@@ -324,6 +324,18 @@
    "tests": 337,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "settings-leftovers",
+   "tests": 64,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "artifact-engines",
+   "tests": 48,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

@@ -24,7 +24,7 @@
 import type { APIClient } from '../../scripts/e2e/client.ts';
 import { fixtures } from '../../scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../../scripts/e2e/runner.ts';
-import { seedSql } from './db.ts';
+import { scenarioPsql, seedSql } from './db.ts';
 import { BOB_TOKEN } from './notifications-scenario.ts';
 
 type Body = Record<string, unknown>;
@@ -40,6 +40,29 @@ const UNKNOWN = '4c4c4c4c-4c4c-4c4c-8c4c-4c4c4c4c4c4c';
 const ADDRESS = 'conf-mail@example.com';
 /** A closed loopback port: connection refused at once, no outbound traffic. */
 const CLOSED = { host: '127.0.0.1', port: 9, security: 'none' };
+
+/**
+ * Wait, unrecorded, until Node's cron mail sweep (one tick a minute while the mail module is on) has claimed the
+ * account behind `failures` (its `failures` column, '' while the row is missing). A never-synced account is due for
+ * that sweep, which fails it ("No password is stored") and backs it off for 10 minutes. Without this wait the tick
+ * lands in whichever later recording it falls in, so their `mail_accounts` snapshot drifted run to run
+ * (docs/handoffs/29fc6113.md); with it the claim always lands here, once.
+ *
+ * The wait lasts at least `minMs`: a per-minute count read later (the audit-based `apiCallsLastMinute` of
+ * `/admin/quotas` in admin-recording) then never reaches back past this quiet gap, whatever the tick's phase.
+ * Throws after `timeoutMs`.
+ */
+export async function awaitMailSweep(failures: () => string, { minMs = 60_000, timeoutMs = 90_000 } = {}): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    const claimed = Number(failures()) > 0;
+    if (claimed && Date.now() - start >= minMs) return;
+    if (!claimed && Date.now() - start >= timeoutMs) {
+      throw new Error(`Node's cron mail sweep did not claim the account within ${timeoutMs} ms (failures: ${failures() || 'no row'})`);
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
 
 /** A received message with one text attachment, as an IMAP sync would store it. */
 const RAW = [
@@ -436,6 +459,8 @@ export async function testMailRecording(runner: TestRunner, _client: APIClient):
   await step('POST /mail/accounts in the space', 'POST', '/mail/accounts', { address: 'team@example.com', incoming: CLOSED }, below500, space);
   await step('GET /mail/accounts in the space', 'GET', '/mail/accounts', undefined, is(200), space);
   await bob('GET /mail/accounts in a space he is not in', 'GET', '/mail/accounts', undefined, below500, space);
+  // The team account outlives this scenario: let the cron sweep claim it now (no request, no test entry).
+  await awaitMailSweep(() => scenarioPsql(['-At', '-c', "SELECT failures FROM mail_accounts WHERE address = 'team@example.com'"]).trim());
 
   await runner.test('seed one received message with an attachment', async () => {
     seedSql(`

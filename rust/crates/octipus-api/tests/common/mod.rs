@@ -125,17 +125,39 @@ impl Node {
     }
 
     /// [`Node::start`] with extra environment variables.
+    ///
+    /// The port is picked free and released before Node binds it, so another
+    /// process can take it in between (1f52a043). Only that collision, Node
+    /// exiting with `EADDRINUSE` on its own port, restarts on a fresh port;
+    /// any other early exit fails the test with Node's log.
     pub fn start_with(url: &str, workers: Option<&str>, extra: &[(&str, &str)]) -> Self {
+        for _ in 0..3 {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            match Self::spawn_on(port, url, workers, extra) {
+                Ok(node) => return node,
+                Err(log) => eprintln!("Node lost its port to another process, restarting:\n{log}"),
+            }
+        }
+        panic!("Node lost its listen port three times in a row");
+    }
+
+    /// One start on `port`; `Err(log)` only when Node exited on `EADDRINUSE`
+    /// for that port.
+    pub fn spawn_on(
+        port: u16,
+        url: &str,
+        workers: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Result<Self, String> {
         let work = tempfile::tempdir().unwrap();
         for d in ["home", "workspace", "data", "documents"] {
             std::fs::create_dir_all(work.path().join(d)).unwrap();
         }
         std::fs::write(work.path().join("empty.env"), "").unwrap();
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let log = work.path().join("node.log");
         let out = std::fs::File::create(&log).unwrap();
         let root = repo();
@@ -188,11 +210,16 @@ impl Node {
         };
         let deadline = Instant::now() + Duration::from_mins(3);
         while node.get("/api/health/ready") != Some(200) {
-            assert!(
-                node.child.try_wait().unwrap().is_none(),
-                "Node exited early:\n{}",
-                node.log_text()
-            );
+            if node.child.try_wait().unwrap().is_some() {
+                let log = node.log_text();
+                assert!(
+                    log.contains(&format!(
+                        "EADDRINUSE: address already in use 127.0.0.1:{port}"
+                    )),
+                    "Node exited early:\n{log}"
+                );
+                return Err(log);
+            }
             assert!(
                 Instant::now() < deadline,
                 "Node not ready in 180 s:\n{}",
@@ -200,7 +227,7 @@ impl Node {
             );
             std::thread::sleep(Duration::from_millis(500));
         }
-        node
+        Ok(node)
     }
 
     pub fn get(&self, path: &str) -> Option<u16> {

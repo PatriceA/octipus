@@ -17,11 +17,16 @@
  *     WORKSPACE_PATH=<empty dir> MASTER_KEY=<64 hex> JWT_SECRET=<64 chars> \
  *     SESSION_SECRET=<64 chars> BOOTSTRAP_PROVIDER=custom-openai \
  *     BOOTSTRAP_MODEL=fake-model \
+ *     MODULES_ENABLED=artifacts,business,channels,inbox,mail,people,protection,recall,scan-folders,voice \
  *     node_modules/.bin/tsx --tsconfig tsconfig.json \
  *       --import ./scripts/md-loader.mjs \
  *       rust/crates/octipus-agent/tests/root-tools-peer.ts
  *
  * The secrets are throwaway dummies; nothing connects to the database.
+ *
+ * Every module is on while recording, so the role's tools include each
+ * module's; an entry of a module's tool carries `module`, and the Rust root
+ * registers it only when that module is on for the turn (`isToolOn`).
  *
  * Re-record only when Node's side changes. Deleted with src/ in phase 6 (the
  * catalog stays).
@@ -42,7 +47,7 @@ const { buildCapabilitiesHandler } = await src('tools/self-report.ts');
 const { buildSkillLoaderHandlers } = await src('tools/skill-loader.ts');
 const { buildTestContainerHandlers } = await src('tools/test-container.ts');
 const { buildCodemodeHandler } = await src('tools/codemode.ts');
-const { enabledModules } = await src('core/modules/registry.ts');
+const { enabledModules, moduleOfTool } = await src('core/modules/registry.ts');
 
 interface Handler {
   name: string;
@@ -65,6 +70,7 @@ const entry = (h: Handler) => ({
   ...(h.discoverOnly ? { discoverOnly: true } : {}),
   ...(h.final ? { final: true } : {}),
   ...(h.requires?.length ? { requires: h.requires } : {}),
+  ...(h.toolId !== undefined && moduleOfTool(h.toolId) ? { module: moduleOfTool(h.toolId) } : {}),
 });
 
 const roleTools = (getToolsForRole('general') as Handler[]).filter((t) => t.toolId !== 'inline-ui');
@@ -82,7 +88,7 @@ const codemode = buildCodemodeHandler({ tools: () => [], routedTools: () => [], 
 const catalog = {
   note: 'Recorded from Node by tests/root-tools-peer.ts; see its header.',
   coreToolIds: getRoleConfig('general').coreToolIds,
-  // The recording install's modules (no settings: the defaults), for the parity tests.
+  // The recording install's modules: all of them (see the header).
   modulesOn: [...enabledModules()].sort(),
   roleTools: roleTools.map(entry),
   lite: variant(true),
