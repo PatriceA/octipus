@@ -3291,3 +3291,261 @@ async fn companion_stage_budgets_on_serial_and_lane_paths() {
         }
     }
 }
+
+// Node's scheduling.ts reserves against a real workspace lock. Keep these
+// database cases separate from walker scheduling so exact budget boundaries
+// and competing reservations cannot hide behind scripted stage effects.
+async fn reservation_pipeline(pool: &PgPool) -> String {
+    sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type, status, metadata)
+         VALUES ('reservation-test', $1::uuid, $2::uuid, $3::uuid, 'budget', 'lanes', 'running', '{}')
+         RETURNING id::text",
+    )
+    .bind(SESSION)
+    .bind(USER)
+    .bind(WORKSPACE)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn companion_reservation_boundaries_and_replacement() {
+    use octipus_agent::companion_stage::{self, StageReservation};
+    let (_pg, pool) = migrated().await;
+    supervise(&pool, Some(1000)).await;
+    let id = reservation_pipeline(&pool).await;
+    for (budget, requested, expected) in [
+        (Some(999), None, StageReservation::Wait),
+        (Some(1000), None, StageReservation::Cap(1000)),
+        (Some(1001), Some(1000), StageReservation::Cap(1000)),
+        (Some(1000), Some(999), StageReservation::Wait),
+        (Some(1000), Some(0), StageReservation::Wait),
+        (Some(1000), Some(-1), StageReservation::Wait),
+        (Some(1000), Some(i64::MIN), StageReservation::Wait),
+        (
+            Some(1_000_000_000),
+            Some(i64::MAX),
+            StageReservation::Cap(1_000_000_000),
+        ),
+        (None, Some(1000), StageReservation::None),
+    ] {
+        companion_stage::release(&pool, &id).await.unwrap();
+        sqlx::query("UPDATE companion_goals SET token_budget = $1")
+            .bind(budget)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            companion_stage::reserve(&pool, &id, requested)
+                .await
+                .unwrap(),
+            expected,
+            "budget={budget:?}, requested={requested:?}"
+        );
+        let stored: Option<i32> = sqlx::query_scalar(
+            "SELECT tokens FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            stored.map(i64::from),
+            match expected {
+                StageReservation::Cap(cap) => Some(cap),
+                _ => None,
+            }
+        );
+        assert_eq!(
+            companion_stage::exhausted(&pool, &id).await.unwrap(),
+            budget.is_some_and(|budget| budget < 1000)
+        );
+    }
+    // Invalid stored caps are rejected by the same DB contract Node uses.
+    for invalid in [0_i32, -1, 1_000_000_001, i32::MAX] {
+        let error = sqlx::query("UPDATE companion_goals SET token_budget = $1")
+            .bind(invalid)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.as_database_error().unwrap().code().as_deref(),
+            Some("23514")
+        );
+        let budget: Option<i32> = sqlx::query_scalar("SELECT token_budget FROM companion_goals")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            budget, None,
+            "failed writes must not replace the previous cap"
+        );
+    }
+    sqlx::query("UPDATE companion_goals SET token_budget = 5000")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(4000))
+            .await
+            .unwrap(),
+        StageReservation::Cap(4000)
+    );
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(3000))
+            .await
+            .unwrap(),
+        StageReservation::Cap(3000),
+        "replacement excludes its own previous reservation"
+    );
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(999))
+            .await
+            .unwrap(),
+        StageReservation::Wait
+    );
+    let held: i32 = sqlx::query_scalar(
+        "SELECT tokens FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        held, 3000,
+        "a refused replacement rolls back, matching Node"
+    );
+    companion_stage::release(&pool, &id).await.unwrap();
+    companion_stage::release(&pool, &id).await.unwrap();
+}
+
+#[tokio::test]
+async fn companion_reservation_concurrent_pipelines_share_budget() {
+    use octipus_agent::companion_stage::{self, StageReservation};
+    let (_pg, pool) = migrated().await;
+    supervise(&pool, Some(10000)).await;
+    let first = reservation_pipeline(&pool).await;
+    let second = reservation_pipeline(&pool).await;
+    let (a, b) = tokio::join!(
+        companion_stage::reserve(&pool, &first, Some(7000)),
+        companion_stage::reserve(&pool, &second, Some(7000)),
+    );
+    let mut caps = [a.unwrap(), b.unwrap()].map(|r| match r {
+        StageReservation::Cap(cap) => cap,
+        other => panic!("expected both reservations, got {other:?}"),
+    });
+    caps.sort_unstable();
+    assert_eq!(
+        caps,
+        [3000, 7000],
+        "workspace lock prevents over-reservation"
+    );
+    let total: i64 =
+        sqlx::query_scalar("SELECT sum(tokens)::bigint FROM companion_stage_reservations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(total, 10000);
+    companion_stage::release(&pool, &first).await.unwrap();
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+    )
+    .bind(&second)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 1, "release is pipeline-scoped");
+    companion_stage::release(&pool, &second).await.unwrap();
+
+    let started = Instant::now();
+    for _ in 0..50 {
+        assert_eq!(
+            companion_stage::reserve(&pool, &first, Some(1000))
+                .await
+                .unwrap(),
+            StageReservation::Cap(1000)
+        );
+        companion_stage::release(&pool, &first).await.unwrap();
+    }
+    eprintln!(
+        "50 isolated reserve/release transactions: {:?} (observational)",
+        started.elapsed()
+    );
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM companion_stage_reservations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn companion_reservation_rechecks_live_ownership_and_scope() {
+    use octipus_agent::companion_stage::{self, StageReservation};
+    let (_pg, pool) = migrated().await;
+    supervise(&pool, Some(10000)).await;
+    let id = reservation_pipeline(&pool).await;
+    let other = reservation_pipeline(&pool).await;
+    for change in [
+        "UPDATE companion_session_links SET active = false",
+        "UPDATE companion_session_links SET ownership = 'observer'",
+        "UPDATE companion_session_links SET session_id = '00000000-0000-4000-8000-0000000000d8'",
+        "UPDATE companion_goals SET state = 'completed'",
+        "UPDATE pipelines SET workspace_id = NULL",
+    ] {
+        sqlx::query("UPDATE companion_session_links SET active = true, ownership = 'owner', session_id = $1::uuid")
+            .bind(SESSION).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE companion_goals SET state = 'active'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE pipelines SET workspace_id = $1::uuid")
+            .bind(WORKSPACE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            companion_stage::reserve(&pool, &id, Some(1000))
+                .await
+                .unwrap(),
+            StageReservation::Cap(1000)
+        );
+        companion_stage::release(&pool, &id).await.unwrap();
+        sqlx::raw_sql(change).execute(&pool).await.unwrap();
+        assert_eq!(
+            companion_stage::reserve(&pool, &id, Some(1000))
+                .await
+                .unwrap(),
+            StageReservation::None,
+            "{change}"
+        );
+        assert!(
+            !companion_stage::exhausted(&pool, &id).await.unwrap(),
+            "{change}"
+        );
+    }
+    sqlx::query("UPDATE pipelines SET workspace_id = $1::uuid")
+        .bind(WORKSPACE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE companion_session_links SET pipeline_id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        companion_stage::reserve(&pool, &other, Some(1000))
+            .await
+            .unwrap(),
+        StageReservation::None,
+        "pipeline-bound ownership cannot cross pipelines"
+    );
+    assert_eq!(
+        companion_stage::reserve(&pool, &id, Some(1000))
+            .await
+            .unwrap(),
+        StageReservation::Cap(1000)
+    );
+    companion_stage::release(&pool, &id).await.unwrap();
+}
