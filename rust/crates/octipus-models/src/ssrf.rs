@@ -280,15 +280,17 @@ fn io_kind(err: &reqwest::Error) -> Option<io::ErrorKind> {
 
 /// The message Node throws for a failed hop: undici's `fetch` (no `pin`)
 /// says "fetch failed" for every network error; `node:http` names it.
-fn network_error(url: &Url, pin: Option<IpAddr>, e: &reqwest::Error) -> String {
-    match (pin, io_kind(e)) {
+/// The URL is stripped from reqwest's text: its query may carry a
+/// signature or key, and callers log this message.
+fn network_error(url: &Url, pin: Option<IpAddr>, e: reqwest::Error) -> String {
+    match (pin, io_kind(&e)) {
         (None, _) => "fetch failed".into(),
         (Some(ip), Some(io::ErrorKind::ConnectionRefused)) => format!(
             "connect ECONNREFUSED {ip}:{}",
             url.port_or_known_default().unwrap_or_default()
         ),
         // ponytail: other node:http errors (TLS, resets) keep reqwest's text.
-        (Some(_), _) => e.to_string(),
+        (Some(_), _) => e.without_url().to_string(),
     }
 }
 
@@ -329,7 +331,7 @@ async fn hop(url: &Url, pin: Option<IpAddr>, req: &Request) -> Result<reqwest::R
     if let Some(body) = &req.body {
         rb = rb.body(body.clone());
     }
-    rb.send().await.map_err(|e| network_error(url, pin, &e))
+    rb.send().await.map_err(|e| network_error(url, pin, e))
 }
 
 /// `fetchGuarded(url, init)` with `redirect` left at its default: each hop
@@ -360,7 +362,7 @@ where
     let bytes = res
         .bytes()
         .await
-        .map_err(|e| network_error(&parsed, pin, &e))?;
+        .map_err(|e| network_error(&parsed, pin, e))?;
     Ok(Response {
         status,
         body: body_text(&bytes),
@@ -676,6 +678,33 @@ mod tests {
                 .unwrap();
         assert_eq!(res.status().as_u16(), 200);
         assert_eq!(hits.load(Ordering::SeqCst), 3);
+    }
+
+    /// A failed pinned hop reports reqwest's error without the URL: a signed
+    /// image URL's query must not reach the "Image download refused" log.
+    #[tokio::test]
+    async fn pinned_network_error_omits_the_signed_url() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Accept and hang up without a response: not ECONNREFUSED, so the
+        // error is reqwest's own text.
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                drop(sock);
+            }
+        });
+        let loopback = |_: String| async { Ok(vec![ip("127.0.0.1")]) };
+        let get = Request {
+            method: "GET".into(),
+            headers: Vec::new(),
+            body: None,
+        };
+        let url = format!("http://image.test:{port}/image.png?signature=REDACTION_PROBE");
+        let err = fetch_guarded_response_with(&url, &get, 5, &loopback, |_| false, &|_, _| Ok(()))
+            .await
+            .expect_err("hang-up must fail");
+        assert!(!err.contains("REDACTION_PROBE"), "signature leaked: {err}");
+        assert!(!err.contains("image.test"), "URL leaked: {err}");
     }
 
     /// A rebinding name answers each lookup differently: the hop is judged,
