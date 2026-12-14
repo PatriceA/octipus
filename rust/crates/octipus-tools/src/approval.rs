@@ -9,8 +9,8 @@
 //! Not here (WS gateway, plan item 3j): the `permission.request` WS event,
 //! the phone push and the wait-state events; until then a prompt raised here
 //! is seen through the pending list (`GET /api/permission-requests`), which
-//! reads the row. Flow labels live in Node's memory, so `flowConsent` is the
-//! empty label of a session this process has not observed.
+//! reads the row. `flowConsent` is the session's live label
+//! ([`crate::flow_guard::consent`]).
 
 use std::time::Duration;
 
@@ -41,7 +41,7 @@ pub async fn request(
     let context = json!({
         "toolName": if tool_name.is_empty() { action } else { tool_name },
         "toolArguments": args,
-        "flowConsent": { "secret": false, "private": false, "suspicious": false },
+        "flowConsent": crate::flow_guard::consent(db, &caller.session_id).await,
     });
     let id: String = sqlx::query_scalar(
         "INSERT INTO permission_requests (user_id, agent_id, session_id, workspace_id, skill_id, action, context)

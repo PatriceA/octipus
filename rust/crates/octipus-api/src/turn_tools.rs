@@ -400,6 +400,23 @@ impl Tools {
             .cloned()
     }
 
+    /// `agent.flowGuard`, read live. A native turn is a chat or agent
+    /// turn, never an e-mail run (the e-mail channel stays Node's).
+    // ponytail: email is false here; set it from the run's channel when the
+    // e-mail channel runs turns natively.
+    async fn flow_mode(&self) -> octipus_tools::flow_guard::Mode {
+        let off = match self.state.upgrade() {
+            Some(state) => match state.native.as_ref() {
+                Some(native) => native.settings().current().await.is_some_and(|s| {
+                    s.service.get("agent.flowGuard").and_then(Value::as_str) == Some("off")
+                }),
+                None => false,
+            },
+            None => false,
+        };
+        octipus_tools::flow_guard::Mode { off, email: false }
+    }
+
     async fn call(
         &self,
         group: &Arc<dyn ToolGroup>,
@@ -423,6 +440,7 @@ impl Tools {
             trigger: t.trigger.clone(),
             metadata: Map::new(),
             companion_maintenance: self.companion_maintenance().await,
+            flow: Some(self.flow_mode().await),
         };
         let ctx = ToolContext {
             agent_id,

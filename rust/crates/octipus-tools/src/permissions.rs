@@ -242,6 +242,11 @@ pub struct Scope {
     pub user_id: String,
     pub session_id: String,
     pub workspace_id: Option<String>,
+    /// The turn came in by e-mail (`isEmailRun`): it runs on the tools'
+    /// defaults, since the user's stored grants and allow rules were given
+    /// for chats they sit at, not for a forgeable mail. A stored DENY still
+    /// applies.
+    pub email: bool,
 }
 
 /// One stored `skill_permissions` row.
@@ -493,7 +498,8 @@ pub async fn check(
     let policy = policies
         .iter()
         .find(|p| p.tool_id == tool_id)
-        .or_else(|| policies.iter().find(|p| Some(p.tool_id.as_str()) == legacy));
+        .or_else(|| policies.iter().find(|p| Some(p.tool_id.as_str()) == legacy))
+        .filter(|p| !scope.email || p.level == Level::Deny);
     if let Some(denied) = policies.iter().find(|p| p.level == Level::Deny) {
         return Ok(Check::new(
             Level::Deny,
@@ -520,7 +526,8 @@ pub async fn check(
     let rule = match legacy_rule {
         Some(r @ (Decision::Ask, _)) => Some(r),
         _ => current.or(legacy_rule),
-    };
+    }
+    .filter(|(d, _)| !(scope.email && *d == Decision::Allow));
     let dangerous = manifest.is_some_and(|m| m.dangerous);
     if policy.is_none()
         && let Some((decision, _)) = rule

@@ -11,8 +11,11 @@
 //! in the workspace, the project, outside and without a workspace, and
 //! `command_exit_zero` passing, failing with output, timing out, cancelled
 //! before and during the run, refused by capability, shape, policy,
-//! permission (ASK, DENY, no user) and the flow guard, a missing binary, a
-//! missing workspace, a spent gate budget and `any_of`.
+//! permission (ASK, DENY, no user) and the flow guard (a stored secret, a
+//! group thread holding private data and outsider text, an e-mail run that
+//! read private data, a taint the child's own turn gained after an earlier
+//! gate passed), a missing binary, a missing workspace, a spent gate budget
+//! and `any_of`.
 //!
 //! `fixtures/scorer-host.json` is Node's answer (`RECORD_SCORER_HOST_FIXTURE=1`)
 //! so the check outlives src/. Needs Docker (label `octipus-rust-test=1`,
@@ -50,6 +53,13 @@ const ALLOWED: &str = "11111111-1111-4111-8111-111111111111";
 const ASKED: &str = "22222222-2222-4222-8222-222222222222";
 const DENIED: &str = "33333333-3333-4333-8333-333333333333";
 const TAINTED: &str = "55555555-5555-4555-8555-555555555555";
+/// Private data and untrusted text, in a group thread (the root turn's
+/// `markSharedAudience` persisted the transcript taint).
+const GROUP: &str = "66666666-6666-4666-8666-666666666666";
+/// Private data read in a run that came in by e-mail.
+const EMAILED: &str = "77777777-7777-4777-8777-777777777777";
+/// Clean until the child's own turn reads credentials (`observeFlow`).
+const LIVE: &str = "88888888-8888-4888-8888-888888888888";
 
 const SEED: &str = r#"
 INSERT INTO users (id, username, preferences) VALUES
@@ -60,7 +70,11 @@ INSERT INTO skill_permissions (id, user_id, skill_id, action, level, conditions,
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '11111111-1111-4111-8111-111111111111', 'shell', 'execute', 'ALLOW', '[]', NULL),
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '33333333-3333-4333-8333-333333333333', 'shell', 'execute', 'DENY', '[]', NULL);
 INSERT INTO sessions (id, user_id, channel_type, channel_id, flow_label) VALUES
-  ('55555555-5555-4555-8555-555555555555', '11111111-1111-4111-8111-111111111111', 'webchat', 'scorer-1', '{"secret": "filesystem:read"}');
+  ('55555555-5555-4555-8555-555555555555', '11111111-1111-4111-8111-111111111111', 'webchat', 'scorer-1', '{"secret": "filesystem:read"}'),
+  ('66666666-6666-4666-8666-666666666666', '11111111-1111-4111-8111-111111111111', 'webchat', 'scorer-2', '{"private": "data:query", "suspicious": "group-channel:transcript"}'),
+  ('77777777-7777-4777-8777-777777777777', '11111111-1111-4111-8111-111111111111', 'email', 'scorer-3', '{"private": "mail:read"}'),
+  ('88888888-8888-4888-8888-888888888888', '11111111-1111-4111-8111-111111111111', 'webchat', 'scorer-4', NULL);
+UPDATE sessions SET group_channel_id = gen_random_uuid() WHERE id = '66666666-6666-4666-8666-666666666666';
 "#;
 
 fn fixture() -> PathBuf {
@@ -285,6 +299,15 @@ fn ops() -> Vec<Value> {
             with(json!({ "sessionId": TAINTED })),
         ),
         ("true", with(json!({ "sessionId": TAINTED }))),
+        ("curl --version", with(json!({ "sessionId": GROUP }))),
+        (
+            "curl --version",
+            with(json!({ "sessionId": EMAILED, "channel": "email" })),
+        ),
+        (
+            "true",
+            with(json!({ "sessionId": EMAILED, "channel": "email" })),
+        ),
         ("git -C /nonexistent-scorer-dir status", ws.clone()),
         ("npm test && true", ws.clone()),
     ] {
@@ -295,6 +318,20 @@ fn ops() -> Vec<Value> {
     ops.push(json!({ "gate": { "scorers": [{ "kind": "file_exists", "path": "missing.md" }, { "kind": "command_exit_zero", "command": "true" }], "ctx": ws, "cancelAfterMs": 0 } }));
     ops.push(json!({ "gate": { "scorers": cmd("true"), "ctx": ws, "deadlineMs": 600 } }));
     ops.push(json!({ "gate": { "scorers": cmd("true"), "ctx": ws, "deadlineMs": 0 } }));
+    // Live taint: the same session passes, then the child's own turn reads
+    // credentials and the next gate's egress asks (both sides start clean:
+    // the other side's run already wrote the label through).
+    let live = with(json!({ "sessionId": LIVE }));
+    ops.push(
+        json!({ "sql": format!("UPDATE sessions SET flow_label = NULL WHERE id = '{LIVE}'") }),
+    );
+    ops.push(gate(cmd("curl --version"), live.clone()));
+    ops.push(
+        json!({ "observe": { "sessionId": LIVE, "toolId": "filesystem", "action": "read_file",
+                                  "args": { "path": "{W}/ws/.env" } } }),
+    );
+    ops.push(gate(cmd("curl --version"), live.clone()));
+    ops.push(gate(cmd("true"), live));
     ops.push(gate(
         json!([{ "kind": "any_of", "scorers": [
             { "kind": "command_exit_zero", "command": "false" },
@@ -439,6 +476,7 @@ async fn gate_answer(db: &PgPool, g: &Value) -> Value {
         host_services: false,
         cwd: s(&c["cwd"]),
         tree_root: None,
+        email: c["channel"] == json!("email"),
     };
     let abort = Arc::new(AtomicBool::new(false));
     match g["cancelAfterMs"].as_u64() {
@@ -496,6 +534,22 @@ async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
                 abort: None,
             };
             json!(scorer_environment_error(&scorers, e["cwd"].as_str().unwrap(), &check).await)
+        } else if let Some(sql) = op["sql"].as_str() {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+                .execute(db)
+                .await
+                .unwrap();
+            Value::Null
+        } else if let Some(o) = op.get("observe") {
+            octipus_tools::flow_guard::observe(
+                db,
+                o["sessionId"].as_str().unwrap(),
+                o["toolId"].as_str().unwrap(),
+                o["action"].as_str().unwrap(),
+                o["args"].as_object(),
+            )
+            .await;
+            Value::Null
         } else {
             gate_answer(db, &op["gate"]).await
         });

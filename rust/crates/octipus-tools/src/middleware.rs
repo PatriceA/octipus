@@ -7,9 +7,12 @@
 //! Scope (plan item 3e-2). A [`Caller`] is a personal-workspace agent with no
 //! execution environment; callers that need more are not served here:
 //!
-//! - space and room scope, flow labels and federation (`routeApprovalFor`'s
-//!   space branch): a caller in a shared workspace is denied, as Node denies
-//!   one without a space scope;
+//! - space and room scope and federation (`routeApprovalFor`'s space
+//!   branch): a caller in a shared workspace is denied, as Node denies one
+//!   without a space scope. The turn executor's flow guard is native
+//!   ([`crate::flow_guard`], when [`Caller::flow`] is set): the session's
+//!   live label, its group-channel audience and e-mail runs, the approval's
+//!   recorded consent rechecked before the handler runs;
 //! - execution environments (account authority, automatic approval, host
 //!   services): the native route hands such installs to Node;
 //! - pipeline grants are native ([`crate::run_grants`]): a call approved for
@@ -31,6 +34,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::companion;
+use crate::flow_guard;
 use crate::permissions::{self, Level, Rules, Scope};
 use crate::recovery::{self, Outcome};
 use crate::run_grants;
@@ -57,6 +61,10 @@ pub struct Caller {
     /// The raw `security.companionMaintenance` setting (`None`: not
     /// configured, so no maintenance grant).
     pub companion_maintenance: Option<Value>,
+    /// The turn executor's flow guard (`applyFlowGuard`, `observeFlow`)
+    /// with `agent.flowGuard` and the run's channel. `None`: a path Node
+    /// runs through `BaseTool` alone (`/api/tools`), which has none.
+    pub flow: Option<crate::flow_guard::Mode>,
 }
 
 /// What a dispatch throws in Node.
@@ -490,6 +498,19 @@ async fn pipeline_grant_holds(
         })
 }
 
+/// The arguments the flow guard judges: an MCP call's own arguments.
+fn flow_args<'a>(
+    id: &str,
+    name: &str,
+    args: &'a Map<String, Value>,
+) -> Option<&'a Map<String, Value>> {
+    if id == "mcp" && name == "mcp_call_tool" {
+        args.get("arguments").and_then(Value::as_object)
+    } else {
+        Some(args)
+    }
+}
+
 /// `assertNoCredentialTemplates`.
 pub(crate) fn credential_template(v: &Value) -> bool {
     // `/\{\{\s*secret\s*:/i` or `/\$\{\s*vault\s*\./i` (ASCII case folding).
@@ -589,6 +610,7 @@ async fn checked(
         user_id: caller.user_id.clone(),
         session_id: caller.session_id.clone(),
         workspace_id: caller.workspace_id.clone(),
+        email: caller.flow.is_some_and(|f| f.email),
     };
     let manifest = group.permissions().iter().find(|p| p.action == action);
     permissions::check(
@@ -664,7 +686,36 @@ pub async fn dispatch(
         );
     }
     let (id, action) = (group.id(), group.permission_action(handler, args));
-    let check = checked(db, rules, caller, group.as_ref(), action, args, false).await?;
+    let mut check = checked(db, rules, caller, group.as_ref(), action, args, false).await?;
+    // `ToolExecutor`'s information-flow check: an egress call in a session
+    // that read secrets, or mixed private data with outsider text, needs a
+    // human even when the stored level says ALLOW. A message to the
+    // caller's own chats reaches no one else.
+    let flow_args = flow_args(id, name, args);
+    if let Some(mode) = caller.flow {
+        let session = flow_guard::session(db, &caller.session_id).await;
+        if let Some(reason) = flow_guard::decide(
+            mode,
+            &session,
+            id,
+            action,
+            flow_args,
+            check.level == Level::Deny,
+        ) && !flow_guard::owner_only_delivery(&caller.user_id, id, action, flow_args)
+        {
+            tracing::info!(
+                agent_id = caller.agent_id,
+                tool = name,
+                reason,
+                "Flow guard escalated tool call to approval"
+            );
+            check = permissions::Check {
+                level: Level::Ask,
+                source: Some("flow-guard".into()),
+                reason: Some(reason),
+            };
+        }
+    }
     let call = ApprovalCall {
         tool_id: id.into(),
         action: action.into(),
@@ -742,17 +793,34 @@ pub async fn dispatch(
         // `beforeExecute`: the permission must still hold now the lock is ours;
         // an ASK stays authorized by the person's approval (`askStillAuthorized`).
         let recheck = checked(db, rules, caller, group.as_ref(), action, args, true).await;
-        // `askStillAuthorized`: a pipeline grant must still cover the call.
+        // `askStillAuthorized`: a pipeline grant must still cover the call,
+        // and a call the flow guard holds back now needs the consent of the
+        // approval (or grant) it runs on to cover the session's label.
+        let flow_now = match caller.flow {
+            Some(mode) => {
+                let s = flow_guard::session(db, &caller.session_id).await;
+                flow_guard::decide(mode, &s, id, action, flow_args, false).map(|_| s)
+            }
+            None => None,
+        };
         let holds = match &recheck {
             Ok(c) if c.level == Level::Deny => false,
             Ok(_) if source == "pipeline-approval" => {
-                pipeline_grant_holds(db, caller, &call, false).await
+                pipeline_grant_holds(db, caller, &call, flow_now.is_some()).await
             }
             Ok(c) if c.level == Level::Ask && source.starts_with("companion-") => {
-                let flow_guard = c.source.as_deref() == Some("flow-guard");
+                let flow_guard = flow_now.is_some() || c.source.as_deref() == Some("flow-guard");
                 companion_grant_holds(db, caller, &call, &source, flow_guard).await
             }
-            Ok(c) => c.level == Level::Allow || source.starts_with("approval:"),
+            Ok(_) if source.starts_with("approval:") => match &flow_now {
+                Some(s) => {
+                    let id = source.trim_start_matches("approval:");
+                    let consent = run_grants::approved_flow_consent(db, caller, id).await;
+                    flow_guard::consent_covers(consent.as_ref(), s)
+                }
+                None => true,
+            },
+            Ok(c) => c.level == Level::Allow,
             Err(_) => false,
         };
         match recheck {
@@ -776,6 +844,9 @@ pub async fn dispatch(
         }
     }
     .await;
+    if caller.flow.is_some() && outcome.is_ok() {
+        flow_guard::observe(db, &caller.session_id, id, action, flow_args).await;
+    }
     let status = if outcome.is_ok() { "success" } else { "error" };
     run_log(
         db,

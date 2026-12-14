@@ -26,6 +26,7 @@ pub mod egress_policy;
 pub mod egress_proxy;
 pub mod environment;
 pub mod filesystem;
+pub mod flow_guard;
 pub mod format;
 pub mod git;
 pub mod github;

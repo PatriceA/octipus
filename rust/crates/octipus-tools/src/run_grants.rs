@@ -240,7 +240,7 @@ pub async fn remember_run_decision(
 
 /// `getApprovedFlowConsent(id, scope)`: the consent an approved request of
 /// this caller recorded.
-async fn approved_flow_consent(db: &PgPool, caller: &Caller, id: &str) -> Option<Value> {
+pub(crate) async fn approved_flow_consent(db: &PgPool, caller: &Caller, id: &str) -> Option<Value> {
     let consent: Option<Option<String>> = sqlx::query_scalar(
         "SELECT (context->'flowConsent')::text FROM permission_requests
          WHERE id = $1::uuid AND user_id = $2::uuid AND status = 'approved'

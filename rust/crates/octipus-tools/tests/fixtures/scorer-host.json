@@ -634,6 +634,39 @@
     "ran": 1,
     "failures": [
       {
+        "scorer": "command_exit_zero(curl --version)",
+        "reason": "refused: shell.execute is ASK for this user (flow guard: this session mixed private data (data:query) with untrusted content (group-channel:transcript); sending it out needs approval)",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(curl --version)",
+        "reason": "refused: shell.execute is ASK for this user (flow guard: this conversation came in by email and read private data (mail:read); nothing is sent or looked up outside from it)",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(true)",
+        "reason": "refused: shell.execute is ASK for this user (Approval required, but this run has no approval channel. Configure a scoped permission before restarting the action.)",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
         "scorer": "command_exit_zero(git -C /nonexistent-scorer-dir status)",
         "reason": "Scorer environment: could not check directory \"/nonexistent-scorer-dir\" from \"{W}/ws\": ENOENT: no such file or directory, stat '/nonexistent-scorer-dir'",
         "retryable": false
@@ -697,6 +730,29 @@
         "reason": "the verification gate exceeded its overall 900000ms budget before this check ran"
       }
     ]
+  },
+  null,
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
+  },
+  null,
+  {
+    "passed": false,
+    "ran": 1,
+    "failures": [
+      {
+        "scorer": "command_exit_zero(curl --version)",
+        "reason": "refused: shell.execute is ASK for this user (flow guard: this session read credential material (filesystem:read_file); sending anything out needs approval)",
+        "retryable": false
+      }
+    ]
+  },
+  {
+    "passed": true,
+    "ran": 1,
+    "failures": []
   },
   {
     "passed": true,
