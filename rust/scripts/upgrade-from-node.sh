@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Upgrade a Node install to the Rust backend (plan §5 Phase 5 gate).
+#
+# 1. Start the compose database alone and run the Node backend of this
+#    checkout against it: it migrates and seeds as on every boot; register a
+#    user and save a note through it. Stop Node.
+# 2. Snapshot every table (row count and a digest of all rows).
+# 3. Start the Rust backend image on the same database (its entrypoint runs
+#    migrate + seed, then serves), stop it, snapshot again: every table must
+#    be unchanged.
+# 4. Start it again and read the note back natively with the token Node
+#    issued (same JWT_SECRET).
+#
+# Containers, networks and volumes are removed on exit.
+#
+#   rust/scripts/upgrade-from-node.sh     exit 0 = upgrade keeps the data
+#
+# Needs the root node_modules (npm ci). OCTIPUS_RUST_IMAGE and
+# OCTIPUS_SKIP_BUILD as in install-fresh.sh.
+#
+# ponytail: Node runs from this checkout on the host instead of from the Node
+# image (Dockerfile, a 4 GB build): both write the same database volume. The
+# file volumes (/data/workspace, …) are not exercised; the image keeps uid
+# 1000 so Node-written files stay writable. Use the Node image here if a
+# volume-level difference ever matters.
+set -euo pipefail
+# shellcheck source=install-lib.sh
+source "$(dirname "$0")/install-lib.sh" octipus-upgrade
+
+[[ -x "$repo/node_modules/.bin/tsx" ]] || fail "$repo/node_modules/.bin/tsx missing: run npm ci in $repo"
+
+build_image
+check_no_node
+
+log "starting the database of $project"
+compose_up octipus-db
+db_url="postgresql://octipus:octipus@127.0.0.1:$(host_port octipus-db 5432)/octipus"
+
+# ---- 1. Node install ----
+node_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+node_api="http://127.0.0.1:$node_port"
+mkdir -p "$work"/{home,data,workspace,documents}
+: >"$work/empty.env"
+log "starting Node on $node_api"
+(
+  cd "$repo"
+  exec env -i PATH="$PATH" LANG=C.UTF-8 TZ=UTC HOME="$work/home" ENV_FILE="$work/empty.env" \
+    NODE_ENV=production LOG_LEVEL=warn STORAGE_MODE=external DATABASE_URL="$db_url" \
+    API_HOST=127.0.0.1 API_PORT="$node_port" DATA_DIR="$work/data" \
+    WORKSPACE_PATH="$work/workspace" DOCUMENTS_PATH="$work/documents" \
+    MASTER_KEY="$MASTER_KEY" JWT_SECRET="$JWT_SECRET" SESSION_SECRET="$SESSION_SECRET" \
+    setsid "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts"
+) >"$work/node.log" 2>&1 &
+node_pid=$!
+cleanups+=("kill -TERM -- -$node_pid 2>/dev/null; sleep 1; kill -KILL -- -$node_pid 2>/dev/null")
+
+for i in $(seq 1 180); do
+  curl -fsS "$node_api/api/health/ready" >/dev/null 2>&1 && break
+  kill -0 "$node_pid" 2>/dev/null || { tail -40 "$work/node.log" >&2; fail "Node exited before it was ready"; }
+  [[ $i == 180 ]] && { tail -40 "$work/node.log" >&2; fail "Node not ready after 180 s"; }
+  sleep 1
+done
+
+# NODE_ENV=production answers with the session cookie only; its value is
+# also accepted as a bearer token (conformance/src/fullstack.ts registerUser).
+curl -fsS -D "$work/register.headers" -o /dev/null -X POST "$node_api/api/auth/register" \
+  -H 'Content-Type: application/json' -d '{"username":"upgrade_user","password":"UpgradeFixture123!"}' \
+  || fail "register through Node"
+token=$(sed -n 's/^[Ss]et-[Cc]ookie: session_token=\([^;]*\).*/\1/p' "$work/register.headers" | tr -d '\r')
+[[ -n "$token" ]] || fail "no session_token cookie in the registration answer"
+marker="upgrade-marker-$$"
+curl -fsS -X POST "$node_api/api/notes" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d "{\"title\":\"$marker\",\"body\":\"written by the Node backend\"}" >/dev/null || fail "save note through Node"
+log "ok: Node install has a user and note $marker"
+
+kill -TERM -- "-$node_pid"
+for _ in $(seq 1 30); do kill -0 "$node_pid" 2>/dev/null || break; sleep 1; done
+kill -0 "$node_pid" 2>/dev/null && fail "Node did not stop within 30 s"
+
+# ---- 2. Snapshot ----
+snapshot() {
+  psql_db -c "
+    select table_schema || '.' || table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format(
+      'select count(*) || '' '' || md5(coalesce(string_agg(t::text, ''|'' order by t::text), '''')) as c from %I.%I t',
+      table_schema, table_name), false, true, '')))[1]::text
+    from information_schema.tables
+    where table_schema in ('public', 'drizzle') and table_type = 'BASE TABLE'
+    order by 1"
+}
+snapshot >"$work/before.txt"
+log "snapshot: $(wc -l <"$work/before.txt") tables"
+
+# ---- 3. Rust backend on the same database: boot keeps every row ----
+# Compared before any request: requests themselves may append audit rows.
+log "starting the Rust backend"
+start_rust() {
+  compose_up octipus
+  api="http://127.0.0.1:$(host_port octipus 3005)"
+  wait_healthy "$api/health"
+}
+start_rust
+dc stop octipus >/dev/null 2>&1
+snapshot >"$work/after.txt"
+if ! diff -u "$work/before.txt" "$work/after.txt" >&2; then
+  fail "tables changed across the upgrade (diff above)"
+fi
+log "ok: all $(wc -l <"$work/after.txt") tables unchanged by migrate, seed and boot"
+
+# ---- 4. Node's data served natively, with Node's session token ----
+start_rust
+notes=$(curl -fsS "$api/api/notes" -H "Authorization: Bearer $token") || fail "GET /api/notes from the Rust backend"
+json "any(n['title'] == '$marker' for n in j['notes'])" "$notes" >/dev/null \
+  || fail "note $marker missing after the upgrade: $notes"
+log "ok: Rust backend serves Node's note with Node's token"
+log "PASS"
