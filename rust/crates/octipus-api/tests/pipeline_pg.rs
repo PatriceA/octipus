@@ -4957,9 +4957,11 @@ async fn deferred_note_reindex_resave_delete_empty_and_refused_write() {
     assert_eq!((status, kind), (StatusCode::CONFLICT, None));
 
     // Allow the production debounce, then poll for both positive witnesses
-    // rather than assuming database work completed at a fixed instant.
+    // rather than assuming database work completed at a fixed instant. The
+    // bound only stops a hang: 15 s was sized for an idle host and expired
+    // under full-workspace load (b7d90047) while the catch-up was still due.
     tokio::time::sleep(Duration::from_millis(6_500)).await;
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_mins(3);
     loop {
         if w.scalar("SELECT count(*)::text FROM index_backlog")
             .await
@@ -5056,7 +5058,8 @@ async fn deferred_note_reindexes_record_catch_up_rows_in_save_order() {
         "second overtook the first"
     );
     hold.commit().await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    // Hang guard only; 15 s expired under full-workspace load (b7d90047).
+    let deadline = Instant::now() + Duration::from_mins(3);
     while count().await.as_deref() != Some("2") {
         assert!(Instant::now() < deadline, "catch-up rows not recorded");
         tokio::time::sleep(Duration::from_millis(50)).await;
