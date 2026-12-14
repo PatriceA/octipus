@@ -1299,6 +1299,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_callers_share_a_failed_self_check() {
+        let kb = leaked_kb();
+        let (release, released) = tokio::sync::oneshot::channel();
+        let first = kb.start("m1".into(), async move {
+            released.await.unwrap();
+            Verdict::failed("m1".into(), "provider unavailable")
+        });
+        // Both request timestamps precede completion, independent of scheduling.
+        let second = kb.start("m1".into(), async {
+            panic!("concurrent request must share the failed check");
+        });
+        release.send(()).unwrap();
+        let (first, second) = tokio::join!(first, second);
+        let first = first.unwrap();
+        let second = second.unwrap();
+        assert!(!first.ready);
+        assert_eq!(second.binding, "m1");
+        assert_eq!(first.report, second.report);
+        assert_eq!(first.finished, second.finished);
+        assert_eq!(kb.cached().unwrap().report, first.report);
+    }
+
+    #[tokio::test]
     async fn failed_verdict_is_cached_until_readiness_explicitly_rechecks() {
         let kb = leaked_kb();
         let failed = kb
