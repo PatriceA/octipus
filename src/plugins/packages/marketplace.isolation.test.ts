@@ -48,7 +48,7 @@ const keyA = generateSigningKey();
 const keyB = generateSigningKey();
 type Key = ReturnType<typeof generateSigningKey>;
 
-let clock = Date.parse('2026-11-10T00:00:00Z');
+let clock = 0;
 const nextTime = () => new Date((clock += 60_000)).toISOString();
 /** 30 days after `generatedAt`: keys.json and the marketplace index must say when they expire (at most 90 and 45 days on). */
 const in30Days = (generatedAt: string) => new Date(Date.parse(generatedAt) + 30 * 86_400_000).toISOString();
@@ -138,6 +138,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // Keep signed fixtures fresh on any run date, with room for monotonic revisions.
+  clock = Date.now() - 86_400_000;
   const { getConfig } = await import('@/config');
   const plugins = getConfig().plugins;
   plugins.marketplace = { enabled: true, url: INDEX_URL, rootKeys: { root: root.publicKeyPem, rootBackup: rootBackup.publicKeyPem } };
