@@ -403,7 +403,13 @@ pub async fn route_approval(
         && matches!(route, Route::Execute | Route::AskHuman)
         && octipus_agent::swarm::personal_source_read(&space_call)
     {
-        crate::flow_guard::observe_private(db, &caller.session_id, tool_id, action).await;
+        // Fail closed: a personal read whose private taint was not stored
+        // would leave later egress unguarded.
+        if !crate::flow_guard::observe_private(db, &caller.session_id, tool_id, action).await {
+            return Err(DispatchError::NotExecuted(format!(
+                "{tool_id}.{action} reads personal data, and the session's flow label could not be recorded; nothing ran"
+            )));
+        }
     }
     if space.is_none()
         && let Some(granted) = companion_grant(db, caller, call, level, flow_guard).await?
@@ -843,6 +849,9 @@ async fn run_handler(
         .unwrap_or_else(|e| Err(ToolError::Failed(e.to_string())))
 }
 
+const CHANGED: &str =
+    "Permission changed before tool execution; obtain action authorization again.";
+
 /// One call of `<group>__<name>`: Node's registered `execute`. An attended
 /// ASK blocks until the person answers the `permission_requests` row.
 ///
@@ -993,7 +1002,17 @@ pub async fn dispatch(
     // outcome `tool:after` (the run log) sees too.
     let outcome = async {
         if recovery::is_read_only_action(action) {
-            return run_handler(group, name, args, ctx).await.map_err(DispatchError::from);
+            // No recovery recheck for a read, but its context must still be
+            // the live environment's (see `stale` below).
+            return match caller.with_environment_now().await {
+                Ok(now) if now.environment == caller.environment => {
+                    run_handler(group, name, args, ctx)
+                        .await
+                        .map_err(DispatchError::from)
+                }
+                Ok(_) => Err(DispatchError::Failed(CHANGED.into())),
+                Err(e) => Err(DispatchError::NotExecuted(e)),
+            };
         }
         let started = recovery::begin(db, caller, id, &format!("{id}__{name}"), args).await?;
         // `beforeExecute`: the permission must still hold now the lock is ours;
@@ -1005,6 +1024,13 @@ pub async fn dispatch(
             Ok(now) => checked(db, rules, now, group.as_ref(), action, args, true).await,
             Err(e) => Err(DispatchError::NotExecuted(e.clone())),
         };
+        // The handler's context (`ctx.environment`, vault bindings) was built
+        // for the environment resolved at decision time. Node's tools read
+        // the live one; ours would run in the stale one, so a changed
+        // environment (edited, switched or removed) refuses the call.
+        let stale = fresh
+            .as_ref()
+            .is_ok_and(|now| now.environment != caller.environment);
         let caller = fresh.as_ref().unwrap_or(caller);
         // `askStillAuthorized`: a pipeline grant must still cover the call,
         // and a call the flow guard holds back now needs the consent of the
@@ -1017,6 +1043,7 @@ pub async fn dispatch(
             None => None,
         };
         let holds = match &recheck {
+            _ if stale => false,
             Ok(c) if c.level == Level::Deny => false,
             Ok(_) if source == "pipeline-approval" => {
                 pipeline_grant_holds(db, caller, &call, flow_now.is_some()).await
@@ -1031,7 +1058,9 @@ pub async fn dispatch(
                 };
                 route_approval(db, caller, &call, Level::Ask, None, current)
                     .await
-                    .is_ok_and(|d| d.route == Route::Execute && d.source.as_deref() == Some(source.as_str()))
+                    .is_ok_and(|d| {
+                        d.route == Route::Execute && d.source.as_deref() == Some(source.as_str())
+                    })
             }
             Ok(c) if c.level == Level::Ask && source.starts_with("companion-") => {
                 let flow_guard = flow_now.is_some() || c.source.as_deref() == Some("flow-guard");
@@ -1062,9 +1091,9 @@ pub async fn dispatch(
             }
             other => {
                 recovery::finish(db, caller, &started, Outcome::NotExecuted).await;
-                Err(other.err().unwrap_or_else(|| {
-                    DispatchError::Failed("Permission changed before tool execution; obtain action authorization again.".into())
-                }))
+                Err(other
+                    .err()
+                    .unwrap_or_else(|| DispatchError::Failed(CHANGED.into())))
             }
         }
     }

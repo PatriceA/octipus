@@ -525,9 +525,10 @@ fn label_of(label: &Map<String, Value>, taints: &[&str]) -> Map<String, Value> {
 }
 
 /// `sessionRepository.addFlowLabel`: the stored flags win (first source).
-async fn persist(db: &PgPool, session_id: &str, gained: &Map<String, Value>) {
+/// `false`: the write failed, so the taint is not retained anywhere.
+async fn persist(db: &PgPool, session_id: &str, gained: &Map<String, Value>) -> bool {
     if gained.is_empty() || !is_real_user_id(session_id) {
-        return;
+        return true;
     }
     if let Err(err) = sqlx::query(
         "UPDATE sessions SET flow_label = $2::jsonb || COALESCE(flow_label, '{}'::jsonb) WHERE id = $1::uuid",
@@ -538,7 +539,9 @@ async fn persist(db: &PgPool, session_id: &str, gained: &Map<String, Value>) {
     .await
     {
         tracing::error!(%err, session_id, "flow label: persisting the stored label failed");
+        return false;
     }
+    true
 }
 
 /// `observeFlow`: record what a call that ran read (monotonic).
@@ -559,13 +562,17 @@ pub async fn observe(
 
 /// `observeFlow(sessionId, call, { taints: ['private'] })`: a read through
 /// a personal connection marks the session before it runs.
-pub async fn observe_private(db: &PgPool, session_id: &str, tool_id: &str, action: &str) {
+///
+/// `false`: the taint could not be stored. Node keeps it in its in-memory
+/// label; Rust has only the row, so the caller must not run the read.
+#[must_use]
+pub async fn observe_private(db: &PgPool, session_id: &str, tool_id: &str, action: &str) -> bool {
     let contract = Contract {
         taints: vec!["private"],
         egress: None,
     };
     let gained = with_call(&Map::new(), &contract, tool_id, action);
-    persist(db, session_id, &gained).await;
+    persist(db, session_id, &gained).await
 }
 
 /// `flowConsentOf`: the public flags of the session's label, for an

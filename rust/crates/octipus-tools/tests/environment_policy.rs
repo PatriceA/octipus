@@ -459,6 +459,7 @@ async fn dispatch_rechecks_the_live_environment_and_lifts_tool_default_denials()
         e.background = "automatic".into();
         e.revision = "4".into();
     });
+    let edited_bg = edited.clone();
     for (now, expected) in [
         (Ok(edited), DispatchError::Failed(changed.into())),
         (Ok(None), DispatchError::Failed(changed.into())),
@@ -474,6 +475,29 @@ async fn dispatch_rechecks_the_live_environment_and_lifts_tool_default_denials()
         assert_eq!(run(&db, &tool, "write", &c).await, Err(expected));
     }
     assert_eq!(tool.calls.load(Ordering::SeqCst), 0);
+    // An ALLOW call too: its handler context was built for the old
+    // environment, so a changed one refuses it (read or write).
+    let open = probe("open", &[("send", Level::Allow), ("read", Level::Allow)]);
+    for action in ["send", "read"] {
+        for now in [Ok(edited_bg.clone()), Ok(None)] {
+            let c = Caller {
+                environment_now: lookup(now),
+                ..caller(false, "", bg.clone())
+            };
+            assert_eq!(
+                run(&db, &open, action, &c).await,
+                Err(DispatchError::Failed(changed.into())),
+                "{action}"
+            );
+        }
+        let c = Caller {
+            environment_now: lookup(Ok(bg.clone())),
+            ..caller(false, "", bg.clone())
+        };
+        run(&db, &open, action, &c).await.unwrap();
+    }
+    assert_eq!(open.calls.load(Ordering::SeqCst), 2);
+
     // Unchanged: it runs.
     let c = Caller {
         environment_now: lookup(Ok(bg.clone())),

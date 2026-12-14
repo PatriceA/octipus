@@ -541,3 +541,43 @@ async fn scorer_commands_in_a_space_follow_the_space_branch() {
         "{editor}"
     );
 }
+
+/// Node keeps a gained taint in its in-memory label when the row write
+/// fails; Rust has only the row, so a personal read whose private taint
+/// cannot be stored must not run (later egress would see no taint).
+#[tokio::test(flavor = "multi_thread")]
+async fn personal_read_refuses_when_the_taint_cannot_be_stored() {
+    let (_pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_label() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'flow label store down'; END $$;
+         CREATE TRIGGER refuse_label BEFORE UPDATE OF flow_label ON sessions
+           FOR EACH ROW EXECUTE FUNCTION refuse_label();",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let personal = call("data", "query", "query", json!({}));
+    let err = route_approval(
+        &db,
+        &caller(EDITOR, SESSION),
+        &personal,
+        Level::Allow,
+        None,
+        None,
+    )
+    .await
+    .expect_err("a personal read without its stored taint must not run");
+    assert_eq!(
+        err.message(),
+        "data.query reads personal data, and the session's flow label could not be recorded; nothing ran"
+    );
+    let label: Option<String> =
+        sqlx::query_scalar("SELECT flow_label::text FROM sessions WHERE id = $1::uuid")
+            .bind(SESSION)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(label, None);
+}
