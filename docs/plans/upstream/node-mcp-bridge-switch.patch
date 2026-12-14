@@ -1,0 +1,136 @@
+diff --git a/src/mcp/bridge-switch.test.ts b/src/mcp/bridge-switch.test.ts
+new file mode 100644
+index 00000000..76e11af9
+--- /dev/null
++++ b/src/mcp/bridge-switch.test.ts
+@@ -0,0 +1,87 @@
++/**
++ * `OCTIPUS_MCP_BRIDGE=off` (./bridge.ts): no stdio server is spawned and no
++ * SSE, streamable-HTTP or credential transport is created, at boot, on a
++ * toggle, an on-demand reconnect or a plugin package sync. The transport
++ * classes are mocked: each construction is recorded, then fails the connect.
++ */
++import { randomBytes } from 'node:crypto';
++import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
++import type { MCPServer } from '@/core/types';
++
++const rand = (n: number) => randomBytes(n).toString('hex');
++process.env.MASTER_KEY ??= `test-master-${rand(24)}`;
++process.env.JWT_SECRET ??= `test-jwt-${rand(24)}`;
++process.env.SESSION_SECRET ??= `test-session-${rand(24)}`;
++process.env.LOG_LEVEL ??= 'error';
++
++const made = vi.hoisted(() => ({ transports: [] as string[] }));
++const recorder = (kind: string) => vi.fn(function record() {
++  made.transports.push(kind);
++  throw new Error(`${kind} transport created`);
++});
++vi.mock('./transports/stdio', () => ({ StdioTransport: recorder('stdio') }));
++vi.mock('./transports/sse', () => ({ SSETransport: recorder('sse') }));
++vi.mock('./transports/streamable-http', () => ({ StreamableHTTPTransport: recorder('http') }));
++vi.mock('./credential-transport', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('./credential-transport')>()),
++  createCredentialTransport: async () => recorder('credential')(),
++}));
++
++const { MCPBridge } = await import('./bridge');
++const { getMcpCircuitBreaker } = await import('./circuit-breaker');
++
++const servers = [
++  { id: 'local', name: 'local', isEnabled: true, transport: 'stdio', command: 'node', args: ['server.js'] },
++  { id: 'remote', name: 'remote', isEnabled: true, transport: 'streamable-http', sseUrl: 'http://127.0.0.1:9/mcp' },
++  { id: 'events', name: 'events', isEnabled: true, transport: 'sse', sseUrl: 'http://127.0.0.1:9/sse', postUrl: 'http://127.0.0.1:9/msg' },
++  { id: 'vaulted', name: 'vaulted', isEnabled: true, transport: 'streamable-http', sseUrl: 'http://127.0.0.1:9/mcp', credentialConnection: 'api' },
++] as unknown as MCPServer[];
++const plugin = { id: 'plugin-reader', name: 'reader', isEnabled: true, transport: 'stdio', command: 'node', plugin: { tools: {} } } as unknown as MCPServer;
++
++/** A bridge with `servers` loaded and saving stubbed out. */
++function bridge(): InstanceType<typeof MCPBridge> {
++  const b = new MCPBridge();
++  const seams = b as unknown as { serverConfigs: MCPServer[]; loadConfig: () => Promise<void>; saveConfig: () => Promise<void> };
++  seams.loadConfig = async () => { seams.serverConfigs = structuredClone(servers); };
++  seams.saveConfig = async () => {};
++  return b;
++}
++
++/** Boot, toggle, on-demand reconnect and plugin sync, each allowed to fail. */
++async function exercise(b: InstanceType<typeof MCPBridge>): Promise<void> {
++  await b.startConnectAll();
++  await b.toggleServer('local', false);
++  await b.toggleServer('local', true);
++  await b.ensureConnected('remote');
++  await b.connect(servers[2]).catch(() => {});
++  await b.setPluginServers([plugin]).catch(() => {});
++}
++
++describe('OCTIPUS_MCP_BRIDGE switch', () => {
++  // The breaker is shared: one test's failed connects would hold off the next one's.
++  beforeEach(() => {
++    made.transports.length = 0;
++    for (const s of [...servers, plugin]) getMcpCircuitBreaker().reset(s.id);
++  });
++  afterEach(() => { vi.unstubAllEnvs(); });
++
++  test('off: no server process is spawned and no HTTP server is connected', async () => {
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', ' OFF ');
++    const b = bridge();
++    await exercise(b);
++    expect(made.transports).toEqual([]);
++    expect(b.getAllConnections()).toEqual([]);
++    expect(b.pluginProblem('plugin-reader')).toMatch(/OCTIPUS_MCP_BRIDGE=off/);
++    // The configs still load, so the MCP page can read and edit them.
++    expect(b.getServerConfigs().map((s) => s.id)).toEqual(['local', 'remote', 'events', 'vaulted']);
++  });
++
++  test('unset or any other value: servers start as before', async () => {
++    await exercise(bridge());
++    expect(new Set(made.transports)).toEqual(new Set(['stdio', 'http', 'sse', 'credential']));
++    made.transports.length = 0;
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'on');
++    await bridge().connect(servers[0]).catch(() => {});
++    expect(made.transports).toEqual(['stdio']);
++  });
++});
+diff --git a/src/mcp/bridge.ts b/src/mcp/bridge.ts
+index fb0baf68..0d57e59c 100644
+--- a/src/mcp/bridge.ts
++++ b/src/mcp/bridge.ts
+@@ -85,6 +85,18 @@ export async function drainPages<T>(
+   return items;
+ }
+ 
++/**
++ * `OCTIPUS_MCP_BRIDGE=off` keeps this process off every MCP server: no stdio
++ * server is spawned and no SSE or streamable-HTTP server is connected, at boot,
++ * on reconnect, toggle, on-demand use or plugin package sync. The configs still
++ * load, so they can be read and edited. Used when another backend on the same
++ * database owns the MCP servers, e.g. a second backend during a migration;
++ * two bridges would spawn every server twice.
++ */
++export function mcpBridgeEnabled(): boolean {
++  return process.env.OCTIPUS_MCP_BRIDGE?.trim().toLowerCase() !== 'off';
++}
++
+ export class MCPBridge extends EventEmitter {
+   private connections: Map<string, MCPServerConnection> = new Map();
+   private serverConfigs: MCPServer[] = [];
+@@ -279,6 +291,8 @@ export class MCPBridge extends EventEmitter {
+   private async startConnection(server: MCPServer): Promise<MCPServerConnection> {
+     const registered = this.connections.get(server.id);
+     if (registered) return registered;
++    // Every connect (boot, reconnect, toggle, on-demand, plugin sync) ends here, before any transport exists.
++    if (!mcpBridgeEnabled()) throw new Error(`OCTIPUS_MCP_BRIDGE=off: MCP server ${server.id} is not started in this process`);
+     if (server.plugin && this.pluginStartGuard) {
+       const refusal = await this.pluginStartGuard(server);
+       if (refusal) {
+@@ -673,6 +687,10 @@ export class MCPBridge extends EventEmitter {
+     }
+ 
+     await this.loadConfig();
++    if (!mcpBridgeEnabled()) {
++      coreLogger.warn('OCTIPUS_MCP_BRIDGE=off: MCP servers (stdio, SSE, streamable HTTP, plugin packages) are not started in this process');
++      return;
++    }
+ 
+     // In parallel: one slow or dead server must not hold up the others.
+     // A stored `plugin-` id is a plugin package's name; such an entry is ignored.
