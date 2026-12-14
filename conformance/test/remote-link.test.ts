@@ -136,6 +136,39 @@ describe('remote-link recording integration', () => {
     assert.deepEqual(cleanup.request.settings, { 'federation.mode': 'off', 'federation.lanCidrs': [] });
   });
 
+  it('directory comparison rejects malformed, duplicate and reordered link-close traffic', () => {
+    const root = mkdtempSync(join(tmpdir(), 'remote-link-close-qa-'));
+    try {
+      for (const dir of ['baseline', 'run']) mkdirSync(join(root, dir));
+      const path = (dir: string) => join(root, dir, '41-remote-link.json');
+      const reference = { scenario: recording.scenario, ws: recording.ws };
+      const before = JSON.stringify(reference);
+      writeFileSync(path('baseline'), before);
+      writeFileSync(path('run'), before);
+      assert.equal(compareDirs(join(root, 'baseline'), join(root, 'run'), () => {}), 0);
+      for (const kind of ['up', 'missing-state', 'null-state', 'outbound', 'duplicate-link', 'duplicate-shutdown', 'reordered']) {
+        const changed = structuredClone(reference);
+        const frames = changed.ws[1].frames;
+        const linkIndex = frames.findIndex((frame: { data: { type: string } }) => frame.data.type === 'remote.link');
+        const shutdownIndex = frames.findIndex((frame: { data: { event?: { code?: string } } }) => frame.data.event?.code === 'SERVER_SHUTDOWN');
+        assert.ok(linkIndex > shutdownIndex && shutdownIndex >= 0, 'fixture must contain shutdown followed by link down');
+        const link = frames[linkIndex];
+        if (kind === 'up') link.data.state = 'up';
+        if (kind === 'missing-state') delete link.data.state;
+        if (kind === 'null-state') link.data.state = null;
+        if (kind === 'outbound') link.dir = 'out';
+        if (kind === 'duplicate-link') frames.splice(linkIndex, 0, structuredClone(link));
+        if (kind === 'duplicate-shutdown') frames.splice(shutdownIndex, 0, structuredClone(frames[shutdownIndex]));
+        if (kind === 'reordered') [frames[shutdownIndex], frames[linkIndex]] = [frames[linkIndex], frames[shutdownIndex]];
+        writeFileSync(path('run'), JSON.stringify(changed));
+        assert.equal(compareDirs(join(root, 'baseline'), join(root, 'run'), () => {}), 1, kind);
+      }
+      assert.equal(JSON.stringify(reference), before, 'mutations must stay isolated from the reference');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('directory comparison rejects missing remote.link and changed shutdown payload', () => {
     const root = mkdtempSync(join(tmpdir(), 'remote-link-qa-'));
     try {
