@@ -107,7 +107,7 @@ impl PermissionProfile {
         std::iter::once(self.repo_path.as_str()).chain(self.repo_paths.iter().map(String::as_str))
     }
 
-    const fn run(&self) -> bool {
+    pub(crate) const fn run(&self) -> bool {
         matches!(self.execution_scope, ExecutionScope::Run)
     }
 

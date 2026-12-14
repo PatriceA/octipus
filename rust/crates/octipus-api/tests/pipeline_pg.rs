@@ -13867,3 +13867,50 @@ async fn dark_task_writes_8f_space_note_line_ticks_through_the_hub() {
     let _ = server.await;
     pool.close().await;
 }
+
+/// Review finding (C1bc-rest): the walker's production autonomy resolver
+/// answers nothing in a shared workspace, even for the owner's own
+/// unscoped full-autonomy environment (`executionEnvironmentFor` returns
+/// `undefined` for a space caller), and still grants in a personal one.
+#[tokio::test]
+async fn pipeline_autonomy_never_answers_in_a_shared_workspace() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool.clone(), &[]);
+    seed(&w).await;
+    let env = json!([{
+        "id": "env-1", "name": "Box", "userId": ALICE, "workspaceId": null, "backend": "host", "hostIdentity": true,
+        "roots": ["/"], "enabled": true, "isDefault": true, "authority": "account",
+        "pipelineAutonomy": true, "background": "automatic", "approval": "automatic", "revision": 2
+    }]);
+    w.exec(&format!(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', '{env}', 'json', 'security')"
+    ))
+    .await;
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_native(Native::new(pool.clone(), Env::default()));
+    let ctx = json!({ "executionEnvironmentId": "env-1" });
+    let personal = octipus_api::pipeline_autonomy(&state, ALICE, Some(WS_A), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(
+        personal.map(|e| (e.id, e.revision)),
+        Some(("env-1".into(), 2))
+    );
+    assert_eq!(
+        octipus_api::pipeline_autonomy(&state, ALICE, Some(SPACE), &ctx).await,
+        Ok(None)
+    );
+    // A removed environment selected in a space is not reached either.
+    let gone = json!({ "executionEnvironmentId": "gone" });
+    assert_eq!(
+        octipus_api::pipeline_autonomy(&state, ALICE, Some(SPACE), &gone).await,
+        Ok(None)
+    );
+    assert!(
+        octipus_api::pipeline_autonomy(&state, ALICE, Some(WS_A), &gone)
+            .await
+            .is_err()
+    );
+    pool.close().await;
+}

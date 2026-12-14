@@ -322,6 +322,13 @@ async fn execute_group(
         attended: Some(false),
         trigger: "user".into(),
         metadata,
+        // No session: no companion grant can apply.
+        companion_maintenance: None,
+        // Node's `/api/tools` runs `BaseTool` alone: no flow guard.
+        flow: None,
+        environment: None,
+        environment_now: None,
+        space: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),

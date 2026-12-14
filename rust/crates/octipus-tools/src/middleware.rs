@@ -4,21 +4,29 @@
 //! the `permission_granted` audit row, the action-recovery journal for a
 //! mutation, the handler, and the run-log row of `tool:after`.
 //!
-//! Scope (plan item 3e-2). A [`Caller`] is a personal-workspace agent with no
-//! execution environment; callers that need more are not served here:
+//! Scope (plan item 3e-2). A [`Caller`] is a personal-workspace agent;
+//! callers that need more are not served here:
 //!
-//! - space and room scope, flow labels and federation (`routeApprovalFor`'s
-//!   space branch): a caller in a shared workspace is denied, as Node denies
-//!   one without a space scope;
-//! - execution environments (account authority, automatic approval, host
-//!   services): the native route hands such installs to Node;
+//! - space and room scope and federation (`routeApprovalFor`'s space
+//!   branch) are native for a caller with [`Caller::space`]
+//!   ([`crate::space_route`]); a caller in a shared workspace without one
+//!   is denied, as Node denies one without a space scope. The turn executor's flow guard is native
+//!   ([`crate::flow_guard`], when [`Caller::flow`] is set): the session's
+//!   live label, its group-channel audience and e-mail runs, the approval's
+//!   recorded consent rechecked before the handler runs;
+//! - execution environments are native: the caller resolves the selected
+//!   one per call ([`Caller::environment`], [`ToolContext::environment`]);
+//!   its automatic approval and background policy apply in
+//!   [`route_approval`], a host integration is refused in an SSH or
+//!   host-services-less environment, and `askStillAuthorized` rechecks the
+//!   policy's grant before the handler runs;
 //! - pipeline grants are native ([`crate::run_grants`]): a call approved for
 //!   this stage (`isApprovedCall`), the run permission profile, a person's
 //!   approval remembered run-wide (`rememberRunDecision`), the overnight
 //!   profile's recorded denials, and `askStillAuthorized` before the
-//!   handler runs. Grants Node can see but this server cannot (companion
-//!   goals and maintenance, dispatch receipts) stay ASK, which refuses more,
-//!   never less;
+//!   handler runs. The companion's grants are native too
+//!   ([`crate::companion`]: coordination, activation, a maintenance
+//!   session's or companion goal's delegated profile);
 //! - extension hooks (`tool:before`/`tool:after` subscribers other than the
 //!   run log; the native route hands every install that may hold one to
 //!   Node), module gates (no wave-1 group has one),
@@ -30,6 +38,8 @@ use std::time::Instant;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use crate::companion;
+use crate::flow_guard;
 use crate::permissions::{self, Level, Rules, Scope};
 use crate::recovery::{self, Outcome};
 use crate::run_grants;
@@ -53,7 +63,115 @@ pub struct Caller {
     /// `AgentTrigger` (`user`, `remote`, `listen`, …).
     pub trigger: String,
     pub metadata: Map<String, Value>,
+    /// The raw `security.companionMaintenance` setting (`None`: not
+    /// configured, so no maintenance grant).
+    pub companion_maintenance: Option<Value>,
+    /// The turn executor's flow guard (`applyFlowGuard`, `observeFlow`)
+    /// with `agent.flowGuard` and the run's channel. `None`: a path Node
+    /// runs through `BaseTool` alone (`/api/tools`), which has none.
+    pub flow: Option<crate::flow_guard::Mode>,
+    /// `executionEnvironmentFor(context)`, resolved by the caller for this
+    /// call (`None`: none selected, or a space turn).
+    pub environment: Option<EnvironmentPolicy>,
+    /// Re-resolves `executionEnvironmentFor(context)` for the recheck just
+    /// before the handler (`askStillAuthorized`). `None`: [`Self::environment`]
+    /// stands (no live source, e.g. `/api/tools` and tests).
+    pub environment_now: Option<EnvironmentLookup>,
+    /// `context.space`: the caller runs in this shared space as its
+    /// requester ([`crate::space_route`]). `None` in a shared workspace is
+    /// denied (built without a space scope).
+    pub space: Option<crate::space_route::SpaceScope>,
 }
+
+/// A live `executionEnvironmentFor(context)`; an error refuses the call.
+#[derive(Clone)]
+pub struct EnvironmentLookup(
+    pub  Arc<
+        dyn Fn() -> futures_util::future::BoxFuture<
+                'static,
+                Result<Option<EnvironmentPolicy>, String>,
+            > + Send
+            + Sync,
+    >,
+);
+
+impl std::fmt::Debug for EnvironmentLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EnvironmentLookup")
+    }
+}
+
+impl Caller {
+    /// This caller with its environment resolved now.
+    ///
+    /// # Errors
+    /// The lookup refuses (removed, disabled or ambiguous environment).
+    pub async fn with_environment_now(&self) -> Result<Self, String> {
+        let Some(lookup) = &self.environment_now else {
+            return Ok(self.clone());
+        };
+        let environment = (lookup.0)().await?;
+        Ok(Self {
+            environment,
+            ..self.clone()
+        })
+    }
+}
+
+/// What the approval route and the dispatch read of the selected execution
+/// environment (src/shared/execution-environment.ts).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // the profile's own flags
+pub struct EnvironmentPolicy {
+    pub id: String,
+    /// `revision` as JavaScript prints it (part of the grant's source).
+    pub revision: String,
+    /// `authority === 'account'`.
+    pub account: bool,
+    /// `approval === 'automatic'`.
+    pub approval_automatic: bool,
+    /// `background`: `automatic`, `ask` or `deny`.
+    pub background: String,
+    pub network: bool,
+    pub allow_data_transfer: bool,
+    /// `backend === 'ssh'`.
+    pub ssh: bool,
+    pub host_services: bool,
+}
+
+impl EnvironmentPolicy {
+    /// From a parsed `security.executionEnvironments` entry.
+    #[must_use]
+    pub fn from_profile(profile: &Value) -> Self {
+        let s = |k: &str| profile.get(k).and_then(Value::as_str).unwrap_or_default();
+        let b = |k: &str| profile.get(k) == Some(&Value::Bool(true));
+        Self {
+            id: s("id").to_owned(),
+            revision: match profile.get("revision") {
+                None => "undefined".into(),
+                Some(Value::String(r)) => r.clone(),
+                Some(r) => r.to_string(),
+            },
+            account: s("authority") == "account",
+            approval_automatic: s("approval") == "automatic",
+            background: s("background").to_owned(),
+            network: b("network"),
+            allow_data_transfer: b("allowDataTransfer"),
+            ssh: s("backend") == "ssh",
+            host_services: b("hostServices"),
+        }
+    }
+
+    /// The `source` of a call this environment's policy approved.
+    #[must_use]
+    pub fn source(&self) -> String {
+        format!("execution-environment:{}:{}", self.id, self.revision)
+    }
+}
+
+/// Tool ids whose manifest says `execution: { kind: 'host' }`: they run on
+/// this server, never in the selected environment.
+const HOST_TOOLS: [&str; 2] = ["docker", "plugin-dev"];
 
 /// What a dispatch throws in Node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +313,7 @@ impl ApprovalCall {
 ///
 /// # Errors
 /// A database failure.
+#[allow(clippy::too_many_lines)] // Node's `routeApprovalFor` steps, in Node's order
 pub async fn route_approval(
     db: &PgPool,
     caller: &Caller,
@@ -204,9 +323,11 @@ pub async fn route_approval(
     source: Option<String>,
 ) -> Result<Routed, DispatchError> {
     let (tool_id, action) = (call.tool_id.as_str(), call.action.as_str());
-    if shared_workspace(db, caller.workspace_id.as_deref())
-        .await
-        .map_err(|e| DispatchError::Failed(e.to_string()))?
+    let space = caller.space.as_ref();
+    if space.is_none()
+        && shared_workspace(db, caller.workspace_id.as_deref())
+            .await
+            .map_err(|e| DispatchError::Failed(e.to_string()))?
     {
         return Ok(Routed {
             route: Route::Deny,
@@ -223,11 +344,40 @@ pub async fn route_approval(
         reason: None,
         source: Some("pipeline-approval".into()),
     };
-    let (route, why) = route_level(level, can_prompt(caller));
+    let (mut level, mut reason, mut source) = (level, reason, source);
+    if let Some(sp) = space
+        && let Some(denied) =
+            crate::space_route::step(db, caller, sp, call, &mut level, &mut reason, &mut source)
+                .await?
+    {
+        return Ok(denied);
+    }
+    let environment = caller
+        .environment
+        .as_ref()
+        .filter(|_| !remote && space.is_none());
+    let background = !can_prompt(caller);
+    if let Some(env) = environment
+        && let Some(denied) = environment_step(
+            env,
+            call,
+            background,
+            flow_guard,
+            &mut level,
+            &mut reason,
+            &mut source,
+        )
+    {
+        return Ok(denied);
+    }
+    let attended = !background
+        || (environment.is_some_and(|e| e.background == "ask") && !caller.session_id.is_empty());
+    let (route, why) = route_level(level, attended);
     // The user already approved this exact call for this stage: only a
     // plain policy ASK (a DENY never gets here).
     if matches!(route, Route::AskHuman | Route::Blocked)
         && !remote
+        && space.is_none()
         && run_grants::is_approved_call(db, caller, &call.call(), &call.scoped_args, flow_guard)
             .await
     {
@@ -244,9 +394,28 @@ pub async fn route_approval(
             source: Some("space-role".into()),
         });
     }
-    // ponytail: companion coordination/activation/goal/maintenance grants are
-    // not ported (their permissions live with the companion runtime); such a
-    // call keeps asking. Port with the companion permissions.
+    let space_call = octipus_agent::swarm::SpaceToolCall {
+        tool_id,
+        action,
+        tool_name: call.tool_name.as_deref(),
+    };
+    if space.is_some()
+        && matches!(route, Route::Execute | Route::AskHuman)
+        && octipus_agent::swarm::personal_source_read(&space_call)
+    {
+        // Fail closed: a personal read whose private taint was not stored
+        // would leave later egress unguarded.
+        if !crate::flow_guard::observe_private(db, &caller.session_id, tool_id, action).await {
+            return Err(DispatchError::NotExecuted(format!(
+                "{tool_id}.{action} reads personal data, and the session's flow label could not be recorded; nothing ran"
+            )));
+        }
+    }
+    if space.is_none()
+        && let Some(granted) = companion_grant(db, caller, call, level, flow_guard).await?
+    {
+        return Ok(granted);
+    }
     if level == Level::Ask
         && !remote
         && let Some(run) = run_grants::run_permission_profile(db, caller).await
@@ -256,7 +425,8 @@ pub async fn route_approval(
             source.as_deref(),
             Some("space-flow" | "space-room" | "space-federated")
         );
-        let allowed = !space_source
+        let allowed = space.is_none()
+            && !space_source
             && if flow_guard {
                 profile_explicitly_allows(&run.profile, &scoped)
             } else {
@@ -278,6 +448,7 @@ pub async fn route_approval(
         }
     }
     if level == Level::Deny
+        && space.is_none()
         && let Some(run) = run_grants::run_permission_profile(db, caller).await
         && run.profile.overnight
     {
@@ -295,6 +466,145 @@ pub async fn route_approval(
         reason: reason.or_else(|| why.map(str::to_owned)),
         source,
     })
+}
+
+/// `routeApprovalFor`'s execution-environment step: the owner's automatic
+/// approval (attended) or background policy (unattended), never for a
+/// remote turn (the caller filters). A flow-guard ask passes only an
+/// environment with network and data transfer allowed. `Some`: the
+/// background policy refuses the write.
+fn environment_step(
+    env: &EnvironmentPolicy,
+    call: &ApprovalCall,
+    background: bool,
+    flow_guard: bool,
+    level: &mut Level,
+    reason: &mut Option<String>,
+    source: &mut Option<String>,
+) -> Option<Routed> {
+    if *level == Level::Deny && !(env.account && source.as_deref() == Some("manifest")) {
+        return None;
+    }
+    let read = octipus_agent::swarm::is_read_call(&octipus_agent::swarm::SpaceToolCall {
+        tool_id: &call.tool_id,
+        action: &call.action,
+        tool_name: call.tool_name.as_deref(),
+    });
+    if background && env.background == "deny" && !read {
+        return Some(Routed {
+            route: Route::Deny,
+            level: Level::Deny,
+            reason: Some("This environment does not allow background changes. Open Settings → Environments & Access.".into()),
+            source: Some("space-role".into()),
+        });
+    }
+    let automatic = if background {
+        env.background == "automatic"
+    } else {
+        env.approval_automatic
+    };
+    if automatic && (!flow_guard || (env.network && env.allow_data_transfer)) {
+        *level = Level::Allow;
+        *source = Some(env.source());
+        *reason = Some("Owner-approved environment policy".into());
+    }
+    None
+}
+
+/// The companion's grants of a plain ASK (`routeApprovalFor`, after the
+/// remote-turn denial): owner-enabled coordination (not for a flow-guard
+/// ask), a maintenance session's activation, and the delegated profile of
+/// a maintenance session or companion goal, which must explicitly allow
+/// the call.
+///
+/// # Errors
+/// A maintenance call whose working directory is outside the roots.
+async fn companion_grant(
+    db: &PgPool,
+    caller: &Caller,
+    call: &ApprovalCall,
+    level: Level,
+    flow_guard: bool,
+) -> Result<Option<Routed>, DispatchError> {
+    if level != Level::Ask || caller.trigger == "remote" {
+        return Ok(None);
+    }
+    let grant = |source: &str| {
+        Some(Routed {
+            route: Route::Execute,
+            level,
+            reason: None,
+            source: Some(source.into()),
+        })
+    };
+    let plain = call.call();
+    if !flow_guard && companion::coordination_allowed(db, caller, &plain).await {
+        return Ok(grant("companion-coordination"));
+    }
+    if companion::activation_allowed(db, caller, &plain).await {
+        return Ok(grant("companion-activation"));
+    }
+    Ok(if delegated_allows(db, caller, call).await? {
+        grant("companion-goal")
+    } else {
+        None
+    })
+}
+
+/// The delegated profile of a maintenance session, else of a companion
+/// goal, explicitly allows this call.
+///
+/// # Errors
+/// A maintenance call whose working directory is outside the roots.
+async fn delegated_allows(
+    db: &PgPool,
+    caller: &Caller,
+    call: &ApprovalCall,
+) -> Result<bool, DispatchError> {
+    let plain = call.call();
+    Ok(
+        if let Some(m) = companion::maintenance_profile(db, caller).await {
+            let scoped = companion::maintenance_profile_call(&m.runtime, &plain)
+                .map_err(DispatchError::Failed)?;
+            profile_explicitly_allows(&m.profile, &scoped)
+        } else if let Some(g) = companion::goal_profile(db, caller).await {
+            // `effectiveProfileCall(companionExecutionCall(call))`: a native
+            // shell call carries its resolved arguments in `scoped_args`.
+            let scoped = if plain.tool_id == "companion" {
+                companion::execution_call(&plain)
+            } else {
+                call.scoped()
+            };
+            profile_explicitly_allows(&g.profile, &scoped)
+        } else {
+            false
+        },
+    )
+}
+
+/// `askStillAuthorized` for a companion grant (`source`): the same grant
+/// must still decide this call now (`flow_guard`: the recheck's source is
+/// the flow guard, which coordination never covers). Any other source, or
+/// a refused working directory, does not hold.
+async fn companion_grant_holds(
+    db: &PgPool,
+    caller: &Caller,
+    call: &ApprovalCall,
+    source: &str,
+    flow_guard: bool,
+) -> bool {
+    if caller.trigger == "remote" {
+        return false;
+    }
+    let plain = call.call();
+    match source {
+        "companion-activation" => companion::activation_allowed(db, caller, &plain).await,
+        "companion-coordination" => {
+            !flow_guard && companion::coordination_allowed(db, caller, &plain).await
+        }
+        "companion-goal" => delegated_allows(db, caller, call).await.unwrap_or(false),
+        _ => false,
+    }
 }
 
 /// `new Date().toISOString()`.
@@ -388,6 +698,19 @@ async fn pipeline_grant_holds(
                 profile_allows(&run.profile, &call.scoped())
             }
         })
+}
+
+/// The arguments the flow guard judges: an MCP call's own arguments.
+fn flow_args<'a>(
+    id: &str,
+    name: &str,
+    args: &'a Map<String, Value>,
+) -> Option<&'a Map<String, Value>> {
+    if id == "mcp" && name == "mcp_call_tool" {
+        args.get("arguments").and_then(Value::as_object)
+    } else {
+        Some(args)
+    }
 }
 
 /// `assertNoCredentialTemplates`.
@@ -489,6 +812,9 @@ async fn checked(
         user_id: caller.user_id.clone(),
         session_id: caller.session_id.clone(),
         workspace_id: caller.workspace_id.clone(),
+        email: caller.flow.is_some_and(|f| f.email),
+        account_authority: caller.trigger != "remote"
+            && caller.environment.as_ref().is_some_and(|e| e.account),
     };
     let manifest = group.permissions().iter().find(|p| p.action == action);
     permissions::check(
@@ -522,6 +848,9 @@ async fn run_handler(
         .await
         .unwrap_or_else(|e| Err(ToolError::Failed(e.to_string())))
 }
+
+const CHANGED: &str =
+    "Permission changed before tool execution; obtain action authorization again.";
 
 /// One call of `<group>__<name>`: Node's registered `execute`. An attended
 /// ASK blocks until the person answers the `permission_requests` row.
@@ -564,7 +893,36 @@ pub async fn dispatch(
         );
     }
     let (id, action) = (group.id(), group.permission_action(handler, args));
-    let check = checked(db, rules, caller, group.as_ref(), action, args, false).await?;
+    let mut check = checked(db, rules, caller, group.as_ref(), action, args, false).await?;
+    // `ToolExecutor`'s information-flow check: an egress call in a session
+    // that read secrets, or mixed private data with outsider text, needs a
+    // human even when the stored level says ALLOW. A message to the
+    // caller's own chats reaches no one else.
+    let flow_args = flow_args(id, name, args);
+    if let Some(mode) = caller.flow {
+        let session = flow_guard::session(db, &caller.session_id).await;
+        if let Some(reason) = flow_guard::decide(
+            mode,
+            &session,
+            id,
+            action,
+            flow_args,
+            check.level == Level::Deny,
+        ) && !flow_guard::owner_only_delivery(&caller.user_id, id, action, flow_args)
+        {
+            tracing::info!(
+                agent_id = caller.agent_id,
+                tool = name,
+                reason,
+                "Flow guard escalated tool call to approval"
+            );
+            check = permissions::Check {
+                level: Level::Ask,
+                source: Some("flow-guard".into()),
+                reason: Some(reason),
+            };
+        }
+    }
     let call = ApprovalCall {
         tool_id: id.into(),
         action: action.into(),
@@ -579,6 +937,14 @@ pub async fn dispatch(
             "Permission denied for {id}.{action}: {}",
             decision.reason.as_deref().unwrap_or("undefined")
         )));
+    }
+    if HOST_TOOLS.contains(&id)
+        && caller
+            .environment
+            .as_ref()
+            .is_some_and(|e| e.ssh || !e.host_services)
+    {
+        return Err(DispatchError::NotExecuted("This integration runs on the Octipus server and is not available in the selected environment. Use the registered shell in that environment for this operation, or configure host service access in Settings → Environments & Access.".into()));
     }
     let mut approved = None;
     if decision.level == Level::Ask && decision.route != Route::Execute {
@@ -636,19 +1002,79 @@ pub async fn dispatch(
     // outcome `tool:after` (the run log) sees too.
     let outcome = async {
         if recovery::is_read_only_action(action) {
-            return run_handler(group, name, args, ctx).await.map_err(DispatchError::from);
+            // No recovery recheck for a read, but its context must still be
+            // the live environment's (see `stale` below).
+            return match caller.with_environment_now().await {
+                Ok(now) if now.environment == caller.environment => {
+                    run_handler(group, name, args, ctx)
+                        .await
+                        .map_err(DispatchError::from)
+                }
+                Ok(_) => Err(DispatchError::Failed(CHANGED.into())),
+                Err(e) => Err(DispatchError::NotExecuted(e)),
+            };
         }
         let started = recovery::begin(db, caller, id, &format!("{id}__{name}"), args).await?;
         // `beforeExecute`: the permission must still hold now the lock is ours;
         // an ASK stays authorized by the person's approval (`askStillAuthorized`).
-        let recheck = checked(db, rules, caller, group.as_ref(), action, args, true).await;
-        // `askStillAuthorized`: a pipeline grant must still cover the call.
+        // Node re-resolves the environment inside both checks: an edited,
+        // disabled or removed one is seen here, not only by the next call.
+        let fresh = caller.with_environment_now().await;
+        let recheck = match &fresh {
+            Ok(now) => checked(db, rules, now, group.as_ref(), action, args, true).await,
+            Err(e) => Err(DispatchError::NotExecuted(e.clone())),
+        };
+        // The handler's context (`ctx.environment`, vault bindings) was built
+        // for the environment resolved at decision time. Node's tools read
+        // the live one; ours would run in the stale one, so a changed
+        // environment (edited, switched or removed) refuses the call.
+        let stale = fresh
+            .as_ref()
+            .is_ok_and(|now| now.environment != caller.environment);
+        let caller = fresh.as_ref().unwrap_or(caller);
+        // `askStillAuthorized`: a pipeline grant must still cover the call,
+        // and a call the flow guard holds back now needs the consent of the
+        // approval (or grant) it runs on to cover the session's label.
+        let flow_now = match caller.flow {
+            Some(mode) => {
+                let s = flow_guard::session(db, &caller.session_id).await;
+                flow_guard::decide(mode, &s, id, action, flow_args, false).map(|_| s)
+            }
+            None => None,
+        };
         let holds = match &recheck {
+            _ if stale => false,
             Ok(c) if c.level == Level::Deny => false,
             Ok(_) if source == "pipeline-approval" => {
-                pipeline_grant_holds(db, caller, &call, false).await
+                pipeline_grant_holds(db, caller, &call, flow_now.is_some()).await
             }
-            Ok(c) => c.level == Level::Allow || source.starts_with("approval:"),
+            // `askStillAuthorized`: the environment's policy must still
+            // approve the call under the same revision.
+            Ok(c) if c.level == Level::Ask && source.starts_with("execution-environment:") => {
+                let current = if flow_now.is_some() {
+                    Some("flow-guard".to_owned())
+                } else {
+                    c.source.clone()
+                };
+                route_approval(db, caller, &call, Level::Ask, None, current)
+                    .await
+                    .is_ok_and(|d| {
+                        d.route == Route::Execute && d.source.as_deref() == Some(source.as_str())
+                    })
+            }
+            Ok(c) if c.level == Level::Ask && source.starts_with("companion-") => {
+                let flow_guard = flow_now.is_some() || c.source.as_deref() == Some("flow-guard");
+                companion_grant_holds(db, caller, &call, &source, flow_guard).await
+            }
+            Ok(_) if source.starts_with("approval:") => match &flow_now {
+                Some(s) => {
+                    let id = source.trim_start_matches("approval:");
+                    let consent = run_grants::approved_flow_consent(db, caller, id).await;
+                    flow_guard::consent_covers(consent.as_ref(), s)
+                }
+                None => true,
+            },
+            Ok(c) => c.level == Level::Allow,
             Err(_) => false,
         };
         match recheck {
@@ -665,13 +1091,16 @@ pub async fn dispatch(
             }
             other => {
                 recovery::finish(db, caller, &started, Outcome::NotExecuted).await;
-                Err(other.err().unwrap_or_else(|| {
-                    DispatchError::Failed("Permission changed before tool execution; obtain action authorization again.".into())
-                }))
+                Err(other
+                    .err()
+                    .unwrap_or_else(|| DispatchError::Failed(CHANGED.into())))
             }
         }
     }
     .await;
+    if caller.flow.is_some() && outcome.is_ok() {
+        flow_guard::observe(db, &caller.session_id, id, action, flow_args).await;
+    }
     let status = if outcome.is_ok() { "success" } else { "error" };
     run_log(
         db,

@@ -85,6 +85,41 @@ async fn runtime_profile(
     c: &Ctx<'_>,
     profile: &Value,
 ) -> Result<Result<ExecutionEnvironment, String>, Failure> {
+    let agent = format!(
+        "readiness-{}",
+        profile
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    );
+    let environment = runtime_environment(c.db, c.native, profile, &agent, true).await?;
+    Ok(
+        match environment.credentials.iter().find(|b| b.value.is_none()) {
+            Some(b) => Err(format!(
+                "Credential {} is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again.",
+                b.secret
+            )),
+            None => Ok(environment),
+        },
+    )
+}
+
+/// A parsed `security.executionEnvironments` entry as a tool's run reads
+/// it. With `credentials`, its vault bindings are decrypted in order for
+/// `agent` (`getByNameAuthorized`, tool `execution-environment`) up to the
+/// first one that is unavailable, which stays `None` with every later one
+/// (a run refuses at that binding, as Node's loop throws there). Without,
+/// every binding is `None` (the call runs no command).
+///
+/// # Errors
+/// The vault cannot be opened or read.
+pub(crate) async fn runtime_environment(
+    db: &sqlx::PgPool,
+    native: &crate::pipeline::Native,
+    profile: &Value,
+    agent: &str,
+    credentials: bool,
+) -> Result<ExecutionEnvironment, Failure> {
     let s = |k: &str| profile.get(k).and_then(Value::as_str).unwrap_or_default();
     let b = |k: &str| profile.get(k).and_then(Value::as_bool).unwrap_or_default();
     let list = |k: &str| -> Vec<String> {
@@ -99,8 +134,7 @@ async fn runtime_profile(
     };
     let user = s("userId");
     let workspace = profile.get("workspaceId").and_then(Value::as_str);
-    let agent = format!("readiness-{}", s("id"));
-    let bindings: Vec<(String, String)> = profile
+    let mut bindings: Vec<EnvironmentCredential> = profile
         .get("credentials")
         .and_then(Value::as_array)
         .into_iter()
@@ -112,34 +146,29 @@ async fn runtime_profile(
                     .unwrap_or_default()
                     .to_owned()
             };
-            (f("variable"), f("secret"))
+            EnvironmentCredential {
+                variable: f("variable"),
+                secret: f("secret"),
+                value: None,
+            }
         })
         .collect();
-    let mut credentials = vec![];
-    if !bindings.is_empty() {
-        let keys = c.native.vault_keys().await?;
-        for (variable, secret) in bindings {
+    if credentials && !bindings.is_empty() {
+        let keys = native.vault_keys().await?;
+        for binding in &mut bindings {
             let value = vault::get_by_name_authorized(
-                c.db,
+                db,
                 &keys,
                 user,
                 workspace,
-                &secret,
+                &binding.secret,
                 "execution-environment",
-                &agent,
+                agent,
             )
             .await?
             .filter(|v| !v.is_empty());
-            let Some(value) = value else {
-                return Ok(Err(format!(
-                    "Credential {secret} is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again."
-                )));
-            };
-            credentials.push(EnvironmentCredential {
-                variable,
-                secret,
-                value: Some(Secret(value)),
-            });
+            let Some(value) = value else { break };
+            binding.value = Some(Secret(value));
         }
     }
     let ssh = profile.get("ssh").and_then(|t| {
@@ -153,7 +182,7 @@ async fn runtime_profile(
                 .unwrap_or(22),
         })
     });
-    Ok(Ok(ExecutionEnvironment {
+    Ok(ExecutionEnvironment {
         id: s("id").to_owned(),
         user_id: user.to_owned(),
         backend: match s("backend") {
@@ -164,12 +193,12 @@ async fn runtime_profile(
         host_identity: b("hostIdentity"),
         roots: list("roots"),
         path_directories: list("pathDirectories"),
-        credentials,
+        credentials: bindings,
         network: b("network"),
         host_services: b("hostServices"),
         all_installed_programs: s("installedPrograms") == "all",
         ssh,
-    }))
+    })
 }
 
 /// The probe programs, `sh` where Node runs `node -e`.

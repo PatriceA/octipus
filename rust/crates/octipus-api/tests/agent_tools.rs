@@ -679,10 +679,10 @@ async fn judged_groups_refuse_a_denied_host_and_audit_it() {
 /// Review regressions: the knowledge embedder runs on the row it took its
 /// prefixes from (Node's `resolveModel` passes that row's name, so usage is
 /// logged under it), and an install whose account has execution
-/// environments, or whose tools carry extension hooks, refuses native tool
+/// malformed environments, or whose tools carry extension hooks, refuses native tool
 /// calls instead of running them on the host without them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn turn_tools_pin_the_embedder_and_refuse_unported_guards() {
+async fn turn_tools_pin_the_embedder_and_refuse_invalid_environments_and_hooks() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
     let fake = Fake::start(Vec::new()).await;
@@ -700,7 +700,7 @@ async fn turn_tools_pin_the_embedder_and_refuse_unported_guards() {
             .unwrap();
     assert_eq!(logged, ["embedder"]);
 
-    // An entry of Alice's for every workspace: the environment is not ported.
+    // A malformed entry must fail closed instead of running on the server.
     setting(
         &pool,
         "security.executionEnvironments",
@@ -713,7 +713,21 @@ async fn turn_tools_pin_the_embedder_and_refuse_unported_guards() {
         .unwrap()
         .await
         .unwrap_err();
-    assert!(err.contains("execution environments"), "{err}");
+    let issues: Value = serde_json::from_str(&err).unwrap();
+    let paths: Vec<&Value> = issues
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["path"])
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            &json!([0, "name"]),
+            &json!([0, "backend"]),
+            &json!([0, "roots"])
+        ]
+    );
     exec(
         &pool,
         "DELETE FROM settings WHERE key = 'security.executionEnvironments'",
@@ -743,6 +757,201 @@ async fn turn_tools_pin_the_embedder_and_refuse_unported_guards() {
     .await
     .unwrap();
     assert_eq!(ran, 0);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A maintenance session's delegated grant runs a mutating call through
+/// dispatch (the pre-execution recheck keeps the `companion-goal` source),
+/// and a changed `security.companionMaintenance` revokes it within the same
+/// executor, as Node's `getConfig()` read per call does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn maintenance_grant_runs_and_is_revoked_within_one_executor() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let maint = tempfile::tempdir().unwrap();
+    let maint_root = std::fs::canonicalize(maint.path()).unwrap();
+    let config = json!({ "enabled": true, "userId": ALICE, "roots": [maint_root] });
+    let runtime = octipus_tools::companion::maintenance_runtime(Some(&config), ALICE).unwrap();
+    setting(
+        &pool,
+        "security.companionMaintenance",
+        &config.to_string(),
+        "json",
+    )
+    .await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision)
+               VALUES ('{ALICE}', '{WS_A}', true, 'repair', 4);
+             INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
+               acceptance_criteria, state)
+             VALUES ('77777777-7777-4777-8777-777777777777', '{ALICE}', '{WS_A}', gen_random_uuid(),
+               't', 'r', 'o', '[]', 'active');
+             INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership)
+               VALUES ('77777777-7777-4777-8777-777777777777', '{CHAT}', 'work', 'owner');
+             UPDATE sessions SET context = jsonb_build_object('companionMaintenance',
+               jsonb_build_object('binding', '{}', 'authorityRevision', 4)) WHERE id = '{CHAT}';",
+            runtime.binding
+        ),
+    )
+    .await;
+    let run = executor(&state(&pool), turn()).await.unwrap();
+    let out = run("shell__run", json!({"command": "mkdir -v maintained"}))
+        .unwrap()
+        .await;
+    assert!(
+        out.as_ref().is_ok_and(|o| o.contains("maintained")),
+        "{out:?}"
+    );
+    let sources: Vec<String> = sqlx::query_scalar(
+        "SELECT details->>'authorizationSource' FROM audit_log WHERE action = 'permission_granted'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sources, ["companion-goal"]);
+
+    // Another runtime is another binding: the same executor stops granting
+    // once the change is published, without a new executor.
+    let changed =
+        json!({ "enabled": true, "userId": ALICE, "roots": [maint_root], "allowActivation": true });
+    octipus_db::pubsub::publish(
+        &pool,
+        "settings:changed",
+        &json!({ "key": "security.companionMaintenance", "value": changed }),
+    )
+    .await
+    .unwrap();
+    let mut refused = None;
+    for _ in 0..100 {
+        let out = run("shell__run", json!({"command": "mkdir -p after"}))
+            .unwrap()
+            .await;
+        if let Err(e) = out {
+            refused = Some(e);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let refused = refused.expect("the changed runtime must revoke the grant");
+    assert!(refused.contains("Approval required"), "{refused}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A running executor follows live session selection, without falling back
+/// to the server or another account when the selected profile is unavailable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one scenario, step by step
+async fn one_executor_follows_environment_switches_and_refuses_unavailable_profiles() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let first = std::fs::canonicalize(first.path()).unwrap();
+    let second = std::fs::canonicalize(second.path()).unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let profile = |id: &str, path: &std::path::Path, user: &str, enabled: bool| {
+        json!({
+            "id": id, "name": id, "userId": user, "workspaceId": null,
+            "backend": "host", "hostIdentity": true, "roots": [path],
+            "enabled": enabled, "authority": "account", "background": "automatic",
+            "approval": "automatic", "revision": 1,
+        })
+    };
+    setting(
+        &pool,
+        "security.executionEnvironments",
+        &json!([
+            profile("first", &first, ALICE, true),
+            profile("second", &second, ALICE, true),
+            profile("disabled", &first, ALICE, false),
+            profile(
+                "foreign",
+                &second,
+                "22222222-2222-4222-8222-222222222222",
+                true
+            ),
+        ])
+        .to_string(),
+        "json",
+    )
+    .await;
+    let state = state(&pool);
+    let run = executor(&state, turn()).await.unwrap();
+    for (id, expected) in [
+        ("first", Some(&first)),
+        ("second", Some(&second)),
+        ("disabled", None),
+        ("foreign", None),
+        ("removed", None),
+        ("first", Some(&first)),
+    ] {
+        sqlx::query("UPDATE sessions SET context = $1::jsonb WHERE id::text = $2")
+            .bind(json!({"executionEnvironmentId": id}).to_string())
+            .bind(CHAT)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let out = run("shell__run", json!({"command": "pwd"})).unwrap().await;
+        if let Some(path) = expected {
+            let out = out.unwrap_or_else(|e| panic!("{id}: {e}"));
+            let value: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(value["exitCode"], 0, "{id}: {out}");
+            assert_eq!(
+                value["stdout"].as_str().unwrap().trim(),
+                path.to_str().unwrap()
+            );
+        } else {
+            let err = out.unwrap_err();
+            assert!(
+                err.contains("removed, disabled or is unavailable"),
+                "{id}: {err}"
+            );
+        }
+    }
+    let grants: Vec<String> = sqlx::query_scalar(
+        "SELECT details->>'authorizationSource' FROM audit_log WHERE action = 'permission_granted' ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        grants,
+        [
+            "execution-environment:first:1",
+            "execution-environment:second:1",
+            "execution-environment:first:1"
+        ]
+    );
+    // Until it propagates, a call may still run in it.
+    // The account's last environment is deleted while the session still
+    // selects it: the call fails instead of running on this server.
+    setting(&pool, "security.executionEnvironments", "[]", "json").await;
+    octipus_db::pubsub::publish(
+        &pool,
+        "settings:changed",
+        &json!({ "key": "security.executionEnvironments", "value": [] }),
+    )
+    .await
+    .unwrap();
+    let mut refused = None;
+    for _ in 0..100 {
+        if let Err(e) = run("shell__run", json!({"command": "pwd"})).unwrap().await {
+            refused = Some(e);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let err = refused.expect("a deleted environment must not fall back to the server");
+    assert!(err.contains("removed, disabled or is unavailable"), "{err}");
     drop(fake);
     pool.close().await;
     drop(pg);
