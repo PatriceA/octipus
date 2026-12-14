@@ -119,6 +119,133 @@ fn agent_config_paths_match_node() {
     }
 }
 
+/// A retained caller must lose authority as soon as the database changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn membership_revocation_and_account_disable_are_live() {
+    let (_pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    let c = caller(EDITOR, SESSION);
+    let read = call("notes", "read", "read_note", json!({ "id": "n" }));
+    let started = std::time::Instant::now();
+    for _ in 0..16 {
+        assert_eq!(
+            route(&db, &c, &read, Level::Allow).await.route,
+            Route::Execute
+        );
+    }
+    eprintln!(
+        "16 live space permission decisions: {:?}",
+        started.elapsed()
+    );
+
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1::uuid")
+        .bind(EDITOR)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        denied(&route(&db, &c, &read, Level::Allow).await),
+        ("you are no longer a member of this space", "space-role")
+    );
+    sqlx::query("UPDATE users SET is_active = true WHERE id = $1::uuid")
+        .bind(EDITOR)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        route(&db, &c, &read, Level::Allow).await.route,
+        Route::Execute
+    );
+
+    sqlx::query(
+        "DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(SPACE)
+    .bind(EDITOR)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        denied(&route(&db, &c, &read, Level::Allow).await),
+        ("you are no longer a member of this space", "space-role")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guest_room_scope_requires_an_exact_array_entry_on_every_call() {
+    let (_pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("UPDATE workspace_members SET role = 'guest', scope = '{}'::jsonb WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+        .bind(SPACE)
+        .bind(EDITOR)
+        .execute(&db)
+        .await
+        .unwrap();
+    let c = caller(EDITOR, ROOM);
+    let read = call("notes", "read", "read_note", json!({ "id": "n" }));
+    // Neither an object key nor a scalar that looks like a room grants access.
+    for scope in [
+        json!({}),
+        json!({ "rooms": null }),
+        json!({ "rooms": ROOM }),
+        json!({ "rooms": { (ROOM): true } }),
+        json!({ "rooms": [] }),
+        json!({ "rooms": [SESSION] }),
+    ] {
+        sqlx::query("UPDATE workspace_members SET scope = $3::jsonb WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+            .bind(SPACE)
+            .bind(EDITOR)
+            .bind(scope.to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            denied(&route(&db, &c, &read, Level::Allow).await),
+            ("you no longer have access to this room", "space-role"),
+            "{scope}"
+        );
+    }
+    sqlx::query("UPDATE workspace_members SET scope = $3::jsonb WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+        .bind(SPACE)
+        .bind(EDITOR)
+        .bind(json!({ "rooms": [ROOM] }).to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        route(&db, &c, &read, Level::Allow).await.route,
+        Route::Execute
+    );
+    sqlx::query("UPDATE workspace_members SET scope = '{}'::jsonb WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+        .bind(SPACE)
+        .bind(EDITOR)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        denied(&route(&db, &c, &read, Level::Allow).await).0,
+        "you no longer have access to this room"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_space_and_user_ids_refuse_without_sql_cast_errors() {
+    let (_pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    let read = call("notes", "read", "read_note", json!({ "id": "n" }));
+    for invalid in ["", "not-a-uuid", "11111111-1111-4111-8111-11111111111z"] {
+        let invalid_user = caller(invalid, SESSION);
+        let mut invalid_space = caller(EDITOR, SESSION);
+        invalid_space.space.as_mut().unwrap().workspace_id = invalid.into();
+        for c in [invalid_user, invalid_space] {
+            assert_eq!(
+                denied(&route(&db, &c, &read, Level::Allow).await),
+                ("you are no longer a member of this space", "space-role")
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn space_branch_decides_like_node() {
     let (_pg, _url, db) = common::start_pg().await;
