@@ -122,6 +122,13 @@ describe('mail record-only evidence', () => {
     assert.deepEqual([reply.subject, reply.inReplyTo, reply.to], ['Re: Quarterly figures', '<conf-1@example.com>', [{ address: 'ada@example.com', name: 'Ada' }]]);
     assert.equal(b.db.mail_accounts.count, 1);
     assert.equal(b.db.mail_accounts.rows?.[0].address, 'team@example.com');
+    // Claimed by Node's cron mail sweep inside this recording (awaitMailSweep), so no later recording sees it change (29fc6113).
+    const team = b.db.mail_accounts.rows?.[0] ?? {};
+    assert.deepEqual([team.failures, team.last_error, team.last_sync_at], [1, 'No password is stored for this mailbox', '<time>']);
+    const sha = (file: string) => ((read(file) as Recording).db.mail_accounts as { sha?: string }).sha;
+    for (const later of ['50-spaces-recording', '55-settings-leftovers', '56-artifact-engines']) {
+      assert.equal(sha(`../baseline/${later}.json`), sha('../baseline/49-mail-recording.json'), later);
+    }
   });
 
   it('hides another user\'s contacts, mailboxes, messages and drafts, and refuses a foreign space', () => {
