@@ -1,0 +1,217 @@
+# C7 Plugin store P7–P8: store worktree, reproducible wasm builds, submit → sign → install → tool call (item cad426ae)
+
+This item merges two plan items. Each one has its own commit, with the
+item's id8 in the subject. The store commits are on the local branch
+`rust-plugins` of `/home/patrice/Github Rep/octipus-plugins`, in the worktree
+`/home/patrice/.octipus/wt/rp`. Nothing was pushed, and no GitHub action was
+taken on any repository.
+
+| Absorbed item | State | Commits | Evidence | Owner of the rest |
+|---|---|---|---|---|
+| 143df253 P7: store worktree, runtime `wasm`, Rust template, reproducible-build check, CI toolchain | done; two recorded deviations below | rust-port lane `ee91673c`; store `fc4800d` | The store tests exit 0 in the worktree: 123 tests, 123 passed (119 before this item plus 4 new ones). `tests/check_build.rs` passes 3 of 3, and the store e2e "a tampered component is refused" passes, so the reproducible-build check rejects a tampered `.wasm`. Both main store checkouts still show an empty `git status --porcelain` and are on their own branches (`main`, `feat/release-and-monitor-plugins`). | Moving `OCTIPUS_REF` to an Octipus `main` commit is an outward step that needs the user. It goes to **bba0f02f** (Final summary & handoff) as a user item. |
+| ee70de85 P8: submissions worktree and end-to-end submit → check → sign → index → install → tool call | done against the CLIs and the Rust wasm runtime; installing through the Rust backend API is handed over | store `8a31783` | `tests/wasm.e2e.test.mjs` exits 0 with 4 of 4 passing (log below). Both main checkouts are unchanged. This handoff is the appended note. | Installing through the Rust backend's `plugin-packages` routes and calling the tool through the backend's plugin host goes to **2318598d** (P3r). `octipus-api` does not use `octipus-plugins` yet, and those route groups are still proxied to Node, which keeps a wasm plugin installed but never starts it (`WASM_NODE_PROBLEM`). |
+
+## What was built
+
+### Rust: `octipus plugin build [--check]`, `test --prebuilt` (lane `ee91673c`)
+
+- `octipus_plugins::build::build_with(.., BuildOptions { sdk, sandboxed, cargo_home })`:
+  - With `sandboxed`, `cargo build` runs offline (`CARGO_NET_OFFLINE`)
+    inside the shell tool's OS sandbox (`SandboxMode::Required`, so it is
+    refused where no runner exists).
+  - The toolchain's own `cargo`/`rustc` (`<sysroot>/bin`) are used, with
+    no rustup proxy.
+  - Writable: the staged crate, the target dir and a fresh cargo home.
+  - Read-only: the sysroot, the SDK and the SDK workspace's root manifest.
+  - `fetch` downloads the locked dependencies before the build, unsandboxed.
+    It runs no build script and no proc macro.
+- `authoring::check_build(dir, target, sdk)`:
+  - Copies the package and points the `octipus-plugin-sdk` dependency of
+    the copy at the CLI's pinned SDK.
+  - Fetches into a fresh cargo home, builds in the sandbox and compares
+    sha256 with the shipped entry.
+  - Needs `Cargo.toml`, `Cargo.lock` and the entry.
+- `authoring::write_entry`: the author's build. It builds the same staged
+  way against the CLI's SDK, writes the entry, and writes `Cargo.lock` if
+  there is none.
+- CLI:
+  - `octipus plugin build <dir>` writes the entry.
+  - `--check` prints `{ ok, identical, entry, shipped, built }` and exits 1
+    unless identical.
+  - `octipus plugin test --prebuilt` runs the shipped entry without
+    rebuilding it.
+- Measured before relying on it: the component bytes do not depend on
+  where the plugin or the SDK is checked out. The SDK path is remapped,
+  `strip = true` is set, and the lockfile does not record where path
+  dependencies live. Three checks confirmed this:
+  - Template builds at two absolute layouts, and with the SDK at an
+    absolute path in place of `../sdk`, gave the same sha256 `542c495d…`.
+  - An unsandboxed build in place and a sandboxed staged rebuild agreed.
+  - The store rebuild in the e2e agreed with the author build.
+- `tests/check_build.rs`:
+  - The rebuild is identical, and flipping one byte makes it not identical.
+  - A build script that probes the network in the store build fails to
+    connect (the earlier failing run showed `net=false`), and its write
+    does not reach the host.
+  - A package without `Cargo.lock` is refused.
+
+### Store (`rust-plugins`, `fc4800d` and `8a31783`)
+
+- `scripts/lib/octi.mjs`:
+  - The Rust CLI is started one way only:
+    `cargo run --quiet --locked --manifest-path $OCTIPUS/rust/Cargo.toml --bin octipus -- plugin …`.
+  - It has the same pin check as the Node CLI (HEAD = `OCTIPUS_REF`, clean
+    tree), and `OCTI_CLI` is refused.
+  - `rustCli.buildCheck` and `rustCli.testPrebuilt` wrap the two commands.
+- `scripts/lib/wasm.mjs`:
+  - `RUST_VERSION = '1.96.0'`.
+  - `wasmLayoutProblems` reads files as data only.
+  - `wasmRebuildProblems` checks the rustc version, then calls `build --check`.
+- `check.mjs`, data only: a non-template wasm package must carry
+  `Cargo.toml`, `Cargo.lock` and its component (step `wasm source`).
+- `test-plugins.mjs`: for runtime `wasm`, the sandboxed rebuild must be
+  byte-identical, then the component's contract check runs under wasmtime.
+  Other runtimes keep `npm test` and the smoke run.
+- `build.mjs`: CI does not pack a wasm version whose rebuild differs.
+- `scripts/lib/permissions.mjs`: the index permissions shape accepts
+  `runtime: "wasm"`. `SANDBOXED_RUNTIMES = ['package', 'wasm']`, and a move
+  between the two does not count as widening.
+- `plugins/_template-rust/`: Rust variant with Cargo.toml, Cargo.lock,
+  `src/main.rs`, manifest, listing, README and CHANGELOG. Its SDK path is
+  `../../../octipus/rust/crates/octipus-plugin-sdk`, which matches the
+  store's `$OCTIPUS` default `../octipus`.
+- CI:
+  - `pr.yml` test job: checks out the pinned Octipus and installs Rust
+    `RUST_VERSION` with `wasm32-wasip2`.
+  - `build.yml`: installs Rust and bubblewrap.
+  - `test.yml`: installs Rust and bubblewrap.
+  - Timeouts are raised to 60 min, because the first `cargo run` builds the
+    whole `octipus` binary.
+- `OCTIPUS_REF` = `ee91673c7ab23ac985370e100d50a016fa93ecdc`. Its checkout
+  carries both CLIs.
+- Docs updated: CONTRIBUTING.md, README.md (the check and test job
+  descriptions) and docs/REVIEW-CHECKLIST.md.
+- `tests/fixtures/plugins/wasm-reader/`: `rust/plugins/reader` as its own
+  crate (named `wasm-reader`, bin `reader`).
+- `tests/octipus.mjs`: the Rust CLI builds into the shared
+  `$TMPDIR/octipus-plugins-test-cargo-target`.
+
+## Evidence
+
+Store worktree `/home/patrice/.octipus/wt/rp`, local test environment:
+
+- Node 24.22.2 (the store's `.node-version`; publish refuses any other
+  version). It is a verified nodejs.org tarball unpacked to
+  `/home/patrice/.octipus/wt/tools/`.
+- `OCTIPUS_SOURCE=/home/patrice/.octipus/wt/octsrc`, a `--shared` clone of
+  the lane with `refs/heads/main` = `ee91673c` and no remote refs. Reason
+  in deviation 3.
+- `TMPDIR=/home/patrice/.octipus/wt/tmp`:
+  - Same filesystem as the worktree, because Astro's site build renames
+    across devices and fails with `EXDEV` otherwise.
+  - Outside the repository, because `keys.mjs` refuses key paths inside
+    it. That refusal caused the one baseline failure, which was caused by
+    the environment.
+
+| Command (cwd) | Exit | Result |
+|---|---:|---|
+| `npm test` (store worktree, before changes, TMPDIR inside the repo) | 1 | 119 tests: 118 passed, 1 failed (`finding 6`, key path inside the repository: environment) |
+| `node --test --test-concurrency=1 tests/wasm.e2e.test.mjs` (store worktree) | 0 | 4 tests, 4 passed: check (data), test job rebuild identical plus contract check, tampered component refused by the test job and CI build, publish → install → tool call |
+| `npm test` (store worktree, final) | 0 | 123 tests, 123 passed, 0 failed |
+| `cargo nextest run -p octipus-plugins --test check_build --test authoring_edges` (`rust/`) | 0 | 16 run, 16 passed |
+| `cargo nextest run -p octipus-plugins -p octipus` (`rust/`, before the amend) | 0 | 81 run, 81 passed |
+| `target/debug/octipus plugin build --check` (template plugin, then one byte flipped) | 0, then 1 | `identical:true`, then `identical:false` |
+
+## Deviations
+
+1. **`schema/marketplace.schema.json` is unchanged.** The listing
+   (`marketplace.json`) has no `runtime` field, because the runtime comes
+   from the manifest through `octi plugin permissions`. The store accepts
+   `runtime: "wasm"` in the schema of the index entry it validates,
+   `scripts/lib/permissions.mjs` (`permissionsProblems`, `diffPermissions`).
+   Adding `runtime` to the listing would duplicate the manifest.
+2. **There is one store worktree, not two.**
+   `/home/patrice/Github Rep/octipus-plugins-submissions` is a git worktree
+   of the same repository (same `.git`, same `origin`
+   `PatriceA/octipus-plugins`). A branch can be checked out in only one
+   worktree, so the single `rust-plugins` worktree covers both. The
+   submission flow is the pull request path inside that repository
+   (`check.mjs`, then `test-plugins.mjs`).
+3. **`OCTIPUS_REF` names a local rust-port commit.** `ee91673c` is not on
+   Octipus `main`. CI would fail to check it out, and `sign.mjs` requires
+   `OCTIPUS_REF` to be an ancestor of `origin/main`. The local tests
+   therefore use a scratch source whose `main` is that commit. The branch
+   must not merge before the Rust CLI is on Octipus `main`, which is an
+   outward step that needs the user (bba0f02f). After this lane merges,
+   `ee91673c` stays reachable from `rust-port`.
+4. **Installing means doing what a host does, through the CLIs.** That
+   covers the index sha256, the strict `octi plugin unpack`, the signature
+   check, an identical rebuild, then `octipus plugin test --prebuilt`, which
+   calls all 4 tools under wasmtime against the testing kit's fake host
+   API. Installing through the Rust backend and running the tool there
+   belongs to 2318598d.
+5. **Changes outside `touches`:**
+   - `rust/bin/octipus/src/plugin_cli.rs`: CLI wiring for `build` and
+     `--prebuilt`.
+   - `rust/Cargo.lock`: `toml` 1.x becomes a direct dependency of
+     `octipus-plugins`; it was already in the lockfile, so no new crate.
+   - The store repository, which this item's own scope names.
+6. **The store's Rust toolchain is pinned by version check, not by
+   `rust-toolchain.toml`.** `wasm.mjs` refuses a rustc other than
+   `RUST_VERSION` and CI installs that version. A toolchain file would
+   make rustup install toolchains on every contributor's machine. During
+   this item, `RUSTUP_TOOLCHAIN=1.96.0` installed a duplicate 1.96.0
+   toolchain once; it was uninstalled right away, and `rustup toolchain
+   list` shows only `stable`.
+
+## Parked follow-ups
+
+- Store CI: `cargo run` builds the whole `octipus` binary, with wasmtime,
+  in every job that rebuilds. A prebuilt, pinned Rust CLI artefact, or a
+  slim `octipus-plugin` binary, would cut the job time
+  (`.github/workflows/{pr,build,test}.yml`).
+- `scripts/test-plugins.mjs`: a wasm plugin's own `cargo test` is not run.
+  Only the rebuild and the contract check run.
+- `check_build` downloads the dependencies into a fresh cargo home on every
+  call (`rust/crates/octipus-plugins/src/authoring.rs`). A store-owned
+  cache would need its own isolation from the sandboxed build.
+- `scripts/publish.mjs`: the key session does not rebuild wasm itself. It
+  relies on CI's build record, which already refuses a mismatch.
+
+## Known-issue candidates
+
+None found.
+
+## Leave nothing behind
+
+- No container was created by this item outside the gate run. The gate
+  run's cleanup result is in the Gate record.
+- The scratch directories `/home/patrice/.octipus/wt/{tools,tmp,octsrc}`
+  are test tooling for re-running the store suite. They are outside every
+  repository. The worktree `/home/patrice/.octipus/wt/rp` holds the
+  `rust-plugins` branch for review.
+- The main Octipus checkout `/home/patrice/Github Rep/octipus` was not
+  touched. Its 5 local changes are under `src/core/email/` and `.t/`,
+  dated 30 Nov to 4 Dec 2026, and were already there.
+
+## Gate record
+
+All runs are on `HEAD` `ee91673c7ab23ac985370e100d50a016fa93ecdc`; this handoff
+file is the only later change. rustc 1.96.0.
+
+| Command (cwd) | Exit | Result |
+|---|---:|---|
+| `cargo fmt --all --check` (`rust/`) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` (`rust/`) | 0 | |
+| `cargo deny check` (`rust/`) | 0 | advisories ok, bans ok, licenses ok, sources ok |
+| `scripts/gate-run.sh start` → `cargo nextest run --workspace --no-fail-fast`, run `20261214T062803Z-3837059-13093` (`rust/`) | 0 | 2556 tests run: 2556 passed (8 slow), 45 skipped; cleanup ok |
+| `npm test` (`conformance/`) | 0 | 480 tests: 479 passed, 0 failed, 1 todo (the known `qa-audit-labels` ceiling, f4c12844); plus 14/14 |
+| `npm run lint` (`conformance/`) | 0 | 110 files checked |
+| `npm run typecheck` (`conformance/`) | 0 | |
+
+`mcp-server/dist` was built first (`npm ci --ignore-scripts && npm run build`
+in `mcp-server/`, gitignored output). C6 recorded that a fresh lane needs it
+for the CLI-agent parity tests.
+
+After the run, `docker ps -a --filter label=octipus.lane=$OCTIPUS_LANE_ID` and
+`docker ps -a --filter label=octipus-rust-test=1` list no container.
