@@ -25,7 +25,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use octipus_agent::service::ToolExecutor;
-use octipus_models::embed::{EmbedContext, embed};
+use octipus_models::embed::{EmbedContext, NO_EMBEDDING_MODEL, embed};
 use octipus_models::image_lane::bound_to;
 use octipus_rag::EmbeddingModel;
 use octipus_tools::egress_policy::{self, EgressPolicy};
@@ -145,7 +145,11 @@ async fn knowledge(
     let docs = crate::routes::voice::speech::octipus_root()
         .unwrap_or_default()
         .join("docs");
+    // Node's `resolveModel`: the vectors come from the row whose prefixes and
+    // model id the indexer stores, never a row re-resolved per call.
+    let pinned = row.as_ref().map(|r| r.model_id.clone());
     let ctx = EmbedContext {
+        model_config_name: row.as_ref().map(|r| r.name.clone()),
         user_id: Some(turn.user_id.clone()),
         session_id: Some(turn.session_id.clone()).filter(|s| !s.is_empty()),
         workspace_id: turn.workspace_id.clone(),
@@ -155,23 +159,33 @@ async fn knowledge(
         prefix(row.as_ref(), "query"),
         prefix(row.as_ref(), "document"),
     );
-    let (h, c, qp) = (host.clone(), ctx.clone(), query_prefix.clone());
+    let (h, c, qp, m) = (
+        host.clone(),
+        ctx.clone(),
+        query_prefix.clone(),
+        pinned.clone(),
+    );
     let query: Arc<QueryEmbedding> = Arc::new(move |q: String| {
-        let (h, c, text) = (h.clone(), c.clone(), format!("{qp}{q}"));
+        let (h, c, m, text) = (h.clone(), c.clone(), m.clone(), format!("{qp}{q}"));
         Box::pin(async move {
-            embed(&h, &[text], None, &c)
+            let model = m.ok_or_else(|| NO_EMBEDDING_MODEL.to_owned())?;
+            embed(&h, &[text], Some(&model), &c)
                 .await?
                 .into_iter()
                 .next()
                 .ok_or_else(|| "The embedding provider returned no vector".to_owned())
         })
     });
-    let (h, c, doc) = (host.clone(), ctx, document_prefix.clone());
+    let (h, c, doc, m) = (host.clone(), ctx, document_prefix.clone(), pinned);
     let batch: Arc<BatchEmbedding> = Arc::new(move |texts: Vec<String>| {
-        let (h, c) = (h.clone(), c.clone());
+        let (h, c, m) = (h.clone(), c.clone(), m.clone());
         let texts: Vec<String> = texts.iter().map(|t| format!("{doc}{t}")).collect();
         Box::pin(async move {
-            match embed(&h, &texts, None, &c).await {
+            let run = match &m {
+                Some(model) => embed(&h, &texts, Some(model), &c).await,
+                None => Err(NO_EMBEDDING_MODEL.to_owned()),
+            };
+            match run {
                 Ok(v) => v.into_iter().map(Ok).collect(),
                 Err(e) => texts.iter().map(|_| Err(e.clone())).collect(),
             }
@@ -227,6 +241,29 @@ fn judge(
     policy.and_then(|p| egress_policy::judge(p, tool, path, Some(db.clone())))
 }
 
+/// Whether `security.executionEnvironments` holds an entry for this
+/// account and workspace (`executionEnvironmentFor`'s candidates). A value
+/// that is not a list counts as one.
+// ponytail: any candidate refuses, selected or not; port the selection and
+// its vault bindings to run tools in the environment instead.
+fn environment_in_scope(
+    service: &std::collections::HashMap<String, Value>,
+    user_id: &str,
+    workspace_id: Option<&str>,
+) -> bool {
+    match service.get("security.executionEnvironments") {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(entries)) => entries.iter().any(|e| {
+            e.get("userId").and_then(Value::as_str) == Some(user_id)
+                && match e.get("workspaceId") {
+                    None | Some(Value::Null) => true,
+                    Some(w) => w.as_str().is_some() && w.as_str() == workspace_id,
+                }
+        }),
+        Some(_) => true,
+    }
+}
+
 /// The turn's tool executor.
 ///
 /// # Errors
@@ -243,6 +280,25 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
         .await
         .ok_or("settings unavailable")?;
     let service = &settings.service;
+    // Node runs a turn's tools in its selected execution environment and
+    // through extension hooks (fail closed); neither runs natively yet, so
+    // such an install refuses the calls rather than run them on the host.
+    let refusal = if environment_in_scope(service, &turn.user_id, turn.workspace_id.as_deref()) {
+        Some("this account has execution environments, which native turns do not run in yet")
+    } else if crate::routes::tools::node_hooks(native, service).await {
+        Some("extension hooks guard this install's tools, and native turns do not run them yet")
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        return Ok(Arc::new(move |name: &str, _args: Value| {
+            let error = format!("Tool \"{name}\" refused: {reason}.");
+            name.contains("__").then(|| {
+                Box::pin(async move { Err(error) })
+                    as futures_util::future::BoxFuture<'static, Result<String, String>>
+            })
+        }));
+    }
     let host = InstallHost::load(state).await?;
     let workspace = crate::routes::tools::workspace_config(service);
     let policy = service
@@ -385,6 +441,34 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only an entry of this account in this (or every) workspace refuses.
+    #[test]
+    fn environments_in_scope() {
+        let with = |v: Value| {
+            std::collections::HashMap::from([("security.executionEnvironments".to_owned(), v)])
+        };
+        let none = std::collections::HashMap::new();
+        assert!(!environment_in_scope(&none, "u", Some("w")));
+        assert!(!environment_in_scope(
+            &with(serde_json::json!([])),
+            "u",
+            Some("w")
+        ));
+        let all = with(serde_json::json!([{ "userId": "u", "workspaceId": null }]));
+        assert!(environment_in_scope(&all, "u", Some("w")));
+        assert!(environment_in_scope(&all, "u", None));
+        assert!(!environment_in_scope(&all, "other", Some("w")));
+        let one = with(serde_json::json!([{ "userId": "u", "workspaceId": "w" }]));
+        assert!(environment_in_scope(&one, "u", Some("w")));
+        assert!(!environment_in_scope(&one, "u", Some("x")));
+        assert!(!environment_in_scope(&one, "u", None));
+        assert!(environment_in_scope(
+            &with(serde_json::json!({})),
+            "u",
+            None
+        ));
+    }
 
     /// The registry attaches a judge only under an active policy.
     #[tokio::test]

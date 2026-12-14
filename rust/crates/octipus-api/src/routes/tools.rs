@@ -101,7 +101,10 @@ pub(crate) async fn to_node(
 /// lookup counts as hooked.
 // ponytail: any trusted path or enabled in-process row hands the route to
 // Node, hook or not; read the hook registry once hooks run natively (32fc2637).
-async fn node_hooks(native: &Native, service: &std::collections::HashMap<String, Value>) -> bool {
+pub(crate) async fn node_hooks(
+    native: &Native,
+    service: &std::collections::HashMap<String, Value>,
+) -> bool {
     let trusted_setting = service
         .get("extensions.trusted")
         .is_some_and(|t| t.as_array().is_none_or(|a| !a.is_empty()));

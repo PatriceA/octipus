@@ -675,3 +675,75 @@ async fn judged_groups_refuse_a_denied_host_and_audit_it() {
     pool.close().await;
     drop(pg);
 }
+
+/// Review regressions: the knowledge embedder runs on the row it took its
+/// prefixes from (Node's `resolveModel` passes that row's name, so usage is
+/// logged under it), and an install whose account has execution
+/// environments, or whose tools carry extension hooks, refuses native tool
+/// calls instead of running them on the host without them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn turn_tools_pin_the_embedder_and_refuse_unported_guards() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+
+    let run = executor(&state(&pool), turn()).await.unwrap();
+    let args = json!({"query": "pinned", "mode": "semantic"});
+    let out = run("knowledge__search_knowledge", args).unwrap().await;
+    assert!(!out.as_ref().is_err_and(|e| e.contains(STUB)), "{out:?}");
+    let logged: Vec<String> =
+        sqlx::query_scalar("SELECT model_name FROM cost_log WHERE session_id::text = $1")
+            .bind(CHAT)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(logged, ["embedder"]);
+
+    // An entry of Alice's for every workspace: the environment is not ported.
+    setting(
+        &pool,
+        "security.executionEnvironments",
+        &json!([{"id": "env-1", "userId": ALICE, "workspaceId": null}]).to_string(),
+        "json",
+    )
+    .await;
+    let run = executor(&state(&pool), turn()).await.unwrap();
+    let err = run("shell__run", json!({"command": "echo leaked"}))
+        .unwrap()
+        .await
+        .unwrap_err();
+    assert!(err.contains("execution environments"), "{err}");
+    exec(
+        &pool,
+        "DELETE FROM settings WHERE key = 'security.executionEnvironments'",
+    )
+    .await;
+
+    // A trusted extension may hold `octi.hook` on the dispatch.
+    setting(
+        &pool,
+        "extensions.trusted",
+        &json!(["/ext"]).to_string(),
+        "json",
+    )
+    .await;
+    let run = executor(&state(&pool), turn()).await.unwrap();
+    let err = run("tasks__list_tasks", json!({}))
+        .unwrap()
+        .await
+        .unwrap_err();
+    assert!(err.contains("extension hooks"), "{err}");
+    // Neither refusal reached a handler.
+    let ran: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM run_events WHERE run_id = $1::uuid AND event = 'tool_call' AND subject_id <> 'knowledge__search_knowledge'",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ran, 0);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
