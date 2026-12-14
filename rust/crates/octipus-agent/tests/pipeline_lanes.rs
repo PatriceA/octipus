@@ -274,6 +274,28 @@ impl Fx {
         }
         let mut meta = self.meta.clone();
         meta["tokensByItem"] = Value::Object(tokens);
+        // The user's lane count lives in the column, as Node's create_pipeline
+        // and PATCH /api/pipelines/:id/settings write it.
+        if let Some(n) = meta.as_object_mut().unwrap().remove("maxParallelItems") {
+            set_max_parallel(&self.pool, pipeline, n.as_i64().unwrap()).await;
+        }
+        // A run from before the column: the count only in metadata.
+        if let Some(n) = meta
+            .as_object_mut()
+            .unwrap()
+            .remove("legacyMaxParallelItems")
+        {
+            meta["maxParallelItems"] = n;
+        }
+        // A stale pre-column lane map, keyed by the real item ids (other
+        // keys stay as written).
+        if let Some(Value::Object(stale)) = meta.as_object_mut().unwrap().remove("staleLanes") {
+            let rekeyed: serde_json::Map<String, Value> = stale
+                .into_iter()
+                .map(|(k, v)| (ids.get(k.as_str()).cloned().unwrap_or(k), v))
+                .collect();
+            meta["lanes"] = Value::Object(rekeyed);
+        }
         sqlx::query("UPDATE pipelines SET metadata = metadata || $2::jsonb WHERE id = $1::uuid")
             .bind(pipeline)
             .bind(meta.to_string())
@@ -482,8 +504,8 @@ impl Fx {
                 }
                 if let Some(first) = item.await_merging {
                     let merging = format!(
-                        "SELECT EXISTS (SELECT 1 FROM pipelines p, jsonb_each(p.metadata->'lanes') l
-                          WHERE p.id = $1::uuid AND l.value->>'title' = '{first}' AND l.value->>'merge' = 'merging')"
+                        "SELECT EXISTS (SELECT 1 FROM plan_items WHERE pipeline_id = $1::uuid
+                          AND title = '{first}' AND lane->>'state' IN ('merging', 'gating'))"
                     );
                     tokio::time::timeout(Duration::from_mins(1), async {
                         while !sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(merging.as_str()))
@@ -762,8 +784,8 @@ impl PipelineEffects for Fx {
             self.log.lock().unwrap().held_gates += 1;
             let other = i.gate_wait.unwrap();
             let queued = format!(
-                "SELECT EXISTS (SELECT 1 FROM pipelines p, jsonb_each(p.metadata->'lanes') l
-                  WHERE p.id = $1::uuid AND l.value->>'title' = '{other}' AND l.value->>'merge' = 'queued')"
+                "SELECT EXISTS (SELECT 1 FROM plan_items WHERE pipeline_id = $1::uuid
+                  AND title = '{other}' AND lane->>'queueReason' = 'waiting for the merge lane')"
             );
             let deadline = Instant::now() + Duration::from_secs(20);
             while !sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(queued.as_str()))
@@ -772,10 +794,16 @@ impl PipelineEffects for Fx {
                 .await
                 .unwrap()
             {
-                assert!(
-                    Instant::now() < deadline,
-                    "{other} never queued for the merge"
-                );
+                if Instant::now() >= deadline {
+                    let lanes: Vec<String> = sqlx::query_scalar(
+                        "SELECT title || ' ' || coalesce(lane::text, 'null') FROM plan_items WHERE pipeline_id = $1::uuid",
+                    )
+                    .bind(pipeline_id)
+                    .fetch_all(&self.pool)
+                    .await
+                    .unwrap();
+                    panic!("{other} never queued for the merge: {lanes:#?}");
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             if i.gate_pause {
@@ -803,13 +831,7 @@ impl PipelineEffects for Fx {
         if red.is_some() && self.log.lock().unwrap().red_gates == 0 {
             self.log.lock().unwrap().red_gates += 1;
             // While the unvalidated merge sits on the tip, a third lane opens.
-            sqlx::query(
-                "UPDATE pipelines SET metadata = metadata || '{\"maxParallelItems\": 3}'::jsonb WHERE id = $1::uuid",
-            )
-            .bind(pipeline_id)
-            .execute(&self.pool)
-            .await
-            .unwrap();
+            set_max_parallel(&self.pool, pipeline_id, 3).await;
             tokio::time::sleep(Duration::from_millis(2500)).await;
             return Err("cargo test: 1 failed".into());
         }
@@ -862,10 +884,23 @@ fn config() -> RunConfig {
     }
 }
 
+async fn set_max_parallel(pool: &PgPool, pipeline: &str, n: i64) {
+    sqlx::query("UPDATE pipelines SET max_parallel_items = $2 WHERE id = $1::uuid")
+        .bind(pipeline)
+        .bind(i32::try_from(n).unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 struct Outcome {
     status: String,
     summary: String,
     items: HashMap<String, String>,
+    /// Title → plan item id.
+    ids: HashMap<String, String>,
+    /// Title → `plan_items.lane` (Node's `LaneState`, `Null` when none).
+    lanes: HashMap<String, Value>,
     meta: Value,
     /// `laneHistory` as `event:title`.
     history: Vec<String>,
@@ -879,12 +914,13 @@ async fn outcome(pool: &PgPool, id: &str) -> Outcome {
     .fetch_one(pool)
     .await
     .unwrap();
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT title, status::text FROM plan_items WHERE pipeline_id = $1::uuid")
-            .bind(id)
-            .fetch_all(pool)
-            .await
-            .unwrap();
+    let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT title, status::text, id::text, lane::text FROM plan_items WHERE pipeline_id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
     let meta: Value = serde_json::from_str(&meta).unwrap();
     let history = meta["laneHistory"]
         .as_array()
@@ -903,7 +939,17 @@ async fn outcome(pool: &PgPool, id: &str) -> Outcome {
     Outcome {
         status,
         summary: summary.unwrap_or_default(),
-        items: rows.into_iter().collect(),
+        items: rows.iter().map(|r| (r.0.clone(), r.1.clone())).collect(),
+        ids: rows.iter().map(|r| (r.0.clone(), r.2.clone())).collect(),
+        lanes: rows
+            .iter()
+            .map(|r| {
+                let lane =
+                    r.3.as_deref()
+                        .map_or(Value::Null, |l| serde_json::from_str(l).unwrap());
+                (r.0.clone(), lane)
+            })
+            .collect(),
         meta,
         history,
     }
@@ -1137,9 +1183,11 @@ async fn lane_coordinator_criterion_blocks_before_worker_and_resumes_after_repai
     assert_eq!(o.status, "paused", "{}", o.summary);
     assert_eq!(o.items["A"], "pending");
     assert_eq!(o.items["B"], "done");
-    let a = &o.meta["lanes"][item_id(&o, "A")];
-    assert!(a["blocked"].as_str().unwrap().contains("g01"));
-    assert!(!a["checkpoint"].is_null());
+    let a = &o.lanes["A"];
+    assert_eq!(a["state"], "blocked");
+    assert_eq!(a["block"]["kind"], "paused");
+    assert!(a["block"]["reason"].as_str().unwrap().contains("g01"));
+    assert!(a["walk"].is_object());
     {
         let log = manager.effects().log.lock().unwrap();
         assert!(
@@ -1273,6 +1321,53 @@ async fn r2_three_lanes_for_five_items_in_ordinal_order() {
     assert!(log.events.contains(&"refused:two".to_owned()));
     assert!(o.items.values().all(|s| s == "done"));
     assert_eq!(o.meta["laneBudget"]["maxParallelItems"], 3);
+}
+
+/// A run that kept its lane count in `metadata.maxParallelItems` (before
+/// `pipelines.max_parallel_items`) gets it copied into the column once; the
+/// key is dropped and the column rules from then on.
+#[tokio::test]
+async fn legacy_metadata_lane_count_moves_to_the_column_once() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = ["one", "two", "three"]
+        .iter()
+        .map(|t| Item {
+            implement_ms: 150,
+            ..item(t, lane(&[&format!("src/{t}.rs")]))
+        })
+        .collect();
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "legacyMaxParallelItems": 2 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(lane_peak(&o.history), 2, "{:?}", o.history);
+    assert!(o.meta.get("maxParallelItems").is_none(), "{}", o.meta);
+    let column: i32 =
+        sqlx::query_scalar("SELECT max_parallel_items FROM pipelines WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(column, 2);
+    for t in ["one", "two", "three"] {
+        let l = &o.lanes[t];
+        assert_eq!(
+            (l["state"].as_str(), l["mergeState"].as_str()),
+            (Some("done"), Some("merged")),
+            "{t}: {l}"
+        );
+        assert!(
+            l.get("walk").is_none() && l["updatedAt"].is_string(),
+            "{t}: {l}"
+        );
+    }
 }
 
 /// R3: two items editing different files in parallel each see only their
@@ -1412,16 +1507,13 @@ async fn check_conflict_requeue(merge_first: Option<&str>) {
             .unwrap()
             .contains("touches declaration was wrong")
     );
-    let lanes = o.meta["lanes"].as_object().unwrap();
-    let serial = |title: &str| {
-        lanes
-            .values()
-            .find(|l| l["title"] == title)
-            .map(|l| l["serial"] == true)
-            .unwrap()
-    };
+    let serial = |title: &str| o.lanes[title]["serial"] == true;
     assert!(serial(loser));
     assert!(!serial(winner));
+    let lost = &o.lanes[loser];
+    assert_eq!(lost["requeues"], 1);
+    assert_eq!(lost["mergeState"], "merged", "the serial retry merged");
+    assert_eq!(lost["state"], "done");
     assert!(o.items.values().all(|s| s == "done"));
     assert_eq!(
         std::fs::read_to_string(repo_dir.join("shared.txt")).unwrap(),
@@ -1717,7 +1809,7 @@ async fn r8_default_limit_and_missing_touches_stay_serial() {
         let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
         let o = outcome(&pool, &id).await;
         assert_eq!(o.status, "completed", "{}", o.summary);
-        assert!(o.meta.get("laneHistory").is_none() && o.meta.get("lanes").is_none());
+        assert!(o.meta.get("laneHistory").is_none() && o.lanes.values().all(Value::is_null));
         let log = manager.effects().log.lock().unwrap();
         assert_eq!(log.peak, 1);
         assert_eq!(log.events, ["start:A", "qa:A", "start:B", "qa:B"]);
@@ -1736,13 +1828,7 @@ async fn node_visits(pool: &PgPool, id: &str, name: &str) -> i32 {
 }
 
 fn item_id(o: &Outcome, title: &str) -> String {
-    o.meta["lanes"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .find(|(_, l)| l["title"] == title)
-        .map(|(k, _)| k.clone())
-        .unwrap()
+    o.ids[title].clone()
 }
 
 /// Finding 1: a `requiresApproval` stage inside a lane asks for sign-off
@@ -1822,21 +1908,23 @@ async fn expired_decision_resumes_only_its_lane_from_its_stage() {
         (o.items["B"].as_str(), o.items["C"].as_str()),
         ("done", "done")
     );
-    let a = &o.meta["lanes"][item_id(&o, "A")];
-    assert_eq!(a["decision"]["node"], "Decide");
-    assert_eq!(a["decision"]["kind"], "question");
-    let worktree = Path::new(a["worktree"].as_str().unwrap()).to_owned();
+    let a = &o.lanes["A"];
+    assert_eq!(a["state"], "blocked");
+    assert!(
+        a["block"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("waiting for an answer to \"Decide\""),
+        "{a}"
+    );
+    let worktree = Path::new(a["worktree"]["path"].as_str().unwrap()).to_owned();
+    assert_eq!(a["worktree"]["branch"], GitLanes::branch(&item_id(&o, "A")));
+    assert_eq!(a["worktree"]["baseSha"].as_str().unwrap().len(), 40);
     assert!(worktree.join("a.txt").exists(), "A's work is kept");
-    assert!(!a["checkpoint"].is_null());
+    assert!(a["walk"].is_object());
 
     // Lowered to 1 before resume: A's saved lane still resumes in its worktree.
-    sqlx::query(
-        "UPDATE pipelines SET metadata = metadata || '{\"maxParallelItems\": 1}'::jsonb WHERE id = $1::uuid",
-    )
-    .bind(&id)
-    .execute(&pool)
-    .await
-    .unwrap();
+    set_max_parallel(&pool, &id, 1).await;
     manager
         .resume(&config(), &id, &specs(&body), None, false)
         .await
@@ -2117,13 +2205,12 @@ async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
     let (_pg, pool) = migrated().await;
     sqlx::raw_sql(
         "CREATE FUNCTION fail_e() RETURNS trigger AS $$ BEGIN
-           IF EXISTS (SELECT 1 FROM jsonb_each(NEW.metadata->'lanes') l
-                       WHERE l.value->>'title' = 'E' AND l.value->>'stage' = 'QA') THEN
+           IF NEW.title = 'E' AND NEW.lane->>'stage' = 'QA' THEN
              RAISE EXCEPTION 'injected lane error';
            END IF;
            RETURN NEW;
          END $$ LANGUAGE plpgsql;
-         CREATE TRIGGER fail_e BEFORE UPDATE ON pipelines FOR EACH ROW EXECUTE FUNCTION fail_e();",
+         CREATE TRIGGER fail_e BEFORE UPDATE ON plan_items FOR EACH ROW EXECUTE FUNCTION fail_e();",
     )
     .execute(&pool)
     .await
@@ -2273,9 +2360,9 @@ async fn pause_while_queued_for_merge_keeps_the_lane_for_resume() {
         o.history
     );
     assert!(!repo_dir.join("b.txt").exists(), "B merged while paused");
-    let b = &o.meta["lanes"][item_id(&o, "B")];
-    assert!(!b["checkpoint"].is_null());
-    let worktree = Path::new(b["worktree"].as_str().unwrap()).to_owned();
+    let b = &o.lanes["B"];
+    assert!(b["walk"].is_object());
+    let worktree = Path::new(b["worktree"]["path"].as_str().unwrap()).to_owned();
     assert!(worktree.join("b.txt").exists(), "B's work is kept");
 
     manager
@@ -2403,8 +2490,12 @@ async fn legacy_item_lanes_metadata_moves_to_plan_item_columns() {
             &ids[0]: { "dependsOn": [], "touches": ["src/a.rs"], "parallel": "auto" },
             &ids[1]: { "dependsOn": [&ids[0]], "touches": null, "parallel": "serial" },
         },
-        "lanes": { &ids[2]: { "serial": true } },
     });
+    sqlx::query("UPDATE plan_items SET lane = '{\"serial\": true}' WHERE id = $1::uuid")
+        .bind(&ids[2])
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
         .bind(&pipeline)
         .bind(meta.to_string())
@@ -2479,9 +2570,8 @@ async fn lane_columns_reload_and_retry_override_preserves_owner_choice() {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE pipelines SET metadata = $2::jsonb WHERE id = $1::uuid")
-        .bind(&pipeline)
-        .bind(json!({"lanes": {&item: {"serial": true}}, "keep": 7}).to_string())
+    sqlx::query("UPDATE plan_items SET lane = '{\"state\": \"queued\", \"serial\": true}' WHERE id = $1::uuid")
+        .bind(&item)
         .execute(&pool)
         .await
         .unwrap();
@@ -2495,8 +2585,8 @@ async fn lane_columns_reload_and_retry_override_preserves_owner_choice() {
         .await
         .unwrap();
     assert_eq!(stored, "auto");
-    sqlx::query("UPDATE pipelines SET metadata = '{\"keep\":7}' WHERE id = $1::uuid")
-        .bind(&pipeline)
+    sqlx::query("UPDATE plan_items SET lane = NULL WHERE id = $1::uuid")
+        .bind(&item)
         .execute(&pool)
         .await
         .unwrap();
@@ -2689,6 +2779,131 @@ fn lane_parallel_defaults_and_invalid_inputs_match_node_contract() {
     ] {
         assert!(normalize_parallel(Some(&invalid)).is_err(), "{invalid}");
     }
+}
+
+/// The entries of the shared overlap vector table: literals, named
+/// resources, ancestors, every glob form (`*`, `?`, `**`, classes) and the
+/// always-serial list's own neighbours.
+const TOUCH_ENTRIES: &[&str] = &[
+    "**",
+    "CHANGELOG",
+    "db-schema",
+    "conformance-baseline",
+    "src",
+    "src/a.rs",
+    "src/a.rsx",
+    "src/ab",
+    "src/a/b.rs",
+    "src/*.ts",
+    "src/*.md",
+    "src/a.ts",
+    "src/**",
+    "src/**/x.rs",
+    "src/*/b.rs",
+    "src/?.rs",
+    "src/[ab].rs",
+    "src/b.rs",
+    "src/[",
+    "src/db/schema/pipelines.ts",
+    "src/db/schema",
+    "src/db",
+    "src/db/migrations/0213_parallel_plan_items.sql",
+    "eval/results/run.json",
+    "eval",
+    "conformance/baseline/01-health-baseline.json",
+    "conformance/baseline",
+    "baseline.json",
+    "my-baseline-v2.json",
+    "scripts/x-baseline.json",
+    "scripts/sub/x-baseline.json",
+    "docs/plans/rust-port-plan.md",
+    "docs/plans",
+    "docs",
+    "docs/handoffs/9f6c081b.md",
+    "rust/crates/octipus-agent/**",
+    "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+    "rust/crates/*/src/lib.rs",
+    "rust/crates/octipus-api",
+    "a.b+c(d)$.txt",
+    "a?b+c(d)$.txt",
+];
+
+fn touches_fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/touches-overlap.json")
+}
+
+/// Node's `touchesOverlap` / `touchesAlwaysSerial` answers for every ordered
+/// pair of [`TOUCH_ENTRIES`], recorded by tests/touches-overlap-peer.ts with
+/// `RECORD_TOUCHES_FIXTURE=1`; the Rust port must give each one. A pair Node
+/// throws on (an invalid glob) must overlap in Rust.
+#[test]
+fn touches_overlap_matches_node_vectors() {
+    use octipus_agent::pipeline_lanes::{touches_always_serial, touches_overlap};
+    if std::env::var_os("RECORD_TOUCHES_FIXTURE").is_some() {
+        use std::io::Write;
+        let mut child = common::node_command(
+            "postgres://unused",
+            &repo_root().join("rust/crates/octipus-agent/tests/touches-overlap-peer.ts"),
+        )
+        .env("LOG_LEVEL", "silent")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(json!({ "entries": TOUCH_ENTRIES }).to_string().as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "touches peer failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let table: Value =
+            serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap())
+                .unwrap();
+        std::fs::write(
+            touches_fixture(),
+            serde_json::to_string_pretty(&table).unwrap() + "\n",
+        )
+        .unwrap();
+    }
+    let table: Value = serde_json::from_str(
+        &std::fs::read_to_string(touches_fixture())
+            .expect("fixtures/touches-overlap.json (record with RECORD_TOUCHES_FIXTURE=1)"),
+    )
+    .unwrap();
+    assert_eq!(
+        table["entries"],
+        json!(TOUCH_ENTRIES),
+        "entries changed: re-record"
+    );
+    let mut mismatches = Vec::new();
+    for v in table["overlap"].as_array().unwrap() {
+        let (a, b) = (v["a"].as_str().unwrap(), v["b"].as_str().unwrap());
+        let want = v["overlap"].as_bool().unwrap_or(true);
+        if touches_overlap(a, b) != want {
+            mismatches.push(format!("overlap({a}, {b}) Node {}", v["overlap"]));
+        }
+    }
+    for v in table["alwaysSerial"].as_array().unwrap() {
+        let entry = v["entry"].as_str().unwrap().to_owned();
+        let want = v["serial"].as_bool().unwrap_or(true);
+        if touches_always_serial(Some(std::slice::from_ref(&entry))) != want {
+            mismatches.push(format!("alwaysSerial({entry}) Node {}", v["serial"]));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+    let n = TOUCH_ENTRIES.len();
+    let pairs = table["overlap"].as_array().unwrap();
+    assert_eq!(pairs.len(), n * n);
+    // Not degenerate: both answers occur, and both for glob pairs.
+    let count = |want: bool| pairs.iter().filter(|v| v["overlap"] == want).count();
+    assert!(count(true) > 100 && count(false) > 100);
 }
 
 /// A failed git subprocess must release the shared lock, including the
@@ -3565,4 +3780,119 @@ async fn companion_reservation_rechecks_live_ownership_and_scope() {
         StageReservation::Cap(1000)
     );
     companion_stage::release(&pool, &id).await.unwrap();
+}
+
+/// Legacy JSON numbers are floored and clamped once. Invalid JSON shapes
+/// must leave the column intact and must still lose the legacy key.
+#[tokio::test]
+async fn qa_legacy_lane_count_boundaries_and_invalid_shapes() {
+    let (_pg, pool) = migrated().await;
+    for (legacy, expected) in [
+        (json!(-100), 1),
+        (json!(0), 1),
+        (json!(1.99), 1),
+        (json!(2.99), 2),
+        (json!(32), 32),
+        (json!(1e30), 32),
+        (json!("3"), 1),
+        (Value::Null, 1),
+        (json!(false), 1),
+        (json!([]), 1),
+        (json!({ "value": 3 }), 1),
+    ] {
+        let (_dir, git) = repo();
+        let (_manager, id) = walk(
+            &pool,
+            git,
+            vec![item("A", lane(&["a.txt"]))],
+            json!({ "legacyMaxParallelItems": legacy }),
+            &["Implement", "QA"],
+        )
+        .await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "legacy={legacy}: {}", o.summary);
+        let column: i32 =
+            sqlx::query_scalar("SELECT max_parallel_items FROM pipelines WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(column, expected, "legacy={legacy}");
+        assert!(o.meta.get("maxParallelItems").is_none(), "legacy={legacy}");
+        assert_eq!(o.items["A"], "done", "legacy={legacy}");
+    }
+}
+
+/// A stale metadata lane map cannot suppress real plan items or be
+/// overwritten as lanes transition through running, gating and done.
+#[tokio::test]
+async fn qa_lane_column_ignores_stale_metadata_lane_map() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    // Keyed by the real item ids: A looks merged, B looks blocked mid-walk.
+    let stale = json!({
+        "A": { "state": "done", "mergeState": "merged", "serial": true },
+        "B": { "state": "blocked", "walk": { "invalid": true }, "queueReason": "stale" },
+        "orphan": { "state": "running", "walk": { "invalid": true } }
+    });
+    let (manager, id) = walk(
+        &pool,
+        git,
+        vec![item("A", lane(&["a.txt"])), item("B", lane(&["b.txt"]))],
+        json!({ "maxParallelItems": 2, "staleLanes": stale }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let lanes = &o.meta["lanes"];
+    assert_eq!(lanes[item_id(&o, "A")], stale["A"], "{lanes}");
+    assert_eq!(lanes[item_id(&o, "B")], stale["B"], "{lanes}");
+    assert_eq!(lanes["orphan"], stale["orphan"], "{lanes}");
+    for title in ["A", "B"] {
+        assert!(o.history.contains(&format!("started:{title}")));
+        assert!(o.history.contains(&format!("merged:{title}")));
+        let lane = &o.lanes[title];
+        assert_eq!(lane["state"], "done");
+        assert_eq!(lane["mergeState"], "merged");
+        assert!(lane["updatedAt"].is_string());
+        assert!(lane.get("walk").is_none());
+        assert!(lane.get("queueReason").is_none());
+        assert_eq!(
+            manager.effects().log.lock().unwrap().implement_inputs[title].len(),
+            1
+        );
+    }
+}
+
+/// Observational scheduling benchmark: deterministic inputs and checksum,
+/// with no machine-speed threshold that could make CI flaky.
+#[test]
+fn qa_overlap_table_benchmark() {
+    use octipus_agent::pipeline_lanes::touches_overlap;
+    let table: Value =
+        serde_json::from_str(&std::fs::read_to_string(touches_fixture()).unwrap()).unwrap();
+    let pairs = table["overlap"].as_array().unwrap();
+    let expected = pairs
+        .iter()
+        .filter(|v| v["overlap"].as_bool().unwrap_or(true))
+        .count();
+    let start = Instant::now();
+    for _ in 0..5 {
+        let actual = pairs
+            .iter()
+            .filter(|v| {
+                touches_overlap(
+                    std::hint::black_box(v["a"].as_str().unwrap()),
+                    std::hint::black_box(v["b"].as_str().unwrap()),
+                )
+            })
+            .count();
+        assert_eq!(actual, expected);
+    }
+    eprintln!(
+        "{} overlap checks: {:?} (observational)",
+        pairs.len() * 5,
+        start.elapsed()
+    );
 }
