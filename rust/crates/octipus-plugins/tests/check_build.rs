@@ -72,3 +72,130 @@ fn a_package_without_its_lockfile_is_refused() {
     let err = check_build(&dir, &root.path().join("store-target"), None).unwrap_err();
     assert!(err.to_string().contains("Cargo.lock is missing"), "{err}");
 }
+
+#[test]
+fn preflight_refuses_invalid_runtime_and_entry_without_starting_a_build() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("must not be created");
+    for (manifest, expected) in [
+        (
+            serde_json::json!({"runtime":"package","entry":"main.js"}),
+            "nothing to rebuild",
+        ),
+        (
+            serde_json::json!({"entry":"hello.wasm"}),
+            "nothing to rebuild",
+        ),
+        (serde_json::json!({"runtime":"wasm"}), "ending in .wasm"),
+        (
+            serde_json::json!({"runtime":"wasm","entry":7}),
+            "ending in .wasm",
+        ),
+        (
+            serde_json::json!({"runtime":"wasm","entry":""}),
+            "ending in .wasm",
+        ),
+        (
+            serde_json::json!({"runtime":"wasm","entry":"hello.WASM"}),
+            "ending in .wasm",
+        ),
+        (
+            serde_json::json!({"runtime":"wasm","entry":"hello.wasm.txt"}),
+            "ending in .wasm",
+        ),
+    ] {
+        std::fs::write(
+            root.path().join("octipus-plugin.json"),
+            manifest.to_string(),
+        )
+        .unwrap();
+        let err = check_build(root.path(), &target, None).unwrap_err();
+        assert!(err.to_string().contains(expected), "{manifest}: {err}");
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn every_required_input_is_checked_before_a_build() {
+    for missing in ["Cargo.toml", "Cargo.lock", "hello.wasm"] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("octipus-plugin.json"),
+            r#"{"runtime":"wasm","entry":"hello.wasm"}"#,
+        )
+        .unwrap();
+        for file in ["Cargo.toml", "Cargo.lock", "hello.wasm"] {
+            if file != missing {
+                std::fs::write(root.path().join(file), "placeholder").unwrap();
+            }
+        }
+        let target = root.path().join("target");
+        let err = check_build(root.path(), &target, None).unwrap_err();
+        assert!(
+            err.to_string().contains(&format!("{missing} is missing")),
+            "{err}"
+        );
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn rebuilding_nested_entry_keeps_source_lockfile_and_component_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = authored(root.path());
+    let manifest = dir.join("octipus-plugin.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    value["entry"] = "dist/hello-wasm.wasm".into();
+    std::fs::create_dir(dir.join("dist")).unwrap();
+    std::fs::rename(
+        dir.join("hello-wasm.wasm"),
+        dir.join("dist/hello-wasm.wasm"),
+    )
+    .unwrap();
+    std::fs::write(&manifest, value.to_string()).unwrap();
+    let before = octipus_plugins::pack::entries(&dir).unwrap();
+    let check = check_build(&dir, &root.path().join("store target"), Some(&sdk_dir())).unwrap();
+    assert!(check.identical(), "{check:?}");
+    assert_eq!(check.entry, "dist/hello-wasm.wasm");
+    assert_eq!(octipus_plugins::pack::entries(&dir).unwrap(), before);
+}
+
+#[test]
+fn source_change_is_detected_without_replacing_the_submitted_component() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = authored(root.path());
+    let entry = dir.join("hello-wasm.wasm");
+    let shipped = std::fs::read(&entry).unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { println!(\"changed source\"); }\n",
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    let check = check_build(&dir, &root.path().join("store-target"), None).unwrap();
+    eprintln!(
+        "store rebuild benchmark: {:?}, submitted bytes={}",
+        start.elapsed(),
+        shipped.len()
+    );
+    assert!(!check.identical(), "stale source must fail byte comparison");
+    assert_eq!(std::fs::read(entry).unwrap(), shipped);
+    assert_eq!(check.shipped.len(), "sha256:".len() + 64);
+    assert_eq!(check.built.len(), "sha256:".len() + 64);
+}
+
+#[test]
+fn a_failed_build_preserves_the_submitted_files() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = authored(root.path());
+    std::fs::write(dir.join("src/main.rs"), "this is invalid Rust\n").unwrap();
+    let before = octipus_plugins::pack::entries(&dir).unwrap();
+    let err = check_build(&dir, &root.path().join("store-target"), None).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("cargo build --target wasm32-wasip2 failed"),
+        "{err}"
+    );
+    assert_eq!(octipus_plugins::pack::entries(&dir).unwrap(), before);
+}
