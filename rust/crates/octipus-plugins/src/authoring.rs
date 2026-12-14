@@ -278,6 +278,187 @@ pub fn pack_dir(dir: &Path, target_dir: &Path) -> Result<pack::Packed, PluginErr
     pack::pack(&entries, name, version)
 }
 
+/// What [`check_build`] found: the entry rebuilt from the package's source
+/// against the shipped one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildCheck {
+    /// The manifest's `entry`.
+    pub entry: String,
+    /// `sha256:<hex>` of the shipped entry.
+    pub shipped: String,
+    /// `sha256:<hex>` of the rebuilt entry.
+    pub built: String,
+}
+
+impl BuildCheck {
+    /// Whether the shipped component is exactly what the source builds to.
+    #[must_use]
+    pub fn identical(&self) -> bool {
+        self.shipped == self.built
+    }
+}
+
+fn sha256_file(path: &Path) -> Result<String, PluginError> {
+    use sha2::{Digest, Sha256};
+    let bytes =
+        std::fs::read(path).map_err(|e| PluginError::Load(format!("{}: {e}", path.display())))?;
+    Ok(format!("sha256:{:x}", Sha256::digest(&bytes)))
+}
+
+/// Point the `octipus-plugin-sdk` dependency of the manifest text at `sdk`.
+/// The SDK's path never reaches the component (it is remapped, and the
+/// lockfile does not record path dependencies' locations), so a store can
+/// build a submission against the SDK pinned with its CLI.
+fn with_sdk(cargo_toml: &str, sdk: &Path) -> Result<String, PluginError> {
+    let mut doc: toml::Table = cargo_toml
+        .parse()
+        .map_err(|e| PluginError::Manifest(format!("Cargo.toml: {e}")))?;
+    let dep = doc
+        .get_mut("dependencies")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|d| d.get_mut("octipus-plugin-sdk"))
+        .ok_or_else(|| {
+            PluginError::Manifest("Cargo.toml: no [dependencies] octipus-plugin-sdk".into())
+        })?;
+    let mut table = toml::Table::new();
+    table.insert(
+        "path".into(),
+        toml::Value::String(sdk.to_string_lossy().into_owned()),
+    );
+    *dep = toml::Value::Table(table);
+    Ok(doc.to_string())
+}
+
+/// A copy of the crate in `dir` (without `target/`) whose
+/// `octipus-plugin-sdk` dependency is `sdk`: the scratch directory and the copy.
+fn stage_with_sdk(dir: &Path, sdk: &Path) -> Result<(tempfile::TempDir, PathBuf), PluginError> {
+    let scratch = tempfile::tempdir().map_err(|e| PluginError::Load(e.to_string()))?;
+    let staged = scratch.path().join("plugin");
+    std::fs::create_dir_all(&staged).map_err(|e| PluginError::Load(e.to_string()))?;
+    copy_tree(dir, &staged)?;
+    let cargo_toml = staged.join("Cargo.toml");
+    let text = std::fs::read_to_string(&cargo_toml)
+        .map_err(|e| PluginError::Load(format!("Cargo.toml: {e}")))?;
+    std::fs::write(&cargo_toml, with_sdk(&text, sdk)?)
+        .map_err(|e| PluginError::Load(format!("Cargo.toml: {e}")))?;
+    Ok((scratch, staged))
+}
+
+/// Rebuild the `wasm` entry of the package source in `dir` the way a store
+/// does before it signs (plan 5a): a copy of the source, built against
+/// `sdk` (default the SDK this CLI was built with) with its committed
+/// `Cargo.lock`; the dependencies fetched into a fresh cargo home, then
+/// `cargo build` offline in the OS sandbox ([`crate::build::BuildOptions::sandboxed`]).
+/// The source is never trusted: nothing of it runs outside the sandbox.
+///
+/// # Errors
+/// Not a `wasm` package with `Cargo.toml`, `Cargo.lock` and the shipped
+/// entry; no sandbox runner; fetch or build failing.
+pub fn check_build(
+    dir: &Path,
+    target_dir: &Path,
+    sdk: Option<&Path>,
+) -> Result<BuildCheck, PluginError> {
+    let manifest = read_manifest(dir)?;
+    if manifest.get("runtime").and_then(Value::as_str) != Some("wasm") {
+        return Err(PluginError::Manifest(
+            "not a runtime \"wasm\" package: nothing to rebuild".into(),
+        ));
+    }
+    let entry = manifest
+        .get("entry")
+        .and_then(Value::as_str)
+        .filter(|e| Path::new(e).extension().is_some_and(|x| x == "wasm"))
+        .ok_or_else(|| {
+            PluginError::Manifest("a wasm plugin needs an entry ending in .wasm".into())
+        })?;
+    for need in ["Cargo.toml", "Cargo.lock", entry] {
+        if !dir.join(need).is_file() {
+            return Err(PluginError::Manifest(format!(
+                "{need} is missing: a store rebuilds the component from the source and its lockfile"
+            )));
+        }
+    }
+    let shipped = sha256_file(&dir.join(entry))?;
+    let sdk = sdk.map_or_else(crate::build::sdk_dir, Path::to_path_buf);
+    let (scratch, staged) = stage_with_sdk(dir, &sdk)?;
+    let cargo_home = scratch.path().join("cargo");
+    std::fs::create_dir_all(&cargo_home).map_err(|e| PluginError::Load(e.to_string()))?;
+    crate::build::fetch(&staged, &cargo_home)?;
+    let bin = Path::new(entry)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(entry);
+    let built = crate::build::build_with(
+        &staged,
+        bin,
+        target_dir,
+        &crate::build::BuildOptions {
+            sdk: Some(sdk),
+            sandboxed: true,
+            cargo_home: Some(cargo_home),
+        },
+    )?;
+    Ok(BuildCheck {
+        entry: entry.to_owned(),
+        shipped,
+        built: sha256_file(&built)?,
+    })
+}
+
+/// Build the `wasm` entry of the crate in `dir` (reproducibly, against the
+/// SDK this CLI was built with, like [`check_build`]) and write it to the
+/// manifest's `entry` in `dir`: what an author commits next to the source
+/// for a store, which rebuilds and compares it. A crate without a
+/// `Cargo.lock` gets the one its build resolved.
+///
+/// # Errors
+/// As [`build_entry`]; the entry not writable.
+pub fn write_entry(dir: &Path, target_dir: &Path) -> Result<PathBuf, PluginError> {
+    let manifest = read_manifest(dir)?;
+    let entry = manifest
+        .get("entry")
+        .and_then(Value::as_str)
+        .filter(|e| Path::new(e).extension().is_some_and(|x| x == "wasm"))
+        .ok_or_else(|| {
+            PluginError::Manifest("a wasm plugin needs an entry ending in .wasm".into())
+        })?
+        .to_owned();
+    if !is_crate(dir) {
+        return Err(PluginError::Manifest(
+            "no Cargo.toml: nothing to build the entry from".into(),
+        ));
+    }
+    let sdk = crate::build::sdk_dir();
+    let (_scratch, staged) = stage_with_sdk(dir, &sdk)?;
+    let bin = Path::new(&entry)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&entry)
+        .to_owned();
+    let built = crate::build::build_with(
+        &staged,
+        &bin,
+        target_dir,
+        &crate::build::BuildOptions {
+            sdk: Some(sdk),
+            ..crate::build::BuildOptions::default()
+        },
+    )?;
+    let lock = dir.join("Cargo.lock");
+    if !lock.is_file() {
+        std::fs::copy(staged.join("Cargo.lock"), &lock)
+            .map_err(|e| PluginError::Load(format!("Cargo.lock: {e}")))?;
+    }
+    let dst = dir.join(&entry);
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| PluginError::Load(format!("{entry}: {e}")))?;
+    }
+    std::fs::copy(&built, &dst)
+        .map_err(|e| PluginError::Load(format!("{} -> {entry}: {e}", built.display())))?;
+    Ok(dst)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
