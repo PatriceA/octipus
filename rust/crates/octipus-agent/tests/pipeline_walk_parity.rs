@@ -942,6 +942,7 @@ fn config(scenario: &Value) -> RunConfig {
         // Node's `agent.pipelineTokenBudget` default.
         default_token_budget: 10_000_000,
         remote: false,
+        space: false,
     }
 }
 

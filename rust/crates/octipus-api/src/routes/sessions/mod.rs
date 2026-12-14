@@ -2067,16 +2067,26 @@ pub(crate) fn autonomy_in(
 
 /// The pipeline walker's `PipelineEffects::pipeline_autonomy`, from the
 /// live `security.executionEnvironments` setting (re-read on every call).
+/// A shared workspace grants nothing, checked fresh on every call like the
+/// session routes do (`executionEnvironmentFor` never answers in a space).
 ///
 /// # Errors
-/// The stored setting fails its schema, or `executionEnvironmentFor`
-/// refuses (removed, disabled or ambiguous environment).
+/// The stored setting fails its schema, the shared-workspace lookup fails,
+/// or `executionEnvironmentFor` refuses (removed, disabled or ambiguous
+/// environment).
 pub async fn pipeline_autonomy(
     state: &AppState,
     user: &str,
     ws: Option<&str>,
     context: &Value,
 ) -> Result<Option<octipus_agent::pipeline_walk::AutonomyEnvironment>, String> {
+    let db = state.db().map_err(|f| f.to_string())?;
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|f| f.to_string())?
+    {
+        return Ok(None);
+    }
     let all = configured_environments(state)
         .await
         .map_err(|f| f.to_string())?;

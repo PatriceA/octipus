@@ -858,6 +858,7 @@ fn config() -> RunConfig {
         attended: None,
         default_token_budget: 0,
         remote: false,
+        space: false,
     }
 }
 
@@ -2930,6 +2931,17 @@ async fn environment_and_profile_auto_approval_on_serial_and_lane_paths() {
             json!({ "permissionProfile": foreign, "maxParallelItems": 2 }),
             None,
         ),
+        // A shared-space run never consults the owner's environments.
+        (
+            "serial space env",
+            json!({ "autonomy": env, "space": true }),
+            None,
+        ),
+        (
+            "lanes space env",
+            json!({ "autonomy": env, "space": true, "maxParallelItems": 2 }),
+            None,
+        ),
         // Granted when the run starts, revoked before its first gate.
         (
             "revoked env",
@@ -2950,18 +2962,17 @@ async fn environment_and_profile_auto_approval_on_serial_and_lane_paths() {
         let mut specs = specs(&["Implement", "Review", "QA"]);
         specs[1].requires_approval = true;
         let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let space = meta.get("space").is_some();
+        let cfg = RunConfig { space, ..config() };
         let manager = Arc::new(PipelineManager::new(
             pool.clone(),
             Fx::new(&pool, git, items, meta.clone()),
         ));
-        let (id, _) = manager
-            .create_and_run(&config(), &specs, |_| {})
-            .await
-            .unwrap();
+        let (id, _) = manager.create_and_run(&cfg, &specs, |_| {}).await.unwrap();
         if profiled {
             assert_eq!(outcome(&pool, &id).await.status, "paused", "{label}");
             manager
-                .resume(&config(), &id, &specs, None, false)
+                .resume(&cfg, &id, &specs, None, false)
                 .await
                 .unwrap();
         }
@@ -2974,6 +2985,9 @@ async fn environment_and_profile_auto_approval_on_serial_and_lane_paths() {
         let (approvers, messages, events) = auto_approvals(&pool, &id).await;
         let log = manager.effects().log.lock().unwrap();
         let unanswered = usize::from(profiled);
+        if space {
+            assert!(log.autonomy_contexts.is_empty(), "{label}");
+        }
         let Some(grant) = grant else {
             assert_eq!(log.plan_asks, 1 + unanswered, "{label}");
             assert_eq!(

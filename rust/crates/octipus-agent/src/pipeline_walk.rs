@@ -716,6 +716,10 @@ pub struct RunConfig {
     /// `context.trigger === 'remote'`: a remote caller never holds
     /// environment autonomy (`hasPipelineAutonomy`).
     pub remote: bool,
+    /// `context.space` is set: a run in a shared space never holds
+    /// environment autonomy (`executionEnvironmentFor` returns nothing for a
+    /// space caller, whatever the owner's own environments say).
+    pub space: bool,
 }
 
 /// The execution environment whose `pipelineAutonomy` lets the walker sign
@@ -4376,9 +4380,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
     }
 
     /// `hasPipelineAutonomy` for the run's owner, read from its session's
-    /// current context (a remote trigger never has it).
+    /// current context (a remote trigger or a shared-space run never has it).
     async fn autonomy(&self, cfg: &RunConfig) -> Result<Option<AutonomyEnvironment>> {
-        if cfg.remote {
+        if cfg.remote || cfg.space {
             return Ok(None);
         }
         let context: Option<String> = sqlx::query_scalar(
