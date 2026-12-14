@@ -40,6 +40,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 use tokio_util::sync::CancellationToken;
 
+use crate::companion_stage::{self, StageReservation};
 use crate::handoff::{
     HANDOFF_EMIT_INSTRUCTION, HandoffEnd, create_handoff_context, format_handoff_chain,
     handoff_confidence_by_stage, parse_structured_handoff, strip_handoff_block,
@@ -601,6 +602,21 @@ pub trait PipelineEffects: Send + Sync {
     fn stage_model(&self, _run: &StageRun) -> impl Future<Output = Map<String, Value>> + Send {
         async { Map::new() }
     }
+    /// `hasPipelineAutonomy(caller) ? executionEnvironmentFor(caller) :
+    /// undefined` for the run's owner, workspace and session `context`
+    /// (`executionEnvironmentId`, `projectPath`), resolved on every call so a
+    /// revoked or edited environment stops granting at once. `Err` is
+    /// `executionEnvironmentFor`'s refusal (a removed, disabled or ambiguous
+    /// environment), which fails the walk as Node's throw does. The default
+    /// holds no environments.
+    fn pipeline_autonomy(
+        &self,
+        _user_id: &str,
+        _workspace_id: Option<&str>,
+        _context: &Value,
+    ) -> impl Future<Output = std::result::Result<Option<AutonomyEnvironment>, String>> + Send {
+        async { Ok(None) }
+    }
     /// Deliver a notification; failures are the effect's to log.
     fn notify(&self, _notice: Notice) -> impl Future<Output = ()> + Send {
         async {}
@@ -697,6 +713,31 @@ pub struct RunConfig {
     pub attended: Option<bool>,
     /// `agent.pipelineTokenBudget`.
     pub default_token_budget: i64,
+    /// `context.trigger === 'remote'`: a remote caller never holds
+    /// environment autonomy (`hasPipelineAutonomy`).
+    pub remote: bool,
+}
+
+/// The execution environment whose `pipelineAutonomy` lets the walker sign
+/// gates off for its owner (`hasPipelineAutonomy` then
+/// `executionEnvironmentFor`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyEnvironment {
+    pub id: String,
+    pub name: String,
+    pub revision: i64,
+}
+
+/// Who signs a gate off without asking (`autoApproveNode`), strongest first.
+#[derive(Debug, Clone)]
+enum AutoGrant {
+    /// The owner's saved environment policy.
+    Environment(AutonomyEnvironment),
+    /// The run's approved permission profile (`autoApproveGates`), by its
+    /// approver.
+    Profile(String),
+    /// The stage's own `autoApproveUnattended` with nobody watching.
+    Unattended,
 }
 
 // ---------------------------------------------------------------- store
@@ -860,6 +901,32 @@ pub async fn stop_pipeline(
         .execute(db)
         .await?;
     Ok(true)
+}
+
+/// `recordRunEvent`: fire and forget, a failure is
+/// logged and never fails the walk.
+async fn record_run_event(
+    db: &PgPool,
+    run_id: &str,
+    subject: &str,
+    subject_id: &str,
+    event: &str,
+    payload: Value,
+) {
+    if let Err(err) = sqlx::query(
+        "INSERT INTO run_events (run_id, subject, subject_id, event, payload)
+         VALUES ($1::uuid, $2::run_event_subject, $3, $4::run_event_type, $5::jsonb)",
+    )
+    .bind(run_id)
+    .bind(subject)
+    .bind(subject_id)
+    .bind(event)
+    .bind(payload.to_string())
+    .execute(db)
+    .await
+    {
+        tracing::error!(%err, run_id, "Could not record the run event");
+    }
 }
 
 async fn set_status(db: &PgPool, id: &str, status: &str, summary: &str) -> Result<()> {
@@ -1235,6 +1302,10 @@ struct Run<'a> {
     /// Resumed after a policy repair the owner since approved run-wide
     /// (`policyRecheck`).
     recheck_policy: Option<Value>,
+    /// `context.metadata.approvedRunGates`: the run's approved profile had
+    /// `autoApproveGates` when this walk started (a fresh run has none; a
+    /// resume reads it from the run's metadata).
+    approved_run_gates: bool,
 }
 
 /// Whether a recheck record (`{nodeKey, itemId}`) names this node and item.
@@ -1433,14 +1504,31 @@ impl<E: PipelineEffects> PipelineManager<E> {
         )
         .await?;
         on_created(&id);
+        // An environment with pipeline autonomy runs the walk unattended
+        // from the start, and the grant is logged once for the run.
+        let mut cfg = cfg.clone();
+        if let Some(env) = self.autonomy(&cfg).await? {
+            record_run_event(
+                &self.db,
+                &cfg.session_id,
+                "pipeline",
+                &id,
+                "result",
+                json!({ "source": "execution-environment", "environmentId": env.id,
+                        "revision": env.revision, "approvedBy": cfg.user_id }),
+            )
+            .await;
+            cfg.attended = Some(false);
+        }
         let run = Run {
             id: id.clone(),
-            cfg,
+            cfg: &cfg,
             specs,
             graph,
             cancel: CancellationToken::new(),
             recheck_environment: None,
             recheck_policy: None,
+            approved_run_gates: false,
         };
         let result = self.run_graph(&run, None).await?;
         Ok((id, result))
@@ -1689,6 +1777,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
             cancel: CancellationToken::new(),
             recheck_environment,
             recheck_policy,
+            approved_run_gates: p.metadata["permissionProfile"]["profile"]["autoApproveGates"]
+                == json!(true),
         };
         Box::pin(self.run_graph(&run, Some(resume))).await
     }
@@ -2036,10 +2126,26 @@ impl<E: PipelineEffects> PipelineManager<E> {
             let finishing_item = current_item.is_some()
                 && budget_node
                     .is_some_and(|n| n.parent_key.is_some() || n.kind == NodeKind::Foreach);
-            if let Some(summary) = pool_exhausted_summary(pool, spent, &node_name)
-                && !finishing_item
+            // A supervising goal's spent budget pauses even a finishing item.
+            let companion = companion_stage::exhausted(db, id).await?;
+            let summary = if companion {
+                Some(companion_stage::BUDGET_EXHAUSTED.to_owned())
+            } else {
+                pool_exhausted_summary(pool, spent, &node_name)
+            };
+            if let Some(summary) = summary
+                && (companion || !finishing_item)
             {
                 set_status(db, id, "paused", &summary).await?;
+                record_run_event(
+                    db,
+                    &cfg.session_id,
+                    "pipeline",
+                    id,
+                    "budget_exhausted",
+                    json!({ "pool": pool, "spent": spent, "nodeKey": cur }),
+                )
+                .await;
                 return Ok(summary);
             }
             // 80% of the pool: warn once (`budgetWarning`); the current item
@@ -2143,10 +2249,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 let auto = spec.as_ref().is_some_and(|sp| sp.auto_approve_unattended)
                     && cfg.attended == Some(false);
-                match self
-                    .approve_step(id, &node, &s, auto, &cfg.user_id, false)
-                    .await?
-                {
+                match self.approve_step(run, &node, &s, auto, false).await? {
                     Approval::Stop | Approval::Wait => {
                         return Ok(format!("Pipeline stopped at \"{}\".", node.name));
                     }
@@ -2626,7 +2729,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
 
     /// One visit of a `step` node: compose the prompt, run the stage, gate a
     /// QA verdict and decide the outcome.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    ///
+    /// A stage under a supervising companion goal with an explicit budget
+    /// runs on a reserved slice of it (`reserveCompanionStage`), released
+    /// when the visit ends however it ends; nothing left pauses the run with
+    /// the checkpoint kept.
+    #[allow(clippy::too_many_arguments)]
     async fn visit_step(
         &self,
         run: &Run<'_>,
@@ -2642,6 +2750,59 @@ impl<E: PipelineEffects> PipelineManager<E> {
         nodes: &mut HashMap<String, NodeRow>,
         lane_env: Option<(&str, &Arc<tokio::sync::Semaphore>)>,
         ev: &mut Evidence,
+    ) -> Result<StepVisit> {
+        let requested = node.max_tokens.map(i64::from);
+        let cap = match companion_stage::reserve(&self.db, &run.id, requested).await? {
+            StageReservation::Wait => {
+                set_node_status(&self.db, &node.id, "pending").await?;
+                set_status(&self.db, &run.id, "paused", companion_stage::BUDGET_WAIT).await?;
+                return Ok(StepVisit::Stopped(companion_stage::BUDGET_WAIT.to_owned()));
+            }
+            StageReservation::Cap(cap) => Some(i32::try_from(cap).unwrap_or(i32::MAX)),
+            StageReservation::None => None,
+        };
+        let visit = Box::pin(self.visit_step_inner(
+            run,
+            s,
+            gnode,
+            node,
+            spec,
+            item,
+            attempt_id,
+            resumed,
+            partial,
+            previous_raw,
+            nodes,
+            lane_env,
+            ev,
+            cap,
+        ))
+        .await;
+        if cap.is_some()
+            && let Err(err) = companion_stage::release(&self.db, &run.id).await
+        {
+            tracing::error!(%err, pipeline_id = run.id, "Could not release the companion stage reservation");
+        }
+        visit
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn visit_step_inner(
+        &self,
+        run: &Run<'_>,
+        s: &mut WalkState,
+        gnode: &GraphNode,
+        node: &NodeRow,
+        spec: &StageSpec,
+        item: Option<&PlanItem>,
+        attempt_id: &str,
+        resumed: bool,
+        partial: Option<StagePartial>,
+        previous_raw: &mut String,
+        nodes: &mut HashMap<String, NodeRow>,
+        lane_env: Option<(&str, &Arc<tokio::sync::Semaphore>)>,
+        ev: &mut Evidence,
+        companion_cap: Option<i32>,
     ) -> Result<StepVisit> {
         let db = &self.db;
         let lane = lane_env.is_some();
@@ -3048,7 +3209,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 correcting_report: report_under_correction.clone(),
                 acceptance: acceptance.clone(),
             }),
-            max_tokens: node.max_tokens,
+            max_tokens: companion_cap.or(node.max_tokens),
             cancel: run.cancel.clone(),
             cwd: lane_env.map(|(cwd, _)| cwd.to_owned()),
             heavy_gate: lane_env.map(|(_, heavy)| Arc::clone(heavy)),
@@ -4125,22 +4286,24 @@ impl<E: PipelineEffects> PipelineManager<E> {
         .await
     }
 
-    /// `approveStepNode` (auto-approval only for `autoApproveUnattended` with
-    /// nobody watching; environment and profile grants are not ported). In a
+    /// `approveStepNode`: an environment with pipeline autonomy, the run's
+    /// approved profile or the stage's own `autoApproveUnattended` (nobody
+    /// watching) signs off without asking; otherwise the user is asked. In a
     /// `lane` an unanswered approval is `Wait` (only that lane waits) and a
     /// grant leaves the run status alone.
     async fn approve_step(
         &self,
-        id: &str,
+        run: &Run<'_>,
         node: &NodeRow,
         s: &WalkState,
-        auto: bool,
-        user_id: &str,
+        independent: bool,
         lane: bool,
     ) -> Result<Approval> {
         let db = &self.db;
-        if auto {
-            self.auto_approve(id, node, &format!("\"{}\"", node.name))
+        let id = run.id.as_str();
+        let user_id = run.cfg.user_id.as_str();
+        if let Some(grant) = self.auto_grant(run, independent).await? {
+            self.auto_approve(run, node, &format!("\"{}\"", node.name), grant)
                 .await?;
             return Ok(Approval::Go);
         }
@@ -4212,24 +4375,130 @@ impl<E: PipelineEffects> PipelineManager<E> {
         Ok(Approval::Go)
     }
 
-    async fn auto_approve(&self, id: &str, node: &NodeRow, what: &str) -> Result<()> {
+    /// `hasPipelineAutonomy` for the run's owner, read from its session's
+    /// current context (a remote trigger never has it).
+    async fn autonomy(&self, cfg: &RunConfig) -> Result<Option<AutonomyEnvironment>> {
+        if cfg.remote {
+            return Ok(None);
+        }
+        let context: Option<String> = sqlx::query_scalar(
+            "SELECT COALESCE(context, '{}'::jsonb)::text FROM sessions WHERE id = $1::uuid",
+        )
+        .bind(&cfg.session_id)
+        .fetch_optional(&self.db)
+        .await?;
+        let context = context
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_else(|| json!({}));
+        self.effects
+            .pipeline_autonomy(&cfg.user_id, cfg.workspace_id.as_deref(), &context)
+            .await
+            .map_err(invalid)
+    }
+
+    /// `approvesUnattended` and `autoApproveNode`'s grant, re-read on every
+    /// gate: the environment first, then the run's profile approved by its
+    /// owner with `autoApproveGates` (only when the walk started under it),
+    /// then the stage's `independent` grant.
+    async fn auto_grant(&self, run: &Run<'_>, independent: bool) -> Result<Option<AutoGrant>> {
+        if let Some(env) = self.autonomy(run.cfg).await? {
+            return Ok(Some(AutoGrant::Environment(env)));
+        }
+        if !run.approved_run_gates {
+            return Ok(independent.then_some(AutoGrant::Unattended));
+        }
+        let profile = get_pipeline(&self.db, &run.id)
+            .await?
+            .map_or(Value::Null, |p| p.metadata["permissionProfile"].clone());
+        if profile["approvedBy"].as_str() == Some(run.cfg.user_id.as_str())
+            && profile["profile"]["autoApproveGates"] == json!(true)
+        {
+            return Ok(Some(AutoGrant::Profile(run.cfg.user_id.clone())));
+        }
+        Ok(independent.then_some(AutoGrant::Unattended))
+    }
+
+    /// `autoApproveNode`: sign the gate off, recorded as automatic in the
+    /// run log, the node, the run summary and the chat, so it never reads as
+    /// a person's yes. Gate commands are not approved with it.
+    async fn auto_approve(
+        &self,
+        run: &Run<'_>,
+        node: &NodeRow,
+        what: &str,
+        grant: AutoGrant,
+    ) -> Result<()> {
+        let id = run.id.as_str();
+        let at = chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string();
+        let mut payload = json!({ "pipelineId": id, "kind": "gate_approval", "response": null,
+            "decidedBy": null, "decidedAt": at, "decision": "auto_approved" });
+        let (approved_by, summary, content) = match &grant {
+            AutoGrant::Environment(env) => {
+                payload["environmentId"] = json!(env.id);
+                payload["environmentRevision"] = json!(env.revision);
+                payload["approvedBy"] = json!(run.cfg.user_id);
+                let source = format!(
+                    "environment {} ({}, revision {})",
+                    env.name, env.id, env.revision
+                );
+                (
+                    Some(run.cfg.user_id.as_str()),
+                    format!("Approved under {source}: {what}."),
+                    format!(
+                        "Approved {what} automatically under the owner’s saved {source} policy. Tool execution still checks the current environment and explicit denials."
+                    ),
+                )
+            }
+            AutoGrant::Profile(by) => (
+                Some(by.as_str()),
+                format!("Approved under this run’s permission profile: {what}."),
+                format!(
+                    "Approved {what} under the permission profile approved by {by}. Commands remain limited to that profile."
+                ),
+            ),
+            AutoGrant::Unattended => (
+                None,
+                format!("Approved automatically: {what} (no one was watching this run)."),
+                format!(
+                    "Approved {what} automatically: no one was watching this run, and the step is set to approve itself then. Gate commands still ask for their own permission."
+                ),
+            ),
+        };
+        record_run_event(
+            &self.db,
+            &run.cfg.session_id,
+            "pipeline_node",
+            &node.node_key,
+            "result",
+            payload,
+        )
+        .await;
         update_node(
             &self.db,
             &node.id,
             NodeUpdate {
                 status: Some("approved"),
                 approved_at: true,
+                approved_by,
                 ..NodeUpdate::default()
             },
         )
         .await?;
-        set_status(
-            &self.db,
-            id,
-            "running",
-            &format!("Approved automatically: {what} (no one was watching this run)."),
+        set_status(&self.db, id, "running", &summary).await?;
+        if let Err(err) = sqlx::query(
+            "INSERT INTO messages (session_id, role, content, metadata) VALUES ($1::uuid, 'system', $2, $3::jsonb)",
         )
+        .bind(&run.cfg.session_id)
+        .bind(&content)
+        .bind(json!({ "pipelineId": id, "stageId": node.id, "pipelineEvent": "auto_approved" }).to_string())
+        .execute(&self.db)
         .await
+        {
+            tracing::error!(%err, pipeline_id = id, "Could not post the auto-approval message");
+        }
+        Ok(())
     }
 
     /// `runForeachNode` (budget acknowledgement and queued edits are not
@@ -4304,11 +4573,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .fetch_one(db)
             .await?;
         if node.requires_approval && !signed_off {
-            if auto {
+            if let Some(grant) = self.auto_grant(run, auto).await? {
                 self.auto_approve(
-                    id,
+                    run,
                     node,
                     &format!("the plan ({})", plural(items.len(), "item", "items")),
+                    grant,
                 )
                 .await?;
                 return self.next_item(id, node).await;
@@ -5057,6 +5327,30 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 return Ok(Some(LaneEnd::Halted));
             }
+            // The supervising goal's budget pauses the whole run, also from a lane (R5).
+            if companion_stage::exhausted(db, id).await? {
+                set_status(db, id, "paused", companion_stage::BUDGET_EXHAUSTED).await?;
+                let pool = get_pipeline(db, id)
+                    .await?
+                    .and_then(|p| p.metadata.get("tokenBudget").and_then(Value::as_i64))
+                    .unwrap_or(run.cfg.default_token_budget);
+                let spent: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM pipeline_nodes WHERE pipeline_id = $1::uuid",
+                )
+                .bind(id)
+                .fetch_one(db)
+                .await?;
+                record_run_event(
+                    db,
+                    &run.cfg.session_id,
+                    "pipeline",
+                    id,
+                    "budget_exhausted",
+                    json!({ "pool": pool, "spent": spent, "nodeKey": cursor }),
+                )
+                .await;
+                return Ok(Some(LaneEnd::Halted));
+            }
             s.steps = s.steps.saturating_add(1);
             if s.steps > MAX_STEPS {
                 return Ok(Some(LaneEnd::Failed(format!(
@@ -5092,10 +5386,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 let auto = spec.as_ref().is_some_and(|sp| sp.auto_approve_unattended)
                     && run.cfg.attended == Some(false);
-                match self
-                    .approve_step(id, &node, s, auto, &run.cfg.user_id, true)
-                    .await?
-                {
+                match self.approve_step(run, &node, s, auto, true).await? {
                     Approval::Stop => return Ok(Some(LaneEnd::Halted)),
                     Approval::Wait => {
                         let why = format!("waiting for approval of \"{}\"", node.name);

@@ -37,6 +37,8 @@ pub mod task_queue;
 pub mod task_wakeups;
 #[doc(hidden)]
 pub mod turn_tools;
+/// The pipeline walker's environment autonomy, for its production effects.
+pub use routes::sessions::pipeline_autonomy;
 pub use routes::tasks::tool::Tasks;
 mod web;
 

@@ -21,14 +21,16 @@ use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, EvidenceRequest, FailureKind, HumanField, PipelineEffects, PipelineManager,
-    RunConfig, StageResult, StageRun, StageSpec, StopActor,
+    Answer, Ask, AutonomyEnvironment, EvidenceRequest, FailureKind, HumanField, PipelineEffects,
+    PipelineManager, RunConfig, StageResult, StageRun, StageSpec, StopActor,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
 const USER: &str = "00000000-0000-4000-8000-0000000000a7";
 const SESSION: &str = "00000000-0000-4000-8000-0000000000c7";
+const WORKSPACE: &str = "00000000-0000-4000-8000-0000000000e9";
+const OTHER_SESSION: &str = "00000000-0000-4000-8000-0000000000c8";
 
 const QA_PASS: &str = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"Implement: ran the item end to end.\",\n \"whatIDidNotCheck\": [\"performance under load\"], \"confidence\": \"high\"}\n```";
 
@@ -226,9 +228,62 @@ fn scenarios() -> Vec<Value> {
                 "replies": { "Implement": ["done\n```handoff\n{\"completedWork\": \"did it\", \"confidence\": \"low\"}\n```"],
                              "QA": ["```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"looked fine\", \"whatIDidNotCheck\": [\"x\"], \"confidence\": \"high\"}\n```", QA_PASS] }, "answers": [] }),
     ];
+    out.extend(grant_scenarios());
     out.extend(stop_scenarios());
     out.extend(check_scenarios());
     out
+}
+
+/// Item C1bc-rest: who signs a gate off without asking (an execution
+/// environment with pipeline autonomy, the run's profile with
+/// `autoApproveGates` from the walk's start) and the supervising companion
+/// goal's explicit budget (stage reservations, the node-boundary pause).
+fn grant_scenarios() -> Vec<Value> {
+    let yes = json!({ "approved": true, "response": "Approve" });
+    let timed_out = json!({ "approved": false, "reason": "Approval timed out" });
+    let env = |autonomy: bool| {
+        json!([{ "id": "env-auto", "revision": 3, "name": "Workstation", "userId": USER, "backend": "host",
+                 "hostIdentity": true, "authority": "account", "pipelineAutonomy": autonomy,
+                 "background": "automatic", "roots": ["/"] }])
+    };
+    let context = json!({ "executionEnvironmentId": "env-auto" });
+    let profile = |by: &str| json!({ "Draft": [0, format!("UPDATE pipelines SET metadata = metadata || '{{\"permissionProfile\": {{\"approvedBy\": \"{by}\", \"profile\": {{\"autoApproveGates\": true}}}}}}'::jsonb WHERE id = $PIPELINE")] });
+    let supervised = |budget: u64| {
+        format!(
+            "INSERT INTO workspaces (id, user_id, kind, name, slug, files_dir) VALUES ('{WORKSPACE}', '{USER}', 'personal', 'W', 'w', '/w') ON CONFLICT DO NOTHING;
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{OTHER_SESSION}', '{USER}', '{WORKSPACE}', 'api', 'walk-2') ON CONFLICT DO NOTHING;
+             UPDATE sessions SET workspace_id = '{WORKSPACE}' WHERE id = '{SESSION}';
+             WITH g AS (INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria, state, token_budget)
+                        VALUES ('{USER}', '{WORKSPACE}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', {budget}) RETURNING id)
+             INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) SELECT id, '{SESSION}', 'work', 'owner' FROM g;"
+        )
+    };
+    let unsupervised = format!(
+        "DELETE FROM companion_actions; DELETE FROM companion_goals; DELETE FROM companion_stage_reservations;
+         UPDATE sessions SET workspace_id = NULL WHERE id = '{SESSION}';"
+    );
+    let taken = |cap: u64| {
+        json!({ "Plan": [0, format!("INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, status, token_cap)
+            SELECT goal_id, gen_random_uuid(), '{OTHER_SESSION}', 'start_session', 'other', 'running', {cap} FROM companion_session_links LIMIT 1")] })
+    };
+    vec![
+        json!({ "name": "env_plan_attended", "template": "walk-approve", "replies": { "QA": [QA_PASS] }, "attended": true,
+                "environments": env(true), "sessionContext": context, "answers": [] }),
+        json!({ "name": "env_step_attended", "template": "walk-gated", "replies": {}, "attended": true,
+                "environments": env(true), "sessionContext": context, "answers": [] }),
+        json!({ "name": "env_without_autonomy_asks", "template": "walk-gated", "replies": {}, "attended": true,
+                "environments": env(false), "sessionContext": context, "answers": [yes] }),
+        json!({ "name": "profile_gates_resume", "template": "walk-gated", "replies": {}, "attended": true,
+                "sqlAt": profile(USER), "answers": [timed_out], "resumes": 1 }),
+        json!({ "name": "profile_foreign_resume", "template": "walk-gated", "replies": {}, "attended": true,
+                "sqlAt": profile("00000000-0000-4000-8000-0000000000ff"), "answers": [timed_out, yes], "resumes": 1 }),
+        json!({ "name": "companion_budget_runs", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "answers": [],
+                "workspaceId": WORKSPACE, "setupSql": supervised(1_000_000), "teardownSql": unsupervised }),
+        json!({ "name": "companion_budget_exhausted", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "answers": [],
+                "workspaceId": WORKSPACE, "setupSql": supervised(500), "teardownSql": unsupervised }),
+        json!({ "name": "companion_budget_reserved", "template": "walk-loop", "replies": { "QA": [QA_PASS] }, "answers": [],
+                "workspaceId": WORKSPACE, "setupSql": supervised(1_200), "teardownSql": unsupervised, "sqlAt": taken(500) }),
+    ]
 }
 
 /// Item 3c-5c: the checks before a stage runs: `verifyCommand` and
@@ -539,6 +594,35 @@ impl Fx {
 }
 
 impl PipelineEffects for Fx {
+    /// The scenario's `environments` as Node resolves them for the session
+    /// context's `executionEnvironmentId` (`hasPipelineAutonomy`).
+    async fn pipeline_autonomy(
+        &self,
+        user_id: &str,
+        _workspace_id: Option<&str>,
+        context: &Value,
+    ) -> Result<Option<AutonomyEnvironment>, String> {
+        let s = self.script.lock().unwrap();
+        let Some(requested) = context["executionEnvironmentId"].as_str() else {
+            return Ok(None);
+        };
+        Ok(s.scenario["environments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|e| e["id"] == requested && e["userId"] == user_id)
+            .filter(|e| {
+                e["pipelineAutonomy"] == true
+                    && e["authority"] == "account"
+                    && e["background"] == "automatic"
+            })
+            .map(|e| AutonomyEnvironment {
+                id: e["id"].as_str().unwrap().into(),
+                name: e["name"].as_str().unwrap().into(),
+                revision: e["revision"].as_i64().unwrap(),
+            }))
+    }
+
     async fn run_stage(&self, run: StageRun) -> StageResult {
         let (stop, pause, broken, sql, tokens, uncertain, failure, idle, wrote) = {
             let mut s = self.script.lock().unwrap();
@@ -848,14 +932,16 @@ fn config(scenario: &Value) -> RunConfig {
         root_agent_id: "orch-parity".into(),
         session_id: SESSION.into(),
         user_id: USER.into(),
-        workspace_id: None,
+        workspace_id: scenario["workspaceId"].as_str().map(str::to_owned),
         title: scenario["name"].as_str().unwrap().into(),
         type_: scenario["template"].as_str().unwrap().into(),
         description: format!("parity {}", scenario["name"].as_str().unwrap()),
         params: Vec::new(),
         max_retries: None,
         attended: scenario["attended"].as_bool(),
-        default_token_budget: 0,
+        // Node's `agent.pipelineTokenBudget` default.
+        default_token_budget: 10_000_000,
+        remote: false,
     }
 }
 
@@ -881,8 +967,22 @@ async fn rust_run(manager: &Arc<PipelineManager<Fx>>, scenario: &Value) -> Value
         };
     }
     let cfg = config(scenario);
-    let (id, _) = manager.create_and_run(&cfg, &specs, |_| {}).await.unwrap();
     let pool = &manager.effects().pool;
+    if let Some(sql) = scenario["setupSql"].as_str() {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    if let Some(context) = scenario.get("sessionContext") {
+        sqlx::query("UPDATE sessions SET context = COALESCE(context, '{}'::jsonb) || $1::jsonb WHERE id = $2::uuid")
+            .bind(context.to_string())
+            .bind(SESSION)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let (id, _) = manager.create_and_run(&cfg, &specs, |_| {}).await.unwrap();
     let mut snapshots = vec![snapshot(pool, manager, &id).await];
     for _ in 0..scenario["resumes"].as_u64().unwrap_or(0) {
         manager
@@ -890,6 +990,22 @@ async fn rust_run(manager: &Arc<PipelineManager<Fx>>, scenario: &Value) -> Value
             .await
             .unwrap();
         snapshots.push(snapshot(pool, manager, &id).await);
+    }
+    if let Some(context) = scenario["sessionContext"].as_object() {
+        for key in context.keys() {
+            sqlx::query("UPDATE sessions SET context = context - $1 WHERE id = $2::uuid")
+                .bind(key)
+                .bind(SESSION)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+    if let Some(sql) = scenario["teardownSql"].as_str() {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(pool)
+            .await
+            .unwrap();
     }
     let s = manager.effects().script.lock().unwrap();
     json!({ "pipelineId": id, "calls": s.calls, "asks": s.asks, "questions": s.questions, "snapshots": snapshots })
@@ -982,6 +1098,32 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
     )
     .bind(id)
     .fetch_all(pool)
+    .await
+    .unwrap();
+    // Automatic sign-offs as the chat and the run log record them (ids and
+    // times are each run's own).
+    let auto_messages: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE metadata->>'pipelineId' = $1 AND metadata->>'pipelineEvent' = 'auto_approved' ORDER BY content",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let auto_events: Vec<String> = sqlx::query_scalar(
+        "SELECT (event::text || ' ' || subject::text || ' ' || (payload - 'pipelineId' - 'decidedAt')::text) FROM run_events
+          WHERE (subject = 'pipeline_node' AND payload->>'pipelineId' = $1 AND payload->>'decision' = 'auto_approved')
+             OR (subject = 'pipeline' AND subject_id = $1 AND (event = 'budget_exhausted' OR payload->>'source' = 'execution-environment'))
+          ORDER BY 1",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let reservations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM companion_stage_reservations WHERE pipeline_id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(pool)
     .await
     .unwrap();
     let checkpoints: Vec<(String, String)> =
@@ -1141,6 +1283,9 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
         "nodes": nodes.iter().map(|(n, v, s)| json!([n, v, s])).collect::<Vec<_>>(),
         "edges": edges.iter().map(|(e, t)| json!([e, t])).collect::<Vec<_>>(),
         "approvals": approvals.iter().map(|(n, at, by)| json!([n, at, by])).collect::<Vec<_>>(),
+        "autoApproved": auto_messages,
+        "autoEvents": auto_events,
+        "reservations": reservations,
         "checkpoints": checkpoints,
     })
 }
@@ -1253,6 +1398,59 @@ async fn walker_matches_node() {
             .map(|c| c["stage"].as_str().unwrap().to_owned())
             .collect()
     };
+    // Environment autonomy and run-profile grants (C1bc-rest).
+    for name in ["env_plan_attended", "env_step_attended"] {
+        assert_eq!(t(name)["status"], "completed", "{name}");
+        assert_eq!(t(name)["asks"], json!([]), "{name}");
+        let auto = t(name)["autoApproved"].as_array().unwrap();
+        assert!(
+            !auto.is_empty()
+                && auto.iter().all(|m| m.as_str().unwrap().contains(
+                    "under the owner’s saved environment Workstation (env-auto, revision 3) policy"
+                )),
+            "{name}: {auto:?}"
+        );
+        assert!(
+            t(name)["autoEvents"].as_array().unwrap().iter().any(|e| e
+                .as_str()
+                .unwrap()
+                .contains("\"source\": \"execution-environment\"")),
+            "{name}"
+        );
+    }
+    assert_eq!(t("env_without_autonomy_asks")["asks"], json!(["step"]));
+    assert_eq!(t("env_without_autonomy_asks")["autoApproved"], json!([]));
+    assert_eq!(t("profile_gates_resume")["asks"], json!(["step"]));
+    assert_eq!(t("profile_gates_resume")["status"], "completed");
+    assert_eq!(
+        t("profile_gates_resume")["autoApproved"],
+        json!([format!(
+            "Approved \"Publish\" under the permission profile approved by {USER}. Commands remain limited to that profile."
+        )])
+    );
+    assert_eq!(t("profile_foreign_resume")["asks"], json!(["step", "step"]));
+    assert_eq!(t("profile_foreign_resume")["autoApproved"], json!([]));
+    // Supervising goal budgets.
+    assert_eq!(t("companion_budget_runs")["status"], "completed");
+    for name in [
+        "companion_budget_runs",
+        "companion_budget_exhausted",
+        "companion_budget_reserved",
+    ] {
+        assert_eq!(t(name)["reservations"], 0, "{name}: released");
+    }
+    assert_eq!(t("companion_budget_exhausted")["status"], "paused");
+    assert_eq!(
+        t("companion_budget_exhausted")["summaryHead"],
+        "Explicit supervised goal token budget exhausted. Checkpoint preserved; update the goal budget to continue."
+    );
+    assert_eq!(t("companion_budget_exhausted")["calls"], json!([]));
+    assert_eq!(t("companion_budget_reserved")["status"], "paused");
+    assert_eq!(
+        t("companion_budget_reserved")["summaryHead"],
+        "Explicit supervised goal token budget is reserved or exhausted; checkpoint preserved."
+    );
+    assert_eq!(stages("companion_budget_reserved"), ["Plan"]);
     assert_eq!(t("success")["status"], "completed");
     assert_eq!(t("success")["completedAt"], true);
     assert_eq!(visits("success"), [1, 3, 2, 2]);
