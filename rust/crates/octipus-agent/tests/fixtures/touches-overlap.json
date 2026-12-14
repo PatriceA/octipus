@@ -1,0 +1,8618 @@
+{
+  "entries": [
+    "**",
+    "CHANGELOG",
+    "db-schema",
+    "conformance-baseline",
+    "src",
+    "src/a.rs",
+    "src/a.rsx",
+    "src/ab",
+    "src/a/b.rs",
+    "src/*.ts",
+    "src/*.md",
+    "src/a.ts",
+    "src/**",
+    "src/**/x.rs",
+    "src/*/b.rs",
+    "src/?.rs",
+    "src/[ab].rs",
+    "src/b.rs",
+    "src/[",
+    "src/db/schema/pipelines.ts",
+    "src/db/schema",
+    "src/db",
+    "src/db/migrations/0213_parallel_plan_items.sql",
+    "eval/results/run.json",
+    "eval",
+    "conformance/baseline/01-health-baseline.json",
+    "conformance/baseline",
+    "baseline.json",
+    "my-baseline-v2.json",
+    "scripts/x-baseline.json",
+    "scripts/sub/x-baseline.json",
+    "docs/plans/rust-port-plan.md",
+    "docs/plans",
+    "docs",
+    "docs/handoffs/9f6c081b.md",
+    "rust/crates/octipus-agent/**",
+    "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+    "rust/crates/*/src/lib.rs",
+    "rust/crates/octipus-api",
+    "a.b+c(d)$.txt",
+    "a?b+c(d)$.txt"
+  ],
+  "overlap": [
+    {
+      "a": "**",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "CHANGELOG",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "db-schema",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "conformance-baseline",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/a.rsx",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/ab",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/a/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/a.ts",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/db/schema",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "eval/results/run.json",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "eval",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "conformance/baseline",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "my-baseline-v2.json",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "scripts/x-baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "docs/plans",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "docs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "rust/crates/octipus-api",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "a.b+c(d)$.txt",
+      "overlap": true
+    },
+    {
+      "a": "**",
+      "b": "a?b+c(d)$.txt",
+      "overlap": true
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "CHANGELOG",
+      "overlap": true
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "CHANGELOG",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "db-schema",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "db-schema",
+      "overlap": true
+    },
+    {
+      "a": "db-schema",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "db-schema",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "db-schema",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "conformance-baseline",
+      "overlap": true
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "conformance-baseline",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/a.rsx",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/ab",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/a/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/a.ts",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/db/schema",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": true
+    },
+    {
+      "a": "src",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/a.rsx",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a.rsx",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/ab",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/ab",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/ab",
+      "overlap": true
+    },
+    {
+      "a": "src/ab",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/ab",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/ab",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/ab",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/ab",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/ab",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/a/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a/b.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/a.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/*.ts",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/*.md",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/a.ts",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/a.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/a.ts",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/a.rsx",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/ab",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/a/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/a.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/db/schema",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": true
+    },
+    {
+      "a": "src/**",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/**",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/a.rsx",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/ab",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/a/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/a.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/db/schema",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": true
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/**/x.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/a.rsx",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/ab",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/a/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/a.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/*/b.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/?.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/a.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/[ab].rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/b.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/[",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "CHANGELOG",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "db-schema",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "conformance-baseline",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/a.rs",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/a.rsx",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/ab",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/a/b.rs",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/*.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/*.md",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/a.ts",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/?.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/[ab].rs",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/b.rs",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/[",
+      "overlap": true
+    },
+    {
+      "a": "src/[",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/db/schema",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/db",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "eval/results/run.json",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "eval",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "conformance/baseline",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "baseline.json",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "my-baseline-v2.json",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "scripts/x-baseline.json",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "docs/plans",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "docs",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/[",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/[",
+      "b": "rust/crates/octipus-api",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "a.b+c(d)$.txt",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/[",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/db/schema",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema/pipelines.ts",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/db/schema",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src/db/schema",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db/schema",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "src/*/b.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/db",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "src/db/schema",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": true
+    },
+    {
+      "a": "src/db",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src",
+      "overlap": true
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/**",
+      "overlap": true
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/**/x.rs",
+      "overlap": true
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/db",
+      "overlap": true
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": true
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "src/db/migrations/0213_parallel_plan_items.sql",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "eval/results/run.json",
+      "overlap": true
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "eval",
+      "overlap": true
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "eval/results/run.json",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "eval",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "eval",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "eval/results/run.json",
+      "overlap": true
+    },
+    {
+      "a": "eval",
+      "b": "eval",
+      "overlap": true
+    },
+    {
+      "a": "eval",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "eval",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "conformance/baseline",
+      "overlap": true
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline/01-health-baseline.json",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "conformance/baseline",
+      "overlap": true
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "conformance/baseline",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "baseline.json",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "baseline.json",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "baseline.json",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "my-baseline-v2.json",
+      "overlap": true
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "my-baseline-v2.json",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "scripts/x-baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "scripts/x-baseline.json",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": true
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "scripts/sub/x-baseline.json",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "docs/plans",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "docs",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans/rust-port-plan.md",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans",
+      "b": "docs/plans",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans",
+      "b": "docs",
+      "overlap": true
+    },
+    {
+      "a": "docs/plans",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs/plans",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "docs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "docs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": true
+    },
+    {
+      "a": "docs",
+      "b": "docs/plans",
+      "overlap": true
+    },
+    {
+      "a": "docs",
+      "b": "docs",
+      "overlap": true
+    },
+    {
+      "a": "docs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": true
+    },
+    {
+      "a": "docs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "docs",
+      "overlap": true
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": true
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "docs/handoffs/9f6c081b.md",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/[",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/**",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/[",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "rust/crates/octipus-api",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/*/src/lib.rs",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "rust/crates/octipus-api",
+      "overlap": true
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "a.b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "rust/crates/octipus-api",
+      "b": "a?b+c(d)$.txt",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/[",
+      "overlap": "throws"
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "a.b+c(d)$.txt",
+      "overlap": true
+    },
+    {
+      "a": "a.b+c(d)$.txt",
+      "b": "a?b+c(d)$.txt",
+      "overlap": true
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "**",
+      "overlap": true
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "CHANGELOG",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "db-schema",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "conformance-baseline",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/a.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/a.rsx",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/ab",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/a/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/*.ts",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/*.md",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/a.ts",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/**",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/**/x.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/*/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/?.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/[ab].rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/b.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/[",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/db/schema/pipelines.ts",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/db/schema",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/db",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "src/db/migrations/0213_parallel_plan_items.sql",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "eval/results/run.json",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "eval",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "conformance/baseline/01-health-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "conformance/baseline",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "my-baseline-v2.json",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "scripts/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "scripts/sub/x-baseline.json",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "docs/plans/rust-port-plan.md",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "docs/plans",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "docs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "docs/handoffs/9f6c081b.md",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "rust/crates/octipus-agent/**",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "rust/crates/*/src/lib.rs",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "rust/crates/octipus-api",
+      "overlap": false
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "a.b+c(d)$.txt",
+      "overlap": true
+    },
+    {
+      "a": "a?b+c(d)$.txt",
+      "b": "a?b+c(d)$.txt",
+      "overlap": true
+    }
+  ],
+  "alwaysSerial": [
+    {
+      "entry": "**",
+      "serial": true
+    },
+    {
+      "entry": "CHANGELOG",
+      "serial": false
+    },
+    {
+      "entry": "db-schema",
+      "serial": true
+    },
+    {
+      "entry": "conformance-baseline",
+      "serial": true
+    },
+    {
+      "entry": "src",
+      "serial": true
+    },
+    {
+      "entry": "src/a.rs",
+      "serial": false
+    },
+    {
+      "entry": "src/a.rsx",
+      "serial": false
+    },
+    {
+      "entry": "src/ab",
+      "serial": false
+    },
+    {
+      "entry": "src/a/b.rs",
+      "serial": false
+    },
+    {
+      "entry": "src/*.ts",
+      "serial": false
+    },
+    {
+      "entry": "src/*.md",
+      "serial": false
+    },
+    {
+      "entry": "src/a.ts",
+      "serial": false
+    },
+    {
+      "entry": "src/**",
+      "serial": true
+    },
+    {
+      "entry": "src/**/x.rs",
+      "serial": true
+    },
+    {
+      "entry": "src/*/b.rs",
+      "serial": false
+    },
+    {
+      "entry": "src/?.rs",
+      "serial": false
+    },
+    {
+      "entry": "src/[ab].rs",
+      "serial": false
+    },
+    {
+      "entry": "src/b.rs",
+      "serial": false
+    },
+    {
+      "entry": "src/[",
+      "serial": "throws"
+    },
+    {
+      "entry": "src/db/schema/pipelines.ts",
+      "serial": true
+    },
+    {
+      "entry": "src/db/schema",
+      "serial": true
+    },
+    {
+      "entry": "src/db",
+      "serial": true
+    },
+    {
+      "entry": "src/db/migrations/0213_parallel_plan_items.sql",
+      "serial": true
+    },
+    {
+      "entry": "eval/results/run.json",
+      "serial": true
+    },
+    {
+      "entry": "eval",
+      "serial": true
+    },
+    {
+      "entry": "conformance/baseline/01-health-baseline.json",
+      "serial": false
+    },
+    {
+      "entry": "conformance/baseline",
+      "serial": false
+    },
+    {
+      "entry": "baseline.json",
+      "serial": true
+    },
+    {
+      "entry": "my-baseline-v2.json",
+      "serial": true
+    },
+    {
+      "entry": "scripts/x-baseline.json",
+      "serial": true
+    },
+    {
+      "entry": "scripts/sub/x-baseline.json",
+      "serial": false
+    },
+    {
+      "entry": "docs/plans/rust-port-plan.md",
+      "serial": true
+    },
+    {
+      "entry": "docs/plans",
+      "serial": true
+    },
+    {
+      "entry": "docs",
+      "serial": true
+    },
+    {
+      "entry": "docs/handoffs/9f6c081b.md",
+      "serial": false
+    },
+    {
+      "entry": "rust/crates/octipus-agent/**",
+      "serial": false
+    },
+    {
+      "entry": "rust/crates/octipus-agent/src/pipeline_lanes.rs",
+      "serial": false
+    },
+    {
+      "entry": "rust/crates/*/src/lib.rs",
+      "serial": false
+    },
+    {
+      "entry": "rust/crates/octipus-api",
+      "serial": false
+    },
+    {
+      "entry": "a.b+c(d)$.txt",
+      "serial": false
+    },
+    {
+      "entry": "a?b+c(d)$.txt",
+      "serial": true
+    }
+  ]
+}
