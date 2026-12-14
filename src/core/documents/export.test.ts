@@ -145,8 +145,12 @@ describe('markdownToDocx', () => {
 
   it('escapes markup that would otherwise break the XML', async () => {
     const buffer = await markdownToDocx('A & B <tag> "quoted"', { title: 'Escapes' });
+    const mammoth = await import('mammoth');
+    const text = await mammoth.extractRawText({ buffer });
+    expect(text.value).toContain('A & B <tag> "quoted"');
+    // Mammoth escapes HTML-sensitive characters when writing safe Markdown.
     const round = await docxToMarkdown(buffer);
-    expect(round).toContain('A & B <tag> "quoted"');
+    expect(round).toContain('A \\& B \\<tag\\> "quoted"');
   }, 30_000);
 
   it('refuses an empty document', async () => {
