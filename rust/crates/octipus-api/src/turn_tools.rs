@@ -404,6 +404,11 @@ mod tests {
             ("imagegen", "fetch"),
             ("vision", "fetch"),
         ] {
+            assert!(judge(None, tool, path, &db).is_none(), "{tool}");
+            assert!(
+                judge(Some(&EgressPolicy::default()), tool, path, &db).is_none(),
+                "{tool}"
+            );
             assert!(judge(Some(&active), tool, path, &db).is_some(), "{tool}");
         }
     }

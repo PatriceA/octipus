@@ -39,6 +39,7 @@ struct Fake {
     root: String,
     chats: Arc<Mutex<Vec<Value>>>,
     embeds: Arc<Mutex<Vec<Value>>>,
+    images: Arc<Mutex<Vec<Value>>>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -53,12 +54,15 @@ fn sse(chunks: &[Value]) -> String {
 }
 
 impl Fake {
+    #[allow(clippy::too_many_lines)] // Three endpoints share one recorded provider.
     async fn start(script: Vec<Value>) -> Self {
         use axum::response::IntoResponse;
         let chats: Arc<Mutex<Vec<Value>>> = Arc::default();
         let embeds: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let images: Arc<Mutex<Vec<Value>>> = Arc::default();
         let script = Arc::new(Mutex::new(VecDeque::from(script)));
         let (rec, erec) = (Arc::clone(&chats), Arc::clone(&embeds));
+        let irec = Arc::clone(&images);
         let app = Router::new()
             .route(
                 "/v1/chat/completions",
@@ -129,6 +133,15 @@ impl Fake {
                                           "usage": {"prompt_tokens": 3, "total_tokens": 3}}))
                     }
                 }),
+            )
+            .route(
+                "/images/generations",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                    irec.lock().unwrap().push(body);
+                    async {
+                        axum::Json(json!({"data": [{"url": "https://denied.example/image.png"}]}))
+                    }
+                }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let root = format!("http://{}", listener.local_addr().unwrap());
@@ -144,6 +157,7 @@ impl Fake {
             root,
             chats,
             embeds,
+            images,
             stop: Some(stop),
         }
     }
@@ -248,23 +262,35 @@ fn env() -> HashMap<String, String> {
 }
 
 fn state(pool: &PgPool) -> Arc<AppState> {
+    state_with_env(pool, env())
+}
+
+fn state_with_env(pool: &PgPool, env: HashMap<String, String>) -> Arc<AppState> {
     Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
             .with_dark_groups(vec!["agents".into(), "chat".into()])
-            .with_native(Native::new(pool.clone(), env())),
+            .with_native(Native::new(pool.clone(), env)),
     )
 }
 
 async fn chat(app: &Router, message: &str) -> (StatusCode, Value) {
+    request(
+        app,
+        "POST",
+        "/api/chat",
+        json!({"message": message, "sessionId": CHAT}),
+    )
+    .await
+}
+
+async fn request(app: &Router, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
     let mut req = Request::builder()
-        .method("POST")
-        .uri("/api/chat")
+        .method(method)
+        .uri(path)
         .header("authorization", "Bearer alice")
         .header("content-type", "application/json")
-        .body(Body::from(
-            json!({"message": message, "sessionId": CHAT}).to_string(),
-        ))
+        .body(Body::from(body.to_string()))
         .unwrap();
     req.extensions_mut()
         .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
@@ -356,6 +382,155 @@ async fn a_root_turn_runs_native_tool_groups() {
     drop(pg);
 }
 
+/// Lazy lookup preserves the root role boundary even when middleware permits
+/// the group. A malformed native call must not prevent the next valid call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_input() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("g", "git__status", &json!({})),
+        call("gh", "github__issue_list", &json!({"repo": "denied.example/o/r"})),
+        call("b", "browser__open", &json!({"url": "https://denied.example/"})),
+        call("d", "data__csv_query", &json!({"path": "missing.csv", "query": "select 1"})),
+        call("bad", "filesystem__read_file", &json!({})),
+        call("ok", "tasks__list_tasks", &json!({})),
+    ]})])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    setting(
+        &pool,
+        "permissions.rules",
+        &json!({"allow": ["git(*)", "github(*)", "browser(*)", "data(*)"]}).to_string(),
+        "json",
+    )
+    .await;
+    setting(
+        &pool,
+        "security.egressPolicy",
+        &json!({"rules": [{"action": "deny", "host": "denied.example"}]}).to_string(),
+        "json",
+    )
+    .await;
+    let app = router(state(&pool));
+    let (status, body) = chat(&app, "exercise tool lookup").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(chats.len() >= 2, "{chats:?}");
+    let results = tool_results(&chats[1]);
+    for (id, name) in [
+        ("g", "git__status"),
+        ("gh", "github__issue_list"),
+        ("b", "browser__open"),
+        ("d", "data__csv_query"),
+    ] {
+        assert_eq!(results[id], format!("Tool not found: {name}"));
+    }
+    assert!(results["bad"].contains("path"), "{}", results["bad"]);
+    assert!(results["ok"].contains("tasks"), "{}", results["ok"]);
+    assert!(fake.images.lock().unwrap().is_empty());
+    assert!(!results["bad"].contains(STUB));
+    assert!(!results["bad"].starts_with("Tool not found"));
+    let logged: Vec<String> = sqlx::query_scalar(
+        "SELECT subject_id FROM run_events WHERE run_id = $1::uuid AND event = 'tool_call'",
+    )
+    .bind(CHAT)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    // Unknown tools and missing required arguments never execute a handler.
+    assert_eq!(logged, ["tasks__list_tasks"]);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Exercise the other factory through REST, including its background run and
+/// teardown, rather than calling the registry directly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rest_worker_runs_native_tools_and_query_embedding() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("s", "shell__run", &json!({"command": "echo native-worker"})),
+        call("t", "tasks__list_tasks", &json!({})),
+        call("k", "knowledge__search_knowledge", &json!({"query": "worker query", "mode": "hybrid"})),
+        call("g", "git__status", &json!({})),
+        call("im", "imagegen__generate_image", &json!({"prompt": "no configured image model"})),
+    ]})]).await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(state(&pool));
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/agents",
+        json!({"sessionId": CHAT, "model": "chat-model", "message": "run tool checks"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["id"].as_str().unwrap();
+    let path = format!("/api/agents/{id}");
+    let completed = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (status, body) = request(&app, "GET", &path, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            if body["status"] == "completed" || body["status"] == "failed" {
+                break body;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // Always stop/remove the worker, including on timeout, before assertions.
+    let removed = request(&app, "DELETE", &path, Value::Null).await;
+    assert_eq!(removed.0, StatusCode::OK, "{}", removed.1);
+    let completed = completed.expect("REST worker did not finish");
+    assert_eq!(completed["status"], "completed", "{completed}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(chats.len() >= 2, "{chats:?}");
+    let results = tool_results(&chats[1]);
+    assert_eq!(results.len(), 5, "{results:?}");
+    assert!(results["s"].contains("native-worker"), "{}", results["s"]);
+    assert!(results["t"].contains("tasks"), "{}", results["t"]);
+    assert!(!results["k"].contains(STUB), "{}", results["k"]);
+    assert_eq!(results["g"], "Tool not found: git__status");
+    assert_eq!(results["im"], "Tool not found: imagegen__generate_image");
+    let embeds = fake.embeds.lock().unwrap().clone();
+    assert_eq!(embeds.len(), 1, "{embeds:?}");
+    assert_eq!(
+        embeds[0]["input"],
+        json!([format!("{QUERY_PREFIX}worker query")])
+    );
+    assert_eq!(embeds[0]["model"], "nomic-embed-text");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A repeatable local dispatch benchmark: report elapsed time without a flaky
+/// wall-clock threshold, and verify every iteration reached middleware.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_dispatch_benchmark_records_every_call() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let run = executor(&state, turn()).await.unwrap();
+    let start = std::time::Instant::now();
+    for _ in 0..16 {
+        let result = run("tasks__list_tasks", json!({})).unwrap().await.unwrap();
+        assert!(result.contains("tasks"), "{result}");
+    }
+    println!("native tasks dispatch: 16 calls in {:?}", start.elapsed());
+    let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM run_events WHERE run_id = $1::uuid AND event = 'tool_call' AND subject_id = 'tasks__list_tasks'")
+        .bind(CHAT).fetch_one(&pool).await.unwrap();
+    assert_eq!(logged, 16);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 fn turn() -> Turn {
     Turn {
         agent: AgentRef::Fixed("agent-1".into()),
@@ -376,6 +551,7 @@ fn turn() -> Turn {
 /// is served by the turn's executor (no stub), `data` without a scratch
 /// database answering why not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // One policy/install exercises all five judges.
 async fn judged_groups_refuse_a_denied_host_and_audit_it() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
@@ -391,7 +567,7 @@ async fn judged_groups_refuse_a_denied_host_and_audit_it() {
     setting(
         &pool,
         "permissions.rules",
-        &json!({"allow": ["git(*)", "github(*)", "data(*)"]}).to_string(),
+        &json!({"allow": ["git(*)", "github(*)", "browser(*)", "data(*)"]}).to_string(),
         "json",
     )
     .await;
@@ -400,12 +576,21 @@ async fn judged_groups_refuse_a_denied_host_and_audit_it() {
         .join(format!("users/{ALICE}/workspaces/default/files"));
     std::fs::create_dir_all(&files).unwrap();
     std::fs::write(files.join("t.csv"), "a,b\n1,x\n").unwrap();
-    let state = state(&pool);
+    exec(
+        &pool,
+        "INSERT INTO model_config (name, provider, model_id, is_enabled, topics, topic_roles)
+         VALUES ('image-model', 'litellm', 'test-image', true, ARRAY['image_generation'],
+                 '{\"image_generation\": \"primary\"}')",
+    )
+    .await;
+    let mut vars = env();
+    vars.insert("LITELLM_URL".into(), fake.root.clone());
+    let state = state_with_env(&pool, vars);
     let run = executor(&state, turn()).await.unwrap();
 
     for name in [
         "git__status",
-        "github__list_issues",
+        "github__issue_list",
         "browser__navigate",
         "imagegen__generate_image",
         "vision__view_image",
@@ -422,30 +607,61 @@ async fn judged_groups_refuse_a_denied_host_and_audit_it() {
     }
     assert!(run("companion__list_sessions", json!({})).is_none());
 
-    let refused = run(
-        "git__clone",
-        json!({"url": "https://denied.example/o/r.git", "path": "r"}),
-    )
-    .unwrap()
-    .await
-    .unwrap_err();
-    assert!(refused.contains("denied.example"), "{refused}");
-    let mut audited = 0;
+    for (name, args) in [
+        (
+            "git__clone",
+            json!({"url": "https://denied.example/o/r.git", "path": "r"}),
+        ),
+        ("github__issue_list", json!({"repo": "denied.example/o/r"})),
+        ("browser__open", json!({"url": "https://denied.example/"})),
+        (
+            "vision__view_image",
+            json!({"source": "https://denied.example/image.png"}),
+        ),
+        (
+            "imagegen__generate_image",
+            json!({"prompt": "test egress refusal"}),
+        ),
+    ] {
+        let refused = run(name, args).unwrap().await.unwrap_err();
+        // Image providers discard refused image URLs and report no image.
+        // Its audit row below is the authoritative evidence of the denial.
+        let expected = if name == "imagegen__generate_image" {
+            "returned no image"
+        } else {
+            "denied.example"
+        };
+        assert!(refused.contains(expected), "{name}: {refused}");
+        assert!(!refused.contains(STUB), "{name}: {refused}");
+    }
+    assert_eq!(fake.images.lock().unwrap().len(), 1);
+    let mut audited: Vec<(String, String)> = Vec::new();
     for _ in 0..50 {
-        audited = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM audit_log WHERE action = 'permission_denied' AND resource_type = 'egress'
-               AND resource_id = 'denied.example:443' AND details->>'path' = 'git' AND user_id = $1",
+        audited = sqlx::query_as(
+            "SELECT details->>'tool', details->>'path' FROM audit_log
+             WHERE action = 'permission_denied' AND resource_type = 'egress'
+               AND resource_id = 'denied.example:443' AND user_id = $1
+             ORDER BY details->>'tool'",
         )
         .bind(ALICE)
-        .fetch_one(&pool)
+        .fetch_all(&pool)
         .await
         .unwrap();
-        if audited > 0 {
+        if audited.len() == 5 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(audited, 1);
+    assert_eq!(
+        audited,
+        vec![
+            ("browser".into(), "browser".into()),
+            ("git".into(), "git".into()),
+            ("github".into(), "github".into()),
+            ("imagegen".into(), "fetch".into()),
+            ("vision".into(), "fetch".into()),
+        ]
+    );
 
     let csv = run(
         "data__csv_query",

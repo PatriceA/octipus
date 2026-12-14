@@ -27,7 +27,7 @@ use octipus_agent::agent_manager::{AgentHandle, AgentManager, AgentStatus, Spawn
 use octipus_agent::hub::{DEFAULT_MAX_SESSIONS, Hub};
 use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
-use octipus_agent::service::compose::{select_lane, worker_global_tools};
+use octipus_agent::service::compose::{registered_root_tools, select_lane, worker_global_tools};
 use octipus_agent::service::{
     AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, ToolExecutor,
     TrajectorySink, TurnSetup, UsageContext, executed_tools,
@@ -1018,7 +1018,7 @@ impl AgentHost {
             provider: spec.row.provider.clone(),
         };
         let store = Arc::clone(&self.store);
-        let agent = Agent::new(
+        let mut agent = Agent::new(
             client,
             config,
             spec.system_prompt.unwrap_or_default(),
@@ -1034,6 +1034,24 @@ impl AgentHost {
                 }
             })
         }));
+        if let Some(executor) = executor {
+            let modules: Vec<&str> = s.modules_on.iter().map(String::as_str).collect();
+            let registered: Vec<String> = registered_root_tools(is_lite(&spec.row, &s), &modules)
+                .into_iter()
+                .filter(|t| t.requires.iter().all(|r| caps.contains(&r.as_str())))
+                .map(|t| t.name)
+                .collect();
+            // REST workers use the general role too. Its lazily discovered
+            // tools remain callable, with the same role/capability boundary
+            // as a root turn; the registry itself serves broader groups.
+            agent = agent.with_tool_fallback(Arc::new(move |name, args| {
+                registered
+                    .iter()
+                    .any(|n| n == name)
+                    .then(|| executor(name, args))
+                    .flatten()
+            }));
+        }
         self.workers()
             .insert(handle.id(), Arc::new(tokio::sync::Mutex::new(agent)));
         Ok(handle)
