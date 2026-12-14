@@ -21,7 +21,7 @@
 
 mod common;
 
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -48,12 +48,28 @@ const TEST: &str = "telnyx_and_media_calls_answer_like_node";
 
 type Seen = Arc<Mutex<Vec<Value>>>;
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// Reserves a port for the child's fake Telnyx server until the parent drops
+/// it. The socket is bound with `SO_REUSEPORT` and never listens: the kernel
+/// hands the port to no `:0` bind and refuses any other bind without that
+/// option, while the child's own `SO_REUSEPORT` listener ([`bind_reserved`])
+/// can still take it. A plain free-port probe left a gap until the child bound
+/// it after starting Postgres, and a parallel test won it (`AddrInUse`).
+fn reserve_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_reuseport(true).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
+}
+
+/// The child's listener on the port the parent holds with [`reserve_port`].
+fn bind_reserved(port: u16) -> tokio::net::TcpListener {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_reuseport(true).unwrap();
+    socket
+        .bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .unwrap();
+    socket.listen(1024).unwrap()
 }
 
 /// The size of each multipart file field.
@@ -680,10 +696,8 @@ async fn calls(base: &str, streaming: bool) -> Value {
 }
 
 async fn run(fake_port: u16) {
+    let listener = bind_reserved(fake_port);
     let (pg, url, pool) = common::start_pg().await;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", fake_port))
-        .await
-        .unwrap();
     let fake = listener.local_addr().unwrap();
     let seen = fake_server(listener);
     let signer = Signer::new();
@@ -785,7 +799,8 @@ async fn run(fake_port: u16) {
 #[test]
 fn telnyx_and_media_calls_answer_like_node() {
     if std::env::var_os("OCTIPUS_TELNYX_API_BASE").is_none() {
-        let port = free_port();
+        // Held until the child exits; see `reserve_port`.
+        let (_reservation, port) = reserve_port();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
             .env(
@@ -807,4 +822,106 @@ fn telnyx_and_media_calls_answer_like_node() {
         .build()
         .unwrap()
         .block_on(run(port));
+}
+
+/// While the parent holds the reservation, a competing bind of the fake's
+/// port fails and the kernel never hands it out for `:0`; the child's
+/// listener still binds it and serves.
+#[test]
+fn reserved_fake_port_refuses_competing_binds() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (reservation, port) = reserve_port();
+            let err = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
+            for _ in 0..2000 {
+                let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                assert_ne!(other.local_addr().unwrap().port(), port);
+            }
+            let listener = bind_reserved(port);
+            let accept = tokio::spawn(async move { listener.accept().await.unwrap() });
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            accept.await.unwrap();
+            drop(reservation);
+        });
+}
+
+/// Neither a wildcard listener nor `SO_REUSEADDR` alone may steal the port.
+#[test]
+fn reserved_fake_port_refuses_wildcard_and_reuseaddr_binds() {
+    let (_reservation, port) = reserve_port();
+    let wildcard = std::net::TcpListener::bind(("0.0.0.0", port)).unwrap_err();
+    assert_eq!(wildcard.kind(), std::io::ErrorKind::AddrInUse);
+
+    let competitor = tokio::net::TcpSocket::new_v4().unwrap();
+    competitor.set_reuseaddr(true).unwrap();
+    let error = competitor
+        .bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+}
+
+/// A reservation cannot accept traffic. Either socket keeps ownership when
+/// the other drops; never probe a released port that another test could take.
+#[tokio::test]
+async fn reserved_fake_port_stays_owned_in_both_socket_drop_orders() {
+    let (reservation, port) = reserve_port();
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::TcpStream::connect(address),
+    )
+    .await
+    .expect("connecting to a non-listening reservation must not hang")
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+
+    let listener = bind_reserved(port);
+    drop(listener);
+    let error = std::net::TcpListener::bind(address).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+
+    let listener = bind_reserved(port);
+    drop(reservation);
+    let error = std::net::TcpListener::bind(address).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    drop(listener);
+}
+
+/// The child listener carries real traffic after the parent releases its
+/// non-listening socket; `SO_REUSEPORT` must not strand connections there.
+#[tokio::test]
+async fn reserved_fake_listener_serves_after_parent_reservation_drops() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (reservation, port) = reserve_port();
+    let listener = bind_reserved(port);
+    drop(reservation);
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4];
+            stream.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request, b"ping");
+            stream.write_all(b"pong").await.unwrap();
+        };
+        let client = async {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            stream.write_all(b"ping").await.unwrap();
+            let mut reply = [0; 4];
+            stream.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"pong");
+        };
+        tokio::join!(server, client);
+    })
+    .await
+    .expect("the child listener must serve after the parent socket closes");
 }
