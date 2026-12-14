@@ -81,8 +81,6 @@ struct Tools {
     groups: Vec<Arc<dyn ToolGroup>>,
     turn: Turn,
     segment: Option<String>,
-    /// `security.companionMaintenance` (the maintenance grant's runtime).
-    companion_maintenance: Option<Value>,
 }
 
 /// One headless browser per process (Node's singleton), rebuilt when the
@@ -359,7 +357,6 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
         groups,
         turn,
         segment,
-        companion_maintenance: service.get("security.companionMaintenance").cloned(),
     });
     Ok(Arc::new(move |name: &str, args: Value| {
         let (id, handler) = name.split_once("__")?;
@@ -391,6 +388,18 @@ impl Tools {
         }
     }
 
+    /// `security.companionMaintenance` as of this call (Node's
+    /// `getConfig()`): a changed or removed runtime revokes the maintenance
+    /// grant within the same executor. No live settings grant nothing.
+    async fn companion_maintenance(&self) -> Option<Value> {
+        let state = self.state.upgrade()?;
+        let settings = state.native.as_ref()?.settings().current().await?;
+        settings
+            .service
+            .get("security.companionMaintenance")
+            .cloned()
+    }
+
     async fn call(
         &self,
         group: &Arc<dyn ToolGroup>,
@@ -413,7 +422,7 @@ impl Tools {
             attended: None,
             trigger: t.trigger.clone(),
             metadata: Map::new(),
-            companion_maintenance: self.companion_maintenance.clone(),
+            companion_maintenance: self.companion_maintenance().await,
         };
         let ctx = ToolContext {
             agent_id,

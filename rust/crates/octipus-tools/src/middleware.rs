@@ -334,27 +334,67 @@ async fn companion_grant(
     if companion::activation_allowed(db, caller, &plain).await {
         return Ok(grant("companion-activation"));
     }
-    let allowed = if let Some(m) = companion::maintenance_profile(db, caller).await {
-        let scoped = companion::maintenance_profile_call(&m.runtime, &plain)
-            .map_err(DispatchError::Failed)?;
-        profile_explicitly_allows(&m.profile, &scoped)
-    } else if let Some(g) = companion::goal_profile(db, caller).await {
-        // `effectiveProfileCall(companionExecutionCall(call))`: a native
-        // shell call carries its resolved arguments in `scoped_args`.
-        let scoped = if plain.tool_id == "companion" {
-            companion::execution_call(&plain)
-        } else {
-            call.scoped()
-        };
-        profile_explicitly_allows(&g.profile, &scoped)
-    } else {
-        false
-    };
-    Ok(if allowed {
+    Ok(if delegated_allows(db, caller, call).await? {
         grant("companion-goal")
     } else {
         None
     })
+}
+
+/// The delegated profile of a maintenance session, else of a companion
+/// goal, explicitly allows this call.
+///
+/// # Errors
+/// A maintenance call whose working directory is outside the roots.
+async fn delegated_allows(
+    db: &PgPool,
+    caller: &Caller,
+    call: &ApprovalCall,
+) -> Result<bool, DispatchError> {
+    let plain = call.call();
+    Ok(
+        if let Some(m) = companion::maintenance_profile(db, caller).await {
+            let scoped = companion::maintenance_profile_call(&m.runtime, &plain)
+                .map_err(DispatchError::Failed)?;
+            profile_explicitly_allows(&m.profile, &scoped)
+        } else if let Some(g) = companion::goal_profile(db, caller).await {
+            // `effectiveProfileCall(companionExecutionCall(call))`: a native
+            // shell call carries its resolved arguments in `scoped_args`.
+            let scoped = if plain.tool_id == "companion" {
+                companion::execution_call(&plain)
+            } else {
+                call.scoped()
+            };
+            profile_explicitly_allows(&g.profile, &scoped)
+        } else {
+            false
+        },
+    )
+}
+
+/// `askStillAuthorized` for a companion grant (`source`): the same grant
+/// must still decide this call now (`flow_guard`: the recheck's source is
+/// the flow guard, which coordination never covers). Any other source, or
+/// a refused working directory, does not hold.
+async fn companion_grant_holds(
+    db: &PgPool,
+    caller: &Caller,
+    call: &ApprovalCall,
+    source: &str,
+    flow_guard: bool,
+) -> bool {
+    if caller.trigger == "remote" {
+        return false;
+    }
+    let plain = call.call();
+    match source {
+        "companion-activation" => companion::activation_allowed(db, caller, &plain).await,
+        "companion-coordination" => {
+            !flow_guard && companion::coordination_allowed(db, caller, &plain).await
+        }
+        "companion-goal" => delegated_allows(db, caller, call).await.unwrap_or(false),
+        _ => false,
+    }
 }
 
 /// `new Date().toISOString()`.
@@ -707,6 +747,10 @@ pub async fn dispatch(
             Ok(c) if c.level == Level::Deny => false,
             Ok(_) if source == "pipeline-approval" => {
                 pipeline_grant_holds(db, caller, &call, false).await
+            }
+            Ok(c) if c.level == Level::Ask && source.starts_with("companion-") => {
+                let flow_guard = c.source.as_deref() == Some("flow-guard");
+                companion_grant_holds(db, caller, &call, &source, flow_guard).await
             }
             Ok(c) => c.level == Level::Allow || source.starts_with("approval:"),
             Err(_) => false,

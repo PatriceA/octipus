@@ -603,3 +603,96 @@ async fn a_companion_goal_pipeline_holds_only_its_goals_exact_profile() {
             .is_none()
     );
 }
+
+/// Through `dispatch`: an activation grant survives the pre-execution
+/// recheck (`askStillAuthorized('companion-activation')`) and runs once;
+/// with the revision moved, the same caller is refused before the handler.
+#[tokio::test(flavor = "multi_thread")]
+async fn activation_grant_runs_through_dispatch_and_rechecks() {
+    use octipus_tools::middleware::{DispatchError, dispatch};
+    use octipus_tools::permissions::{Permission, Rules};
+    use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Probe {
+        handlers: Vec<Handler>,
+        calls: AtomicUsize,
+    }
+    impl ToolGroup for Probe {
+        fn id(&self) -> &'static str {
+            "companion"
+        }
+        fn handlers(&self) -> &[Handler] {
+            &self.handlers
+        }
+        fn permissions(&self) -> &[Permission] {
+            &[Permission {
+                action: "maintenance_review",
+                description: "probe",
+                default_level: Level::Ask,
+                dangerous: true,
+            }]
+        }
+        fn run(
+            &self,
+            _: &str,
+            _: &Map<String, Value>,
+            ctx: &ToolContext,
+        ) -> Result<Value, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({ "source": ctx.authorization_source }))
+        }
+    }
+    let (_pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let config = json!({ "enabled": true, "userId": U1, "roots": [root] });
+    let runtime = maintenance_runtime(Some(&config), U1).unwrap();
+    exec(
+        &db,
+        &format!(
+            "INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision)
+               VALUES ('{U1}', '{W1}', true, 'repair', 4);
+             UPDATE companion_goals SET execution_policy = NULL;
+             UPDATE sessions SET kind = 'chat', context = jsonb_build_object('companionMaintenance',
+               jsonb_build_object('binding', '{}', 'authorityRevision', 4)) WHERE id = '{S1}';",
+            runtime.binding
+        ),
+    )
+    .await;
+    let probe = Arc::new(Probe {
+        handlers: vec![Handler {
+            name: "maintenance_review",
+            description: "probe",
+            permission_action: "maintenance_review",
+            parameters: parameter_schema(&[]),
+        }],
+        calls: AtomicUsize::new(0),
+    });
+    let group: Arc<dyn ToolGroup> = probe.clone();
+    let c = Caller {
+        companion_maintenance: Some(config),
+        ..caller(S1)
+    };
+    let ctx = ToolContext {
+        user_id: U1.into(),
+        session_id: S1.into(),
+        ..ToolContext::default()
+    };
+    let rules = Rules::defaults();
+    let args = Map::new();
+    assert_eq!(
+        dispatch(&db, &rules, &group, "maintenance_review", &args, &c, &ctx)
+            .await
+            .unwrap(),
+        json!({ "source": "companion-activation" })
+    );
+    exec(&db, "UPDATE companion_settings SET revision = 5").await;
+    assert!(matches!(
+        dispatch(&db, &rules, &group, "maintenance_review", &args, &c, &ctx).await,
+        Err(DispatchError::ApprovalBlocked(_))
+    ));
+    assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
+}
