@@ -2894,13 +2894,16 @@ dependencies = [
 name = "octipus-plugins"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "flate2",
  "http",
  "http-body-util",
  "octipus-core",
  "octipus-tools",
+ "ring",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
