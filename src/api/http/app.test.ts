@@ -98,6 +98,28 @@ describe('the application pipeline', () => {
     expect(empty.status).toBe(422);
   });
 
+  test('matched routes keep deliberate 404 bodies, including scoped error responses', async () => {
+    const surface = new App({ prefix: '/api' })
+      .onError(({ code, set }) => {
+        set.status = 404;
+        return { error: code === 'NOT_FOUND' ? 'missing route' : 'private resource' };
+      })
+      .get('/resource/:id', ({ set }) => {
+        set.status = 404;
+        return { code: 'not_found' };
+      })
+      .get('/failure/*', () => { throw new Error('hidden resource'); });
+
+    for (const [path, body] of [
+      ['/api/resource/other-user', { code: 'not_found' }],
+      ['/api/failure/private', { error: 'private resource' }],
+      ['/api/absent', { error: 'missing route' }],
+    ] as const) {
+      const response = await surface.handle(new Request(`http://x${path}`));
+      expect([response.status, await response.json()]).toEqual([404, body]);
+    }
+  });
+
   test('an unmatched path reaches the error hook as NOT_FOUND', async () => {
     expect(await call('/api/nope').then((r) => [r.status, r.body])).toEqual([404, { error: 'Not found' }]);
   });

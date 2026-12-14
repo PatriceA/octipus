@@ -20,7 +20,8 @@
  * Error hooks run most-specific-first for the same reason. Everything else
  * runs in registration order, broad to narrow, as it did.
  */
-import { Hono, type MiddlewareHandler } from 'hono';
+import { type Context, Hono, type MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
 import { setHttpRoute, withInboundHttpSpan } from '@/core/tracing';
 import { apiLogger } from '@/utils/logger';
 import type { TSchema } from './t';
@@ -382,8 +383,11 @@ export class App {
     return hono;
   }
 
-  private routeMatches(c: any): boolean {
-    return c.req.routePath !== undefined && c.req.routePath !== '/*';
+  private routeMatches(c: Context): boolean {
+    // After next(), the current route index belongs to the pipeline middleware.
+    // The final matched entry is the endpoint, or only middleware on a miss.
+    const path = routePath(c, -1);
+    return path !== '' && path !== '*' && path !== '/*';
   }
 
   private async runAfter(ctx: Ctx): Promise<void> {
