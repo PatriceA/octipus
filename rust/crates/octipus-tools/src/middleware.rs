@@ -8,8 +8,9 @@
 //! callers that need more are not served here:
 //!
 //! - space and room scope and federation (`routeApprovalFor`'s space
-//!   branch): a caller in a shared workspace is denied, as Node denies one
-//!   without a space scope. The turn executor's flow guard is native
+//!   branch) are native for a caller with [`Caller::space`]
+//!   ([`crate::space_route`]); a caller in a shared workspace without one
+//!   is denied, as Node denies one without a space scope. The turn executor's flow guard is native
 //!   ([`crate::flow_guard`], when [`Caller::flow`] is set): the session's
 //!   live label, its group-channel audience and e-mail runs, the approval's
 //!   recorded consent rechecked before the handler runs;
@@ -76,6 +77,10 @@ pub struct Caller {
     /// before the handler (`askStillAuthorized`). `None`: [`Self::environment`]
     /// stands (no live source, e.g. `/api/tools` and tests).
     pub environment_now: Option<EnvironmentLookup>,
+    /// `context.space`: the caller runs in this shared space as its
+    /// requester ([`crate::space_route`]). `None` in a shared workspace is
+    /// denied (built without a space scope).
+    pub space: Option<crate::space_route::SpaceScope>,
 }
 
 /// A live `executionEnvironmentFor(context)`; an error refuses the call.
@@ -318,9 +323,11 @@ pub async fn route_approval(
     source: Option<String>,
 ) -> Result<Routed, DispatchError> {
     let (tool_id, action) = (call.tool_id.as_str(), call.action.as_str());
-    if shared_workspace(db, caller.workspace_id.as_deref())
-        .await
-        .map_err(|e| DispatchError::Failed(e.to_string()))?
+    let space = caller.space.as_ref();
+    if space.is_none()
+        && shared_workspace(db, caller.workspace_id.as_deref())
+            .await
+            .map_err(|e| DispatchError::Failed(e.to_string()))?
     {
         return Ok(Routed {
             route: Route::Deny,
@@ -338,7 +345,17 @@ pub async fn route_approval(
         source: Some("pipeline-approval".into()),
     };
     let (mut level, mut reason, mut source) = (level, reason, source);
-    let environment = caller.environment.as_ref().filter(|_| !remote);
+    if let Some(sp) = space
+        && let Some(denied) =
+            crate::space_route::step(db, caller, sp, call, &mut level, &mut reason, &mut source)
+                .await?
+    {
+        return Ok(denied);
+    }
+    let environment = caller
+        .environment
+        .as_ref()
+        .filter(|_| !remote && space.is_none());
     let background = !can_prompt(caller);
     if let Some(env) = environment
         && let Some(denied) = environment_step(
@@ -360,6 +377,7 @@ pub async fn route_approval(
     // plain policy ASK (a DENY never gets here).
     if matches!(route, Route::AskHuman | Route::Blocked)
         && !remote
+        && space.is_none()
         && run_grants::is_approved_call(db, caller, &call.call(), &call.scoped_args, flow_guard)
             .await
     {
@@ -376,7 +394,20 @@ pub async fn route_approval(
             source: Some("space-role".into()),
         });
     }
-    if let Some(granted) = companion_grant(db, caller, call, level, flow_guard).await? {
+    let space_call = octipus_agent::swarm::SpaceToolCall {
+        tool_id,
+        action,
+        tool_name: call.tool_name.as_deref(),
+    };
+    if space.is_some()
+        && matches!(route, Route::Execute | Route::AskHuman)
+        && octipus_agent::swarm::personal_source_read(&space_call)
+    {
+        crate::flow_guard::observe_private(db, &caller.session_id, tool_id, action).await;
+    }
+    if space.is_none()
+        && let Some(granted) = companion_grant(db, caller, call, level, flow_guard).await?
+    {
         return Ok(granted);
     }
     if level == Level::Ask
@@ -388,7 +419,8 @@ pub async fn route_approval(
             source.as_deref(),
             Some("space-flow" | "space-room" | "space-federated")
         );
-        let allowed = !space_source
+        let allowed = space.is_none()
+            && !space_source
             && if flow_guard {
                 profile_explicitly_allows(&run.profile, &scoped)
             } else {
@@ -410,6 +442,7 @@ pub async fn route_approval(
         }
     }
     if level == Level::Deny
+        && space.is_none()
         && let Some(run) = run_grants::run_permission_profile(db, caller).await
         && run.profile.overnight
     {

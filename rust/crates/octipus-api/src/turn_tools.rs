@@ -508,6 +508,8 @@ impl Tools {
             flow: Some(self.flow_mode().await),
             environment: selected.as_ref().map(|s| s.policy.clone()),
             environment_now: Some(self.environment_lookup()),
+            // A native turn is personal: a space turn keeps the no-scope denial.
+            space: None,
         };
         let ctx = ToolContext {
             agent_id,

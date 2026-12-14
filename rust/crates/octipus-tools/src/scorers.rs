@@ -8,9 +8,10 @@
 //! A command runs in the child's execution environment like its shell
 //! tool's (`shellOperationsFor`, with the environment's vault bindings and
 //! tool home); in an SSH environment `file_exists` and the measured tree
-//! are the remote account's ([`crate::remote_fs`]). Refused here,
-//! non-retryably, where Node would run (an open deviation): a shared-space
-//! turn. Not applied: the approved CLI kubeconfig. The flow guard is [`crate::flow_guard`]'s: the session's
+//! are the remote account's ([`crate::remote_fs`]). A shared-space child
+//! is decided by `routeApprovalFor`'s space branch ([`crate::space_route`])
+//! when its caller carries the space scope, and refused non-retryably when
+//! it does not. Not applied: the approved CLI kubeconfig. The flow guard is [`crate::flow_guard`]'s: the session's
 //! live label, its group-channel audience and e-mail runs.
 
 use std::sync::Arc;
@@ -712,10 +713,12 @@ impl ToolScorerHost {
             .is_some_and(|e| e.backend == Backend::Ssh)
     }
 
-    /// What this server cannot run commands for yet, if anything.
+    /// A space child whose permission caller lost its space scope: refused,
+    /// never run as a personal call (Node passes `context.space` to
+    /// `routeApprovalFor`, which then applies the space branch).
     fn unported(&self) -> Option<&'static str> {
         let ctx = &self.scope.ctx;
-        (ctx.in_space || ctx.space.is_some())
+        ((ctx.in_space || ctx.space.is_some()) && self.scope.caller.space.is_none())
             .then_some("Scorer checks in a shared space are not supported by this server yet")
     }
 

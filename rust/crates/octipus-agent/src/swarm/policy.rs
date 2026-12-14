@@ -542,6 +542,15 @@ pub fn is_read_call(call: &SpaceToolCall<'_>) -> bool {
     commenter_may_run(call) && call.tool_name != Some("add_task_comment")
 }
 
+/// `personalSourceRead`: a read through one of the requester's personal
+/// connections (not a space tool, not a CLI built-in).
+#[must_use]
+pub fn personal_source_read(call: &SpaceToolCall<'_>) -> bool {
+    !call.tool_id.starts_with("cli-native:")
+        && !SPACE_TOOL_IDS.contains(&call.tool_id)
+        && is_read_call(call)
+}
+
 /// `personalOnlyReason`: why the call is not available in a shared space.
 #[must_use]
 pub fn personal_only_reason(call: &SpaceToolCall<'_>) -> Option<String> {

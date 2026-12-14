@@ -178,6 +178,7 @@ fn caller(c: &Value) -> (Caller, ToolContext) {
         flow: None,
         environment: None,
         environment_now: None,
+        space: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),

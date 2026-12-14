@@ -357,6 +357,70 @@ pub fn shared_audience_reason(
     ))
 }
 
+/// `federatedAudienceReason`: why a call in a run that members of other
+/// installs read is refused outright.
+#[must_use]
+pub fn federated_audience_reason(
+    label: &Map<String, Value>,
+    tool_id: &str,
+    action: &str,
+    contract: &Contract,
+    personal_read: bool,
+    space_write: bool,
+) -> Option<String> {
+    let name = format!("{tool_id}:{action}");
+    if contract.taints.contains(&"private") || personal_read {
+        return Some(format!(
+            "flow guard: members of this room on other installs read what this run produces, and {name} reads personal data; personal data never goes to them"
+        ));
+    }
+    if contract.taints.contains(&"secret") {
+        return Some(format!(
+            "flow guard: members of this room on other installs read what this run produces, and {name} reads credential material"
+        ));
+    }
+    let (secret, private) = (holds(label, "secret"), holds(label, "private"));
+    if (contract.egress.is_some() || space_write) && (secret || private) {
+        let what = if secret {
+            format!("credential material ({})", source(label, "secret"))
+        } else {
+            format!("personal data ({})", source(label, "private"))
+        };
+        return Some(format!(
+            "flow guard: this session read {what}, and members of this room on other installs read what this run produces; nothing goes out"
+        ));
+    }
+    None
+}
+
+/// `federatedSpaceWriteReason`: credential material never goes into a space
+/// that members of other installs read.
+#[must_use]
+pub fn federated_space_write_reason(
+    label: &Map<String, Value>,
+    tool_id: &str,
+    action: &str,
+) -> Option<String> {
+    holds(label, "secret").then(|| {
+        format!(
+            "flow guard: this session read credential material ({}), and {tool_id}:{action} writes into a space that members on other installs read; nothing goes there",
+            source(label, "secret")
+        )
+    })
+}
+
+/// Whether the label holds `taint` (`getFlowLabel(...)[taint]`).
+#[must_use]
+pub fn label_holds(label: &Map<String, Value>, taint: &str) -> bool {
+    holds(label, taint)
+}
+
+/// The first source of `taint` (`label.sources[taint]`).
+#[must_use]
+pub fn label_source(label: &Map<String, Value>, taint: &str) -> String {
+    source(label, taint)
+}
+
 /// `applyFlowGuard`'s reason for turning this call into an ASK, or `None`
 /// (a DENY is never touched).
 #[must_use]
@@ -489,6 +553,17 @@ pub async fn observe(
     if contract.taints.is_empty() {
         return;
     }
+    let gained = with_call(&Map::new(), &contract, tool_id, action);
+    persist(db, session_id, &gained).await;
+}
+
+/// `observeFlow(sessionId, call, { taints: ['private'] })`: a read through
+/// a personal connection marks the session before it runs.
+pub async fn observe_private(db: &PgPool, session_id: &str, tool_id: &str, action: &str) {
+    let contract = Contract {
+        taints: vec!["private"],
+        egress: None,
+    };
     let gained = with_call(&Map::new(), &contract, tool_id, action);
     persist(db, session_id, &gained).await;
 }
