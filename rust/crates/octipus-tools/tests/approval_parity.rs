@@ -177,6 +177,7 @@ fn caller(c: &Value) -> (Caller, ToolContext) {
         companion_maintenance: None,
         flow: None,
         environment: None,
+        environment_now: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),

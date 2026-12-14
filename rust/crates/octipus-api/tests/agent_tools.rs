@@ -848,6 +848,7 @@ async fn maintenance_grant_runs_and_is_revoked_within_one_executor() {
 /// A running executor follows live session selection, without falling back
 /// to the server or another account when the selected profile is unavailable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one scenario, step by step
 async fn one_executor_follows_environment_switches_and_refuses_unavailable_profiles() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
@@ -930,6 +931,27 @@ async fn one_executor_follows_environment_switches_and_refuses_unavailable_profi
             "execution-environment:first:1"
         ]
     );
+    // Until it propagates, a call may still run in it.
+    // The account's last environment is deleted while the session still
+    // selects it: the call fails instead of running on this server.
+    setting(&pool, "security.executionEnvironments", "[]", "json").await;
+    octipus_db::pubsub::publish(
+        &pool,
+        "settings:changed",
+        &json!({ "key": "security.executionEnvironments", "value": [] }),
+    )
+    .await
+    .unwrap();
+    let mut refused = None;
+    for _ in 0..100 {
+        if let Err(e) = run("shell__run", json!({"command": "pwd"})).unwrap().await {
+            refused = Some(e);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let err = refused.expect("a deleted environment must not fall back to the server");
+    assert!(err.contains("removed, disabled or is unavailable"), "{err}");
     drop(fake);
     pool.close().await;
     drop(pg);

@@ -141,6 +141,32 @@ async fn child(url: &str, world: &Path) {
         .unwrap()
         .unwrap();
     assert!(failed.reason.starts_with("exited 1"), "{failed:?}");
+    // The SSH round trip runs off the async worker: on a one-thread
+    // runtime another task keeps ticking while `file_exists` waits.
+    let (db2, root2) = (db.clone(), root.clone());
+    let ticks = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let probe = host(&db2, Backend::Ssh, &root2, "automatic");
+            let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counter = Arc::clone(&ticks);
+            let ticker = tokio::spawn(async move {
+                loop {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            });
+            assert_eq!(probe.file_exists("marker.txt").await, None);
+            ticker.abort();
+            ticks.load(std::sync::atomic::Ordering::SeqCst)
+        })
+    })
+    .join()
+    .unwrap();
+    assert!(ticks > 1, "the async worker was blocked ({ticks} ticks)");
     ssh.baseline().await;
     std::fs::write(root.join("new.txt"), "n").unwrap();
     assert_eq!(ssh.files_touched().await, Some(1));

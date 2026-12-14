@@ -25,9 +25,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use octipus_tools::middleware::{
-    ApprovalCall, Caller, DispatchError, EnvironmentPolicy, Route, dispatch, route_approval,
+    ApprovalCall, Caller, DispatchError, EnvironmentLookup, EnvironmentPolicy, Route, dispatch,
+    route_approval,
 };
-use octipus_tools::permissions::{Level, Permission, Rules};
+use octipus_tools::permissions::{Level, Permission, Rules, Scope};
 use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -425,6 +426,137 @@ async fn dispatch_runs_environment_grants_and_refuses_host_integrations() {
     )
     .await
     .unwrap();
+}
+
+/// A live `executionEnvironmentFor` that answers `answer` at the recheck.
+fn lookup(answer: Result<Option<EnvironmentPolicy>, String>) -> Option<EnvironmentLookup> {
+    Some(EnvironmentLookup(Arc::new(move || {
+        let answer = answer.clone();
+        Box::pin(async move { answer })
+    })))
+}
+
+/// `askStillAuthorized` re-resolves the environment just before the
+/// handler (approved-calls.ts:161-167), and `PermissionManager.check`
+/// turns a tool-default DENY into an ASK under account authority
+/// (permissions.ts:250-252), at the decision and at the recheck.
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_rechecks_the_live_environment_and_lifts_tool_default_denials() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username, preferences) VALUES ('{U1}', 'u1', '{{}}');"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let tool = probe("probe", &[("write", Level::Ask), ("delete", Level::Deny)]);
+    let bg = env(|e| e.background = "automatic".into());
+    let changed = "Permission changed before tool execution; obtain action authorization again.";
+
+    // Edited (new revision), deleted, or refused between decision and
+    // handler: the grant no longer holds and nothing runs.
+    let edited = env(|e| {
+        e.background = "automatic".into();
+        e.revision = "4".into();
+    });
+    for (now, expected) in [
+        (Ok(edited), DispatchError::Failed(changed.into())),
+        (Ok(None), DispatchError::Failed(changed.into())),
+        (
+            Err("Execution environment was removed".to_owned()),
+            DispatchError::NotExecuted("Execution environment was removed".into()),
+        ),
+    ] {
+        let c = Caller {
+            environment_now: lookup(now),
+            ..caller(false, "", bg.clone())
+        };
+        assert_eq!(run(&db, &tool, "write", &c).await, Err(expected));
+    }
+    assert_eq!(tool.calls.load(Ordering::SeqCst), 0);
+    // Unchanged: it runs.
+    let c = Caller {
+        environment_now: lookup(Ok(bg.clone())),
+        ..caller(false, "", bg.clone())
+    };
+    run(&db, &tool, "write", &c).await.unwrap();
+    assert_eq!(tool.calls.load(Ordering::SeqCst), 1);
+
+    // A tool-default DENY under account authority asks, so the
+    // background policy approves it, and the recheck agrees.
+    let account = env(|e| {
+        e.background = "automatic".into();
+        e.account = true;
+    });
+    let c = Caller {
+        environment_now: lookup(Ok(account.clone())),
+        ..caller(false, "", account.clone())
+    };
+    run(&db, &tool, "delete", &c).await.unwrap();
+    assert_eq!(tool.calls.load(Ordering::SeqCst), 2);
+    // Authority revoked before the handler: refused.
+    let c = Caller {
+        environment_now: lookup(Ok(bg.clone())),
+        ..caller(false, "", account.clone())
+    };
+    assert!(matches!(
+        run(&db, &tool, "delete", &c).await,
+        Err(DispatchError::Failed(_))
+    ));
+    // Without account authority, or in a remote turn, the DENY stands.
+    let denied = "Permission denied for probe.delete: Denied by the tool default; an explicit account authority grant is required";
+    let remote = Caller {
+        trigger: "remote".into(),
+        ..caller(false, "", account.clone())
+    };
+    for c in [caller(false, "", bg.clone()), remote] {
+        assert_eq!(
+            run(&db, &tool, "delete", &c).await,
+            Err(DispatchError::NotExecuted(denied.into()))
+        );
+    }
+    assert_eq!(tool.calls.load(Ordering::SeqCst), 2);
+
+    // The check itself (Node's reason and source).
+    let deny = Permission {
+        action: "delete",
+        description: "probe",
+        default_level: Level::Deny,
+        dangerous: false,
+    };
+    for (authority, level, reason) in [
+        (
+            true,
+            Level::Ask,
+            "Account authority permits this action; apply the selected approval policy",
+        ),
+        (
+            false,
+            Level::Deny,
+            "Denied by the tool default; an explicit account authority grant is required",
+        ),
+    ] {
+        let scope = Scope {
+            user_id: U1.into(),
+            account_authority: authority,
+            ..Scope::default()
+        };
+        let check = octipus_tools::permissions::check(
+            &db,
+            &Rules::defaults(),
+            &scope,
+            "probe",
+            "delete",
+            &Map::new(),
+            Some(&deny),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(check.level, level);
+        assert_eq!(check.source.as_deref(), Some("manifest"));
+        assert_eq!(check.reason.as_deref(), Some(reason));
+    }
 }
 
 #[test]

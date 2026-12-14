@@ -729,6 +729,8 @@ impl ToolScorerHost {
             session_id: caller.session_id.clone(),
             workspace_id: caller.workspace_id.clone(),
             email: self.scope.email,
+            account_authority: caller.trigger != "remote"
+                && caller.environment.as_ref().is_some_and(|e| e.account),
         };
         let mut args = Map::new();
         args.insert("command".into(), json!(command));
@@ -807,7 +809,7 @@ impl ToolScorerHost {
         Some(WorkspaceFs::with_root(root, &extra))
     }
 
-    fn file_exists_failure(&self, path: &str) -> Option<ScorerFailure> {
+    async fn file_exists_failure(&self, path: &str) -> Option<ScorerFailure> {
         let fail = |reason: String, retryable| {
             Some(ScorerFailure {
                 scorer: "file_exists".into(),
@@ -818,15 +820,17 @@ impl ToolScorerHost {
         if self.remote() {
             let mut args = Map::new();
             args.insert("path".into(), json!(path));
-            return crate::remote_fs::remote_filesystem_operation(
-                "file_info",
-                &args,
-                &self.scope.ctx,
-            )
-            .err()
-            .and_then(|e| {
+            // The SSH round trip blocks: keep it off the async workers.
+            let ctx = self.scope.ctx.clone();
+            let answer = tokio::task::spawn_blocking(move || {
+                crate::remote_fs::remote_filesystem_operation("file_info", &args, &ctx)
+                    .map_err(|e| e.message().to_owned())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            return answer.err().and_then(|e| {
                 fail(
-                    format!("Remote file could not be verified: {}", e.message()),
+                    format!("Remote file could not be verified: {e}"),
                     Some(false),
                 )
             });
@@ -1205,7 +1209,7 @@ enum Ran {
 
 impl ScorerHost for ToolScorerHost {
     fn file_exists<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Option<ScorerFailure>> {
-        async move { self.file_exists_failure(path) }.boxed()
+        self.file_exists_failure(path).boxed()
     }
 
     fn command<'a>(

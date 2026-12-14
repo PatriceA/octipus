@@ -449,6 +449,33 @@ impl Tools {
         }))
     }
 
+    /// `executionEnvironmentFor(context)` as the dispatch's recheck reads
+    /// it: the policy only, from the live settings and session.
+    fn environment_lookup(&self) -> octipus_tools::middleware::EnvironmentLookup {
+        let state = self.state.clone();
+        let t = &self.turn;
+        let (user, ws, session) = (
+            t.user_id.clone(),
+            t.workspace_id.clone(),
+            t.session_id.clone(),
+        );
+        octipus_tools::middleware::EnvironmentLookup(Arc::new(move || {
+            let (state, user, ws, session) =
+                (state.clone(), user.clone(), ws.clone(), session.clone());
+            Box::pin(async move {
+                let state = state.upgrade().ok_or("server is shutting down")?;
+                Ok(crate::routes::sessions::turn_environment(
+                    &state,
+                    &user,
+                    ws.as_deref(),
+                    &session,
+                )
+                .await?
+                .map(|(p, _)| octipus_tools::middleware::EnvironmentPolicy::from_profile(&p)))
+            })
+        }))
+    }
+
     async fn call(
         &self,
         group: &Arc<dyn ToolGroup>,
@@ -480,6 +507,7 @@ impl Tools {
             companion_maintenance: self.companion_maintenance().await,
             flow: Some(self.flow_mode().await),
             environment: selected.as_ref().map(|s| s.policy.clone()),
+            environment_now: Some(self.environment_lookup()),
         };
         let ctx = ToolContext {
             agent_id,

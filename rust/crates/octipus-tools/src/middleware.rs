@@ -72,6 +72,45 @@ pub struct Caller {
     /// `executionEnvironmentFor(context)`, resolved by the caller for this
     /// call (`None`: none selected, or a space turn).
     pub environment: Option<EnvironmentPolicy>,
+    /// Re-resolves `executionEnvironmentFor(context)` for the recheck just
+    /// before the handler (`askStillAuthorized`). `None`: [`Self::environment`]
+    /// stands (no live source, e.g. `/api/tools` and tests).
+    pub environment_now: Option<EnvironmentLookup>,
+}
+
+/// A live `executionEnvironmentFor(context)`; an error refuses the call.
+#[derive(Clone)]
+pub struct EnvironmentLookup(
+    pub  Arc<
+        dyn Fn() -> futures_util::future::BoxFuture<
+                'static,
+                Result<Option<EnvironmentPolicy>, String>,
+            > + Send
+            + Sync,
+    >,
+);
+
+impl std::fmt::Debug for EnvironmentLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EnvironmentLookup")
+    }
+}
+
+impl Caller {
+    /// This caller with its environment resolved now.
+    ///
+    /// # Errors
+    /// The lookup refuses (removed, disabled or ambiguous environment).
+    pub async fn with_environment_now(&self) -> Result<Self, String> {
+        let Some(lookup) = &self.environment_now else {
+            return Ok(self.clone());
+        };
+        let environment = (lookup.0)().await?;
+        Ok(Self {
+            environment,
+            ..self.clone()
+        })
+    }
 }
 
 /// What the approval route and the dispatch read of the selected execution
@@ -735,6 +774,8 @@ async fn checked(
         session_id: caller.session_id.clone(),
         workspace_id: caller.workspace_id.clone(),
         email: caller.flow.is_some_and(|f| f.email),
+        account_authority: caller.trigger != "remote"
+            && caller.environment.as_ref().is_some_and(|e| e.account),
     };
     let manifest = group.permissions().iter().find(|p| p.action == action);
     permissions::check(
@@ -924,7 +965,14 @@ pub async fn dispatch(
         let started = recovery::begin(db, caller, id, &format!("{id}__{name}"), args).await?;
         // `beforeExecute`: the permission must still hold now the lock is ours;
         // an ASK stays authorized by the person's approval (`askStillAuthorized`).
-        let recheck = checked(db, rules, caller, group.as_ref(), action, args, true).await;
+        // Node re-resolves the environment inside both checks: an edited,
+        // disabled or removed one is seen here, not only by the next call.
+        let fresh = caller.with_environment_now().await;
+        let recheck = match &fresh {
+            Ok(now) => checked(db, rules, now, group.as_ref(), action, args, true).await,
+            Err(e) => Err(DispatchError::NotExecuted(e.clone())),
+        };
+        let caller = fresh.as_ref().unwrap_or(caller);
         // `askStillAuthorized`: a pipeline grant must still cover the call,
         // and a call the flow guard holds back now needs the consent of the
         // approval (or grant) it runs on to cover the session's label.

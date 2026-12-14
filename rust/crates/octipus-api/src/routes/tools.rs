@@ -327,6 +327,7 @@ async fn execute_group(
         // Node's `/api/tools` runs `BaseTool` alone: no flow guard.
         flow: None,
         environment: None,
+        environment_now: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),

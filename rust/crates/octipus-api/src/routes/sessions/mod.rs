@@ -2114,12 +2114,11 @@ pub(crate) async fn turn_environment(
     {
         return Ok(None);
     }
+    // No shortcut for an account without environments: a session that
+    // still selects a deleted one must fail, not fall back to this server.
     let all = configured_environments(state)
         .await
         .map_err(|f| f.to_string())?;
-    if !all.iter().any(|e| s_of(e, "userId") == Some(user)) {
-        return Ok(None);
-    }
     let context = sqlx::query_scalar::<_, Option<String>>(
         "SELECT context::text FROM sessions WHERE id::text = $1",
     )

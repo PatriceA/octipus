@@ -247,6 +247,10 @@ pub struct Scope {
     /// for chats they sit at, not for a forgeable mail. A stored DENY still
     /// applies.
     pub email: bool,
+    /// `hasAccountAuthority(scope)`: the selected environment has account
+    /// authority and the turn is not remote. A tool-default DENY then asks
+    /// under the environment's approval policy.
+    pub account_authority: bool,
 }
 
 /// One stored `skill_permissions` row.
@@ -572,6 +576,13 @@ pub async fn check(
         }
     }
     Ok(match level {
+        Level::Deny if scope.account_authority => Check::new(
+            Level::Ask,
+            Some("manifest"),
+            Some(
+                "Account authority permits this action; apply the selected approval policy".into(),
+            ),
+        ),
         Level::Deny => Check::new(
             Level::Deny,
             Some("manifest"),
