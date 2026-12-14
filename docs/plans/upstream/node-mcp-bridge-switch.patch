@@ -1,9 +1,91 @@
+diff --git a/src/mcp/bridge-switch.integration.test.ts b/src/mcp/bridge-switch.integration.test.ts
+new file mode 100644
+index 00000000..3305c90d
+--- /dev/null
++++ b/src/mcp/bridge-switch.integration.test.ts
+@@ -0,0 +1,76 @@
++/**
++ * Real MCP transports: off prevents both child launch and HTTP handshake.
++ * Enabled controls prove fixture servers work; teardown waits for child exit.
++ */
++import { existsSync, mkdtempSync, rmSync } from 'node:fs';
++import { createServer } from 'node:http';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { performance } from 'node:perf_hooks';
++import { afterEach, expect, test, vi } from 'vitest';
++import type { MCPServer } from '@/core/types';
++import { MCPBridge } from './bridge';
++
++afterEach(() => { vi.unstubAllEnvs(); });
++
++test('real boot connect: off starts nothing; enabled starts stdio and HTTP', async () => {
++  const root = mkdtempSync(join(tmpdir(), 'bridge-switch-'));
++  const marker = join(root, 'started');
++  let requests = 0;
++  const http = createServer(async (req, res) => {
++    requests++;
++    let body = '';
++    for await (const chunk of req) body += chunk;
++    const message = JSON.parse(body);
++    if (message.id === undefined) { res.writeHead(202).end(); return; }
++    res.setHeader('content-type', 'application/json');
++    res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { capabilities: {} } }));
++  });
++  const b = new MCPBridge();
++  try {
++    await new Promise<void>((resolve, reject) => {
++      http.once('error', reject);
++      http.listen(0, '127.0.0.1', resolve);
++    });
++    const address = http.address();
++    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
++    const child = [
++      "require('node:fs').writeFileSync(process.argv[1], 'started');",
++      "require('node:readline').createInterface({ input: process.stdin }).on('line', line => {",
++      "const m = JSON.parse(line); if (m.id !== undefined) process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{capabilities:{}}})+'\\n');",
++      '});',
++    ].join('\n');
++    const servers: MCPServer[] = [
++      { id: 'real-local', name: 'Local', isEnabled: true, transport: 'stdio', command: process.execPath, args: ['-e', child, marker] },
++      { id: 'real-http', name: 'HTTP', isEnabled: true, transport: 'streamable-http', command: '', sseUrl: `http://127.0.0.1:${address.port}/mcp` },
++    ];
++    vi.spyOn(b, 'loadConfig').mockImplementation(async () => {
++      (b as unknown as { serverConfigs: MCPServer[] }).serverConfigs = structuredClone(servers);
++    });
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'off');
++    const start = performance.now();
++    await b.startConnectAll();
++    for (const server of servers) {
++      await expect(b.connect(server)).rejects.toThrow('OCTIPUS_MCP_BRIDGE=off');
++    }
++    const offMs = performance.now() - start;
++    expect(b.getServerConfigs()).toEqual(servers);
++    expect(existsSync(marker)).toBe(false);
++    expect(requests).toBe(0);
++    expect(b.getAllConnections()).toEqual([]);
++
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'on');
++    await b.connectAll();
++    expect(b.getAllConnections().map((c) => c.status)).toEqual(['connected', 'connected']);
++    expect(existsSync(marker)).toBe(true);
++    expect(requests).toBeGreaterThan(0);
++    // Diagnostic benchmark only: no wall-clock threshold that flakes on busy CI.
++    console.info(`bridge off boot + two refusals: ${offMs.toFixed(3)} ms`);
++  } finally {
++    await b.disconnectAll();
++    http.closeAllConnections();
++    await new Promise<void>((resolve, reject) => http.close((err) => err ? reject(err) : resolve()));
++    rmSync(root, { recursive: true, force: true });
++    vi.restoreAllMocks();
++  }
++});
 diff --git a/src/mcp/bridge-switch.test.ts b/src/mcp/bridge-switch.test.ts
 new file mode 100644
-index 00000000..76e11af9
+index 00000000..6fb624ff
 --- /dev/null
 +++ b/src/mcp/bridge-switch.test.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,164 @@
 +/**
 + * `OCTIPUS_MCP_BRIDGE=off` (./bridge.ts): no stdio server is spawned and no
 + * SSE, streamable-HTTP or credential transport is created, at boot, on a
@@ -67,6 +149,7 @@ index 00000000..76e11af9
 +  // The breaker is shared: one test's failed connects would hold off the next one's.
 +  beforeEach(() => {
 +    made.transports.length = 0;
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', undefined);
 +    for (const s of [...servers, plugin]) getMcpCircuitBreaker().reset(s.id);
 +  });
 +  afterEach(() => { vi.unstubAllEnvs(); });
@@ -90,6 +173,82 @@ index 00000000..76e11af9
 +    await bridge().connect(servers[0]).catch(() => {});
 +    expect(made.transports).toEqual(['stdio']);
 +  });
++
++  test.each(['off', 'OFF', 'Off', ' off ', '\tOFF\n'])('off spelling %j blocks every transport', async (value) => {
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', value);
++    const b = bridge();
++    try {
++      for (const server of [...servers, plugin]) {
++        await expect(b.connect(server)).rejects.toThrow('OCTIPUS_MCP_BRIDGE=off');
++      }
++      expect(made.transports).toEqual([]);
++      expect(b.getAllConnections()).toEqual([]);
++    } finally { await b.disconnectAll(); }
++  });
++
++  test.each([undefined, '', ' ', 'on', 'false', '0', 'offx'])('non-off value %j preserves transport startup', async (value) => {
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', value);
++    const b = bridge();
++    try {
++      await expect(b.connect(servers[0])).rejects.toThrow('stdio transport created');
++      expect(made.transports).toEqual(['stdio']);
++    } finally { await b.disconnectAll(); }
++  });
++
++  test('concurrent refused connects leave no pending start and can retry when enabled', async () => {
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'off');
++    const b = bridge();
++    try {
++      const results = await Promise.allSettled(Array.from({ length: 32 }, () => b.connect(servers[0])));
++      expect(results.every((r) => r.status === 'rejected' && String(r.reason).includes('OCTIPUS_MCP_BRIDGE=off'))).toBe(true);
++      expect(made.transports).toEqual([]);
++      vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'on');
++      await expect(b.connect(servers[0])).rejects.toThrow('stdio transport created');
++      expect(made.transports).toEqual(['stdio']);
++    } finally { await b.disconnectAll(); }
++  });
++
++  test('off refuses before plugin start guard or credential resolution', async () => {
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'off');
++    const b = bridge();
++    const guard = vi.fn(async () => null);
++    b.setPluginStartGuard(guard);
++    try {
++      await expect(b.connect(plugin)).rejects.toThrow('OCTIPUS_MCP_BRIDGE=off');
++      await expect(b.connect(servers[3])).rejects.toThrow('OCTIPUS_MCP_BRIDGE=off');
++      expect(guard).not.toHaveBeenCalled();
++      expect(made.transports).toEqual([]);
++    } finally { await b.disconnectAll(); }
++  });
++
++  test('backoff restart refuses off and shutdown cancels remaining retries', async () => {
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'off');
++    vi.useFakeTimers();
++    const b = bridge();
++    try {
++      await b.loadConfig();
++      const seams = b as unknown as { scheduleReconnect: (server: MCPServer) => void; reconnectTimers: Map<string, unknown> };
++      seams.scheduleReconnect(servers[0]);
++      await vi.advanceTimersByTimeAsync(1_000);
++      expect(made.transports).toEqual([]);
++      expect(b.getAllConnections()).toEqual([]);
++      expect(seams.reconnectTimers.size).toBe(1);
++      await b.disconnectAll();
++      expect(seams.reconnectTimers.size).toBe(0);
++    } finally {
++      await b.disconnectAll();
++      vi.useRealTimers();
++    }
++  });
++
++  test('off preserves config-load failures', async () => {
++    vi.stubEnv('OCTIPUS_MCP_BRIDGE', 'off');
++    const b = bridge();
++    b.loadConfig = async () => { throw new Error('test config unavailable'); };
++    await expect(b.connectAll()).rejects.toThrow('test config unavailable');
++    expect(made.transports).toEqual([]);
++  });
++
 +});
 diff --git a/src/mcp/bridge.ts b/src/mcp/bridge.ts
 index fb0baf68..0d57e59c 100644
