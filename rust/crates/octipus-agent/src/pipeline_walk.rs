@@ -1156,6 +1156,72 @@ pub struct PipelineManager<E> {
     controllers: Mutex<HashMap<String, CancellationToken>>,
 }
 
+/// `denialRecords`: the run's recorded denials.
+fn denial_records(metadata: &Value) -> &[Value] {
+    metadata["deniedRequests"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+/// A value as JavaScript's template literal prints it (`undefined` when
+/// missing).
+fn js_interpolate(v: Option<&Value>) -> String {
+    match v {
+        None => "undefined".into(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(_)) => "[object Object]".into(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| match v {
+                Value::Null => String::new(),
+                v => js_interpolate(Some(v)),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(v) => v.to_string(),
+    }
+}
+
+/// `pipelineNewDenialSummary(pipeline, previousCount)`: the body, the new
+/// and the total count, or `None` when nothing was added.
+#[must_use]
+pub fn new_denial_summary(
+    metadata: &Value,
+    status: &str,
+    previous: usize,
+) -> Option<(String, usize, usize)> {
+    let records = denial_records(metadata);
+    let added = records.get(previous..).filter(|a| !a.is_empty())?;
+    let lines: Vec<String> = added[added.len().saturating_sub(50)..]
+        .iter()
+        .map(|row| {
+            let at = row.get("at").filter(|v| !v.is_null()).map_or_else(
+                || "time not recorded".to_owned(),
+                |v| js_interpolate(Some(v)),
+            );
+            let what = match row.get("command").and_then(Value::as_str) {
+                Some(c) => crate::text::js_slice(c, 0, 300).to_owned(),
+                None => js_interpolate(row.get("reason").filter(|v| !v.is_null())),
+            };
+            format!(
+                "- {at} — {}.{}: {what}",
+                js_interpolate(row.get("toolId")),
+                js_interpolate(row.get("action"))
+            )
+        })
+        .collect();
+    Some((
+        format!(
+            "This execution recorded {} new denied requests. Pipeline status: {status}. Historical total: {}.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n{}",
+            added.len(),
+            records.len(),
+            lines.join("\n")
+        ),
+        added.len(),
+        records.len(),
+    ))
+}
+
 /// The compiled template a walk runs over.
 struct Run<'a> {
     id: String,
@@ -1637,11 +1703,60 @@ impl<E: PipelineEffects> PipelineManager<E> {
             )));
         }
         lock(&self.controllers).insert(run.id.clone(), run.cancel.clone());
+        // Lanes walk inside this run, so their denials count here too.
+        let previous_denials = match get_pipeline(&self.db, &run.id).await {
+            Ok(p) => p.map_or(0, |p| denial_records(&p.metadata).len()),
+            Err(_) => 0,
+        };
         let outcome = self.walk(run, resume).await;
         let result = self.settle(run, outcome).await;
+        if let Err(err) = self.publish_overnight_summary(run, previous_denials).await {
+            tracing::error!(%err, pipeline_id = run.id, "Could not publish overnight denial summary");
+        }
         lock(&self.walking).remove(&run.id);
         lock(&self.controllers).remove(&run.id);
         result
+    }
+
+    /// `runGraphInner`'s `finally`: an overnight run that recorded new
+    /// denials while it walked posts them to its session as a system message
+    /// and notifies the owner (`pipelineNewDenialSummary`).
+    async fn publish_overnight_summary(&self, run: &Run<'_>, previous: usize) -> Result<()> {
+        let Some(current) = get_pipeline(&self.db, &run.id).await? else {
+            return Ok(());
+        };
+        let overnight = current.metadata["permissionProfile"]["profile"]["overnight"]
+            .as_bool()
+            .unwrap_or(false);
+        let Some((body, new_count, total)) = (if overnight {
+            new_denial_summary(&current.metadata, &current.status, previous)
+        } else {
+            None
+        }) else {
+            return Ok(());
+        };
+        sqlx::query(
+            "INSERT INTO messages (session_id, role, content, metadata) VALUES ($1::uuid, 'system', $2, $3::jsonb)",
+        )
+        .bind(&current.session_id)
+        .bind(&body)
+        .bind(
+            json!({ "pipelineId": run.id, "pipelineEvent": "overnight_summary",
+                    "newDenialCount": new_count, "totalDenialCount": total })
+            .to_string(),
+        )
+        .execute(&self.db)
+        .await?;
+        self.effects
+            .notify(Notice {
+                user_id: current.user_id.clone(),
+                kind: "pipeline_summary",
+                title: "Overnight pipeline summary".to_owned(),
+                body,
+                pipeline_id: run.id.clone(),
+            })
+            .await;
+        Ok(())
     }
 
     async fn settle(&self, run: &Run<'_>, outcome: Result<String>) -> Result<String> {
@@ -5915,6 +6030,23 @@ mod tests {
         let lenient = WalkState::hydrate(&json!({ "cursor": "n0", "steps": -1, "traversals": [] }))
             .unwrap_or_default();
         assert_eq!((lenient.steps, lenient.traversals.len()), (0, 0));
+    }
+
+    #[test]
+    fn new_denial_summary_is_nodes_text() {
+        let meta = json!({ "deniedRequests": [
+            { "toolId": "shell", "action": "execute", "command": "old", "at": "t0" },
+            { "toolId": "shell", "action": "execute", "command": "make deploy", "at": "2026-12-14T01:00:00.000Z", "reason": "r" },
+            { "toolId": "git", "action": "push", "reason": "Denied by existing policy" },
+        ]});
+        assert!(new_denial_summary(&meta, "completed", 3).is_none());
+        assert!(new_denial_summary(&meta, "completed", 9).is_none());
+        let (body, new, total) = new_denial_summary(&meta, "completed", 1).unwrap();
+        assert_eq!((new, total), (2, 3));
+        assert_eq!(
+            body,
+            "This execution recorded 2 new denied requests. Pipeline status: completed. Historical total: 3.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n- 2026-12-14T01:00:00.000Z — shell.execute: make deploy\n- time not recorded — git.push: Denied by existing policy"
+        );
     }
 
     #[test]

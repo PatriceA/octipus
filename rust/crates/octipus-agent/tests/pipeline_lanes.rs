@@ -26,7 +26,7 @@ use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, EvidenceRequest, HumanField, PipelineEffects, PipelineManager, RunConfig,
+    Answer, Ask, EvidenceRequest, HumanField, Notice, PipelineEffects, PipelineManager, RunConfig,
     StageResult, StageRun, StageSpec, VerifyRun, load_item_lanes,
 };
 use serde_json::{Value, json};
@@ -179,6 +179,8 @@ struct Log {
     busy_from: Option<Instant>,
     /// The Implement node row (status, input, output) as the decision rerun saw it.
     rerun_node: Option<(String, Option<String>, Option<String>)>,
+    /// Notifications delivered: `kind`, `title`, `body`.
+    notices: Vec<(String, String, String)>,
 }
 
 struct Fx {
@@ -340,6 +342,18 @@ impl Fx {
             .unwrap()
             .runs
             .push(format!("{}:{title}", run.name));
+        if run.name == "Implement" && self.meta["denyIn"].get(&title) == Some(&json!(true)) {
+            // A tool call the overnight profile refused during this stage.
+            sqlx::query(
+                "UPDATE pipelines SET metadata = jsonb_set(metadata, '{deniedRequests}',
+                   COALESCE(metadata->'deniedRequests', '[]'::jsonb) || $2::jsonb) WHERE id = $1::uuid",
+            )
+            .bind(&run.pipeline_id)
+            .bind(json!([{ "toolId": "shell", "action": "execute", "command": format!("deploy {title}"), "at": "t" }]).to_string())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
         match run.name.as_str() {
             "Implement" => {
                 {
@@ -505,6 +519,14 @@ impl Fx {
 }
 
 impl PipelineEffects for Fx {
+    async fn notify(&self, notice: Notice) {
+        self.log
+            .lock()
+            .unwrap()
+            .notices
+            .push((notice.kind.into(), notice.title, notice.body));
+    }
+
     async fn verify_command(&self, run: VerifyRun) -> String {
         self.log.lock().unwrap().verify_commands.push(run.command);
         "VERIFY COMMAND: exit 0".into()
@@ -2634,4 +2656,87 @@ fn concurrent_worktree_add_and_remove_do_not_race() {
     });
     let worktrees = sh(&git.repo, &["worktree", "list"]);
     assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
+}
+
+/// The overnight summary (`runGraphInner`'s `finally`): denials recorded
+/// while the run walked, lanes included, are posted once to the session and
+/// notified once, on the serial and the lane path alike; a run without the
+/// overnight profile posts nothing.
+#[tokio::test]
+async fn overnight_summary_reports_new_denials_on_serial_and_lane_paths() {
+    let (_pg, pool) = migrated().await;
+    let overnight = json!({ "repoPath": "/repo", "overnight": true });
+    for (label, extra, profile, expect) in [
+        ("serial", json!({}), overnight.clone(), true),
+        (
+            "lanes",
+            json!({ "maxParallelItems": 2 }),
+            overnight.clone(),
+            true,
+        ),
+        (
+            "daytime",
+            json!({ "maxParallelItems": 2 }),
+            json!({ "repoPath": "/repo" }),
+            false,
+        ),
+    ] {
+        sqlx::query("DELETE FROM pipelines")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM messages")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (_dir, git) = repo();
+        let mut meta = extra;
+        meta["denyIn"] = json!({ "A": true, "B": true });
+        meta["permissionProfile"] =
+            json!({ "profile": profile, "repoPath": "/repo", "approvedBy": USER });
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+        if label == "lanes" {
+            assert!(o.meta.get("laneHistory").is_some(), "{label} ran in lanes");
+        }
+        let notices = manager.effects().log.lock().unwrap().notices.clone();
+        let posted: Vec<(String, Value)> = sqlx::query_as::<_, (String, String)>(
+            "SELECT content, metadata::text FROM messages WHERE role = 'system' AND metadata->>'pipelineEvent' = 'overnight_summary'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(c, m)| (c, serde_json::from_str(&m).unwrap()))
+        .collect();
+        if !expect {
+            assert!(
+                notices.is_empty() && posted.is_empty(),
+                "{label}: {notices:?}"
+            );
+            continue;
+        }
+        assert_eq!(notices.len(), 1, "{label}: {notices:?}");
+        let (kind, title, body) = &notices[0];
+        assert_eq!(
+            (kind.as_str(), title.as_str()),
+            ("pipeline_summary", "Overnight pipeline summary")
+        );
+        assert!(
+            body.starts_with("This execution recorded 2 new denied requests. Pipeline status: completed. Historical total: 2.\n"),
+            "{label}: {body}"
+        );
+        assert!(
+            body.contains("- t — shell.execute: deploy A")
+                && body.contains("- t — shell.execute: deploy B")
+        );
+        assert_eq!(posted.len(), 1, "{label}");
+        assert_eq!(&posted[0].0, body);
+        assert_eq!(
+            posted[0].1,
+            json!({ "pipelineId": id, "pipelineEvent": "overnight_summary", "newDenialCount": 2, "totalDenialCount": 2 })
+        );
+    }
 }
