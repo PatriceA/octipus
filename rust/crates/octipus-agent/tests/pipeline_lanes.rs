@@ -3146,11 +3146,14 @@ async fn companion_stage_budgets_on_serial_and_lane_paths() {
             } else {
                 50_000
             };
-            assert_eq!(
-                (*max, *reserved),
-                (Some(want), Some(want)),
-                "{label}: {stage}"
-            );
+            assert_eq!(*max, Some(want), "{label}: {stage}");
+            // One reservation row per pipeline (Node's
+            // releaseCompanionStage(pipeline.id)): concurrent lane stages
+            // overwrite or release each other's row, so only the serial
+            // walk's snapshot is exact.
+            if !lanes {
+                assert_eq!(*reserved, Some(want), "{label}: {stage}");
+            }
         }
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM companion_stage_reservations")
             .fetch_one(&pool)
