@@ -18,7 +18,11 @@ fail() { log "FAIL: $*"; exit 1; }
 on_exit() {
   local status=$? c
   for c in "${cleanups[@]}"; do eval "$c" || true; done
-  docker compose -p "$project" -f "$compose_file" -f "$work/labels.yml" down -v --remove-orphans >/dev/null 2>&1 || true
+  if ! docker compose -p "$project" -f "$compose_file" -f "$work/labels.yml" down -v --remove-orphans >"$work/cleanup.log" 2>&1; then
+    log "FAIL: cleanup failed for $project (containers, networks or volumes may remain)"
+    cat "$work/cleanup.log" >&2
+    [[ "$status" != 0 ]] || status=1
+  fi
   rm -rf "$work"
   exit "$status"
 }
