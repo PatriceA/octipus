@@ -40,6 +40,12 @@ use crate::steering::Steering;
 
 type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
+/// Runs a tool by name: `None` when it serves no such tool. As the loop's
+/// fallback ([`Agent::with_tool_fallback`]) it runs a registered tool the
+/// model was not shown (Node's lazy discovery: `describe_tool`, then a call
+/// by name).
+pub type ToolExecutor = Arc<dyn Fn(&str, Value) -> Option<ToolFuture> + Send + Sync>;
+
 /// A tool the model may call: its schema and its handler. The handler's
 /// `Err` text goes back to the model as the tool result.
 pub struct Tool {
@@ -227,6 +233,8 @@ pub struct Agent<M> {
     system_split: Option<(String, String)>,
     /// How many system messages `set_system` placed at the front.
     system_slots: usize,
+    /// Registered tools not advertised to the model.
+    fallback: Option<ToolExecutor>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -261,7 +269,17 @@ impl<M: ChatModel> Agent<M> {
             prompt_context: None,
             system_split: None,
             system_slots: 1,
+            fallback: None,
         }
+    }
+
+    /// Run a call to a tool not in the advertised list through `fallback`
+    /// (a registered tool called by name); without it, or when it does not
+    /// serve the name, the call answers `Tool not found`.
+    #[must_use]
+    pub fn with_tool_fallback(mut self, fallback: ToolExecutor) -> Self {
+        self.fallback = Some(fallback);
+        self
     }
 
     /// Send `context` (the composed turn tier: date, alerts, hints) at the
@@ -455,7 +473,14 @@ impl<M: ChatModel> Agent<M> {
                     self.unless_stopped((tool.run)(call.arguments.clone()))
                         .await?
                 }
-                None => Err(format!("Tool not found: {}", call.name)),
+                None => match self
+                    .fallback
+                    .as_ref()
+                    .and_then(|f| f(&call.name, call.arguments.clone()))
+                {
+                    Some(run) => self.unless_stopped(run).await?,
+                    None => Err(format!("Tool not found: {}", call.name)),
+                },
             };
             let content = result.unwrap_or_else(|e| {
                 errors.push(e.clone());

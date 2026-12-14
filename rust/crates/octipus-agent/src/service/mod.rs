@@ -33,8 +33,8 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 
 pub use compose::{
-    ComposeInput, ComposedRoot, ComposingFactory, RootModel, TurnSetup, compose_root,
-    default_persona_block,
+    ComposeInput, ComposedRoot, ComposingFactory, RootModel, ToolExecutor, TurnSetup, compose_root,
+    default_persona_block, executed_tools,
 };
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,

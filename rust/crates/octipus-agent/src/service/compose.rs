@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use octipus_models::ToolSpec;
@@ -1297,6 +1297,36 @@ pub struct TurnSetup<M> {
     pub modules_on: Vec<String>,
     /// [`ComposeInput::extra_context`].
     pub extra_context: String,
+    /// The native tool groups of the turn: a call by name, `None` for a
+    /// name no group serves (it answers that it is not available).
+    pub executor: Option<ToolExecutor>,
+}
+
+pub use crate::ToolExecutor;
+
+/// The agent-loop tools for `specs`: each served by `executor` when it
+/// knows the name, else answering that it is not available on this backend.
+#[must_use]
+pub fn executed_tools(specs: &[ToolSpec], executor: Option<&ToolExecutor>) -> Vec<crate::Tool> {
+    specs
+        .iter()
+        .map(|spec| {
+            let name = spec.name.clone();
+            let executor = executor.cloned();
+            crate::Tool::new(spec.clone(), move |args| {
+                let run = executor.as_ref().and_then(|e| e(&name, args));
+                let name = name.clone();
+                async move {
+                    match run {
+                        Some(run) => run.await,
+                        None => Err(format!(
+                            "Tool \"{name}\" is not available on this backend yet."
+                        )),
+                    }
+                }
+            })
+        })
+        .collect()
 }
 
 type Selected<M> = Result<TurnSetup<M>, String>;
@@ -1326,6 +1356,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 capabilities: capabilities.clone(),
                 modules_on: modules_on.clone(),
                 extra_context: String::new(),
+                executor: None,
             });
             Box::pin(std::future::ready(picked))
         })
@@ -1356,6 +1387,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             capabilities,
             modules_on,
             extra_context,
+            executor,
         } = (self.select)(plan).await?;
         let persona = default_persona_block().unwrap_or_default();
         let capabilities: Vec<&str> = capabilities.iter().map(String::as_str).collect();
@@ -1378,26 +1410,32 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             extra_context: &extra_context,
             now: Utc::now(),
         });
-        // ponytail: definitions only; each tool group's executor is wired by
-        // its own item, until then a call answers that it is not available.
-        let tools = composed
-            .tools
-            .iter()
-            .map(|spec| {
-                let name = spec.name.clone();
-                crate::Tool::new(spec.clone(), move |_| {
-                    let name = name.clone();
-                    async move {
-                        Err(format!(
-                            "Tool \"{name}\" is not available on this backend yet."
-                        ))
-                    }
-                })
-            })
-            .collect();
+        // A group without a native executor answers that it is not available.
+        let tools = executed_tools(&composed.tools, executor.as_ref());
         let mut agent =
             crate::Agent::new(m.client, m.config, composed.system_prompt.clone(), tools)
                 .with_prompt_context(composed.turn_context.clone());
+        // The role's registered tools the lazy path does not show stay
+        // callable by name (after `describe_tool`), as in Node; nothing the
+        // role does not register.
+        if let Some(executor) = executor {
+            let registered: Vec<String> = registered_root_tools(m.lite, &modules_on)
+                .into_iter()
+                .filter(|t| {
+                    t.requires
+                        .iter()
+                        .all(|r| capabilities.contains(&r.as_str()))
+                })
+                .map(|t| t.name)
+                .collect();
+            agent = agent.with_tool_fallback(Arc::new(move |name, args| {
+                if registered.iter().any(|n| n == name) {
+                    executor(name, args)
+                } else {
+                    None
+                }
+            }));
+        }
         if let Some((shared, rest)) =
             split_shared_prefix(&composed.system_prompt, &composed.install_prefix)
         {

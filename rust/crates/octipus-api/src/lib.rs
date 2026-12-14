@@ -21,6 +21,7 @@ pub mod cron;
 pub mod data_host;
 pub mod gateway;
 mod host_schema;
+mod install_host;
 mod native;
 pub mod notes_tool;
 pub mod oauth;
@@ -34,6 +35,8 @@ mod settings_registry;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
+#[doc(hidden)]
+pub mod turn_tools;
 pub use routes::tasks::tool::Tasks;
 mod web;
 
@@ -173,6 +176,9 @@ pub struct AppState {
     /// The agent runtime of the dark `chat` and `agents` groups.
     agents: std::sync::OnceLock<Arc<agent_host::AgentHost>>,
     bridge: Arc<gateway::BrowserBridge>,
+    /// The embedded cluster's scratch database, where `csv_query` runs
+    /// (never the application database).
+    scratch_dsn: Option<Secret>,
 }
 
 impl AppState {
@@ -199,7 +205,20 @@ impl AppState {
             dispatcher: std::sync::OnceLock::new(),
             agents: std::sync::OnceLock::new(),
             bridge: Arc::default(),
+            scratch_dsn: None,
         })
+    }
+
+    /// The scratch database `csv_query` runs its SQL on (the embedded
+    /// cluster's, see `octipus` `embedded.rs`).
+    #[must_use]
+    pub fn with_scratch_dsn(mut self, dsn: Secret) -> Self {
+        self.scratch_dsn = Some(dsn);
+        self
+    }
+
+    pub(crate) fn scratch_dsn(&self) -> Option<&Secret> {
+        self.scratch_dsn.as_ref()
     }
 
     /// Replace the dark groups read from the environment.

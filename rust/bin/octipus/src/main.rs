@@ -289,17 +289,26 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
 
 async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     let (url, db) = database(&config, &env).await?;
-    let served = serve_on(config, env, url).await;
+    let scratch = db.as_ref().map(embedded::Embedded::scratch_url);
+    let served = serve_on(config, env, url, scratch).await;
     // ponytail: a SIGKILLed front leaves the embedded server running; the next
     // start then fails until it is stopped (`pg_ctl stop -D DATA_DIR/postgres`).
     stop_embedded(db).await?;
     served
 }
 
-async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Result<()> {
+async fn serve_on(
+    config: Config,
+    env: Env,
+    url: Option<Secret>,
+    scratch: Option<Secret>,
+) -> anyhow::Result<()> {
     let upstream = config.require_upstream()?.clone();
     let web_dist = web_dist_dir(config.web_dist_dir)?;
     let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
+    if let Some(scratch) = scratch {
+        state = state.with_scratch_dsn(scratch);
+    }
     let cron_owner = CronOwner::parse(env.get("OCTIPUS_CRON_OWNER").map(String::as_str))
         .map_err(anyhow::Error::msg)?;
     let mut cron_pool = None;

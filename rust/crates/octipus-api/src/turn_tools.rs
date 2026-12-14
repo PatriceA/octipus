@@ -1,0 +1,499 @@
+//! The native tool groups of an agent turn (a32da77c): Node's
+//! `ToolExecutor` for a root or REST-worker loop of this process.
+//!
+//! [`executor`] builds the turn's groups from the install's settings at
+//! turn start and runs a call `<group>__<name>` through
+//! [`octipus_tools::middleware::dispatch`] (permissions, approvals, audit,
+//! recovery journal, run log):
+//!
+//! - `git`, `github`, `browser` under `security.egressPolicy` (judged as
+//!   their own tool), `imagegen` and `vision` with their downloads judged
+//!   (path `fetch`), `shell` as `/api/tools` builds it (its own judge); with
+//!   no active policy no judge is attached;
+//! - `knowledge` with the install's embedding model (query and document
+//!   prefixes), the file indexer, the visible repositories, the session's
+//!   protection levels and the workspace;
+//! - `tasks` (space turns through the front), `data` with `csv_query` on the
+//!   embedded scratch database ([`AppState::with_scratch_dsn`]), and
+//!   `filesystem`.
+//!
+//! A name no group here serves keeps answering that it is not available
+//! ([`octipus_agent::service::executed_tools`]).
+//!
+//! Public for the crate's integration tests only.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use octipus_agent::service::ToolExecutor;
+use octipus_models::embed::{EmbedContext, NO_EMBEDDING_MODEL, embed};
+use octipus_models::image_lane::bound_to;
+use octipus_rag::EmbeddingModel;
+use octipus_tools::egress_policy::{self, EgressPolicy};
+use octipus_tools::format::model_text;
+use octipus_tools::knowledge::{
+    BatchEmbedding, FileIndexer, QueryEmbedding, RepoList, VisibleRepo,
+};
+use octipus_tools::middleware::{Caller, dispatch};
+use octipus_tools::permissions::Rules;
+use octipus_tools::session_level::SessionLevels;
+use octipus_tools::{
+    Browser, BrowserConfig, Data, Filesystem, Git, Github, ImageGen, Knowledge, ToolContext,
+    ToolError, ToolGroup, Vision, WorkspaceConfig,
+};
+use serde_json::{Map, Value};
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::install_host::InstallHost;
+use crate::routes::tasks::tool::Tasks;
+
+/// Whose agent runs the calls.
+#[derive(Debug, Clone)]
+pub enum AgentRef {
+    /// A REST worker: its id is known when the loop is built.
+    Fixed(String),
+    /// The root agent of this session: registered only after its loop is
+    /// built, so read at call time.
+    RootOf(String),
+}
+
+/// The turn the tools run in (Node's `AgentContext`).
+#[derive(Debug, Clone)]
+pub struct Turn {
+    pub agent: AgentRef,
+    pub user_id: String,
+    pub session_id: String,
+    pub workspace_id: Option<String>,
+    pub role: String,
+    pub root: bool,
+    pub topic: Option<String>,
+    pub model_name: Option<String>,
+    pub funding: Option<String>,
+    /// `AgentTrigger` (`user`, `remote`, …).
+    pub trigger: String,
+}
+
+/// The turn's groups and what a dispatch reads.
+struct Tools {
+    state: std::sync::Weak<AppState>,
+    db: PgPool,
+    rules: Rules,
+    groups: Vec<Arc<dyn ToolGroup>>,
+    turn: Turn,
+    segment: Option<String>,
+}
+
+/// One headless browser per process (Node's singleton), rebuilt when the
+/// egress policy or the workspace root changes.
+// ponytail: a replaced browser closes on its idle timer; key by user if
+// browsers ever need to be per account.
+static BROWSER: Mutex<Option<(String, Arc<dyn ToolGroup>)>> = Mutex::new(None);
+
+fn browser(
+    workspace: &WorkspaceConfig,
+    policy: Option<&EgressPolicy>,
+    host: &InstallHost,
+    db: &PgPool,
+) -> Arc<dyn ToolGroup> {
+    let key = format!(
+        "{}\u{0}{}",
+        workspace.root_path,
+        policy
+            .and_then(|p| serde_json::to_string(p).ok())
+            .unwrap_or_default()
+    );
+    let mut cached = BROWSER.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((k, group)) = cached.as_ref()
+        && *k == key
+    {
+        return Arc::clone(group);
+    }
+    let config = BrowserConfig {
+        chromium: crate::routes::tool_registry::chromium_path(),
+        args: Vec::new(),
+        idle: octipus_tools::browser::BROWSER_IDLE,
+        workspace: workspace.clone(),
+    };
+    let group = Browser::new(config, host.clone());
+    let group: Arc<dyn ToolGroup> = match policy
+        .and_then(|p| egress_policy::judge(p, "browser", "browser", Some(db.clone())))
+    {
+        Some(judge) => Arc::new(group.with_egress(judge)),
+        None => Arc::new(group),
+    };
+    *cached = Some((key, Arc::clone(&group)));
+    group
+}
+
+/// The embedding row's retrieval prefix (`metadata.embedPrefixes.<side>`).
+fn prefix(row: Option<&octipus_models::image_lane::ModelRow>, side: &str) -> String {
+    row.and_then(|r| r.metadata.get("embedPrefixes")?.get(side)?.as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The `knowledge` group with the install's embedder, indexer and repos.
+async fn knowledge(
+    db: PgPool,
+    host: &InstallHost,
+    turn: &Turn,
+    workspace: &WorkspaceConfig,
+    protection_on: bool,
+) -> Knowledge {
+    let row = octipus_models::embed::EmbedHost::topic_row(host, "embedding").await;
+    let bound = row.as_ref().is_some_and(|r| bound_to(r, "embedding"));
+    let docs = crate::routes::voice::speech::octipus_root()
+        .unwrap_or_default()
+        .join("docs");
+    // Node's `resolveModel`: the vectors come from the row whose prefixes and
+    // model id the indexer stores, never a row re-resolved per call.
+    let pinned = row.as_ref().map(|r| r.model_id.clone());
+    let ctx = EmbedContext {
+        model_config_name: row.as_ref().map(|r| r.name.clone()),
+        user_id: Some(turn.user_id.clone()),
+        session_id: Some(turn.session_id.clone()).filter(|s| !s.is_empty()),
+        workspace_id: turn.workspace_id.clone(),
+        ..EmbedContext::default()
+    };
+    let (query_prefix, document_prefix) = (
+        prefix(row.as_ref(), "query"),
+        prefix(row.as_ref(), "document"),
+    );
+    let (h, c, qp, m) = (
+        host.clone(),
+        ctx.clone(),
+        query_prefix.clone(),
+        pinned.clone(),
+    );
+    let query: Arc<QueryEmbedding> = Arc::new(move |q: String| {
+        let (h, c, m, text) = (h.clone(), c.clone(), m.clone(), format!("{qp}{q}"));
+        Box::pin(async move {
+            let model = m.ok_or_else(|| NO_EMBEDDING_MODEL.to_owned())?;
+            embed(&h, &[text], Some(&model), &c)
+                .await?
+                .into_iter()
+                .next()
+                .ok_or_else(|| "The embedding provider returned no vector".to_owned())
+        })
+    });
+    let (h, c, doc, m) = (host.clone(), ctx, document_prefix.clone(), pinned);
+    let batch: Arc<BatchEmbedding> = Arc::new(move |texts: Vec<String>| {
+        let (h, c, m) = (h.clone(), c.clone(), m.clone());
+        let texts: Vec<String> = texts.iter().map(|t| format!("{doc}{t}")).collect();
+        Box::pin(async move {
+            let run = match &m {
+                Some(model) => embed(&h, &texts, Some(model), &c).await,
+                None => Err(NO_EMBEDDING_MODEL.to_owned()),
+            };
+            match run {
+                Ok(v) => v.into_iter().map(Ok).collect(),
+                Err(e) => texts.iter().map(|_| Err(e.clone())).collect(),
+            }
+        })
+    });
+    let paths = crate::repo_graph::WorkspacePaths {
+        root: workspace.root_path.clone(),
+        additional: workspace.additional_paths.clone(),
+    };
+    let repo_db = db.clone();
+    let repos: Arc<RepoList> = Arc::new(move |user: String, ws: Option<String>| {
+        let (db, paths) = (repo_db.clone(), paths.clone());
+        Box::pin(async move {
+            let graph = crate::repo_graph::load_repo_graph(&db, &paths, &user, ws.as_deref())
+                .await
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(graph
+                .repos
+                .into_iter()
+                .map(|r| VisibleRepo {
+                    id: r.id,
+                    name: r.name,
+                    root_path: r.root_path,
+                })
+                .collect())
+        })
+    });
+    // ponytail: no relevance filter (`decide` is not native); a missing
+    // decision model leaves the hits unfiltered in Node too.
+    Knowledge::new(db.clone(), docs, bound)
+        .with_query_embedding(query)
+        .with_indexer(FileIndexer {
+            model: EmbeddingModel {
+                model_id: row.map_or_else(|| "unknown".to_owned(), |r| r.model_id),
+                document_prefix,
+                query_prefix,
+            },
+            embed: batch,
+            summarize: None,
+        })
+        .with_repos(repos)
+        .with_session_levels(Arc::new(SessionLevels::new(db, protection_on)))
+        .with_workspace(workspace.clone())
+}
+
+/// The judge of `tool` under the install's policy (`None`: no active policy).
+fn judge(
+    policy: Option<&EgressPolicy>,
+    tool: &'static str,
+    path: &'static str,
+    db: &PgPool,
+) -> Option<Arc<dyn octipus_tools::git::EgressJudge>> {
+    policy.and_then(|p| egress_policy::judge(p, tool, path, Some(db.clone())))
+}
+
+/// Whether `security.executionEnvironments` holds an entry for this
+/// account and workspace (`executionEnvironmentFor`'s candidates). A value
+/// that is not a list counts as one.
+// ponytail: any candidate refuses, selected or not; port the selection and
+// its vault bindings to run tools in the environment instead.
+fn environment_in_scope(
+    service: &std::collections::HashMap<String, Value>,
+    user_id: &str,
+    workspace_id: Option<&str>,
+) -> bool {
+    match service.get("security.executionEnvironments") {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(entries)) => entries.iter().any(|e| {
+            e.get("userId").and_then(Value::as_str) == Some(user_id)
+                && match e.get("workspaceId") {
+                    None | Some(Value::Null) => true,
+                    Some(w) => w.as_str().is_some() && w.as_str() == workspace_id,
+                }
+        }),
+        Some(_) => true,
+    }
+}
+
+/// The turn's tool executor.
+///
+/// # Errors
+/// No database, settings or vault to build the groups from.
+pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor, String> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or("native route without a database")?;
+    let db = native.db.clone();
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or("settings unavailable")?;
+    let service = &settings.service;
+    // Node runs a turn's tools in its selected execution environment and
+    // through extension hooks (fail closed); neither runs natively yet, so
+    // such an install refuses the calls rather than run them on the host.
+    let refusal = if environment_in_scope(service, &turn.user_id, turn.workspace_id.as_deref()) {
+        Some("this account has execution environments, which native turns do not run in yet")
+    } else if crate::routes::tools::node_hooks(native, service).await {
+        Some("extension hooks guard this install's tools, and native turns do not run them yet")
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        return Ok(Arc::new(move |name: &str, _args: Value| {
+            let error = format!("Tool \"{name}\" refused: {reason}.");
+            name.contains("__").then(|| {
+                Box::pin(async move { Err(error) })
+                    as futures_util::future::BoxFuture<'static, Result<String, String>>
+            })
+        }));
+    }
+    let host = InstallHost::load(state).await?;
+    let workspace = crate::routes::tools::workspace_config(service);
+    let policy = service
+        .get("security.egressPolicy")
+        .and_then(|v| serde_json::from_value::<EgressPolicy>(v.clone()).ok());
+    let policy = policy.as_ref();
+    let protection_on = settings.modules_enabled.iter().any(|m| m == "protection");
+
+    let git = judge(policy, "git", "git", &db).map_or_else(Git::new, Git::with_egress);
+    let github =
+        judge(policy, "github", "github", &db).map_or_else(Github::new, Github::with_egress);
+    let mut imagegen = ImageGen::new(host.clone(), workspace.clone());
+    if let Some(j) = judge(policy, "imagegen", "fetch", &db) {
+        imagegen = imagegen.with_egress(j);
+    }
+    let mut vision = Vision::new(host.clone(), workspace.clone());
+    if let Some(j) = judge(policy, "vision", "fetch", &db) {
+        vision = vision.with_egress(j);
+    }
+    let mut groups: Vec<Arc<dyn ToolGroup>> = vec![
+        Arc::new(Filesystem::new(workspace.clone())),
+        Arc::new(crate::routes::tools::shell(service, &db)),
+        Arc::new(git),
+        Arc::new(github),
+        browser(&workspace, policy, &host, &db),
+        Arc::new(imagegen),
+        Arc::new(vision),
+        Arc::new(knowledge(db.clone(), &host, &turn, &workspace, protection_on).await),
+        Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
+    ];
+    // `data` reads its connections from the vault: none without a master key.
+    match native.vault_keys().await {
+        Ok(keys) => groups.push(Arc::new(Data::new(
+            crate::data_host::VaultDataHost::new(db.clone(), keys),
+            workspace.clone(),
+            state.scratch_dsn().map(|s| s.expose().to_owned()),
+        ))),
+        Err(err) => tracing::warn!(?err, "data tools unavailable: the vault cannot be opened"),
+    }
+    // `workspaceSegment`: the personal workspace's stored `files_dir`.
+    let segment = match &turn.workspace_id {
+        Some(ws) => sqlx::query_scalar::<_, String>(
+            "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2",
+        )
+        .bind(ws)
+        .bind(&turn.user_id)
+        .fetch_optional(&db)
+        .await
+        .map_err(|e| e.to_string())?,
+        None => None,
+    };
+    let tools = Arc::new(Tools {
+        state: Arc::downgrade(state),
+        db,
+        rules: Rules::from_setting(Some(&settings.permission_rules)),
+        groups,
+        turn,
+        segment,
+    });
+    Ok(Arc::new(move |name: &str, args: Value| {
+        let (id, handler) = name.split_once("__")?;
+        let group = tools.groups.iter().find(|g| g.id() == id)?;
+        let (tools, group, handler) = (Arc::clone(&tools), Arc::clone(group), handler.to_owned());
+        Some(Box::pin(
+            async move { tools.call(&group, &handler, args).await },
+        ))
+    }))
+}
+
+impl Tools {
+    /// The agent running the call.
+    fn agent_id(&self) -> String {
+        match &self.turn.agent {
+            AgentRef::Fixed(id) => id.clone(),
+            AgentRef::RootOf(session) => self
+                .state
+                .upgrade()
+                .and_then(|s| crate::agent_host::live_manager(&s))
+                .and_then(|m| {
+                    m.get_by_session(session)
+                        .into_iter()
+                        .map(|h| h.context())
+                        .find(|c| c.root && !c.status.is_terminal())
+                        .map(|c| c.id)
+                })
+                .unwrap_or_else(|| "root".into()),
+        }
+    }
+
+    async fn call(
+        &self,
+        group: &Arc<dyn ToolGroup>,
+        name: &str,
+        args: Value,
+    ) -> Result<String, String> {
+        let args = match args {
+            Value::Object(o) => o,
+            _ => Map::new(),
+        };
+        let t = &self.turn;
+        let agent_id = self.agent_id();
+        let caller = Caller {
+            agent_id: agent_id.clone(),
+            user_id: t.user_id.clone(),
+            session_id: t.session_id.clone(),
+            workspace_id: t.workspace_id.clone(),
+            role: t.role.clone(),
+            root: t.root,
+            attended: None,
+            trigger: t.trigger.clone(),
+            metadata: Map::new(),
+        };
+        let ctx = ToolContext {
+            agent_id,
+            user_id: t.user_id.clone(),
+            session_id: t.session_id.clone(),
+            topic: t.topic.clone(),
+            role: t.role.clone(),
+            root: t.root,
+            workspace_segment: self.segment.clone(),
+            workspace_id: t.workspace_id.clone(),
+            funding: t.funding.clone(),
+            model_name: t.model_name.clone(),
+            // The spawn chain's roles (`egressRoleChain`): a root or REST
+            // worker has no ancestors.
+            egress_role_chain: Vec::new(),
+            remote_trigger: t.trigger == "remote",
+            // A personal turn has no federated audience.
+            audience_federated: false,
+            ..ToolContext::default()
+        };
+        let outcome = dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await;
+        match outcome {
+            Ok(v) => Ok(model_text(&Ok(v))),
+            Err(e) => Err(model_text(&Err(ToolError::Failed(e.message().to_owned())))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only an entry of this account in this (or every) workspace refuses.
+    #[test]
+    fn environments_in_scope() {
+        let with = |v: Value| {
+            std::collections::HashMap::from([("security.executionEnvironments".to_owned(), v)])
+        };
+        let none = std::collections::HashMap::new();
+        assert!(!environment_in_scope(&none, "u", Some("w")));
+        assert!(!environment_in_scope(
+            &with(serde_json::json!([])),
+            "u",
+            Some("w")
+        ));
+        let all = with(serde_json::json!([{ "userId": "u", "workspaceId": null }]));
+        assert!(environment_in_scope(&all, "u", Some("w")));
+        assert!(environment_in_scope(&all, "u", None));
+        assert!(!environment_in_scope(&all, "other", Some("w")));
+        let one = with(serde_json::json!([{ "userId": "u", "workspaceId": "w" }]));
+        assert!(environment_in_scope(&one, "u", Some("w")));
+        assert!(!environment_in_scope(&one, "u", Some("x")));
+        assert!(!environment_in_scope(&one, "u", None));
+        assert!(environment_in_scope(
+            &with(serde_json::json!({})),
+            "u",
+            None
+        ));
+    }
+
+    /// The registry attaches a judge only under an active policy.
+    #[tokio::test]
+    async fn no_judge_without_an_active_policy() {
+        let db =
+            PgPool::connect_lazy("postgres://localhost/unused").unwrap_or_else(|e| panic!("{e}"));
+        assert!(judge(None, "git", "git", &db).is_none());
+        assert!(judge(Some(&EgressPolicy::default()), "browser", "browser", &db).is_none());
+        let active: EgressPolicy = serde_json::from_value(
+            serde_json::json!({ "rules": [{ "action": "deny", "host": "denied.example" }] }),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        for (tool, path) in [
+            ("git", "git"),
+            ("github", "github"),
+            ("browser", "browser"),
+            ("imagegen", "fetch"),
+            ("vision", "fetch"),
+        ] {
+            assert!(judge(None, tool, path, &db).is_none(), "{tool}");
+            assert!(
+                judge(Some(&EgressPolicy::default()), tool, path, &db).is_none(),
+                "{tool}"
+            );
+            assert!(judge(Some(&active), tool, path, &db).is_some(), "{tool}");
+        }
+    }
+}

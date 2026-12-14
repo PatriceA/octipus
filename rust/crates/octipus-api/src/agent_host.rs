@@ -11,9 +11,9 @@
 //!   then `AgentWorker.run`): the routed model, the body's system prompt and the
 //!   worker's global tools.
 //!
-//! Tool executors: every advertised tool answers "not available on this
-//! backend yet" until its group's executor is wired into the root agent
-//! (c9da4a2d deviation; owner items in docs/handoffs/48067d3b.md).
+//! Tool executors: the native groups of [`crate::turn_tools`] run their
+//! calls; every other advertised tool answers "not available on this
+//! backend yet" (c9da4a2d deviation; owner items in docs/handoffs/48067d3b.md).
 //!
 //! The host shares the gateway's hub and agent manager when the gateway is
 //! dark in the same process, so a socket sees these agents' events.
@@ -27,12 +27,12 @@ use octipus_agent::agent_manager::{AgentHandle, AgentManager, AgentStatus, Spawn
 use octipus_agent::hub::{DEFAULT_MAX_SESSIONS, Hub};
 use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
-use octipus_agent::service::compose::{select_lane, worker_global_tools};
+use octipus_agent::service::compose::{registered_root_tools, select_lane, worker_global_tools};
 use octipus_agent::service::{
-    AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, TrajectorySink, TurnSetup,
-    UsageContext,
+    AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, ToolExecutor,
+    TrajectorySink, TurnSetup, UsageContext, executed_tools,
 };
-use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, Tool};
+use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_models::{
@@ -492,6 +492,22 @@ async fn root_setup(
     let client = KeyedProvider::new(&state, row.clone());
     let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
     let extra_context = attached_files_context(&root, &files);
+    let executor = tools(
+        &state,
+        crate::turn_tools::Turn {
+            agent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
+            user_id: user.clone(),
+            session_id: session_id.clone(),
+            workspace_id: workspace.clone(),
+            role: "general".into(),
+            root: true,
+            topic: Some(lane.into()),
+            model_name: Some(row.name.clone()),
+            funding: Some("own".into()),
+            trigger: "user".into(),
+        },
+    )
+    .await;
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -517,7 +533,17 @@ async fn root_setup(
         capabilities: capabilities(&state, &db).await,
         modules_on: s.modules_on,
         extra_context,
+        executor,
     })
+}
+
+/// The turn's native tool groups; a front that cannot build them (no vault
+/// key, no settings) keeps every tool answering that it is not available.
+async fn tools(state: &Arc<AppState>, turn: crate::turn_tools::Turn) -> Option<ToolExecutor> {
+    crate::turn_tools::executor(state, turn)
+        .await
+        .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))
+        .ok()
 }
 
 /// A worker spawned through `POST /api/agents`: its loop, kept for its next
@@ -934,21 +960,9 @@ impl AgentHost {
         let client = KeyedProvider::new(&state, spec.row.clone());
         let caps = capabilities(&state, &self.db).await;
         let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
-        // ponytail: definitions only, as for the root (c9da4a2d); each tool
-        // group's executor replaces its entry when wired.
-        let tools = worker_global_tools(&caps)
+        let specs: Vec<_> = worker_global_tools(&caps)
             .iter()
-            .map(|t| {
-                let name = t.name.clone();
-                Tool::new(t.spec(), move |_| {
-                    let name = name.clone();
-                    async move {
-                        Err(format!(
-                            "Tool \"{name}\" is not available on this backend yet."
-                        ))
-                    }
-                })
-            })
+            .map(octipus_agent::service::compose::CatalogTool::spec)
             .collect();
         let config = LoopConfig {
             model: spec.row.model_id.clone(),
@@ -978,6 +992,23 @@ impl AgentHost {
                 ..SpawnOptions::default()
             })
             .map_err(|e| e.to_string())?;
+        let executor = tools(
+            &state,
+            crate::turn_tools::Turn {
+                agent: crate::turn_tools::AgentRef::Fixed(handle.id()),
+                user_id: spec.user_id.clone(),
+                session_id: spec.session_id.clone(),
+                workspace_id: spec.workspace_id.clone(),
+                role: "general".into(),
+                root: false,
+                topic: Some(handle.context().topic),
+                model_name: Some(spec.row.name.clone()),
+                funding: Some("own".into()),
+                trigger: "user".into(),
+            },
+        )
+        .await;
+        let tools = executed_tools(&specs, executor.as_ref());
         let usage = UsageContext {
             user_id: spec.user_id,
             session_id: spec.session_id,
@@ -987,7 +1018,7 @@ impl AgentHost {
             provider: spec.row.provider.clone(),
         };
         let store = Arc::clone(&self.store);
-        let agent = Agent::new(
+        let mut agent = Agent::new(
             client,
             config,
             spec.system_prompt.unwrap_or_default(),
@@ -1003,6 +1034,24 @@ impl AgentHost {
                 }
             })
         }));
+        if let Some(executor) = executor {
+            let modules: Vec<&str> = s.modules_on.iter().map(String::as_str).collect();
+            let registered: Vec<String> = registered_root_tools(is_lite(&spec.row, &s), &modules)
+                .into_iter()
+                .filter(|t| t.requires.iter().all(|r| caps.contains(&r.as_str())))
+                .map(|t| t.name)
+                .collect();
+            // REST workers use the general role too. Its lazily discovered
+            // tools remain callable, with the same role/capability boundary
+            // as a root turn; the registry itself serves broader groups.
+            agent = agent.with_tool_fallback(Arc::new(move |name, args| {
+                registered
+                    .iter()
+                    .any(|n| n == name)
+                    .then(|| executor(name, args))
+                    .flatten()
+            }));
+        }
         self.workers()
             .insert(handle.id(), Arc::new(tokio::sync::Mutex::new(agent)));
         Ok(handle)

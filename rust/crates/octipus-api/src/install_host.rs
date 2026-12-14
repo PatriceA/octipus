@@ -1,0 +1,657 @@
+//! The install's services as the native tool groups ask for them
+//! (a32da77c): the model registry, the system vault, the usage log and the
+//! protection routing, behind one [`InstallHost`] that implements the
+//! embedding client's [`EmbedHost`], the Image generation lane's
+//! [`LaneHost`], the vision calls' [`VisionHost`]/[`VisionToolHost`] and the
+//! browser's [`BrowserHost`].
+//!
+//! Built per turn ([`InstallHost::load`]): the lane's backends are
+//! synchronous, so the install keys they carry are read up front.
+//!
+//! Not ported here (each fails closed, never open):
+//! - spend budgets (`checkSpend`): a user with any personal budget row is
+//!   refused an image instead of being checked against it;
+//! - saved browser Logins (`getLoginAuthorized`) and the decision model
+//!   (`decide`): a Login use is refused, page-state questions go unanswered;
+//! - the document processor (`extractText`): text files are read as they
+//!   are, any other format is refused.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use octipus_core::config::Env;
+use octipus_models::embed::{EmbedHost, EmbedUsage};
+use octipus_models::image_lane::{LaneContext, LaneError, LaneHost, ModelRow, UsageRecord};
+use octipus_models::images::ImageBackend;
+use octipus_models::registry::{
+    KeyVault, ModelConfigRow, ModelRegistry, UsageCall, resolve_model_key,
+};
+use octipus_models::ssrf::HopCheck;
+use octipus_models::vision::{LiteLlmProxy, VisionHost, VisionUsage, default_base_url};
+use octipus_models::{Funding, UsageOptions};
+use octipus_security::vault::VaultKeys;
+use octipus_tools::ToolContext;
+use octipus_tools::browser::{BrowserHost, SavedLogin};
+use octipus_tools::vision::{FetchedImage, VisionToolHost};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::routes::voice::engines::LEVEL_LABELS;
+use crate::routes::voice::speech::is_private_endpoint;
+
+/// `SYSTEM_USAGE_USER`: the `cost_log.user_id` of an unattributed call.
+const SYSTEM_USAGE_USER: &str = octipus_models::embed::SYSTEM_USAGE_USER;
+
+/// The install's services for one turn.
+#[derive(Clone)]
+pub(crate) struct InstallHost {
+    db: PgPool,
+    registry: Arc<ModelRegistry>,
+    keys: Option<Arc<VaultKeys>>,
+    env: Env,
+    service: HashMap<String, Value>,
+    /// The install keys of the image backends (`getApiKey` per provider).
+    image_keys: HashMap<&'static str, String>,
+}
+
+/// `model_config` as the lanes read it.
+pub(crate) fn model_row(r: ModelConfigRow) -> ModelRow {
+    ModelRow {
+        topics: r.topics.unwrap_or_default(),
+        topic_roles: r.topic_roles.as_object().cloned(),
+        name: r.name,
+        provider: r.provider,
+        model_id: r.model_id,
+        owner_user_id: r.owner_user_id,
+        metadata: r.metadata,
+        id: r.id,
+        supports_vision: r.supports_vision,
+        endpoint: r.endpoint,
+        api_key_ref: r.api_key_ref,
+    }
+}
+
+/// `AgentFunding` as a cost-log funding.
+fn funding(f: Option<&str>) -> Option<Funding> {
+    match f? {
+        "own" => Some(Funding::Own),
+        "sponsor" => Some(Funding::Sponsor),
+        "install" => Some(Funding::Install),
+        _ => None,
+    }
+}
+
+impl InstallHost {
+    /// The services over `state`'s database, settings and vault.
+    ///
+    /// # Errors
+    /// No database, or no settings snapshot.
+    pub(crate) async fn load(state: &AppState) -> Result<Self, String> {
+        let native = state
+            .native
+            .as_ref()
+            .ok_or("native route without a database")?;
+        let settings = native
+            .settings()
+            .current()
+            .await
+            .ok_or("settings unavailable")?;
+        // A vault that cannot be opened reads as no secret (Node logs it too).
+        let keys = native.vault_keys().await.ok();
+        let mut host = Self {
+            db: native.db.clone(),
+            registry: Arc::new(ModelRegistry::new(native.db.clone())),
+            keys,
+            env: native.settings().env().clone(),
+            service: settings.service.clone(),
+            image_keys: HashMap::new(),
+        };
+        for (provider, var, entry) in [
+            ("openai", "OPENAI_API_KEY", "openai_api_key"),
+            ("openrouter", "OPENROUTER_API_KEY", "openrouter_api_key"),
+            ("gemini", "GEMINI_API_KEY", "gemini_api_key"),
+        ] {
+            let key = match host.env(var) {
+                Some(k) => Some(k),
+                None => host.system_secret(entry).await,
+            };
+            if let Some(k) = key {
+                host.image_keys.insert(provider, k);
+            }
+        }
+        Ok(host)
+    }
+
+    fn env(&self, name: &str) -> Option<String> {
+        self.env.get(name).filter(|v| !v.is_empty()).cloned()
+    }
+
+    /// `vault.getByName('system', name)`; a failure reads as no secret.
+    async fn system_secret(&self, name: &str) -> Option<String> {
+        let keys = self.keys.as_ref()?;
+        crate::routes::vault::get_by_name(&self.db, keys, "system", name)
+            .await
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty())
+    }
+
+    /// `config.ollama.url`.
+    fn ollama(&self) -> Option<String> {
+        self.service
+            .get("ollama.url")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| self.env("OLLAMA_URL"))
+            .filter(|u| !u.is_empty())
+    }
+
+    /// `config.litellm` (`LITELLM_URL`, `LITELLM_API_KEY`).
+    fn litellm_proxy(&self) -> Option<LiteLlmProxy> {
+        Some(LiteLlmProxy {
+            url: self.env("LITELLM_URL")?,
+            api_key: self.env("LITELLM_API_KEY"),
+            timeout: Duration::from_mins(2),
+            max_retries: 3,
+        })
+    }
+
+    async fn row_named(&self, name: &str) -> Option<ModelRow> {
+        self.registry
+            .get_model(name)
+            .await
+            .ok()
+            .flatten()
+            .map(model_row)
+    }
+
+    async fn topic(&self, topic: &str) -> Option<ModelRow> {
+        self.registry
+            .get_model_for_topic(topic)
+            .await
+            .ok()
+            .flatten()
+            .map(model_row)
+    }
+
+    /// `carriedLevel(sessionId)` while protection is on: the session's own
+    /// level (4 for an id that is not one), `None` when protection is off.
+    async fn carried_level(&self, session_id: Option<&str>) -> Option<i64> {
+        let on = self
+            .service
+            .get("modules.enabled")
+            .and_then(Value::as_array)
+            .is_some_and(|m| m.iter().any(|v| v.as_str() == Some("protection")));
+        if !on {
+            return None;
+        }
+        Some(match session_id.filter(|s| !s.is_empty()) {
+            None => 1,
+            Some(s) if !crate::pipeline::workspace::is_uuid(s) => 4,
+            Some(s) => sqlx::query_scalar::<_, Option<i16>>(
+                "SELECT protection_level FROM sessions WHERE id = $1::uuid",
+            )
+            .bind(s)
+            .fetch_optional(&self.db)
+            .await
+            // A level that cannot be read counts as 4.
+            .map_or(Some(4), |l| l.flatten().map(i64::from).or(Some(1)))
+            .unwrap_or(1)
+            .max(1),
+        })
+    }
+
+    /// `localOnlyLevel(sessionId)`: the strict threshold (media and raw
+    /// content are not pseudonymized).
+    async fn local_only(&self, session_id: Option<&str>) -> Option<i64> {
+        self.carried_level(session_id).await.filter(|l| *l >= 3)
+    }
+
+    /// `runsLocally(row, via)`: the row's data policy, an Ollama row on a
+    /// private endpoint, a local engine; never a CLI agent or a `LiteLLM` detour.
+    fn runs_on_premises(&self, row: &ModelRow, via: Option<&str>) -> bool {
+        if row.provider == "cli" || (via == Some("litellm") && row.provider != "litellm") {
+            return false;
+        }
+        if let Some(p) = row.metadata.get("dataPolicy").filter(|p| p.is_object()) {
+            return p.get("hosting").and_then(Value::as_str) == Some("local");
+        }
+        match row.provider.as_str() {
+            "ollama" => row
+                .endpoint
+                .clone()
+                .filter(|e| !e.is_empty())
+                .or_else(|| self.ollama())
+                .is_some_and(|e| is_private_endpoint(&e)),
+            "local-audio" | "local-engine" => true,
+            _ => false,
+        }
+    }
+
+    /// `assertMayLeave(row, sessionId, via)`.
+    async fn may_leave(
+        &self,
+        row: &ModelRow,
+        session_id: Option<&str>,
+        via: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(level) = self.local_only(session_id).await else {
+            return Ok(());
+        };
+        if self.runs_on_premises(row, via) {
+            return Ok(());
+        }
+        Err(refusal(
+            level,
+            &format!("{} is not a local model", row.model_id),
+        ))
+    }
+
+    /// `logUsageWithCost`; a failure is logged, never raised.
+    async fn log(&self, call: &UsageCall<'_>, options: UsageOptions) {
+        if let Err(err) = self.registry.log_usage_with_cost(call, options).await {
+            tracing::error!(%err, model = call.model_name, "Usage persistence failed");
+        }
+    }
+}
+
+/// `ProtectionRoutingError`'s message.
+fn refusal(level: i64, what: &str) -> String {
+    let label = LEVEL_LABELS[usize::try_from(level.clamp(1, 4) - 1).unwrap_or(0)];
+    format!(
+        "This conversation holds {} content (protection level {level}), which stays on local models, and {what}. Bind a local model (Models page) or start a new conversation for other work.",
+        label.to_lowercase()
+    )
+}
+
+impl KeyVault for InstallHost {
+    async fn get_by_name(&self, owner: &str, name: &str) -> Result<Option<String>, String> {
+        let keys = self.keys.as_ref().ok_or("vault unavailable")?;
+        crate::routes::vault::get_by_name(&self.db, keys, owner, name)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl EmbedHost for InstallHost {
+    async fn topic_row(&self, topic: &str) -> Option<ModelRow> {
+        self.topic(topic).await
+    }
+    async fn row(&self, name: &str) -> Option<ModelRow> {
+        self.row_named(name).await
+    }
+    async fn row_by_model_id(&self, model_id: &str) -> Option<ModelRow> {
+        self.registry
+            .get_model_by_model_id(model_id, None)
+            .await
+            .ok()
+            .flatten()
+            .map(model_row)
+    }
+    async fn assert_may_leave(
+        &self,
+        row: &ModelRow,
+        session_id: Option<&str>,
+        via: &str,
+    ) -> Result<(), String> {
+        self.may_leave(row, session_id, Some(via)).await
+    }
+    async fn secret(&self, name: &str) -> Option<String> {
+        self.system_secret(name).await
+    }
+    fn env(&self, name: &str) -> Option<String> {
+        Self::env(self, name)
+    }
+    fn ollama_url(&self) -> Option<String> {
+        self.ollama()
+    }
+    fn litellm(&self) -> Option<LiteLlmProxy> {
+        self.litellm_proxy()
+    }
+    async fn record_usage(&self, u: EmbedUsage) {
+        let call = UsageCall {
+            user_id: &u.user_id,
+            model_name: &u.model_name,
+            input_tokens: u.input_tokens,
+            output_tokens: u.output_tokens,
+            provider: Some(&u.provider),
+            lookup_by_model_id: u.lookup_by_model_id,
+        };
+        self.log(&call, u.options).await;
+    }
+}
+
+impl LaneHost for InstallHost {
+    async fn topic_rows(&self) -> (Option<ModelRow>, Option<ModelRow>) {
+        let backup = self
+            .registry
+            .get_backup_model_for_topic("image_generation")
+            .await
+            .ok()
+            .flatten()
+            .map(model_row);
+        (self.topic("image_generation").await, backup)
+    }
+    async fn local_only_level(&self, session_id: Option<&str>) -> Option<u8> {
+        self.local_only(session_id)
+            .await
+            .and_then(|l| u8::try_from(l).ok())
+    }
+    async fn runs_locally(&self, row: &ModelRow) -> bool {
+        self.runs_on_premises(row, None)
+    }
+    async fn check_spend(&self, ctx: &LaneContext) -> Result<(), LaneError> {
+        let (Some(user), Some(_)) = (ctx.user_id.as_deref(), ctx.funding.as_deref()) else {
+            return Ok(());
+        };
+        if !crate::pipeline::workspace::is_uuid(user) {
+            return Ok(());
+        }
+        // ponytail: any personal budget refuses (fail closed); port
+        // `checkSpend`'s per-period sums with the spend-budget enforcement.
+        let budgeted = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM spend_budgets WHERE user_id = $1::uuid
+               AND scope_kind NOT IN ('space', 'space_member'))",
+        )
+        .bind(user)
+        .fetch_one(&self.db)
+        .await
+        .unwrap_or(true);
+        if budgeted {
+            return Err(LaneError::SpendExceeded(
+                "A spend budget applies to this account; image generation under a budget is not available on this backend yet.".into(),
+            ));
+        }
+        Ok(())
+    }
+    async fn resolve_key(
+        &self,
+        row: &ModelRow,
+        user_id: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let config = self
+            .registry
+            .get_model_any_state(&row.name)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("Model \"{}\" not found", row.name))?;
+        resolve_model_key(self, &config, user_id, None)
+            .await
+            .map_err(|e| e.to_string())
+    }
+    fn backend(&self, provider: &str) -> Option<ImageBackend> {
+        let key = |p: &str| self.image_keys.get(p).cloned();
+        let base = |p: &str| default_base_url(p, |n| Self::env(self, n));
+        match provider {
+            "openai" => Some(ImageBackend::openai(&base("openai")?, key("openai"))),
+            "openrouter" => Some(ImageBackend::openrouter(
+                &base("openrouter")?,
+                key("openrouter"),
+            )),
+            "gemini" => Some(ImageBackend::gemini(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                key("gemini"),
+            )),
+            "litellm" => self
+                .litellm_proxy()
+                .map(|p| ImageBackend::litellm(&p.url, p.api_key)),
+            _ => None,
+        }
+    }
+    async fn record_usage(&self, r: UsageRecord) {
+        let mut meta = Map::new();
+        meta.insert("images".into(), r.images.into());
+        if let Some(s) = r.cost_source {
+            meta.insert("imageCostSource".into(), s.into());
+        }
+        let user = r.user_id.as_deref().unwrap_or(SYSTEM_USAGE_USER);
+        let call = UsageCall {
+            user_id: user,
+            model_name: &r.model_config_name,
+            input_tokens: 0,
+            output_tokens: 0,
+            provider: Some(&r.provider),
+            lookup_by_model_id: false,
+        };
+        let options = UsageOptions {
+            session_id: r.session_id,
+            agent_id: r.agent_id,
+            request_type: Some("image_generation".into()),
+            metadata: Some(meta),
+            reported_cost: r.reported_cost.map(|c| json!(c)),
+            workspace_id: r.workspace_id,
+            funding: funding(r.funding.as_deref()),
+            ..UsageOptions::default()
+        };
+        self.log(&call, options).await;
+    }
+}
+
+impl VisionHost for InstallHost {
+    async fn topic_row(&self, lane: &str) -> Option<ModelRow> {
+        self.topic(lane).await
+    }
+    async fn default_row(&self) -> Option<ModelRow> {
+        self.registry
+            .get_default_model()
+            .await
+            .ok()
+            .flatten()
+            .map(model_row)
+    }
+    async fn local_row_instead(
+        &self,
+        row: &ModelRow,
+        session_id: Option<&str>,
+        user_id: Option<&str>,
+    ) -> Result<Option<ModelRow>, String> {
+        let Some(level) = self.local_only(session_id).await else {
+            return Ok(None);
+        };
+        if self.runs_on_premises(row, None) {
+            return Ok(None);
+        }
+        let rows = if self
+            .registry
+            .may_use_install_models(user_id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            self.registry.get_all_models().await
+        } else if let Some(user) = user_id {
+            self.registry.get_personal_models(user).await
+        } else {
+            Ok(Vec::new())
+        }
+        .map_err(|e| e.to_string())?;
+        rows.into_iter()
+            .filter(|r| {
+                r.is_enabled && r.supports_vision && !r.model_id.to_lowercase().contains("embed")
+            })
+            .map(model_row)
+            .find(|r| self.runs_on_premises(r, None))
+            .map(Some)
+            .ok_or_else(|| refusal(level, "no local model is bound"))
+    }
+    async fn assert_may_leave(
+        &self,
+        row: &ModelRow,
+        session_id: Option<&str>,
+    ) -> Result<(), String> {
+        self.may_leave(row, session_id, None).await
+    }
+    async fn secret(&self, name: &str) -> Option<String> {
+        self.system_secret(name).await
+    }
+    fn env(&self, name: &str) -> Option<String> {
+        Self::env(self, name)
+    }
+    fn ollama_url(&self) -> Option<String> {
+        self.ollama()
+    }
+    fn litellm(&self) -> LiteLlmProxy {
+        self.litellm_proxy().unwrap_or(LiteLlmProxy {
+            url: String::new(),
+            api_key: None,
+            timeout: Duration::from_mins(2),
+            max_retries: 3,
+        })
+    }
+    async fn record_usage(&self, r: VisionUsage) {
+        let user = r.user_id.as_deref().unwrap_or(SYSTEM_USAGE_USER);
+        let call = UsageCall {
+            user_id: user,
+            model_name: &r.model_config_name,
+            input_tokens: r.usage.input_tokens,
+            output_tokens: r.usage.output_tokens,
+            provider: Some(&r.provider),
+            lookup_by_model_id: false,
+        };
+        let mut meta = Map::new();
+        meta.insert("mimeType".into(), r.mime_type.into());
+        meta.insert("actualModel".into(), r.response_model.into());
+        if let Some(id) = r.request_id {
+            meta.insert("requestId".into(), id.into());
+        }
+        let options = UsageOptions {
+            session_id: r.session_id,
+            agent_id: r.agent_id,
+            request_type: Some("vision".into()),
+            metadata: Some(meta),
+            cached_input_tokens: r.usage.cache_read_tokens,
+            cache_creation_tokens: Some(r.usage.cache_creation_tokens),
+            reported_cost: r.usage.reported_cost.map(|c| json!(c)),
+            usage_available: Some(r.usage.available),
+            workspace_id: r.workspace_id,
+            funding: funding(r.funding.as_deref()),
+        };
+        self.log(&call, options).await;
+    }
+}
+
+impl VisionToolHost for InstallHost {
+    async fn agent_row(&self, model_name: &str) -> Option<ModelRow> {
+        self.row_named(model_name).await
+    }
+    fn image_input(&self) -> Option<String> {
+        self.service
+            .get("media.imageInput")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+    async fn fetch_image(
+        &self,
+        url: &str,
+        max: u64,
+        egress: &HopCheck<'_>,
+    ) -> Result<FetchedImage, String> {
+        let req = octipus_models::ssrf::Request {
+            method: "GET".into(),
+            headers: vec![("accept".into(), "image/*".into())],
+            body: None,
+        };
+        let mut res = octipus_models::ssrf::fetch_guarded_response_with(
+            url,
+            &req,
+            5,
+            &octipus_models::ssrf::system_resolve,
+            octipus_models::ssrf::is_private_ip,
+            egress,
+        )
+        .await?;
+        let status = res.status().as_u16();
+        let declared_length = res
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .map_or(0.0, |v| v.trim().parse::<f64>().unwrap_or(f64::NAN));
+        #[allow(clippy::cast_precision_loss)] // byte caps far below 2^53
+        let too_big = |n: f64| n > max as f64;
+        if !res.status().is_success() || too_big(declared_length) {
+            return Ok(FetchedImage {
+                status,
+                declared_length,
+                body: None,
+            });
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+            body.extend_from_slice(&chunk);
+            if body.len() as u64 > max {
+                break;
+            }
+        }
+        Ok(FetchedImage {
+            status,
+            declared_length,
+            body: Some(body),
+        })
+    }
+    async fn extract_text(
+        &self,
+        path: &str,
+        mime_type: &str,
+        name: &str,
+        _ctx: &ToolContext,
+    ) -> Result<String, String> {
+        // ponytail: plain text only; port the document processor's
+        // `extractText` (PDF, OCR, office formats) with documents ingest.
+        let text = mime_type.starts_with("text/")
+            || ["application/json", "application/xml"].contains(&mime_type);
+        if !text {
+            return Err(format!(
+                "Reading the text of {name} ({mime_type}) is not available on this backend yet."
+            ));
+        }
+        tokio::fs::read(path)
+            .await
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl BrowserHost for InstallHost {
+    async fn resolve(&self, host: String) -> io::Result<Vec<IpAddr>> {
+        octipus_models::ssrf::system_resolve(host).await
+    }
+    async fn login(
+        &self,
+        _ctx: &ToolContext,
+        name: &str,
+        _origin: &str,
+    ) -> Result<Option<SavedLogin>, String> {
+        // ponytail: saved Logins stay Node's (vault Login writes are Node's
+        // too); port `getLoginAuthorized` with them.
+        Err(format!(
+            "The saved Login \"{name}\" cannot be used on this backend yet."
+        ))
+    }
+    async fn decision_model_bound(&self) -> bool {
+        false
+    }
+    async fn decide_page_state(&self, _state: Value, _questions: Value) -> Option<Value> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusal_names_the_level_like_node() {
+        assert_eq!(
+            refusal(3, "m is not a local model"),
+            format!(
+                "This conversation holds {} content (protection level 3), which stays on local models, and m is not a local model. Bind a local model (Models page) or start a new conversation for other work.",
+                LEVEL_LABELS[2].to_lowercase()
+            )
+        );
+        assert_eq!(funding(Some("install")), Some(Funding::Install));
+        assert_eq!(funding(Some("x")), None);
+    }
+}
