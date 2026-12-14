@@ -325,3 +325,33 @@ background lifetime for command-scoped temp directories in
 `rust/scripts/gate-run.sh`. Avoid project-local temp storage for parity tests
 whose expected behavior depends on ordinary system-temp paths. No new plan
 item is needed.
+
+## Address Review — 2026-12-14
+
+The code review found two defects in the store's sandboxed rebuild. Both are fixed in `74be857f`.
+
+| Finding | Fix | Regression |
+|---|---|---|
+| `rust/crates/octipus-plugins/src/build.rs:248`: the sandboxed `cargo` inherited the caller's whole environment, so a submission's build script could read the store process's tokens and secrets | Sandboxed builds clear the environment (`clear_env`). They pass only `PATH`, `LANG` and `LC_ALL`, plus the build's own `CARGO_HOME`, `RUSTC`, `CARGO_NET_OFFLINE` and `CARGO_ENCODED_RUSTFLAGS`. Unsandboxed author builds still inherit the environment, because rustup needs it | `rust/bin/octipus/tests/plugin_build_check.rs` runs `octipus plugin build --check` with the harmless variable `OCTIPUS_TEST_LEAK_SENTINEL` set. The plugin's `build.rs` panics if it sees that variable |
+| `build.rs:205` / `:264`: a relative `--target-dir` was resolved inside the sandbox's working directory (the staged copy), so `--check` then hashed a path that did not exist | `build_with` makes `target_dir` absolute (`std::path::absolute`) before using it | The same test passes `--target-dir store-target` relative to its working directory and asserts that the `.wasm` file is written there |
+
+I ran the regression test against the old `build.rs` (fix stashed) and it failed with `leaked: caller environment reached the build`, with the build output going to `.../plugin/store-target`. With the fix in place it passes.
+
+Ownership is unchanged: backend plugin E2E stays with `2318598d`, and upstream CLI availability stays with `bba0f02f`.
+
+## Gate record (Address Review)
+
+HEAD `74be857f41b761dcf86299e47ae8bd30bc4f7abb`.
+
+| Command | Exit | Result |
+|---|---|---|
+| `cargo fmt --all --check` (`rust/`) | 0 | |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | advisories, bans, licenses and sources ok |
+| `cargo nextest run -p octipus-plugins -p octipus --no-fail-fast` | 0 | 87 passed |
+| `scripts/gate-run.sh start` (`cargo nextest run --workspace --no-fail-fast`), run `20261214T084904Z-2319909-13210` | 0 | 2562 run, 2562 passed, 45 skipped; cleanup `ok` |
+| `npm test` (`conformance/`) | 0 | 14/14 and 480 tests, 479 passed, 0 failed, 1 todo |
+| `npm run lint` | 0 | |
+| `npm run typecheck` | 0 | |
+
+Leftovers: `docker ps -a` filtered on `octipus.lane=$OCTIPUS_LANE_ID` and on `octipus-gate-run=<id>` both returned 0 containers.
