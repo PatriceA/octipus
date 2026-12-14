@@ -2,7 +2,10 @@
 //! handlers over the agent's workspace, with Node's session-directory
 //! anchoring, project escape, sandbox gate and error texts.
 //!
-//! Not here yet: the SSH execution environment (remote operations), space
+//! In an SSH execution environment every handler runs on the remote
+//! account ([`crate::remote_fs`]).
+//!
+//! Not here yet: space
 //! leases and the agent-configuration write refusal of a space, and the RAG
 //! auto-index of written prose files (arrives with the indexer).
 
@@ -287,6 +290,15 @@ impl ToolGroup for Filesystem {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
+        // `executionEnvironmentFor(context)?.backend === 'ssh'`: every
+        // handler runs on the remote account instead.
+        if ctx
+            .environment
+            .as_ref()
+            .is_some_and(|e| e.backend == crate::environment::Backend::Ssh)
+        {
+            return crate::remote_fs::remote_filesystem_operation(name, args, ctx);
+        }
         let call = Call {
             args,
             ctx,
@@ -987,7 +999,7 @@ impl Call<'_> {
 
 /// The search pattern as Node builds it: a bare `*`/`?` pattern without
 /// regex syntax is a glob over the entry name, anything else a regex.
-fn glob_or_regex(raw: &str) -> String {
+pub(crate) fn glob_or_regex(raw: &str) -> String {
     let has_wild = raw.contains(['*', '?']);
     let regexy = raw.contains(['(', ')', '[', ']', '^', '$', '|', '+', '\\'])
         || raw.contains(".*")

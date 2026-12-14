@@ -73,6 +73,13 @@ pub struct Turn {
     pub trigger: String,
 }
 
+/// One call's selected execution environment.
+struct Selected {
+    policy: octipus_tools::middleware::EnvironmentPolicy,
+    environment: octipus_tools::environment::ExecutionEnvironment,
+    project_path: Option<String>,
+}
+
 /// The turn's groups and what a dispatch reads.
 struct Tools {
     state: std::sync::Weak<AppState>,
@@ -417,6 +424,57 @@ impl Tools {
         octipus_tools::flow_guard::Mode { off, email: false }
     }
 
+    /// The call's execution environment (`None`: none selected). Vault
+    /// bindings are decrypted only for the groups that run a command in it.
+    ///
+    /// # Errors
+    /// `executionEnvironmentFor` refuses (removed, disabled or ambiguous
+    /// environment), or the settings, session or vault cannot be read.
+    async fn environment(&self, group: &str, agent_id: &str) -> Result<Option<Selected>, String> {
+        let state = self.state.upgrade().ok_or("server is shutting down")?;
+        let t = &self.turn;
+        let Some((profile, context)) = crate::routes::sessions::turn_environment(
+            &state,
+            &t.user_id,
+            t.workspace_id.as_deref(),
+            &t.session_id,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        let native = state
+            .native
+            .as_ref()
+            .ok_or("native route without a database")?;
+        // ponytail: decrypted before the permission decision (Node decrypts
+        // when the command runs); move into the handlers if a refused call
+        // must not read the vault.
+        let credentials = matches!(group, "shell" | "git" | "github");
+        let environment = crate::routes::settings_host::probe::runtime_environment(
+            &self.db,
+            native,
+            &profile,
+            agent_id,
+            credentials,
+        )
+        .await
+        .map_err(|f| f.to_string())?;
+        // `metadata.projectPath`: where the environment's tools start.
+        // ponytail: only with an environment; a native turn without one
+        // keeps its workspace root as before.
+        let project_path = context
+            .get("projectPath")
+            .and_then(Value::as_str)
+            .filter(|p| p.starts_with('/'))
+            .map(str::to_owned);
+        Ok(Some(Selected {
+            policy: octipus_tools::middleware::EnvironmentPolicy::from_profile(&profile),
+            environment,
+            project_path,
+        }))
+    }
+
     async fn call(
         &self,
         group: &Arc<dyn ToolGroup>,
@@ -429,6 +487,12 @@ impl Tools {
         };
         let t = &self.turn;
         let agent_id = self.agent_id();
+        // `executionEnvironmentFor(context)`, resolved for this call: an
+        // edited, disabled or removed environment reaches a running turn.
+        let selected = match self.environment(group.id(), &agent_id).await {
+            Ok(s) => s,
+            Err(e) => return Err(model_text(&Err(ToolError::Failed(e)))),
+        };
         let caller = Caller {
             agent_id: agent_id.clone(),
             user_id: t.user_id.clone(),
@@ -441,6 +505,7 @@ impl Tools {
             metadata: Map::new(),
             companion_maintenance: self.companion_maintenance().await,
             flow: Some(self.flow_mode().await),
+            environment: selected.as_ref().map(|s| s.policy.clone()),
         };
         let ctx = ToolContext {
             agent_id,
@@ -459,6 +524,15 @@ impl Tools {
             remote_trigger: t.trigger == "remote",
             // A personal turn has no federated audience.
             audience_federated: false,
+            account_authority: selected
+                .as_ref()
+                .is_some_and(|s| s.policy.account && t.trigger != "remote"),
+            host_services: selected.as_ref().is_some_and(|s| {
+                s.environment.backend == octipus_tools::environment::Backend::Host
+                    && s.policy.host_services
+            }),
+            project_path: selected.as_ref().and_then(|s| s.project_path.clone()),
+            environment: selected.map(|s| s.environment),
             ..ToolContext::default()
         };
         let outcome = dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await;
@@ -474,31 +548,28 @@ mod tests {
     use super::*;
 
     /// Only an entry of this account in this (or every) workspace refuses.
+    /// `toolOffMessage` (base-tool.ts): a tool of a module that is off runs
+    /// for nobody. No group a native turn builds belongs to a module, so the
+    /// gate holds vacuously; a module-owned group added here must gate its
+    /// calls on `tool_registry::is_tool_on` first.
     #[test]
-    fn environments_in_scope() {
-        let with = |v: Value| {
-            std::collections::HashMap::from([("security.executionEnvironments".to_owned(), v)])
-        };
-        let none = std::collections::HashMap::new();
-        assert!(!environment_in_scope(&none, "u", Some("w")));
-        assert!(!environment_in_scope(
-            &with(serde_json::json!([])),
-            "u",
-            Some("w")
-        ));
-        let all = with(serde_json::json!([{ "userId": "u", "workspaceId": null }]));
-        assert!(environment_in_scope(&all, "u", Some("w")));
-        assert!(environment_in_scope(&all, "u", None));
-        assert!(!environment_in_scope(&all, "other", Some("w")));
-        let one = with(serde_json::json!([{ "userId": "u", "workspaceId": "w" }]));
-        assert!(environment_in_scope(&one, "u", Some("w")));
-        assert!(!environment_in_scope(&one, "u", Some("x")));
-        assert!(!environment_in_scope(&one, "u", None));
-        assert!(environment_in_scope(
-            &with(serde_json::json!({})),
-            "u",
-            None
-        ));
+    fn no_native_turn_group_belongs_to_a_module() {
+        let off = crate::routes::tool_registry::modules_on(&[]);
+        for id in [
+            "filesystem",
+            "shell",
+            "git",
+            "github",
+            "browser",
+            "imagegen",
+            "vision",
+            "knowledge",
+            "tasks",
+            "data",
+        ] {
+            assert!(crate::routes::tool_registry::is_tool_on(id, &off), "{id}");
+        }
+        assert!(!crate::routes::tool_registry::is_tool_on("mail", &off));
     }
 
     /// The registry attaches a judge only under an active policy.

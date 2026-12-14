@@ -2093,6 +2093,47 @@ pub async fn pipeline_autonomy(
     autonomy_in(&all, user, ws, context)
 }
 
+/// `executionEnvironmentFor` for one call of a native turn: the live
+/// setting and the session's context (`metadata`: `executionEnvironmentId`,
+/// `projectPath`), re-read on every call so revocation and edits reach a
+/// running turn. A shared workspace selects none. Answers the profile and
+/// the session's context.
+///
+/// # Errors
+/// As [`pipeline_autonomy`], and an unreadable session row.
+pub(crate) async fn turn_environment(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Option<(Value, Value)>, String> {
+    let db = state.db().map_err(|f| f.to_string())?;
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|f| f.to_string())?
+    {
+        return Ok(None);
+    }
+    let all = configured_environments(state)
+        .await
+        .map_err(|f| f.to_string())?;
+    if !all.iter().any(|e| s_of(e, "userId") == Some(user)) {
+        return Ok(None);
+    }
+    let context = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT context::text FROM sessions WHERE id::text = $1",
+    )
+    .bind(session)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?
+    .flatten()
+    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    .filter(Value::is_object)
+    .unwrap_or_else(|| json!({}));
+    Ok(environment_for(&all, user, ws, &context)?.map(|e| (e.clone(), context)))
+}
+
 /// `executionEnvironmentDescription`.
 fn environment_description(profile: Option<&Value>) -> Value {
     let Some(p) = profile else {

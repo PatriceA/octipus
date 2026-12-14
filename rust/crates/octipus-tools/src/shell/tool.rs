@@ -1090,7 +1090,7 @@ fn shape(
 
 /// `toolHomeFor(context)`: a space's tool home, else the environment's
 /// private home.
-fn tool_home(ctx: &ToolContext) -> Result<Option<ToolHome>, ToolError> {
+pub(crate) fn tool_home(ctx: &ToolContext) -> Result<Option<ToolHome>, ToolError> {
     if let Some(space) = &ctx.space {
         return crate::environment::open_space_tool_home(space).map(Some);
     }

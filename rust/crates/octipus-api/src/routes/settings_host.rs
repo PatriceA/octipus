@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use super::settings::{ADMIN_REQUIRED, Ctx, body, ctx, json_body};
 
 #[path = "settings_probe.rs"]
-mod probe;
+pub(crate) mod probe;
 use crate::AppState;
 use crate::host_schema;
 use crate::pipeline::{Failure, Principal, Reply};

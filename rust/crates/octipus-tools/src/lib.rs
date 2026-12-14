@@ -44,6 +44,7 @@ pub mod plan;
 pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
+pub mod remote_fs;
 pub mod repos;
 pub mod run_grants;
 pub mod run_profile;

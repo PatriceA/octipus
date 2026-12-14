@@ -5,10 +5,12 @@
 //! permission, flow label and shell policy, and measures the child's tree for
 //! `files_touched` against a baseline taken once per child.
 //!
-//! Refused here, non-retryably, where Node would run (each is an open
-//! deviation): an execution environment (no SSH or environment shell yet,
-//! like the shell tool) and a shared-space turn. Not applied: the approved
-//! CLI kubeconfig. The flow guard is [`crate::flow_guard`]'s: the session's
+//! A command runs in the child's execution environment like its shell
+//! tool's (`shellOperationsFor`, with the environment's vault bindings and
+//! tool home); in an SSH environment `file_exists` and the measured tree
+//! are the remote account's ([`crate::remote_fs`]). Refused here,
+//! non-retryably, where Node would run (an open deviation): a shared-space
+//! turn. Not applied: the approved CLI kubeconfig. The flow guard is [`crate::flow_guard`]'s: the session's
 //! live label, its group-channel audience and e-mail runs.
 
 use std::sync::Arc;
@@ -713,13 +715,8 @@ impl ToolScorerHost {
     /// What this server cannot run commands for yet, if anything.
     fn unported(&self) -> Option<&'static str> {
         let ctx = &self.scope.ctx;
-        if ctx.environment.is_some() {
-            Some("Execution environments are not supported by this server yet")
-        } else if ctx.in_space || ctx.space.is_some() {
-            Some("Scorer checks in a shared space are not supported by this server yet")
-        } else {
-            None
-        }
+        (ctx.in_space || ctx.space.is_some())
+            .then_some("Scorer checks in a shared space are not supported by this server yet")
     }
 
     /// `authorizeScorerCommand`: the shell permission, the flow guard and
@@ -819,10 +816,20 @@ impl ToolScorerHost {
             })
         };
         if self.remote() {
-            return fail(
-                "Remote file could not be verified: SSH execution environments are not supported by this server yet".into(),
-                Some(false),
-            );
+            let mut args = Map::new();
+            args.insert("path".into(), json!(path));
+            return crate::remote_fs::remote_filesystem_operation(
+                "file_info",
+                &args,
+                &self.scope.ctx,
+            )
+            .err()
+            .and_then(|e| {
+                fail(
+                    format!("Remote file could not be verified: {}", e.message()),
+                    Some(false),
+                )
+            });
         }
         // A dev-mode child works in its project, so a relative path is its.
         let project = self
@@ -881,15 +888,18 @@ impl ToolScorerHost {
         if let Some(what) = self.unported() {
             return refuse(format!("{what}. No command was executed."));
         }
-        if let Some(shell) = names_shell_with_command_string(command) {
+        // Account authority (the owner's consent to unsandboxed commands)
+        // lifts the content checks, not the permission decision.
+        let account = self.scope.ctx.account_authority;
+        if let Some(shell) = names_shell_with_command_string(command).filter(|_| !account) {
             return refuse(format!(
                 "refused: \"{shell}\" runs a command string, which defeats the no-shell-features guarantee this check relies on — give the command itself instead"
             ));
         }
-        if let Some(violation) = command_policy_violation(command) {
+        if let Some(violation) = command_policy_violation(command).filter(|_| !account) {
             return refuse(format!("refused: {violation}"));
         }
-        if let Some(elevated) = match_elevated_command(command) {
+        if let Some(elevated) = match_elevated_command(command).filter(|_| !account) {
             return refuse(format!(
                 "refused: \"{elevated}\" needs elevated permission, which a verification gate never does"
             ));
@@ -915,18 +925,36 @@ impl ToolScorerHost {
         // Where the child's own tools ran: its project in dev mode, else
         // the workspace root.
         let fs = self.workspace();
-        let cwd = self
-            .scope
-            .cwd
-            .clone()
-            .or_else(|| self.scope.ctx.project_path.clone())
-            .or_else(|| fs.as_ref().and_then(|f| f.resolve(".").ok()));
+        let environment = self.scope.ctx.environment.as_ref();
+        let cwd = match (&self.scope.cwd, environment) {
+            (Some(cwd), _) => Some(cwd.clone()),
+            // `resolveEnvironmentCwd(undefined, context)`: a throw is a
+            // scorer error (`runScorers`' catch).
+            (None, Some(_)) => {
+                match crate::environment::resolve_environment_cwd(None, &self.scope.ctx) {
+                    Ok(cwd) => cwd,
+                    Err(e) => {
+                        return Ok(Some(ScorerFailure {
+                            scorer: "command_exit_zero".into(),
+                            reason: format!("scorer error: {}", e.message()),
+                            retryable: None,
+                        }));
+                    }
+                }
+            }
+            (None, None) => self
+                .scope
+                .ctx
+                .project_path
+                .clone()
+                .or_else(|| fs.as_ref().and_then(|f| f.resolve(".").ok())),
+        };
         let Some(cwd) = cwd else {
             return refuse(
                 "the workspace could not be resolved, so the command was not run".into(),
             );
         };
-        if !std::path::Path::new(&cwd).exists() {
+        if !self.remote() && !std::path::Path::new(&cwd).exists() {
             return refuse(format!(
                 "the workspace directory does not exist ({cwd}), so the command was not run"
             ));
@@ -1037,27 +1065,36 @@ impl ToolScorerHost {
         if repaired != command {
             tracing::info!(original = %truncate(command, 80), repaired = %truncate(&repaired, 80), "Scorer command had a path split by a space — re-quoted before running");
         }
-        let check = EnvironmentCheck {
-            before_spawn: false,
-            sandbox_mode: self.settings.shell.sandbox_mode,
-            deadline: deadline.min(Instant::now() + Duration::from_secs(10)),
-            abort: Some(Arc::clone(&self.abort)),
+        // An execution environment's directories are its own: no probe.
+        let environment_error = if self.scope.ctx.environment.is_some() {
+            None
+        } else {
+            let check = EnvironmentCheck {
+                before_spawn: false,
+                sandbox_mode: self.settings.shell.sandbox_mode,
+                deadline: deadline.min(Instant::now() + Duration::from_secs(10)),
+                abort: Some(Arc::clone(&self.abort)),
+            };
+            let scorer = Scorer::CommandExitZero {
+                command: command.to_owned(),
+                timeout_ms: None,
+            };
+            scorer_environment_error(std::slice::from_ref(&scorer), cwd, &check).await
         };
-        let scorer = Scorer::CommandExitZero {
-            command: command.to_owned(),
-            timeout_ms: None,
-        };
-        let environment =
-            scorer_environment_error(std::slice::from_ref(&scorer), cwd, &check).await;
         if self.cancelled() {
             return Ran::Cancelled("the run was cancelled before the check started");
         }
-        if let Some(e) = environment {
+        if let Some(e) = environment_error {
             return Ran::Refused(e);
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left < Duration::from_millis(MIN_COMMAND_TIMEOUT_MS) {
             return Ran::Budget;
+        }
+        if let Some(environment) = self.scope.ctx.environment.clone() {
+            return self
+                .run_in_environment(environment, repaired, cwd, timeout.min(left))
+                .await;
         }
         let mut metadata = Map::new();
         metadata.insert("hostServices".into(), json!(self.scope.host_services));
@@ -1098,6 +1135,65 @@ impl ToolScorerHost {
     }
 }
 
+impl ToolScorerHost {
+    /// The command in the child's execution environment: the shell tool's
+    /// run options there (tool home, roots, sandbox, network), its vault
+    /// bindings masked out of the answer, re-authorized just before the
+    /// spawn (consent may have changed while the environment was resolved).
+    async fn run_in_environment(
+        &self,
+        environment: crate::environment::ExecutionEnvironment,
+        command: String,
+        cwd: &str,
+        timeout: Duration,
+    ) -> Ran {
+        let ctx = &self.scope.ctx;
+        let home = match crate::shell::tool::tool_home(ctx) {
+            Ok(h) => h,
+            Err(e) => return Ran::Error(e.message().to_owned()),
+        };
+        let mut options = match crate::shell::tool::shell_run_options(
+            &self.settings.shell,
+            ctx,
+            None,
+            home.as_ref(),
+            Some(cwd),
+        ) {
+            Ok(o) => o,
+            Err(e) => return Ran::Error(e.message().to_owned()),
+        };
+        options.timeout = Some(timeout);
+        options.abort = Some(Arc::clone(&self.abort));
+        // Only explicit account authority runs shell expressions in a gate.
+        options.unsafe_shell = ctx.account_authority;
+        match self.authorize(&command).await {
+            Ok(d) if d.route == Route::Execute => {}
+            _ => {
+                return Ran::Refused(
+                    "Permission or data-transfer consent changed before verification; command not run".into(),
+                );
+            }
+        }
+        let (cwd, account) = (cwd.to_owned(), ctx.account_authority);
+        let ran = tokio::task::spawn_blocking(move || {
+            crate::environment::exec_in_environment(
+                &environment,
+                "shell",
+                &command,
+                &cwd,
+                options,
+                account,
+            )
+        })
+        .await
+        .unwrap_or_else(|e| Err(ToolError::Failed(e.to_string())));
+        match ran {
+            Ok(r) => Ran::Done(r),
+            Err(e) => Ran::Error(e.message().to_owned()),
+        }
+    }
+}
+
 /// How [`ToolScorerHost::run_command`] ended.
 enum Ran {
     Done(ShellExecResult),
@@ -1124,9 +1220,7 @@ impl ScorerHost for ToolScorerHost {
     fn baseline(&self) -> BoxFuture<'_, ()> {
         async move {
             if let Some(root) = self.tree_root() {
-                self.baseline
-                    .get_or_init(|| snapshot(root.to_owned()))
-                    .await;
+                self.baseline.get_or_init(|| self.snapshot(root)).await;
             }
         }
         .boxed()
@@ -1136,7 +1230,7 @@ impl ScorerHost for ToolScorerHost {
         async move {
             let root = self.tree_root()?;
             let before = self.baseline.get()?.as_ref();
-            let after = snapshot(root.to_owned()).await;
+            let after = self.snapshot(root).await;
             // `countPackages`: a built package may be the deliverable.
             count_changed_files(before, after.as_ref(), true)
         }
@@ -1145,12 +1239,35 @@ impl ScorerHost for ToolScorerHost {
 }
 
 impl ToolScorerHost {
-    /// The measured tree; an SSH environment's is remote (not measured).
+    /// The measured tree.
     fn tree_root(&self) -> Option<&str> {
-        if self.remote() {
-            return None;
-        }
         self.scope.tree_root.as_deref()
+    }
+
+    /// `snapshotWorkspace(root, { context })`: over SSH the remote
+    /// program's walk (same pruning, suffixes and cap). A remote failure
+    /// is no snapshot, so nothing is diffed.
+    // ponytail: Node lets a remote failure throw out of the gate; here it
+    // only withholds the files-touched evidence (the counters still apply).
+    async fn snapshot(&self, root: &str) -> Option<WorkspaceSnapshot> {
+        if !self.remote() {
+            return snapshot(root.to_owned()).await;
+        }
+        let mut args = Map::new();
+        args.insert("path".into(), json!(root));
+        args.insert(
+            "config".into(),
+            crate::workspace_snapshot::snapshot_config(SNAPSHOT_MAX_FILES),
+        );
+        let ctx = self.scope.ctx.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            crate::remote_fs::remote_filesystem_operation("snapshot", &args, &ctx)
+        })
+        .await
+        .ok()?
+        .map_err(|e| tracing::warn!(error = e.message(), "Remote workspace snapshot failed"))
+        .ok()?;
+        crate::workspace_snapshot::from_remote(&answer)
     }
 }
 

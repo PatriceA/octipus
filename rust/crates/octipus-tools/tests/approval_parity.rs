@@ -176,6 +176,7 @@ fn caller(c: &Value) -> (Caller, ToolContext) {
         metadata: serde_json::Map::new(),
         companion_maintenance: None,
         flow: None,
+        environment: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),
