@@ -376,9 +376,6 @@ fn wait_for_removal(name: &str, volumes: &[&str]) {
         );
         std::thread::sleep(Duration::from_millis(250));
     }
-    for v in volumes {
-        assert!(!exists("volume", v), "volume {v} of {name} left behind");
-    }
 }
 
 /// Docker can stop listing a container before its anonymous volume disappears.
@@ -509,9 +506,10 @@ fn detached_gate_survives_caller() {
     kill_group(&mut caller);
     assert!(!dir.join("exit").exists(), "gate finished before the kill");
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // The run's docker cleanup alone took 10-17 s at load average ~80.
+    let deadline = Instant::now() + Duration::from_mins(2);
     while !dir.join("exit").exists() {
-        assert!(Instant::now() < deadline, "no exit status after 30 s");
+        assert!(Instant::now() < deadline, "no exit status after 120 s");
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(

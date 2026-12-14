@@ -28,6 +28,13 @@
 # creates. Cleanup removes only resources with this run's label, and kills
 # only processes in this run's session (process groups a test creates stay
 # in the session), so concurrent runs never touch each other's resources.
+#
+# Temporary storage: the caller's TMPDIR may be removed when the caller
+# exits (a managed shell's private scratch is), long before the run ends.
+# The supervisor creates a short private directory under
+# $OCTIPUS_GATE_TMP_ROOT (default /tmp: outside any Git repository and short
+# enough for Chromium's socket paths), hands it to the command as
+# TMPDIR/TMP/TEMP and removes only that directory when the run ends.
 set -uo pipefail
 
 RUST_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -135,7 +142,18 @@ cleanup_docker() {
 	return "$rc"
 }
 
+# Removes the run's own temporary directory: $2 when the supervisor passes
+# it (its run directory may be gone, e.g. a test's deleted runs dir), else
+# the path recorded at supervisor start.
+remove_tmp() {
+	local tmp=${2-}
+	[ -n "$tmp" ] || tmp=$(cat "$1/tmpdir" 2>/dev/null) || return 0
+	[[ $(basename "$tmp") == ogr.* ]] && rm -rf -- "$tmp"
+	return 0
+}
+
 finish() {
+	remove_tmp "$1" "${4-}"
 	put "$1/state" "$2"
 	put "$1/exit" "$3" # written last: its presence means "done"
 }
@@ -184,9 +202,11 @@ EOF
 }
 
 cmd_supervise() {
-	local id=$1 dir="$RUNS_DIR/$1" argv=() a docker child code signal=
+	local id=$1 dir="$RUNS_DIR/$1" argv=() a docker tmp child code signal=
 	echo $$ >"$dir/supervisor.pid"
 	while IFS= read -r -d '' a; do argv+=("$a"); done <"$dir/argv"
+	tmp=$(mktemp -d "${OCTIPUS_GATE_TMP_ROOT:-/tmp}/ogr.XXXXXX") || { finish "$dir" failed 2; exit 2; }
+	echo "$tmp" >"$dir/tmpdir"
 	docker=$(command -v docker || true)
 	echo "$docker" >"$dir/docker-path"
 	[ -n "$docker" ] && write_shim "$dir"
@@ -195,7 +215,7 @@ cmd_supervise() {
 	trap 'signal=${signal:-HUP}' HUP
 	(
 		cd "$(cat "$dir/cwd")" || exit 2
-		export OCTIPUS_GATE_RUN="$id" OCTIPUS_GATE_REAL_DOCKER="$docker"
+		export OCTIPUS_GATE_RUN="$id" OCTIPUS_GATE_REAL_DOCKER="$docker" TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp"
 		[ -n "$docker" ] && export PATH="$dir/bin:$PATH"
 		exec "${argv[@]}"
 	) >>"$dir/log" 2>&1 </dev/null &
@@ -209,14 +229,14 @@ cmd_supervise() {
 		wait "$child" 2>/dev/null
 		cleanup_docker "$dir"
 		case $signal in INT) code=130 ;; HUP) code=129 ;; *) code=143 ;; esac
-		finish "$dir" interrupted "$code"
+		finish "$dir" interrupted "$code" "$tmp"
 		exit "$code"
 	fi
 	# Normal end: the command may still have left processes (a test's own
 	# process group) or containers (a test killed by nextest's timeout).
 	kill_session $$
 	cleanup_docker "$dir"
-	if [ "$code" -eq 0 ]; then finish "$dir" success 0; else finish "$dir" failed "$code"; fi
+	if [ "$code" -eq 0 ]; then finish "$dir" success 0 "$tmp"; else finish "$dir" failed "$code" "$tmp"; fi
 	exit "$code"
 }
 
@@ -317,5 +337,5 @@ status) shift; cmd_status "$@" ;;
 stop) shift; cmd_stop "$@" ;;
 run) shift; id=$(cmd_start "$@") || exit 2; echo "$id"; cmd_wait "$id" ;;
 _supervise) shift; cmd_supervise "$1" ;;
-*) sed -n '2,28p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '2,35p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
