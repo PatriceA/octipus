@@ -1800,6 +1800,34 @@ pub(crate) async fn feed(
 mod tests {
     use super::*;
 
+    #[test]
+    fn artifact_egress_precheck_defers_address_rules_to_the_pinned_answer() {
+        let policy = serde_json::from_value(json!({
+            "default": "deny",
+            "rules": [{"action": "allow", "cidr": "192.0.2.0/24"}]
+        }))
+        .unwrap();
+        let judge = PolicyJudge::active(policy, "artifacts", "fetch", None)
+            .unwrap()
+            .with_resolver(Box::new(|_| {
+                panic!("guarded fetch already resolved this hop")
+            }));
+        let ctx = octipus_tools::ToolContext::default();
+        let url = "https://source.invalid/feed";
+        assert_eq!(egress_check(Some(&judge), &ctx, url, None), Ok(()));
+        let allowed = ["192.0.2.4".parse().unwrap()];
+        assert_eq!(
+            egress_check(Some(&judge), &ctx, url, Some(&allowed)),
+            Ok(())
+        );
+        let refused = ["198.51.100.4".parse().unwrap()];
+        let mixed = [allowed[0], refused[0]];
+        for addresses in [&refused[..], &mixed[..], &[]] {
+            let err = egress_check(Some(&judge), &ctx, url, Some(addresses)).unwrap_err();
+            assert!(err.contains("source.invalid:443"), "{err}");
+        }
+    }
+
     fn response(status: u16, content_type: Option<&str>, body: &[u8]) -> reqwest::Response {
         let mut builder = axum::http::Response::builder().status(status);
         if let Some(content_type) = content_type {
