@@ -4,6 +4,7 @@ declare module 'mammoth' {
     messages: Array<{ type: 'warning' | 'error'; message: string }>;
   }
   function convertToMarkdown(input: { path: string } | { buffer: Buffer }): Promise<MarkdownResult>;
+  function extractRawText(input: { path: string } | { buffer: Buffer }): Promise<MarkdownResult>;
 }
 
 declare module 'word-extractor' {
