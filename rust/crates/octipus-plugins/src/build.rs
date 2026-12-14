@@ -156,6 +156,16 @@ fn remap_flags(crate_dir: &Path, sdk: &Path, home: Option<&Path>) -> Vec<String>
     flags
 }
 
+/// Keep only what a sandboxed build needs: the submission's build scripts
+/// run under this environment, so never the caller's tokens or secrets.
+fn clear_env(cmd: &mut Command) {
+    cmd.env_clear().envs(
+        ["PATH", "LANG", "LC_ALL"]
+            .into_iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| (k, v))),
+    );
+}
+
 /// [`build`] with [`BuildOptions`].
 ///
 /// # Errors
@@ -169,14 +179,14 @@ pub fn build_with(
     let crate_dir = crate_dir
         .canonicalize()
         .map_err(|e| PluginError::Load(format!("{}: {e}", crate_dir.display())))?;
+    // Absolute: the sandbox runs cargo in another directory, and the returned
+    // path must name the same file for the caller.
+    let target_dir = &std::path::absolute(target_dir)
+        .map_err(|e| PluginError::Load(format!("{}: {e}", target_dir.display())))?;
     let sdk = options.sdk.clone().unwrap_or_else(sdk_dir);
     let home = options.cargo_home.clone().or_else(cargo_home);
     let flags = remap_flags(&crate_dir, &sdk, home.as_deref());
-    let toolchain = if options.sandboxed {
-        Some(toolchain()?)
-    } else {
-        None
-    };
+    let toolchain = options.sandboxed.then(toolchain).transpose()?;
     let cargo = toolchain.as_ref().map_or_else(
         || std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
         |(cargo, _, _)| cargo.clone().into_os_string(),
@@ -209,7 +219,10 @@ pub fn build_with(
         // `\x1f`-separated: a path with a space stays one flag.
         ("CARGO_ENCODED_RUSTFLAGS".to_owned(), flags.join("\u{1f}")),
     ];
-    if let Some(home) = &options.cargo_home {
+    // Sandboxed, the environment is cleared: name the home cargo would default to.
+    if let Some(home) =
+        (options.cargo_home.as_ref()).or(home.as_ref().filter(|_| options.sandboxed))
+    {
         env.push(("CARGO_HOME".into(), home.to_string_lossy().into_owned()));
     }
     // Held until cargo exits: the runner's scratch lives as long as this.
@@ -230,7 +243,7 @@ pub fn build_with(
                     .to_string_lossy()
                     .into_owned(),
             ],
-            extra_read_write: [Some(target_dir.to_path_buf()), home.clone()]
+            extra_read_write: [Some(target_dir.clone()), home.clone()]
                 .into_iter()
                 .flatten()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -245,7 +258,11 @@ pub fn build_with(
     let (program, rest) = argv
         .split_first()
         .ok_or_else(|| PluginError::Load("empty command".into()))?;
-    let out = Command::new(program)
+    let mut cmd = Command::new(program);
+    if toolchain.is_some() {
+        clear_env(&mut cmd);
+    }
+    let out = cmd
         .args(rest)
         .envs(env)
         .env_remove("RUSTFLAGS")
