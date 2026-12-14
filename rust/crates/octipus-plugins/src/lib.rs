@@ -5,13 +5,15 @@
 //! - [`pack`]: content hash and reproducible `.tar.gz` of a package;
 //! - [`build`]: reproducible `wasm32-wasip2` builds of a plugin crate;
 //! - [`testing`]: the testing kit (fake host API, contract check);
-//! - [`authoring`]: `octipus plugin new|validate|pack|test`.
+//! - [`authoring`]: `octipus plugin new|validate|pack|test`;
+//! - [`signing`]: package and registry index signatures, keys, the permissions summary.
 
 pub mod authoring;
 pub mod build;
 mod mcp;
 pub mod pack;
 pub mod package;
+pub mod signing;
 pub mod testing;
 pub mod wasm;
 
