@@ -54,5 +54,7 @@ pub use guards::{
     guard_output, strip_swarm_scaffolding,
 };
 pub use model::ChatModel;
-pub use runner::{Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, UsageSink};
+pub use runner::{
+    Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, ToolExecutor, UsageSink,
+};
 pub use steering::Steering;

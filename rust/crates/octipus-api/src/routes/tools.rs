@@ -175,7 +175,10 @@ fn shell_config(service: &std::collections::HashMap<String, Value>) -> ShellConf
 /// policy (`security.egressPolicy`, judged as tool `shell`) and with the
 /// approved kubeconfigs (`security.cliKubeconfigs`). A policy that does not
 /// parse leaves the group plain; `to_node` hands such installs to Node.
-fn shell(service: &std::collections::HashMap<String, Value>, db: &sqlx::PgPool) -> Shell {
+pub(crate) fn shell(
+    service: &std::collections::HashMap<String, Value>,
+    db: &sqlx::PgPool,
+) -> Shell {
     let mut group =
         Shell::new(shell_config(service)).with_cli_kubeconfigs(cli_kubeconfigs(service));
     // The `octipus` executable is the egress bridge launcher.
