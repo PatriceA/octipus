@@ -213,7 +213,8 @@ check "stopped run tmp removed" bash -c "! test -e \"\$(cat '$d/$a/tmpdir')\""
 # A run whose runs directory is deleted under it (a test's TempDir) still
 # removes its temporary directory.
 gone_runs=$(mktemp -d)
-id=$(OCTIPUS_GATE_RUNS_DIR=$gone_runs start sleep 2)
+# Not in $IDLOG: its runs directory is deleted on purpose (sleep 2 ends anyway).
+id=$(OCTIPUS_GATE_RUNS_DIR=$gone_runs "$GATE" start -- sleep 2)
 for _ in $(seq "$((WAIT_SECS * 5))"); do [ -s "$gone_runs/$id/tmpdir" ] && break; sleep 0.2; done
 gone_tmp=$(cat "$gone_runs/$id/tmpdir")
 rm -rf "$gone_runs"
