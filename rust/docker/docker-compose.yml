@@ -45,7 +45,7 @@ services:
       - META_API_KEY=${META_API_KEY:-}
       - VOYAGE_API_KEY=${VOYAGE_API_KEY:-}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
-      - WORKSPACE_ROOT=/data/workspace
+      - WORKSPACE_PATH=/data/workspace
       - DOCUMENTS_PATH=/data/documents
     volumes:
       - octipus-workspace:/data/workspace

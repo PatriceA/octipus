@@ -3,13 +3,15 @@
 #
 # 1. Start the compose database alone and run the Node backend of this
 #    checkout against it: it migrates and seeds as on every boot; register a
-#    user and save a note through it. Stop Node.
+#    user, save a note and write a workspace file through it. Stop Node and
+#    copy its workspace into the compose workspace volume as uid 1000.
 # 2. Snapshot every table (row count and a digest of all rows).
 # 3. Start the Rust backend image on the same database (its entrypoint runs
 #    migrate + seed, then serves), stop it, snapshot again: every table must
 #    be unchanged.
-# 4. Start it again and read the note back natively with the token Node
-#    issued (same JWT_SECRET).
+# 4. Start it again and read the note and the workspace file back natively
+#    with the token Node issued (same JWT_SECRET); recreate the container and
+#    read the file again (it lives on the volume, not in the container).
 #
 # Containers, networks and volumes are removed on exit.
 #
@@ -20,9 +22,9 @@
 #
 # ponytail: Node runs from this checkout on the host instead of from the Node
 # image (Dockerfile, a 4 GB build): both write the same database volume. The
-# file volumes (/data/workspace, …) are not exercised; the image keeps uid
-# 1000 so Node-written files stay writable. Use the Node image here if a
-# volume-level difference ever matters.
+# workspace Node wrote on the host is copied into the volume as uid 1000, the
+# Node image's `node` user; the other file volumes are not exercised. Use the
+# Node image here if a volume-level difference ever matters.
 set -euo pipefail
 # shellcheck source=install-lib.sh
 source "$(dirname "$0")/install-lib.sh" octipus-upgrade
@@ -34,12 +36,18 @@ check_no_node
 
 log "starting the database of $project"
 compose_up octipus-db
-db_url="postgresql://octipus:octipus@127.0.0.1:$(host_port octipus-db 5432)/octipus"
+db_url=$(host_db_url)
 
 # ---- 1. Node install ----
 node_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 node_api="http://127.0.0.1:$node_port"
-mkdir -p "$work"/{home,data,workspace,documents}
+mkdir -p "$work"/{home,data}
+# No WORKSPACE_PATH/DOCUMENTS_PATH for Node: its first boot would persist them
+# into the settings table (migrateEnvToDb), and that row outranks the Rust
+# image's WORKSPACE_PATH. The Node image sets WORKSPACE_ROOT, which Node does
+# not read, so a real Node install has no such row and uses
+# ~/.octipus/workspace; the same happens here.
+node_ws="$work/home/.octipus/workspace"
 : >"$work/empty.env"
 log "starting Node on $node_api"
 (
@@ -47,7 +55,6 @@ log "starting Node on $node_api"
   exec env -i PATH="$PATH" LANG=C.UTF-8 TZ=UTC HOME="$work/home" ENV_FILE="$work/empty.env" \
     NODE_ENV=production LOG_LEVEL=warn STORAGE_MODE=external DATABASE_URL="$db_url" \
     API_HOST=127.0.0.1 API_PORT="$node_port" DATA_DIR="$work/data" \
-    WORKSPACE_PATH="$work/workspace" DOCUMENTS_PATH="$work/documents" \
     MASTER_KEY="$MASTER_KEY" JWT_SECRET="$JWT_SECRET" SESSION_SECRET="$SESSION_SECRET" \
     setsid "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts"
 ) >"$work/node.log" 2>&1 &
@@ -71,11 +78,19 @@ token=$(sed -n 's/^[Ss]et-[Cc]ookie: session_token=\([^;]*\).*/\1/p' "$work/regi
 marker="upgrade-marker-$$"
 curl -fsS -X POST "$node_api/api/notes" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   -d "{\"title\":\"$marker\",\"body\":\"written by the Node backend\"}" >/dev/null || fail "save note through Node"
-log "ok: Node install has a user and note $marker"
+ws_write="{\"args\":{\"path\":\"$marker.txt\",\"content\":\"$marker\"}}"
+curl -fsS -X POST "$node_api/api/tools/filesystem/tools/write_file/execute" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d "$ws_write" >/dev/null || fail "write workspace file through Node"
+[[ -n "$(find "$node_ws" -name "$marker.txt")" ]] || fail "Node did not write $marker.txt under $node_ws"
+log "ok: Node install has a user, note $marker and workspace file $marker.txt"
 
 kill -TERM -- "-$node_pid"
 for _ in $(seq 1 30); do kill -0 "$node_pid" 2>/dev/null || break; sleep 1; done
 kill -0 "$node_pid" 2>/dev/null && fail "Node did not stop within 30 s"
+
+dc run --rm --no-deps -T --user 1000:1000 -v "$node_ws:/node-workspace:ro" --entrypoint /bin/sh octipus \
+  -c 'cp -a /node-workspace/. /data/workspace/' >"$work/copy.log" 2>&1 \
+  || { cat "$work/copy.log" >&2; fail "copy Node's workspace into the volume"; }
 
 # ---- 2. Snapshot ----
 snapshot() {
@@ -112,4 +127,20 @@ notes=$(curl -fsS "$api/api/notes" -H "Authorization: Bearer $token") || fail "G
 json "any(n['title'] == '$marker' for n in j['notes'])" "$notes" >/dev/null \
   || fail "note $marker missing after the upgrade: $notes"
 log "ok: Rust backend serves Node's note with Node's token"
+
+ws=$(curl -fsS "$api/api/workspace" -H "Authorization: Bearer $token") || fail "GET /api/workspace from the Rust backend"
+json "j['rootPath'].startswith('/data/workspace/')" "$ws" >/dev/null || fail "workspace root is not the volume: $ws"
+read_marker() {
+  local out
+  out=$(curl -fsS -X POST "$api/api/tools/filesystem/tools/read_file/execute" -H "Authorization: Bearer $token" \
+    -H 'Content-Type: application/json' -d "{\"args\":{\"path\":\"$marker.txt\"}}") \
+    || fail "read $marker.txt from the Rust backend ($1)"
+  [[ "$out" == *"$marker"* && "$out" != *'"error"'* ]] || fail "$marker.txt not served $1: $out"
+}
+read_marker "after the upgrade"
+compose_up --force-recreate octipus
+api="http://127.0.0.1:$(host_port octipus 3005)"  # new random host port
+wait_healthy "$api/health"
+read_marker "after recreating the container"
+log "ok: Node's workspace file survives the upgrade and container recreation"
 log "PASS"

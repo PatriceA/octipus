@@ -45,6 +45,11 @@ export OCTIPUS_IMAGE=$image OCTIPUS_API_PORT=0 OCTIPUS_WEB_PORT=0 POSTGRES_PORT=
 export MASTER_KEY=${MASTER_KEY:-$(openssl rand -hex 32)}
 export JWT_SECRET=${JWT_SECRET:-$(openssl rand -hex 32)}
 export SESSION_SECRET=${SESSION_SECRET:-$(openssl rand -hex 32)}
+# The compose file splices POSTGRES_PASSWORD into DATABASE_URL unencoded, so
+# a value that needs percent-encoding would break the backend's URL.
+export POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-octipus}
+[[ "$POSTGRES_PASSWORD" =~ ^[A-Za-z0-9._~-]+$ ]] \
+  || fail "POSTGRES_PASSWORD must be URL-safe (A-Z a-z 0-9 . _ ~ -)"
 
 dc() { docker compose -p "$project" -f "$compose_file" -f "$work/labels.yml" "$@"; }
 
@@ -75,6 +80,9 @@ check_no_node() {
 }
 
 host_port() { dc port "$1" "$2" | sed 's/.*://'; }
+
+# Host-side URL of the compose database, same credentials as the backend's.
+host_db_url() { printf 'postgresql://octipus:%s@127.0.0.1:%s/octipus' "$POSTGRES_PASSWORD" "$(host_port octipus-db 5432)"; }
 
 wait_healthy() {
   local url=$1 i

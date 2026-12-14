@@ -142,6 +142,25 @@ class InstallTests(unittest.TestCase):
                 self.assertFalse(Path(result.stdout).exists())
                 self.assertIn("down -v --remove-orphans", self.call_lines()[-1])
 
+    def test_host_db_url_uses_custom_password(self):
+        self.executable("docker", 'case " $* " in *" port octipus-db 5432 "*) echo 0.0.0.0:54321;; esac\n')
+        result = self.helper("host_db_url", POSTGRES_PASSWORD="Custom-Pass_42")
+        self.assert_code(result, 0)
+        self.assertEqual(result.stdout, "postgresql://octipus:Custom-Pass_42@127.0.0.1:54321/octipus")
+
+    def test_host_db_url_defaults_to_compose_password(self):
+        self.executable("docker", 'case " $* " in *" port octipus-db 5432 "*) echo 0.0.0.0:54321;; esac\n')
+        result = self.helper("host_db_url")
+        self.assertEqual(result.stdout, "postgresql://octipus:octipus@127.0.0.1:54321/octipus")
+
+    def test_password_needing_url_encoding_is_refused(self):
+        for password in ["p@ss", "a/b", "x:y", "with space", "%41"]:
+            with self.subTest(password=password):
+                result = self.helper("echo started", POSTGRES_PASSWORD=password)
+                self.assert_code(result, 1)
+                self.assertIn("must be URL-safe", result.stderr)
+                self.assertNotIn("started", result.stdout)
+
     def test_cleanup_failure_cannot_report_success(self):
         self.executable("docker", "exit 42\n")
         result = self.helper(":")
