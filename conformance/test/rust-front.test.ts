@@ -174,6 +174,36 @@ describe('Rust-front start helper lifecycle', () => {
     } finally { await f.close(); }
   });
 
+  for (const [signal, status] of [['SIGUSR1', 23], ['SIGUSR2', 0]] as const) {
+    it(`preserves embedded front exit ${status} before database readiness (5d990e53)`, { timeout: 10000 }, async () => {
+      const f = fixture(true, true, { embedded: true });
+      try {
+        // No postgres.json exists: Node must never start on this branch.
+        await f.waitFor('front.ready');
+        process.kill(f.ready('front').pid, signal);
+        assert.equal(await f.exited, status);
+        assert.equal(existsSync(join(f.root, 'node.ready')), false);
+        assert.throws(() => process.kill(f.ready('front').pid, 0), { code: 'ESRCH' });
+        await groupGone(f.child.pid as number);
+      } finally { await f.close(); }
+    });
+  }
+
+  it('escalates normal cancellation when children ignore SIGTERM (5d990e53)', { timeout: 30000 }, async () => {
+    // Without a lifeline, stop() itself must enforce shutdown of both children.
+    const f = fixture(true, false, { resist: true, exitMs: 20000 });
+    try {
+      await Promise.all([f.waitFor('node.ready'), f.waitFor('front.ready')]);
+      f.child.kill('SIGTERM');
+      assert.equal(await f.exited, 143);
+      for (const role of ['node', 'front']) {
+        assert.equal(readFileSync(join(f.root, `${role}.ignored`), 'utf8'), 'SIGTERM');
+        assert.throws(() => process.kill(f.ready(role).pid, 0), { code: 'ESRCH' });
+      }
+      await groupGone(f.child.pid as number);
+    } finally { await f.close(); }
+  });
+
   it('kills SIGTERM-resistant children when the lifeline closes (5d990e53)', { timeout: 30000 }, async () => {
     // The watcher's SIGTERM is ignored; its group SIGKILL 10 s later ends children and script.
     const f = fixture(true, true, { resist: true, exitMs: 20000 });
