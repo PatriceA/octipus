@@ -215,3 +215,113 @@ for the CLI-agent parity tests.
 
 After the run, `docker ps -a --filter label=octipus.lane=$OCTIPUS_LANE_ID` and
 `docker ps -a --filter label=octipus-rust-test=1` list no container.
+
+## Testing stage — 2026-12-14
+
+Added five public-API integration regressions in
+`rust/crates/octipus-plugins/tests/check_build.rs`, committed as
+`8fd31b1eac68c07a93224e3695859388cb5db3d9` (143df253):
+
+- Reject missing/non-wasm runtime and missing, non-string, empty, wrong-case
+  or wrong-extension entry before creating a build target.
+- Reject each missing required input independently.
+- Rebuild a nested entry through paths containing spaces, with an explicit
+  SDK, without changing any submitted source, lockfile or component bytes.
+- Detect changed source against a stale shipped component without replacing
+  it; check the returned SHA-256 shape.
+- Preserve the submitted tree after a compiler error.
+
+Happy paths, invalid inputs, boundaries and failure paths use isolated
+`tempfile` trees. The source-change case also records rebuild time, with no
+timing threshold: one observed rebuild took 10.722518485 s for a 130429-byte
+component, under concurrent gate load. This is diagnostic timing, not a
+performance guarantee. No product code or dependencies changed.
+
+| Absorbed item | Testing result | Evidence / remaining owner |
+|---|---|---|
+| 143df253 P7 | Local acceptance passes | Store 123/123; all 8 rebuild tests pass in the workspace gate; tampered component rejected by store test and CI-build test. Both store main checkouts remain clean. |
+| ee70de85 P8 | CLI flow passes; backend flow remains handed over | Store suite exercises submit/check, sandboxed rebuild, sign/index, download/hash/unpack/signature verification and installed component tool calls. HTTP backend install/tool execution remains owned by pending `2318598d`, as already recorded above. |
+
+The store remains on local `rust-plugins` at
+`8a317839fd11662de022aca14ba22dc44a889ac0`; no store files were changed by
+Testing. Its `OCTIPUS_REF` remains the local Rust CLI commit `ee91673c`.
+Local tests use the documented scratch source, not a proof of hosted CI
+availability. Upstream availability remains with `bba0f02f`; no outward
+action was taken. Plugin route groups remain proxied; native registry and
+conformance baselines are unchanged. No new C7 product defect was established.
+
+## Gate record (Testing)
+
+Tested source HEAD: `8fd31b1eac68c07a93224e3695859388cb5db3d9`.
+Only this handoff changes afterwards. Commands below run from the lane's
+`rust/` unless another cwd is stated.
+
+| Command | Exit | Actual evidence |
+|---|---:|---|
+| `cargo nextest run -p octipus-plugins --test check_build --test authoring_edges` (before additions) | 0 | 16 run, 16 passed |
+| Same command (after additions) | 0 | 21 run, 21 passed |
+| `cargo nextest run -p octipus-plugins --test check_build --success-output immediate source_change_is_detected_without_replacing_the_submitted_component` | 0 | 1 passed, 7 filtered/skipped; benchmark above |
+| `cargo nextest run -p octipus-tools --test filesystem_parity` | 0 | 7 run, 7 passed with default command temp storage |
+| `cargo fmt --all` | 0 | Formatted added tests |
+| `cargo fmt --all --check` | 0 | No output; repeated checks also exited 0 |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | Finished dev profile; before/after source commit |
+| `cargo deny check` | 0 | advisories ok, bans ok, licenses ok, sources ok; before/after source commit |
+| `cargo nextest run --workspace --no-fail-fast` via managed background `scripts/gate-run.sh run`, run `20261214T074119Z-1878831-12379` | 0 | **2561 tests run: 2561 passed (3 slow), 45 skipped**, 685.666 s; cleanup **ok** |
+| `npm test` (`conformance/`) | 0 | 480 tests: 479 passed, 0 failed, 1 todo; known `qa-audit-labels` ceiling remains explicit |
+| `npm run lint` (`conformance/`) | 0 | Checked 110 files, no fixes |
+| `npm run typecheck` (`conformance/`) | 0 | tsc completed |
+| `npm run coverage` (`conformance/`) | 0 | HTTP 712/797 (89.3%); WS client 26/26, server 24/24; MCP 88/88; native-group gate passed |
+| Store command below | 0 | **123 tests, 123 passed, 0 failed**, 428901.833 ms; run `20261214T070455Z-742361-30598`, cleanup **ok** |
+
+Exact store command launched through `scripts/gate-run.sh start --`:
+
+```sh
+env PATH=/home/patrice/.octipus/wt/tools/node-v24.22.2-linux-x64/bin:/home/patrice/.cargo/bin:/usr/local/bin:/usr/bin:/bin TMPDIR=/home/patrice/.octipus/wt/tmp OCTIPUS_SOURCE=/home/patrice/.octipus/wt/octsrc npm --prefix /home/patrice/.octipus/wt/rp test
+```
+
+Rust line/branch coverage was not collected. Conformance coverage measures
+contract operations. No fresh full Node/Rust conformance compare or full-stack
+web E2E was run for these test-only additions; neither is claimed here.
+
+### Earlier attempts and runner recovery
+
+Retained logs under `rust/target/gate-runs/` preserve unsuccessful attempts:
+
+| Run | Command / outcome | Retained exit | Cleanup |
+|---|---|---:|---|
+| `20261214T070441Z-722581-25569` | Default workspace nextest; deliberately stopped before final test additions | 143 | ok |
+| `20261214T070719Z-776643-20816` | Default workspace nextest detached from short-lived launcher; inherited temp directory disappeared: `No such file or directory` | 143 (stopped) | ok |
+| `20261214T071024Z-949924-7689` | Same command; shell tool's environment handling replaced requested TMPDIR, same missing-directory error | 143 (stopped) | ok |
+| `20261214T071132Z-1010092-25109` | Workspace nextest with the long scratch environment specified below; Chromium reported `Socket path too long` | 143 (stopped) | ok |
+| `20261214T072059Z-1512723-6482` | Workspace nextest through `env TMPDIR=/home/patrice/.octipus/wt/q7.c0LYBw TEMP=/home/patrice/.octipus/wt/q7.c0LYBw TMP=/home/patrice/.octipus/wt/q7.c0LYBw` | 100: 2559 passed, 2 filesystem parity failures, 45 skipped | ok |
+
+The two completed-run failures were `filesystem_parity::rust_matches_node`
+and `rust_matches_the_recorded_fixture`: writes to `abs.txt` used the workspace
+root instead of the fixture's recorded session output directory when scratch
+lived beneath the project path. Both passed with the default command temp
+storage, first in the focused 7-test run, then in the complete green run.
+The final invocation used `shell__run_background` with
+`scripts/gate-run.sh run`: its waiting parent kept default command temp storage
+alive through gate completion. Wait status 124 meant still running, not a
+test exit. No fixtures or product behavior were changed to accommodate probes.
+
+Exact long-scratch command launched through `scripts/gate-run.sh start --`:
+
+```sh
+env TMPDIR=/home/patrice/.octipus/worktrees/lane-cad426ae-b5202611/rust/target/c7-qa-tmp TEMP=/home/patrice/.octipus/worktrees/lane-cad426ae-b5202611/rust/target/c7-qa-tmp TMP=/home/patrice/.octipus/worktrees/lane-cad426ae-b5202611/rust/target/c7-qa-tmp cargo nextest run --workspace --no-fail-fast
+```
+
+### Cleanup and parked follow-up
+
+Final gate reports `cleanup=ok`. Explicit Docker inventories for its run label
+and `octipus.lane=$OCTIPUS_LANE_ID` were empty (commands exited 0). A `/proc`
+scan of executable, cwd and path arguments found no remaining process referring
+to this worktree (`[]`, exit 0). Both store main checkouts and `rust-plugins`
+worktree had empty `git status --porcelain=v1`. Testing's two private scratch
+directories above were removed; retained gate logs remain ignored evidence.
+
+Parked with existing gate-temp owner `85dff10f`: document/enforce managed
+background lifetime for command-scoped temp directories in
+`rust/scripts/gate-run.sh`. Avoid project-local temp storage for parity tests
+whose expected behavior depends on ordinary system-temp paths. No new plan
+item is needed.
