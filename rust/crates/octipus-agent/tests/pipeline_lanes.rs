@@ -3772,3 +3772,113 @@ async fn companion_reservation_rechecks_live_ownership_and_scope() {
     );
     companion_stage::release(&pool, &id).await.unwrap();
 }
+
+/// Legacy JSON numbers are floored and clamped once. Invalid JSON shapes
+/// must leave the column intact and must still lose the legacy key.
+#[tokio::test]
+async fn qa_legacy_lane_count_boundaries_and_invalid_shapes() {
+    let (_pg, pool) = migrated().await;
+    for (legacy, expected) in [
+        (json!(-100), 1),
+        (json!(0), 1),
+        (json!(1.99), 1),
+        (json!(2.99), 2),
+        (json!(32), 32),
+        (json!(1e30), 32),
+        (json!("3"), 1),
+        (Value::Null, 1),
+        (json!(false), 1),
+        (json!([]), 1),
+        (json!({ "value": 3 }), 1),
+    ] {
+        let (_dir, git) = repo();
+        let (_manager, id) = walk(
+            &pool,
+            git,
+            vec![item("A", lane(&["a.txt"]))],
+            json!({ "legacyMaxParallelItems": legacy }),
+            &["Implement", "QA"],
+        )
+        .await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "legacy={legacy}: {}", o.summary);
+        let column: i32 =
+            sqlx::query_scalar("SELECT max_parallel_items FROM pipelines WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(column, expected, "legacy={legacy}");
+        assert!(o.meta.get("maxParallelItems").is_none(), "legacy={legacy}");
+        assert_eq!(o.items["A"], "done", "legacy={legacy}");
+    }
+}
+
+/// A stale metadata lane map cannot suppress real plan items or be
+/// overwritten as lanes transition through running, gating and done.
+#[tokio::test]
+async fn qa_lane_column_ignores_stale_metadata_lane_map() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let stale = json!({
+        "A": { "state": "done", "mergeState": "merged", "serial": true },
+        "orphan": { "state": "running", "walk": { "invalid": true } }
+    });
+    let (manager, id) = walk(
+        &pool,
+        git,
+        vec![item("A", lane(&["a.txt"])), item("B", lane(&["b.txt"]))],
+        json!({ "maxParallelItems": 2, "lanes": stale }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.meta["lanes"], stale);
+    for title in ["A", "B"] {
+        assert!(o.history.contains(&format!("started:{title}")));
+        assert!(o.history.contains(&format!("merged:{title}")));
+        let lane = &o.lanes[title];
+        assert_eq!(lane["state"], "done");
+        assert_eq!(lane["mergeState"], "merged");
+        assert!(lane["updatedAt"].is_string());
+        assert!(lane.get("walk").is_none());
+        assert!(lane.get("queueReason").is_none());
+        assert_eq!(
+            manager.effects().log.lock().unwrap().implement_inputs[title].len(),
+            1
+        );
+    }
+}
+
+/// Observational scheduling benchmark: deterministic inputs and checksum,
+/// with no machine-speed threshold that could make CI flaky.
+#[test]
+fn qa_overlap_table_benchmark() {
+    use octipus_agent::pipeline_lanes::touches_overlap;
+    let table: Value =
+        serde_json::from_str(&std::fs::read_to_string(touches_fixture()).unwrap()).unwrap();
+    let pairs = table["overlap"].as_array().unwrap();
+    let expected = pairs
+        .iter()
+        .filter(|v| v["overlap"].as_bool().unwrap_or(true))
+        .count();
+    let start = Instant::now();
+    for _ in 0..5 {
+        let actual = pairs
+            .iter()
+            .filter(|v| {
+                touches_overlap(
+                    std::hint::black_box(v["a"].as_str().unwrap()),
+                    std::hint::black_box(v["b"].as_str().unwrap()),
+                )
+            })
+            .count();
+        assert_eq!(actual, expected);
+    }
+    eprintln!(
+        "{} overlap checks: {:?} (observational)",
+        pairs.len() * 5,
+        start.elapsed()
+    );
+}
