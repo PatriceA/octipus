@@ -448,3 +448,100 @@ fn policy_reads_the_profile() {
     assert_eq!(none.source(), "execution-environment:e2:undefined");
     assert!(!none.account && !none.approval_automatic && !none.ssh);
 }
+
+/// Persisted JSON must not turn strings, numbers or containers into grants.
+#[test]
+fn policy_flags_require_exact_values() {
+    for invalid in [
+        Value::Null,
+        json!(false),
+        json!(1),
+        json!("true"),
+        json!([]),
+        json!({}),
+    ] {
+        let p = EnvironmentPolicy::from_profile(&json!({
+            "network": invalid, "allowDataTransfer": invalid, "hostServices": invalid,
+            "authority": invalid, "approval": invalid, "backend": invalid,
+        }));
+        assert!(
+            !p.network
+                && !p.allow_data_transfer
+                && !p.host_services
+                && !p.account
+                && !p.approval_automatic
+                && !p.ssh,
+            "malformed policy granted authority: {invalid}"
+        );
+    }
+    for invalid in [Value::Null, json!([]), json!("automatic")] {
+        let p = EnvironmentPolicy::from_profile(&invalid);
+        assert!(!p.account && !p.approval_automatic && !p.network && !p.host_services);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn environment_grants_preserve_denials_and_require_both_flow_consents() {
+    let (_pg, _url, db) = common::start_pg().await;
+    for network in [false, true] {
+        for transfer in [false, true] {
+            let policy = env(|e| {
+                e.account = true;
+                e.approval_automatic = true;
+                e.network = network;
+                e.allow_data_transfer = transfer;
+            });
+            let c = caller(true, S1, policy);
+            let flow = route(&db, &c, "write", Level::Ask, Some("flow-guard")).await;
+            assert_eq!(
+                flow.0,
+                if network && transfer {
+                    Route::Execute
+                } else {
+                    Route::AskHuman
+                },
+                "network={network}, allowDataTransfer={transfer}"
+            );
+            for source in ["rule", "stored", "flow-guard", "space-role"] {
+                let denied = route(&db, &c, "write", Level::Deny, Some(source)).await;
+                assert_eq!((denied.0, denied.1), (Route::Deny, Level::Deny), "{source}");
+                assert_eq!(denied.3.as_deref(), Some(source));
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_dev_host_access_does_not_override_explicit_denial() {
+    let (_pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, preferences) VALUES ($1::uuid, 'u1', '{}')")
+        .bind(U1)
+        .execute(&db)
+        .await
+        .unwrap();
+    let tool = probe(
+        "plugin-dev",
+        &[("read", Level::Allow), ("write", Level::Deny)],
+    );
+    for ssh in [false, true] {
+        for host_services in [false, true] {
+            let policy = env(|e| {
+                e.ssh = ssh;
+                e.host_services = host_services;
+                e.background = "automatic".into();
+            });
+            let c = caller(false, "", policy);
+            let out = run(&db, &tool, "read", &c).await;
+            assert_eq!(
+                out.is_ok(),
+                !ssh && host_services,
+                "ssh={ssh}, hostServices={host_services}: {out:?}"
+            );
+            assert!(matches!(
+                run(&db, &tool, "write", &c).await,
+                Err(DispatchError::NotExecuted(_))
+            ));
+        }
+    }
+    assert_eq!(tool.calls.load(Ordering::SeqCst), 1);
+}

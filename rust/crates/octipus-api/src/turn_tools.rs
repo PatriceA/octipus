@@ -248,29 +248,6 @@ fn judge(
     policy.and_then(|p| egress_policy::judge(p, tool, path, Some(db.clone())))
 }
 
-/// Whether `security.executionEnvironments` holds an entry for this
-/// account and workspace (`executionEnvironmentFor`'s candidates). A value
-/// that is not a list counts as one.
-// ponytail: any candidate refuses, selected or not; port the selection and
-// its vault bindings to run tools in the environment instead.
-fn environment_in_scope(
-    service: &std::collections::HashMap<String, Value>,
-    user_id: &str,
-    workspace_id: Option<&str>,
-) -> bool {
-    match service.get("security.executionEnvironments") {
-        None | Some(Value::Null) => false,
-        Some(Value::Array(entries)) => entries.iter().any(|e| {
-            e.get("userId").and_then(Value::as_str) == Some(user_id)
-                && match e.get("workspaceId") {
-                    None | Some(Value::Null) => true,
-                    Some(w) => w.as_str().is_some() && w.as_str() == workspace_id,
-                }
-        }),
-        Some(_) => true,
-    }
-}
-
 /// The turn's tool executor.
 ///
 /// # Errors
@@ -287,12 +264,9 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
         .await
         .ok_or("settings unavailable")?;
     let service = &settings.service;
-    // Node runs a turn's tools in its selected execution environment and
-    // through extension hooks (fail closed); neither runs natively yet, so
-    // such an install refuses the calls rather than run them on the host.
-    let refusal = if environment_in_scope(service, &turn.user_id, turn.workspace_id.as_deref()) {
-        Some("this account has execution environments, which native turns do not run in yet")
-    } else if crate::routes::tools::node_hooks(native, service).await {
+    // Execution environments are resolved by Tools::environment on
+    // every call. JavaScript extension hooks still require Node.
+    let refusal = if crate::routes::tools::node_hooks(native, service).await {
         Some("extension hooks guard this install's tools, and native turns do not run them yet")
     } else {
         None
