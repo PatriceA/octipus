@@ -781,6 +781,26 @@ impl EgressJudge for PolicyJudge {
         (!decision.allowed).then_some(decision).and_then(deny)
     }
 
+    fn refuses_hop(
+        &self,
+        ctx: &ToolContext,
+        target: &EgressTarget,
+        resolved: Option<&[String]>,
+    ) -> Option<Denial> {
+        let subject = Self::subject(self.tool, ctx);
+        let mut decision = evaluate_egress(&self.policy, &subject, target, resolved);
+        // A provisional answer passes the precheck only (`precheckEgressName`);
+        // with the addresses known it is a refusal (`enforceEgress`).
+        if decision.provisional && resolved.is_some() {
+            decision.allowed = false;
+            decision.rule = "its addresses are not known, and an address rule applies".into();
+        }
+        (!decision.allowed).then_some(Denial {
+            host: decision.host,
+            rule: decision.rule,
+        })
+    }
+
     fn role(&self, ctx: &ToolContext) -> Option<String> {
         Some(ctx.role.clone()).filter(|r| !r.is_empty())
     }
@@ -846,6 +866,42 @@ impl EgressJudge for PolicyJudge {
             }
         });
     }
+}
+
+/// One hop of a guarded fetch inside a tool call (`precheckEgressUrl` with
+/// `resolved` `None`, `enforceEgressForUrl` with the vetted addresses in
+/// `fetchGuarded`): `Err` with the refusal message, logged and audited, when
+/// the policy refuses the URL's host. Pass it as the
+/// [`octipus_models::ssrf::HopCheck`] so every redirect hop is judged too.
+///
+/// # Errors
+/// The `EgressDeniedError` message.
+pub(crate) fn hop_refusal(
+    judge: &dyn crate::git::EgressJudge,
+    ctx: &ToolContext,
+    tool: &str,
+    url: &str,
+    resolved: Option<&[std::net::IpAddr]>,
+) -> Result<(), String> {
+    let Some(target) = crate::browser::egress_target_of(url) else {
+        return Ok(());
+    };
+    let resolved: Option<Vec<String>> =
+        resolved.map(|a| a.iter().map(ToString::to_string).collect());
+    judge
+        .refuses_hop(ctx, &target, resolved.as_deref())
+        .map_or(Ok(()), |d| {
+            let err = crate::git::egress_denied(
+                judge,
+                ctx,
+                tool,
+                &d.host,
+                target.port,
+                target.scheme,
+                &d.rule,
+            );
+            Err(err.message().to_owned())
+        })
 }
 
 /// `reportEgressDenial`'s details: host, port, scheme, tool, role, rule and
@@ -919,6 +975,93 @@ mod tests {
             port: 443,
             scheme: "https",
         }
+    }
+
+    /// A guarded-fetch hop (image downloads, linked schemas): a refused host
+    /// is reported once with the denial message; allowed hosts and URLs that
+    /// are not http(s) pass without a report.
+    #[test]
+    fn hop_refusal_reports_a_refused_host_and_passes_the_rest() {
+        use std::sync::Mutex;
+        struct Recorder(Mutex<Vec<String>>, PolicyJudge);
+        impl EgressJudge for Recorder {
+            fn refuses(&self, ctx: &ToolContext, t: &EgressTarget) -> Option<Denial> {
+                self.1.refuses(ctx, t)
+            }
+            fn refuses_hop(
+                &self,
+                ctx: &ToolContext,
+                t: &EgressTarget,
+                resolved: Option<&[String]>,
+            ) -> Option<Denial> {
+                self.1.refuses_hop(ctx, t, resolved)
+            }
+            fn report(&self, _: &ToolContext, tool: &str, host: &str, port: u32, _: &str, _: &str) {
+                self.0.lock().unwrap().push(format!("{tool} {host}:{port}"));
+            }
+        }
+        let policy: EgressPolicy = serde_json::from_value(
+            json!({ "rules": [{ "action": "deny", "host": "cdn.denied.example" }] }),
+        )
+        .unwrap();
+        let judge = Recorder(
+            Mutex::new(Vec::new()),
+            PolicyJudge::active(policy, "imagegen", "fetch", None)
+                .unwrap()
+                .with_resolver(Box::new(|_| Some(vec!["93.184.216.34".into()]))),
+        );
+        let ctx = ToolContext::default();
+        let err = hop_refusal(
+            &judge,
+            &ctx,
+            "imagegen",
+            "https://cdn.denied.example/a.png",
+            None,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("Network access to cdn.denied.example:443 (https) is denied by the operator's egress policy for tool imagegen"), "{err}");
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", "https://ok.example/a.png", None),
+            Ok(())
+        );
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", "data:image/png;base64,AA", None),
+            Ok(())
+        );
+        assert_eq!(
+            *judge.0.lock().unwrap(),
+            ["imagegen cdn.denied.example:443"]
+        );
+    }
+
+    /// Review finding (C1bc): a guarded-fetch hop is judged on the vetted
+    /// addresses it is pinned to, not on another lookup of the judge's own.
+    /// The judge's resolver answers an allowed address; the pinned address is
+    /// in a denied range, so the hop is refused. The precheck (no addresses)
+    /// lets a provisional name pass, then the pinned answer decides.
+    #[test]
+    fn hop_refusal_judges_the_pinned_addresses_not_a_second_lookup() {
+        let policy: EgressPolicy = serde_json::from_value(json!({
+            "default": "deny",
+            "rules": [{ "action": "allow", "cidr": "93.184.216.0/24" }],
+        }))
+        .unwrap();
+        let judge = PolicyJudge::active(policy, "imagegen", "fetch", None)
+            .unwrap()
+            .with_resolver(Box::new(|_| Some(vec!["93.184.216.34".into()])));
+        let ctx = ToolContext::default();
+        let url = "https://img.rebind.example/a.png";
+        let allowed: [std::net::IpAddr; 1] = ["93.184.216.34".parse().unwrap()];
+        let other: [std::net::IpAddr; 1] = ["203.0.114.9".parse().unwrap()];
+        assert_eq!(hop_refusal(&judge, &ctx, "imagegen", url, None), Ok(()));
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", url, Some(&allowed)),
+            Ok(())
+        );
+        let err = hop_refusal(&judge, &ctx, "imagegen", url, Some(&other)).unwrap_err();
+        assert!(err.contains("img.rebind.example:443"), "{err}");
+        // The name-only `refuses` path (git, browser) still resolves itself.
+        assert!(judge.refuses(&ctx, &https("img.rebind.example")).is_none());
     }
 
     #[test]

@@ -116,14 +116,3 @@ pub async fn cancel_waits(db: &PgPool, agent_id: &str) -> Result<u64, sqlx::Erro
     .await?;
     Ok(done.rows_affected())
 }
-
-/// Node grants a call with a run permission profile (`rememberRunDecision`,
-/// pipeline stage approvals) only for a pipeline caller; those grants are
-/// not native, so such a caller is not prompted here (refuses, never allows).
-#[must_use]
-pub fn promptable(caller: &Caller) -> bool {
-    !caller
-        .metadata
-        .get("pipelineId")
-        .is_some_and(Value::is_string)
-}

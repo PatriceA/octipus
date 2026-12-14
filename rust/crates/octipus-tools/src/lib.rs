@@ -43,6 +43,8 @@ pub mod product_docs;
 pub mod profiles;
 pub mod recovery;
 pub mod repos;
+pub mod run_grants;
+pub mod run_profile;
 pub mod scheduling;
 pub mod scorers;
 pub mod session_level;
@@ -72,7 +74,10 @@ pub use git::Git;
 pub use github::Github;
 pub use google_workspace::GoogleWorkspace;
 pub use imagegen::ImageGen;
-pub use knowledge::{Knowledge, QueryEmbedding};
+pub use knowledge::{
+    BatchEmbedding, FileIndexer, Knowledge, QueryEmbedding, RelevanceDecision, RepoList, Summarize,
+    VisibleRepo,
+};
 pub use mail::Mail;
 pub use microsoft365::Microsoft365;
 pub use monitor::Monitor;
@@ -140,6 +145,13 @@ pub struct ToolContext {
     /// call is judged by the egress policy under each of them as well as
     /// under [`Self::role`]. Fill it with [`egress_role_chain`].
     pub egress_role_chain: Vec<String>,
+    /// `trigger === 'remote'`: a turn started by a remote (federated) caller.
+    pub remote_trigger: bool,
+    /// `audienceFederated`: the turn's audience includes a federated peer.
+    pub audience_federated: bool,
+    /// `authorizationSource`: what authorized this call (`approval:<id>`,
+    /// `rule`, `execution-environment:<id>`, …); set by the dispatcher.
+    pub authorization_source: Option<String>,
 }
 
 /// `egressRoleChain`: the ancestors' roles under the context metadata's
@@ -226,6 +238,16 @@ pub trait ToolGroup: Send + Sync {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError>;
+    /// `effectiveProfileCall`'s arguments: the call as a run permission
+    /// profile and a run-wide grant see it (the shell resolves its `cwd`).
+    fn profile_args(
+        &self,
+        _name: &str,
+        args: &Map<String, Value>,
+        _ctx: &ToolContext,
+    ) -> Map<String, Value> {
+        args.clone()
+    }
 }
 
 /// `createParameterSchema`: `(name, type, description, required, default)`.

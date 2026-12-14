@@ -822,11 +822,22 @@ impl ToolScorerHost {
                 };
             }
         }
+        // `effectiveProfileCall`: the scorer runs in the workspace root.
+        let mut scoped_args = args.clone();
+        if let Some(root) = &self.scope.workspace_root {
+            scoped_args.insert("cwd".into(), json!(root));
+        }
+        let call = crate::middleware::ApprovalCall {
+            tool_id: "shell".into(),
+            action: action.into(),
+            tool_name: Some("run".into()),
+            args: Some(args),
+            scoped_args,
+        };
         route_approval(
             &self.db,
             caller,
-            "shell",
-            action,
+            &call,
             check.level,
             check.reason,
             check.source,

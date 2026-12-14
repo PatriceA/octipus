@@ -13513,6 +13513,175 @@ async fn dark_task_writes_8f_space_note_writes_call_node_as_the_caller() {
     pool.close().await;
 }
 
+/// The tasks tool's `todos_from_note` in a space whose notes this front's
+/// hub owns: a commenter is refused, a `direct` space marks the lines
+/// through the hub, a `suggest` space only links the note
+/// (`makeTodosFromNote` with `markLines: false`); while Node's hub owns the
+/// space's notes, Node answers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One ordered sequence of modes on the same note.
+async fn dark_space_todos_from_note_marks_through_the_hub_or_links_when_suggesting() {
+    use octipus_tools::environment::SpaceRun;
+    use octipus_tools::{ToolContext, ToolError, ToolGroup};
+    const NOTE: &str = "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4";
+    let body = "# Plan\n- [ ] call ann\n- [x] filed\nprose\n";
+    let (_pg, pool) = start().await;
+    let (w, front) = dark_world(
+        pool.clone(),
+        &["tasks", "gateway", "spaces", "rooms", "notes"],
+    );
+    seed(&w).await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES ('{SPACE}', '{BOB}', 'commenter', NULL);
+         UPDATE workspaces SET agent_edit_mode = 'direct' WHERE id = '{SPACE}';
+         INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+           ('{NOTE}', '{BOB}', '{SPACE}', 'plan', 'Plan', '{body}', '{sha}');",
+        sha = octipus_collab::hub::sha256(body),
+    ))
+    .await;
+    let call = |state: Arc<AppState>, user: &str, args: Value| {
+        let group: Arc<dyn ToolGroup> =
+            Arc::new(octipus_api::Tasks::new(pool.clone()).with_state(state));
+        let ctx = ToolContext {
+            agent_id: "agent-1".into(),
+            user_id: user.into(),
+            role: "general".into(),
+            in_space: true,
+            workspace_id: Some(SPACE.into()),
+            space: Some(SpaceRun {
+                workspace_id: SPACE.into(),
+                may_write: true,
+                ..SpaceRun::default()
+            }),
+            ..ToolContext::default()
+        };
+        let args = args.as_object().cloned().unwrap();
+        tokio::task::spawn_blocking(move || {
+            octipus_tools::call(group.as_ref(), "todos_from_note", &args, &ctx)
+        })
+    };
+    let made = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!(
+                "SELECT coalesce(string_agg(t.title || ':' || t.status || ':' || t.workspace_id || ':' || coalesce(l.anchor, '-'), ',' ORDER BY t.title), '')
+                   FROM tasks t JOIN task_note_links l ON l.task_id = t.id WHERE l.note_id = '{NOTE}'"
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let stored = || {
+        let w = &w;
+        async move {
+            w.scalar(&format!("SELECT body FROM notes WHERE id = '{NOTE}'"))
+                .await
+                .unwrap()
+        }
+    };
+
+    // A commenter may not write: refused before the note is read.
+    let refused = call(Arc::clone(&front), BOB, json!({ "noteId": NOTE }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(&refused, Err(ToolError::Failed(m)) if m.contains("commenter")),
+        "{refused:?}"
+    );
+    assert_eq!(made().await, "");
+    // A note the space does not hold (or no id) is not found.
+    for missing in [json!("nope"), json!(SPACE)] {
+        let answer = call(Arc::clone(&front), ALICE, json!({ "noteId": missing }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(answer, json!({ "error": "Note not found" }));
+    }
+
+    // Direct: the open line becomes a space to-do, its line marked through the hub.
+    let answer = call(Arc::clone(&front), ALICE, json!({ "noteId": NOTE }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            &answer["created"],
+            &answer["linesMarked"],
+            answer.get("notice")
+        ),
+        (&json!(1), &json!(true), None),
+        "{answer}"
+    );
+    assert_eq!(answer["tasks"][0]["title"], "call ann");
+    let anchor = w
+        .scalar(&format!(
+            "SELECT anchor FROM task_note_links WHERE note_id = '{NOTE}'"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(made().await, format!("call ann:open:{SPACE}:{anchor}"));
+    assert_eq!(
+        stored().await,
+        format!("# Plan\n- [ ] call ann ^todo-{anchor}\n- [x] filed\nprose\n")
+    );
+    // Again: the marked line is a to-do already, the ticked one is not asked for.
+    let again = call(Arc::clone(&front), ALICE, json!({ "noteId": NOTE }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        again,
+        json!({ "created": 0, "tasks": [], "linesMarked": true })
+    );
+
+    // Suggest: the asked-for ticked line becomes a done to-do, linked unmarked.
+    w.exec(&format!(
+        "UPDATE workspaces SET agent_edit_mode = 'suggest' WHERE id = '{SPACE}'"
+    ))
+    .await;
+    let before = stored().await;
+    let answer = call(
+        Arc::clone(&front),
+        ALICE,
+        json!({ "noteId": NOTE, "lines": [2] }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (
+            &answer["created"],
+            &answer["linesMarked"],
+            &answer["notice"]
+        ),
+        (
+            &json!(1),
+            &json!(false),
+            &json!("The note's lines were not marked: the note takes changes as proposals here")
+        ),
+        "{answer}"
+    );
+    assert_eq!(
+        made().await,
+        format!("call ann:open:{SPACE}:{anchor},filed:done:{SPACE}:-")
+    );
+    assert_eq!(stored().await, before);
+
+    // Node's hub owns the space's notes: Node answers, nothing is written.
+    let (_, node_front) = dark_world(pool.clone(), &["tasks"]);
+    let handed = call(node_front, ALICE, json!({ "noteId": NOTE, "lines": [1] }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(handed, Err(ToolError::NotExecuted(_))),
+        "{handed:?}"
+    );
+    assert_eq!(
+        made().await,
+        format!("call ann:open:{SPACE}:{anchor},filed:done:{SPACE}:-")
+    );
+}
+
 /// A space to-do made from a note line, with this front's live document hub
 /// (`notes` and `gateway` dark, 3j-3b-8f): its status reaches its line
 /// natively (`syncNoteLines` → `writeNoteBody` with `mirror`). A closed note

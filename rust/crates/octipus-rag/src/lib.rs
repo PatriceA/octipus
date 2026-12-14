@@ -24,8 +24,8 @@ pub use chunker::{
 };
 pub use index::{
     ABSTRACT_SYSTEM_PROMPT, AncestorHeading, EmbeddingModel, IndexRequest, Indexed, KnowledgeOwner,
-    Structural, ancestor_headings, embed_prefix_tag, generate_abstracts, has_readable_rows,
-    index_text, sha256_hex, store,
+    Structural, ancestor_headings, delete_by_source, embed_prefix_tag, generate_abstracts,
+    has_readable_rows, index_text, sha256_hex, store,
 };
 
 pub use scope::{

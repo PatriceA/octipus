@@ -21,8 +21,10 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
+use octipus_tools::egress_policy::{self, EgressPolicy};
 use octipus_tools::middleware::{Caller, DispatchError, dispatch};
 use octipus_tools::permissions::Rules;
+use octipus_tools::shell::kubeconfig::CliKubeconfig;
 use octipus_tools::shell::sandbox::{CliRuntime, SandboxMode};
 use octipus_tools::{Filesystem, Shell, ShellConfig, ToolContext, ToolGroup, WorkspaceConfig};
 use serde_json::{Map, Value, json};
@@ -169,6 +171,45 @@ fn shell_config(service: &std::collections::HashMap<String, Value>) -> ShellConf
     }
 }
 
+/// The shell group as an agent turn gets it: under the install's egress
+/// policy (`security.egressPolicy`, judged as tool `shell`) and with the
+/// approved kubeconfigs (`security.cliKubeconfigs`). A policy that does not
+/// parse leaves the group plain; `to_node` hands such installs to Node.
+fn shell(service: &std::collections::HashMap<String, Value>, db: &sqlx::PgPool) -> Shell {
+    let mut group =
+        Shell::new(shell_config(service)).with_cli_kubeconfigs(cli_kubeconfigs(service));
+    // The `octipus` executable is the egress bridge launcher.
+    if let Ok(exe) = std::env::current_exe() {
+        group = group.with_bridge_launcher(exe);
+    }
+    let policy = service
+        .get("security.egressPolicy")
+        .and_then(|v| serde_json::from_value::<EgressPolicy>(v.clone()).ok());
+    match policy.and_then(|p| egress_policy::judge(&p, "shell", "shell", Some(db.clone()))) {
+        Some(judge) => group.with_egress(judge),
+        None => group,
+    }
+}
+
+/// `security.cliKubeconfigs` entries that carry every field.
+fn cli_kubeconfigs(service: &std::collections::HashMap<String, Value>) -> Vec<CliKubeconfig> {
+    service
+        .get("security.cliKubeconfigs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let f = |k: &str| e.get(k)?.as_str().map(str::to_owned);
+            Some(CliKubeconfig {
+                user_id: f("userId")?,
+                path: f("path")?,
+                resolved_path: f("resolvedPath")?,
+                context: f("context")?,
+            })
+        })
+        .collect()
+}
+
 /// `Date.now().toString(36)`.
 fn now_base36() -> String {
     let mut n = SystemTime::now()
@@ -236,7 +277,7 @@ async fn execute_group(
         .await
         .ok_or_else(|| Failure::internal("settings unavailable"))?;
     let group: Arc<dyn ToolGroup> = if id == "shell" {
-        Arc::new(Shell::new(shell_config(&settings.service)))
+        Arc::new(shell(&settings.service, &native.db))
     } else {
         Arc::new(Filesystem::new(workspace_config(&settings.service)))
     };

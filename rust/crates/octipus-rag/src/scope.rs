@@ -32,10 +32,10 @@ pub struct GuestKnowledge {
 }
 
 /// `notInSpaceSql()`: a user-level row or one of a personal workspace.
-const NOT_IN_SPACE: &str = "(workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = workspace_id AND pw.kind = 'personal'))";
+pub(crate) const NOT_IN_SPACE: &str = "(workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = workspace_id AND pw.kind = 'personal'))";
 
 /// `productDocsSql()`.
-fn push_product_docs(qb: &mut QueryBuilder<Postgres>) {
+pub(crate) fn push_product_docs(qb: &mut QueryBuilder<Postgres>) {
     qb.push("(user_id IS NULL AND metadata->>'source' = ")
         .push_bind(PRODUCT_DOCS_SOURCE)
         .push(")");

@@ -508,8 +508,10 @@ async fn rust(db: &PgPool, keys: Arc<VaultKeys>, fake_root: &str, cases: &[Value
     answers
 }
 
-/// Expiry stamps written during the run, relative to its start: `<now+60min>`.
-fn relative(v: &mut Value, near: &str, t0: DateTime<Utc>) {
+/// Expiry stamps written during the run, in minutes from the row's own write
+/// (`updated_at`, stamped by both sides with the refresh): `<now+60min>`.
+/// Measuring from the run's start drifted a minute once a side ran past 30 s.
+fn relative(v: &mut Value, near: &str, written: DateTime<Utc>) {
     let Some(at) = v.pointer_mut("/oauthConfig/expiresAt") else {
         return;
     };
@@ -519,7 +521,7 @@ fn relative(v: &mut Value, near: &str, t0: DateTime<Utc>) {
         .as_str()
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
     {
-        let mins = (d.with_timezone(&Utc) - t0).num_seconds();
+        let mins = (d.with_timezone(&Utc) - written).num_seconds();
         if mins.abs() < 86_400 {
             *at = json!(format!("<now+{}min>", (mins + 30).div_euclid(60)));
         }
@@ -527,7 +529,7 @@ fn relative(v: &mut Value, near: &str, t0: DateTime<Utc>) {
 }
 
 /// Vault rows (decrypted) and audit rows after a side ran.
-async fn rows(db: &PgPool, keys: &VaultKeys, near: &str, t0: DateTime<Utc>) -> Value {
+async fn rows(db: &PgPool, keys: &VaultKeys, near: &str) -> Value {
     type Vault = (
         String,
         String,
@@ -541,11 +543,12 @@ async fn rows(db: &PgPool, keys: &VaultKeys, near: &str, t0: DateTime<Utc>) -> V
         String,
         String,
         String,
+        String,
     );
     let vault: Vec<Vault> = sqlx::query_as(
         "SELECT id::text, user_id, scope::text, name, is_active, key_version, access_count,
                 last_accessed_at IS NOT NULL, coalesce(metadata::text, 'null'),
-                encrypted_value, encryption_iv, encryption_auth_tag
+                encrypted_value, encryption_iv, encryption_auth_tag, to_json(updated_at) #>> '{}'
          FROM vault ORDER BY id",
     )
     .fetch_all(db)
@@ -553,14 +556,15 @@ async fn rows(db: &PgPool, keys: &VaultKeys, near: &str, t0: DateTime<Utc>) -> V
     .unwrap();
     let vault: Vec<Value> = vault
         .into_iter()
-        .map(|(id, user, scope, name, active, version, count, accessed, metadata, ev, iv, tag)| {
+        .map(|(id, user, scope, name, active, version, count, accessed, metadata, ev, iv, tag, updated)| {
             let ct = VaultCiphertext { encrypted_value: ev, encryption_iv: iv, encryption_auth_tag: tag, key_version: version };
             let value = keys
                 .decrypt_row(VaultKeyRow { scope: &scope, user_id: &user, workspace_id: None }, &ct)
                 .unwrap()
                 .plaintext;
             let mut metadata: Value = serde_json::from_str(&metadata).unwrap();
-            relative(&mut metadata, near, t0);
+            let written = DateTime::parse_from_rfc3339(&updated).unwrap().with_timezone(&Utc);
+            relative(&mut metadata, near, written);
             json!({ "id": id, "userId": user, "name": name, "isActive": active, "keyVersion": version,
                 "accessCount": count, "accessed": accessed, "metadata": metadata, "value": value })
         })
@@ -629,10 +633,9 @@ async fn databases(url: &str, pool: PgPool, keys: &VaultKeys) -> (String, String
 async fn rust_side(url: &str, keys: &Arc<VaultKeys>, near: &str, cases: &[Value]) -> Value {
     let (root, seen) = fake().await;
     let db = PgPool::connect(url).await.unwrap();
-    let t0 = Utc::now();
     let answers = rust(&db, keys.clone(), &root, cases).await;
     let requests = seen.lock().unwrap().clone();
-    json!({ "answers": answers, "requests": requests, "rows": rows(&db, keys, near, t0).await })
+    json!({ "answers": answers, "requests": requests, "rows": rows(&db, keys, near).await })
 }
 
 fn assert_side(cases: &[Value], expected: &Value, actual: &Value, what: &str) {
@@ -664,11 +667,10 @@ async fn rust_matches_node() {
     let cases = cases();
 
     let (root, seen) = fake().await;
-    let t0 = Utc::now();
     let answers = node(&node_url, &root, &cases).await;
     let node_db = PgPool::connect(&node_url).await.unwrap();
     let requests = seen.lock().unwrap().clone();
-    let node_side = json!({ "answers": answers, "requests": requests, "rows": rows(&node_db, &keys, &near, t0).await });
+    let node_side = json!({ "answers": answers, "requests": requests, "rows": rows(&node_db, &keys, &near).await });
 
     let rust_side = rust_side(&rust_url, &keys, &near, &cases).await;
     assert_side(&cases, &deviation(node_side.clone()), &rust_side, "Node");
@@ -760,7 +762,6 @@ async fn refresh_edge_cases_match_node() {
     // Same account belongs to user 8, never to this user.
     cases.push(json!({ "user": user(99), "provider": "google", "account": "B@x.org" }));
     let (root, seen) = fake().await;
-    let t0 = Utc::now();
     let answers = node(&node_url, &root, &cases).await;
     assert_eq!(
         answers,
@@ -784,7 +785,7 @@ async fn refresh_edge_cases_match_node() {
     );
     let db = PgPool::connect(&node_url).await.unwrap();
     let mut expected = json!({ "answers": answers, "requests": seen.lock().unwrap().clone(),
-        "rows": rows(&db, &keys, &near, t0).await });
+        "rows": rows(&db, &keys, &near).await });
     assert_eq!(expected["requests"].as_array().unwrap().len(), 10);
     // Accepted malformed-grant deviation (user decision, item 2727575d): Node
     // leaks a falsy non-string access_token (`false`, `0`) through its declared
@@ -843,7 +844,6 @@ async fn missing_provider_credentials_and_tenant_match_node() {
         json!({ "user": user(7), "provider": "microsoft" }),
     ];
     let (root, seen) = fake().await;
-    let t0 = Utc::now();
     let answers = node(&node_url, &root, &cases).await;
     assert_eq!(
         answers,
@@ -856,7 +856,7 @@ async fn missing_provider_credentials_and_tenant_match_node() {
     );
     let db = PgPool::connect(&node_url).await.unwrap();
     let expected = json!({ "answers": answers, "requests": seen.lock().unwrap().clone(),
-        "rows": rows(&db, &keys, &near, t0).await });
+        "rows": rows(&db, &keys, &near).await });
     assert_eq!(expected["requests"].as_array().unwrap().len(), 1);
     assert_eq!(
         expected["requests"][0]["path"],
