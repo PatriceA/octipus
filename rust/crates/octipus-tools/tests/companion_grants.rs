@@ -117,6 +117,198 @@ fn asks() -> (Route, Option<String>) {
     (Route::Blocked, None)
 }
 
+#[test]
+fn maintenance_runtime_rejects_invalid_config_and_accepts_schema_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let valid = json!({ "enabled": true, "userId": U1, "roots": [root] });
+    assert!(maintenance_runtime(Some(&valid), U1).is_ok());
+    assert!(maintenance_runtime(Some(&valid), U2).is_err());
+    for (key, value) in [
+        ("enabled", json!("true")),
+        ("userId", json!("invalid")),
+        ("roots", json!([])),
+        ("roots", json!(["relative"])),
+        ("roots", json!([null])),
+        ("roots", json!(vec![root.clone(); 31])),
+        ("hostServices", json!(1)),
+        ("sshAgent", Value::Null),
+        ("allowActivation", json!("yes")),
+        ("interruptionPolicy", json!("unknown")),
+        ("unexpected", json!(true)),
+    ] {
+        let mut config = valid.clone();
+        config[key] = value;
+        assert!(maintenance_runtime(Some(&config), U1).is_err(), "{config}");
+    }
+    let mut at_limit = valid.clone();
+    at_limit["roots"] = json!(vec![root; 30]);
+    assert_eq!(
+        maintenance_runtime(Some(&at_limit), U1)
+            .unwrap()
+            .roots
+            .len(),
+        30
+    );
+    for config in [Value::Null, json!(false), json!([]), json!({})] {
+        assert!(maintenance_runtime(Some(&config), U1).is_err());
+    }
+    assert!(maintenance_runtime(None, U1).is_err());
+    for (path, expected) in [
+        (
+            format!("/{}", "a".repeat(1_999)),
+            "A maintenance directory is unavailable",
+        ),
+        (format!("/{}", "a".repeat(2_000)), "roots are invalid"),
+        (
+            format!("/{}a", "😀".repeat(999)),
+            "A maintenance directory is unavailable",
+        ),
+        (format!("/{}", "😀".repeat(1_000)), "roots are invalid"),
+    ] {
+        let config = json!({ "enabled": true, "userId": U1, "roots": [path] });
+        assert_eq!(
+            maintenance_runtime(Some(&config), U1).unwrap_err(),
+            expected
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn maintenance_runtime_rejects_files_and_symlink_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("file"), "fixture").unwrap();
+    std::os::unix::fs::symlink(&root, root.join("alias")).unwrap();
+    for path in [root.join("file"), root.join("alias"), root.join("missing")] {
+        let config = json!({ "enabled": true, "userId": U1, "roots": [path] });
+        assert!(maintenance_runtime(Some(&config), U1).is_err());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn coordination_rechecks_supervisor_ownership_and_scope_on_each_call() {
+    let (pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    exec(&db, &format!(
+        "INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, supervisor_session_id)
+         VALUES ('{U1}', '{W1}', true, 'repair', '{S2}')"
+    )).await;
+    let c = caller(S2);
+    let call = companion("start_maintenance");
+    assert_eq!(
+        route(&db, &c, &call, None).await,
+        granted("companion-coordination")
+    );
+    for (break_it, mend) in [
+        (
+            "UPDATE sessions SET status = 'paused'",
+            "UPDATE sessions SET status = 'active'",
+        ),
+        (
+            "UPDATE sessions SET user_id = '22222222-2222-4222-8222-222222222222'",
+            "UPDATE sessions SET user_id = '11111111-1111-4111-8111-111111111111'",
+        ),
+        (
+            "UPDATE companion_settings SET supervisor_session_id = '55555555-5555-4555-8555-555555555555'",
+            "UPDATE companion_settings SET supervisor_session_id = '66666666-6666-4666-8666-666666666666'",
+        ),
+        (
+            "UPDATE workspaces SET archived_at = now()",
+            "UPDATE workspaces SET archived_at = NULL",
+        ),
+        (
+            "UPDATE users SET is_active = false",
+            "UPDATE users SET is_active = true",
+        ),
+    ] {
+        exec(&db, break_it).await;
+        assert_eq!(route(&db, &c, &call, None).await, asks(), "{break_it}");
+        exec(&db, mend).await;
+        assert_eq!(
+            route(&db, &c, &call, None).await,
+            granted("companion-coordination"),
+            "{mend}"
+        );
+    }
+    let start = std::time::Instant::now();
+    for _ in 0..64 {
+        assert_eq!(
+            route(&db, &c, &call, None).await,
+            granted("companion-coordination")
+        );
+    }
+    eprintln!(
+        "64 fresh Postgres coordination decisions: {:?}",
+        start.elapsed()
+    );
+    // Measure grant latency without a flaky wall-clock pass threshold.
+    db.close().await;
+    drop(pg);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn activation_requires_live_binding_even_without_an_incident() {
+    let (pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let config = json!({ "enabled": true, "userId": U1, "roots": [root], "allowActivation": true });
+    let runtime = maintenance_runtime(Some(&config), U1).unwrap();
+    exec(
+        &db,
+        &format!(
+            "INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision)
+           VALUES ('{U1}', '{W1}', true, 'repair', 4);
+         UPDATE companion_goals SET execution_policy = NULL;
+         UPDATE sessions SET context = jsonb_build_object('companionMaintenance',
+           jsonb_build_object('binding', '{}', 'authorityRevision', 4)) WHERE id = '{S1}';",
+            runtime.binding
+        ),
+    )
+    .await;
+    let c = Caller {
+        companion_maintenance: Some(config),
+        ..caller(S1)
+    };
+    for name in ["activate", "maintenance_review", "reconcile_activation"] {
+        let call = companion(name);
+        assert_eq!(
+            route(&db, &c, &call, None).await,
+            granted("companion-activation")
+        );
+        assert_eq!(
+            route_approval(&db, &c, &call, Level::Deny, None, None)
+                .await
+                .unwrap()
+                .route,
+            Route::Deny
+        );
+        assert_eq!(
+            route(&db, &c, &call, Some("flow-guard")).await,
+            // Node approval-route.ts grants activation even for a flow-guard ASK.
+            granted("companion-activation")
+        );
+        let remote = Caller {
+            trigger: "remote".into(),
+            ..c.clone()
+        };
+        assert_ne!(
+            route(&db, &remote, &call, None).await,
+            granted("companion-activation")
+        );
+        exec(&db, "UPDATE companion_settings SET revision = 5").await;
+        assert_eq!(route(&db, &c, &call, None).await, asks());
+        exec(&db, "UPDATE companion_settings SET revision = 4").await;
+    }
+    // Pausing the goal revokes activation immediately, without a new caller.
+    exec(&db, "UPDATE companion_goals SET state = 'paused'").await;
+    assert_eq!(route(&db, &c, &companion("activate"), None).await, asks());
+    db.close().await;
+    drop(pg);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn companion_goal_profile_grants_only_while_every_row_holds() {
     let (_pg, _url, db) = common::start_pg().await;
