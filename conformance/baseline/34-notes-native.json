@@ -9695,7 +9695,7 @@
   },
   "audit_log": {
    "count": 576,
-   "sha": "0293cf6dfd66100f",
+   "sha": "9f750994469462a3",
    "rows": [
     {
      "action": "agent_completed",
@@ -10936,29 +10936,9 @@
       "method": "DELETE",
       "path": "/api/notes/<uuid:819>",
       "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:820>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:639>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "DELETE",
-      "path": "/api/notes/<uuid:821>",
-      "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:822>",
+     "id": "<uuid:820>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -10974,9 +10954,29 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/notes/<uuid:821>",
+      "path": "/api/notes/<uuid:819>",
       "principalKind": "user",
       "status": 404
+     },
+     "id": "<uuid:821>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/notes/<uuid:822>",
+      "principalKind": "user",
+      "status": 200
      },
      "id": "<uuid:823>",
      "ip_address": "127.0.0.1",
@@ -10994,11 +10994,11 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/notes/<uuid:824>",
+      "path": "/api/notes/<uuid:822>",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
-     "id": "<uuid:825>",
+     "id": "<uuid:824>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -11014,7 +11014,7 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/notes/<uuid:824>",
+      "path": "/api/notes/<uuid:825>",
       "principalKind": "user",
       "status": 404
      },
@@ -11035,8 +11035,8 @@
       "duration": "<num>",
       "method": "DELETE",
       "path": "/api/notes/<uuid:827>",
-      "principalKind": "anonymous",
-      "status": 401
+      "principalKind": "user",
+      "status": 404
      },
      "id": "<uuid:828>",
      "ip_address": "127.0.0.1",
@@ -11044,7 +11044,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": null,
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -11055,8 +11055,8 @@
       "duration": "<num>",
       "method": "DELETE",
       "path": "/api/notes/<uuid:829>",
-      "principalKind": "user",
-      "status": 404
+      "principalKind": "anonymous",
+      "status": 401
      },
      "id": "<uuid:830>",
      "ip_address": "127.0.0.1",
@@ -11064,7 +11064,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": null,
      "workspace_id": null
     },
     {
@@ -11834,9 +11834,9 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:819>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
      "id": "<uuid:831>",
      "ip_address": "127.0.0.1",
@@ -11844,7 +11844,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -11854,7 +11854,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -11874,7 +11874,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -11894,7 +11894,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -11914,11 +11914,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:825>/pin",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
-     "id": "<uuid:835>",
+     "id": "<uuid:841>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -11935,8 +11935,8 @@
       "duration": "<num>",
       "method": "PATCH",
       "path": "/api/notes/<uuid:827>/pin",
-      "principalKind": "anonymous",
-      "status": 401
+      "principalKind": "user",
+      "status": 404
      },
      "id": "<uuid:842>",
      "ip_address": "127.0.0.1",
@@ -11944,7 +11944,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": null,
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -11954,7 +11954,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:827>/pin",
+      "path": "/api/notes/<uuid:829>/pin",
       "principalKind": "anonymous",
       "status": 401
      },
@@ -11974,9 +11974,9 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:827>/pin",
-      "principalKind": "user",
-      "status": 200
+      "path": "/api/notes/<uuid:829>/pin",
+      "principalKind": "anonymous",
+      "status": 401
      },
      "id": "<uuid:844>",
      "ip_address": "127.0.0.1",
@@ -11984,7 +11984,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": null,
      "workspace_id": null
     },
     {
@@ -11994,7 +11994,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:827>/pin",
+      "path": "/api/notes/<uuid:829>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -12016,9 +12016,9 @@
       "method": "PATCH",
       "path": "/api/notes/<uuid:829>/pin",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
-     "id": "<uuid:848>",
+     "id": "<uuid:846>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -12034,9 +12034,29 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:836>/pin",
+      "path": "/api/notes/<uuid:835>/pin",
       "principalKind": "user",
       "status": 200
+     },
+     "id": "<uuid:836>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/notes/<uuid:835>/pin",
+      "principalKind": "user",
+      "status": 404
      },
      "id": "<uuid:837>",
      "ip_address": "127.0.0.1",
@@ -12044,7 +12064,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -12054,11 +12074,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:836>/pin",
+      "path": "/api/notes/<uuid:838>/pin",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
-     "id": "<uuid:838>",
+     "id": "<uuid:839>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -12074,9 +12094,9 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:839>/pin",
+      "path": "/api/notes/<uuid:838>/pin",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
      "id": "<uuid:840>",
      "ip_address": "127.0.0.1",
@@ -12084,26 +12104,6 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PATCH",
-      "path": "/api/notes/<uuid:839>/pin",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:841>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
      "user_id": "<uuid:130>",
      "workspace_id": null
     },
@@ -12114,11 +12114,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:846>/pin",
+      "path": "/api/notes/<uuid:847>/pin",
       "principalKind": "user",
       "status": 404
      },
-     "id": "<uuid:847>",
+     "id": "<uuid:848>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -13994,7 +13994,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:819>/merge",
+      "path": "/api/notes/<uuid:822>/restore",
       "principalKind": "user",
       "status": 200
      },
@@ -14014,9 +14014,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:819>/merge",
+      "path": "/api/notes/<uuid:822>/restore",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
      "id": "<uuid:884>",
      "ip_address": "127.0.0.1",
@@ -14034,89 +14034,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:819>/revisions/<uuid:829>/restore",
+      "path": "/api/notes/<uuid:825>/merge",
       "principalKind": "user",
       "status": 404
-     },
-     "id": "<uuid:885>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:886>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:887>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:888>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
      },
      "id": "<uuid:889>",
      "ip_address": "127.0.0.1",
@@ -14134,9 +14054,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:824>/restore",
+      "path": "/api/notes/<uuid:825>/move",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
      "id": "<uuid:890>",
      "ip_address": "127.0.0.1",
@@ -14154,9 +14074,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:824>/restore",
+      "path": "/api/notes/<uuid:825>/restore",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
      "id": "<uuid:891>",
      "ip_address": "127.0.0.1",
@@ -14174,189 +14094,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:827>/merge",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:896>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/move",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:897>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/restore",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:898>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/revisions/<uuid:829>/restore",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:899>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/todos",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:900>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/merge",
+      "path": "/api/notes/<uuid:825>/todos",
       "principalKind": "user",
       "status": 404
-     },
-     "id": "<uuid:901>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/move",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:902>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/restore",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:903>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/todos",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:904>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:836>/merge",
-      "principalKind": "user",
-      "status": 200
      },
      "id": "<uuid:892>",
      "ip_address": "127.0.0.1",
@@ -14374,7 +14114,47 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:836>/revisions/<uuid:829>/restore",
+      "path": "/api/notes/<uuid:827>/merge",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:893>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/merge",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:894>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/revisions/<uuid:825>/restore",
       "principalKind": "user",
       "status": 404
      },
@@ -14394,11 +14174,231 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:836>/revisions/<uuid:893>/restore",
+      "path": "/api/notes/<uuid:827>/todos",
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:894>",
+     "id": "<uuid:896>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/todos",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:897>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/todos",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:898>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/todos",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:899>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/merge",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:900>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/move",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:901>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/restore",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:902>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/revisions/<uuid:825>/restore",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:903>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/todos",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:904>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:835>/merge",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:885>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:835>/revisions/<uuid:825>/restore",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:888>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:835>/revisions/<uuid:886>/restore",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:887>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -14694,7 +14694,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/accept",
+      "path": "/api/notes/proposals/<uuid:825>/accept",
       "principalKind": "anonymous",
       "status": 401
      },
@@ -14714,7 +14714,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/accept",
+      "path": "/api/notes/proposals/<uuid:825>/accept",
       "principalKind": "user",
       "status": 404
      },
@@ -14734,7 +14734,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/accept",
+      "path": "/api/notes/proposals/<uuid:825>/accept",
       "principalKind": "user",
       "status": 404
      },
@@ -14754,7 +14754,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/reject",
+      "path": "/api/notes/proposals/<uuid:825>/reject",
       "principalKind": "anonymous",
       "status": 401
      },
@@ -14774,7 +14774,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/reject",
+      "path": "/api/notes/proposals/<uuid:825>/reject",
       "principalKind": "user",
       "status": 404
      },
@@ -14794,7 +14794,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/reject",
+      "path": "/api/notes/proposals/<uuid:825>/reject",
       "principalKind": "user",
       "status": 404
      },
@@ -20918,8 +20918,8 @@
    "sha": "4f53cda18c2baa0c"
   },
   "index_backlog": {
-   "count": 5,
-   "sha": "12e27deca3fcbbe4",
+   "count": 12,
+   "sha": "e994a355460553ba",
    "rows": [
     {
      "attempts": 0,
@@ -20951,8 +20951,41 @@
      "metadata": {},
      "owner_user_id": "<uuid:130>",
      "purpose": null,
-     "source_id": "<uuid:821>",
+     "source_id": "<uuid:819>",
      "workspace_id": "<uuid:135>"
+    },
+    {
+     "attempts": 0,
+     "created_at": "<time>",
+     "kind": "note",
+     "last_error": null,
+     "metadata": {},
+     "owner_user_id": "<uuid:130>",
+     "purpose": null,
+     "source_id": "<uuid:822>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "attempts": 0,
+     "created_at": "<time>",
+     "kind": "note",
+     "last_error": null,
+     "metadata": {},
+     "owner_user_id": "<uuid:130>",
+     "purpose": null,
+     "source_id": "<uuid:827>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "attempts": 0,
+     "created_at": "<time>",
+     "kind": "note",
+     "last_error": null,
+     "metadata": {},
+     "owner_user_id": "<uuid:130>",
+     "purpose": null,
+     "source_id": "<uuid:835>",
+     "workspace_id": "<uuid:645>"
     },
     {
      "attempts": 0,
@@ -20975,6 +21008,50 @@
      "purpose": null,
      "source_id": "<uuid:956>",
      "workspace_id": "<uuid:135>"
+    },
+    {
+     "attempts": 0,
+     "created_at": "<time>",
+     "kind": "note",
+     "last_error": null,
+     "metadata": {},
+     "owner_user_id": "<uuid:130>",
+     "purpose": null,
+     "source_id": "<uuid:957>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "attempts": 0,
+     "created_at": "<time>",
+     "kind": "note",
+     "last_error": null,
+     "metadata": {},
+     "owner_user_id": "<uuid:130>",
+     "purpose": null,
+     "source_id": "<uuid:958>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "attempts": 0,
+     "created_at": "<time>",
+     "kind": "note",
+     "last_error": null,
+     "metadata": {},
+     "owner_user_id": "<uuid:130>",
+     "purpose": null,
+     "source_id": "<uuid:959>",
+     "workspace_id": "<uuid:645>"
+    },
+    {
+     "attempts": 0,
+     "created_at": "<time>",
+     "kind": "note",
+     "last_error": null,
+     "metadata": {},
+     "owner_user_id": "<uuid:130>",
+     "purpose": null,
+     "source_id": "<uuid:960>",
+     "workspace_id": "<uuid:135>"
     }
    ]
   },
@@ -20984,7 +21061,7 @@
   },
   "knowledge_links": {
    "count": 12,
-   "sha": "19fdd521e8f47bd8",
+   "sha": "ddd8362010e3c372",
    "rows": [
     {
      "confidence": null,
@@ -21024,13 +21101,30 @@
      "confidence": null,
      "created_at": "<time>",
      "created_by_agent_id": null,
-     "from_id": "<uuid:819>",
+     "from_id": "<uuid:822>",
      "from_type": "note",
-     "id": "<uuid:957>",
+     "id": "<uuid:962>",
+     "label": null,
+     "link_type": "tagged",
+     "origin": "wikilink",
+     "to_id": null,
+     "to_ref": "project",
+     "to_type": "tag",
+     "updated_at": "<time>",
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "confidence": null,
+     "created_at": "<time>",
+     "created_by_agent_id": null,
+     "from_id": "<uuid:827>",
+     "from_type": "note",
+     "id": "<uuid:963>",
      "label": null,
      "link_type": "references",
      "origin": "wikilink",
-     "to_id": "<uuid:824>",
+     "to_id": "<uuid:822>",
      "to_ref": "beta-notes",
      "to_type": "note",
      "updated_at": "<time>",
@@ -21041,26 +21135,9 @@
      "confidence": null,
      "created_at": "<time>",
      "created_by_agent_id": null,
-     "from_id": "<uuid:819>",
+     "from_id": "<uuid:827>",
      "from_type": "note",
-     "id": "<uuid:958>",
-     "label": null,
-     "link_type": "tagged",
-     "origin": "wikilink",
-     "to_id": null,
-     "to_ref": "later",
-     "to_type": "tag",
-     "updated_at": "<time>",
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "confidence": null,
-     "created_at": "<time>",
-     "created_by_agent_id": null,
-     "from_id": "<uuid:819>",
-     "from_type": "note",
-     "id": "<uuid:959>",
+     "id": "<uuid:964>",
      "label": null,
      "link_type": "tagged",
      "origin": "wikilink",
@@ -21075,9 +21152,26 @@
      "confidence": null,
      "created_at": "<time>",
      "created_by_agent_id": null,
-     "from_id": "<uuid:819>",
+     "from_id": "<uuid:827>",
      "from_type": "note",
-     "id": "<uuid:960>",
+     "id": "<uuid:965>",
+     "label": null,
+     "link_type": "references",
+     "origin": "wikilink",
+     "to_id": "<uuid:829>",
+     "to_ref": "user-level",
+     "to_type": "note",
+     "updated_at": "<time>",
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "confidence": null,
+     "created_at": "<time>",
+     "created_by_agent_id": null,
+     "from_id": "<uuid:827>",
+     "from_type": "note",
+     "id": "<uuid:966>",
      "label": null,
      "link_type": "tagged",
      "origin": "wikilink",
@@ -21092,9 +21186,26 @@
      "confidence": null,
      "created_at": "<time>",
      "created_by_agent_id": null,
-     "from_id": "<uuid:819>",
+     "from_id": "<uuid:827>",
      "from_type": "note",
-     "id": "<uuid:961>",
+     "id": "<uuid:967>",
+     "label": null,
+     "link_type": "tagged",
+     "origin": "wikilink",
+     "to_id": null,
+     "to_ref": "later",
+     "to_type": "tag",
+     "updated_at": "<time>",
+     "user_id": "<uuid:130>",
+     "workspace_id": "<uuid:135>"
+    },
+    {
+     "confidence": null,
+     "created_at": "<time>",
+     "created_by_agent_id": null,
+     "from_id": "<uuid:827>",
+     "from_type": "note",
+     "id": "<uuid:968>",
      "label": null,
      "link_type": "tagged",
      "origin": "wikilink",
@@ -21109,31 +21220,14 @@
      "confidence": null,
      "created_at": "<time>",
      "created_by_agent_id": null,
-     "from_id": "<uuid:819>",
+     "from_id": "<uuid:957>",
      "from_type": "note",
-     "id": "<uuid:962>",
-     "label": null,
-     "link_type": "references",
-     "origin": "wikilink",
-     "to_id": "<uuid:827>",
-     "to_ref": "user-level",
-     "to_type": "note",
-     "updated_at": "<time>",
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "confidence": null,
-     "created_at": "<time>",
-     "created_by_agent_id": null,
-     "from_id": "<uuid:824>",
-     "from_type": "note",
-     "id": "<uuid:963>",
+     "id": "<uuid:961>",
      "label": null,
      "link_type": "tagged",
      "origin": "wikilink",
      "to_id": null,
-     "to_ref": "project",
+     "to_ref": "session-learning",
      "to_type": "tag",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
@@ -21143,13 +21237,13 @@
      "confidence": null,
      "created_at": "<time>",
      "created_by_agent_id": null,
-     "from_id": "<uuid:956>",
+     "from_id": "<uuid:960>",
      "from_type": "note",
-     "id": "<uuid:966>",
+     "id": "<uuid:969>",
      "label": null,
      "link_type": "references",
      "origin": "wikilink",
-     "to_id": "<uuid:819>",
+     "to_id": "<uuid:827>",
      "to_ref": "alpha-plan",
      "to_type": "note",
      "updated_at": "<time>",
@@ -21160,31 +21254,14 @@
      "confidence": null,
      "created_at": "<time>",
      "created_by_agent_id": null,
-     "from_id": "<uuid:956>",
+     "from_id": "<uuid:960>",
      "from_type": "note",
-     "id": "<uuid:967>",
+     "id": "<uuid:970>",
      "label": null,
      "link_type": "tagged",
      "origin": "wikilink",
      "to_id": null,
      "to_ref": "inbox",
-     "to_type": "tag",
-     "updated_at": "<time>",
-     "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "confidence": null,
-     "created_at": "<time>",
-     "created_by_agent_id": null,
-     "from_id": "<uuid:964>",
-     "from_type": "note",
-     "id": "<uuid:965>",
-     "label": null,
-     "link_type": "tagged",
-     "origin": "wikilink",
-     "to_id": null,
-     "to_ref": "session-learning",
      "to_type": "tag",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
@@ -21226,7 +21303,7 @@
   },
   "note_revisions": {
    "count": 4,
-   "sha": "df12720a420d4a10",
+   "sha": "dd05f47d10ce45d9",
    "rows": [
     {
      "authors": [
@@ -21235,8 +21312,8 @@
      "body": "# Team plan\n\nline one changed\nline two\n",
      "body_sha256": "<hex>",
      "created_at": "<time>",
-     "id": "<uuid:893>",
-     "note_id": "<uuid:836>",
+     "id": "<uuid:886>",
+     "note_id": "<uuid:835>",
      "on_behalf_of_user_id": null,
      "origin": "external",
      "restored_from": null,
@@ -21250,11 +21327,11 @@
      "body": "# Team plan\n\nline one changed\nline two\n",
      "body_sha256": "<hex>",
      "created_at": "<time>",
-     "id": "<uuid:968>",
-     "note_id": "<uuid:836>",
+     "id": "<uuid:971>",
+     "note_id": "<uuid:835>",
      "on_behalf_of_user_id": null,
      "origin": "restore",
-     "restored_from": "<uuid:893>",
+     "restored_from": "<uuid:886>",
      "tick": false,
      "workspace_id": "<uuid:645>"
     },
@@ -21265,8 +21342,8 @@
      "body": "# Team plan\n\nline one changed\nline two\nline three\n",
      "body_sha256": "<hex>",
      "created_at": "<time>",
-     "id": "<uuid:969>",
-     "note_id": "<uuid:836>",
+     "id": "<uuid:972>",
+     "note_id": "<uuid:835>",
      "on_behalf_of_user_id": null,
      "origin": "external",
      "restored_from": null,
@@ -21280,8 +21357,8 @@
      "body": "made in the space",
      "body_sha256": "<hex>",
      "created_at": "<time>",
-     "id": "<uuid:970>",
-     "note_id": "<uuid:971>",
+     "id": "<uuid:973>",
+     "note_id": "<uuid:959>",
      "on_behalf_of_user_id": null,
      "origin": "external",
      "restored_from": null,
@@ -21292,7 +21369,7 @@
   },
   "notes": {
    "count": 15,
-   "sha": "ee5c216cb272ae11",
+   "sha": "0dd956d43576c324",
    "rows": [
     {
      "archived_at": "<time>",
@@ -21301,7 +21378,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:821>",
+     "id": "<uuid:819>",
      "note_date": "<time>",
      "note_kind": "daily",
      "pinned": false,
@@ -21337,7 +21414,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:956>",
+     "id": "<uuid:960>",
      "note_date": "<time>",
      "note_kind": "daily",
      "pinned": false,
@@ -21357,7 +21434,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:955>",
+     "id": "<uuid:958>",
      "note_date": "<time>",
      "note_kind": "daily",
      "pinned": false,
@@ -21370,7 +21447,7 @@
     },
     {
      "archived_at": null,
-     "body": "# Alpha plan\n\nSee [[Beta notes]] and [[user-level]]. #Project #alpha\n\n- [ ] write the draft ^todo-<anchor:972>\n- [ ] review it ^todo-<anchor:973>\n- [x] done already\n\nMore text.\n",
+     "body": "# Alpha plan\n\nSee [[Beta notes]] and [[user-level]]. #Project #alpha\n\n- [ ] write the draft ^todo-<anchor:974>\n- [ ] review it ^todo-<anchor:975>\n- [x] done already\n\nMore text.\n",
      "body_sha256": "<hex>",
      "created_at": "<time>",
      "created_by_agent_id": null,
@@ -21384,7 +21461,7 @@
       "priority": 3,
       "status": "active"
      },
-     "id": "<uuid:819>",
+     "id": "<uuid:827>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -21407,7 +21484,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:836>",
+     "id": "<uuid:835>",
      "note_date": null,
      "note_kind": "note",
      "pinned": true,
@@ -21428,7 +21505,7 @@
       "flag": true,
       "rank": 2.5
      },
-     "id": "<uuid:827>",
+     "id": "<uuid:829>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -21451,7 +21528,7 @@
       "priority": 1,
       "status": "done"
      },
-     "id": "<uuid:824>",
+     "id": "<uuid:822>",
      "note_date": null,
      "note_kind": "literature",
      "pinned": true,
@@ -21471,7 +21548,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:839>",
+     "id": "<uuid:838>",
      "note_date": null,
      "note_kind": "note",
      "pinned": true,
@@ -21491,7 +21568,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:964>",
+     "id": "<uuid:957>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -21511,7 +21588,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:974>",
+     "id": "<uuid:956>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -21529,7 +21606,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:846>",
+     "id": "<uuid:847>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -21540,7 +21617,7 @@
      "title": "Side note",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:975>"
+     "workspace_id": "<uuid:976>"
     },
     {
      "archived_at": null,
@@ -21549,7 +21626,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:976>",
+     "id": "<uuid:955>",
      "note_date": null,
      "note_kind": "lesson",
      "pinned": false,
@@ -21587,7 +21664,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:971>",
+     "id": "<uuid:959>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -21802,23 +21879,23 @@
   },
   "task_note_links": {
    "count": 2,
-   "sha": "31e85b2c43388c23",
+   "sha": "e35909be15eb6169",
    "rows": [
     {
-     "anchor": "<anchor:972>",
+     "anchor": "<anchor:974>",
      "created_at": "<time>",
      "created_by": "<uuid:130>",
-     "note_id": "<uuid:819>",
-     "pending_checked": null,
-     "task_id": "<uuid:951>"
-    },
-    {
-     "anchor": "<anchor:973>",
-     "created_at": "<time>",
-     "created_by": "<uuid:130>",
-     "note_id": "<uuid:819>",
+     "note_id": "<uuid:827>",
      "pending_checked": null,
      "task_id": "<uuid:953>"
+    },
+    {
+     "anchor": "<anchor:975>",
+     "created_at": "<time>",
+     "created_by": "<uuid:130>",
+     "note_id": "<uuid:827>",
+     "pending_checked": null,
+     "task_id": "<uuid:951>"
     }
    ]
   },
@@ -21832,7 +21909,7 @@
   },
   "tasks": {
    "count": 2,
-   "sha": "a38041fba7847665",
+   "sha": "86409fa090900f1d",
    "rows": [
     {
      "assignee_kind": null,
@@ -21858,7 +21935,7 @@
      "source": "user",
      "source_ref": null,
      "status": "open",
-     "title": "write the draft",
+     "title": "review it",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -21887,7 +21964,7 @@
      "source": "user",
      "source_ref": null,
      "status": "open",
-     "title": "review it",
+     "title": "write the draft",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -21940,7 +22017,7 @@
   },
   "workspaces": {
    "count": 4,
-   "sha": "23bf35d0f7cb05a5",
+   "sha": "1491e3193138d96b",
    "rows": [
     {
      "agent_edit_mode": "suggest",
@@ -22003,7 +22080,7 @@
      "created_at": "<time>",
      "created_by": null,
      "files_dir": "notes-side",
-     "id": "<uuid:975>",
+     "id": "<uuid:976>",
      "is_default": false,
      "kind": "personal",
      "metadata": {},

@@ -207,7 +207,7 @@
   },
   {
    "name": "tasks-native",
-   "tests": 334,
+   "tests": 352,
    "failed": 0,
    "unmatched": 0
   },
@@ -243,13 +243,13 @@
   },
   {
    "name": "remote-link",
-   "tests": 5,
+   "tests": 6,
    "failed": 0,
    "unmatched": 0
   },
   {
    "name": "shell-native",
-   "tests": 67,
+   "tests": 69,
    "failed": 0,
    "unmatched": 0
   },

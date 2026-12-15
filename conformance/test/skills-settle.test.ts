@@ -80,10 +80,18 @@ describe('skills debounce snapshot regression', () => {
   });
 
   it('keeps empty and unrelated request batches on the short window', async () => {
-    for (const paths of [[], ['/api/notes'], ['/api/recurring-tasks'], ['/api/notes?next=/api/skills']]) {
+    for (const paths of [[], ['/api/recurring-tasks'], ['/api/recurring-tasks/x/run'], ['/api/notesx'], ['/api/health?next=/api/skillsx'], ['/api/my-tasks-view']]) {
       const h = harness({ paths });
       await h.run();
       assert.equal(h.elapsed(), 1500, paths.join(', '));
+    }
+  });
+
+  it('captures a deferred note re-index (5 s debounce) in the note or task scenario that caused it', async () => {
+    for (const paths of [['/api/notes'], ['/api/notes/n1'], ['/api/notes?q=a'], ['/api/tasks'], ['/api/tasks/t1/notes'], ['/api/spaces/s1/tasks']]) {
+      const h = harness({ paths, writeAt: 5000 });
+      assert.equal(await h.run(), h.after, paths.join(', '));
+      assert.equal(h.elapsed(), 11250, paths.join(', '));
     }
   });
 

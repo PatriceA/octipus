@@ -103,7 +103,9 @@ async function startBackend(env: Record<string, string>, logPath: string, port: 
  * After model activity, or any request to `/api/skills` (`GET /api/skills/:id` queues a usage tick,
  * src/api/routes/skills.ts), the window must outlast the backend's slowest debounced writer (the skill usage
  * tracker flushes 5 s later, src/skills/usage-tracker.ts), hence 6 s then and 1.5 s otherwise; a shorter
- * window lets the tick land in whichever later scenario happens to be settling.
+ * window lets the tick land in whichever later scenario happens to be settling. Note and task requests get the
+ * long window too: a note save, a task-created note and a to-do sync defer the note re-index by
+ * INDEX_DEBOUNCE_MS = 5 s (src/core/knowledge/notes.ts scheduleReindex), which then writes index_backlog rows.
  */
 async function settle(db: Database, ctx: NormalizeContext, provider: FakeProvider, previous: DbState | undefined, quietMs: number): Promise<DbState> {
   const sig = (s: DbState) => Object.entries(s.tables).map(([t, v]) => `${t}:${v.sha}`).join(',');
@@ -322,7 +324,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
       // RULES.unorderedArrays response arrays are sorted. DB ids stay numbered: normalizeTables orders them canonically.
       afterConcurrent ||= Boolean(sc.concurrent);
       const ctx: NormalizeContext = { ids: sc.concurrent ? undefined : new Map(), replace: [...peerReplace, ...replace], afterConcurrent };
-      const debounced = provider.log.length > 0 || rec.http.some((p) => p.path.startsWith('/api/skills'));
+      const debounced = provider.log.length > 0 || rec.http.some((p) => /^\/api\/skills|\/(notes|tasks)(\/|\?|$)/.test(p.path));
       const dbSnap = await settle(db, ctx, provider, previous, debounced ? 6000 : 1500);
       previous = dbSnap;
       endRecording();
