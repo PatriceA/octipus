@@ -64,6 +64,22 @@ describe('compare', () => {
     assert.equal(compareDirs(join(root, 'base'), join(root, 'run'), (l) => lines.push(l)), 2);
     assert.ok(lines.some((l) => l.includes('$.x')));
   });
+
+  it('compareDirs folds the 07-agents run snapshot race and nothing else (02f7a4ac)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'conf-race-'));
+    for (const d of ['base', 'run']) mkdirSync(join(root, d));
+    const snap = (status: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ http: [{ method: 'GET', path: '/api/agents/<hex>', status: 200, response: { id: '<hex>', status, totalTokens: status === 'running' ? 0 : 125, ...extra } }] });
+    const cmp = (file: string, base: string, run: string) => {
+      writeFileSync(join(root, 'base', file), base);
+      writeFileSync(join(root, 'run', file), run);
+      return compareDirs(join(root, 'base'), join(root, 'run'), () => {}, 40, [file]);
+    };
+    assert.equal(cmp('07-agents.json', snap('running'), snap('completed', { completedAt: '<time>' })), 0);
+    assert.equal(cmp('07-agents.json', snap('running'), snap('failed')), 1, 'a failed run still diffs');
+    assert.equal(cmp('07-agents.json', snap('running'), snap('completed', { model: 'other' })), 1, 'other fields still diff');
+    assert.equal(cmp('08-tools.json', snap('running'), snap('completed')), 1, 'only 07-agents is masked');
+  });
 });
 
 describe('coverage', () => {
