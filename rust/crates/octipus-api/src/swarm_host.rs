@@ -20,22 +20,23 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use chrono::Utc;
-use octipus_agent::agent_manager::SpawnOptions;
+use octipus_agent::agent_manager::{AgentHandle, SpawnOptions};
 use octipus_agent::service::ToolExecutor;
 use octipus_agent::service::compose::{
-    CatalogTool, catalog_tool, measure_agent_prompt, without_off_modules, worker_global_tools,
+    CatalogTool, catalog_tool, measure_agent_prompt, registered_root_tools, without_off_modules,
+    worker_global_tools,
 };
 use octipus_agent::swarm::{
     AttemptOutcome, CallGraphs, ChildError, ChildKind, ChildResult, DetachedChildren,
     LevelDefaults, ModelChoice, PendingInfo, Persist, PgSwarmStore, Route, Routing,
-    SideEffectCounters, SpawnBrief, SpawnMode, SpawnPolicy, SpawnReason, SpawnRequest, SwarmEvent,
-    SwarmEvents, SwarmNode, SwarmStore, as_lane, canonical_topic, effective_scorers,
+    SideEffectCounters, SpawnBrief, SpawnMode, SpawnPolicy, SpawnReason, SpawnRequest, SteerFn,
+    SwarmEvent, SwarmEvents, SwarmNode, SwarmStore, as_lane, canonical_topic, effective_scorers,
     spawn_child_routed,
 };
-use octipus_agent::{Agent, AgentError, LoopConfig};
-use octipus_models::ToolSpec;
+use octipus_agent::{Agent, AgentError, LoopConfig, Steering};
 use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::{Message, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -562,6 +563,27 @@ async fn run_child(
         Ok(r) => r,
         Err(e) => return refused(e),
     };
+    // Protected session content stays on local models: Node swaps the row
+    // in `AgentManager.spawn` for every agent, a child too
+    // (agent-manager.ts:334).
+    let row = match crate::routes::voice::speech::Speech::new(&state) {
+        Ok(sp) => {
+            match crate::gateway::handlers::compaction::local_row_instead(
+                &state,
+                &sp,
+                row,
+                &caller.session_id,
+                true,
+                Some(&caller.user_id),
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(e) => return refused(e),
+            }
+        }
+        Err(e) => return refused(e.to_string()),
+    };
     let settings = AgentSettings::read(&state).await;
     let caps = capabilities(&state, &caller.db).await;
     let caps_ref: Vec<&str> = caps.iter().map(String::as_str).collect();
@@ -601,6 +623,7 @@ async fn run_child(
         specs.extend(role.meta.iter().map(CatalogTool::spec));
     }
     let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
+    let registered = role_tool_names(&caller.db, params.role, lite, &modules, &caps_ref).await;
     let topic_path = format!(
         "{} / {} / {}",
         parent.node.topic_path, params.topic, params.subtopic
@@ -693,6 +716,7 @@ async fn run_child(
         settings: &settings,
         dispatch: &dispatch,
         ancestry: &ancestry,
+        registered,
         history: Mutex::default(),
     };
     let result = spawn_child_routed(
@@ -709,8 +733,8 @@ async fn run_child(
             let message = attempt.message.clone();
             async move {
                 child
-                    .attempt(node, &message, |agent_id| {
-                        detached.worker_started(&dispatch, agent_id, Arc::new(|_: String| false));
+                    .attempt(node, &message, |agent_id, handle, steering| {
+                        detached.worker_started(&dispatch, agent_id, steer_into(handle, steering));
                     })
                     .await
             }
@@ -727,6 +751,18 @@ async fn run_child(
     result
 }
 
+/// `AgentWorker.steer`: guidance queued for the child's next model call
+/// while it runs; refused once it ended.
+fn steer_into(handle: Arc<AgentHandle>, steering: Steering) -> SteerFn {
+    Arc::new(move |m: String| {
+        if handle.status().is_terminal() {
+            return false;
+        }
+        steering.steer(Message::user(m));
+        true
+    })
+}
+
 /// One child: what every attempt of it runs with.
 struct ChildRun<'a> {
     state: &'a Arc<AppState>,
@@ -740,6 +776,9 @@ struct ChildRun<'a> {
     settings: &'a AgentSettings,
     dispatch: &'a str,
     ancestry: &'a [String],
+    /// The role's registered tools the child does not advertise: callable by
+    /// name after discovery, nothing else.
+    registered: Vec<String>,
     /// The spawn's `DelegationAttempt` records, every attempt's.
     history: Mutex<Vec<Value>>,
 }
@@ -849,7 +888,7 @@ impl ChildRun<'_> {
         &self,
         node: Arc<SwarmNode>,
         message: &str,
-        started: impl FnOnce(&str),
+        started: impl FnOnce(&str, Arc<AgentHandle>, Steering),
     ) -> AttemptOutcome {
         let fail = |e: String| AttemptOutcome {
             result: Err(ChildError::Other(e)),
@@ -888,8 +927,16 @@ impl ChildRun<'_> {
             Ok(h) => h,
             Err(e) => return fail(e.to_string()),
         };
-        started(&handle.id());
         let id = handle.id();
+        // From here a dropped attempt (the outer timeout or cancel in
+        // `run_node` wins its select) still ends the agent.
+        let mut unfinished = Unfinished {
+            run: self,
+            handle: Arc::clone(&handle),
+            node: Arc::clone(&node),
+            id: id.clone(),
+            at: None,
+        };
         // The child may itself delegate: register it as a parent.
         if node.depth == 1 {
             host.swarm.parents().insert(
@@ -927,6 +974,14 @@ impl ChildRun<'_> {
         let counters = Arc::new(Counters::default());
         let counted = counters.wrap(executor);
         let tools = octipus_agent::service::executed_tools(self.specs, Some(&counted));
+        let registered = self.registered.clone();
+        let fallback: ToolExecutor = Arc::new(move |name, args| {
+            if registered.iter().any(|n| n == name) {
+                counted(name, args)
+            } else {
+                None
+            }
+        });
         let config = LoopConfig {
             model: self.row.model_id.clone(),
             max_iterations: self.settings.max_iterations,
@@ -980,8 +1035,11 @@ impl ChildRun<'_> {
                     tracing::error!(%err, "Usage persistence failed");
                 }
             })
-        }));
+        }))
+        .with_tool_fallback(fallback);
+        started(&id, Arc::clone(&handle), agent.steering());
         let at = self.open_attempt(&id).await;
+        unfinished.at = Some(at);
         handle.start();
         let run = tokio::select! {
             biased;
@@ -1010,11 +1068,112 @@ impl ChildRun<'_> {
             .await;
         host.swarm.parents().remove(&id);
         link_agent(&self.caller.db, &id, &self.parent_id).await;
+        unfinished.disarm();
         AttemptOutcome {
             result,
             counters: Some(counters.snapshot()),
         }
     }
+}
+
+/// An attempt dropped before its own cleanup ran: the agent stops (its
+/// concurrency slot freed), leaves the parent map, and its attempt record
+/// and parent link are stored in the background.
+struct Unfinished<'b, 'a> {
+    run: &'b ChildRun<'a>,
+    handle: Arc<AgentHandle>,
+    node: Arc<SwarmNode>,
+    id: String,
+    at: Option<usize>,
+}
+
+impl Unfinished<'_, '_> {
+    fn disarm(mut self) {
+        self.at = None;
+        self.id.clear();
+    }
+}
+
+impl Drop for Unfinished<'_, '_> {
+    fn drop(&mut self) {
+        if self.id.is_empty() {
+            return;
+        }
+        if !self.handle.status().is_terminal() {
+            self.node.record_spend(self.handle.billable_tokens());
+            self.handle.stop("parent_stop");
+        }
+        if let Some(host) = self.run.state.agents.get() {
+            host.swarm.parents().remove(&self.id);
+        }
+        let reason = ChildError::Cascaded {
+            agent_id: self.id.clone(),
+            reason: None,
+        }
+        .to_string();
+        let mine: Vec<Value> = {
+            let mut history = lock(&self.run.history);
+            if let Some(Value::Object(a)) = self.at.and_then(|at| history.get_mut(at))
+                && a.get("status").and_then(Value::as_str) == Some("running")
+            {
+                a.insert("status".into(), json!("failed"));
+                a.insert("error".into(), json!(reason));
+                a.insert("endedAt".into(), json!(iso_now()));
+            }
+            history
+                .iter()
+                .filter(|a| a.get("agentId").and_then(Value::as_str) == Some(self.id.as_str()))
+                .cloned()
+                .collect()
+        };
+        let (db, id, parent) = (
+            self.run.caller.db.clone(),
+            std::mem::take(&mut self.id),
+            self.run.parent_id.clone(),
+        );
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => {
+                rt.spawn(async move {
+                    merge_metadata(&db, &id, json!({"delegationAttempts": mine})).await;
+                    link_agent(&db, &id, &parent).await;
+                });
+            }
+            Err(e) => tracing::error!(%e, agent_id = %id, "Dropped child attempt not stored"),
+        }
+    }
+}
+
+/// `resolveChildTools(parent, getToolsForRole(role))`: the root's registered
+/// role tools whose group the role's `tool_ids` names, within `capabilities`.
+/// A role that cannot be read registers none.
+async fn role_tool_names(
+    db: &PgPool,
+    role: &str,
+    lite: bool,
+    modules: &[&str],
+    caps: &[&str],
+) -> Vec<String> {
+    let ids: Vec<String> = match sqlx::query_scalar::<_, String>(
+        "SELECT tool_ids::text FROM roles WHERE role = $1",
+    )
+    .bind(role)
+    .fetch_optional(db)
+    .await
+    {
+        Ok(v) => v
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
+        Err(err) => {
+            tracing::warn!(%err, role, "Role tools unreadable; the child calls only its advertised tools");
+            Vec::new()
+        }
+    };
+    registered_root_tools(lite, modules)
+        .into_iter()
+        .filter(|t| t.tool_id.as_ref().is_some_and(|id| ids.contains(id)))
+        .filter(|t| t.requires.iter().all(|r| caps.contains(&r.as_str())))
+        .map(|t| t.name)
+        .collect()
 }
 
 /// The child's tool executor's side-effect counters (`getSideEffectCounters`).
@@ -1256,6 +1415,28 @@ mod tests {
         assert_eq!(skill_line("s1", "T", "  a \n b "), "- `s1` **T** — a b");
         assert_eq!(skill_line("s1", "T", ""), "- `s1` **T** — (no description)");
         assert!(skill_line("s", "T", &"x".repeat(300)).ends_with(&format!("{}…", "x".repeat(197))));
+    }
+
+    /// Review 553448b9 #4: `steer_child` reaches a running child's steering
+    /// queue, and is refused once the child ended.
+    #[tokio::test]
+    async fn steer_child_reaches_the_running_childs_queue() {
+        let manager = octipus_agent::agent_manager::AgentManager::new(4);
+        let handle = manager.spawn(SpawnOptions::default()).unwrap();
+        let steering = Steering::default();
+        let d = DetachedChildren::new(SwarmNode::root("r", "general", &LevelDefaults::default()));
+        d.detach("c1", PendingInfo::default(), 4, std::future::pending())
+            .unwrap();
+        d.worker_started(
+            "c1",
+            &handle.id(),
+            steer_into(Arc::clone(&handle), steering.clone()),
+        );
+        handle.start();
+        assert!(d.steer("c1", "STEER-MARK").starts_with("Guidance queued"));
+        assert!(steering.pending());
+        handle.complete("done");
+        assert!(d.steer("c1", "late").contains("no longer accepts guidance"));
     }
 
     #[test]

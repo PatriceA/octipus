@@ -247,6 +247,10 @@ pub struct Agent<M> {
     system_slots: usize,
     /// Registered tools not advertised to the model.
     fallback: Option<ToolExecutor>,
+    /// Where this turn's messages after its user message start in `messages`.
+    turn_from: usize,
+    /// This turn's messages a compaction took out of `messages`.
+    turn_compacted: Vec<Message>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -283,6 +287,8 @@ impl<M: ChatModel> Agent<M> {
             system_split: None,
             system_slots: 1,
             fallback: None,
+            turn_from: 0,
+            turn_compacted: Vec::new(),
         }
     }
 
@@ -385,6 +391,18 @@ impl<M: ChatModel> Agent<M> {
         &self.messages
     }
 
+    /// The last turn's messages after its user message, without system
+    /// messages, compaction or not.
+    #[must_use]
+    pub fn turn_transcript(&self) -> Vec<Message> {
+        self.turn_compacted
+            .iter()
+            .chain(self.messages.get(self.turn_from..).unwrap_or_default())
+            .filter(|m| m.role != Role::System)
+            .cloned()
+            .collect()
+    }
+
     /// Load earlier turns (after the system prompt slot).
     pub fn load_history(&mut self, history: impl IntoIterator<Item = Message>) {
         self.messages.extend(history);
@@ -418,7 +436,11 @@ impl<M: ChatModel> Agent<M> {
                 .await;
         if removed > 0 {
             tracing::info!(removed, remaining = messages.len(), "Messages compacted");
+            // The turn's messages so far stay in its transcript.
+            self.turn_compacted
+                .extend_from_slice(self.messages.get(self.turn_from..).unwrap_or_default());
             self.messages = messages;
+            self.turn_from = self.messages.len();
             // A summary replaces the start of the history: no signed reasoning
             // after it matches its conversation any more.
             strip_signed_reasoning(&mut self.messages);
@@ -634,6 +656,10 @@ impl<M: ChatModel> Agent<M> {
                     .is_some_and(|m| m.role == Role::Assistant)
                 {
                     self.messages.pop();
+                    if self.messages.len() < self.turn_from {
+                        self.turn_from = self.messages.len();
+                        self.turn_compacted.pop();
+                    }
                 }
                 Ok(None)
             }
@@ -664,6 +690,8 @@ impl<M: ChatModel> Agent<M> {
             tracing::warn!(flags = ?guard.flags, "Input guard blocked message");
             let text = block_response(guard.block_reason.unwrap_or_default());
             self.messages.push(Message::user(user_message));
+            self.turn_from = self.messages.len();
+            self.turn_compacted.clear();
             self.messages
                 .push(Message::assistant(text.clone(), Vec::new()));
             return Ok(outcome(text, RunEnd::Blocked, 0, 0, None));
@@ -674,6 +702,8 @@ impl<M: ChatModel> Agent<M> {
             _ => user_message.to_owned(),
         };
         self.messages.push(Message::user(content));
+        self.turn_from = self.messages.len();
+        self.turn_compacted.clear();
 
         let mut max_iterations = self.config.max_iterations;
         let mut iteration = 0;

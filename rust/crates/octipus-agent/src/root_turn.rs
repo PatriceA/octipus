@@ -576,11 +576,6 @@ impl RootTurnRunner {
 
         let started = Instant::now();
         handle.start();
-        let seen = agent
-            .messages()
-            .iter()
-            .filter(|m| m.role != octipus_models::Role::System)
-            .count();
         let run = agent.run(&turn.message).await;
         let elapsed = || millis(started.elapsed());
         let completed = |extra: Value| {
@@ -641,13 +636,7 @@ impl RootTurnRunner {
                     terminal("completed", None),
                 );
                 // After the user message, without the closing answer.
-                let mut transcript: Vec<_> = agent
-                    .messages()
-                    .iter()
-                    .filter(|m| m.role != octipus_models::Role::System)
-                    .skip(seen + 1)
-                    .cloned()
-                    .collect();
+                let mut transcript = agent.turn_transcript();
                 if transcript.last().is_some_and(|m| {
                     m.role == octipus_models::Role::Assistant && m.tool_calls.is_empty()
                 }) {

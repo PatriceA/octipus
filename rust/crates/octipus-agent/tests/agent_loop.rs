@@ -593,3 +593,52 @@ fn partial_success_resets_streak_but_empty_round_preserves_it() {
     }
     assert!(matches!(streak.record(1, &errors), StreakVerdict::Nudge(_)));
 }
+
+/// Review 553448b9 #5: a compaction inside the turn (after its tool call)
+/// must not drop the turn's tool call and result from its transcript.
+#[tokio::test]
+async fn compaction_mid_turn_keeps_the_turns_transcript() {
+    let fake = Fake::start(json!([
+        { "match": { "system": "^You are a conversation summarizer\\." }, "reply": { "text": "SUMMARY-OK" } },
+        { "match": { "lastUser": "^go$", "afterTool": false },
+          "reply": { "toolCalls": [{ "name": "read", "arguments": {} }] } },
+        { "match": { "afterTool": true, "lastCall": "read" }, "reply": { "text": "done" } },
+    ]))
+    .await;
+    let mut cfg = config(5);
+    cfg.context_window = 2_000;
+    cfg.tool_output_soft_cap = 100_000;
+    let big: &'static str = Box::leak("y".repeat(3_200).into_boxed_str());
+    let (tool, _) = recording("read", Ok(big));
+    let mut agent = Agent::new(fake.provider(), cfg, "sys", vec![tool]);
+    agent.load_history((0..20).flat_map(|i| {
+        [
+            Message::user(format!("question {i}: {}", "lorem ipsum dolor ".repeat(10))),
+            Message::assistant(format!("answer {i}"), vec![]),
+        ]
+    }));
+    let out = agent.run("go").await.unwrap();
+    assert_eq!(out.text, "done");
+    assert!(
+        agent
+            .messages()
+            .iter()
+            .any(|m| m.content.starts_with("[Context Summary - ")),
+        "the turn compacted"
+    );
+    let transcript = agent.turn_transcript();
+    let roles: Vec<Role> = transcript.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::Assistant, Role::Tool, Role::Assistant]);
+    assert_eq!(transcript[0].tool_calls[0].name, "read");
+    assert_eq!(transcript[1].content, big);
+    // The pre-run offset (`skip(seen + 1)`, 40 history messages) no longer
+    // points at the turn once the history shrank.
+    let by_offset = agent
+        .messages()
+        .iter()
+        .filter(|m| m.role != Role::System)
+        .skip(41)
+        .count();
+    assert!(by_offset < transcript.len(), "{by_offset}");
+    fake.finish().await;
+}
