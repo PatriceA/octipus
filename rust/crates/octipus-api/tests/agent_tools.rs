@@ -1106,3 +1106,57 @@ async fn swarm_child_timeout_stops_its_agent() {
     pool.close().await;
     drop(pg);
 }
+
+/// Review 553448b9 (2nd): the wall cap fires while `open_attempt` waits on
+/// the agent row (stalled by a trigger here); the dropped attempt's record is still
+/// stored failed, not left `running`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swarm_child_dropped_during_attempt_persistence_is_failed() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "content": "never reached"}),
+        json!({"when": "LOCK-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD wait"})),
+        ]}),
+        json!({"when": SPAWNED, "content": "ROOT-DONE"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    setting(&pool, "swarm.levelDefaults.agent.wallMs", "10000", "number").await;
+    let app = router(state(&pool));
+
+    // Stall `open_attempt`'s write (the record still `running`) past the
+    // cap; the guard's later `failed` write waits on the row, then lands.
+    sqlx::raw_sql(
+        "CREATE FUNCTION stall_attempt() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           IF NEW.role = 'coding'
+              AND NEW.metadata->'delegationAttempts'->0->>'status' = 'running' THEN
+             PERFORM pg_sleep(14);
+           END IF;
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER stall_attempt BEFORE UPDATE ON agents
+           FOR EACH ROW EXECUTE FUNCTION stall_attempt();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = chat(&app, "LOCK-RUN delegate it").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, meta) = settled_child(&pool, "coding").await;
+    assert_eq!(meta["delegationAttempts"][0]["status"], "failed", "{meta}");
+    let chats = fake.chats.lock().unwrap().clone();
+    let child_called = chats.iter().any(|c| {
+        c["messages"].as_array().is_some_and(|m| {
+            m.iter()
+                .any(|m| m["role"] == "user" && m["content"].to_string().contains("MARK-CHILD"))
+        })
+    });
+    assert!(!child_called, "the stall did not hold open_attempt");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

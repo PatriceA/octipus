@@ -930,12 +930,11 @@ impl ChildRun<'_> {
         let id = handle.id();
         // From here a dropped attempt (the outer timeout or cancel in
         // `run_node` wins its select) still ends the agent.
-        let mut unfinished = Unfinished {
+        let unfinished = Unfinished {
             run: self,
             handle: Arc::clone(&handle),
             node: Arc::clone(&node),
             id: id.clone(),
-            at: None,
         };
         // The child may itself delegate: register it as a parent.
         if node.depth == 1 {
@@ -1039,7 +1038,6 @@ impl ChildRun<'_> {
         .with_tool_fallback(fallback);
         started(&id, Arc::clone(&handle), agent.steering());
         let at = self.open_attempt(&id).await;
-        unfinished.at = Some(at);
         handle.start();
         let run = tokio::select! {
             biased;
@@ -1084,12 +1082,10 @@ struct Unfinished<'b, 'a> {
     handle: Arc<AgentHandle>,
     node: Arc<SwarmNode>,
     id: String,
-    at: Option<usize>,
 }
 
 impl Unfinished<'_, '_> {
     fn disarm(mut self) {
-        self.at = None;
         self.id.clear();
     }
 }
@@ -1111,21 +1107,22 @@ impl Drop for Unfinished<'_, '_> {
             reason: None,
         }
         .to_string();
-        let mine: Vec<Value> = {
-            let mut history = lock(&self.run.history);
-            if let Some(Value::Object(a)) = self.at.and_then(|at| history.get_mut(at))
-                && a.get("status").and_then(Value::as_str) == Some("running")
-            {
-                a.insert("status".into(), json!("failed"));
-                a.insert("error".into(), json!(reason));
-                a.insert("endedAt".into(), json!(iso_now()));
-            }
-            history
-                .iter()
-                .filter(|a| a.get("agentId").and_then(Value::as_str) == Some(self.id.as_str()))
-                .cloned()
-                .collect()
-        };
+        // Found by agent id, not index: the drop may land inside
+        // `open_attempt`'s persistence await, after its record was pushed.
+        let mine: Vec<Value> = lock(&self.run.history)
+            .iter_mut()
+            .filter(|a| a.get("agentId").and_then(Value::as_str) == Some(self.id.as_str()))
+            .map(|a| {
+                if let Value::Object(m) = a
+                    && m.get("status").and_then(Value::as_str) == Some("running")
+                {
+                    m.insert("status".into(), json!("failed"));
+                    m.insert("error".into(), json!(reason));
+                    m.insert("endedAt".into(), json!(iso_now()));
+                }
+                a.clone()
+            })
+            .collect();
         let (db, id, parent) = (
             self.run.caller.db.clone(),
             std::mem::take(&mut self.id),
