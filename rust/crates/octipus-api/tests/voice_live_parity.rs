@@ -411,19 +411,29 @@ async fn frames_until_quiet(ws: &mut Ws, quiet: Duration, out: &mut Vec<Value>) 
     true
 }
 
-/// The first text frame (`ready` or the refusal).
-async fn first_frame(ws: &mut Ws, out: &mut Vec<Value>) {
-    while let Ok(Some(Ok(msg))) = tokio::time::timeout(Duration::from_secs(30), ws.next()).await {
-        match msg {
-            Message::Text(t) => {
+/// The first text frame (`ready` or the refusal). False once the socket
+/// closed, failed or stayed silent for 30 s: each of those is recorded.
+async fn first_frame(ws: &mut Ws, out: &mut Vec<Value>) -> bool {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
                 out.push(serde_json::from_str(&t).unwrap());
-                return;
+                return true;
             }
-            Message::Close(c) => {
+            Ok(Some(Ok(Message::Close(c)))) => {
                 out.push(json!({ "close": c.map(|f| (u16::from(f.code), f.reason.to_string())) }));
-                return;
+                return false;
             }
-            _ => {}
+            Ok(Some(Ok(_))) => {}
+            Ok(Some(Err(e))) => {
+                out.push(json!({ "error": e.to_string() }));
+                return false;
+            }
+            Ok(None) => return false,
+            Err(_) => {
+                out.push(json!({ "timeout": "no first frame in 30 s" }));
+                return false;
+            }
         }
     }
 }
@@ -441,15 +451,23 @@ async fn connect(host: &str, query: &str) -> Ws {
 async fn dictation(host: &str, query: &str, chunks: &[Vec<u8>]) -> Vec<Value> {
     let mut ws = connect(host, query).await;
     let mut frames = vec![];
-    first_frame(&mut ws, &mut frames).await;
+    // A peer that closed early is a result, not a harness panic: stop
+    // sending (tungstenite refuses with SendAfterClosing) and let the
+    // recorded close reach the Node/Rust comparison.
+    let mut open = first_frame(&mut ws, &mut frames).await;
     for c in chunks {
+        if !open {
+            return frames;
+        }
         ws.send(Message::Binary(c.clone().into())).await.unwrap();
-        frames_until_quiet(&mut ws, Duration::from_millis(800), &mut frames).await;
+        open = frames_until_quiet(&mut ws, Duration::from_millis(800), &mut frames).await;
     }
-    ws.send(Message::Text(json!({ "type": "stop" }).to_string().into()))
-        .await
-        .unwrap();
-    frames_until_quiet(&mut ws, Duration::from_secs(10), &mut frames).await;
+    if open {
+        ws.send(Message::Text(json!({ "type": "stop" }).to_string().into()))
+            .await
+            .unwrap();
+        frames_until_quiet(&mut ws, Duration::from_secs(10), &mut frames).await;
+    }
     frames
 }
 
@@ -469,24 +487,35 @@ fn pcm(ms: usize, loud: bool) -> Vec<u8> {
         .collect()
 }
 
-async fn step(ws: &mut Ws, frames: &mut Vec<Value>, label: &str, msg: Message, quiet_ms: u64) {
+/// Sends `msg` and records what follows. False once the peer closed: the
+/// caller stops there instead of sending after the close.
+async fn step(
+    ws: &mut Ws,
+    frames: &mut Vec<Value>,
+    label: &str,
+    msg: Message,
+    quiet_ms: u64,
+) -> bool {
     frames.push(json!({ "step": label }));
     ws.send(msg).await.unwrap();
-    frames_until_quiet(ws, Duration::from_millis(quiet_ms), frames).await;
+    frames_until_quiet(ws, Duration::from_millis(quiet_ms), frames).await
 }
 
 /// A conversation: `ready`, a `say`, playback ended, a spoken turn, an
-/// interrupt, then `stop`.
+/// interrupt, then `stop`. An early close ends the trace without the later
+/// steps, which `conversation_done` rejects.
 async fn conversation(host: &str, query: &str) -> Vec<Value> {
     let mut ws = connect(host, query).await;
     let mut frames = vec![];
-    first_frame(&mut ws, &mut frames).await;
+    if !first_frame(&mut ws, &mut frames).await {
+        return frames;
+    }
     if frames.first().is_some_and(|f| f["type"] != "ready") {
         frames_until_quiet(&mut ws, Duration::from_secs(5), &mut frames).await;
         return frames;
     }
     let text = |v: Value| Message::Text(v.to_string().into());
-    step(
+    let mut open = step(
         &mut ws,
         &mut frames,
         "say",
@@ -498,23 +527,31 @@ async fn conversation(host: &str, query: &str) -> Vec<Value> {
     // full-gate load its audio frames can come more than the quiet window
     // apart, which put the next step marker inside the `say`; wait for the
     // end frame instead (both sides send it, so it is no extra assertion).
-    if frames[0]["speak"] == true {
+    if open && frames[0]["speak"] == true {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        while !frames
-            .iter()
-            .any(|f| f["type"] == "speaking" && f["on"] == false)
+        while open
+            && !frames
+                .iter()
+                .any(|f| f["type"] == "speaking" && f["on"] == false)
             && tokio::time::Instant::now() < deadline
-            && frames_until_quiet(&mut ws, Duration::from_millis(500), &mut frames).await
-        {}
+        {
+            open = frames_until_quiet(&mut ws, Duration::from_millis(500), &mut frames).await;
+        }
     }
-    step(
+    if !open {
+        return frames;
+    }
+    if !step(
         &mut ws,
         &mut frames,
         "playback ended",
         text(json!({ "type": "playback", "state": "ended" })),
         500,
     )
-    .await;
+    .await
+    {
+        return frames;
+    }
     // Speech in 40 ms frames, then silence until the turn ends.
     for (i, chunk) in pcm(1200, true)
         .chunks(1280)
@@ -528,22 +565,25 @@ async fn conversation(host: &str, query: &str) -> Vec<Value> {
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     }
-    step(
+    if !step(
         &mut ws,
         &mut frames,
         "spoken turn",
         text(json!({ "type": "expect_reply" })),
         2500,
     )
-    .await;
-    step(
-        &mut ws,
-        &mut frames,
-        "interrupt",
-        text(json!({ "type": "interrupt" })),
-        500,
-    )
-    .await;
+    .await
+        || !step(
+            &mut ws,
+            &mut frames,
+            "interrupt",
+            text(json!({ "type": "interrupt" })),
+            500,
+        )
+        .await
+    {
+        return frames;
+    }
     step(
         &mut ws,
         &mut frames,
@@ -675,6 +715,12 @@ async fn run(fake_port: u16) {
         eprintln!("{label}: {}", serde_json::to_string(&n).unwrap());
         if n != r {
             diffs.push(format!("{label}\n  node: {n:#}\n  rust: {r:#}"));
+        } else if label.starts_with("dictation ") && !dictation_done(&n)
+            || label.starts_with("conversation ") && !conversation_done(&n)
+        {
+            // Equal is not enough: both sides closing early, failing or
+            // staying silent is a failure too.
+            diffs.push(format!("{label} ended early on both sides\n  {n:#}"));
         }
         if n_up != r_up {
             diffs.push(format!(
@@ -893,6 +939,218 @@ async fn run(fake_port: u16) {
     }
     pool.close().await;
     drop(pg);
+}
+
+/// A dictation that ran to its end: a final transcript, then close 1000.
+fn dictation_done(frames: &Value) -> bool {
+    let frames = frames.as_array().map_or(&[][..], Vec::as_slice);
+    frames.iter().any(|f| f["final"] == true)
+        && frames.last() == Some(&json!({ "close": [1000, "done"] }))
+}
+
+/// A conversation that got an answer: a first typed frame (`ready` or the
+/// refusal), and after `ready` the `stop` step was reached. A silent,
+/// failed or early-closed socket yields neither.
+fn conversation_done(frames: &Value) -> bool {
+    let frames = frames.as_array().map_or(&[][..], Vec::as_slice);
+    match frames.first().and_then(|f| f.get("type")) {
+        Some(t) if t == "ready" => frames.contains(&json!({ "step": "stop" })),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// A `/voice` peer that accepts the socket and never sends; it holds the
+/// socket until the client goes away.
+async fn silent_peer() -> String {
+    let app = axum::Router::new().route(
+        "/voice",
+        axum::routing::get(|ws: WebSocketUpgrade| async move {
+            ws.on_upgrade(|mut socket| async move { while socket.recv().await.is_some() {} })
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    host
+}
+
+/// A `/voice` peer that sends `ready`, reads `after` binary chunks, then
+/// closes 1011 (`after == 0` closes instead of `ready`).
+async fn closing_peer(after: usize) -> String {
+    use axum::extract::ws::CloseFrame;
+    let app = axum::Router::new().route(
+        "/voice",
+        axum::routing::get(move |ws: WebSocketUpgrade| async move {
+            ws.on_upgrade(move |mut socket| async move {
+                if after > 0 {
+                    let ready = json!({ "type": "ready", "engine": "openai" }).to_string();
+                    let _ = socket.send(AxMessage::Text(ready.into())).await;
+                    let mut heard = 0;
+                    while heard < after {
+                        match socket.recv().await {
+                            Some(Ok(AxMessage::Binary(_))) => heard += 1,
+                            Some(Ok(_)) => {}
+                            _ => return,
+                        }
+                    }
+                }
+                let _ = socket
+                    .send(AxMessage::Close(Some(CloseFrame {
+                        code: 1011,
+                        reason: "upstream gone".into(),
+                    })))
+                    .await;
+                // Answer the client's close reply, then drop.
+                while let Some(Ok(m)) = socket.recv().await {
+                    if matches!(m, AxMessage::Close(_)) {
+                        break;
+                    }
+                }
+            })
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    host
+}
+
+/// Regression (a7a1ea88): a peer that closes before the dictation's last
+/// chunk once failed the full gate with `SendAfterClosing` on the next
+/// chunk. The close is now a recorded frame for the Node/Rust comparison.
+#[tokio::test]
+async fn dictation_records_an_early_close_instead_of_sending_after_it() {
+    let chunks = [pcm(40, true), pcm(40, true), pcm(40, false)];
+    let close = json!({ "close": [1011, "upstream gone"] });
+    let ready = json!({ "type": "ready", "engine": "openai" });
+    // Closed after the first chunk: no second chunk, no `stop`.
+    let host = closing_peer(1).await;
+    assert_eq!(
+        dictation(&host, "", &chunks).await,
+        vec![ready, close.clone()]
+    );
+    // Closed before `ready`: no chunk at all.
+    let host = closing_peer(0).await;
+    assert_eq!(dictation(&host, "", &chunks).await, vec![close]);
+}
+
+/// A close after the last chunk must also prevent the trailing `stop` send.
+#[tokio::test]
+async fn dictation_records_close_at_last_chunk_and_with_no_chunks() {
+    let chunks = [pcm(40, true)];
+    let close = json!({ "close": [1011, "upstream gone"] });
+    let host = closing_peer(chunks.len()).await;
+    let frames = tokio::time::timeout(Duration::from_secs(5), dictation(&host, "", &chunks))
+        .await
+        .unwrap();
+    assert_eq!(
+        frames,
+        vec![
+            json!({ "type": "ready", "engine": "openai" }),
+            close.clone()
+        ]
+    );
+    assert!(!dictation_done(&json!(frames)));
+
+    let host = closing_peer(0).await;
+    let frames = tokio::time::timeout(Duration::from_secs(5), dictation(&host, "", &[]))
+        .await
+        .unwrap();
+    assert_eq!(frames, vec![close]);
+    assert!(!dictation_done(&json!(frames)));
+}
+
+#[tokio::test]
+async fn conversation_records_close_before_ready_without_sending_say() {
+    let host = closing_peer(0).await;
+    let frames = tokio::time::timeout(Duration::from_secs(5), conversation(&host, ""))
+        .await
+        .unwrap();
+    assert_eq!(frames, vec![json!({ "close": [1011, "upstream gone"] })]);
+}
+
+/// Review finding (a7a1ea88): a silent peer gave `[{timeout}]` on both
+/// sides, which compared equal and passed. Paused time makes the 30 s wait
+/// instant; the trace must now fail `conversation_done`.
+#[tokio::test(start_paused = true)]
+async fn conversation_with_a_silent_peer_records_timeout_and_is_not_done() {
+    let host = silent_peer().await;
+    let frames = conversation(&host, "").await;
+    assert_eq!(frames, vec![json!({ "timeout": "no first frame in 30 s" })]);
+    assert!(!conversation_done(&json!(frames)));
+}
+
+/// A peer closing mid-conversation stops the steps there (no send after
+/// the close) and the trace is not a finished conversation.
+#[tokio::test]
+async fn conversation_stops_at_an_early_close_after_ready() {
+    // `closing_peer` closes on its first binary chunk: the spoken turn.
+    let host = closing_peer(1).await;
+    let frames = tokio::time::timeout(Duration::from_secs(30), conversation(&host, ""))
+        .await
+        .unwrap();
+    assert_eq!(
+        frames.last(),
+        Some(&json!({ "close": [1011, "upstream gone"] }))
+    );
+    assert!(!frames.contains(&json!({ "step": "stop" })));
+    assert!(!conversation_done(&json!(frames)));
+}
+
+#[test]
+fn conversation_completion_needs_an_answer_and_after_ready_the_stop_step() {
+    let ready = json!({ "type": "ready", "engine": "openai" });
+    let stop = json!({ "step": "stop" });
+    assert!(conversation_done(&json!([ready.clone(), stop.clone()])));
+    assert!(conversation_done(
+        &json!([{ "type": "error", "message": "no session" }])
+    ));
+    for incomplete in [
+        Value::Null,
+        json!([]),
+        json!([{ "timeout": "no first frame in 30 s" }]),
+        json!([{ "close": [1011, "upstream gone"] }]),
+        json!([{ "error": "connection reset" }]),
+        json!([ready.clone()]),
+        json!([ready, { "step": "say" }, { "close": [1011, "upstream gone"] }]),
+        json!([stop]),
+    ] {
+        assert!(
+            !conversation_done(&incomplete),
+            "accepted incomplete conversation: {incomplete}"
+        );
+    }
+}
+
+/// Matching early-close frames from both backends must not count as success.
+#[test]
+fn dictation_completion_rejects_missing_final_and_abnormal_or_missing_close() {
+    let transcript = json!({ "type": "transcript", "text": "hello", "final": true });
+    let done = json!({ "close": [1000, "done"] });
+    assert!(dictation_done(&json!([transcript.clone(), done.clone()])));
+    // Empty final text is valid: silence is still a completed dictation.
+    assert!(dictation_done(&json!([
+        { "type": "transcript", "text": "", "final": true },
+        done.clone()
+    ])));
+    for incomplete in [
+        Value::Null,
+        json!({}),
+        json!([]),
+        json!([done.clone()]),
+        json!([{ "type": "transcript", "text": "hello", "final": false }, done.clone()]),
+        json!([transcript.clone()]),
+        json!([transcript.clone(), { "close": [1011, "upstream gone"] }]),
+        json!([transcript.clone(), { "close": [1000, ""] }]),
+        json!([transcript.clone(), { "close": null }]),
+        json!([done, transcript]),
+    ] {
+        assert!(
+            !dictation_done(&incomplete),
+            "accepted incomplete dictation: {incomplete}"
+        );
+    }
 }
 
 fn urlencode(s: &str) -> String {
