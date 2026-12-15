@@ -277,6 +277,46 @@
       "group": "verification"
     },
     {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login-mobile",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/register",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/totp/setup",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/totp/enable",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/totp/disable",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oauth/{provider}/authorize",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oauth/{provider}/status",
+      "group": "auth"
+    },
+    {
       "method": "GET",
       "path": "/api/auth/me",
       "group": "auth"

@@ -793,6 +793,38 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::verification::read),
         ),
         (
+            route("POST", "/api/auth/login", auth),
+            post(routes::auth_login::login),
+        ),
+        (
+            route("POST", "/api/auth/login-mobile", auth),
+            post(routes::auth_login::login_mobile),
+        ),
+        (
+            route("POST", "/api/auth/register", auth),
+            post(routes::auth_login::register),
+        ),
+        (
+            route("POST", "/api/auth/totp/setup", auth),
+            post(routes::auth_login::totp_setup),
+        ),
+        (
+            route("POST", "/api/auth/totp/enable", auth),
+            post(routes::auth_login::totp_enable),
+        ),
+        (
+            route("POST", "/api/auth/totp/disable", auth),
+            post(routes::auth_login::totp_disable),
+        ),
+        (
+            route("GET", "/api/auth/oauth/{provider}/authorize", auth),
+            get(routes::oauth_rest::authorize),
+        ),
+        (
+            route("GET", "/api/auth/oauth/{provider}/status", auth),
+            get(routes::oauth_rest::status),
+        ),
+        (
             route("GET", "/api/auth/me", auth),
             get(routes::auth_rest::me),
         ),
