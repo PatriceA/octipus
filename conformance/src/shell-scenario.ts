@@ -163,4 +163,18 @@ export async function testShellNative(runner: TestRunner, _client: APIClient): P
     });
     await res.text();
   });
+  // The filesystem half of the native tool-execute group takes the same NUL guard (item 556f20ed).
+  for (const [name, fn, args] of [
+    ['NUL in a filesystem path', 'read_file', { path: 'conf-shell.txt\u0000' }],
+    ['NUL in a filesystem function name', 'read_file%00', { path: 'conf-shell.txt' }],
+  ] as const) {
+    await runner.test(name, async () => {
+      const res = await fetch(`${base}/tools/filesystem/tools/${fn}/execute`, {
+        method: 'POST',
+        headers: { Connection: 'close', 'Content-Type': 'application/json', Authorization: `Bearer ${fixtures.authToken}` },
+        body: JSON.stringify({ args }),
+      });
+      await res.text();
+    });
+  }
 }
