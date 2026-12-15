@@ -40,7 +40,7 @@ const one = (b: Recording, method: string, path: string, request?: (r: Row) => b
 const statuses = (hs: Http[]) => hs.map((h) => h.status);
 
 describe('mail record-only evidence', () => {
-  it('covers all 72 operations of the four groups with no scenario failures, all still proxied', () => {
+  it('covers all 72 operations of the four groups with no scenario failures, all but contacts still proxied', () => {
     const b = recording();
     assert.equal(b.scenario, 'mail-recording');
     assert.equal(b.crash, null);
@@ -52,9 +52,11 @@ describe('mail record-only evidence', () => {
     for (const [group, total] of Object.entries(GROUPS)) assert.deepEqual(groups[group], { total, covered: total }, group);
     assert.deepEqual(gate(b.http), []);
     const native = read('../../rust/crates/octipus-api/native-routes.json') as { groups: string[]; routes: { group: string | null }[] };
+    // contacts went native in e90fc75b (personal scope); email, mail and calendar stay with Node.
     for (const group of Object.keys(GROUPS)) {
-      assert.equal(native.groups.includes(group), false, group);
-      assert.equal(native.routes.some((r) => r.group === group), false, group);
+      const isNative = group === 'contacts';
+      assert.equal(native.groups.includes(group), isNative, group);
+      assert.equal(native.routes.some((r) => r.group === group), isNative, group);
     }
   });
 
