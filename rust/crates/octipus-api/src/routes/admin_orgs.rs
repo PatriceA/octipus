@@ -180,7 +180,11 @@ pub(crate) async fn create(
             "slug_conflict",
         ));
     }
-    let (id, text): (String, String) = sqlx::query_as(AssertSqlSafe(format!(
+    // One transaction: a failed member insert must not leave an org with no
+    // admin. A concurrent create of the same slug loses at the unique index
+    // and gets the same 409 as the pre-check (Node answers that race 500).
+    let mut tx = db.begin().await?;
+    let inserted = sqlx::query_as::<_, (String, String)>(AssertSqlSafe(format!(
         "INSERT INTO organizations AS o (slug, name, created_by) VALUES ($1, $2, $3::uuid)
          RETURNING o.id::text, {}",
         org_json()
@@ -188,15 +192,27 @@ pub(crate) async fn create(
     .bind(slug)
     .bind(name)
     .bind(actor)
-    .fetch_one(db)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await;
+    let (id, text) = match inserted {
+        Ok(row) => row,
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+            return Ok(coded(
+                StatusCode::CONFLICT,
+                &format!("organization slug \"{slug}\" already exists"),
+                "slug_conflict",
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
     sqlx::query(
         "INSERT INTO org_members (org_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'org_admin')",
     )
     .bind(&id)
     .bind(actor)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     audit(
         db,
         actor,
@@ -283,29 +299,32 @@ pub(crate) async fn add_member(
             "user_not_found",
         ));
     }
-    let existing: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {} FROM org_members m WHERE m.org_id = $1::uuid AND m.user_id = $2::uuid LIMIT 1",
-        member_json()
-    )))
-    .bind(&org)
-    .bind(user)
-    .fetch_optional(db)
-    .await?;
-    if existing.is_some() {
-        return Ok(Reply::status(
-            StatusCode::CREATED,
-            one(existing)?.unwrap_or(Value::Null),
-        ));
-    }
-    let row: String = sqlx::query_scalar(AssertSqlSafe(format!(
-        "INSERT INTO org_members AS m (org_id, user_id, role) VALUES ($1::uuid, $2::uuid, $3) RETURNING {}",
+    // Idempotent under concurrency too: the primary key decides who adds the
+    // row; a lost race returns the winner's row, without a second audit row.
+    let inserted: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "INSERT INTO org_members AS m (org_id, user_id, role) VALUES ($1::uuid, $2::uuid, $3)
+         ON CONFLICT (org_id, user_id) DO NOTHING RETURNING {}",
         member_json()
     )))
     .bind(&org)
     .bind(user)
     .bind(role)
-    .fetch_one(db)
+    .fetch_optional(db)
     .await?;
+    let Some(row) = inserted else {
+        let existing: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT {} FROM org_members m WHERE m.org_id = $1::uuid AND m.user_id = $2::uuid LIMIT 1",
+            member_json()
+        )))
+        .bind(&org)
+        .bind(user)
+        .fetch_optional(db)
+        .await?;
+        return Ok(Reply::status(
+            StatusCode::CREATED,
+            one(existing)?.unwrap_or(Value::Null),
+        ));
+    };
     audit(
         db,
         admin_id(&principal),

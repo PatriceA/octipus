@@ -13,7 +13,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use octipus_agent::permissions::PermissionManager;
+use octipus_agent::permissions::{PermissionManager, SettleError};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -96,11 +96,17 @@ pub(crate) async fn pending(
     Ok(Reply::ok(manager(&state)?.pending_view(user).await?))
 }
 
+/// A question approved without its answers stays pending: 400 with why
+/// (`ApprovalNeedsAnswersError`); anything else is a 500.
+fn settled<T>(r: Result<T, SettleError>) -> Result<Result<T, Reply>, Failure> {
+    match r {
+        Ok(v) => Ok(Ok(v)),
+        Err(SettleError::NeedsAnswers(m)) => Ok(Err(error(StatusCode::BAD_REQUEST, &m))),
+        Err(SettleError::Db(e)) => Err(e.into()),
+    }
+}
+
 /// `POST /api/permission-requests/{id}/respond`.
-// ponytail: an approved CLI question is not checked for its answers
-// (`ApprovalNeedsAnswersError`, 400); the shared manager settles it as the
-// gateway's `permission.respond` does. Add with that check in
-// `PermissionManager::settle`.
 pub(crate) async fn respond(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -113,11 +119,10 @@ pub(crate) async fn respond(
     let Some(user) = user_id(&principal) else {
         return Ok(error(StatusCode::UNAUTHORIZED, "Not authenticated"));
     };
-    Ok(Reply::ok(
-        manager(&state)?
-            .respond_view(&id, user, approved, resolution)
-            .await?,
-    ))
+    let view = manager(&state)?
+        .respond_view(&id, user, approved, resolution)
+        .await;
+    Ok(settled(view)?.map_or_else(|r| r, Reply::ok))
 }
 
 // ── An admin answering for someone else ──────────────────────────────────
@@ -166,7 +171,6 @@ async fn request_row(
 }
 
 /// `POST /api/admin/permission-requests/{id}/resolve`.
-// ponytail: same `ApprovalNeedsAnswersError` gap as [`respond`].
 pub(crate) async fn admin_resolve(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -183,10 +187,17 @@ pub(crate) async fn admin_resolve(
     let admin = user_id(&principal).unwrap_or_default();
     let db = state.db()?;
     let row = request_row(db, &id).await?;
-    let resolved = row.is_some()
-        && manager(&state)?
+    let resolved = if row.is_some() {
+        let r = manager(&state)?
             .resolve_as_admin(&id, approved, admin, reason)
-            .await?;
+            .await;
+        match settled(r)? {
+            Ok(r) => r,
+            Err(reply) => return Ok(reply),
+        }
+    } else {
+        false
+    };
     let (Some((requester, session, tool_id, action)), true) = (row, resolved) else {
         return Ok(error(StatusCode::NOT_FOUND, NOT_FOUND));
     };

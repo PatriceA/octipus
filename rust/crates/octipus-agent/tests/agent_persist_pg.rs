@@ -39,7 +39,9 @@ use octipus_agent::agent_manager::{
 };
 use octipus_agent::hub::{GatewayEvent, Hub};
 use octipus_agent::narration::{NarrationSource, PgNarrationSource, install_narration_bridge};
-use octipus_agent::permissions::{ApprovalRequest, PermissionManager, bridge_permissions};
+use octipus_agent::permissions::{
+    ApprovalRequest, PermissionManager, SettleError, bridge_permissions,
+};
 use octipus_agent::persistence::{
     AgentPersistence, AmbientOrigin, HubSwarmEvents, boot, create_root_node, finish_root_node,
     resolve_agent_origin,
@@ -1158,6 +1160,47 @@ async fn permission_waits_keep_agent_blocked_until_last_scoped_resolution() {
     assert_eq!(*states.lock().unwrap(), [true, true, false, false]);
     assert!(pm.pending_requests(U1).await.unwrap().is_empty());
     agent.complete("done");
+}
+
+/// `ApprovalNeedsAnswersError`: an approved CLI question without every
+/// answer stays pending (for the requester and an admin alike); a deny needs
+/// none, a foreign approver sees the miss, and full answers settle it.
+#[tokio::test]
+async fn cli_question_approval_needs_its_answers() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let question = |agent: &str| ApprovalRequest {
+        tool_id: "cli-native:AskUserQuestion".into(),
+        action: "ask".into(),
+        args: json!({"questions": [{"question": "Which?", "options": [{"label": "A"}]}]}),
+        ..permission_request(agent)
+    };
+    let id = pm.request_approval(question("q1")).await.unwrap();
+    for resolution in [None, Some(""), Some("{}"), Some(r#"{"Which?":"  "}"#)] {
+        assert!(matches!(
+            pm.approve(&id, U1, resolution).await,
+            Err(SettleError::NeedsAnswers(_))
+        ));
+    }
+    assert!(matches!(
+        pm.resolve_as_admin(&id, true, U2, "admin").await,
+        Err(SettleError::NeedsAnswers(_))
+    ));
+    // Someone else's request is a miss, not a 400: ids cannot be probed.
+    assert!(!pm.approve(&id, U2, None).await.unwrap());
+    assert_eq!(pm.pending_requests(U1).await.unwrap().len(), 1);
+    assert!(
+        pm.approve(&id, U1, Some(r#"{"Which?":"A"}"#))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !pm.approve(&id, U1, Some(r#"{"Which?":"A"}"#))
+            .await
+            .unwrap()
+    );
+    let denied = pm.request_approval(question("q2")).await.unwrap();
+    assert!(pm.deny(&denied, U1, None).await.unwrap());
 }
 
 #[tokio::test]
