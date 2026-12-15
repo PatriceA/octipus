@@ -38,6 +38,7 @@ pub(crate) mod recurring_tasks;
 pub(crate) mod roles;
 pub(crate) mod rooms;
 pub(crate) mod runs;
+pub(crate) mod saml_rest;
 pub(crate) mod scim;
 pub(crate) mod sessions;
 pub(crate) mod settings;
