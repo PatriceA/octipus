@@ -1326,8 +1326,9 @@ mod tests {
         let h = json_headers();
         let get = |rest: &str, q: Option<&str>| to_node(&Method::GET, rest, q, &h, b"");
         assert!(!get("/export", None));
-        assert!(get("/exchange/export", None));
-        assert!(get("/exchange/export", Some("ids=a")));
+        // The bundle export is native (skill_exchange); a repeated key is still Node's.
+        assert!(!get("/exchange/export", Some("ids=a")));
+        assert!(get("/exchange/export", Some("ids=a&ids=b")));
         assert!(!get("/export", Some("format=json&ids=a,b")));
         assert!(get("/export", Some("format=markdown")));
         assert!(get("/x/export", Some("format=markdown")));
