@@ -107,6 +107,10 @@ async fn dead_origin() -> String {
 }
 
 async fn front(dark: &[&str], stub: Stub, max_frame_bytes: usize) -> Front {
+    configured_front(Some(dark), stub, max_frame_bytes).await
+}
+
+async fn configured_front(dark: Option<&[&str]>, stub: Stub, max_frame_bytes: usize) -> Front {
     let changes = Arc::clone(&stub.changes);
     let gateway = Gateway::with_changes(
         Hub::new(500),
@@ -123,8 +127,11 @@ async fn front(dark: &[&str], stub: Stub, max_frame_bytes: usize) -> Front {
     }));
     let state = AppState::new(None, &dead_origin().await.parse().unwrap(), None)
         .unwrap()
-        .with_dark_groups(dark.iter().map(|g| (*g).to_owned()).collect())
         .with_gateway(Arc::clone(&gateway));
+    let state = match dark {
+        Some(groups) => state.with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect()),
+        None => state,
+    };
     let app = router(Arc::new(state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -543,4 +550,93 @@ async fn invalid_frames_do_not_poison_ping_and_shutdown_releases_connections() {
         "{next:?}"
     );
     assert_eq!(front.gateway.connection_count(), (0, 0, 0));
+}
+
+/// Exercise production defaults: no group override, no Node listener, real sockets.
+#[tokio::test]
+async fn production_defaults_serve_both_sockets_and_keep_protocol_refusals() {
+    let mut stub = baseline_stub();
+    stub.api_tokens = vec![("octi_tok", "u9")];
+    let front = configured_front(None, stub, 2048).await;
+    let mut ws = connect(front.addr, "/gateway").await;
+    let mut got = vec![];
+    for (frame, code) in [
+        ("{", "INVALID_MESSAGE"),
+        (
+            r#"{"type":"subscribe","resources":["chat:inbox"]}"#,
+            "AUTH_REQUIRED",
+        ),
+    ] {
+        ws.send(Message::Text(frame.into())).await.unwrap();
+        read_until(&mut ws, &mut got, |f| f["type"] == "error").await;
+        assert_eq!(got.last().unwrap()["code"], code);
+    }
+    ws.send(Message::Text(json!({"type": "auth", "method": "session_token", "credentials": {"token": "<redacted>"}, "clientType": "webchat"}).to_string().into())).await.unwrap();
+    read_until(&mut ws, &mut got, |f| f["type"] == "auth_ok").await;
+    ws.send(Message::Text(r#"{"type":"ping"}"#.into()))
+        .await
+        .unwrap();
+    read_until(&mut ws, &mut got, |f| f["type"] == "pong").await;
+    assert_eq!(front.gateway.connection_count(), (1, 1, 0));
+    close_like(&mut ws, 1000, &mut got).await;
+
+    let mut bridge = connect(front.addr, "/ws/browser-bridge?token=octi_tok").await;
+    read_until(&mut bridge, &mut vec![], |f| f["type"] == "ready").await;
+    bridge.close(None).await.unwrap();
+    let mut missing = connect(front.addr, "/ws/browser-bridge").await;
+    let refusal = tokio::time::timeout(Duration::from_secs(5), missing.next())
+        .await
+        .unwrap();
+    assert!(
+        matches!(refusal, Some(Ok(Message::Close(Some(ref f))))
+            if u16::from(f.code) == 4001 && f.reason == "Missing authentication token"),
+        "{refusal:?}"
+    );
+    // Cutover applies to upgrades. Ordinary HTTP still uses the Node fallback.
+    for path in ["/gateway", "/ws/browser-bridge"] {
+        let response = reqwest::get(format!("http://{}{path}", front.addr))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 502, "{path}");
+    }
+}
+
+#[test]
+fn cutover_registry_advertises_sockets_but_excludes_node_only_writes() {
+    let table = octipus_api::native_route_table();
+    let registry = octipus_api::native_registry(&table);
+    for group in octipus_api::gateway::CUTOVER_GROUPS {
+        assert!(
+            registry["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g == group),
+            "missing cutover group {group}"
+        );
+    }
+    let routes: std::collections::BTreeSet<_> = table.iter().map(|r| (r.method, r.path)).collect();
+    assert_eq!(routes.len(), table.len(), "duplicate method/path");
+    for path in [
+        "/gateway",
+        "/ws/browser-bridge",
+        "/voice",
+        "/voice/media/{provider}",
+    ] {
+        let socket = table
+            .iter()
+            .find(|r| r.method == "GET" && r.path == path)
+            .unwrap();
+        assert_eq!(socket.group, Some("ws"), "{path}");
+    }
+    for operation in [
+        ("POST", "/api/spaces/{id}/file-leases"),
+        ("DELETE", "/api/spaces/{id}/file-leases"),
+        ("POST", "/api/artifacts/{id}/agent-refresh/run"),
+    ] {
+        assert!(
+            !routes.contains(&operation),
+            "Node-only operation {operation:?}"
+        );
+    }
 }

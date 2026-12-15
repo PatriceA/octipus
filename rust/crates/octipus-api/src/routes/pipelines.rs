@@ -2,8 +2,7 @@
 //! pipeline tables, with the pipeline manager effects these routes trigger
 //! (`pause`, `stop`, the plan's work-plan mirror and the run log).
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `pipelines`; the joint
-//! cutover (c9764a53) lists them in `native-routes.json`.
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `pipelines`; listed in `native-routes.json` since the joint cutover (c9764a53).
 //!
 //! The walker stays Node's: a request that would start, resume or abort a
 //! walk is handed to Node before the pipeline runs ([`to_node`]), so the

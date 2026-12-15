@@ -4,8 +4,7 @@
 //! github-token.ts, the space part of src/security/spend-budgets.ts) and the
 //! role table of src/security/space-access.ts.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `spaces`; the joint
-//! cutover (c9764a53) lists them in `native-routes.json`. Requests that need
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `spaces`; listed in `native-routes.json` since the joint cutover (c9764a53). Requests that need
 //! Node's process stay with Node ([`to_node`]): lease writes (Node's path
 //! locks serialise them with its agents' file writes), archive and unarchive
 //! (`freezeSpace` turns live documents read-only through Node's document

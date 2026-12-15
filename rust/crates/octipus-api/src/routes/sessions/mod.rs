@@ -5,7 +5,7 @@
 //! src/security/execution-environments.ts, src/core/agent/
 //! {session-model-controls,session-context}.ts and the work plan store.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `sessions`. What Node
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `sessions`. What Node
 //! keeps in process memory (its live agents and root approvals, the gateway
 //! replay buffer, the in-memory prompt composition of a running turn) is the
 //! Rust process's here; the differences are listed in

@@ -20,9 +20,8 @@
 //!
 //! - `command` to the slash-command registry ([`commands`], f70ad975).
 //!
-//! Still answered `NO_HANDLER`, with their owner items (see
-//! docs/handoffs/d402553c.md): the chat frames until an [`AgentService`] with a production root-agent
-//! factory is installed (c9da4a2d, c9764a53).
+//! The chat frames answer `NO_HANDLER` until an [`AgentService`] is
+//! installed; `router` installs the agent host's (c9764a53).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};

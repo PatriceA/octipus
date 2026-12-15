@@ -1,7 +1,7 @@
 //! `/api/gateway/*`, dark (3j-3b-5): src/api/routes/gateway.ts over the Rust
 //! socket layer ([`crate::gateway::Gateway`]) and its hub.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `gateway`, the same
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `gateway`, the same
 //! switch that serves `/gateway` from Rust: the connections and bus counters
 //! read here are those of the Rust socket layer, so the two flip together.
 

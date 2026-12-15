@@ -4,7 +4,7 @@
 //! and the gateway.
 //!
 //! One hub per front, created by the gateway's dispatcher when
-//! `OCTIPUS_RUST_DARK_GROUPS` names `gateway` and `notes`
+//! the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `gateway` and `notes`
 //! ([`crate::gateway::handlers`]);
 //! without it Node's hub owns every live document.
 //!

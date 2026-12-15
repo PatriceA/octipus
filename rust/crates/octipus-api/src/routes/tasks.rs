@@ -11,7 +11,7 @@
 //! remembered on the user's preferences like Node's `noteZone`.
 //!
 //! The writes are dark ([`write`], [`upsert`]): served only when
-//! `OCTIPUS_RUST_DARK_GROUPS` names `tasks` (joint cutover c9764a53), in a
+//! the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `tasks` (joint cutover c9764a53), in a
 //! space too ([`space`]). Node keeps the reads in a space and the writes
 //! there that touch a note ([`node_scope`]), `?due=today`
 //! (Node answers 500 there, a recorded Node bug awaiting its upstream

@@ -4,7 +4,7 @@
 //! `NoteRepository` (src/db/repositories/note-repository.ts) as SQL. The
 //! writes and the single-note reads are in [`super::notes_write`].
 //!
-//! Behind the dark switch (`OCTIPUS_RUST_DARK_GROUPS=notes`, 3j-3b-8c):
+//! Behind the dark switch (cutover group `notes`, 3j-3b-8c):
 //! merge, revision restore and proposal accept/reject, which in the personal
 //! scope are the same 404 as the other space-only routes.
 //!

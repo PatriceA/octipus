@@ -1662,9 +1662,23 @@ impl World {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
+        // The Phase 2 front: these tests use writes to the cutover groups
+        // (admin quotas, skills reload, notes, tasks) as Node writes.
         let state = AppState::new(None, &upstream.parse().unwrap(), None)
             .unwrap()
-            .with_native(Native::new(pool.clone(), env));
+            .with_native(Native::new(pool.clone(), env))
+            .with_dark_groups(Vec::new());
+        Self {
+            pool,
+            app: router(Arc::new(state)),
+        }
+    }
+
+    /// The production front: every cutover group (c9764a53) served here.
+    fn cutover(pool: PgPool) -> Self {
+        let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), Env::default()));
         Self {
             pool,
             app: router(Arc::new(state)),
@@ -4210,7 +4224,8 @@ async fn unreadable_settings_since_start_hand_the_request_to_node() {
 #[tokio::test]
 async fn router_serves_every_registered_route_natively_with_a_database() {
     let (_pg, pool) = start().await;
-    let w = World::new(pool, &[]);
+    let w = World::cutover(pool);
+    let mut wrong = vec![];
     for r in native_route_table() {
         // A built-in role: the arm routes hand any other role to Node.
         // A credential id Postgres takes: the vault routes hand any other to Node.
@@ -4245,8 +4260,13 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
         };
         let (status, _, kind) = w.call_json(r.method, &path, &[], &body).await;
         assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
-        assert_eq!(kind, None, "{r:?}");
+        // A socket route without an upgrade is Node's (`gateway_socket`).
+        let want = (r.group == Some("ws")).then_some(RouteKind::Proxied);
+        if kind != want {
+            wrong.push(format!("{} {} {status} {kind:?}", r.method, r.path));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Native settings writes leave what `SettingsService.set` leaves (row,

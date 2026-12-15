@@ -1,5 +1,5 @@
 //! Dark `/api/tasks` writes of plan item 3j-3b-8b (src/api/routes/tasks.ts),
-//! served only when `OCTIPUS_RUST_DARK_GROUPS` names `tasks`, like the
+//! served only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `tasks`, like the
 //! writes of [`super::write`]:
 //!
 //! - `POST /` (a capture line read by the quick-add parser, a link to a

@@ -2,7 +2,7 @@
 //! `/a/{slug}` (outer chrome), `/embed` (the sandboxed document),
 //! `/export/{exportId}` and `/data/{sourceName}` (the embed's live read),
 //! at `/a` and again under `/__artifacts__`. Mounted only when
-//! `OCTIPUS_RUST_DARK_GROUPS` names `a` / `__artifacts__`; the joint cutover
+//! the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `a` / `__artifacts__`; the joint cutover
 //! (c9764a53) lists them in `native-routes.json`.
 //!
 //! Everything is answered here: authorization, viewer tokens and their
@@ -54,7 +54,7 @@ static LIMITS: LazyLock<RateLimiter> = LazyLock::new(RateLimiter::default);
 /// artifact id → when this process last wrote its view (`viewPersistedAt`).
 static VIEWS: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Mutex::default);
 
-/// The routes `OCTIPUS_RUST_DARK_GROUPS` mounts for `prefix` (`/a` or
+/// The routes the cutover groups mount for `prefix` (`/a` or
 /// `/__artifacts__/a`), behind the pipeline.
 pub(crate) fn routes(prefix: &str) -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     let fallback = prefix.starts_with("/__artifacts__");

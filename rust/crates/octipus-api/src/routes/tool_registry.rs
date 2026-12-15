@@ -4,7 +4,7 @@
 //! `tests/tool-registry-peer.ts`, the module that owns each tool
 //! (`isToolOn`, src/core/modules/registry.ts) and the availability checks
 //! the manifests override (`checkAvailability`); and the dark `/api/tools*`
-//! routes over it (mounted when `OCTIPUS_RUST_DARK_GROUPS` names `tools`).
+//! routes over it (mounted when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `tools`).
 //! The execute route stays [`super::tools`] (filesystem and shell native,
 //! every other tool id Node's until its group's executor is ported).
 //!

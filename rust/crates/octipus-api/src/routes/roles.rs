@@ -2,7 +2,7 @@
 //! registry it reads (src/core/agent/role-registry.ts, role-rules.ts,
 //! `roleDefinitionOfRow`, retired-tools.ts).
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `roles`. Node keeps
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `roles`. Node keeps
 //! the registry in memory (`ROLE_CONFIGS`, filled at boot by
 //! `loadRolesFromDb` and kept by every write); this port derives it from
 //! the `roles` table on each request: the built-ins (`contract/seeds.json`)

@@ -2,7 +2,7 @@
 //! dark (3j-3b-7): src/api/routes/voice.ts, src/api/voice-ws.ts and the
 //! boundary of src/api/voice-media-ws.ts.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `voice`: profiles,
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `voice`: profiles,
 //! engine rows and lane bindings, status and overview, install jobs, the
 //! speech engines (cloud, compatible servers, local, realtime), dictation
 //! and voice conversations on `/voice`, the telephony webhooks and the

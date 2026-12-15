@@ -1,7 +1,6 @@
 //! Dark `/api/tasks` writes (src/api/routes/tasks.ts) in the personal scope,
-//! served only when `OCTIPUS_RUST_DARK_GROUPS` names `tasks` (plan item
-//! 3j-3b-8; the joint cutover c9764a53 flips them). `native-routes.json`
-//! does not list them, so without the switch Node keeps answering.
+//! served only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `tasks` (plan item
+//! 3j-3b-8; the joint cutover c9764a53 flips them).
 //!
 //! Ported: the lists (`POST`/`PATCH`/`DELETE /lists`, `POST /lists/move`),
 //! `DELETE /{id}`, `POST /{id}/checkout`, `POST /{id}/release` and

@@ -1,11 +1,18 @@
 {
   "groups": [
+    "__artifacts__",
+    "a",
+    "admin",
     "admin:/api/admin/audit",
+    "agents",
+    "artifacts",
     "cases",
+    "chat",
     "companion",
     "context-hooks",
     "devices",
     "evaluations",
+    "gateway",
     "graph",
     "knowledge",
     "memory",
@@ -14,18 +21,29 @@
     "octipus-artifact-client.js",
     "orgs",
     "persona",
+    "pipelines",
     "records",
     "recurring-tasks",
+    "roles",
+    "rooms",
     "runs",
+    "scim",
+    "sessions",
     "settings",
     "skills",
+    "spaces",
+    "swarm",
     "tasks",
+    "tools",
     "tools:/api/tools/{toolId}/tools/{toolName}/execute",
+    "topics",
     "trajectories",
     "vault",
     "verification",
+    "voice",
     "workspace",
-    "workspaces"
+    "workspaces",
+    "ws"
   ],
   "routes": [
     {
@@ -922,6 +940,1151 @@
       "method": "GET",
       "path": "/api/trajectories/{id}",
       "group": "trajectories"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/{id}/merge",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/{id}/revisions/{revisionId}/restore",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/proposals/{proposalId}/accept",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/notes/proposals/{proposalId}/reject",
+      "group": "notes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/reload-mounted",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/lists",
+      "group": "tasks"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tasks/lists",
+      "group": "tasks"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/lists",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/lists/move",
+      "group": "tasks"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/{id}",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{id}/checkout",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{id}/release",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{id}/comments",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/users",
+      "group": "admin"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/users/{id}",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/quotas",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/quotas/{userId}",
+      "group": "admin"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/quotas/{userId}",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/quotas/{userId}",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/spend-budgets",
+      "group": "admin"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/spend-budgets",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/spend-budgets/{id}",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/spend-budgets/{id}/resume",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users/{id}/workspaces",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/group-channels",
+      "group": "admin"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/group-channels/{id}",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/group-channels/{id}",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/notification-destinations",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/notification-destinations",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/notification-destinations/{id}",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/impersonate",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/impersonate/stop",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/impersonate/{userId}",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scim/v2/Users",
+      "group": "scim"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scim/v2/Users",
+      "group": "scim"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scim/v2/Users/{id}",
+      "group": "scim"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/scim/v2/Users/{id}",
+      "group": "scim"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/scim/v2/Users/{id}",
+      "group": "scim"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scim/v2/Groups",
+      "group": "scim"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tasks/{id}",
+      "group": "tasks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks/{id}/notes",
+      "group": "tasks"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/{id}/notes/{noteId}",
+      "group": "tasks"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/tasks/role-agents",
+      "group": "tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/gateway",
+      "group": "ws"
+    },
+    {
+      "method": "GET",
+      "path": "/ws/browser-bridge",
+      "group": "ws"
+    },
+    {
+      "method": "GET",
+      "path": "/voice",
+      "group": "ws"
+    },
+    {
+      "method": "GET",
+      "path": "/voice/media/{provider}",
+      "group": "ws"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}",
+      "group": "spaces"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/spaces/{id}",
+      "group": "spaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}",
+      "group": "spaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/agent-edit-mode",
+      "group": "spaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/funding",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/budget",
+      "group": "spaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/budget",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/archive",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/unarchive",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/members",
+      "group": "spaces"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/spaces/{id}/members/{userId}",
+      "group": "spaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}/members/{userId}",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/invites",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/invites",
+      "group": "spaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}/invites/{inviteId}",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/activity",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/github",
+      "group": "spaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/github",
+      "group": "spaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}/github",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/file-leases",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/invites/{token}",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/invites/{token}/accept",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/rooms",
+      "group": "rooms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/rooms",
+      "group": "rooms"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/spaces/{id}/rooms/{roomId}",
+      "group": "rooms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/rooms/{roomId}/messages",
+      "group": "rooms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/rooms/{roomId}/messages",
+      "group": "rooms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/rooms/{roomId}/mode",
+      "group": "rooms"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/rooms/{roomId}/mode",
+      "group": "rooms"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/rooms/{roomId}/messages/{messageId}/feedback",
+      "group": "rooms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/rooms/{roomId}/members",
+      "group": "rooms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/rooms/{roomId}/members/{userId}",
+      "group": "rooms"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}/rooms/{roomId}/members/{userId}",
+      "group": "rooms"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/spaces/{id}/rooms/{roomId}/me",
+      "group": "rooms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/memory",
+      "group": "rooms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/memory",
+      "group": "rooms"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}/memory/{entryId}",
+      "group": "rooms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gateway/status",
+      "group": "gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gateway/connections",
+      "group": "gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gateway/events/stats",
+      "group": "gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/gateway/adapters",
+      "group": "gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents",
+      "group": "agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/activity",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/overview",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/pulse",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/roster",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/triggers",
+      "group": "agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/route",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/{id}",
+      "group": "agents"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/agents/{id}",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/{id}/run",
+      "group": "agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/{id}/message",
+      "group": "agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/{id}/stop",
+      "group": "agents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/{id}/events",
+      "group": "agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat",
+      "group": "chat"
+    },
+    {
+      "method": "GET",
+      "path": "/api/chat/commands",
+      "group": "chat"
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat/approve",
+      "group": "chat"
+    },
+    {
+      "method": "GET",
+      "path": "/api/chat/approvals/pending",
+      "group": "chat"
+    },
+    {
+      "method": "GET",
+      "path": "/api/swarm/nodes",
+      "group": "swarm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/swarm/nodes/{id}",
+      "group": "swarm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/swarm/nodes/{id}/cancel",
+      "group": "swarm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles",
+      "group": "roles"
+    },
+    {
+      "method": "POST",
+      "path": "/api/roles",
+      "group": "roles"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/roles/{role}",
+      "group": "roles"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/roles/{role}",
+      "group": "roles"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools",
+      "group": "tools"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/all",
+      "group": "tools"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/role-map",
+      "group": "tools"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/permissions",
+      "group": "tools"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/tools/permissions",
+      "group": "tools"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tools/permissions/{toolId}/{action}",
+      "group": "tools"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tools/reload",
+      "group": "tools"
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/{id}",
+      "group": "tools"
+    },
+    {
+      "method": "GET",
+      "path": "/api/topics",
+      "group": "topics"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/topics/{topic}/config",
+      "group": "topics"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/topics/{topic}/binding",
+      "group": "topics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/topics/assign-all",
+      "group": "topics"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/desk",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/stats/active",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}",
+      "group": "sessions"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/sessions/{id}",
+      "group": "sessions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/{id}",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/messages",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/complete",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/plan",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/plan/feedback",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/learning",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/learning",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/monitors",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/monitors/events",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/monitors/{monitorId}/control",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/model-controls",
+      "group": "sessions"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/sessions/{id}/model-controls",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/model-controls/catalog",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/context",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/execution-environment",
+      "group": "sessions"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/sessions/{id}/execution-environment",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/files",
+      "group": "sessions"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/sessions/{id}/files",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/changes",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/changes/diff",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/attachments",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/distill-nudge",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/distill-nudge/{messageId}",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/inline-ui/{blockId}",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/inline-ui/{blockId}/promote",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/transcribe",
+      "group": "voice"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/voices",
+      "group": "voice"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/profiles/active",
+      "group": "voice"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/voice/profiles/{name}",
+      "group": "voice"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/voice/profiles/{name}",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/profiles/{name}/clip",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/status",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/engines",
+      "group": "voice"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/engines/use",
+      "group": "voice"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/engines/server",
+      "group": "voice"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/engines/install",
+      "group": "voice"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/voice/engines/{name}",
+      "group": "voice"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/voice/engines/{name}",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/webhook/audio/{id}",
+      "group": "voice"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/webhook/{provider}",
+      "group": "voice"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/webhook/{provider}/status",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/calls",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/telephony/health",
+      "group": "voice"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts",
+      "group": "artifacts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/artifacts",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/_meta",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/spec/{slugOrId}",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/{id}",
+      "group": "artifacts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/artifacts/{id}",
+      "group": "artifacts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/artifacts/{id}",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/{id}/versions",
+      "group": "artifacts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/artifacts/{id}/versions/{versionId}/restore",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/{id}/data-sources",
+      "group": "artifacts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/artifacts/{id}/data-sources",
+      "group": "artifacts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/artifacts/{id}/data-sources/{sourceId}",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/{id}/data/{sourceName}",
+      "group": "artifacts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/artifacts/{id}/refresh",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/{id}/agent-refresh",
+      "group": "artifacts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/artifacts/{id}/agent-refresh",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/{id}/share-links",
+      "group": "artifacts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/artifacts/{id}/share-links",
+      "group": "artifacts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/artifacts/{id}/share-links/{linkId}",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/artifacts/{id}/feed.rss",
+      "group": "artifacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipelines",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines",
+      "group": "pipelines"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipelines/types",
+      "group": "pipelines"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipelines/templates",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines/templates",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines/templates/import",
+      "group": "pipelines"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/pipelines/templates/{id}",
+      "group": "pipelines"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/pipelines/templates/{id}",
+      "group": "pipelines"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipelines/templates/{id}/export",
+      "group": "pipelines"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipelines/{id}",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines/{id}/approve/{stageId}",
+      "group": "pipelines"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipelines/{id}/plan",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines/{id}/plan",
+      "group": "pipelines"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/pipelines/{id}/plan/{itemId}",
+      "group": "pipelines"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/pipelines/{id}/plan/{itemId}",
+      "group": "pipelines"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/pipelines/{id}/settings",
+      "group": "pipelines"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pipelines/{id}/checkpoints",
+      "group": "pipelines"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/pipelines/{id}/checkpoints/{seq}",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines/{id}/pause",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines/{id}/resume",
+      "group": "pipelines"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/pipelines/{id}/permission-profile",
+      "group": "pipelines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/pipelines/{id}/stop",
+      "group": "pipelines"
+    },
+    {
+      "method": "GET",
+      "path": "/a/{slug}",
+      "group": "a"
+    },
+    {
+      "method": "GET",
+      "path": "/a/{slug}/embed",
+      "group": "a"
+    },
+    {
+      "method": "GET",
+      "path": "/a/{slug}/export/{exportId}",
+      "group": "a"
+    },
+    {
+      "method": "GET",
+      "path": "/a/{slug}/data/{sourceName}",
+      "group": "a"
+    },
+    {
+      "method": "GET",
+      "path": "/__artifacts__/a/{slug}",
+      "group": "__artifacts__"
+    },
+    {
+      "method": "GET",
+      "path": "/__artifacts__/a/{slug}/embed",
+      "group": "__artifacts__"
+    },
+    {
+      "method": "GET",
+      "path": "/__artifacts__/a/{slug}/export/{exportId}",
+      "group": "__artifacts__"
+    },
+    {
+      "method": "GET",
+      "path": "/__artifacts__/a/{slug}/data/{sourceName}",
+      "group": "__artifacts__"
     }
   ]
 }

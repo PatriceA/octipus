@@ -2,7 +2,7 @@
 //! src/api/routes/rooms.ts over src/core/rooms/{access,service,listen,
 //! events,presence,membership,notifications}.ts and src/core/spaces/memory.ts.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `rooms`. A post that
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `rooms`. A post that
 //! may start the agent, carries a view answer or a mention, and the room
 //! commands that act on Node's room queue go to Node ([`to_node`]): the queue
 //! and the agents are Node's until the cutover (c9764a53). Every other post is

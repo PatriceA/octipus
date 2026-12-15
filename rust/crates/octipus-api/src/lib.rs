@@ -168,8 +168,8 @@ pub struct AppState {
     upstream: proxy::Upstream,
     web_dist: Option<PathBuf>,
     native: Option<pipeline::Native>,
-    /// Route groups served natively before the cutover lists them
-    /// (`OCTIPUS_RUST_DARK_GROUPS`, [`gateway::DARK_GROUPS_ENV`]).
+    /// The cutover route groups this front serves
+    /// ([`gateway::CUTOVER_GROUPS`] unless a test narrows them).
     dark_groups: Vec<String>,
     /// The socket layer, built by [`router`] when a dark group needs it.
     gateway: std::sync::OnceLock<Arc<gateway::Gateway>>,
@@ -200,9 +200,10 @@ impl AppState {
             upstream: proxy::Upstream::new(upstream)?,
             web_dist,
             native: None,
-            dark_groups: gateway::parse_dark_groups(
-                std::env::var(gateway::DARK_GROUPS_ENV).ok().as_deref(),
-            ),
+            dark_groups: gateway::CUTOVER_GROUPS
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
             gateway: std::sync::OnceLock::new(),
             dispatcher: std::sync::OnceLock::new(),
             agents: std::sync::OnceLock::new(),
@@ -223,7 +224,8 @@ impl AppState {
         self.scratch_dsn.as_ref()
     }
 
-    /// Replace the dark groups read from the environment.
+    /// Serve only these of the cutover groups (tests of one group); the rest
+    /// go to Node.
     #[must_use]
     pub fn with_dark_groups(mut self, groups: Vec<String>) -> Self {
         self.dark_groups = groups;
@@ -291,9 +293,8 @@ pub struct NativeRoute {
     pub group: Option<&'static str>,
 }
 
-/// Routes Rust serves only while `OCTIPUS_RUST_DARK_GROUPS` names their group
-/// (the joint cutover c9764a53 moves them into [`native_routes`]). Not in
-/// `native-routes.json`: without the switch Node answers them.
+/// Cutover routes (c9764a53) that carry their method and group, served while
+/// their group is one of the front's cutover groups.
 // One entry per route, like [`native_routes`].
 #[allow(clippy::too_many_lines)]
 fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
@@ -1258,10 +1259,24 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     ]
 }
 
-/// The routes of [`native_routes`], without handlers.
+/// Every route this front serves itself by default, without handlers:
+/// [`native_routes`], [`dark_routes`] and [`CUTOVER_ROUTES`].
 #[must_use]
 pub fn native_route_table() -> Vec<NativeRoute> {
-    native_routes().into_iter().map(|(r, _)| r).collect()
+    native_routes()
+        .into_iter()
+        .chain(dark_routes())
+        .map(|(r, _)| r)
+        .chain(
+            CUTOVER_ROUTES
+                .iter()
+                .map(|&(method, path, group)| NativeRoute {
+                    method,
+                    path,
+                    group: Some(group),
+                }),
+        )
+        .collect()
 }
 
 /// `native-routes.json` content for `routes`: every route plus the sorted,
@@ -1278,6 +1293,17 @@ pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
             .map(|r| serde_json::json!({ "method": r.method, "path": r.path, "group": r.group }))
             .collect::<Vec<_>>(),
     })
+}
+
+/// `installNarrationBridge` (Node's persona hook at boot): persona lines on
+/// swarm spawn, completion and budget events.
+fn install_narration(hub: &Arc<octipus_agent::hub::Hub>, db: &PgPool) {
+    let source: Arc<dyn octipus_agent::narration::NarrationSource> =
+        Arc::new(octipus_agent::narration::PgNarrationSource {
+            pool: db.clone(),
+            presets: routes::persona::narration_presets(),
+        });
+    octipus_agent::narration::install_narration_bridge(hub, &source);
 }
 
 /// The whole front. Serve it with
@@ -1301,6 +1327,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             ..gateway::GatewayConfig::default()
         };
         let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
+        install_narration(&hub, &native.db);
         let gw = gateway::Gateway::new(hub, backend, config);
         // Every c2s type (d402553c), space and room frames through
         // `RoomFrames` (3j-3b-4).
@@ -1319,6 +1346,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             .zip(state.dispatcher.get())
             .map(|(gw, d)| (Arc::clone(gw.hub()), d.agents().clone()));
         let host = agent_host::AgentHost::new(&state, native.db.clone(), shared);
+        // `chat.send`, `chat.steer` and `chat.interject` on the socket run
+        // through the same service as `POST /api/chat`.
+        if let Some(dispatcher) = state.dispatcher.get() {
+            dispatcher
+                .set_chat(Arc::clone(&host.service) as Arc<dyn gateway::handlers::ChatFrames>);
+        }
         let _ = state.agents.set(host);
     }
     if dark_gateway
@@ -1404,9 +1437,265 @@ pub async fn flush_documents(state: &AppState) {
     }
 }
 
-/// The API groups `OCTIPUS_RUST_DARK_GROUPS` turns on (3j-3b-4), served
-/// behind the pipeline like the native routes; listed in
-/// `native-routes.json` only at the cutover (c9764a53).
+/// Method, path and group of the sockets [`router`] mounts and of every route
+/// [`dark_api_routes`] mounts (axum's `MethodRouter` does not expose its
+/// methods), for `native-routes.json`. The test
+/// `cutover_table_matches_the_mounted_routes` keeps both in step. The
+/// WebSocket upgrades (`/gateway`, `/ws/browser-bridge`, `/voice`,
+/// `/voice/media/{provider}`) are outside the HTTP contract: group `ws`.
+const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
+    ("GET", "/gateway", "ws"),
+    ("GET", "/ws/browser-bridge", "ws"),
+    ("GET", "/voice", "ws"),
+    ("GET", "/voice/media/{provider}", "ws"),
+    ("GET", "/api/spaces", "spaces"),
+    ("POST", "/api/spaces", "spaces"),
+    ("GET", "/api/spaces/{id}", "spaces"),
+    ("PATCH", "/api/spaces/{id}", "spaces"),
+    ("DELETE", "/api/spaces/{id}", "spaces"),
+    ("PUT", "/api/spaces/{id}/agent-edit-mode", "spaces"),
+    ("PUT", "/api/spaces/{id}/funding", "spaces"),
+    ("GET", "/api/spaces/{id}/budget", "spaces"),
+    ("PUT", "/api/spaces/{id}/budget", "spaces"),
+    ("POST", "/api/spaces/{id}/archive", "spaces"),
+    ("POST", "/api/spaces/{id}/unarchive", "spaces"),
+    ("GET", "/api/spaces/{id}/members", "spaces"),
+    ("PATCH", "/api/spaces/{id}/members/{userId}", "spaces"),
+    ("DELETE", "/api/spaces/{id}/members/{userId}", "spaces"),
+    ("GET", "/api/spaces/{id}/invites", "spaces"),
+    ("POST", "/api/spaces/{id}/invites", "spaces"),
+    ("DELETE", "/api/spaces/{id}/invites/{inviteId}", "spaces"),
+    ("GET", "/api/spaces/{id}/activity", "spaces"),
+    ("GET", "/api/spaces/{id}/github", "spaces"),
+    ("PUT", "/api/spaces/{id}/github", "spaces"),
+    ("DELETE", "/api/spaces/{id}/github", "spaces"),
+    ("GET", "/api/spaces/{id}/file-leases", "spaces"),
+    ("GET", "/api/invites/{token}", "spaces"),
+    ("POST", "/api/invites/{token}/accept", "spaces"),
+    ("GET", "/api/spaces/{id}/rooms", "rooms"),
+    ("POST", "/api/spaces/{id}/rooms", "rooms"),
+    ("PATCH", "/api/spaces/{id}/rooms/{roomId}", "rooms"),
+    ("GET", "/api/spaces/{id}/rooms/{roomId}/messages", "rooms"),
+    ("POST", "/api/spaces/{id}/rooms/{roomId}/messages", "rooms"),
+    ("GET", "/api/spaces/{id}/rooms/{roomId}/mode", "rooms"),
+    ("PUT", "/api/spaces/{id}/rooms/{roomId}/mode", "rooms"),
+    (
+        "PUT",
+        "/api/spaces/{id}/rooms/{roomId}/messages/{messageId}/feedback",
+        "rooms",
+    ),
+    ("GET", "/api/spaces/{id}/rooms/{roomId}/members", "rooms"),
+    (
+        "POST",
+        "/api/spaces/{id}/rooms/{roomId}/members/{userId}",
+        "rooms",
+    ),
+    (
+        "DELETE",
+        "/api/spaces/{id}/rooms/{roomId}/members/{userId}",
+        "rooms",
+    ),
+    ("PATCH", "/api/spaces/{id}/rooms/{roomId}/me", "rooms"),
+    ("GET", "/api/spaces/{id}/memory", "rooms"),
+    ("POST", "/api/spaces/{id}/memory", "rooms"),
+    ("DELETE", "/api/spaces/{id}/memory/{entryId}", "rooms"),
+    ("GET", "/api/gateway/status", "gateway"),
+    ("GET", "/api/gateway/connections", "gateway"),
+    ("GET", "/api/gateway/events/stats", "gateway"),
+    ("GET", "/api/gateway/adapters", "gateway"),
+    ("GET", "/api/agents", "agents"),
+    ("POST", "/api/agents", "agents"),
+    ("GET", "/api/agents/activity", "agents"),
+    ("GET", "/api/agents/overview", "agents"),
+    ("GET", "/api/agents/pulse", "agents"),
+    ("GET", "/api/agents/roster", "agents"),
+    ("GET", "/api/agents/triggers", "agents"),
+    ("POST", "/api/agents/route", "agents"),
+    ("GET", "/api/agents/{id}", "agents"),
+    ("DELETE", "/api/agents/{id}", "agents"),
+    ("GET", "/api/agents/{id}/run", "agents"),
+    ("POST", "/api/agents/{id}/message", "agents"),
+    ("POST", "/api/agents/{id}/stop", "agents"),
+    ("GET", "/api/agents/{id}/events", "agents"),
+    ("POST", "/api/chat", "chat"),
+    ("GET", "/api/chat/commands", "chat"),
+    ("POST", "/api/chat/approve", "chat"),
+    ("GET", "/api/chat/approvals/pending", "chat"),
+    ("GET", "/api/swarm/nodes", "swarm"),
+    ("GET", "/api/swarm/nodes/{id}", "swarm"),
+    ("POST", "/api/swarm/nodes/{id}/cancel", "swarm"),
+    ("GET", "/api/roles", "roles"),
+    ("POST", "/api/roles", "roles"),
+    ("PATCH", "/api/roles/{role}", "roles"),
+    ("DELETE", "/api/roles/{role}", "roles"),
+    ("GET", "/api/tools", "tools"),
+    ("GET", "/api/tools/all", "tools"),
+    ("GET", "/api/tools/role-map", "tools"),
+    ("GET", "/api/tools/permissions", "tools"),
+    ("PUT", "/api/tools/permissions", "tools"),
+    (
+        "DELETE",
+        "/api/tools/permissions/{toolId}/{action}",
+        "tools",
+    ),
+    ("POST", "/api/tools/reload", "tools"),
+    ("GET", "/api/tools/{id}", "tools"),
+    ("GET", "/api/topics", "topics"),
+    ("PATCH", "/api/topics/{topic}/config", "topics"),
+    ("PUT", "/api/topics/{topic}/binding", "topics"),
+    ("POST", "/api/topics/assign-all", "topics"),
+    ("GET", "/api/sessions", "sessions"),
+    ("POST", "/api/sessions", "sessions"),
+    ("GET", "/api/sessions/desk", "sessions"),
+    ("GET", "/api/sessions/stats/active", "sessions"),
+    ("GET", "/api/sessions/{id}", "sessions"),
+    ("PATCH", "/api/sessions/{id}", "sessions"),
+    ("DELETE", "/api/sessions/{id}", "sessions"),
+    ("GET", "/api/sessions/{id}/messages", "sessions"),
+    ("POST", "/api/sessions/{id}/complete", "sessions"),
+    ("GET", "/api/sessions/{id}/plan", "sessions"),
+    ("POST", "/api/sessions/{id}/plan/feedback", "sessions"),
+    ("GET", "/api/sessions/{id}/learning", "sessions"),
+    ("POST", "/api/sessions/{id}/learning", "sessions"),
+    ("GET", "/api/sessions/{id}/monitors", "sessions"),
+    ("POST", "/api/sessions/{id}/monitors/events", "sessions"),
+    (
+        "POST",
+        "/api/sessions/{id}/monitors/{monitorId}/control",
+        "sessions",
+    ),
+    ("GET", "/api/sessions/{id}/model-controls", "sessions"),
+    ("PUT", "/api/sessions/{id}/model-controls", "sessions"),
+    (
+        "GET",
+        "/api/sessions/{id}/model-controls/catalog",
+        "sessions",
+    ),
+    ("GET", "/api/sessions/{id}/context", "sessions"),
+    (
+        "GET",
+        "/api/sessions/{id}/execution-environment",
+        "sessions",
+    ),
+    (
+        "PUT",
+        "/api/sessions/{id}/execution-environment",
+        "sessions",
+    ),
+    ("GET", "/api/sessions/{id}/files", "sessions"),
+    ("PUT", "/api/sessions/{id}/files", "sessions"),
+    ("GET", "/api/sessions/{id}/changes", "sessions"),
+    ("GET", "/api/sessions/{id}/changes/diff", "sessions"),
+    ("POST", "/api/sessions/{id}/attachments", "sessions"),
+    ("GET", "/api/sessions/{id}/distill-nudge", "sessions"),
+    (
+        "POST",
+        "/api/sessions/{id}/distill-nudge/{messageId}",
+        "sessions",
+    ),
+    ("GET", "/api/sessions/{id}/inline-ui/{blockId}", "sessions"),
+    (
+        "POST",
+        "/api/sessions/{id}/inline-ui/{blockId}/promote",
+        "sessions",
+    ),
+    ("POST", "/api/voice/transcribe", "voice"),
+    ("POST", "/api/voice/speak", "voice"),
+    ("GET", "/api/voice/voices", "voice"),
+    ("POST", "/api/voice/profiles/active", "voice"),
+    ("PUT", "/api/voice/profiles/{name}", "voice"),
+    ("DELETE", "/api/voice/profiles/{name}", "voice"),
+    ("GET", "/api/voice/profiles/{name}/clip", "voice"),
+    ("GET", "/api/voice/status", "voice"),
+    ("GET", "/api/voice/engines", "voice"),
+    ("POST", "/api/voice/engines/use", "voice"),
+    ("POST", "/api/voice/engines/server", "voice"),
+    ("POST", "/api/voice/engines/install", "voice"),
+    ("PATCH", "/api/voice/engines/{name}", "voice"),
+    ("DELETE", "/api/voice/engines/{name}", "voice"),
+    ("GET", "/api/voice/webhook/audio/{id}", "voice"),
+    ("POST", "/api/voice/webhook/{provider}", "voice"),
+    ("POST", "/api/voice/webhook/{provider}/status", "voice"),
+    ("GET", "/api/voice/calls", "voice"),
+    ("GET", "/api/voice/telephony/health", "voice"),
+    ("GET", "/api/artifacts", "artifacts"),
+    ("POST", "/api/artifacts", "artifacts"),
+    ("GET", "/api/artifacts/_meta", "artifacts"),
+    ("GET", "/api/artifacts/spec/{slugOrId}", "artifacts"),
+    ("GET", "/api/artifacts/{id}", "artifacts"),
+    ("PUT", "/api/artifacts/{id}", "artifacts"),
+    ("DELETE", "/api/artifacts/{id}", "artifacts"),
+    ("GET", "/api/artifacts/{id}/versions", "artifacts"),
+    (
+        "POST",
+        "/api/artifacts/{id}/versions/{versionId}/restore",
+        "artifacts",
+    ),
+    ("GET", "/api/artifacts/{id}/data-sources", "artifacts"),
+    ("POST", "/api/artifacts/{id}/data-sources", "artifacts"),
+    (
+        "DELETE",
+        "/api/artifacts/{id}/data-sources/{sourceId}",
+        "artifacts",
+    ),
+    ("GET", "/api/artifacts/{id}/data/{sourceName}", "artifacts"),
+    ("POST", "/api/artifacts/{id}/refresh", "artifacts"),
+    ("GET", "/api/artifacts/{id}/agent-refresh", "artifacts"),
+    ("PUT", "/api/artifacts/{id}/agent-refresh", "artifacts"),
+    ("GET", "/api/artifacts/{id}/share-links", "artifacts"),
+    ("POST", "/api/artifacts/{id}/share-links", "artifacts"),
+    (
+        "DELETE",
+        "/api/artifacts/{id}/share-links/{linkId}",
+        "artifacts",
+    ),
+    ("GET", "/api/artifacts/{id}/feed.rss", "artifacts"),
+    ("GET", "/api/pipelines", "pipelines"),
+    ("POST", "/api/pipelines", "pipelines"),
+    ("GET", "/api/pipelines/types", "pipelines"),
+    ("GET", "/api/pipelines/templates", "pipelines"),
+    ("POST", "/api/pipelines/templates", "pipelines"),
+    ("POST", "/api/pipelines/templates/import", "pipelines"),
+    ("PUT", "/api/pipelines/templates/{id}", "pipelines"),
+    ("DELETE", "/api/pipelines/templates/{id}", "pipelines"),
+    ("GET", "/api/pipelines/templates/{id}/export", "pipelines"),
+    ("GET", "/api/pipelines/{id}", "pipelines"),
+    ("POST", "/api/pipelines/{id}/approve/{stageId}", "pipelines"),
+    ("GET", "/api/pipelines/{id}/plan", "pipelines"),
+    ("POST", "/api/pipelines/{id}/plan", "pipelines"),
+    ("PATCH", "/api/pipelines/{id}/plan/{itemId}", "pipelines"),
+    ("DELETE", "/api/pipelines/{id}/plan/{itemId}", "pipelines"),
+    ("PATCH", "/api/pipelines/{id}/settings", "pipelines"),
+    ("GET", "/api/pipelines/{id}/checkpoints", "pipelines"),
+    (
+        "PATCH",
+        "/api/pipelines/{id}/checkpoints/{seq}",
+        "pipelines",
+    ),
+    ("POST", "/api/pipelines/{id}/pause", "pipelines"),
+    ("POST", "/api/pipelines/{id}/resume", "pipelines"),
+    ("PUT", "/api/pipelines/{id}/permission-profile", "pipelines"),
+    ("POST", "/api/pipelines/{id}/stop", "pipelines"),
+    ("GET", "/a/{slug}", "a"),
+    ("GET", "/a/{slug}/embed", "a"),
+    ("GET", "/a/{slug}/export/{exportId}", "a"),
+    ("GET", "/a/{slug}/data/{sourceName}", "a"),
+    ("GET", "/__artifacts__/a/{slug}", "__artifacts__"),
+    ("GET", "/__artifacts__/a/{slug}/embed", "__artifacts__"),
+    (
+        "GET",
+        "/__artifacts__/a/{slug}/export/{exportId}",
+        "__artifacts__",
+    ),
+    (
+        "GET",
+        "/__artifacts__/a/{slug}/data/{sourceName}",
+        "__artifacts__",
+    ),
+];
+
+/// The API routes of the cutover groups (c9764a53), served behind the
+/// pipeline like the native routes.
 #[allow(clippy::too_many_lines)] // one block per dark group
 fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     let mut dark_api: Vec<(&'static str, MethodRouter<Arc<AppState>>)> = vec![];
@@ -1739,6 +2028,68 @@ mod tests {
         ] {
             assert!(!is_backend_path(path), "{path}");
         }
+    }
+
+    /// Every method each [`dark_api_routes`] path mounts natively equals
+    /// [`CUTOVER_ROUTES`]. Reads the methods from `MethodRouter`'s `Debug`
+    /// (`get: None` when unset), the only place axum exposes them.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)] // test: a panic fails it
+    async fn cutover_table_matches_the_mounted_routes() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://x@127.0.0.1:1/x")
+            .unwrap();
+        let state = Arc::new(
+            AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+                .unwrap()
+                .with_native(pipeline::Native::new(
+                    pool,
+                    octipus_core::config::Env::new(),
+                )),
+        );
+        // Builds the agent host the `agents` and `chat` blocks need.
+        let _ = router(Arc::clone(&state));
+        // The socket's chat frames run through that host's service.
+        assert!(state.gateway_handler().and_then(|d| d.chat()).is_some());
+        // `GET /api/gateway/events/stats` counts what Node's boot leaves on
+        // its bus: the narration bridge (3) and the monitors' `*` (here the
+        // socket fan-out's `*`).
+        let bus = state.gateway().unwrap().hub().bus().stats();
+        assert_eq!(bus.active_subscriptions, 4);
+        // Node's, so not in the registry: lease writes (proxied) and agent
+        // refresh runs (`artifacts::to_node` hands every one over).
+        let proxied = [
+            ("POST", "/api/spaces/{id}/file-leases"),
+            ("DELETE", "/api/spaces/{id}/file-leases"),
+            ("POST", "/api/artifacts/{id}/agent-refresh/run"),
+        ];
+        let mut mounted: Vec<(String, String)> = vec![];
+        for (path, handler) in dark_api_routes(&state) {
+            let debug = format!("{handler:?}");
+            for method in ["get", "delete", "patch", "post", "put"] {
+                let upper = method.to_uppercase();
+                if !debug.contains(&format!("{method}: None"))
+                    && !proxied.contains(&(upper.as_str(), path))
+                {
+                    mounted.push((upper, path.to_owned()));
+                }
+            }
+        }
+        let mut table: Vec<(String, String)> = CUTOVER_ROUTES
+            .iter()
+            .filter(|(_, path, _)| !is_socket(path))
+            .map(|(m, p, _)| ((*m).to_owned(), (*p).to_owned()))
+            .collect();
+        mounted.sort();
+        table.sort();
+        assert_eq!(mounted, table);
+    }
+
+    fn is_socket(path: &str) -> bool {
+        matches!(
+            path,
+            "/gateway" | "/ws/browser-bridge" | "/voice" | "/voice/media/{provider}"
+        )
     }
 
     #[derive(Debug, thiserror::Error)]
