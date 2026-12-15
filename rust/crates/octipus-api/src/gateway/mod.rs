@@ -374,7 +374,7 @@ fn iso(ms: i64) -> String {
 
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone`: `TZ`, else the zone
 /// `/etc/localtime` links to, else `UTC`.
-fn server_timezone() -> String {
+pub(crate) fn server_timezone() -> String {
     if let Ok(tz) = std::env::var("TZ") {
         let tz = tz.trim_start_matches(':');
         if !tz.is_empty() {

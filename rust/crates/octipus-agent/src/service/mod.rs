@@ -38,7 +38,7 @@ pub use compose::{
 };
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
-    UsageContext, generation_of, usage_metadata,
+    UsageContext, generation_of, tool_sink, usage_metadata,
 };
 pub use turns::{SessionTurns, TurnCancelled, TurnKind, TurnOptions, TurnReservation};
 
@@ -956,24 +956,26 @@ impl<F: RootAgentFactory> AgentService<F> {
             provider: built.provider.clone(),
         };
         let sink_store = Arc::clone(store);
-        let mut agent = built.agent.with_usage_sink(Arc::new(move |call| {
-            let (store, usage) = (Arc::clone(&sink_store), usage.clone());
-            Box::pin(async move {
-                // A database outage must not fail the answer (Node logs it too).
-                if let Err(err) = store.log_usage(&usage, &call).await {
-                    tracing::error!(%err, "Usage persistence failed");
-                }
-            })
-        }));
+        let tools_sink = tool_sink(Arc::clone(store), usage.clone());
+        let mut agent = built
+            .agent
+            .with_tool_sink(tools_sink)
+            .with_usage_sink(Arc::new(move |call| {
+                let (store, usage) = (Arc::clone(&sink_store), usage.clone());
+                Box::pin(async move {
+                    // A database outage must not fail the answer (Node logs it too).
+                    if let Err(err) = store.log_usage(&usage, &call).await {
+                        tracing::error!(%err, "Usage persistence failed");
+                    }
+                })
+            }));
         agent.load_history(history);
         let ran = self
             .runner
             .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
             .await;
         if ran.outcome == TurnOutcome::Success
-            && let Err(err) = store
-                .increment_message_count(sid, handle.billable_tokens())
-                .await
+            && let Err(err) = store.increment_message_count(sid, ran.answer_tokens).await
         {
             tracing::error!(%err, "message count update failed");
         }
@@ -1040,10 +1042,25 @@ impl<F: RootAgentFactory> AgentService<F> {
             // `AgentWorker.run` saves its whole conversation: what
             // `loadHistory` read (snapshot plus unseen rows, or checkpoint
             // summary plus rows), then this turn.
-            // ponytail: the tool calls between the user message and the
-            // answer stay out until the runner hands its transcript back.
             let mut messages = loaded.messages;
             messages.push(json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id}));
+            let now = at(chrono::Utc::now());
+            messages.extend(ran.transcript.iter().map(|m| {
+                let mut v =
+                    json!({"role": m.role.as_str(), "content": m.content, "timestamp": now});
+                if !m.tool_calls.is_empty() {
+                    v["toolCalls"] = json!(
+                        m.tool_calls
+                            .iter()
+                            .map(|t| json!({"id": t.id, "name": t.name, "arguments": t.arguments}))
+                            .collect::<Vec<_>>()
+                    );
+                }
+                if let Some(id) = &m.tool_call_id {
+                    v["toolCallId"] = json!(id);
+                }
+                v
+            }));
             messages.push(json!({"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())}));
             let mut snapshot = json!({
                 "generation": generation,

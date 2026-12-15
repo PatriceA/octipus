@@ -62,15 +62,17 @@ const NO_DEFAULT_MODEL: &str = "No default model configured. Set one in the Mode
 
 /// What `selectForRootAgent` and the composer read from the install.
 #[derive(Debug, Clone, Default)]
-struct AgentSettings {
+pub(crate) struct AgentSettings {
     prompt_tier: String,
     lite_max_params: f64,
+    /// `agent.smallModelMaxParams`: a swarm child's tier (`isSmallModel`).
+    small_max_params: f64,
     lite_max_iterations: usize,
-    max_iterations: usize,
-    context_window: usize,
+    pub(crate) max_iterations: usize,
+    pub(crate) context_window: usize,
     token_budget: u64,
     root: String,
-    modules_on: Vec<String>,
+    pub(crate) modules_on: Vec<String>,
 }
 
 fn num(v: Option<&Value>) -> Option<f64> {
@@ -90,7 +92,7 @@ fn count(v: Option<&Value>) -> Option<u64> {
 }
 
 impl AgentSettings {
-    async fn read(state: &AppState) -> Self {
+    pub(crate) async fn read(state: &AppState) -> Self {
         let snap = match state.native.as_ref() {
             Some(native) => native.settings().current().await,
             None => None,
@@ -105,6 +107,7 @@ impl AgentSettings {
                 .to_owned(),
             lite_max_params: num(get("agent.liteModelMaxParams"))
                 .unwrap_or(DEFAULT_LITE_MAX_PARAMS),
+            small_max_params: num(get("agent.smallModelMaxParams")).unwrap_or(10_000_000_000.0),
             lite_max_iterations: count(get("agent.liteMaxIterations"))
                 .map_or(DEFAULT_LITE_ITERATIONS, as_usize),
             // 0 = unlimited (the turn timeout and token budget still bound it).
@@ -185,7 +188,7 @@ fn derive_param_count(model_id: &str, metadata: &Value) -> Option<f64> {
 }
 
 /// `resolvePromptTier`: lite for a small or unsized non-frontier model.
-fn is_lite(row: &ModelConfigRow, s: &AgentSettings) -> bool {
+pub(crate) fn is_lite(row: &ModelConfigRow, s: &AgentSettings) -> bool {
     match s.prompt_tier.as_str() {
         "lite" => true,
         "full" => false,
@@ -201,8 +204,14 @@ fn is_lite(row: &ModelConfigRow, s: &AgentSettings) -> bool {
     }
 }
 
+/// `isSmallModel`, the swarm child's tier: only a model whose size is
+/// known and under `agent.smallModelMaxParams` gets the lite role prompt.
+pub(crate) fn is_small(row: &ModelConfigRow, s: &AgentSettings) -> bool {
+    derive_param_count(&row.model_id, &row.metadata).is_some_and(|p| p < s.small_max_params)
+}
+
 /// `usableContextWindow`.
-fn usable_window(row: &ModelConfigRow, fallback: usize) -> usize {
+pub(crate) fn usable_window(row: &ModelConfigRow, fallback: usize) -> usize {
     if row.context_window >= MIN_USABLE_CONTEXT_WINDOW {
         usize::try_from(row.context_window).unwrap_or(fallback)
     } else {
@@ -211,7 +220,7 @@ fn usable_window(row: &ModelConfigRow, fallback: usize) -> usize {
 }
 
 /// The capabilities configured now (`capabilitySnapshot`).
-async fn capabilities(state: &AppState, db: &PgPool) -> Vec<String> {
+pub(crate) async fn capabilities(state: &AppState, db: &PgPool) -> Vec<String> {
     let mut on: Vec<String> = Vec::new();
     // `embeddingResolver`: a row explicitly bound to the embedding lane.
     if let Ok(Some(row)) = ModelRegistry::new(db.clone())
@@ -296,7 +305,7 @@ pub(crate) struct KeyedProvider {
 }
 
 impl KeyedProvider {
-    fn new(state: &Arc<AppState>, row: ModelConfigRow) -> Self {
+    pub(crate) fn new(state: &Arc<AppState>, row: ModelConfigRow) -> Self {
         Self {
             state: Arc::downgrade(state),
             row,
@@ -452,6 +461,7 @@ fn attached_block(fs: &octipus_tools::workspace_fs::WorkspaceFs, f: &Value) -> S
 // ponytail: no session override (`/model`, Node's memory), no warm-model
 // keep, no reasoner/no-tools swap (`validateRootModel`); add them with the
 // gateway cutover (c9764a53) that owns `/model`.
+#[allow(clippy::too_many_arguments)] // the turn's plan, as the factory reads it
 async fn root_setup(
     state: Arc<AppState>,
     db: PgPool,
@@ -460,6 +470,7 @@ async fn root_setup(
     workspace: Option<String>,
     lane: &'static str,
     files: Vec<Value>,
+    message: String,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
@@ -492,6 +503,15 @@ async fn root_setup(
     let client = KeyedProvider::new(&state, row.clone());
     let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
     let extra_context = attached_files_context(&root, &files);
+    let caller = crate::swarm_host::Caller {
+        state: Arc::downgrade(&state),
+        db: db.clone(),
+        user_id: user.clone(),
+        session_id: session_id.clone(),
+        workspace_id: workspace.clone(),
+        parent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
+        original_request: message,
+    };
     let executor = tools(
         &state,
         crate::turn_tools::Turn {
@@ -508,6 +528,7 @@ async fn root_setup(
         },
     )
     .await;
+    let executor = Some(crate::swarm_host::executor(executor, caller));
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -539,7 +560,10 @@ async fn root_setup(
 
 /// The turn's native tool groups; a front that cannot build them (no vault
 /// key, no settings) keeps every tool answering that it is not available.
-async fn tools(state: &Arc<AppState>, turn: crate::turn_tools::Turn) -> Option<ToolExecutor> {
+pub(crate) async fn tools(
+    state: &Arc<AppState>,
+    turn: crate::turn_tools::Turn,
+) -> Option<ToolExecutor> {
     crate::turn_tools::executor(state, turn)
         .await
         .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))
@@ -558,6 +582,8 @@ pub(crate) struct AgentHost {
     state: Weak<AppState>,
     db: PgPool,
     workers: Mutex<HashMap<String, Worker>>,
+    /// Swarm parents and call graphs (`spawn_child`, `collect_children`).
+    pub(crate) swarm: crate::swarm_host::Swarm,
     _persistence: Option<AgentPersistence>,
 }
 
@@ -910,14 +936,21 @@ impl AgentHost {
             let files = plan.attached_files.to_vec();
             let workspace = plan.session.workspace_id.clone();
             let lane = select_lane(plan.message, plan.classification);
+            let message = plan.message.to_owned();
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
-                root_setup(state, db, user, session_id, workspace, lane, files).await
+                root_setup(state, db, user, session_id, workspace, lane, files, message).await
             })
         });
         Arc::new(Self {
             service: Arc::new(
                 AgentService::new(runner, Arc::clone(&store), factory)
+                    .with_side_question(Arc::new(
+                        crate::gateway::handlers::side_question::DirectSide {
+                            state: Arc::downgrade(state),
+                            db: db.clone(),
+                        },
+                    ))
                     .with_compactor(Arc::new(crate::gateway::handlers::compaction::compactor(
                         state,
                         db.clone(),
@@ -940,6 +973,7 @@ impl AgentHost {
             state: Arc::downgrade(state),
             db,
             workers: Mutex::default(),
+            swarm: crate::swarm_host::Swarm::default(),
             _persistence: persistence,
         })
     }
@@ -1021,6 +1055,7 @@ impl AgentHost {
             provider: spec.row.provider.clone(),
         };
         let store = Arc::clone(&self.store);
+        let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
         let mut agent = Agent::new(
             client,
             config,
@@ -1028,6 +1063,7 @@ impl AgentHost {
             tools,
         )
         .with_handle(Arc::clone(&handle))
+        .with_tool_sink(tools_sink)
         .with_usage_sink(Arc::new(move |call| {
             let (store, usage) = (Arc::clone(&store), usage.clone());
             Box::pin(async move {

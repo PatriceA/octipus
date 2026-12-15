@@ -168,3 +168,21 @@ async fn detach_collect_benchmark() {
         started.elapsed()
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn collect_returns_children_in_registration_order() {
+    let (_root, children) = pending_child();
+    for id in ["zz", "aa"] {
+        children
+            .detach(id, PendingInfo::default(), 3, std::future::pending())
+            .unwrap();
+    }
+    let ids: Vec<_> = children
+        .collect_all(Duration::ZERO)
+        .await
+        .into_iter()
+        .map(|r| r.node_id)
+        .collect();
+    assert_eq!(ids, ["pending", "zz", "aa"]);
+    children.cancel_all("test cleanup");
+}

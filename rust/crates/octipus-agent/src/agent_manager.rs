@@ -129,6 +129,9 @@ pub struct SpawnOptions {
     pub delegation_dispatch_id: Option<String>,
     /// `metadata.executionEnvironmentId` (the environment-settings recheck).
     pub execution_environment_id: Option<String>,
+    /// The id to register under; `None`: a fresh one. A swarm child takes
+    /// the id its node was admitted with (Node's node id is the worker id).
+    pub id: Option<String>,
 }
 
 /// The agent's context as handlers see it (`AgentContext`).
@@ -612,7 +615,10 @@ impl AgentManager {
         if Self::occupied(&r) + usize::from(opts.keep_chat_slot) >= max {
             return Err(ConcurrencyLimitError { max });
         }
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let id = opts
+            .id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
         let now = Utc::now();
         let handle = Arc::new(AgentHandle {
             state: Mutex::new(HandleState {

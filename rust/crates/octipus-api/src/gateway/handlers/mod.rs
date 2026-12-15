@@ -40,6 +40,7 @@ use sqlx::PgPool;
 
 mod commands;
 pub(crate) mod compaction;
+pub(crate) mod side_question;
 
 use super::connections::error_frame;
 use super::{BoxFut, ConnectionContext, Gateway, MessageHandler, PendingSnapshotProvider};
@@ -242,6 +243,9 @@ pub struct Dispatcher {
     docs: tokio::sync::OnceCell<Option<Arc<Docs>>>,
     docs_enabled: bool,
     gateway: OnceLock<Weak<Gateway>>,
+    /// The federation visitor of this process's connections, built on the
+    /// first `remote.frame`.
+    visitor: OnceLock<Arc<crate::federation::Visitor>>,
     /// Each connection's last `doc.*` frame: the next one waits for it
     /// (Node's per-note mutex queues them in arrival order).
     doc_tails: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
@@ -284,6 +288,7 @@ impl Dispatcher {
             // writes that publish to it (`lib.rs` sets `space_notes`).
             docs_enabled: state.is_dark("gateway") && state.is_dark("notes"),
             gateway: OnceLock::new(),
+            visitor: OnceLock::new(),
             doc_tails: Mutex::default(),
         })
     }
@@ -664,38 +669,24 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// `handleRemoteFrame` up to the visitor pool.
-    async fn remote_frame(&self, gw: &Gateway, id: &str, m: &Value) -> Result<(), String> {
-        let remote = m["remoteSpaceId"].as_str().unwrap_or_default();
-        let refuse = |code: &str, text: &str| {
-            gw.send_to_connection(
-                id,
-                &json!({"type": "remote.event", "remoteSpaceId": remote,
-                        "event": {"type": "error", "code": code, "message": text}}),
-            );
-        };
-        // The protocol already refused a frame type outside
-        // `GATEWAY_FRAME_ALLOWLIST` (`INVALID_MESSAGE`).
+    /// `handleRemoteFrame`: forwarded over this process's visitor pool
+    /// ([`crate::federation`]).
+    async fn remote_frame(
+        &self,
+        id: &str,
+        ctx: &ConnectionContext,
+        m: &Value,
+    ) -> Result<(), String> {
         let mode = self.settings().await?;
         let visits = matches!(
             mode.service.get("federation.mode").and_then(Value::as_str),
             Some("visit" | "both")
         );
-        if !visits {
-            refuse(
-                "FORBIDDEN",
-                "This install does not join spaces on other installs (federation.mode)",
-            );
-            return Ok(());
-        }
-        // ponytail: forwarding to the host (visitor pool, `gateway.frame`)
-        // is the federation visitor port; until then a visiting install
-        // answers as if the host were unreachable. Owner: 39d40ef0.
-        refuse(
-            "UNAVAILABLE",
-            "Visiting spaces on other installs is not served by this process yet",
+        let visitor = Arc::clone(
+            self.visitor
+                .get_or_init(|| crate::federation::Visitor::new(self.state.clone())),
         );
-        Ok(())
+        visitor.remote_frame(id, &ctx.user_id, visits, m).await
     }
 
     fn chat_connection(ctx: &ConnectionContext) -> ChatConnection {
@@ -860,7 +851,7 @@ impl MessageHandler for Dispatcher {
                     }
                     out
                 }
-                "remote.frame" => me.remote_frame(&gw, &id, &message).await,
+                "remote.frame" => me.remote_frame(&id, &ctx, &message).await,
                 "command" => me.command(&gw, &id, &ctx, &message).await,
                 _ if doc_turn.is_some() => {
                     let (before, done) = doc_turn.unzip();
@@ -975,10 +966,13 @@ fn maintain_docs(dispatcher: Weak<Dispatcher>) {
 
 /// The close hook: rooms and spaces the connection was in show it gone
 /// (`presenceAfterClose`), and its voice session leaves voice mode unless
-/// another connection of the user holds it; its live documents let it go.
-/// Federation is its owner's (39d40ef0).
+/// another connection of the user holds it; its live documents let it go;
+/// what it opened on other installs closes (`remoteConnectionClosed`).
 impl Dispatcher {
     fn connection_closed(&self, gw: &Arc<Gateway>, ctx: &ConnectionContext) {
+        if let Some(visitor) = self.visitor.get() {
+            visitor.connection_closed(&ctx.connection_id);
+        }
         if let Some(session) = &ctx.voice_session_id {
             // Same lock as `voice_set`: no activation slips in between the
             // check and the removal.

@@ -291,6 +291,12 @@ impl Live {
         }
     }
 
+    /// Wakes on every snapshot change (`changed().await`, false once the
+    /// listener is gone); read the new values with [`Self::current`].
+    pub(crate) fn changes(&self) -> Changes {
+        Changes(self.feed().snapshot.clone())
+    }
+
     /// Wait until the listener has applied every settings change committed
     /// before this call. Node publishes a change before it answers, and
     /// Postgres delivers notifications in commit order, so the front's own
@@ -317,6 +323,15 @@ impl Live {
         if tokio::time::timeout(SETTLE_WAIT, confirmed).await.is_err() {
             tracing::warn!(seq, "Settings barrier not confirmed in time");
         }
+    }
+}
+
+/// See [`Live::changes`].
+pub(crate) struct Changes(watch::Receiver<Snapshot>);
+
+impl Changes {
+    pub(crate) async fn changed(&mut self) -> bool {
+        self.0.changed().await.is_ok()
     }
 }
 

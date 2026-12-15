@@ -215,11 +215,17 @@ impl TurnOutcome {
 }
 
 /// The root agent's answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TurnResult {
     pub response: String,
     pub agent_id: String,
     pub outcome: TurnOutcome,
+    /// A successful turn's messages between its user message and the
+    /// answer: the tool calls and their results (`AgentWorker.run` saves
+    /// them in the native conversation).
+    pub transcript: Vec<octipus_models::Message>,
+    /// The answering call's billable tokens (the session's token count).
+    pub answer_tokens: u64,
 }
 
 /// What `runRootAgent` adds to a turn beyond [`RootTurn`].
@@ -608,6 +614,7 @@ impl RootTurnRunner {
                 } =>
             {
                 // `send_status_update` as the last word: the user still gets it.
+                let answer_tokens = outcome.answer_tokens;
                 let mut response = outcome.text;
                 if (outcome.empty || response.trim().is_empty())
                     && let Some(last) = extras
@@ -628,10 +635,19 @@ impl RootTurnRunner {
                     turn,
                     terminal("completed", None),
                 );
+                // After the user message, without the closing answer.
+                let mut transcript = agent.turn_transcript();
+                if transcript.last().is_some_and(|m| {
+                    m.role == octipus_models::Role::Assistant && m.tool_calls.is_empty()
+                }) {
+                    transcript.pop();
+                }
                 return TurnResult {
                     response,
                     agent_id,
                     outcome: TurnOutcome::Success,
+                    transcript,
+                    answer_tokens,
                 };
             }
             Ok(_) => AgentError::Stopped,
@@ -659,6 +675,8 @@ impl RootTurnRunner {
                 response: STOPPED_RESPONSE.into(),
                 agent_id,
                 outcome: TurnOutcome::Cancelled,
+                transcript: Vec::new(),
+                answer_tokens: 0,
             };
         }
         tracing::error!(%agent_id, error = %message, "Root agent failed");
@@ -688,6 +706,8 @@ impl RootTurnRunner {
             ),
             agent_id,
             outcome: TurnOutcome::Failed,
+            transcript: Vec::new(),
+            answer_tokens: 0,
         }
     }
 }

@@ -19,6 +19,7 @@ mod agent_host;
 pub mod collab_host;
 pub mod cron;
 pub mod data_host;
+mod federation;
 pub mod gateway;
 mod host_schema;
 mod install_host;
@@ -32,6 +33,7 @@ pub mod repo_graph;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
+mod swarm_host;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
@@ -1523,6 +1525,8 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("PUT", "/api/spaces/{id}/github", "spaces"),
     ("DELETE", "/api/spaces/{id}/github", "spaces"),
     ("GET", "/api/spaces/{id}/file-leases", "spaces"),
+    ("POST", "/api/spaces/{id}/file-leases", "spaces"),
+    ("DELETE", "/api/spaces/{id}/file-leases", "spaces"),
     ("GET", "/api/invites/{token}", "spaces"),
     ("POST", "/api/invites/{token}/accept", "spaces"),
     ("GET", "/api/spaces/{id}/rooms", "rooms"),
@@ -1783,13 +1787,11 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
                 "/api/spaces/{id}/github",
                 get(s::github).put(s::set_github).delete(s::remove_github),
             ),
-            // Lease writes are Node's (`to_node`); the methods route here so
-            // the pipeline hands them over.
             (
                 "/api/spaces/{id}/file-leases",
                 get(s::file_leases)
-                    .post(proxy_fallback)
-                    .delete(proxy_fallback),
+                    .post(s::take_lease)
+                    .delete(s::release_lease),
             ),
             ("/api/invites/{token}", get(s::preview_invite)),
             ("/api/invites/{token}/accept", post(s::accept_invite)),
@@ -2009,12 +2011,55 @@ async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response 
 pub(crate) async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let write = (!matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS))
         .then(|| req.uri().path().to_owned());
+    let health = req.method() == Method::GET && req.uri().path() == "/api/health/detailed";
     let mut res = proxy::forward(Arc::clone(&state), req).await;
+    if health && let Some(manager) = agent_host::live_manager(&state) {
+        res = with_live_agent_counts(res, &manager).await;
+    }
     if let (Some(path), Some(native)) = (write, &state.native) {
         native.after_node_write(&path, res.status()).await;
     }
     res.extensions_mut().insert(RouteKind::Proxied);
     res
+}
+
+/// Node's `/api/health/detailed` counts the agents of its own manager, but
+/// since the gateway cutover agents run in this process: the admin answer's
+/// `agents` is replaced with this process's (`gateway.getStatus().agents`).
+// ponytail: overlay on Node's answer; the rest of the route (provider and
+// CLI probes) moves with the health group.
+async fn with_live_agent_counts(
+    res: Response,
+    manager: &octipus_agent::agent_manager::AgentManager,
+) -> Response {
+    let (mut parts, body) = res.into_parts();
+    let plain = parts.status.is_success()
+        && !parts
+            .headers
+            .contains_key(axum::http::header::CONTENT_ENCODING);
+    let Ok(bytes) = axum::body::to_bytes(body, 4 << 20).await else {
+        return Response::from_parts(parts, axum::body::Body::empty());
+    };
+    let patched = plain
+        .then(|| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .flatten()
+        .filter(|v| v.get("agents").is_some_and(serde_json::Value::is_object))
+        .and_then(|mut v| {
+            let agents = manager.list();
+            let running = agents
+                .iter()
+                .filter(|a| a.status == octipus_agent::agent_manager::AgentStatus::Running)
+                .count();
+            v["agents"] = serde_json::json!({"total": agents.len(), "running": running});
+            serde_json::to_vec(&v).ok()
+        });
+    match patched {
+        Some(body) => {
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            Response::from_parts(parts, axum::body::Body::from(body))
+        }
+        None => Response::from_parts(parts, axum::body::Body::from(bytes)),
+    }
 }
 
 /// Counts every response by route kind and status; handlers tag non-native
@@ -2109,13 +2154,9 @@ mod tests {
         // socket fan-out's `*`).
         let bus = state.gateway().unwrap().hub().bus().stats();
         assert_eq!(bus.active_subscriptions, 4);
-        // Node's, so not in the registry: lease writes (proxied) and agent
-        // refresh runs (`artifacts::to_node` hands every one over).
-        let proxied = [
-            ("POST", "/api/spaces/{id}/file-leases"),
-            ("DELETE", "/api/spaces/{id}/file-leases"),
-            ("POST", "/api/artifacts/{id}/agent-refresh/run"),
-        ];
+        // Node's, so not in the registry: agent refresh runs
+        // (`artifacts::to_node` hands every one over).
+        let proxied = [("POST", "/api/artifacts/{id}/agent-refresh/run")];
         let mut mounted: Vec<(String, String)> = vec![];
         for (path, handler) in dark_api_routes(&state) {
             let debug = format!("{handler:?}");

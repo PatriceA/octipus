@@ -127,6 +127,32 @@ pub trait ChatStore: Send + Sync {
         ctx: &'a UsageContext,
         call: &'a ModelCall,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
+    /// `messageRepository.create` of a tool result: role `tool`, the call
+    /// id and tool name, no message-count increment.
+    fn log_tool_message<'a>(
+        &'a self,
+        _ctx: &'a UsageContext,
+        _tool_call_id: String,
+        _tool_name: String,
+        _content: String,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// The loop's [`crate::ToolSink`] over `store`: each tool result becomes a
+/// `tool` row of `ctx`'s session and agent.
+#[must_use]
+pub fn tool_sink(store: std::sync::Arc<dyn ChatStore>, ctx: UsageContext) -> crate::ToolSink {
+    std::sync::Arc::new(move |id, name, content| {
+        let (store, ctx) = (std::sync::Arc::clone(&store), ctx.clone());
+        Box::pin(async move {
+            // A database outage must not fail the turn (Node's would).
+            if let Err(err) = store.log_tool_message(&ctx, id, name, content).await {
+                tracing::error!(%err, "Tool message persistence failed");
+            }
+        })
+    })
 }
 
 /// The `cost_log` metadata `recordProviderUsage` adds to the cost tracker's.
@@ -321,6 +347,30 @@ impl ChatStore for PgChatStore {
                 total_cost: r.get(2),
                 request_count: r.get(3),
             })
+        })
+    }
+
+    fn log_tool_message<'a>(
+        &'a self,
+        ctx: &'a UsageContext,
+        tool_call_id: String,
+        tool_name: String,
+        content: String,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            sqlx::query(
+                "INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, agent_id, metadata)
+                 VALUES ($1::uuid, 'tool', $2, $3, $4, $5, '{}'::jsonb)",
+            )
+            .bind(&ctx.session_id)
+            .bind(content.replace('\0', ""))
+            .bind(tool_call_id)
+            .bind(tool_name)
+            .bind(&ctx.agent_id)
+            .execute(&self.0)
+            .await
+            .map(drop)
+            .map_err(|e| err(&e))
         })
     }
 

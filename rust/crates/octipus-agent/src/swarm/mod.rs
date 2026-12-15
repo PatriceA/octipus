@@ -808,6 +808,7 @@ impl Life<'_> {
         parent: &SwarmNode,
         child: &SwarmNode,
         kind: ChildKind,
+        retry: bool,
     ) -> Result<Settle, StartError> {
         let p = self.persist;
         let b = child.budget();
@@ -888,26 +889,28 @@ impl Life<'_> {
             settle.disarm();
             return Err(StartError::NotRecorded(msg));
         }
-        self.emit(
-            parent,
-            "swarm.node_spawned",
-            json!({
-                "nodeId": child.id,
-                "parentNodeId": parent.id,
-                "kind": kind.as_str(),
-                "depth": child.depth,
-                "topicPath": child.topic_path,
-                "role": child.role,
-                "expertId": self.expert_id,
-                "model": p.model,
-                "budget": {
-                    "tokens": { "cap": b.tokens_cap, "used": 0 },
-                    "wallClockMs": { "cap": millis(b.wall_cap) },
-                    "fanOut": { "cap": b.fan_out_cap, "used": 0 },
-                },
-                "taskBriefPreview": node.task_brief_preview,
-            }),
-        );
+        let mut payload = json!({
+            "nodeId": child.id,
+            "parentNodeId": parent.id,
+            "kind": kind.as_str(),
+            "depth": child.depth,
+            "topicPath": child.topic_path,
+            "role": child.role,
+            "model": p.model,
+            "budget": {
+                "tokens": { "cap": b.tokens_cap, "used": 0 },
+                "wallClockMs": { "cap": millis(b.wall_cap), "startedAt": iso_at(b.started_at) },
+                "fanOut": { "cap": b.fan_out_cap, "used": 0 },
+                "depth": b.depth,
+            },
+            "taskBriefPreview": node.task_brief_preview,
+            "retryAttempt": u8::from(retry),
+        });
+        // `undefined` members are not sent.
+        if let Some(expert) = &self.expert_id {
+            payload["expertId"] = json!(expert);
+        }
+        self.emit(parent, "swarm.node_spawned", payload);
         Ok(settle)
     }
 
@@ -935,24 +938,32 @@ impl Life<'_> {
                 })
                 .collect()
         });
-        self.emit(
-            parent,
-            "swarm.node_completed",
-            json!({
-                "nodeId": settle.node,
-                "parentNodeId": parent.id,
-                "kind": r.kind.as_str(),
-                "depth": settle.depth,
-                "topicPath": settle.topic_path,
-                "role": settle.role,
-                "status": status,
-                "usedTokens": r.used_tokens,
-                "durationMs": r.duration_ms,
-                "output": output,
-                "error": error,
-            }),
-        );
+        let mut payload = json!({
+            "nodeId": settle.node,
+            "parentNodeId": parent.id,
+            "kind": r.kind.as_str(),
+            "depth": settle.depth,
+            "topicPath": settle.topic_path,
+            "role": settle.role,
+            "status": status,
+            "usedTokens": r.used_tokens,
+            "durationMs": r.duration_ms,
+        });
+        // `undefined` members are not sent.
+        if let Some(o) = output {
+            payload["output"] = json!(o);
+        }
+        if let Some(e) = error {
+            payload["error"] = json!(e);
+        }
+        self.emit(parent, "swarm.node_completed", payload);
     }
+}
+
+/// `instant` as `Date.toISOString()`.
+fn iso_at(instant: Instant) -> String {
+    let at = chrono::Utc::now() - chrono::Duration::from_std(instant.elapsed()).unwrap_or_default();
+    at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 /// The row terminal of a settled attempt.
@@ -1345,14 +1356,15 @@ where
         // The row (what the result cache reads) and the terminal events are
         // written only after the receipt and the gate: a gate-rejected
         // output must persist as `contract_failed`, never as `completed`.
-        let (mut result, counters, settle) = match begin(self.parent, &node, kind, life).await {
-            Ok(settle) => {
-                let (r, c) =
-                    Box::pin(run_node(self.parent, &node, kind, |n| run(n, &attempt))).await;
-                (r, c, settle)
-            }
-            Err(refusal) => (refusal, None, None),
-        };
+        let (mut result, counters, settle) =
+            match begin(self.parent, &node, kind, life, attempt.new_node).await {
+                Ok(settle) => {
+                    let (r, c) =
+                        Box::pin(run_node(self.parent, &node, kind, |n| run(n, &attempt))).await;
+                    (r, c, settle)
+                }
+                Err(refusal) => (refusal, None, None),
+            };
         let cap = node.budget().tokens_cap;
         result.receipt = Some(SwarmReceipt::build(
             &result.node_id,
@@ -1418,7 +1430,7 @@ where
     F: FnMut(Arc<SwarmNode>) -> Fut,
     Fut: Future<Output = AttemptOutcome>,
 {
-    let settle = match begin(parent, child, kind, life).await {
+    let settle = match begin(parent, child, kind, life, false).await {
         Ok(s) => s,
         Err(refusal) => return (refusal, None),
     };
@@ -1434,12 +1446,13 @@ async fn begin(
     child: &SwarmNode,
     kind: ChildKind,
     life: Option<&Life<'_>>,
+    retry: bool,
 ) -> Result<Option<Settle>, ChildResult> {
     let Some(life) = life else {
         return Ok(None);
     };
     let started = Instant::now();
-    Box::pin(life.start(parent, child, kind))
+    Box::pin(life.start(parent, child, kind, retry))
         .await
         .map(Some)
         .map_err(|e| {
