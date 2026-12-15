@@ -609,4 +609,23 @@ mod tests {
         assert!(to_node(&Method::POST, "", None, &h, long.as_bytes()));
         assert!(!to_node(&Method::PATCH, "/x", None, &h, br#"{"name":"a"}"#));
     }
+
+    #[test]
+    fn attribute_key_limit_counts_utf16_units_on_create_and_patch() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            "application/json".parse().unwrap(),
+        );
+        for (method, rest) in [(Method::POST, ""), (Method::PATCH, "/id")] {
+            for (suffix, proxy) in [("", false), ("x", true)] {
+                let key = format!("{}{suffix}", "😀".repeat(50));
+                let body = json!({"name":"A","attributes":{(key):"v"}}).to_string();
+                assert_eq!(
+                    to_node(&method, rest, None, &headers, body.as_bytes()),
+                    proxy
+                );
+            }
+        }
+    }
 }
