@@ -1297,6 +1297,16 @@
       "group": "spaces"
     },
     {
+      "method": "POST",
+      "path": "/api/spaces/{id}/file-leases",
+      "group": "spaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}/file-leases",
+      "group": "spaces"
+    },
+    {
       "method": "GET",
       "path": "/api/invites/{token}",
       "group": "spaces"

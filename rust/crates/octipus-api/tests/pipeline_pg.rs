@@ -30,6 +30,9 @@ use tower::ServiceExt;
 
 const PASSWORD: &str = "test-only";
 
+#[path = "pipeline_pg/lease_qa.rs"]
+mod lease_qa;
+
 /// New space notes must resolve moved links only inside their space and
 /// remain discoverable by the deferred indexer, even with an empty slug.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

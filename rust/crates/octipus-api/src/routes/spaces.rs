@@ -5,8 +5,7 @@
 //! role table of src/security/space-access.ts.
 //!
 //! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `spaces`; listed in `native-routes.json` since the joint cutover (c9764a53). Requests that need
-//! Node's process stay with Node ([`to_node`]): lease writes (Node's path
-//! locks serialise them with its agents' file writes), archive and unarchive
+//! Node's process stay with Node ([`to_node`]): archive and unarchive
 //! (`freezeSpace` turns live documents read-only through Node's document
 //! hub) and a purge that would run (Node removes the space's directories and
 //! replay buffers). The archive handlers stay for the cutover.
@@ -1669,11 +1668,16 @@ async fn after_membership_change(sp: &Sp<'_>, ws: &str, user: &str, what: &str) 
     let leases = async {
         let m = membership_of(sp, user, ws).await?;
         if !can(m.as_ref().map(|m| m.role.as_str()), "write") {
-            sqlx::query("DELETE FROM file_leases WHERE workspace_id = $1::uuid AND holder_user_id = $2::uuid")
+            let dropped = sqlx::query("DELETE FROM file_leases WHERE workspace_id = $1::uuid AND holder_user_id = $2::uuid")
                 .bind(ws)
                 .bind(user)
                 .execute(sp.db)
-                .await?;
+                .await?
+                .rows_affected();
+            // `dropMemberLeases`: the space hears that its leases changed.
+            if dropped > 0 {
+                publish_leases(sp, ws).await?;
+            }
         }
         Out::Ok(())
     };
@@ -2698,7 +2702,77 @@ pub(crate) async fn remove_github(
     .await)
 }
 
-// ── file leases (reads) ──────────────────────────────────────────────────
+// ── file leases ("Ben is editing", src/core/docs/file-leases.ts) ─────────
+
+/// A live lease row: path, holder id, holder username, holder kind, expiry
+/// (ISO).
+type LeaseRow = (String, String, Option<String>, String, String);
+
+/// `liveLeases` joined with `userNames`, by path.
+async fn live_leases(db: &PgPool, ws: &str) -> Out<Vec<LeaseRow>> {
+    Ok(sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT l.path, l.holder_user_id::text, u.username, l.holder_kind, {}
+         FROM file_leases l LEFT JOIN users u ON u.id = l.holder_user_id
+         WHERE l.workspace_id = $1::uuid AND l.expires_at > now() ORDER BY l.path",
+        iso("l.expires_at")
+    )))
+    .bind(ws)
+    .fetch_all(db)
+    .await?)
+}
+
+/// `leaseViews`, or for a guest `leasesForMember`: the leases of their
+/// folders only, holders named only when among the members of their rooms.
+async fn lease_views(
+    sp: &Sp<'_>,
+    ws: &str,
+    user: &str,
+    m: &Membership,
+    rows: &[LeaseRow],
+) -> Out<Vec<Value>> {
+    let visible = match &m.scope {
+        Some(scope) => {
+            let mut c = sp.db.acquire().await?;
+            Some((
+                scope.folders.clone(),
+                members_visible_to_guest(&mut c, ws, user, scope).await?,
+            ))
+        }
+        None => None,
+    };
+    Ok(rows
+        .iter()
+        .filter(|(path, ..)| {
+            visible
+                .as_ref()
+                .is_none_or(|(folders, _)| path_in_folders(path, folders))
+        })
+        .map(|(path, holder, name, kind, expires)| {
+            let shown = visible.as_ref().is_none_or(|(_, v)| v.contains(holder));
+            lease_view(
+                path,
+                shown.then_some((holder, name.as_deref())),
+                kind,
+                expires,
+            )
+        })
+        .collect())
+}
+
+fn lease_view(
+    path: &str,
+    holder: Option<(&str, Option<&str>)>,
+    kind: &str,
+    expires: &str,
+) -> Value {
+    json!({
+        "path": path,
+        "holderUserId": holder.map(|h| h.0),
+        "holderName": holder.and_then(|h| h.1),
+        "holderKind": kind,
+        "expiresAt": expires,
+    })
+}
 
 /// `GET /api/spaces/{id}/file-leases`: `listLeases` + `leasesForMember`.
 pub(crate) async fn file_leases(
@@ -2711,48 +2785,375 @@ pub(crate) async fn file_leases(
             let actor = actor(&p)?;
             let sp = Sp::new(&state).await?;
             let m = require_can(membership_of(&sp, &actor, &id).await?, "read")?;
-            let rows: Vec<(String, String, Option<String>, String, String)> =
-                sqlx::query_as(AssertSqlSafe(format!(
-                    "SELECT l.path, l.holder_user_id::text, u.username, l.holder_kind, {}
-             FROM file_leases l LEFT JOIN users u ON u.id = l.holder_user_id
-             WHERE l.workspace_id = $1::uuid AND l.expires_at > now() ORDER BY l.path",
-                    iso("l.expires_at")
-                )))
-                .bind(&id)
-                .fetch_all(sp.db)
-                .await?;
-            let visible = match &m.scope {
-                Some(scope) => {
-                    let mut c = sp.db.acquire().await?;
-                    Some((
-                        scope.folders.clone(),
-                        members_visible_to_guest(&mut c, &id, &actor, scope).await?,
-                    ))
-                }
-                None => None,
-            };
-            let leases: Vec<Value> = rows
-                .into_iter()
-                .filter(|(path, ..)| {
-                    visible
-                        .as_ref()
-                        .is_none_or(|(folders, _)| path_in_folders(path, folders))
-                })
-                .map(|(path, holder, name, kind, expires)| {
-                    let shown = visible.as_ref().is_none_or(|(_, v)| v.contains(&holder));
-                    json!({
-                        "path": path,
-                        "holderUserId": if shown { json!(holder) } else { Value::Null },
-                        "holderName": if shown { json!(name) } else { Value::Null },
-                        "holderKind": kind,
-                        "expiresAt": expires,
-                    })
-                })
-                .collect();
+            let rows = live_leases(sp.db, &id).await?;
+            let leases = lease_views(&sp, &id, &actor, &m, &rows).await?;
             Ok(Reply::ok(json!({ "leases": leases })))
         }
         .await,
     )
+}
+
+/// `normalizeLeasePath` (no root): `input` relative to the space's files
+/// root, `/`-separated, without `.` segments or a trailing slash; a path that
+/// climbs out of the root is refused.
+fn normalize_lease_path(input: &str) -> Out<String> {
+    if input.contains('\0') {
+        return refuse("invalid_input", "A path cannot contain NUL");
+    }
+    let path = js_trim(&input.replace('\\', "/")).to_owned();
+    // `posix.normalize('/' + path)`, leading and trailing slashes cut.
+    let mut parts: Vec<&str> = vec![];
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    if parts.is_empty() {
+        return refuse(
+            "invalid_input",
+            "A lease names a file or directory, not the space root",
+        );
+    }
+    // `posix.normalize(path).split('/')[0] === '..'`: a relative path whose
+    // normal form starts by climbing.
+    if !path.starts_with('/') {
+        let mut depth = 0usize;
+        let mut climbs = false;
+        for seg in path.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." if depth == 0 => {
+                    climbs = true;
+                    break;
+                }
+                ".." => depth -= 1,
+                _ => depth += 1,
+            }
+        }
+        if climbs {
+            return refuse("invalid_input", "The path is outside the space");
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+/// `leasePath` (`canonicalLeasePath`): the lexical lease path resolved
+/// through the space's files root, links followed, and made relative again.
+fn lease_path(sp: &Sp<'_>, ws: &str, raw: &str) -> Out<String> {
+    let lexical = normalize_lease_path(raw)?;
+    let config = super::tools::workspace_config(&sp.settings.service);
+    let fs = octipus_tools::workspace_fs::WorkspaceFs::for_space(&config, ws, None)
+        .map_err(Failure::internal)?;
+    let outside = || refuse("invalid_input", "The path is outside the space");
+    let Ok(real) = fs.resolve(&lexical) else {
+        return outside();
+    };
+    match fs.space_relative(&real) {
+        Some(rel) => normalize_lease_path(&rel),
+        None => outside(),
+    }
+}
+
+/// `ancestorsOf`: the directories above `path` (`a/b/c` → `a`, `a/b`).
+fn ancestors_of(path: &str) -> Vec<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len()).map(|i| parts[..i].join("/")).collect()
+}
+
+/// `acquireLease` for a member in the web: under the space's lock, expired
+/// leases go, a live lease of another holder on the path, above it or under
+/// it refuses, else the lease is taken or renewed (`takeLease`). `Err` rows
+/// are the holders in the way.
+///
+/// The lock is a transaction-scoped advisory lock (Node: an in-process
+/// mutex per space and path), so it also holds across processes.
+// ponytail: no path locks against agent file writes; the Rust agent file
+// tools do not check leases yet (they are advisory there, as Node's shell).
+async fn acquire_lease(
+    sp: &Sp<'_>,
+    ws: &str,
+    path: &str,
+    user: &str,
+) -> Out<Result<LeaseRow, Vec<LeaseRow>>> {
+    let ttl = sp.number("spaces.fileLeaseTtlSeconds", 180.0).trunc();
+    let mut tx = sp.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('file-leases:' || $1, 0))")
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM file_leases WHERE workspace_id = $1::uuid AND expires_at < now()")
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+    let escaped: String = path
+        .chars()
+        .flat_map(|c| match c {
+            '\\' | '%' | '_' => vec!['\\', c],
+            c => vec![c],
+        })
+        .collect();
+    let mut exact = ancestors_of(path);
+    exact.push(path.to_owned());
+    // `leaseConflicts(…, { recursive: true })`: the path, its ancestors,
+    // and anything under it; one row per path, the holder's own skipped.
+    let conflicts: Vec<LeaseRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT DISTINCT ON (l.path) l.path, l.holder_user_id::text, u.username, l.holder_kind, {}
+         FROM file_leases l LEFT JOIN users u ON u.id = l.holder_user_id
+         WHERE l.workspace_id = $1::uuid AND l.expires_at > now()
+           AND (l.path = ANY($2) OR l.path LIKE $3)
+           AND NOT (l.holder_user_id = $4::uuid AND l.holder_kind = 'human' AND l.agent_id IS NULL)
+         ORDER BY l.path",
+        iso("l.expires_at")
+    )))
+    .bind(ws)
+    .bind(&exact)
+    .bind(format!("{escaped}/%"))
+    .bind(user)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !conflicts.is_empty() {
+        tx.commit().await?;
+        return Ok(Err(conflicts));
+    }
+    let taken: Option<LeaseRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "WITH t AS (
+           INSERT INTO file_leases (workspace_id, path, holder_user_id, holder_kind, agent_id, expires_at)
+           VALUES ($1::uuid, $2, $3::uuid, 'human', NULL, now() + make_interval(secs => $4))
+           ON CONFLICT (workspace_id, path) DO UPDATE SET
+             holder_user_id = EXCLUDED.holder_user_id, holder_kind = EXCLUDED.holder_kind, agent_id = NULL,
+             acquired_at = CASE WHEN file_leases.expires_at <= now() THEN now() ELSE file_leases.acquired_at END,
+             renewed_at = now(), expires_at = EXCLUDED.expires_at
+           WHERE file_leases.expires_at <= now() OR (file_leases.holder_user_id = $3::uuid
+             AND file_leases.holder_kind = 'human' AND file_leases.agent_id IS NULL)
+           RETURNING *)
+         SELECT t.path, t.holder_user_id::text, u.username, t.holder_kind, {}
+         FROM t LEFT JOIN users u ON u.id = t.holder_user_id",
+        iso("t.expires_at")
+    )))
+    .bind(ws)
+    .bind(path)
+    .bind(user)
+    .bind(ttl)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let out = match taken {
+        Some(row) => Ok(row),
+        None => Err(sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT l.path, l.holder_user_id::text, u.username, l.holder_kind, {}
+             FROM file_leases l LEFT JOIN users u ON u.id = l.holder_user_id
+             WHERE l.workspace_id = $1::uuid AND l.expires_at > now() AND l.path = $2",
+            iso("l.expires_at")
+        )))
+        .bind(ws)
+        .bind(path)
+        .fetch_all(&mut *tx)
+        .await?),
+    };
+    tx.commit().await?;
+    Ok(out)
+}
+
+fn row_view((path, holder, name, kind, expires): &LeaseRow) -> Value {
+    lease_view(path, Some((holder, name.as_deref())), kind, expires)
+}
+
+/// `POST /api/spaces/{id}/file-leases`: take the lease, or renew it
+/// (`renew: true` refuses when it was lost).
+pub(crate) async fn take_lease(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let b = object(&bytes, &["path", "renew"])?;
+            let raw = string(&b, "path", (1, 4096), true)?.unwrap_or_default();
+            let renew = boolean(&b, "renew")?.unwrap_or(false);
+            let actor = actor(&p)?;
+            let sp = Sp::new(&state).await?;
+            require_member(&sp, &actor, &id, "write").await?;
+            let path = lease_path(&sp, &id, raw)?;
+            if renew {
+                let held: Option<(i32,)> = sqlx::query_as(
+                    "SELECT 1 FROM file_leases WHERE workspace_id = $1::uuid AND path = $2
+                       AND expires_at > now() AND holder_user_id = $3::uuid
+                       AND holder_kind = 'human' AND agent_id IS NULL",
+                )
+                .bind(&id)
+                .bind(&path)
+                .bind(&actor)
+                .fetch_optional(sp.db)
+                .await?;
+                let renewed = match held {
+                    Some(_) => acquire_lease(&sp, &id, &path, &actor).await?.ok(),
+                    None => None,
+                };
+                if renewed.is_some() {
+                    leases_changed(&state, &id);
+                }
+                return Ok(match renewed {
+                    Some(row) => Reply::ok(json!({ "lease": row_view(&row) })),
+                    None => Reply::status(
+                        StatusCode::CONFLICT,
+                        json!({ "error": "The lease expired and is held by someone else now", "code": "lease_lost" }),
+                    ),
+                });
+            }
+            Ok(match acquire_lease(&sp, &id, &path, &actor).await? {
+                Ok(row) => {
+                    leases_changed(&state, &id);
+                    Reply::ok(json!({ "lease": row_view(&row) }))
+                }
+                Err(held) => Reply::status(
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": format!("{path} is being edited by someone else"),
+                        "code": "lease_held",
+                        "heldBy": held.iter().map(row_view).collect::<Vec<_>>(),
+                    }),
+                ),
+            })
+        }
+        .await,
+    )
+}
+
+/// `DELETE /api/spaces/{id}/file-leases?path=`: drop the caller's lease.
+pub(crate) async fn release_lease(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let params: Vec<(String, String)> =
+                serde_urlencoded::from_str(query.as_deref().unwrap_or("")).unwrap_or_default();
+            let raw = params
+                .iter()
+                .rev()
+                .find(|(k, _)| k == "path")
+                .map(|(_, v)| v.clone())
+                .filter(|v| (1..=4096).contains(&js::utf16_len(v)))
+                .ok_or_else(|| Refusal::Fail(Failure::Validation("query".into())))?;
+            let actor = actor(&p)?;
+            let sp = Sp::new(&state).await?;
+            require_member(&sp, &actor, &id, "read").await?;
+            let path = lease_path(&sp, &id, &raw)?;
+            let dropped = sqlx::query(
+                "DELETE FROM file_leases WHERE workspace_id = $1::uuid AND path = $2
+                   AND holder_user_id = $3::uuid AND holder_kind = 'human' AND agent_id IS NULL",
+            )
+            .bind(&id)
+            .bind(&path)
+            .bind(&actor)
+            .execute(sp.db)
+            .await?
+            .rows_affected()
+                > 0;
+            if dropped {
+                leases_changed(&state, &id);
+            }
+            Ok(Reply::ok(json!({ "released": dropped })))
+        }
+        .await,
+    )
+}
+
+/// `leasesChanged`: publish the space's leases (`publishLeases`) without
+/// holding up the reply, and keep the sweeper running.
+pub(crate) fn leases_changed(state: &Arc<AppState>, ws: &str) {
+    ensure_lease_sweeper(state);
+    let state = Arc::clone(state);
+    let ws = ws.to_owned();
+    tokio::spawn(async move {
+        let out = async {
+            let sp = Sp::new(&state).await?;
+            publish_leases(&sp, &ws).await
+        };
+        if out.await.is_err() {
+            tracing::error!(workspace_id = ws, "Publishing file leases failed");
+        }
+    });
+}
+
+/// `publishLeases`: each connection subscribed to `space:<id>` gets its own
+/// view as `file.leases`; a connection whose membership is gone, nothing.
+async fn publish_leases(sp: &Sp<'_>, ws: &str) -> Out<()> {
+    let Some(gw) = sp.gateway() else {
+        return Ok(());
+    };
+    let resource = format!("space:{ws}");
+    let conns: Vec<_> = gw
+        .active_connections()
+        .into_iter()
+        .filter(|c| c.resources.contains(&resource))
+        .collect();
+    if conns.is_empty() {
+        return Ok(());
+    }
+    let rows = live_leases(sp.db, ws).await?;
+    let mut views: std::collections::HashMap<String, Option<Vec<Value>>> =
+        std::collections::HashMap::new();
+    for ctx in conns {
+        if !views.contains_key(&ctx.user_id) {
+            let view = match membership_of(sp, &ctx.user_id, ws).await? {
+                Some(m) => Some(lease_views(sp, ws, &ctx.user_id, &m, &rows).await?),
+                None => None,
+            };
+            views.insert(ctx.user_id.clone(), view);
+        }
+        if let Some(Some(leases)) = views.get(&ctx.user_id) {
+            gw.send_to_connection(
+                &ctx.connection_id,
+                &json!({ "type": "file.leases", "spaceId": ws, "leases": leases }),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `ensureSweeper`: once any lease was taken here, expired leases are
+/// swept every 30 s and each space that lost one is told.
+fn ensure_lease_sweeper(state: &Arc<AppState>) {
+    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    let weak = Arc::downgrade(state);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            let Some(native) = state.native.as_ref() else {
+                return;
+            };
+            let spaces: Result<Vec<String>, _> = sqlx::query_scalar(
+                "DELETE FROM file_leases WHERE expires_at < now() RETURNING workspace_id::text",
+            )
+            .fetch_all(&native.db)
+            .await;
+            match spaces {
+                Ok(mut spaces) => {
+                    spaces.sort();
+                    spaces.dedup();
+                    for ws in spaces {
+                        leases_changed(&state, &ws);
+                    }
+                }
+                Err(err) => tracing::error!(%err, "Sweeping expired file leases failed"),
+            }
+        }
+    });
 }
 
 /// `pathInGuestFolders`.
@@ -2771,7 +3172,7 @@ fn path_in_folders(rel: &str, folders: &[String]) -> bool {
 
 /// Whether Node answers a `/api/spaces/**` or `/api/invites/**` request:
 /// a percent escape in the path (Node decodes the parameter), a body that is
-/// not plain JSON, lease writes (Node's path locks), archive and unarchive
+/// not plain JSON, archive and unarchive
 /// (its document hub, unless this front's owns the live documents), a purge
 /// that would run, and the rooms' requests [`super::rooms::to_node`] keeps
 /// with Node.
@@ -2790,8 +3191,6 @@ pub(crate) async fn to_node(
         return true;
     }
     match (method, segments.as_slice()) {
-        // Lease writes: Node's path locks.
-        (&Method::POST | &Method::DELETE, [_, "file-leases"]) => true,
         // Archive and unarchive: `freezeSpace` turns live documents
         // read-only through the document hub, Node's unless this front's.
         // ponytail: with this front's hub, Node's running agents in the
@@ -2849,6 +3248,21 @@ async fn purge_would_run(db: &PgPool, id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lease_paths_normalize_as_node() {
+        let ok = |s: &str| normalize_lease_path(s).ok();
+        assert_eq!(ok("plan.md").as_deref(), Some("plan.md"));
+        assert_eq!(ok(" ./a//b/../c/ ").as_deref(), Some("a/c"));
+        assert_eq!(ok("a\\b").as_deref(), Some("a/b"));
+        // An absolute path reads as relative to the root; its `..` stop there.
+        assert_eq!(ok("/../x").as_deref(), Some("x"));
+        for refused in ["", ".", "/", "../x", "a/../../x", "a\0b"] {
+            assert!(ok(refused).is_none(), "{refused:?}");
+        }
+        assert_eq!(ancestors_of("a/b/c"), ["a", "a/b"]);
+        assert!(ancestors_of("a").is_empty());
+    }
 
     #[test]
     fn guest_scope_limits_apply_before_deduplication() {

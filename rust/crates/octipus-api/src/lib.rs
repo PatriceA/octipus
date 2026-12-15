@@ -19,6 +19,7 @@ mod agent_host;
 pub mod collab_host;
 pub mod cron;
 pub mod data_host;
+mod federation;
 pub mod gateway;
 mod host_schema;
 mod install_host;
@@ -1471,6 +1472,8 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("PUT", "/api/spaces/{id}/github", "spaces"),
     ("DELETE", "/api/spaces/{id}/github", "spaces"),
     ("GET", "/api/spaces/{id}/file-leases", "spaces"),
+    ("POST", "/api/spaces/{id}/file-leases", "spaces"),
+    ("DELETE", "/api/spaces/{id}/file-leases", "spaces"),
     ("GET", "/api/invites/{token}", "spaces"),
     ("POST", "/api/invites/{token}/accept", "spaces"),
     ("GET", "/api/spaces/{id}/rooms", "rooms"),
@@ -1731,13 +1734,11 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
                 "/api/spaces/{id}/github",
                 get(s::github).put(s::set_github).delete(s::remove_github),
             ),
-            // Lease writes are Node's (`to_node`); the methods route here so
-            // the pipeline hands them over.
             (
                 "/api/spaces/{id}/file-leases",
                 get(s::file_leases)
-                    .post(proxy_fallback)
-                    .delete(proxy_fallback),
+                    .post(s::take_lease)
+                    .delete(s::release_lease),
             ),
             ("/api/invites/{token}", get(s::preview_invite)),
             ("/api/invites/{token}/accept", post(s::accept_invite)),
@@ -2100,13 +2101,9 @@ mod tests {
         // socket fan-out's `*`).
         let bus = state.gateway().unwrap().hub().bus().stats();
         assert_eq!(bus.active_subscriptions, 4);
-        // Node's, so not in the registry: lease writes (proxied) and agent
-        // refresh runs (`artifacts::to_node` hands every one over).
-        let proxied = [
-            ("POST", "/api/spaces/{id}/file-leases"),
-            ("DELETE", "/api/spaces/{id}/file-leases"),
-            ("POST", "/api/artifacts/{id}/agent-refresh/run"),
-        ];
+        // Node's, so not in the registry: agent refresh runs
+        // (`artifacts::to_node` hands every one over).
+        let proxied = [("POST", "/api/artifacts/{id}/agent-refresh/run")];
         let mut mounted: Vec<(String, String)> = vec![];
         for (path, handler) in dark_api_routes(&state) {
             let debug = format!("{handler:?}");
