@@ -46,7 +46,7 @@ fn valid_in(zones: &HashSet<String>, tz: &str) -> bool {
 }
 
 /// `isValidTimezone`.
-pub(super) async fn is_valid_tz(db: &PgPool, tz: &str) -> Result<bool, Failure> {
+pub(crate) async fn is_valid_tz(db: &PgPool, tz: &str) -> Result<bool, Failure> {
     Ok(valid_in(zones(db).await?, tz))
 }
 
@@ -90,7 +90,7 @@ pub(super) async fn resolve_tz(
 /// (never over a zone chosen in Settings, never a fixed offset over a named
 /// zone, only when it differs). Node writes no settings row and sends no
 /// NOTIFY for it. A failure is logged, never the request's.
-pub(super) async fn note_zone(db: &PgPool, user: &str, reported: Option<&str>) {
+pub(crate) async fn note_zone(db: &PgPool, user: &str, reported: Option<&str>) {
     let Some(tz) = reported.filter(|tz| !tz.is_empty()) else {
         return;
     };

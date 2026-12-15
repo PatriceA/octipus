@@ -303,6 +303,61 @@ async fn create_session(
     ttl_ms: f64,
     life: &Lifetimes,
 ) -> Result<Result<(String, Map<String, Value>), Refused>, Failure> {
+    let opts = NewSession {
+        ip,
+        user_agent: Some(user_agent),
+        ttl_ms: Some(ttl_ms),
+        channel: None,
+    };
+    create_with(db, user_id, &opts, life).await
+}
+
+/// `SessionManager.create`'s options.
+#[derive(Default)]
+pub(crate) struct NewSession<'a> {
+    pub(crate) ip: Option<&'a str>,
+    /// Omitted from the stored session when `None` (`undefined`).
+    pub(crate) user_agent: Option<&'a str>,
+    /// `None`: `security.sessionMaxAge`.
+    pub(crate) ttl_ms: Option<f64>,
+    /// `(channelType, channelId)`.
+    pub(crate) channel: Option<(&'a str, &'a str)>,
+}
+
+/// `SessionManager.create` for the other auth routes: `Ok(None)` when the
+/// account is disabled or remote (`InactiveUserError`).
+pub(crate) async fn create(
+    native: &Native,
+    user_id: &str,
+    opts: &NewSession<'_>,
+) -> Result<Option<(String, Map<String, Value>)>, Failure> {
+    let life = Lifetimes::of(native).await?;
+    Ok(create_with(&native.db, user_id, opts, &life).await?.ok())
+}
+
+/// `SessionManager.revoke(token)`: the session gone, its index entry
+/// dropped and a `logout` audit row; `false` when there was none.
+pub(crate) async fn revoke_token(native: &Native, token: &str) -> Result<bool, Failure> {
+    let hash = sha256_hex(token.as_bytes());
+    let Some(s) = session(&native.db, &hash).await? else {
+        return Ok(false);
+    };
+    let user = s
+        .get("userId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let life = Lifetimes::of(native).await?;
+    revoke_by_hash(&native.db, &user, &hash, &life).await
+}
+
+async fn create_with(
+    db: &PgPool,
+    user_id: &str,
+    opts: &NewSession<'_>,
+    life: &Lifetimes,
+) -> Result<Result<(String, Map<String, Value>), Refused>, Failure> {
+    let ttl_ms = opts.ttl_ms.unwrap_or(life.max_age_ms);
     let row: Option<(String, bool, bool, String)> = sqlx::query_as(
         "SELECT username, is_admin, is_active, kind::text FROM users WHERE id = $1::uuid",
     )
@@ -323,10 +378,16 @@ async fn create_session(
     s.insert("userId".into(), user_id.into());
     s.insert("username".into(), username.into());
     s.insert("isAdmin".into(), is_admin.into());
-    if let Some(ip) = ip {
+    if let Some((kind, id)) = opts.channel {
+        s.insert("channelType".into(), kind.into());
+        s.insert("channelId".into(), id.into());
+    }
+    if let Some(ip) = opts.ip {
         s.insert("ipAddress".into(), ip.into());
     }
-    s.insert("userAgent".into(), user_agent.into());
+    if let Some(agent) = opts.user_agent {
+        s.insert("userAgent".into(), agent.into());
+    }
     s.insert("createdAt".into(), iso(now).into());
     s.insert("expiresAt".into(), iso(now + ttl_ms).into());
     s.insert("lastActivityAt".into(), iso(now).into());

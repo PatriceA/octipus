@@ -2206,7 +2206,7 @@ pub(crate) async fn activity(
 /// `new Date(raw).getTime()` for the forms clients send: ISO 8601 date or
 /// date-time (`Z` or offset; a date-time without one is UTC here, as the
 /// backend runs with `TZ=UTC`). `None` for an invalid date.
-fn parse_js_date(raw: &str) -> Option<f64> {
+pub(crate) fn parse_js_date(raw: &str) -> Option<f64> {
     use chrono::{DateTime, NaiveDate, NaiveDateTime};
     let ms = |d: DateTime<chrono::Utc>| {
         #[allow(clippy::cast_precision_loss)]

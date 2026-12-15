@@ -40,7 +40,7 @@ use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
 
 mod quick_add;
-mod rank;
+pub(crate) mod rank;
 
 use rank::{Zone, note_zone, resolve_tz};
 use space::SpaceScope;

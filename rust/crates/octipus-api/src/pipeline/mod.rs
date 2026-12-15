@@ -493,7 +493,7 @@ fn js_json_num(n: f64) -> Value {
 }
 
 /// `RateLimiter.check`: `(allowed, remaining, retry_after)`.
-async fn check(
+pub(crate) async fn check(
     db: &PgPool,
     key: &str,
     limit: f64,

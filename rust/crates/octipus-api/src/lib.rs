@@ -612,6 +612,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let verification = Some("verification");
     let devices = Some("devices");
     let permissions = Some("permissions");
+    let auth = Some("auth");
     let spend_budgets = Some("spend-budgets");
     let protection = Some("protection");
     let graph = Some("graph");
@@ -790,6 +791,66 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/verification/{sessionId}", verification),
             get(routes::verification::read),
+        ),
+        (
+            route("GET", "/api/auth/me", auth),
+            get(routes::auth_rest::me),
+        ),
+        (
+            route("GET", "/api/auth/registration", auth),
+            get(routes::auth_rest::registration),
+        ),
+        (
+            route("GET", "/api/auth/ws-ticket", auth),
+            get(routes::auth_rest::ws_ticket),
+        ),
+        (
+            route("POST", "/api/auth/logout", auth),
+            post(routes::auth_rest::logout),
+        ),
+        (
+            route("PUT", "/api/auth/recovery-policy", auth),
+            put(routes::auth_rest::recovery_policy),
+        ),
+        (
+            route("PUT", "/api/auth/distill-nudge", auth),
+            put(routes::auth_rest::distill_nudge),
+        ),
+        (
+            route("PUT", "/api/auth/timezone", auth),
+            put(routes::auth_rest::timezone),
+        ),
+        (
+            route("GET", "/api/auth/api-tokens", auth),
+            get(routes::auth_rest::tokens),
+        ),
+        (
+            route("POST", "/api/auth/api-tokens", auth),
+            post(routes::auth_rest::issue_token),
+        ),
+        (
+            route("DELETE", "/api/auth/api-tokens/{id}", auth),
+            delete(routes::auth_rest::revoke_token),
+        ),
+        (
+            route("GET", "/api/auth/channel-bindings", auth),
+            get(routes::auth_rest::bindings),
+        ),
+        (
+            route("POST", "/api/auth/channel-bindings/redeem", auth),
+            post(routes::auth_rest::redeem),
+        ),
+        (
+            route(
+                "DELETE",
+                "/api/auth/channel-bindings/{channelType}/{externalId}",
+                auth,
+            ),
+            delete(routes::auth_rest::unbind),
+        ),
+        (
+            route("POST", "/api/auth/link", auth),
+            post(routes::auth_rest::link),
         ),
         (
             route("GET", "/api/permission-requests/pending", permissions),

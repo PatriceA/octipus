@@ -6,6 +6,7 @@
     "admin:/api/admin/audit",
     "agents",
     "artifacts",
+    "auth",
     "cases",
     "chat",
     "companion",
@@ -274,6 +275,76 @@
       "method": "GET",
       "path": "/api/verification/{sessionId}",
       "group": "verification"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/registration",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/ws-ticket",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "group": "auth"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth/recovery-policy",
+      "group": "auth"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth/distill-nudge",
+      "group": "auth"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth/timezone",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/api-tokens",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/api-tokens",
+      "group": "auth"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/api-tokens/{id}",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/channel-bindings",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/channel-bindings/redeem",
+      "group": "auth"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/channel-bindings/{channelType}/{externalId}",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/link",
+      "group": "auth"
     },
     {
       "method": "GET",

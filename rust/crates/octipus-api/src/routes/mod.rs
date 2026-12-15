@@ -10,6 +10,7 @@ pub(crate) mod artifact_client;
 pub(crate) mod artifact_pages;
 pub(crate) mod artifacts;
 pub(crate) mod audit;
+pub(crate) mod auth_rest;
 pub(crate) mod cases;
 pub(crate) mod chat;
 pub(crate) mod companion;
