@@ -6647,14 +6647,25 @@ async fn skills_exports_topic_writes_and_registry_routes_native() {
         (StatusCode::OK, None, &json!(0))
     );
 
+    // The proposal list is native (e90fc75b); an unknown query key is Node's.
+    let (status, body, kind, _) = w.call("GET", "/api/skills/proposals", &admin).await;
+    assert_eq!(
+        (status, kind, body),
+        (
+            StatusCode::OK,
+            None,
+            json!({"proposals": [], "candidateCount": 0})
+        )
+    );
+
     // Node keeps markdown, the exchange routes, the reload of mounted skills,
-    // skill writes and proposals (proxied: nothing listens).
+    // skill writes and the other proposal routes (proxied: nothing listens).
     for (method, uri) in [
         ("GET", "/api/skills/export?format=markdown"),
         ("GET", "/api/skills/export?ids=a&ids=b"),
         ("GET", "/api/skills/s-alice/export?format=markdown"),
         ("GET", "/api/skills/exchange/export?ids=s-alice"),
-        ("GET", "/api/skills/proposals"),
+        ("GET", "/api/skills/proposals?order=x"),
         ("POST", "/api/skills/reload-mounted"),
     ] {
         let (status, _, kind, _) = w.call(method, uri, &admin).await;
