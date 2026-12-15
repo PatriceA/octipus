@@ -1,4 +1,5 @@
-//! C10 native flips (e90fc75b, b25311d0): `/api/contacts` served by Rust over
+//! C10 native flips (e90fc75b): `/api/contacts` (b25311d0) and the skill
+//! proposal approval (2f82d1dd) served by Rust over
 //! real HTTP against a throwaway Postgres migrated with the repository's SQL
 //! migrations. The upstream is a stub that counts every request, so a Node
 //! fallback shows up as a hit instead of a silent proxy. Each request's
@@ -104,6 +105,10 @@ impl Client {
             .bearer_auth("alice");
         if let Some(b) = body {
             req = req.json(&b);
+        } else if method == "POST" {
+            // As a browser sends a bodyless POST; without a length the front
+            // cannot buffer and hands the request to Node.
+            req = req.header("content-length", "0");
         }
         let started = Instant::now();
         let res = req.send().await.unwrap();
@@ -230,6 +235,108 @@ async fn contacts_crud_validation_and_missing_record_stay_native() {
     assert_eq!(st, StatusCode::IM_A_TEAPOT);
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 
+    server.abort();
+    stub.abort();
+    pool.close().await;
+    drop(pg);
+}
+
+/// 2f82d1dd: `POST /api/skills/proposals/{id}/approve` answers natively for
+/// every outcome Node's route has (promote with overrides, merge refused by
+/// the owner-edit lock, patch applied, patch override refused, not open).
+#[tokio::test]
+async fn skill_proposal_approve_stays_native() {
+    use sha2::Digest;
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let base = format!("{:x}", sha2::Sha256::digest("Push it.\nTag it."));
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO skills (id, name, description, content, category, user_id, owner_edited_at) VALUES
+           ('sk-learned', 'Deploy Steps', 'How to deploy', 'Push it.\nTag it.', 'general', '{ALICE}', NULL),
+           ('sk-edited', 'Locked One', 'Edited by hand', 'mine', 'general', '{ALICE}', '2026-01-02T03:04:05Z');
+         INSERT INTO skill_proposals (id, user_id, fingerprint, name, description, draft_prompt_template,
+             exemplar_count, last_exemplar_at, status, kind, target_skill_id, patch_old_text, patch_new_text,
+             base_content_hash) VALUES
+           ('a0000000-0000-4000-8000-000000000001', '{ALICE}', 'f1', 'Release Notes', 'Write notes', 'Collect PRs.',
+             3, now(), 'pending', 'skill', NULL, NULL, NULL, NULL),
+           ('a0000000-0000-4000-8000-000000000002', '{ALICE}', 'f2', 'Deploy Steps', 'Sharpen', '',
+             1, now(), 'pending', 'patch', 'sk-learned', 'Push it.', 'Push it to main.', '{base}'),
+           ('a0000000-0000-4000-8000-000000000004', '{ALICE}', 'f4', 'Locked One', 'Would overwrite', 'theirs',
+             1, now(), 'candidate', 'skill', NULL, NULL, NULL, NULL);"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (upstream, stub) = node_stub(Arc::clone(&hits)).await;
+    let (base_url, server) = serve(&pool, &upstream).await;
+    let c = Client {
+        http: reqwest::Client::new(),
+        base: base_url,
+    };
+    let path =
+        |n: u8| format!("/api/skills/proposals/a0000000-0000-4000-8000-00000000000{n}/approve");
+
+    // A schema failure is Node's 422, before anything is read.
+    let (st, _) = c.call("POST", &path(1), Some(json!({ "name": 7 }))).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The owner renames on approval: their own words lock the new skill.
+    let (st, body) = c
+        .call("POST", &path(1), Some(json!({ "name": "Release Steps" })))
+        .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["promoted"], true);
+    assert_eq!(body["kind"], "skill");
+    assert_eq!(body["name"], "Release Steps");
+    assert_eq!(body["skill"]["id"], body["id"]);
+    assert_eq!(body["skill"]["content"], "Collect PRs.");
+    assert_eq!(body["skill"]["userId"], ALICE);
+    assert!(body["skill"]["ownerEditedAt"].is_string(), "{body}");
+    assert_eq!(body["skill"]["descriptionEmbedding"], Value::Null);
+    let (st, again) = c.call("POST", &path(1), None).await;
+    assert_eq!(
+        (st, again),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "proposal not found or not open" })
+        )
+    );
+
+    // A patch takes no override (400), then applies as proposed (no body).
+    let (st, body) = c
+        .call("POST", &path(2), Some(json!({ "systemPrompt": "x" })))
+        .await;
+    assert_eq!(
+        (st, &body["code"]),
+        (StatusCode::BAD_REQUEST, &json!("override"))
+    );
+    let (st, body) = c.call("POST", &path(2), None).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], "sk-learned");
+    assert_eq!(body["skill"]["content"], "Push it to main.\nTag it.");
+
+    // A candidate merging into an owner-edited skill is refused (409) and
+    // stays open.
+    let (st, body) = c.call("POST", &path(4), Some(json!({}))).await;
+    assert_eq!(
+        (st, &body["code"]),
+        (StatusCode::CONFLICT, &json!("locked")),
+        "{body}"
+    );
+    let status: String = sqlx::query_scalar(
+        "SELECT status::text FROM skill_proposals WHERE id = 'a0000000-0000-4000-8000-000000000004'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "candidate");
+
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "a request fell back to Node"
+    );
     server.abort();
     stub.abort();
     pool.close().await;

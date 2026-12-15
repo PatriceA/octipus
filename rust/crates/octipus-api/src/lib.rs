@@ -1156,6 +1156,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::skill_proposals::bulk_reject_route),
         ),
         (
+            route("POST", "/api/skills/proposals/{id}/approve", skills),
+            post(routes::skill_proposals::approve_route),
+        ),
+        (
             route("POST", "/api/skills/proposals/{id}/reject", skills),
             post(routes::skill_proposals::reject_route),
         ),

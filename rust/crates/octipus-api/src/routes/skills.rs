@@ -53,6 +53,7 @@ pub(crate) const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
 /// reaches Node with the buffered body.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     (method == Method::PATCH && rest.starts_with('/'))
+        || (method == Method::POST && is_approve(rest))
         || (method == Method::POST
             && matches!(
                 rest,
@@ -98,7 +99,18 @@ pub(crate) fn to_node(
             .iter()
             .any(|(k, v)| !seen.insert(k.as_str()) || (k == "format" && v == "markdown"));
     }
+    // An approval without a body takes the proposal as it stands.
+    if *method == Method::POST && is_approve(rest) && body.is_empty() {
+        return false;
+    }
     reads_body(method, rest) && json_body(headers, body).is_none()
+}
+
+/// `/proposals/{id}/approve`.
+fn is_approve(rest: &str) -> bool {
+    rest.strip_prefix("/proposals/")
+        .and_then(|r| r.strip_suffix("/approve"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// `toPortableSkill`: optional members only when set.
@@ -959,7 +971,7 @@ async fn write_selection(
 
 /// The whole `skills` row as Drizzle's `.returning()` gives it: the view
 /// columns plus `descriptionEmbedding` (pgvector text is a JSON array).
-fn row_json() -> String {
+pub(crate) fn row_json() -> String {
     VIEW_JSON.replacen(
         "'descriptionHash'",
         "'descriptionEmbedding', s.description_embedding::text::json, 'descriptionHash'",

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgPool};
 
-use super::notes::{body_object, rows};
+use super::notes::{body_object, opt_str, rows};
 use super::skill_registry::is_external;
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
@@ -37,10 +37,28 @@ pub(crate) struct Proposal {
     pub patch_new_text: Option<String>,
 }
 
-/// Why an approval was not applied (`ProposalRefusedError`), or a failure.
+/// Why an approval was not applied (`ProposalRefusedError`: code and
+/// message), or a failure.
 pub(crate) enum ApproveError {
-    Refused(String),
+    Refused(&'static str, String),
     Db(sqlx::Error),
+}
+
+/// `ApproveOptions` beyond the owner filter: the name and prompt overrides
+/// and who approves.
+#[derive(Default)]
+pub(crate) struct ApproveOptions<'a> {
+    pub name: Option<&'a str>,
+    pub system_prompt: Option<&'a str>,
+    pub actor: Option<&'a str>,
+}
+
+/// `ApproveResult`: the skill written and its whole row (`record`, Drizzle's
+/// `.returning()` before the embedding).
+pub(crate) struct Approved {
+    pub id: String,
+    pub name: String,
+    pub record: String,
 }
 
 impl From<sqlx::Error> for ApproveError {
@@ -102,13 +120,29 @@ fn normalize_skill_name(name: &str) -> String {
     out.strip_suffix('-').unwrap_or(out).to_owned()
 }
 
-/// `approveProposal(id, { userId })`: the skill's name, or `None` when the
-/// proposal is no longer open.
+/// `approveProposal(id, { userId, name, systemPrompt, actorId })`: the
+/// skill written, or `None` when the proposal is no longer open (or not of
+/// `user`; anyone's when `None`). The approved skill is embedded after the
+/// commit; the approval stands whatever happens there.
 pub(crate) async fn approve(
     db: &PgPool,
     id: &str,
-    user: &str,
-) -> Result<Option<String>, ApproveError> {
+    user: Option<&str>,
+    opts: &ApproveOptions<'_>,
+) -> Result<Option<Approved>, ApproveError> {
+    let approved = promote(db, id, user, opts).await?;
+    if let Some(a) = &approved {
+        embed_approved_skill(db, &a.id, id).await;
+    }
+    Ok(approved)
+}
+
+async fn promote(
+    db: &PgPool,
+    id: &str,
+    user: Option<&str>,
+    opts: &ApproveOptions<'_>,
+) -> Result<Option<Approved>, ApproveError> {
     type Row = (
         String,
         String,
@@ -124,7 +158,8 @@ pub(crate) async fn approve(
         "SELECT user_id::text, kind::text, name, description, draft_prompt_template,
                 target_skill_id, patch_old_text, patch_new_text, base_content_hash
            FROM skill_proposals
-          WHERE id = $1::uuid AND status IN ('pending', 'candidate') AND user_id = $2::uuid LIMIT 1",
+          WHERE id = $1::uuid AND status IN ('pending', 'candidate')
+            AND ($2::uuid IS NULL OR user_id = $2::uuid) LIMIT 1",
     )
     .bind(id)
     .bind(user)
@@ -134,61 +169,65 @@ pub(crate) async fn approve(
         return Ok(None);
     };
     if kind == "patch" {
+        if opts.name.is_some() || opts.system_prompt.is_some() {
+            return Err(ApproveError::Refused(
+                "override",
+                "A patch proposal is approved as proposed; it takes no name or content override."
+                    .into(),
+            ));
+        }
         return apply_patch(db, id, &owner, target, old, new, base).await;
     }
+    let name = opts.name.map_or(name, str::to_owned);
+    let content = opts.system_prompt.map_or(content, str::to_owned);
+    // The owner's own words lock the skill against learning patches.
+    let owner_written =
+        (opts.name.is_some() || opts.system_prompt.is_some()) && opts.actor == Some(owner.as_str());
     let normalized = normalize_skill_name(&name);
     let mut tx = db.begin().await?;
-    // Looked up inside the transaction and held until commit: an owner edit
-    // landing meanwhile waits, and is not overwritten. A name normalizing
-    // to nothing never merges.
-    let duplicate: Option<(String, bool)> = if normalized.is_empty() {
-        None
-    } else {
-        sqlx::query_as(
-            "SELECT id, owner_edited_at IS NOT NULL FROM skills
-              WHERE user_id = $1::uuid AND archived_at IS NULL
-                AND trim(both '-' from lower(regexp_replace(name, '[^a-zA-Z0-9]+', '-', 'g'))) = $2
-              LIMIT 1 FOR UPDATE",
-        )
-        .bind(&owner)
-        .bind(&normalized)
-        .fetch_optional(&mut *tx)
-        .await?
-    };
+    let duplicate = duplicate_of(&mut tx, &owner, &normalized).await?;
     if duplicate.as_ref().is_some_and(|(_, edited)| *edited) {
-        return Err(ApproveError::Refused(format!(
-            "You edited the existing skill \"{name}\", so this proposal will not overwrite it. Reject it, or approve it under another name."
-        )));
+        return Err(ApproveError::Refused(
+            "locked",
+            format!(
+                "You edited the existing skill \"{name}\", so this proposal will not overwrite it. Reject it, or approve it under another name."
+            ),
+        ));
     }
-    let created: Option<(String, String)> = match &duplicate {
+    let record = super::skills::row_json();
+    let created: Option<(String, String, String)> = match &duplicate {
         // Name and description changed: the stored vector no longer
         // describes the row.
-        Some((skill, _)) => sqlx::query_as(
-            "UPDATE skills SET name = $2, description = $3, content = $4,
-                    description_embedding = NULL, description_hash = NULL, updated_at = now()
-              WHERE id = $1 AND owner_edited_at IS NULL RETURNING id, name",
-        )
+        Some((skill, _)) => sqlx::query_as(AssertSqlSafe(format!(
+            "UPDATE skills s SET name = $2, description = $3, content = $4,
+                    description_embedding = NULL, description_hash = NULL, updated_at = now(),
+                    owner_edited_at = CASE WHEN $5 THEN now() ELSE s.owner_edited_at END
+              WHERE s.id = $1 AND s.owner_edited_at IS NULL RETURNING s.id, s.name, {record}"
+        )))
         .bind(skill)
         .bind(&name)
         .bind(&description)
         .bind(&content)
+        .bind(owner_written)
         .fetch_optional(&mut *tx)
         .await?,
-        None => sqlx::query_as(
-            "INSERT INTO skills (id, name, description, content, category, is_system, user_id, owner_edited_at)
-             VALUES ($1, $2, $3, $4, 'general', false, $5::uuid, NULL) RETURNING id, name",
-        )
+        None => sqlx::query_as(AssertSqlSafe(format!(
+            "INSERT INTO skills AS s (id, name, description, content, category, is_system, user_id, owner_edited_at)
+             VALUES ($1, $2, $3, $4, 'general', false, $5::uuid, CASE WHEN $6 THEN now() END)
+             RETURNING s.id, s.name, {record}"
+        )))
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(&name)
         .bind(&description)
         .bind(&content)
         .bind(&owner)
+        .bind(owner_written)
         .fetch_optional(&mut *tx)
         .await?,
     };
     // The row went away meanwhile: roll back rather than promote into
     // nothing.
-    let Some((skill_id, skill_name)) = created else {
+    let Some((skill_id, skill_name, record)) = created else {
         return Ok(None);
     };
     // Two approvals racing both read the proposal open; whoever loses the
@@ -203,9 +242,82 @@ pub(crate) async fn approve(
         merged = duplicate.is_some(),
         "Skill proposal promoted to skill"
     );
-    // ponytail: no skill embedding in Rust yet; Node embeds here and keeps
-    // the approval when that fails, so a later refill embeds it.
-    Ok(Some(skill_name))
+    Ok(Some(Approved {
+        id: skill_id,
+        name: skill_name,
+        record,
+    }))
+}
+
+/// The owner's live skill whose normalized name is `normalized` (id, owner
+/// edited), looked up inside the transaction and held until commit: an
+/// owner edit landing meanwhile waits, and is not overwritten. A name
+/// normalizing to nothing never merges.
+async fn duplicate_of(
+    tx: &mut sqlx::PgConnection,
+    owner: &str,
+    normalized: &str,
+) -> Result<Option<(String, bool)>, sqlx::Error> {
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    sqlx::query_as(
+        "SELECT id, owner_edited_at IS NOT NULL FROM skills
+          WHERE user_id = $1::uuid AND archived_at IS NULL
+            AND trim(both '-' from lower(regexp_replace(name, '[^a-zA-Z0-9]+', '-', 'g'))) = $2
+          LIMIT 1 FOR UPDATE",
+    )
+    .bind(owner)
+    .bind(normalized)
+    .fetch_optional(tx)
+    .await
+}
+
+/// `ensureSkillEmbeddings({ ids: [skill] })` after an approval: the skill's
+/// `name\ndescription` embedded with the bound row's document prefix when
+/// its vector is missing or its hash stale. Failures are logged only; a
+/// later refill embeds it.
+async fn embed_approved_skill(db: &PgPool, skill: &str, proposal: &str) {
+    if let Err(err) = embed_skill(db, skill).await {
+        if err == octipus_models::embed::NO_EMBEDDING_MODEL {
+            tracing::debug!(
+                skill_id = skill,
+                "No embedding model: approved skill not embedded"
+            );
+        } else {
+            tracing::warn!(proposal_id = proposal, skill_id = skill, %err,
+                "Approved skill could not be embedded; it is embedded by a later refill");
+        }
+    }
+}
+
+async fn embed_skill(db: &PgPool, skill: &str) -> Result<(), String> {
+    let found: Option<(String, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT name, description, description_hash, description_embedding IS NULL FROM skills WHERE id = $1",
+    )
+    .bind(skill)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some((name, description, hash, missing)) = found else {
+        return Ok(());
+    };
+    let text = format!("{name}\n{description}");
+    let want = format!("{:x}", Sha256::digest(&text));
+    if is_external(skill) || (!missing && hash.as_deref() == Some(want.as_str())) {
+        return Ok(());
+    }
+    let vector = crate::note_embed::embed_document(&text).await?;
+    sqlx::query(
+        "UPDATE skills SET description_embedding = $2::vector, description_hash = $3, updated_at = now() WHERE id = $1",
+    )
+    .bind(skill)
+    .bind(serde_json::to_string(&vector).map_err(|e| e.to_string())?)
+    .bind(&want)
+    .execute(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 async fn flip(
@@ -258,7 +370,7 @@ async fn apply_patch(
     old: Option<String>,
     new: Option<String>,
     base: Option<String>,
-) -> Result<Option<String>, ApproveError> {
+) -> Result<Option<Approved>, ApproveError> {
     type Row = (
         String,
         bool,
@@ -271,10 +383,16 @@ async fn apply_patch(
         (target, old, new, base.filter(|b| !b.is_empty()))
     else {
         return Err(ApproveError::Refused(
+            "invalid",
             "This patch proposal is incomplete; reject it.".into(),
         ));
     };
-    let refuse = |m: &str| Err(ApproveError::Refused(format!("{m}; reject this patch.")));
+    let refuse = |code, m: &str| {
+        Err(ApproveError::Refused(
+            code,
+            format!("{m}; reject this patch."),
+        ))
+    };
     let mut tx = db.begin().await?;
     let current: Option<Row> = sqlx::query_as(
         "SELECT id, is_system, user_id::text, archived_at IS NOT NULL,
@@ -286,57 +404,71 @@ async fn apply_patch(
     .await?;
     // `assertPatchable`.
     let Some((skill, system, skill_owner, archived, edited, content)) = current else {
-        return refuse("The skill no longer exists");
+        return refuse("missing", "The skill no longer exists");
     };
     if is_external(&skill) {
         return refuse(
+            "invalid",
             "Mounted filesystem (SKILL.md) skills are read-only in Octipus; patch the source file",
         );
     }
     if system {
-        return refuse("Built-in system skills are not learned skills and take no patch proposals");
+        return refuse(
+            "invalid",
+            "Built-in system skills are not learned skills and take no patch proposals",
+        );
     }
     if skill_owner.as_deref() != Some(owner) {
-        return refuse("Only the owner's own learned skills take patch proposals");
+        return refuse(
+            "invalid",
+            "Only the owner's own learned skills take patch proposals",
+        );
     }
     if archived {
-        return refuse("The skill is archived");
+        return refuse("invalid", "The skill is archived");
     }
     if let Some(day) = edited {
-        return refuse(&format!(
-            "The owner edited this skill ({day}); it is locked against automatic changes"
-        ));
+        return refuse(
+            "locked",
+            &format!("The owner edited this skill ({day}); it is locked against automatic changes"),
+        );
     }
     let hash = format!(
         "{:x}",
         Sha256::digest(content.as_deref().unwrap_or_default())
     );
     if hash != base {
-        return Err(ApproveError::Refused("The skill changed after this patch was proposed, so it was not applied. Reject it; a later learning check can propose a patch against the current text.".into()));
+        return Err(ApproveError::Refused("stale", "The skill changed after this patch was proposed, so it was not applied. Reject it; a later learning check can propose a patch against the current text.".into()));
     }
     let patched = match apply_skill_patch(content.as_deref().unwrap_or_default(), &old, &new) {
         Ok(p) => p,
-        Err(m) => return refuse(m),
+        Err(m) => return refuse("invalid", m),
     };
     // Content only: name, description and the stored embedding stay.
-    let updated: Option<String> = sqlx::query_scalar(
-        "UPDATE skills SET content = $2, updated_at = now()
-          WHERE id = $1 AND owner_edited_at IS NULL AND content IS NOT DISTINCT FROM $3 RETURNING name",
-    )
+    let updated: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
+        "UPDATE skills s SET content = $2, updated_at = now()
+          WHERE s.id = $1 AND s.owner_edited_at IS NULL AND s.content IS NOT DISTINCT FROM $3
+          RETURNING s.name, {}",
+        super::skills::row_json()
+    )))
     .bind(&skill)
     .bind(&patched)
     .bind(&content)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(name) = updated else {
-        return Err(ApproveError::Refused("The skill changed while this patch was being applied, so it was not applied. Reject it.".into()));
+    let Some((name, record)) = updated else {
+        return Err(ApproveError::Refused("stale", "The skill changed while this patch was being applied, so it was not applied. Reject it.".into()));
     };
     if !flip(&mut tx, id, &skill, "('pending')").await? {
         return Ok(None);
     }
     tx.commit().await?;
     tracing::info!(proposal_id = id, skill_id = %skill, "Skill patch proposal applied");
-    Ok(Some(name))
+    Ok(Some(Approved {
+        id: skill,
+        name,
+        record,
+    }))
 }
 
 /// `rejectProposal(id, user)`: reject an open proposal and the rows merged
@@ -586,6 +718,48 @@ pub(crate) async fn bulk_reject_route(
     Ok(Reply::ok(
         json!({ "rejected": rejected, "notFound": not_found }),
     ))
+}
+
+/// `POST /api/skills/proposals/{id}/approve`: optional body `{ name?,
+/// systemPrompt? }` (an empty body is none). `skill` is the whole row the
+/// approval wrote; a refusal keeps the proposal pending and says why.
+pub(crate) async fn approve_route(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = if bytes.is_empty() {
+        serde_json::Map::new()
+    } else {
+        body_object(&bytes)?
+    };
+    let opts = ApproveOptions {
+        name: opt_str(&b, "name")?,
+        system_prompt: opt_str(&b, "systemPrompt")?,
+        actor: principal.user.as_ref().map(|u| u.id.as_str()),
+    };
+    match approve(state.db()?, &id, owner_filter(&principal), &opts).await {
+        Ok(None) => Ok(Reply::status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "proposal not found or not open" }),
+        )),
+        Ok(Some(a)) => {
+            let record = rows(&[a.record])?.remove(0);
+            Ok(Reply::ok(json!({
+                "promoted": true, "kind": "skill", "id": a.id, "name": a.name, "skill": record,
+            })))
+        }
+        Err(ApproveError::Refused(code, error)) => Ok(Reply::status(
+            if code == "override" {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::CONFLICT
+            },
+            json!({ "error": error, "code": code }),
+        )),
+        Err(ApproveError::Db(e)) => Err(e.into()),
+    }
 }
 
 /// `POST /api/skills/proposals/{id}/reject`.

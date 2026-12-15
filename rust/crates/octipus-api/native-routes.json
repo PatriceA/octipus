@@ -809,6 +809,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/skills/proposals/{id}/approve",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
       "path": "/api/skills/proposals/{id}/reject",
       "group": "skills"
     },

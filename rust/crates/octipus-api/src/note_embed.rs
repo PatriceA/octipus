@@ -67,6 +67,25 @@ fn context(row: &ModelRow, user: &str, ws: Option<&str>) -> EmbedContext {
     }
 }
 
+/// `EmbeddingService.generateEmbedding(text, 'document')` on the bound
+/// `embedding` row: one vector, the row's document prefix applied.
+///
+/// # Errors
+/// No install state or embedding row ([`NO_EMBEDDING_MODEL`]), or the
+/// provider failed.
+pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
+    let (host, row) = bound().await?;
+    let ctx = EmbedContext {
+        model_config_name: Some(row.name.clone()),
+        ..EmbedContext::default()
+    };
+    let texts = [format!("{}{text}", prefix(&row, "document"))];
+    embed(&host, &texts, Some(&row.model_id), &ctx)
+        .await?
+        .pop()
+        .ok_or_else(|| "the embedding provider returned no vector".to_owned())
+}
+
 /// `indexChunks` after its `deleteChunks`: the note's non-empty body
 /// chunked and embedded under `purpose`, with `{ title }` on every chunk.
 /// The caller has removed the earlier chunks.
