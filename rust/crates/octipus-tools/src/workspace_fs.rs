@@ -255,6 +255,20 @@ impl WorkspaceFs {
         Ok(real)
     }
 
+    /// `spaceRelative(absolute)`: `absolute` relative to a space's root (its
+    /// lexical or real spelling), `/`-separated; `None` for a non-space root
+    /// or a path outside it.
+    #[must_use]
+    pub fn space_relative(&self, absolute: &str) -> Option<String> {
+        if !self.is_space {
+            return None;
+        }
+        [self.root.clone(), real_path_best_effort(&self.root)]
+            .into_iter()
+            .find(|root| is_inside(root, absolute))
+            .map(|root| crate::paths::relative(&root, absolute))
+    }
+
     /// A guest's path lies under one of their folders, judged on the real
     /// path so a link inside a folder cannot reach the rest of the space.
     fn in_guest_folders(&self, real_root: &str, real: &str) -> bool {

@@ -1,0 +1,1371 @@
+//! The visitor's end of a peer link (docs/plans/federation-spec.md §4.1,
+//! §5): the install identity (identity.ts), the sealed channel (seal.ts),
+//! the guarded dialer and handshake (dialer.ts), one sealed link
+//! (link.ts, visitor role) and the link pool (visitor-client.ts).
+//!
+//! Only the visitor role is here: this process dials hosts for its browser
+//! connections' `remote.frame`s. Hosting stays Node's (`/federation` is
+//! proxied).
+
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use futures_util::{SinkExt, StreamExt};
+use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
+use ring::agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, X25519};
+use ring::rand::{SecureRandom, SystemRandom};
+use ring::signature::{self, Ed25519KeyPair, KeyPair};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::{WebSocketConfig, frame::coding::CloseCode};
+
+/// The link protocol's major version.
+const PROTOCOL_VERSION: u64 = 1;
+/// Close codes (§5.4).
+pub(crate) const CLOSE_NORMAL: u16 = 4000;
+const CLOSE_AUTH: u16 = 4401;
+pub(crate) const CLOSE_FORBIDDEN: u16 = 4403;
+const CLOSE_PROTOCOL: u16 = 4409;
+/// Largest plain frame before `welcome`.
+const MAX_HANDSHAKE_FRAME_BYTES: usize = 4096;
+const NONCE_BYTES: usize = 32;
+const INSTANCE_ID_LENGTH: usize = 26;
+const HKDF_INFO: &str = "octipus-fed-1";
+const TAG_BYTES: usize = 16;
+/// How long the whole handshake may take, connect included.
+const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Outbound frames per second a visitor sends on one link (below the host's 60).
+const VISITOR_FRAMES_PER_SECOND: usize = 40;
+const MAX_MISSED_PINGS: u32 = 3;
+const RECONNECT_BASE_MS: f64 = 1_000.0;
+const RECONNECT_MAX_MS: f64 = 60_000.0;
+const STABLE_LINK: Duration = Duration::from_secs(30);
+/// The DER prefix that wraps a raw 32-byte Ed25519 key into SPKI (RFC 8410).
+const ED25519_SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A refused or failed request: `code` as on the wire (`link_closed`,
+/// `timeout`, a host refusal) or `host_unreachable` for a failed dial.
+#[derive(Debug, Clone)]
+pub(crate) struct LinkError {
+    pub(crate) code: String,
+    pub(crate) message: String,
+    /// The host's close code of a refused handshake (`DialError.closeCode`).
+    close: Option<u16>,
+}
+
+impl LinkError {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_owned(),
+            message: message.into(),
+            close: None,
+        }
+    }
+
+    /// A `DialError`: the host could not be reached.
+    fn dial(message: impl std::fmt::Display, close: Option<u16>) -> Self {
+        Self {
+            code: "host_unreachable".into(),
+            message: format!("The host could not be reached: {message}"),
+            close,
+        }
+    }
+}
+
+// ── identity (identity.ts) ───────────────────────────────────────────────
+
+/// The install's Ed25519 identity.
+pub(crate) struct Identity {
+    pub(crate) instance_id: String,
+    public_spki_b64: String,
+    key: Ed25519KeyPair,
+}
+
+/// RFC 4648 base32, lowercase, unpadded.
+fn base32(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut out = String::new();
+    let (mut buffer, mut bits) = (0u32, 0u32);
+    for &b in bytes {
+        buffer = (buffer << 8) | u32::from(b);
+        bits += 8;
+        while bits >= 5 {
+            out.push(char::from(ALPHABET[((buffer >> (bits - 5)) & 31) as usize]));
+            bits -= 5;
+        }
+        buffer &= (1 << bits) - 1;
+    }
+    if bits > 0 {
+        out.push(char::from(ALPHABET[((buffer << (5 - bits)) & 31) as usize]));
+    }
+    out
+}
+
+/// `instanceIdOf`: `base32(sha256(spki))[:26]`.
+pub(crate) fn instance_id_of(spki: &[u8]) -> String {
+    let mut id = base32(&Sha256::digest(spki));
+    id.truncate(INSTANCE_ID_LENGTH);
+    id
+}
+
+impl Identity {
+    /// `identityFromPrivateKeyPem`: a PKCS8 PEM Ed25519 key.
+    pub(crate) fn from_pem(pem: &str) -> Result<Self, String> {
+        let body: String = pem
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect::<String>()
+            .split_whitespace()
+            .collect();
+        let der = B64
+            .decode(body)
+            .map_err(|_| "federation.identity is not a PEM key".to_owned())?;
+        let key = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&der)
+            .map_err(|_| "federation.identity is not an Ed25519 key".to_owned())?;
+        let mut spki = ED25519_SPKI_PREFIX.to_vec();
+        spki.extend_from_slice(key.public_key().as_ref());
+        Ok(Self {
+            instance_id: instance_id_of(&spki),
+            public_spki_b64: B64.encode(&spki),
+            key,
+        })
+    }
+
+    pub(crate) fn sign(&self, bytes: &[u8]) -> Vec<u8> {
+        self.key.sign(bytes).as_ref().to_vec()
+    }
+}
+
+/// `verifyEd25519` with an SPKI DER key (base64).
+fn verify_ed25519(spki_b64: &str, bytes: &[u8], sig: &[u8]) -> bool {
+    let Ok(spki) = B64.decode(spki_b64) else {
+        return false;
+    };
+    let Some(raw) = spki.strip_prefix(&ED25519_SPKI_PREFIX[..]) else {
+        return false;
+    };
+    sig.len() == 64
+        && signature::UnparsedPublicKey::new(&signature::ED25519, raw)
+            .verify(bytes, sig)
+            .is_ok()
+}
+
+// ── seal (seal.ts) ───────────────────────────────────────────────────────
+
+/// `transcript`: each field as a 4-byte big-endian length and its UTF-8.
+fn transcript(fields: &[String]) -> Vec<u8> {
+    let mut out = vec![];
+    for f in fields {
+        #[allow(clippy::cast_possible_truncation)] // handshake fields are short
+        out.extend_from_slice(&(f.len() as u32).to_be_bytes());
+        out.extend_from_slice(f.as_bytes());
+    }
+    out
+}
+
+/// Everything a handshake binds (`HandshakeFields`), in transcript order.
+struct Handshake {
+    fields: Vec<String>,
+    nonce_a: Vec<u8>,
+    nonce_b: Vec<u8>,
+}
+
+impl Handshake {
+    fn transcript(&self, label: &str) -> Vec<u8> {
+        let mut all = vec![label.to_owned()];
+        all.extend(self.fields.iter().cloned());
+        transcript(&all)
+    }
+}
+
+/// HKDF output length for ring.
+struct Len(usize);
+impl ring::hkdf::KeyType for Len {
+    fn len(&self) -> usize {
+        self.0
+    }
+}
+
+/// `deriveLinkKeys` on the visitor side: (host → visitor, visitor → host).
+fn derive_keys(
+    own: EphemeralPrivateKey,
+    peer_raw: &[u8],
+    h: &Handshake,
+) -> Result<([u8; 32], [u8; 32]), String> {
+    if peer_raw.len() != 32 {
+        return Err("peer ephemeral key must be 32 bytes".into());
+    }
+    let mut salt = h.nonce_a.clone();
+    salt.extend_from_slice(&h.nonce_b);
+    let mut info = HKDF_INFO.as_bytes().to_vec();
+    info.extend_from_slice(&Sha256::digest(h.transcript("keys")));
+    agreement::agree_ephemeral(own, &UnparsedPublicKey::new(&X25519, peer_raw), |shared| {
+        if shared.iter().all(|b| *b == 0) {
+            return Err("degenerate X25519 shared secret".to_owned());
+        }
+        let prk = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &salt).extract(shared);
+        let mut okm = [0u8; 64];
+        prk.expand(&[&info], Len(64))
+            .and_then(|o| o.fill(&mut okm))
+            .map_err(|_| "key derivation failed".to_owned())?;
+        let (mut h2v, mut v2h) = ([0u8; 32], [0u8; 32]);
+        h2v.copy_from_slice(&okm[..32]);
+        v2h.copy_from_slice(&okm[32..]);
+        Ok((h2v, v2h))
+    })
+    .map_err(|_| "degenerate X25519 shared secret".to_owned())?
+}
+
+fn nonce_for(seq: u64) -> Nonce {
+    let mut n = [0u8; 12];
+    n[4..].copy_from_slice(&seq.to_be_bytes());
+    Nonce::assume_unique_for_key(n)
+}
+
+fn aad(from: &str, seq: u64) -> Vec<u8> {
+    let mut a = format!("{HKDF_INFO}|{from}|").into_bytes();
+    a.extend_from_slice(&seq.to_be_bytes());
+    a
+}
+
+/// One direction of a `SealedChannel`.
+struct Sealer {
+    key: LessSafeKey,
+    seq: u64,
+    /// The role whose frames this direction carries.
+    from: &'static str,
+}
+
+impl Sealer {
+    fn new(key: &[u8; 32], from: &'static str) -> Result<Self, String> {
+        let key = UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|_| "bad link key")?;
+        Ok(Self {
+            key: LessSafeKey::new(key),
+            seq: 0,
+            from,
+        })
+    }
+
+    /// `seal`: the next frame of this direction, as on the wire.
+    fn seal(&mut self, plaintext: &[u8]) -> Result<String, String> {
+        let s = self.seq;
+        self.seq += 1;
+        let mut buf = plaintext.to_vec();
+        self.key
+            .seal_in_place_append_tag(nonce_for(s), Aad::from(aad(self.from, s)), &mut buf)
+            .map_err(|_| "seal failed")?;
+        Ok(json!({ "v": PROTOCOL_VERSION, "s": s, "c": B64.encode(buf) }).to_string())
+    }
+
+    /// `open`: the peer's next frame; only the expected sequence number.
+    fn open(&mut self, raw: &str) -> Result<Vec<u8>, String> {
+        let frame: Map<String, Value> =
+            serde_json::from_str(raw).map_err(|_| "malformed sealed frame")?;
+        let well_formed = frame.len() == 3
+            && frame.get("v").and_then(Value::as_u64) == Some(PROTOCOL_VERSION)
+            && frame
+                .get("c")
+                .and_then(Value::as_str)
+                .is_some_and(|c| !c.is_empty());
+        let s = frame.get("s").and_then(Value::as_u64);
+        let (true, Some(s)) = (well_formed, s) else {
+            return Err("malformed sealed frame".into());
+        };
+        if s != self.seq {
+            return Err(format!(
+                "out-of-order frame: expected {}, got {s}",
+                self.seq
+            ));
+        }
+        let mut buf = B64
+            .decode(frame["c"].as_str().unwrap_or_default())
+            .map_err(|_| "malformed sealed frame")?;
+        if buf.len() < TAG_BYTES {
+            return Err("malformed sealed frame".into());
+        }
+        let len = self
+            .key
+            .open_in_place(nonce_for(s), Aad::from(aad(self.from, s)), &mut buf)
+            .map_err(|_| "sealed frame failed authentication")?
+            .len();
+        buf.truncate(len);
+        self.seq += 1;
+        Ok(buf)
+    }
+}
+
+// ── the dialer (dialer.ts) ───────────────────────────────────────────────
+
+/// `parseAddressList` + `addressInList`: single addresses or CIDRs.
+fn in_lan(lan: &[String], ip: IpAddr) -> bool {
+    lan.iter().any(|entry| {
+        entry
+            .parse::<ipnet::IpNet>()
+            .map(|n| n.contains(&ip))
+            .or_else(|_| entry.parse::<IpAddr>().map(|a| a == ip))
+            .unwrap_or(false)
+    })
+}
+
+/// `vetDialTarget`: the URL and the one address the socket connects to.
+async fn vet(raw: &str, lan: &[String]) -> Result<(url::Url, SocketAddr), LinkError> {
+    let refuse = |m: String| Err(LinkError::dial(m, None));
+    let Ok(url) = url::Url::parse(raw) else {
+        return refuse(format!("Not a URL: {raw}"));
+    };
+    let secure = match url.scheme() {
+        "wss" => true,
+        "ws" => false,
+        s => return refuse(format!("A peer link is ws:// or wss://, not {s}:")),
+    };
+    if !url.username().is_empty() || url.password().is_some() {
+        return refuse("A peer URL carries no credentials".into());
+    }
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_lowercase();
+    if octipus_models::ssrf::non_standard_ip_literal(&host) {
+        return refuse(format!("Ambiguous IP literal not allowed: {host}"));
+    }
+    let port = url
+        .port_or_known_default()
+        .unwrap_or(if secure { 443 } else { 80 });
+    let addresses: Vec<IpAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![ip],
+        Err(_) => match tokio::net::lookup_host((host.as_str(), port)).await {
+            Ok(a) => a.map(|s| s.ip()).collect(),
+            Err(err) => return refuse(format!("Could not resolve {host}: {err}")),
+        },
+    };
+    let Some(&first) = addresses.first() else {
+        return refuse(format!("Could not resolve {host}"));
+    };
+    for ip in &addresses {
+        if octipus_models::ssrf::is_private_ip(*ip) && !in_lan(lan, *ip) {
+            return refuse(format!(
+                "{host} resolves to {ip}, a private or reserved address outside federation.lanCidrs"
+            ));
+        }
+    }
+    if !secure && !in_lan(lan, first) {
+        return refuse(format!(
+            "Plain ws:// is allowed only inside federation.lanCidrs; use wss:// for {host}"
+        ));
+    }
+    Ok((url, SocketAddr::new(first, port)))
+}
+
+/// `sealedWireLimit`.
+fn sealed_wire_limit(max_frame_bytes: usize) -> usize {
+    (max_frame_bytes + 16).div_ceil(3) * 4 + 256
+}
+
+/// What a link needs from the pool's settings.
+#[derive(Clone)]
+pub(crate) struct DialOptions {
+    pub(crate) lan: Vec<String>,
+    pub(crate) max_frame_bytes: usize,
+    pub(crate) heartbeat: Duration,
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn b64_len(v: &Value, bytes: usize) -> Option<Vec<u8>> {
+    let s = v.as_str()?;
+    let d = B64.decode(s).ok()?;
+    (d.len() == bytes).then_some(d)
+}
+
+/// `dialPeer`: open the pinned socket and run the visitor half of the
+/// handshake against `expected` (the invite's fingerprint).
+async fn dial_peer(
+    raw_url: &str,
+    expected: &str,
+    identity: &Identity,
+    opts: &DialOptions,
+) -> Result<(Socket, Sealer, Sealer), LinkError> {
+    let (url, addr) = vet(raw_url, &opts.lan).await?;
+    let attempt = async {
+        let tcp = tokio::net::TcpStream::connect(addr).await.map_err(|e| {
+            LinkError::dial(
+                format!("Could not open {}: {e}", url.origin().ascii_serialization()),
+                None,
+            )
+        })?;
+        let request = url
+            .as_str()
+            .into_client_request()
+            .map_err(|e| LinkError::dial(e, None))?;
+        let limit = sealed_wire_limit(opts.max_frame_bytes);
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(limit))
+            .max_frame_size(Some(limit));
+        // No redirect is followed: tungstenite fails on any non-101 answer.
+        let (mut ws, _) =
+            tokio_tungstenite::client_async_tls_with_config(request, tcp, Some(config), None)
+                .await
+                .map_err(|e| {
+                    LinkError::dial(
+                        format!("Could not open {}: {e}", url.origin().ascii_serialization()),
+                        None,
+                    )
+                })?;
+        match handshake(&mut ws, expected, identity).await {
+            Ok((recv, send)) => Ok((ws, recv, send)),
+            // The host closed the handshake: its code is its refusal.
+            Err(Hs::Closed(code, reason)) => Err(LinkError::dial(
+                format!("Host closed the handshake: {code} {reason}"),
+                Some(code),
+            )),
+            Err(Hs::Fail(code, reason)) => {
+                let _ = ws
+                    .close(Some(CloseFrame {
+                        code: CloseCode::from(code),
+                        reason: close_reason(&reason).into(),
+                    }))
+                    .await;
+                Err(LinkError::dial(
+                    format!("Handshake with {raw_url} failed: {reason}"),
+                    None,
+                ))
+            }
+        }
+    };
+    tokio::time::timeout(DIAL_TIMEOUT, attempt)
+        .await
+        .unwrap_or_else(|_| {
+            Err(LinkError::dial(
+                format!("Handshake with {raw_url} failed: handshake timeout"),
+                None,
+            ))
+        })
+}
+
+/// Why a handshake ended: the host closed it (its code and reason), or we
+/// refuse (the code we close with, the reason).
+enum Hs {
+    Closed(u16, String),
+    Fail(u16, String),
+}
+
+/// `closeReason`: at most 123 bytes of UTF-8, never splitting a character.
+fn close_reason(reason: &str) -> &str {
+    let mut end = reason.len().min(123);
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    &reason[..end]
+}
+
+/// The next pre-`welcome` frame.
+async fn next_plain(ws: &mut Socket) -> Result<Map<String, Value>, Hs> {
+    loop {
+        match ws.next().await {
+            Some(Ok(Message::Text(t))) => return plain(t.as_str()),
+            Some(Ok(Message::Binary(b))) => return plain(&String::from_utf8_lossy(&b)),
+            Some(Ok(Message::Close(c))) => {
+                return Err(c.map_or(Hs::Closed(1005, String::new()), |c| {
+                    Hs::Closed(u16::from(c.code), c.reason.to_string())
+                }));
+            }
+            Some(Ok(_)) => {}
+            Some(Err(e)) => return Err(Hs::Fail(CLOSE_AUTH, format!("socket error: {e}"))),
+            None => return Err(Hs::Closed(1006, String::new())),
+        }
+    }
+}
+
+/// The handshake proper.
+async fn handshake(
+    ws: &mut Socket,
+    expected: &str,
+    identity: &Identity,
+) -> Result<(Sealer, Sealer), Hs> {
+    let fail = |m: &str| Err(Hs::Fail(CLOSE_AUTH, m.to_owned()));
+    let rng_fail = |_| Hs::Fail(CLOSE_AUTH, "rng".to_owned());
+    let hello = next_plain(ws).await?;
+    if hello["body"].get("protocol").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
+        return Err(Hs::Fail(
+            CLOSE_PROTOCOL,
+            format!("protocol mismatch: this install speaks {PROTOCOL_VERSION}"),
+        ));
+    }
+    let body = &hello["body"];
+    let host_id = body["instanceId"].as_str().unwrap_or_default().to_owned();
+    let host_key = body["publicKey"].as_str().unwrap_or_default().to_owned();
+    let (Some(nonce_a), Some(host_eph), Some(spki)) = (
+        b64_len(&body["nonce"], NONCE_BYTES),
+        b64_len(&body["eph"], 32),
+        b64_len(&body["publicKey"], 44),
+    ) else {
+        return fail("expected the host hello");
+    };
+    let host_version = body["appVersion"].as_str().unwrap_or_default().to_owned();
+    if hello["type"] != "hello"
+        || body.as_object().is_none_or(|b| b.len() != 7)
+        || body["ts"].as_u64().is_none()
+        || host_version.chars().count() > 64
+    {
+        return fail("expected the host hello");
+    }
+    if host_id != expected || instance_id_of(&spki) != expected {
+        return fail("host fingerprint does not match the pinned instance");
+    }
+    let rng = SystemRandom::new();
+    let eph = EphemeralPrivateKey::generate(&X25519, &rng).map_err(rng_fail)?;
+    let eph_pub = eph.compute_public_key().map_err(rng_fail)?;
+    let mut nonce_b = [0u8; NONCE_BYTES];
+    rng.fill(&mut nonce_b).map_err(rng_fail)?;
+    let ts = now_ms();
+    let version: String = env!("CARGO_PKG_VERSION").chars().take(64).collect();
+    let h = Handshake {
+        fields: vec![
+            PROTOCOL_VERSION.to_string(),
+            B64.encode(&nonce_a),
+            B64.encode(nonce_b),
+            host_id.clone(),
+            identity.instance_id.clone(),
+            B64.encode(&host_eph),
+            B64.encode(eph_pub.as_ref()),
+            ts.to_string(),
+            host_version,
+            version.clone(),
+        ],
+        nonce_a,
+        nonce_b: nonce_b.to_vec(),
+    };
+    let sig = identity.sign(&h.transcript("visitor"));
+    let visitor_hello = json!({ "v": PROTOCOL_VERSION, "type": "hello", "body": {
+        "protocol": PROTOCOL_VERSION,
+        "instanceId": identity.instance_id,
+        "publicKey": identity.public_spki_b64,
+        "nonce": h.fields[2],
+        "ts": ts,
+        "eph": h.fields[6],
+        "appVersion": version,
+        "sig": B64.encode(sig),
+    }});
+    ws.send(Message::text(visitor_hello.to_string()))
+        .await
+        .map_err(|e| Hs::Fail(CLOSE_AUTH, format!("socket error: {e}")))?;
+    let welcome = next_plain(ws).await?;
+    let sig = b64_len(&welcome["body"]["sig"], 64);
+    let Some(sig) = sig.filter(|_| {
+        welcome["type"] == "welcome" && welcome["body"].as_object().is_some_and(|b| b.len() == 1)
+    }) else {
+        return fail("expected the host welcome");
+    };
+    if !verify_ed25519(&host_key, &h.transcript("host"), &sig) {
+        return fail("host signature does not verify");
+    }
+    let (h2v, v2h) = derive_keys(eph, &host_eph, &h).map_err(|e| Hs::Fail(CLOSE_AUTH, e))?;
+    let recv = Sealer::new(&h2v, "host").map_err(|e| Hs::Fail(CLOSE_AUTH, e))?;
+    let send = Sealer::new(&v2h, "visitor").map_err(|e| Hs::Fail(CLOSE_AUTH, e))?;
+    Ok((recv, send))
+}
+
+/// A plain pre-`welcome` frame `{ v: 1, type, body }`.
+fn plain(raw: &str) -> Result<Map<String, Value>, Hs> {
+    let auth = |m: &str| Hs::Fail(CLOSE_AUTH, m.to_owned());
+    if raw.len() > MAX_HANDSHAKE_FRAME_BYTES {
+        return Err(auth("handshake frame too large"));
+    }
+    let frame: Map<String, Value> =
+        serde_json::from_str(raw).map_err(|_| auth("malformed handshake frame"))?;
+    if frame.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
+        return Err(Hs::Fail(
+            CLOSE_PROTOCOL,
+            format!("protocol mismatch: this install speaks {PROTOCOL_VERSION}"),
+        ));
+    }
+    if frame.len() != 3
+        || !matches!(
+            frame.get("type").and_then(Value::as_str),
+            Some("hello" | "welcome")
+        )
+        || !frame.contains_key("body")
+    {
+        return Err(auth("malformed handshake frame"));
+    }
+    Ok(frame)
+}
+
+// ── one link (link.ts, visitor role) ─────────────────────────────────────
+
+/// A host event `{ as, conn, body }`.
+pub(crate) struct LinkEvent {
+    pub(crate) as_: String,
+    pub(crate) conn: String,
+    pub(crate) body: Value,
+}
+
+enum Out {
+    Message(Value),
+    Close(u16, String),
+}
+
+type OnClose = Box<dyn FnOnce(usize, u16, String) + Send>;
+
+/// One open sealed link to a host.
+pub(crate) struct Link {
+    out: mpsc::UnboundedSender<Out>,
+    pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, LinkError>>>>,
+    next_id: AtomicU64,
+    closed: Mutex<Option<(u16, String)>>,
+    /// Runs once, when the link closes (its address, code, reason).
+    on_close: Mutex<Option<OnClose>>,
+}
+
+impl Link {
+    pub(crate) fn is_closed(&self) -> bool {
+        lock(&self.closed).is_some()
+    }
+
+    /// `request`: send and wait for the result body.
+    pub(crate) async fn request(
+        &self,
+        kind: &str,
+        body: Value,
+        as_: Option<&str>,
+        conn: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Value, LinkError> {
+        if let Some((code, _)) = &*lock(&self.closed) {
+            return Err(LinkError::new(
+                "link_closed",
+                format!("link closed ({code})"),
+            ));
+        }
+        let id = format!("v{}", radix36(self.next_id.fetch_add(1, Ordering::Relaxed)));
+        let mut m = json!({ "id": id, "type": kind, "body": body });
+        if let Some(a) = as_ {
+            m["as"] = a.into();
+        }
+        if let Some(c) = conn {
+            m["conn"] = c.into();
+        }
+        let (tx, rx) = oneshot::channel();
+        lock(&self.pending).insert(id.clone(), tx);
+        if self.out.send(Out::Message(m)).is_err() {
+            lock(&self.pending).remove(&id);
+            return Err(LinkError::new("link_closed", "link closed"));
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err(LinkError::new("link_closed", "link closed")),
+            Err(_) => {
+                lock(&self.pending).remove(&id);
+                Err(LinkError::new(
+                    "timeout",
+                    format!("{kind} got no answer within {} ms", timeout.as_millis()),
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn close(&self, code: u16, reason: &str) {
+        let _ = self.out.send(Out::Close(code, reason.to_owned()));
+    }
+
+    /// `finish`: every waiting request fails with `link_closed`.
+    fn finish(&self, code: u16, reason: &str) -> bool {
+        {
+            let mut closed = lock(&self.closed);
+            if closed.is_some() {
+                return false;
+            }
+            *closed = Some((code, reason.to_owned()));
+        }
+        for (_, tx) in lock(&self.pending).drain() {
+            let _ = tx.send(Err(LinkError::new(
+                "link_closed",
+                format!("link closed ({code} {reason})"),
+            )));
+        }
+        tracing::info!(code, reason, "Federation link closed");
+        let on_close = lock(&self.on_close).take();
+        if let Some(f) = on_close {
+            f(std::ptr::from_ref(self) as usize, code, reason.to_owned());
+        }
+        true
+    }
+
+    fn settle(&self, m: &Map<String, Value>) {
+        let Some(tx) = m
+            .get("re")
+            .and_then(Value::as_str)
+            .and_then(|re| lock(&self.pending).remove(re))
+        else {
+            // A late answer to a request that already timed out.
+            return;
+        };
+        let out = if m.get("ok") == Some(&Value::Bool(true)) {
+            Ok(m.get("body").cloned().unwrap_or(Value::Null))
+        } else {
+            let e = m.get("error").cloned().unwrap_or_default();
+            let code = e["code"].as_str().unwrap_or("internal").to_owned();
+            let message = e["message"]
+                .as_str()
+                .map_or_else(|| code.clone(), str::to_owned);
+            Err(LinkError {
+                code,
+                message,
+                close: None,
+            })
+        };
+        let _ = tx.send(out);
+    }
+}
+
+fn radix36(mut n: u64) -> String {
+    const D: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut out = vec![];
+    loop {
+        out.push(D[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Run an open link: the writer (seals in send order, paced to
+/// `VISITOR_FRAMES_PER_SECOND`), the reader (results, events, the host's
+/// pings) and the heartbeat. `on_event` gets host events; `on_close` runs
+/// once when the link closes.
+#[allow(clippy::too_many_lines)] // three tasks sharing one link, as link.ts
+fn run_link(
+    ws: Socket,
+    mut send: Sealer,
+    mut recv: Sealer,
+    opts: &DialOptions,
+    on_event: Arc<dyn Fn(LinkEvent) + Send + Sync>,
+    on_close: OnClose,
+) -> Arc<Link> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
+    let link = Arc::new(Link {
+        out: tx.clone(),
+        pending: Mutex::new(HashMap::new()),
+        next_id: AtomicU64::new(0),
+        closed: Mutex::new(None),
+        on_close: Mutex::new(Some(on_close)),
+    });
+    let (mut sink, mut stream) = ws.split();
+    let max = opts.max_frame_bytes;
+    // The writer owns the socket's write half and the send key.
+    let writer_link = Arc::clone(&link);
+    let writer = tokio::spawn(async move {
+        let mut window: VecDeque<Instant> = VecDeque::new();
+        // ponytail: no send-queue byte cap (link.ts 4429): a visitor queues
+        // only its own browsers' frames, already rate-limited by the gateway.
+        while let Some(item) = rx.recv().await {
+            match item {
+                Out::Message(m) => {
+                    let plaintext = m.to_string();
+                    if plaintext.len() > max {
+                        // `too_large`: the waiting request fails.
+                        if let Some(tx) = m["id"]
+                            .as_str()
+                            .and_then(|id| lock(&writer_link.pending).remove(id))
+                        {
+                            let _ = tx.send(Err(LinkError::new(
+                                "too_large",
+                                format!(
+                                    "frame of {} bytes is over the {max}-byte cap",
+                                    plaintext.len()
+                                ),
+                            )));
+                        }
+                        continue;
+                    }
+                    let now = Instant::now();
+                    while window
+                        .front()
+                        .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1))
+                    {
+                        window.pop_front();
+                    }
+                    if window.len() >= VISITOR_FRAMES_PER_SECOND
+                        && let Some(oldest) = window.front()
+                    {
+                        tokio::time::sleep_until((*oldest + Duration::from_secs(1)).into()).await;
+                        window.pop_front();
+                    }
+                    window.push_back(Instant::now());
+                    let wire = match send.seal(plaintext.as_bytes()) {
+                        Ok(w) => w,
+                        Err(e) => {
+                            tracing::warn!(err = e, "Federation seal failed");
+                            continue;
+                        }
+                    };
+                    if sink.send(Message::text(wire)).await.is_err() {
+                        break;
+                    }
+                }
+                Out::Close(code, reason) => {
+                    writer_link.finish(code, &reason);
+                    let _ = sink
+                        .send(Message::Close(Some(CloseFrame {
+                            code: CloseCode::from(code),
+                            reason: close_reason(&reason).into(),
+                        })))
+                        .await;
+                    break;
+                }
+            }
+        }
+    });
+    let reader_link = Arc::clone(&link);
+    let pong = tx.clone();
+    tokio::spawn(async move {
+        let (code, reason) = loop {
+            let raw = match stream.next().await {
+                Some(Ok(Message::Text(t))) => t.to_string(),
+                Some(Ok(Message::Binary(b))) => String::from_utf8_lossy(&b).into_owned(),
+                Some(Ok(Message::Close(c))) => {
+                    break c.map_or((1005, String::new()), |c| {
+                        (u16::from(c.code), c.reason.to_string())
+                    });
+                }
+                Some(Ok(_)) => continue,
+                Some(Err(_)) | None => break (1006, String::new()),
+            };
+            let plaintext = match recv.open(&raw) {
+                Ok(p) => p,
+                Err(e) => break (CLOSE_AUTH, e),
+            };
+            if plaintext.len() > max {
+                break (4429, "frame too large".into());
+            }
+            let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&plaintext) else {
+                break (CLOSE_AUTH, "malformed message".into());
+            };
+            match m.get("type").and_then(Value::as_str) {
+                Some("result") => reader_link.settle(&m),
+                Some("event") => {
+                    let (Some(as_), Some(conn)) = (
+                        m.get("as").and_then(Value::as_str),
+                        m.get("conn").and_then(Value::as_str),
+                    ) else {
+                        break (CLOSE_AUTH, "malformed message".into());
+                    };
+                    on_event(LinkEvent {
+                        as_: as_.to_owned(),
+                        conn: conn.to_owned(),
+                        body: m.get("body").cloned().unwrap_or(Value::Null),
+                    });
+                }
+                Some(kind) => {
+                    // `answerHost`: only the heartbeat.
+                    let re = m.get("id").cloned().unwrap_or_default();
+                    let id = format!(
+                        "v{}",
+                        radix36(reader_link.next_id.fetch_add(1, Ordering::Relaxed))
+                    );
+                    let reply = if kind == "ping" {
+                        json!({ "id": id, "type": "result", "re": re, "ok": true, "body": {} })
+                    } else {
+                        json!({ "id": id, "type": "result", "re": re, "ok": false,
+                                "error": { "code": "unsupported", "message": format!("unsupported request type {kind}") } })
+                    };
+                    let _ = pong.send(Out::Message(reply));
+                }
+                None => break (CLOSE_AUTH, "malformed message".into()),
+            }
+        };
+        // The socket closed under us (`handleSocketClose`), or we refused a
+        // frame: the link is done, and the writer closes the socket.
+        reader_link.finish(code, &reason);
+        let _ = tx.send(Out::Close(code, reason));
+        drop(writer);
+    });
+    // The heartbeat: a ping every `heartbeatSeconds`, three missed closes.
+    let beat = Arc::downgrade(&link);
+    let every = opts.heartbeat;
+    tokio::spawn(async move {
+        let mut missed = 0;
+        loop {
+            tokio::time::sleep(every).await;
+            let Some(link) = beat.upgrade().filter(|l| !l.is_closed()) else {
+                return;
+            };
+            match link.request("ping", json!({}), None, None, every).await {
+                Ok(_) => missed = 0,
+                Err(e) if e.code == "timeout" => {
+                    missed += 1;
+                    if missed >= MAX_MISSED_PINGS {
+                        link.close(CLOSE_NORMAL, "heartbeat timeout");
+                        return;
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    link
+}
+
+// ── the pool (visitor-client.ts) ─────────────────────────────────────────
+
+/// Link up or down, per host.
+pub(crate) type StateListener = Arc<dyn Fn(&str, bool) + Send + Sync>;
+pub(crate) type EventListener = Arc<dyn Fn(&str, LinkEvent) + Send + Sync>;
+
+#[derive(Default)]
+struct Entry {
+    url: String,
+    good_url: Option<String>,
+    link: Option<Arc<Link>>,
+    retainers: usize,
+    attempt: u32,
+    retry: Option<tokio::task::JoinHandle<()>>,
+    up_since: Option<Instant>,
+    refused: bool,
+    halted: bool,
+}
+
+/// What the pool reads per dial: whether visiting is on, the identity and
+/// the dial options.
+pub(crate) trait PoolHost: Send + Sync {
+    fn visits(&self) -> futures_util::future::BoxFuture<'_, bool>;
+    fn identity(&self) -> futures_util::future::BoxFuture<'_, Result<Arc<Identity>, String>>;
+    fn options(&self) -> futures_util::future::BoxFuture<'_, DialOptions>;
+}
+
+/// One link per host install, shared by every user here.
+pub(crate) struct Pool {
+    me: Weak<Pool>,
+    host: Box<dyn PoolHost>,
+    entries: Mutex<HashMap<String, Entry>>,
+    /// Serialises dials per host (`connecting`).
+    dialing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    on_state: StateListener,
+    on_event: EventListener,
+    generation: AtomicU64,
+}
+
+impl Pool {
+    pub(crate) fn new(
+        host: Box<dyn PoolHost>,
+        on_state: StateListener,
+        on_event: EventListener,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            host,
+            entries: Mutex::new(HashMap::new()),
+            dialing: Mutex::new(HashMap::new()),
+            on_state,
+            on_event,
+            generation: AtomicU64::new(0),
+        })
+    }
+
+    /// `state(host)`: whether its link is open.
+    pub(crate) fn is_up(&self, host: &str) -> bool {
+        lock(&self.entries)
+            .get(host)
+            .and_then(|e| e.link.as_ref())
+            .is_some_and(|l| !l.is_closed())
+    }
+
+    fn entry_url(&self, host: &str, url: &str) {
+        let mut entries = lock(&self.entries);
+        let e = entries.entry(host.to_owned()).or_default();
+        if !url.is_empty() && e.good_url.is_none() {
+            url.clone_into(&mut e.url);
+        }
+    }
+
+    /// `request`: the open link to `host` (dialled when there is none),
+    /// then the request.
+    pub(crate) async fn request(
+        &self,
+        host: &str,
+        url: &str,
+        kind: &str,
+        body: Value,
+        as_: &str,
+        conn: &str,
+    ) -> Result<Value, LinkError> {
+        self.entry_url(host, url);
+        {
+            let mut entries = lock(&self.entries);
+            if let Some(e) = entries.get_mut(host) {
+                e.refused = false;
+                e.halted = false;
+            }
+        }
+        let candidate = (!url.is_empty()).then_some(url);
+        let link = self.connect(host, candidate).await?;
+        link.request(kind, body, Some(as_), Some(conn), REQUEST_TIMEOUT)
+            .await
+    }
+
+    /// `retain`: keep the link up, redialling with backoff, until released.
+    pub(crate) fn retain(&self, host: &str, url: &str) -> impl FnOnce() + Send + 'static {
+        self.entry_url(host, url);
+        let dial = {
+            let mut entries = lock(&self.entries);
+            let e = entries.entry(host.to_owned()).or_default();
+            e.retainers += 1;
+            e.refused = false;
+            e.halted = false;
+            e.link.as_ref().is_none_or(|l| l.is_closed())
+        };
+        if dial {
+            self.schedule_redial(host, 0, true);
+        }
+        let me = self.me.clone();
+        let host = host.to_owned();
+        move || {
+            if let Some(pool) = me.upgrade() {
+                let mut entries = lock(&pool.entries);
+                if let Some(e) = entries.get_mut(&host) {
+                    e.retainers = e.retainers.saturating_sub(1);
+                    if e.retainers == 0
+                        && let Some(r) = e.retry.take()
+                    {
+                        r.abort();
+                    }
+                }
+            }
+        }
+    }
+
+    /// `closeAll`: visiting went off. Retainers stay counted.
+    pub(crate) fn close_all(&self, code: u16, reason: &str) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let links: Vec<Arc<Link>> = {
+            let mut entries = lock(&self.entries);
+            entries
+                .values_mut()
+                .filter_map(|e| {
+                    e.halted = true;
+                    if let Some(r) = e.retry.take() {
+                        r.abort();
+                    }
+                    e.link.clone()
+                })
+                .collect()
+        };
+        for l in links {
+            l.close(code, reason);
+        }
+    }
+
+    /// `resume`: visiting came back on; redial every retained host.
+    pub(crate) fn resume(&self) {
+        let hosts: Vec<String> = {
+            let mut entries = lock(&self.entries);
+            entries
+                .iter_mut()
+                .filter_map(|(h, e)| {
+                    e.halted = false;
+                    (e.retainers > 0 && e.link.as_ref().is_none_or(|l| l.is_closed()))
+                        .then(|| h.clone())
+                })
+                .collect()
+        };
+        for h in hosts {
+            self.schedule_redial(&h, 0, true);
+        }
+    }
+
+    async fn connect(&self, host: &str, candidate: Option<&str>) -> Result<Arc<Link>, LinkError> {
+        if !self.host.visits().await {
+            return Err(LinkError::new(
+                "federation_off",
+                "This install does not visit spaces on other installs (federation.mode)",
+            ));
+        }
+        let gate = Arc::clone(lock(&self.dialing).entry(host.to_owned()).or_default());
+        let _turn = gate.lock().await;
+        let (url, good) = {
+            let entries = lock(&self.entries);
+            let e = entries.get(host);
+            if let Some(l) = e.and_then(|e| e.link.clone()).filter(|l| !l.is_closed()) {
+                return Ok(l);
+            }
+            (
+                e.map(|e| e.url.clone()).unwrap_or_default(),
+                e.and_then(|e| e.good_url.clone()),
+            )
+        };
+        // Another address than the known good one is tried on its own.
+        let url = match (candidate, &good) {
+            (Some(c), Some(g)) if c != g => c.to_owned(),
+            _ => url,
+        };
+        self.dial(host, &url).await
+    }
+
+    async fn dial(&self, host: &str, url: &str) -> Result<Arc<Link>, LinkError> {
+        if url.is_empty() {
+            return Err(LinkError::new(
+                "unknown_host",
+                format!("No address known for {host}"),
+            ));
+        }
+        let generation = self.generation.load(Ordering::SeqCst);
+        let identity = self
+            .host
+            .identity()
+            .await
+            .map_err(|e| LinkError::new("internal", e))?;
+        let opts = self.host.options().await;
+        let (ws, recv, send) = match dial_peer(url, host, &identity, &opts).await {
+            Ok(x) => x,
+            Err(err) => {
+                let good = lock(&self.entries)
+                    .get(host)
+                    .and_then(|e| e.good_url.clone());
+                if matches!(err.close, Some(CLOSE_FORBIDDEN | CLOSE_PROTOCOL))
+                    && good.as_deref().is_none_or(|g| g == url)
+                    && let Some(e) = lock(&self.entries).get_mut(host)
+                {
+                    e.refused = true;
+                    tracing::warn!(
+                        host,
+                        "Federation host refused the link: not redialling until asked again"
+                    );
+                }
+                return Err(err);
+            }
+        };
+        let me = self.me.clone();
+        let events = Arc::clone(&self.on_event);
+        let event_host = host.to_owned();
+        let on_event: Arc<dyn Fn(LinkEvent) + Send + Sync> =
+            Arc::new(move |e| events(&event_host, e));
+        let closed_host = host.to_owned();
+        let on_close: OnClose = Box::new(move |addr, code, reason| {
+            if let Some(pool) = me.upgrade() {
+                pool.link_closed(&closed_host, addr, code, &reason);
+            }
+        });
+        let link = run_link(ws, send, recv, &opts, on_event, on_close);
+        if generation != self.generation.load(Ordering::SeqCst) || !self.host.visits().await {
+            link.close(CLOSE_NORMAL, "no longer wanted");
+            return Err(LinkError::new(
+                "federation_off",
+                "Visiting was turned off while the link was opening",
+            ));
+        }
+        {
+            let mut entries = lock(&self.entries);
+            let e = entries.entry(host.to_owned()).or_default();
+            e.good_url = Some(url.to_owned());
+            url.clone_into(&mut e.url);
+            e.link = Some(Arc::clone(&link));
+            e.up_since = Some(Instant::now());
+        }
+        (self.on_state)(host, true);
+        tracing::info!(host, "Federation outbound link up");
+        Ok(link)
+    }
+
+    /// `linkClosed`: `closed` is the closed link's address.
+    fn link_closed(&self, host: &str, closed: usize, code: u16, reason: &str) {
+        let redial = {
+            let mut entries = lock(&self.entries);
+            let Some(e) = entries.get_mut(host) else {
+                return;
+            };
+            if e.link
+                .as_ref()
+                .is_none_or(|l| Arc::as_ptr(l) as usize != closed)
+            {
+                return;
+            }
+            e.link = None;
+            if e.halted {
+                None
+            } else if matches!(code, CLOSE_FORBIDDEN | CLOSE_PROTOCOL) {
+                e.refused = true;
+                None
+            } else {
+                e.attempt = if e.up_since.is_some_and(|t| t.elapsed() >= STABLE_LINK) {
+                    0
+                } else {
+                    e.attempt + 1
+                };
+                (e.retainers > 0).then_some(e.attempt)
+            }
+        };
+        (self.on_state)(host, false);
+        tracing::info!(host, code, reason, "Federation outbound link down");
+        if let Some(attempt) = redial {
+            self.schedule_redial(host, attempt, false);
+        }
+    }
+
+    /// Dial again after the backoff for `attempt` (now for a first retain).
+    fn schedule_redial(&self, host: &str, attempt: u32, now: bool) {
+        let mut entries = lock(&self.entries);
+        let Some(e) = entries.get_mut(host) else {
+            return;
+        };
+        if e.retry.as_ref().is_some_and(|r| !r.is_finished())
+            || e.retainers == 0
+            || e.refused
+            || e.halted
+        {
+            return;
+        }
+        let delay = if now {
+            Duration::ZERO
+        } else {
+            reconnect_delay(attempt)
+        };
+        let me = self.me.clone();
+        let host = host.to_owned();
+        e.retry = Some(tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let Some(pool) = me.upgrade() else {
+                return;
+            };
+            {
+                let mut entries = lock(&pool.entries);
+                let Some(e) = entries.get_mut(&host) else {
+                    return;
+                };
+                e.retry = None;
+                if e.retainers == 0
+                    || e.refused
+                    || e.halted
+                    || e.link.as_ref().is_some_and(|l| !l.is_closed())
+                {
+                    return;
+                }
+            }
+            if !pool.host.visits().await {
+                return;
+            }
+            if let Err(err) = pool.connect(&host, None).await {
+                let again = {
+                    let mut entries = lock(&pool.entries);
+                    entries
+                        .get_mut(&host)
+                        .filter(|e| !e.refused && !e.halted)
+                        .map(|e| {
+                            e.attempt = attempt + 1;
+                            e.attempt
+                        })
+                };
+                if let Some(next) = again {
+                    tracing::warn!(
+                        host,
+                        attempt = next,
+                        err = err.message,
+                        "Federation redial failed"
+                    );
+                    pool.schedule_redial(&host, next, false);
+                }
+            }
+        }));
+    }
+}
+
+/// `reconnectDelay`: exponential from 1 s, capped at 60 s, upper half
+/// jittered.
+fn reconnect_delay(attempt: u32) -> Duration {
+    let ceiling = RECONNECT_MAX_MS
+        .min(RECONNECT_BASE_MS * 2f64.powi(i32::try_from(attempt.min(30)).unwrap_or(30)));
+    let mut b = [0u8; 2];
+    let _ = SystemRandom::new().fill(&mut b);
+    let rand = f64::from(u16::from_be_bytes(b)) / f64::from(u16::MAX);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Duration::from_millis((ceiling / 2.0 + rand * ceiling / 2.0).round() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base32_and_instance_id_match_node() {
+        // Node: base32 of [0xff, 0x00] is "74aa"; of "f" is "my".
+        assert_eq!(base32(&[0xff, 0x00]), "74aa");
+        assert_eq!(base32(b"f"), "my");
+        assert_eq!(instance_id_of(b"x").len(), INSTANCE_ID_LENGTH);
+    }
+
+    #[test]
+    fn seal_round_trips_and_refuses_replay() {
+        let key = [7u8; 32];
+        let mut a = Sealer::new(&key, "visitor").unwrap();
+        let mut b = Sealer::new(&key, "visitor").unwrap();
+        let w0 = a.seal(b"hello").unwrap();
+        let w1 = a.seal(b"again").unwrap();
+        assert_eq!(b.open(&w0).unwrap(), b"hello");
+        assert!(b.open(&w0).is_err(), "a replayed frame fails");
+        assert_eq!(b.open(&w1).unwrap(), b"again");
+        // Another direction's label does not open it.
+        let mut c = Sealer::new(&key, "host").unwrap();
+        assert!(
+            c.open(&Sealer::new(&key, "visitor").unwrap().seal(b"x").unwrap())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn identity_signs_and_verifies() {
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            B64.encode(pkcs8.as_ref())
+        );
+        let id = Identity::from_pem(&pem).unwrap();
+        assert_eq!(id.instance_id.len(), INSTANCE_ID_LENGTH);
+        let sig = id.sign(b"t");
+        assert!(verify_ed25519(&id.public_spki_b64, b"t", &sig));
+        assert!(!verify_ed25519(&id.public_spki_b64, b"u", &sig));
+    }
+
+    #[test]
+    fn transcript_is_length_prefixed() {
+        assert_eq!(
+            transcript(&["ab".into(), String::new()]),
+            b"\0\0\0\x02ab\0\0\0\0"
+        );
+    }
+
+    #[test]
+    fn lan_matches_cidrs_and_addresses() {
+        let lan = vec!["127.0.0.1/32".to_owned(), "10.0.0.5".to_owned()];
+        assert!(in_lan(&lan, "127.0.0.1".parse().unwrap()));
+        assert!(in_lan(&lan, "10.0.0.5".parse().unwrap()));
+        assert!(!in_lan(&lan, "10.0.0.6".parse().unwrap()));
+    }
+}

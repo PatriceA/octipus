@@ -629,14 +629,13 @@ fn cutover_registry_advertises_sockets_but_excludes_node_only_writes() {
             .unwrap();
         assert_eq!(socket.group, Some("ws"), "{path}");
     }
-    for operation in [
-        ("POST", "/api/spaces/{id}/file-leases"),
-        ("DELETE", "/api/spaces/{id}/file-leases"),
-        ("POST", "/api/artifacts/{id}/agent-refresh/run"),
-    ] {
-        assert!(
-            !routes.contains(&operation),
-            "Node-only operation {operation:?}"
-        );
+    assert!(
+        !routes.contains(&("POST", "/api/artifacts/{id}/agent-refresh/run")),
+        "Node-only operation"
+    );
+    // Lease writes are native (3bee88d1): `file.leases` reaches this
+    // process's gateway subscribers.
+    for method in ["POST", "DELETE"] {
+        assert!(routes.contains(&(method, "/api/spaces/{id}/file-leases")));
     }
 }
