@@ -487,14 +487,23 @@ fn pcm(ms: usize, loud: bool) -> Vec<u8> {
         .collect()
 }
 
-async fn step(ws: &mut Ws, frames: &mut Vec<Value>, label: &str, msg: Message, quiet_ms: u64) {
+/// Sends `msg` and records what follows. False once the peer closed: the
+/// caller stops there instead of sending after the close.
+async fn step(
+    ws: &mut Ws,
+    frames: &mut Vec<Value>,
+    label: &str,
+    msg: Message,
+    quiet_ms: u64,
+) -> bool {
     frames.push(json!({ "step": label }));
     ws.send(msg).await.unwrap();
-    frames_until_quiet(ws, Duration::from_millis(quiet_ms), frames).await;
+    frames_until_quiet(ws, Duration::from_millis(quiet_ms), frames).await
 }
 
 /// A conversation: `ready`, a `say`, playback ended, a spoken turn, an
-/// interrupt, then `stop`.
+/// interrupt, then `stop`. An early close ends the trace without the later
+/// steps, which `conversation_done` rejects.
 async fn conversation(host: &str, query: &str) -> Vec<Value> {
     let mut ws = connect(host, query).await;
     let mut frames = vec![];
@@ -506,7 +515,7 @@ async fn conversation(host: &str, query: &str) -> Vec<Value> {
         return frames;
     }
     let text = |v: Value| Message::Text(v.to_string().into());
-    step(
+    let mut open = step(
         &mut ws,
         &mut frames,
         "say",
@@ -518,23 +527,31 @@ async fn conversation(host: &str, query: &str) -> Vec<Value> {
     // full-gate load its audio frames can come more than the quiet window
     // apart, which put the next step marker inside the `say`; wait for the
     // end frame instead (both sides send it, so it is no extra assertion).
-    if frames[0]["speak"] == true {
+    if open && frames[0]["speak"] == true {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        while !frames
-            .iter()
-            .any(|f| f["type"] == "speaking" && f["on"] == false)
+        while open
+            && !frames
+                .iter()
+                .any(|f| f["type"] == "speaking" && f["on"] == false)
             && tokio::time::Instant::now() < deadline
-            && frames_until_quiet(&mut ws, Duration::from_millis(500), &mut frames).await
-        {}
+        {
+            open = frames_until_quiet(&mut ws, Duration::from_millis(500), &mut frames).await;
+        }
     }
-    step(
+    if !open {
+        return frames;
+    }
+    if !step(
         &mut ws,
         &mut frames,
         "playback ended",
         text(json!({ "type": "playback", "state": "ended" })),
         500,
     )
-    .await;
+    .await
+    {
+        return frames;
+    }
     // Speech in 40 ms frames, then silence until the turn ends.
     for (i, chunk) in pcm(1200, true)
         .chunks(1280)
@@ -548,22 +565,25 @@ async fn conversation(host: &str, query: &str) -> Vec<Value> {
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     }
-    step(
+    if !step(
         &mut ws,
         &mut frames,
         "spoken turn",
         text(json!({ "type": "expect_reply" })),
         2500,
     )
-    .await;
-    step(
-        &mut ws,
-        &mut frames,
-        "interrupt",
-        text(json!({ "type": "interrupt" })),
-        500,
-    )
-    .await;
+    .await
+        || !step(
+            &mut ws,
+            &mut frames,
+            "interrupt",
+            text(json!({ "type": "interrupt" })),
+            500,
+        )
+        .await
+    {
+        return frames;
+    }
     step(
         &mut ws,
         &mut frames,
@@ -695,8 +715,11 @@ async fn run(fake_port: u16) {
         eprintln!("{label}: {}", serde_json::to_string(&n).unwrap());
         if n != r {
             diffs.push(format!("{label}\n  node: {n:#}\n  rust: {r:#}"));
-        } else if label.starts_with("dictation ") && !dictation_done(&n) {
-            // Equal is not enough: both sides closing early is a failure too.
+        } else if label.starts_with("dictation ") && !dictation_done(&n)
+            || label.starts_with("conversation ") && !conversation_done(&n)
+        {
+            // Equal is not enough: both sides closing early, failing or
+            // staying silent is a failure too.
             diffs.push(format!("{label} ended early on both sides\n  {n:#}"));
         }
         if n_up != r_up {
@@ -925,6 +948,33 @@ fn dictation_done(frames: &Value) -> bool {
         && frames.last() == Some(&json!({ "close": [1000, "done"] }))
 }
 
+/// A conversation that got an answer: a first typed frame (`ready` or the
+/// refusal), and after `ready` the `stop` step was reached. A silent,
+/// failed or early-closed socket yields neither.
+fn conversation_done(frames: &Value) -> bool {
+    let frames = frames.as_array().map_or(&[][..], Vec::as_slice);
+    match frames.first().and_then(|f| f.get("type")) {
+        Some(t) if t == "ready" => frames.contains(&json!({ "step": "stop" })),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// A `/voice` peer that accepts the socket and never sends; it holds the
+/// socket until the client goes away.
+async fn silent_peer() -> String {
+    let app = axum::Router::new().route(
+        "/voice",
+        axum::routing::get(|ws: WebSocketUpgrade| async move {
+            ws.on_upgrade(|mut socket| async move { while socket.recv().await.is_some() {} })
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    host
+}
+
 /// A `/voice` peer that sends `ready`, reads `after` binary chunks, then
 /// closes 1011 (`after == 0` closes instead of `ready`).
 async fn closing_peer(after: usize) -> String {
@@ -1018,6 +1068,59 @@ async fn conversation_records_close_before_ready_without_sending_say() {
         .await
         .unwrap();
     assert_eq!(frames, vec![json!({ "close": [1011, "upstream gone"] })]);
+}
+
+/// Review finding (a7a1ea88): a silent peer gave `[{timeout}]` on both
+/// sides, which compared equal and passed. Paused time makes the 30 s wait
+/// instant; the trace must now fail `conversation_done`.
+#[tokio::test(start_paused = true)]
+async fn conversation_with_a_silent_peer_records_timeout_and_is_not_done() {
+    let host = silent_peer().await;
+    let frames = conversation(&host, "").await;
+    assert_eq!(frames, vec![json!({ "timeout": "no first frame in 30 s" })]);
+    assert!(!conversation_done(&json!(frames)));
+}
+
+/// A peer closing mid-conversation stops the steps there (no send after
+/// the close) and the trace is not a finished conversation.
+#[tokio::test]
+async fn conversation_stops_at_an_early_close_after_ready() {
+    // `closing_peer` closes on its first binary chunk: the spoken turn.
+    let host = closing_peer(1).await;
+    let frames = tokio::time::timeout(Duration::from_secs(30), conversation(&host, ""))
+        .await
+        .unwrap();
+    assert_eq!(
+        frames.last(),
+        Some(&json!({ "close": [1011, "upstream gone"] }))
+    );
+    assert!(!frames.contains(&json!({ "step": "stop" })));
+    assert!(!conversation_done(&json!(frames)));
+}
+
+#[test]
+fn conversation_completion_needs_an_answer_and_after_ready_the_stop_step() {
+    let ready = json!({ "type": "ready", "engine": "openai" });
+    let stop = json!({ "step": "stop" });
+    assert!(conversation_done(&json!([ready.clone(), stop.clone()])));
+    assert!(conversation_done(
+        &json!([{ "type": "error", "message": "no session" }])
+    ));
+    for incomplete in [
+        Value::Null,
+        json!([]),
+        json!([{ "timeout": "no first frame in 30 s" }]),
+        json!([{ "close": [1011, "upstream gone"] }]),
+        json!([{ "error": "connection reset" }]),
+        json!([ready.clone()]),
+        json!([ready, { "step": "say" }, { "close": [1011, "upstream gone"] }]),
+        json!([stop]),
+    ] {
+        assert!(
+            !conversation_done(&incomplete),
+            "accepted incomplete conversation: {incomplete}"
+        );
+    }
 }
 
 /// Matching early-close frames from both backends must not count as success.
