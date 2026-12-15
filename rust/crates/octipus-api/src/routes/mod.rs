@@ -36,6 +36,7 @@ pub(crate) mod scim;
 pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod settings_host;
+pub(crate) mod skill_exchange;
 pub(crate) mod skill_proposals;
 pub(crate) mod skill_registry;
 pub(crate) mod skills;
@@ -282,13 +283,15 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
                 )
                 .await
             }
-            Group::Skills => skills::to_node(
-                &parts.method,
-                &rest,
-                parts.uri.query(),
-                &parts.headers,
-                &bytes,
-            ),
+            Group::Skills => {
+                skills::to_node(
+                    &parts.method,
+                    &rest,
+                    parts.uri.query(),
+                    &parts.headers,
+                    &bytes,
+                ) || skill_exchange::to_node(native, &parts.method, &rest, &bytes).await
+            }
             Group::Knowledge => {
                 knowledge::to_node(
                     &native.db,

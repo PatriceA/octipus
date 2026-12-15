@@ -9,8 +9,8 @@
 //! Node keeps `POST /skills/reload-mounted` (it reloads Node's snapshot; the
 //! front reloads its own after Node's 200; behind the dark switch `skills`
 //! the front answers it, [`reload_mounted`]), the markdown exports, the
-//! exchange routes (bundle hashing, imports, registry downloads) and the
-//! proposal routes (learning service, model calls). Create and edit are
+//! exchange requests [`super::skill_exchange`] leaves to it and the proposal
+//! routes that call a model (approve, merge, consolidate). Create and edit are
 //! native: [`Principal::is_in_person_write`] decides the owner-edit lock.
 
 use std::collections::HashSet;
@@ -45,7 +45,7 @@ const SKILL_JSON: &str = "json_build_object('name', s.name, 'category', s.catego
     'frameworks', s.frameworks)::text";
 
 /// `visibleTo($1)`: system, own and the user's orgs' skills.
-const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
+pub(crate) const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
     OR s.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = $1::uuid))";
 
 /// Bodies the native handlers parse (skill create and edit, topic toggles,
@@ -54,7 +54,14 @@ const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     (method == Method::PATCH && rest.starts_with('/'))
         || (method == Method::POST
-            && (rest == "/topics" || rest.is_empty() || rest == "/proposals/bulk-reject"))
+            && matches!(
+                rest,
+                "/topics"
+                    | ""
+                    | "/proposals/bulk-reject"
+                    | "/exchange/preview"
+                    | "/exchange/install"
+            ))
 }
 
 /// Whether Node answers this request (see the module comment); decided
@@ -68,8 +75,7 @@ pub(crate) fn to_node(
     headers: &HeaderMap,
     body: &[u8],
 ) -> bool {
-    // `/exchange/export` is a literal route Node matches before `/:id/export`.
-    if rest.contains('%') || rest == "/exchange/export" {
+    if rest.contains('%') {
         return true;
     }
     if *method == Method::GET {
@@ -346,7 +352,7 @@ fn native(state: &AppState) -> Result<&Native, Failure> {
 }
 
 /// The registry's filesystem snapshot (taken on first use).
-async fn snapshot(state: &AppState) -> Result<Arc<Snapshot>, Failure> {
+pub(crate) async fn snapshot(state: &AppState) -> Result<Arc<Snapshot>, Failure> {
     let native = native(state)?;
     Ok(native.skills().snapshot(native).await)
 }
@@ -356,7 +362,10 @@ fn id_of(v: &Value) -> &str {
 }
 
 /// `hiddenSkillRepository.ids(user)`.
-async fn hidden_ids(state: &AppState, user: Option<&str>) -> Result<HashSet<String>, Failure> {
+pub(crate) async fn hidden_ids(
+    state: &AppState,
+    user: Option<&str>,
+) -> Result<HashSet<String>, Failure> {
     let Some(user) = user else {
         return Ok(HashSet::new());
     };
@@ -383,7 +392,7 @@ fn not_hidden(snap: &Snapshot, hidden: &HashSet<String>, skills: Vec<Value>) -> 
 
 /// `getAll(owner)`: database skills (visible to the owner; every row for the
 /// system user or none), then the mounted ones, minus the owner's removals.
-async fn all_skills(
+pub(crate) async fn all_skills(
     state: &AppState,
     snap: &Snapshot,
     owner: Option<&str>,

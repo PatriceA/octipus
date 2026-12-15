@@ -863,6 +863,26 @@
       "group": "skills"
     },
     {
+      "method": "GET",
+      "path": "/api/skills/exchange/export",
+      "group": "skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/exchange/registry",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/exchange/preview",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/exchange/install",
+      "group": "skills"
+    },
+    {
       "method": "PATCH",
       "path": "/api/skills/topics/{id}",
       "group": "skills"

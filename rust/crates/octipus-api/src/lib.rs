@@ -1197,6 +1197,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::skills::export_one),
         ),
         (
+            route("GET", "/api/skills/exchange/export", skills),
+            get(routes::skill_exchange::export),
+        ),
+        (
+            route("GET", "/api/skills/exchange/registry", skills),
+            get(routes::skill_exchange::registry),
+        ),
+        (
+            route("POST", "/api/skills/exchange/preview", skills),
+            post(routes::skill_exchange::preview),
+        ),
+        (
+            route("POST", "/api/skills/exchange/install", skills),
+            post(routes::skill_exchange::install),
+        ),
+        (
             route("PATCH", "/api/skills/topics/{id}", skills),
             patch(routes::skills::topic_update),
         ),

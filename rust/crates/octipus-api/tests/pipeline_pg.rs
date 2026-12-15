@@ -6658,13 +6658,56 @@ async fn skills_exports_topic_writes_and_registry_routes_native() {
         )
     );
 
-    // Node keeps markdown, the exchange routes, the reload of mounted skills,
-    // skill writes and the other proposal routes (proxied: nothing listens).
+    // The bundle export, the empty registry listing and a SKILL.md preview
+    // are native (e90fc75b); a pasted bundle is Node's.
+    let (status, body, kind, _) = w
+        .call("GET", "/api/skills/exchange/export?ids=missing", &admin)
+        .await;
+    assert_eq!(
+        (status, kind, body),
+        (
+            StatusCode::NOT_FOUND,
+            None,
+            json!({"error": "1 of the requested skills were not found"})
+        )
+    );
+    let (status, body, kind, _) = w.call("GET", "/api/skills/exchange/registry", &admin).await;
+    assert_eq!(
+        (status, kind, &body["truncated"]),
+        (StatusCode::OK, None, &json!(false))
+    );
+    let md = "---\nname: Imported\ndescription: d\nlicense: MIT\n---\nbody";
+    let (status, body, kind) = w
+        .call_json(
+            "POST",
+            "/api/skills/exchange/preview",
+            &admin,
+            &json!({"skillMd": md}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(body["source"], "skill_md");
+    assert_eq!(body["skills"][0]["skill"]["content"], "body");
+    assert_eq!(body["warnings"].as_array().map(Vec::len), Some(1));
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/skills/exchange/preview",
+            &admin,
+            &json!({"bundle": "{}"}),
+        )
+        .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+    );
+
+    // Node keeps markdown, the reload of mounted skills and the other
+    // proposal routes (proxied: nothing listens).
     for (method, uri) in [
         ("GET", "/api/skills/export?format=markdown"),
         ("GET", "/api/skills/export?ids=a&ids=b"),
         ("GET", "/api/skills/s-alice/export?format=markdown"),
-        ("GET", "/api/skills/exchange/export?ids=s-alice"),
         ("GET", "/api/skills/proposals?order=x"),
         ("POST", "/api/skills/reload-mounted"),
     ] {
