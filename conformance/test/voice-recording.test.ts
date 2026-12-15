@@ -34,9 +34,10 @@ describe('voice record-only evidence', () => {
     assert.deepEqual(b.tests.filter((t) => !t.passed || t.error !== null), []);
     assert.deepEqual(groupCoverage(contract(), coverage(b.http)).voice, { total: 19, covered: 19 });
     assert.deepEqual(gate(b.http), []);
+    // Native since the joint cutover (c9764a53).
     const native = read('../../rust/crates/octipus-api/native-routes.json') as { groups: string[]; routes: { group: string }[] };
-    assert.equal(native.groups.includes('voice'), false);
-    assert.equal(native.routes.some((r) => r.group === 'voice'), false);
+    assert.equal(native.groups.includes('voice'), true);
+    assert.equal(native.routes.filter((r) => r.group === 'voice').length, 19);
   });
 
   it('fails the prospective group gate for every individually missing operation', () => {
