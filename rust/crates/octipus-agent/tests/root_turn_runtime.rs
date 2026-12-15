@@ -373,6 +373,10 @@ async fn tool_loop_reports_each_call_and_iteration() {
             "agent.iteration",
             "chat.delta",
             "agent.action",
+            // Node's executor: the call batch, its completion, the observation.
+            "agent.action",
+            "agent.action",
+            "agent.event",
             "agent.iteration",
             "chat.delta",
             "agent.event",
@@ -382,14 +386,15 @@ async fn tool_loop_reports_each_call_and_iteration() {
         ]
     );
     let events = rig.events();
+    assert_eq!(events[7].event.payload["type"], "tool_call_complete");
     assert_eq!(
         events[5].event.payload,
         json!({"agentId": result.agent_id, "agentEvent": "action", "type": "tool_call", "toolName": "echo", "sessionId": turn.session_id})
     );
-    assert_eq!(events[6].event.payload["iteration"], 2);
-    assert_eq!(events[10].event.payload["iterations"], 2);
-    assert_eq!(events[10].event.payload["totalTokens"], 30);
-    assert_eq!(events[9].event.payload["result"], "Done.");
+    assert_eq!(events[9].event.payload["iteration"], 2);
+    assert_eq!(events[13].event.payload["iterations"], 2);
+    assert_eq!(events[13].event.payload["totalTokens"], 30);
+    assert_eq!(events[12].event.payload["result"], "Done.");
     let agent = rig.runner.manager.get(&result.agent_id).unwrap();
     assert_eq!(agent.status(), AgentStatus::Completed);
     // Polling buffer: every event but the streamed text, in order. Each
@@ -410,6 +415,9 @@ async fn tool_loop_reports_each_call_and_iteration() {
             AgentEventKind::Thought,
             AgentEventKind::Thought,
             AgentEventKind::Action,
+            AgentEventKind::Action,
+            AgentEventKind::Action,
+            AgentEventKind::Observation,
             AgentEventKind::Thought,
             AgentEventKind::Thought,
             AgentEventKind::Thought,
@@ -427,7 +435,7 @@ async fn tool_loop_reports_each_call_and_iteration() {
         json!({"text": "Let me check.", "truncated": false})
     );
     let after = all[4].seq;
-    assert_eq!(rig.runner.manager.events(&result.agent_id, after).len(), 5);
+    assert_eq!(rig.runner.manager.events(&result.agent_id, after).len(), 8);
 }
 
 #[tokio::test]

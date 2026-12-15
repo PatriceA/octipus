@@ -32,6 +32,7 @@ pub mod session_compaction;
 mod steering;
 pub mod swarm;
 pub mod text;
+pub mod tool_events;
 pub mod trajectories;
 pub mod work_plan;
 
@@ -56,6 +57,7 @@ pub use guards::{
 };
 pub use model::ChatModel;
 pub use runner::{
-    Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, ToolExecutor, UsageSink,
+    Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, ToolExecutor, ToolSink,
+    UsageSink,
 };
 pub use steering::Steering;

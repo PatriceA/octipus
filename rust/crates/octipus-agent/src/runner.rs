@@ -22,9 +22,9 @@ use octipus_models::{
     ClassifiedError, Completion, FailoverReason, Message, Request, Role, ToolSpec, billable_tokens,
     estimate_tokens,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::agent_manager::AgentHandle;
+use crate::agent_manager::{AgentEventKind, AgentHandle};
 use crate::compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CompactionOptions, calculate_total_tokens,
     compact_messages_with_summary, should_compact_tool_outputs, strip_signed_reasoning,
@@ -37,6 +37,7 @@ use crate::guards::{
 use crate::model::ChatModel;
 use crate::prompt::{assemble_system_prompt, build_pre_hook_volatile_parts};
 use crate::steering::Steering;
+use crate::tool_events;
 
 type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
@@ -114,6 +115,10 @@ pub struct RunOutcome {
     /// The model answered with no text; `text` is the stand-in. The root
     /// turn then falls back to its last status message.
     pub empty: bool,
+    /// The answering call's billable tokens (`accountedBillableTokens` of
+    /// the final completion, what the root adds to the session's count).
+    // ponytail: 0 on the iteration-limit summary; Node counts that call too.
+    pub answer_tokens: u64,
 }
 
 /// Why a run failed.
@@ -210,6 +215,12 @@ pub struct ModelCall {
 pub type UsageSink =
     Arc<dyn Fn(ModelCall) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
 
+/// Awaited for every tool result (Node's `messageRepository.create` of the
+/// `tool` row in `buildToolMessages`): tool call id, tool name, content.
+pub type ToolSink = Arc<
+    dyn Fn(String, String, String) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync,
+>;
+
 /// One agent: its history, tools and steering queue. A root turn is
 /// [`Agent::run`] on an agent whose system prompt is the `general` role's.
 pub struct Agent<M> {
@@ -225,6 +236,7 @@ pub struct Agent<M> {
     failures: FailureStreak,
     handle: Option<Arc<AgentHandle>>,
     usage_sink: Option<UsageSink>,
+    tool_sink: Option<ToolSink>,
     /// A composed turn tier (`ComposedRoot`): it opens the user message and
     /// the system prompt stays static, as Node's worker splits them.
     prompt_context: Option<String>,
@@ -266,6 +278,7 @@ impl<M: ChatModel> Agent<M> {
             failures: FailureStreak::default(),
             handle: None,
             usage_sink: None,
+            tool_sink: None,
             prompt_context: None,
             system_split: None,
             system_slots: 1,
@@ -302,6 +315,13 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_usage_sink(mut self, sink: UsageSink) -> Self {
         self.usage_sink = Some(sink);
+        self
+    }
+
+    /// Hand every tool result to `sink`.
+    #[must_use]
+    pub fn with_tool_sink(mut self, sink: ToolSink) -> Self {
+        self.tool_sink = Some(sink);
         self
     }
 
@@ -461,34 +481,92 @@ impl<M: ChatModel> Agent<M> {
         assistant.reasoning_content = completion.reasoning_content;
         assistant.provider_raw = completion.provider_raw;
         self.messages.push(assistant);
+        let role = self.handle.as_ref().map(|h| h.context().role);
         if let Some(handle) = &self.handle {
             for call in &calls {
                 handle.tool_call(&call.name, None);
             }
+            let snapshot: Vec<Value> = calls.iter().map(tool_events::call_snapshot).collect();
+            handle.emit(
+                AgentEventKind::Action,
+                json!({"role": role, "toolCalls": snapshot}),
+            );
+        }
+        // A `parallelGroup` of spawns runs side by side first, without
+        // per-call completion events (Node's `executeParallelSwarmGroups`).
+        let parallel = tool_events::parallel_spawns(&calls);
+        let runs: Vec<ToolFuture> = parallel
+            .iter()
+            .filter_map(|&i| self.dispatch(&calls[i]))
+            .collect();
+        let mut fanned: Vec<(usize, Result<String, String>)> = if runs.len() == parallel.len() {
+            let outs = self
+                .unless_stopped(futures_util::future::join_all(runs))
+                .await?;
+            parallel.into_iter().zip(outs).collect()
+        } else {
+            Vec::new()
+        };
+        let mut outcomes = Vec::with_capacity(calls.len());
+        for (i, call) in calls.iter().enumerate() {
+            if let Some(at) = fanned.iter().position(|(j, _)| *j == i) {
+                outcomes.push(fanned.swap_remove(at).1);
+                continue;
+            }
+            let out = match self.dispatch(call) {
+                Some(run) => {
+                    let started = std::time::Instant::now();
+                    let out = self.unless_stopped(run).await?;
+                    if let Some(handle) = &self.handle {
+                        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        handle.emit(
+                            AgentEventKind::Action,
+                            tool_events::completion(
+                                call,
+                                role.as_deref().unwrap_or_default(),
+                                &out,
+                                ms,
+                            ),
+                        );
+                    }
+                    out
+                }
+                None => Err(format!("Tool not found: {}", call.name)),
+            };
+            outcomes.push(out);
+        }
+        if let Some(handle) = &self.handle {
+            let results: Vec<Value> = calls
+                .iter()
+                .zip(&outcomes)
+                .map(|(c, o)| tool_events::observed(c, o))
+                .collect();
+            handle.emit(AgentEventKind::Observation, json!({"results": results}));
         }
         let mut errors = Vec::new();
-        for call in &calls {
-            let result = match self.tools.iter().find(|t| t.spec.name == call.name) {
-                Some(tool) => {
-                    self.unless_stopped((tool.run)(call.arguments.clone()))
-                        .await?
-                }
-                None => match self
-                    .fallback
-                    .as_ref()
-                    .and_then(|f| f(&call.name, call.arguments.clone()))
-                {
-                    Some(run) => self.unless_stopped(run).await?,
-                    None => Err(format!("Tool not found: {}", call.name)),
-                },
-            };
+        for (call, result) in calls.iter().zip(outcomes) {
             let content = result.unwrap_or_else(|e| {
                 errors.push(e.clone());
                 e
             });
+            if let Some(sink) = &self.tool_sink {
+                sink(call.id.clone(), call.name.clone(), content.clone()).await;
+            }
             self.messages.push(Message::tool_result(call, content));
         }
         Ok((calls.len(), errors))
+    }
+
+    /// The run of `call`: an advertised tool, else the fallback's; `None`
+    /// when neither serves the name.
+    fn dispatch(&self, call: &octipus_models::ToolCall) -> Option<ToolFuture> {
+        match self.tools.iter().find(|t| t.spec.name == call.name) {
+            Some(tool) => Some((tool.run)(call.arguments.clone())),
+            None => self
+                .fallback
+                .as_ref()
+                .and_then(|f| f(&call.name, call.arguments.clone())),
+        }
     }
 
     /// Tool-output truncation, then proactive and regular compaction.
@@ -580,6 +658,7 @@ impl<M: ChatModel> Agent<M> {
             output_replaced: replaced,
             billable_tokens: billable,
             empty: false,
+            answer_tokens: 0,
         };
         if guard.action == GuardAction::Block {
             tracing::warn!(flags = ?guard.flags, "Input guard blocked message");
@@ -643,11 +722,12 @@ impl<M: ChatModel> Agent<M> {
                 })
                 .await;
             }
-            self.billable += if completion.usage.total_tokens > 0 {
+            let spent = if completion.usage.total_tokens > 0 {
                 billable_tokens(&completion.usage)
             } else {
                 (self.request_tokens() + estimate_tokens(&completion.content)) as u64
             };
+            self.billable += spent;
             if let Some(handle) = &self.handle {
                 handle.set_billable_tokens(self.billable);
             }
@@ -689,7 +769,11 @@ impl<M: ChatModel> Agent<M> {
                 self.billable,
                 guarded.replaced,
             );
-            return Ok(RunOutcome { empty, ..done });
+            return Ok(RunOutcome {
+                empty,
+                answer_tokens: spent,
+                ..done
+            });
         }
     }
 

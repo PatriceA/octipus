@@ -611,7 +611,8 @@ impl DetachedChildren {
                 .iter()
                 .map(|(k, p)| (k.clone(), p.generation))
                 .collect();
-            ids.sort();
+            // Node's Map iterates in registration order; generations count it.
+            ids.sort_by_key(|(_, generation)| *generation);
             // `redeliver_last` restores only the ones settled and not since
             // re-registered, so the whole batch is the restorable set.
             inner.last_collected = ids.iter().map(|(id, _)| id.clone()).collect();
