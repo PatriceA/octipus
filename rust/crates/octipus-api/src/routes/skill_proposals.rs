@@ -6,11 +6,22 @@
 //! transaction, so a failure never leaves a skill with its proposal still
 //! open (re-approvable into a duplicate).
 
-use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use std::collections::HashSet;
+use std::sync::Arc;
 
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{AssertSqlSafe, PgPool};
+
+use super::notes::{body_object, rows};
 use super::skill_registry::is_external;
+use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
+use crate::pipeline::{Failure, Principal, Reply};
 
 /// 90 days: how long a rejected proposal stays suppressed.
 const REJECT_SUPPRESSION_DAYS: i64 = 90;
@@ -336,42 +347,304 @@ pub(crate) async fn reject(
     id: &str,
     user: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    if !is_uuid(id) {
-        return Ok(None);
+    let (rejected, until) = reject_open(db, &[id.to_owned()], Some(user)).await?;
+    Ok((!rejected.is_empty()).then(|| until.format("%Y-%m-%d").to_string()))
+}
+
+/// `rejectOpen(ids, owner)`: reject the open proposals among `ids` (of
+/// `owner`; anyone's when `None`) and the rows merged into them, in one
+/// transaction. The ids rejected, in the order asked, and the suppression
+/// end (`new Date(Date.now() + 90 days)`, millisecond precision).
+async fn reject_open(
+    db: &PgPool,
+    ids: &[String],
+    owner: Option<&str>,
+) -> Result<(Vec<String>, chrono::DateTime<chrono::Utc>), sqlx::Error> {
+    let now = chrono::Utc::now();
+    let until = chrono::DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap_or(now)
+        + chrono::Duration::days(REJECT_SUPPRESSION_DAYS);
+    let valid: Vec<&String> = ids.iter().filter(|id| is_uuid(id)).collect();
+    if valid.is_empty() {
+        return Ok((vec![], until));
     }
-    let until = chrono::Utc::now() + chrono::Duration::days(REJECT_SUPPRESSION_DAYS);
+    let until_iso = until.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let mut tx = db.begin().await?;
-    let rejected: Option<String> = sqlx::query_scalar(
+    let targets: Vec<String> = sqlx::query_scalar(
         "UPDATE skill_proposals SET status = 'rejected', rejected_until = $3::timestamptz
-          WHERE id = $1::uuid AND status IN ('pending', 'candidate') AND user_id = $2::uuid
+          WHERE id = ANY($1::uuid[]) AND status IN ('pending', 'candidate')
+            AND ($2::uuid IS NULL OR user_id = $2::uuid)
           RETURNING id::text",
     )
-    .bind(id)
-    .bind(user)
-    .bind(until.to_rfc3339())
-    .fetch_optional(&mut *tx)
+    .bind(&valid)
+    .bind(owner)
+    .bind(&until_iso)
+    .fetch_all(&mut *tx)
     .await?;
-    if rejected.is_none() {
-        return Ok(None);
+    if !targets.is_empty() {
+        let absorbed = sqlx::query(
+            "UPDATE skill_proposals SET status = 'rejected', rejected_until = $2::timestamptz
+              WHERE merged_into_id = ANY($1::uuid[]) AND status = 'merged'",
+        )
+        .bind(&targets)
+        .bind(&until_iso)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if absorbed > 0 {
+            tracing::info!(
+                ?targets,
+                absorbed,
+                "Rejected the proposals merged into rejected skill proposals"
+            );
+        }
     }
-    let absorbed = sqlx::query(
-        "UPDATE skill_proposals SET status = 'rejected', rejected_until = $2::timestamptz
-          WHERE merged_into_id = $1::uuid AND status = 'merged'",
-    )
-    .bind(id)
-    .bind(until.to_rfc3339())
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
     tx.commit().await?;
-    if absorbed > 0 {
-        tracing::info!(
-            target_id = id,
-            absorbed,
-            "Rejected the proposals merged into rejected skill proposals"
-        );
+    // Node compares the ids as given with the returned (lower-case) ones.
+    let done: HashSet<&String> = targets.iter().collect();
+    Ok((
+        valid
+            .into_iter()
+            .filter(|id| done.contains(id))
+            .cloned()
+            .collect(),
+        until,
+    ))
+}
+
+// ── HTTP: src/api/routes/skill-proposals.ts ─────────────────────────────
+
+/// `ownerFilter`: the caller's id, `None` for an admin or the system.
+fn owner_filter(principal: &Principal) -> Option<&str> {
+    principal
+        .user
+        .as_ref()
+        .filter(|u| !u.is_admin && u.id != "system")
+        .map(|u| u.id.as_str())
+}
+
+/// `toProposalViews` columns of a `skill_proposals` row (alias `p`), the
+/// nearest live skill (`sim_*`, `similarSkillsOf`) and, for a patch, its
+/// skill's current content (`withPatchContext`).
+const VIEW_SQL: &str = r#"SELECT json_build_object('id', p.id, 'userId', p.user_id,
+    'fingerprint', p.fingerprint, 'name', p.name, 'description', p.description,
+    'draftPromptTemplate', p.draft_prompt_template, 'exemplarCount', p.exemplar_count,
+    'lastExemplarAt', to_char(p.last_exemplar_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'kind', p.kind, 'sourceRef', p.source_ref, 'status', p.status,
+    'createdAt', to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'targetSkillId', p.target_skill_id, 'patchOldText', p.patch_old_text,
+    'patchNewText', p.patch_new_text, 'baseContentHash', p.base_content_hash,
+    'promotedSkillId', p.promoted_skill_id, 'sourceRefs', p.source_refs, 'signal', p.signal,
+    'previousDraft', p.previous_draft,
+    'surfacedAt', to_char(p.surfaced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'mergedIntoId', p.merged_into_id)::text,
+  sim.id, sim.name, sim.similarity::float8,
+  p.kind = 'patch' AND p.target_skill_id IS NOT NULL, t.content
+FROM skill_proposals p
+LEFT JOIN LATERAL (
+  SELECT k.id, k.name, 1 - (k.description_embedding <=> p.embedding) AS similarity
+    FROM skills k
+   WHERE (k.user_id = p.user_id OR k.is_system = true) AND k.archived_at IS NULL
+     AND k.description_embedding IS NOT NULL
+     AND vector_dims(k.description_embedding) = vector_dims(p.embedding)
+   ORDER BY k.description_embedding <=> p.embedding LIMIT 1
+) sim ON p.embedding IS NOT NULL AND p.kind <> 'patch'
+LEFT JOIN skills t ON t.id = p.target_skill_id AND p.kind = 'patch'"#;
+
+type ViewRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<f64>,
+    bool,
+    Option<String>,
+);
+
+/// `sessionCountOf`: distinct sessions (`…session:<id>`) and other refs.
+fn session_count(refs: &Value) -> usize {
+    // `/(?:^|:)session:(.+)$/`: the first `session:` at the start or after a
+    // colon whose rest is one non-empty line.
+    let session = |r: &str| {
+        r.match_indices("session:")
+            .filter(|(i, _)| *i == 0 || r.as_bytes()[i - 1] == b':')
+            .map(|(i, m)| &r[i + m.len()..])
+            .find(|rest| !rest.is_empty() && !rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
+            .map(str::to_owned)
+    };
+    let mut seen = HashSet::new();
+    for r in refs.as_array().into_iter().flatten() {
+        let r = r.as_str().unwrap_or_default();
+        seen.insert(session(r).map_or_else(|| format!("ref:{r}"), |s| format!("session:{s}")));
     }
-    Ok(Some(until.format("%Y-%m-%d").to_string()))
+    seen.len()
+}
+
+/// `toProposalViews` of rows read through [`VIEW_SQL`].
+fn views(found: Vec<ViewRow>, related: f64) -> Result<Vec<Value>, Failure> {
+    let mut out = Vec::with_capacity(found.len());
+    for (text, sim_id, sim_name, similarity, patch, content) in found {
+        let mut view = rows(&[text])?.remove(0);
+        let sessions = session_count(&view["sourceRefs"]);
+        view["sessionCount"] = json!(sessions);
+        view["similarSkill"] = match (sim_id, sim_name, similarity) {
+            (Some(id), Some(name), Some(s)) if s >= related => {
+                json!({ "id": id, "name": name, "similarity": (s * 1000.0).round() / 1000.0 })
+            }
+            _ => Value::Null,
+        };
+        if patch {
+            let hash = format!(
+                "{:x}",
+                Sha256::digest(content.as_deref().unwrap_or_default())
+            );
+            view["stale"] = json!(view["baseContentHash"].as_str() != Some(hash.as_str()));
+            view["currentContent"] = json!(content);
+        }
+        out.push(view);
+    }
+    Ok(out)
+}
+
+/// `learning.relatedSimilarity` (default 0.70).
+async fn related_similarity(state: &AppState) -> f64 {
+    let settings = match &state.native {
+        Some(n) => n.settings().current().await,
+        None => None,
+    };
+    settings
+        .and_then(|s| {
+            s.service
+                .get("learning.relatedSimilarity")
+                .and_then(Value::as_f64)
+        })
+        .unwrap_or(0.70)
+}
+
+/// `GET /api/skills/proposals`: the open proposals (candidates too with
+/// `include=candidates`) and the candidate count. Any other query key goes
+/// to Node (`skills::to_node`).
+pub(crate) async fn list_route(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    RawQuery(query): RawQuery,
+) -> Result<Reply, Failure> {
+    let q = super::notifications::query_map(query.as_deref());
+    let candidates = match q.get("include").map(String::as_str) {
+        None => false,
+        Some("candidates") => true,
+        Some(_) => return Err(Failure::Validation("query".into())),
+    };
+    let owner = owner_filter(&principal);
+    let db = state.db()?;
+    let statuses: &[&str] = if candidates {
+        &["pending", "candidate"]
+    } else {
+        &["pending"]
+    };
+    let found: Vec<ViewRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "{VIEW_SQL} WHERE p.status::text = ANY($1) AND ($2::uuid IS NULL OR p.user_id = $2::uuid)
+          ORDER BY (p.status = 'candidate'), p.exemplar_count DESC, p.created_at ASC, p.id ASC"
+    )))
+    .bind(statuses)
+    .bind(owner)
+    .fetch_all(db)
+    .await?;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM skill_proposals
+          WHERE status = 'candidate' AND ($1::uuid IS NULL OR user_id = $1::uuid)",
+    )
+    .bind(owner)
+    .fetch_one(db)
+    .await?;
+    let proposals = views(found, related_similarity(&state).await)?;
+    Ok(Reply::ok(
+        json!({ "proposals": proposals, "candidateCount": count }),
+    ))
+}
+
+/// `POST /api/skills/proposals/bulk-reject`: `{ ids }` (1–100 non-empty
+/// strings); duplicates count once.
+pub(crate) async fn bulk_reject_route(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    let invalid = || Failure::Validation("body".into());
+    let ids = b.get("ids").and_then(Value::as_array).ok_or_else(invalid)?;
+    if !(1..=100).contains(&ids.len()) {
+        return Err(invalid());
+    }
+    let mut unique: Vec<String> = vec![];
+    for id in ids {
+        let id = id.as_str().filter(|s| !s.is_empty()).ok_or_else(invalid)?;
+        if !unique.iter().any(|u| u == id) {
+            unique.push(id.to_owned());
+        }
+    }
+    let (rejected, _) = reject_open(state.db()?, &unique, owner_filter(&principal)).await?;
+    let not_found: Vec<&String> = unique.iter().filter(|id| !rejected.contains(id)).collect();
+    Ok(Reply::ok(
+        json!({ "rejected": rejected, "notFound": not_found }),
+    ))
+}
+
+/// `POST /api/skills/proposals/{id}/reject`.
+pub(crate) async fn reject_route(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    let (rejected, until) = reject_open(state.db()?, &[id], owner_filter(&principal)).await?;
+    Ok(if rejected.is_empty() {
+        Reply::status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "proposal not found or not open" }),
+        )
+    } else {
+        Reply::ok(json!({
+            "rejected": true,
+            "suppressedUntil": until.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        }))
+    })
+}
+
+/// `POST /api/skills/proposals/{id}/surface`: a candidate of the caller
+/// becomes pending, `surfaced_at` now.
+pub(crate) async fn surface_route(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    let not_found = || {
+        Reply::status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "proposal not found or not a candidate" }),
+        )
+    };
+    if !is_uuid(&id) {
+        return Ok(not_found());
+    }
+    let db = state.db()?;
+    let surfaced: Option<String> = sqlx::query_scalar(
+        "UPDATE skill_proposals SET status = 'pending', surfaced_at = date_trunc('milliseconds', clock_timestamp())
+          WHERE id = $1::uuid AND status = 'candidate' AND ($2::uuid IS NULL OR user_id = $2::uuid)
+          RETURNING user_id::text",
+    )
+    .bind(&id)
+    .bind(owner_filter(&principal))
+    .fetch_optional(db)
+    .await?;
+    let Some(owner) = surfaced else {
+        return Ok(not_found());
+    };
+    tracing::info!(proposal_id = %id, user_id = %owner, "Skill proposal surfaced by its owner");
+    let found: Vec<ViewRow> =
+        sqlx::query_as(AssertSqlSafe(format!("{VIEW_SQL} WHERE p.id = $1::uuid")))
+            .bind(&id)
+            .fetch_all(db)
+            .await?;
+    let proposal = views(found, related_similarity(&state).await)?.pop();
+    Ok(Reply::ok(json!({ "surfaced": true, "proposal": proposal })))
 }
 
 #[cfg(test)]
@@ -391,5 +664,21 @@ mod tests {
         );
         assert!(apply_skill_patch("abc", "", "x").is_err());
         assert!(apply_skill_patch("abc", "z", "x").is_err());
+    }
+
+    #[test]
+    fn session_count_follows_node() {
+        let refs = json!([
+            "trajectory:a:session:s1",
+            "session:s1",
+            "x:session:s2",
+            "dir/notes",
+            "dir/notes",
+            "notsession:s3",
+            "a:session:",
+            "a:session:x\ny:session:z",
+        ]);
+        // s1, s2, ref:dir/notes, ref:notsession:s3, ref:a:session:, session:z
+        assert_eq!(session_count(&refs), 6);
     }
 }

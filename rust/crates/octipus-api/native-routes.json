@@ -773,6 +773,26 @@
     },
     {
       "method": "GET",
+      "path": "/api/skills/proposals",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/proposals/bulk-reject",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/proposals/{id}/reject",
+      "group": "skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/proposals/{id}/surface",
+      "group": "skills"
+    },
+    {
+      "method": "GET",
       "path": "/api/skills/usage",
       "group": "skills"
     },

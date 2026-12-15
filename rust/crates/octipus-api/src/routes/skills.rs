@@ -53,7 +53,8 @@ const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
 /// reaches Node with the buffered body.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     (method == Method::PATCH && rest.starts_with('/'))
-        || (method == Method::POST && (rest == "/topics" || rest.is_empty()))
+        || (method == Method::POST
+            && (rest == "/topics" || rest.is_empty() || rest == "/proposals/bulk-reject"))
 }
 
 /// Whether Node answers this request (see the module comment); decided
@@ -72,11 +73,16 @@ pub(crate) fn to_node(
         return true;
     }
     if *method == Method::GET {
-        // A literal route of skill-proposals.ts, not a skill id.
-        if rest == "/proposals" {
+        let Some(q) = query else { return false };
+        // skill-proposals.ts reads `include` only; another key is Node's.
+        if rest == "/proposals"
+            && serde_urlencoded::from_str::<Vec<(String, String)>>(q)
+                .unwrap_or_default()
+                .iter()
+                .any(|(k, _)| k != "include")
+        {
             return true;
         }
-        let Some(q) = query else { return false };
         if !escapes_ok(q) {
             return true;
         }
@@ -1324,7 +1330,10 @@ mod tests {
         assert!(patch("/topics/x", b"not json"));
         assert!(!patch("/topics/bulk/conf-skill", br#"{"isActive":true}"#));
         assert!(!patch("/topics/bulk/external:a:b", br#"{"isActive":true}"#));
-        assert!(get("/proposals", None));
+        assert!(!get("/proposals", None));
+        assert!(!get("/proposals", Some("include=candidates")));
+        assert!(get("/proposals", Some("include=candidates&x=1")));
+        assert!(get("/proposals", Some("include=a&include=b")));
         assert!(!get("/usage", Some("sessionId=x")));
         assert!(patch("/usage", b"nope"));
         assert!(to_node(&Method::POST, "/topics", None, &h, b"nope"));

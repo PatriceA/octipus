@@ -1124,6 +1124,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::skills::create_skill),
         ),
         (
+            route("GET", "/api/skills/proposals", skills),
+            get(routes::skill_proposals::list_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/bulk-reject", skills),
+            post(routes::skill_proposals::bulk_reject_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/{id}/reject", skills),
+            post(routes::skill_proposals::reject_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/{id}/surface", skills),
+            post(routes::skill_proposals::surface_route),
+        ),
+        (
             route("GET", "/api/skills/usage", skills),
             get(routes::skills::usage),
         ),
