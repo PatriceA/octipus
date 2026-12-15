@@ -741,3 +741,45 @@ async fn a_refusal_writes_the_audit_row_node_writes() {
     let rust_rows = wait_for_rows(&db, want).await;
     assert_eq!(rust_rows, node_rows);
 }
+
+/// Intentional deviation (known-issue candidate, item 6fac04c9): a tool call
+/// over `/api/tools` has the session id `''`. Node passes it on as the audit
+/// row's `session_id` (`'' ?? null`), the uuid insert fails and the refusal
+/// is lost from the audit log; Rust writes the row with no session. This is
+/// why the `shell-native` scenario refuses through the private-address guard
+/// (no audit row on either side), not through a policy deny.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_session_refusal_is_audited_where_node_loses_it() {
+    let (_pg, url, db) = common::start_pg().await;
+    let refusal = json!({
+        "policy": { "rules": [{ "action": "deny", "host": "denied.example" }] },
+        "subject": { "tool": "git", "userId": USER, "sessionId": "" },
+        "url": "https://denied.example/r.git",
+    });
+    let node_messages = peer("audit", &json!([refusal.clone()]), Some(&url));
+    assert!(
+        audit_rows(&db).await.is_empty(),
+        "Node now audits an empty-session refusal: drop this deviation"
+    );
+
+    let policy: EgressPolicy = serde_json::from_value(refusal["policy"].clone()).unwrap();
+    let judge = PolicyJudge::active(policy, "git", "git", Some(db.clone())).unwrap();
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = Map::new();
+    args.insert("url".into(), refusal["url"].clone());
+    args.insert("path".into(), json!(dir.path().join("c").to_string_lossy()));
+    let answer = match call(&Git::with_egress(Arc::new(judge)), "clone", &args, &ctx) {
+        Err(ToolError::Failed(m) | ToolError::NotExecuted(m)) => json!(m),
+        other => panic!("not refused: {other:?}"),
+    };
+    assert_eq!(json!([answer]), node_messages);
+    let rows = wait_for_rows(&db, 1).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["sessionId"], Value::Null);
+    assert_eq!(rows[0]["resourceId"], "denied.example:443");
+    assert_eq!(rows[0]["userId"], USER);
+}

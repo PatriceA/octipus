@@ -2530,6 +2530,84 @@ async fn filesystem_execute_native_errors_and_proxy_boundaries() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
 }
 
+/// The lifted guards must be observable without a live Node peer: valid
+/// settings stay native, while malformed active policies still delegate.
+#[tokio::test]
+async fn shell_route_policy_and_kubeconfig_guard_boundaries() {
+    let (_pg, pool) = start().await;
+    let root = tempfile::tempdir().unwrap();
+    let ws = root.path().to_str().unwrap();
+    let setup = World::new(pool.clone(), &[("WORKSPACE_PATH", ws)]);
+    seed(&setup).await;
+    setup.session("shell-guard", ALICE, 3_600_000, 0).await;
+    let auth = [("authorization", "Bearer shell-guard")];
+    let path = "/api/tools/shell/tools/which/execute";
+    let args = json!({"args": {"name": "sh"}});
+    // A foreign user's approved entry must neither delegate nor require
+    // opening their file for this read-only lookup.
+    let kubeconfigs = json!([{
+        "userId": ADMIN, "path": "/test-only/foreign/config",
+        "resolvedPath": "/test-only/foreign/config", "context": "dev"
+    }]);
+    setup
+        .set_setting(
+            "security.cliKubeconfigs",
+            &kubeconfigs.to_string(),
+            "json",
+            kubeconfigs.clone(),
+        )
+        .await;
+    let began = Instant::now();
+    for (policy, proxied) in [
+        (json!({"default": "allow", "rules": []}), false),
+        (
+            json!({"default": "allow", "rules": [{"action": "deny", "host": "unused.invalid"}]}),
+            false,
+        ),
+        (json!({"requireEnforcement": true}), false),
+        (json!({"default": "deny", "rules": "invalid"}), true),
+        (json!({"requireEnforcement": true, "rules": [null]}), true),
+        (json!({"default": "allow", "rules": []}), false),
+    ] {
+        setup
+            .set_setting(
+                "security.egressPolicy",
+                &policy.to_string(),
+                "json",
+                policy.clone(),
+            )
+            .await;
+        // Fresh settings service avoids notification timing in the assertion.
+        let w = World::new(pool.clone(), &[("WORKSPACE_PATH", ws)]);
+        let (status, body, kind) = w.call_json("POST", path, &auth, &args).await;
+        if proxied {
+            assert_eq!(
+                (status, kind),
+                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                "{policy}: {body}"
+            );
+            // Policy guard applies only to shell, not native filesystem calls.
+            let (status, _, kind) = w
+                .call_json(
+                    "POST",
+                    "/api/tools/filesystem/tools/not_a_tool/execute",
+                    &auth,
+                    &json!({}),
+                )
+                .await;
+            assert_eq!((status, kind), (StatusCode::OK, None));
+        } else {
+            assert_eq!((status, kind), (StatusCode::OK, None), "{policy}: {body}");
+            assert!(body.get("result").is_some(), "{body}");
+        }
+    }
+    eprintln!(
+        "six shell route policy boundary checks: {:?}",
+        began.elapsed()
+    );
+    pool.close().await;
+}
+
 /// Node's `tool:before`/`tool:after` extension hooks may deny or redact a
 /// call; until they run natively, an install that may hold one stays with Node.
 #[tokio::test]
