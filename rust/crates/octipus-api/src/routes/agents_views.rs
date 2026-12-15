@@ -1562,7 +1562,7 @@ type VaultRow = (
 // Match Node's audited name reads, including workspace overrides. The direct
 // decrypt also masks expired rows and same-name duplicates as defense in depth;
 // Login masking remains unaudited, like `redactLoginDiagnostics`.
-async fn vault_values(
+pub(crate) async fn vault_values(
     state: &AppState,
     user: &str,
     ws: Option<&str>,

@@ -32,6 +32,7 @@ pub mod repo_graph;
 mod routes;
 pub mod schedule_fire;
 mod settings_registry;
+mod swarm_host;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
@@ -1956,12 +1957,55 @@ async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response 
 pub(crate) async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let write = (!matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS))
         .then(|| req.uri().path().to_owned());
+    let health = req.method() == Method::GET && req.uri().path() == "/api/health/detailed";
     let mut res = proxy::forward(Arc::clone(&state), req).await;
+    if health && let Some(manager) = agent_host::live_manager(&state) {
+        res = with_live_agent_counts(res, &manager).await;
+    }
     if let (Some(path), Some(native)) = (write, &state.native) {
         native.after_node_write(&path, res.status()).await;
     }
     res.extensions_mut().insert(RouteKind::Proxied);
     res
+}
+
+/// Node's `/api/health/detailed` counts the agents of its own manager, but
+/// since the gateway cutover agents run in this process: the admin answer's
+/// `agents` is replaced with this process's (`gateway.getStatus().agents`).
+// ponytail: overlay on Node's answer; the rest of the route (provider and
+// CLI probes) moves with the health group.
+async fn with_live_agent_counts(
+    res: Response,
+    manager: &octipus_agent::agent_manager::AgentManager,
+) -> Response {
+    let (mut parts, body) = res.into_parts();
+    let plain = parts.status.is_success()
+        && !parts
+            .headers
+            .contains_key(axum::http::header::CONTENT_ENCODING);
+    let Ok(bytes) = axum::body::to_bytes(body, 4 << 20).await else {
+        return Response::from_parts(parts, axum::body::Body::empty());
+    };
+    let patched = plain
+        .then(|| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .flatten()
+        .filter(|v| v.get("agents").is_some_and(serde_json::Value::is_object))
+        .and_then(|mut v| {
+            let agents = manager.list();
+            let running = agents
+                .iter()
+                .filter(|a| a.status == octipus_agent::agent_manager::AgentStatus::Running)
+                .count();
+            v["agents"] = serde_json::json!({"total": agents.len(), "running": running});
+            serde_json::to_vec(&v).ok()
+        });
+    match patched {
+        Some(body) => {
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            Response::from_parts(parts, axum::body::Body::from(body))
+        }
+        None => Response::from_parts(parts, axum::body::Body::from(bytes)),
+    }
 }
 
 /// Counts every response by route kind and status; handlers tag non-native

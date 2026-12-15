@@ -70,11 +70,28 @@ impl Fake {
                     let (rec, script) = (Arc::clone(&rec), Arc::clone(&script));
                     async move {
                         rec.lock().unwrap().push(body.clone());
-                        let msg = script
-                            .lock()
-                            .unwrap()
-                            .pop_front()
-                            .unwrap_or_else(|| json!({"content": "done"}));
+                        // The first entry whose `when` (if any) is in the
+                        // request's last message; `delay_ms` holds the reply.
+                        let last = body["messages"]
+                            .as_array()
+                            .and_then(|m| m.last())
+                            .map(Value::to_string)
+                            .unwrap_or_default();
+                        let msg = {
+                            let mut script = script.lock().unwrap();
+                            script
+                                .iter()
+                                .position(|e| {
+                                    e.get("when")
+                                        .and_then(Value::as_str)
+                                        .is_none_or(|w| last.contains(w))
+                                })
+                                .and_then(|i| script.remove(i))
+                        }
+                        .unwrap_or_else(|| json!({"content": "done"}));
+                        if let Some(ms) = msg.get("delay_ms").and_then(Value::as_u64) {
+                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                        }
                         let calls = msg.get("tool_calls").cloned();
                         let finish = if calls.is_some() { "tool_calls" } else { "stop" };
                         let usage =
@@ -952,6 +969,193 @@ async fn one_executor_follows_environment_switches_and_refuses_unavailable_profi
     }
     let err = refused.expect("a deleted environment must not fall back to the server");
     assert!(err.contains("removed, disabled or is unavailable"), "{err}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// The detached-start reply of `spawn_child`.
+const SPAWNED: &str = "Subagent started in the background";
+
+/// Grant `role` the tool groups `ids` (`roles.tool_ids`).
+async fn role_tools(pool: &PgPool, role: &str, ids: &Value) {
+    sqlx::query(
+        "INSERT INTO roles (role, tool_ids, system_prompt_template) VALUES ($1, $2::jsonb, 'x')
+         ON CONFLICT (role) DO UPDATE SET tool_ids = EXCLUDED.tool_ids",
+    )
+    .bind(role)
+    .bind(ids.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The swarm child of `role` once it left `running`: its status and metadata.
+async fn settled_child(pool: &PgPool, role: &str) -> (String, Value) {
+    for _ in 0..300 {
+        let row: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT status::text, metadata::text FROM agents WHERE role = $1 AND parent_agent_id IS NOT NULL",
+        )
+        .bind(role)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        if let Some((status, meta)) = row
+            && !matches!(status.as_str(), "running" | "idle")
+        {
+            let meta = meta.map_or(Value::Null, |m| serde_json::from_str(&m).unwrap());
+            if meta["delegationAttempts"][0]["status"] != "running" {
+                return (status, meta);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the {role} child never settled");
+}
+
+/// Review 553448b9 #1 and #3: a child of a protected session runs on the
+/// local model as its root does, and calls a tool of its role it does not
+/// advertise (`shell__run`, reached by name) instead of `Tool not found`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swarm_child_follows_session_protection_and_runs_role_tools() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "content": "", "tool_calls": [
+            call("cs", "shell__run", &json!({"command": "echo child-shell"})),
+        ]}),
+        json!({"when": "child-shell", "content": "CHILD-DONE"}),
+        json!({"when": "PROTECT-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD run it"})),
+        ]}),
+        json!({"when": SPAWNED, "content": "ROOT-DONE"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+         VALUES ('local-model', 'custom-openai', 'local-model', $1, $2::jsonb, true, true)",
+    )
+    .bind(format!("{}/v1", fake.root))
+    .bind(
+        json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+               "dataPolicy": {"hosting": "local"}})
+        .to_string(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    setting(
+        &pool,
+        "modules.enabled",
+        &json!(["protection"]).to_string(),
+        "json",
+    )
+    .await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "PROTECT-RUN delegate it").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (child, _) = settled_child(&pool, "coding").await;
+    assert_eq!(child, "completed");
+    let chats = fake.chats.lock().unwrap().clone();
+    let models: Vec<&str> = chats.iter().map(|c| c["model"].as_str().unwrap()).collect();
+    assert!(models.iter().all(|m| *m == "local-model"), "{models:?}");
+    let shell = chats
+        .iter()
+        .find_map(|c| tool_results(c).remove("cs"))
+        .expect("the child's tool result");
+    assert!(shell.contains("child-shell"), "{shell}");
+    assert!(!shell.starts_with("Tool not found"), "{shell}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review 553448b9 #2: a child that outlives its wall cap is stopped by the
+/// timeout: its agent leaves `running` and its attempt is recorded failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swarm_child_timeout_stops_its_agent() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "delay_ms": 30_000, "content": "late"}),
+        json!({"when": "SLOW-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD wait"})),
+        ]}),
+        json!({"when": SPAWNED, "content": "ROOT-DONE"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    // The smallest wall cap a level takes (10 s).
+    setting(&pool, "swarm.levelDefaults.agent.wallMs", "10000", "number").await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "SLOW-RUN delegate it").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (child, meta) = settled_child(&pool, "coding").await;
+    assert_eq!(child, "stopped", "{meta}");
+    assert_eq!(meta["delegationAttempts"][0]["status"], "failed", "{meta}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Review 553448b9 (2nd): the wall cap fires while `open_attempt` waits on
+/// the agent row (stalled by a trigger here); the dropped attempt's record is still
+/// stored failed, not left `running`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swarm_child_dropped_during_attempt_persistence_is_failed() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "content": "never reached"}),
+        json!({"when": "LOCK-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD wait"})),
+        ]}),
+        json!({"when": SPAWNED, "content": "ROOT-DONE"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    setting(&pool, "swarm.levelDefaults.agent.wallMs", "10000", "number").await;
+    let app = router(state(&pool));
+
+    // Stall `open_attempt`'s write (the record still `running`) past the
+    // cap; the guard's later `failed` write waits on the row, then lands.
+    sqlx::raw_sql(
+        "CREATE FUNCTION stall_attempt() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           IF NEW.role = 'coding'
+              AND NEW.metadata->'delegationAttempts'->0->>'status' = 'running' THEN
+             PERFORM pg_sleep(14);
+           END IF;
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER stall_attempt BEFORE UPDATE ON agents
+           FOR EACH ROW EXECUTE FUNCTION stall_attempt();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = chat(&app, "LOCK-RUN delegate it").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, meta) = settled_child(&pool, "coding").await;
+    assert_eq!(meta["delegationAttempts"][0]["status"], "failed", "{meta}");
+    let chats = fake.chats.lock().unwrap().clone();
+    let child_called = chats.iter().any(|c| {
+        c["messages"].as_array().is_some_and(|m| {
+            m.iter()
+                .any(|m| m["role"] == "user" && m["content"].to_string().contains("MARK-CHILD"))
+        })
+    });
+    assert!(!child_called, "the stall did not hold open_attempt");
     drop(fake);
     pool.close().await;
     drop(pg);

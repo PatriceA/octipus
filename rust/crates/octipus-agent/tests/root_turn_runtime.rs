@@ -373,6 +373,10 @@ async fn tool_loop_reports_each_call_and_iteration() {
             "agent.iteration",
             "chat.delta",
             "agent.action",
+            // Node's executor: the call batch, its completion, the observation.
+            "agent.action",
+            "agent.action",
+            "agent.event",
             "agent.iteration",
             "chat.delta",
             "agent.event",
@@ -382,14 +386,15 @@ async fn tool_loop_reports_each_call_and_iteration() {
         ]
     );
     let events = rig.events();
+    assert_eq!(events[7].event.payload["type"], "tool_call_complete");
     assert_eq!(
         events[5].event.payload,
         json!({"agentId": result.agent_id, "agentEvent": "action", "type": "tool_call", "toolName": "echo", "sessionId": turn.session_id})
     );
-    assert_eq!(events[6].event.payload["iteration"], 2);
-    assert_eq!(events[10].event.payload["iterations"], 2);
-    assert_eq!(events[10].event.payload["totalTokens"], 30);
-    assert_eq!(events[9].event.payload["result"], "Done.");
+    assert_eq!(events[9].event.payload["iteration"], 2);
+    assert_eq!(events[13].event.payload["iterations"], 2);
+    assert_eq!(events[13].event.payload["totalTokens"], 30);
+    assert_eq!(events[12].event.payload["result"], "Done.");
     let agent = rig.runner.manager.get(&result.agent_id).unwrap();
     assert_eq!(agent.status(), AgentStatus::Completed);
     // Polling buffer: every event but the streamed text, in order. Each
@@ -410,6 +415,9 @@ async fn tool_loop_reports_each_call_and_iteration() {
             AgentEventKind::Thought,
             AgentEventKind::Thought,
             AgentEventKind::Action,
+            AgentEventKind::Action,
+            AgentEventKind::Action,
+            AgentEventKind::Observation,
             AgentEventKind::Thought,
             AgentEventKind::Thought,
             AgentEventKind::Thought,
@@ -427,7 +435,84 @@ async fn tool_loop_reports_each_call_and_iteration() {
         json!({"text": "Let me check.", "truncated": false})
     );
     let after = all[4].seq;
-    assert_eq!(rig.runner.manager.events(&result.agent_id, after).len(), 5);
+    assert_eq!(rig.runner.manager.events(&result.agent_id, after).len(), 8);
+}
+
+#[tokio::test]
+async fn failed_and_unknown_tools_publish_errors_and_persist_transcripts_before_recovery() {
+    let rig = Rig::new(1);
+    let turn = Rig::turn("Recover from failed tools.");
+    let transcript = Arc::new(Mutex::new(Vec::new()));
+    let saved = Arc::clone(&transcript);
+    let failing = Tool::new(
+        ToolSpec {
+            name: "failing".into(),
+            description: "Return an error".into(),
+            parameters: json!({"type": "object"}),
+            strict: false,
+        },
+        |_: Value| async { Err("invalid input".into()) },
+    );
+    let model = Scripted::new(vec![
+        reply(
+            "",
+            vec![
+                ToolCall {
+                    id: "failed".into(),
+                    name: "failing".into(),
+                    arguments: json!({}),
+                },
+                ToolCall {
+                    id: "unknown".into(),
+                    name: "missing".into(),
+                    arguments: json!({}),
+                },
+            ],
+        ),
+        reply("Recovered.", Vec::new()),
+    ]);
+    let agent = Agent::new(model, config(0), "sys", vec![failing]).with_tool_sink(Arc::new(
+        move |id, name, content| {
+            saved.lock().unwrap().push((id, name, content));
+            Box::pin(async {})
+        },
+    ));
+    let result = rig.runner.run(&turn, agent).await.unwrap();
+    assert_eq!(result.outcome, TurnOutcome::Success);
+    assert_eq!(result.response, "Recovered.");
+    assert_eq!(
+        *transcript.lock().unwrap(),
+        [
+            ("failed".into(), "failing".into(), "invalid input".into()),
+            (
+                "unknown".into(),
+                "missing".into(),
+                "Tool not found: missing".into()
+            ),
+        ]
+    );
+    let buffered = rig.runner.manager.events(&result.agent_id, 0);
+    let completions: Vec<_> = buffered
+        .iter()
+        .filter(|e| e.event.data["type"] == "tool_call_complete")
+        .collect();
+    assert_eq!(completions.len(), 1, "unknown tools were never executed");
+    assert_eq!(completions[0].event.data["toolCallId"], "failed");
+    assert_eq!(completions[0].event.data["status"], "error");
+    assert_eq!(completions[0].event.data["error"], "invalid input");
+    let observations: Vec<_> = buffered
+        .iter()
+        .filter(|e| e.event.kind == AgentEventKind::Observation)
+        .collect();
+    assert_eq!(observations.len(), 1);
+    assert_eq!(
+        observations[0].event.data,
+        json!({"results": [
+            {"toolCallId": "failed", "result": null, "error": "invalid input"},
+            {"toolCallId": "unknown", "result": null, "error": "Tool not found: missing"},
+        ]})
+    );
+    assert_eq!(rig.runner.manager.running_count(), 0);
 }
 
 #[tokio::test]

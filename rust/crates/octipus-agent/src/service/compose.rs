@@ -553,6 +553,21 @@ pub fn worker_global_tools(capabilities: &[&str]) -> Vec<CatalogTool> {
         .collect()
 }
 
+/// A recorded tool definition by name: the full variant's discovery and
+/// meta-tools, the worker globals and `codemode`.
+#[must_use]
+pub fn catalog_tool(name: &str) -> Option<CatalogTool> {
+    let c = &*CATALOG;
+    c.full
+        .discovery
+        .iter()
+        .chain(&c.full.meta)
+        .chain(&c.globals)
+        .chain(std::iter::once(&c.codemode))
+        .find(|t| t.name == name)
+        .cloned()
+}
+
 /// The general role's core tool groups (`coreToolIds`).
 #[must_use]
 pub fn root_core_tool_ids() -> &'static [String] {
@@ -1072,94 +1087,20 @@ impl ComposedRoot {
         history: &[octipus_models::Message],
         measured_at: DateTime<Utc>,
     ) -> Value {
-        // ponytail: no repeated-context trimming.
-        let mut staged: Vec<(usize, Value)> = self
-            .parts
-            .iter()
-            .map(|p| {
-                let mut s = section(p.category, p.tier, &p.label, js_len(&p.text));
-                if let Some(note) = &p.note {
-                    s["note"] = json!(note);
-                }
-                (js_len(&p.text), s)
-            })
-            .collect();
-        staged.sort_by_key(|s| std::cmp::Reverse(s.0));
-        let mut sized: Vec<(String, usize)> = self
-            .tools
-            .iter()
-            .map(|t| (t.name.clone(), js_len(&tool_json(t))))
-            .collect();
-        sized.sort_by_key(|t| std::cmp::Reverse(t.1));
-        let mut all: Vec<Value> = staged.into_iter().map(|(_, s)| s).collect();
-        all.extend(
-            sized
-                .iter()
-                .take(TOOLS_LISTED)
-                .map(|(name, chars)| section("tools", "tools", name, *chars)),
-        );
-        let rest = sized.get(TOOLS_LISTED..).unwrap_or_default();
-        if !rest.is_empty() {
-            let mut s = section(
-                "tools",
-                "tools",
-                &format!("{} more tools", rest.len()),
-                rest.iter().map(|(_, c)| c).sum(),
-            );
-            s["count"] = json!(rest.len());
-            s["note"] = json!(
-                rest.iter()
-                    .map(|(n, _)| n.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-            all.push(s);
-        }
-        all.extend(history_sections(history));
-        if !user_text.is_empty() {
-            all.push(section(
-                "conversation",
-                "volatile",
-                "Your new message",
-                js_len(user_text),
-            ));
-        }
-        let order = |s: &Value| {
-            CATEGORIES
-                .iter()
-                .position(|c| s["category"] == *c)
-                .unwrap_or(CATEGORIES.len())
-        };
-        let mut sections: Vec<Value> = all.into_iter().filter(|s| s["chars"] != 0).collect();
-        // Stable: within a category the order above holds.
-        sections.sort_by_key(order);
-        let sum = |pick: &dyn Fn(&str) -> bool| -> u64 {
-            sections
-                .iter()
-                .filter(|s| pick(s["tier"].as_str().unwrap_or_default()))
-                .filter_map(|s| s["tokens"].as_u64())
-                .sum()
-        };
-        let mut out = json!({
-            "version": 1,
-            "measuredAt": measured_at.to_rfc3339_opts(SecondsFormat::Millis, true),
-            "role": ROOT_ROLE,
-            "model": self.model,
-        });
-        if let Some(w) = self.context_window.filter(|w| *w > 0) {
-            out["contextWindow"] = json!(w);
-        }
-        out["estimator"] = json!("chars/4");
-        out["toolCount"] = json!(self.tools.len());
-        out["registeredToolCount"] = json!(self.registered_tool_count);
-        out["totals"] = json!({
-            "tokens": sum(&|_| true),
-            "prefixTokens": sum(&|t| t == "static" || t == "tools"),
-            "turnTokens": sum(&|t| t == "volatile"),
-            "historyTokens": sum(&|t| t == "history"),
-        });
-        out["sections"] = Value::Array(sections);
-        out
+        measure_parts(
+            &Request {
+                parts: &self.parts,
+                tools: &self.tools,
+                history,
+                user_text,
+                user_label: "Your new message",
+                role: ROOT_ROLE,
+                model: &self.model,
+                context_window: self.context_window,
+                registered: Some(self.registered_tool_count),
+            },
+            measured_at,
+        )
     }
 
     /// `guardSignedReasoning`'s fingerprint of the first request: the system
@@ -1185,6 +1126,145 @@ impl ComposedRoot {
         hex.truncate(32);
         hex
     }
+}
+
+/// What [`measure_parts`] measures: one request's staged parts, tools,
+/// history and message.
+struct Request<'a> {
+    parts: &'a [PromptPart],
+    tools: &'a [ToolSpec],
+    history: &'a [octipus_models::Message],
+    user_text: &'a str,
+    user_label: &'a str,
+    role: &'a str,
+    model: &'a str,
+    context_window: Option<u64>,
+    registered: Option<usize>,
+}
+
+/// `measureRootRequest` + `withoutText`.
+fn measure_parts(r: &Request<'_>, measured_at: DateTime<Utc>) -> Value {
+    // ponytail: no repeated-context trimming.
+    let mut staged: Vec<(usize, Value)> = r
+        .parts
+        .iter()
+        .map(|p| {
+            let mut s = section(p.category, p.tier, &p.label, js_len(&p.text));
+            if let Some(note) = &p.note {
+                s["note"] = json!(note);
+            }
+            (js_len(&p.text), s)
+        })
+        .collect();
+    staged.sort_by_key(|s| std::cmp::Reverse(s.0));
+    let mut sized: Vec<(String, usize)> = r
+        .tools
+        .iter()
+        .map(|t| (t.name.clone(), js_len(&tool_json(t))))
+        .collect();
+    sized.sort_by_key(|t| std::cmp::Reverse(t.1));
+    let mut all: Vec<Value> = staged.into_iter().map(|(_, s)| s).collect();
+    all.extend(
+        sized
+            .iter()
+            .take(TOOLS_LISTED)
+            .map(|(name, chars)| section("tools", "tools", name, *chars)),
+    );
+    let rest = sized.get(TOOLS_LISTED..).unwrap_or_default();
+    if !rest.is_empty() {
+        let mut s = section(
+            "tools",
+            "tools",
+            &format!("{} more tools", rest.len()),
+            rest.iter().map(|(_, c)| c).sum(),
+        );
+        s["count"] = json!(rest.len());
+        s["note"] = json!(
+            rest.iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        all.push(s);
+    }
+    all.extend(history_sections(r.history));
+    if !r.user_text.is_empty() {
+        all.push(section(
+            "conversation",
+            "volatile",
+            r.user_label,
+            js_len(r.user_text),
+        ));
+    }
+    let order = |s: &Value| {
+        CATEGORIES
+            .iter()
+            .position(|c| s["category"] == *c)
+            .unwrap_or(CATEGORIES.len())
+    };
+    let mut sections: Vec<Value> = all.into_iter().filter(|s| s["chars"] != 0).collect();
+    // Stable: within a category the order above holds.
+    sections.sort_by_key(order);
+    let sum = |pick: &dyn Fn(&str) -> bool| -> u64 {
+        sections
+            .iter()
+            .filter(|s| pick(s["tier"].as_str().unwrap_or_default()))
+            .filter_map(|s| s["tokens"].as_u64())
+            .sum()
+    };
+    let mut out = json!({
+        "version": 1,
+        "measuredAt": measured_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+        "role": r.role,
+        "model": r.model,
+    });
+    if let Some(w) = r.context_window.filter(|w| *w > 0) {
+        out["contextWindow"] = json!(w);
+    }
+    out["estimator"] = json!("chars/4");
+    out["toolCount"] = json!(r.tools.len());
+    if let Some(n) = r.registered {
+        out["registeredToolCount"] = json!(n);
+    }
+    out["totals"] = json!({
+        "tokens": sum(&|_| true),
+        "prefixTokens": sum(&|t| t == "static" || t == "tools"),
+        "turnTokens": sum(&|t| t == "volatile"),
+        "historyTokens": sum(&|t| t == "history"),
+    });
+    out["sections"] = Value::Array(sections);
+    out
+}
+
+/// The stored `promptComposition` of a worker or swarm child
+/// (`measurePromptComposition`, non-root): its staged system prompt
+/// (`agentPromptParts`), its advertised tools and its brief, no history.
+#[must_use]
+pub fn measure_agent_prompt(
+    system_prompt: &str,
+    role: &str,
+    model: &str,
+    context_window: Option<u64>,
+    tools: &[ToolSpec],
+    brief: &str,
+    measured_at: DateTime<Utc>,
+) -> Value {
+    // ponytail: no VOLATILE_MARKER split (keyed CLI children only).
+    let parts = split_base_prompt(system_prompt, &format!("{role} role prompt"));
+    measure_parts(
+        &Request {
+            parts: &parts,
+            tools,
+            history: &[],
+            user_text: brief,
+            user_label: "Brief",
+            role,
+            model,
+            context_window,
+            registered: None,
+        },
+        measured_at,
+    )
 }
 
 /// `historySections`: the loaded history, by kind.
