@@ -67,6 +67,15 @@ The plan grew faster than it closed (60 items added vs 43 settled between 1 and 
 - **Before adding an item, check the plan for one that already covers it** and reference that id instead of creating a duplicate.
 - A scope cut on your own item (partial close) goes to an already existing owner item, never to a new one, unless no owner exists and the cut blocks a later gate.
 
+## No Node.js, ever (D14, user decision 15 Dec 2026)
+
+The port exists for security. Nothing may stay in Node.js, and nothing may fall back to it.
+
+- "Keep it in Node", "stay proxied", "hand over to Node per request" and "close on what is native and leave the rest in Node" are **not valid outcomes** for any item, question or partial close. Do not offer them as options.
+- Every route, WS frame, tool, runner and background job must be served natively in Rust before 6b. A partial close may only move unfinished scope to a named Rust owner item; the scope must still end native.
+- Per-request hand-overs (`to_node`, space-scope or bodyless-POST fallbacks, `not_ported` answers that proxy) count as unfinished scope, not as done. 6b removes the proxy and every hand-over path; after 6b no code path may reach a Node process.
+- No Node.js runtime dependency in the Rust backend or its Docker image (no `node` binary, no npm package called at runtime). Node stays only as the conformance reference in `conformance/` and is not shipped.
+
 ## Phase 4 scope: no native-vs-record-only questions (D13, user decision 7 Dec 2026)
 
 The owner answered this question for all of Phase 4 ("4f-3 3. same for all phase 4"). When a Phase 4 item (4f-4, 4f-5, 4g and any later Phase 4 item) cannot switch a route group to Rust because that group needs a pending prerequisite (the native gateway hub 3j-3 `1bcb2442`, the agent/gateway routes 3k-2 `c9764a53`, an upstream Node switch or another pending item), do not raise a decision. Instead:
