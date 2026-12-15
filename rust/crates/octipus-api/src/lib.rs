@@ -1334,6 +1334,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             .zip(state.dispatcher.get())
             .map(|(gw, d)| (Arc::clone(gw.hub()), d.agents().clone()));
         let host = agent_host::AgentHost::new(&state, native.db.clone(), shared);
+        // `chat.send`, `chat.steer` and `chat.interject` on the socket run
+        // through the same service as `POST /api/chat`.
+        if let Some(dispatcher) = state.dispatcher.get() {
+            dispatcher
+                .set_chat(Arc::clone(&host.service) as Arc<dyn gateway::handlers::ChatFrames>);
+        }
         let _ = state.agents.set(host);
     }
     if dark_gateway
@@ -2031,6 +2037,8 @@ mod tests {
         );
         // Builds the agent host the `agents` and `chat` blocks need.
         let _ = router(Arc::clone(&state));
+        // The socket's chat frames run through that host's service.
+        assert!(state.gateway_handler().and_then(|d| d.chat()).is_some());
         // Node's, so not in the registry: lease writes (proxied) and agent
         // refresh runs (`artifacts::to_node` hands every one over).
         let proxied = [

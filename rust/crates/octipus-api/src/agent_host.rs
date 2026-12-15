@@ -552,7 +552,8 @@ type Worker = Arc<tokio::sync::Mutex<Agent<KeyedProvider>>>;
 
 /// The process's agent runtime.
 pub(crate) struct AgentHost {
-    pub(crate) service: AgentService<ComposingFactory<KeyedProvider>>,
+    /// Shared with the gateway's chat frames (`Dispatcher::set_chat`).
+    pub(crate) service: Arc<AgentService<ComposingFactory<KeyedProvider>>>,
     pub(crate) store: Arc<dyn ChatStore>,
     state: Weak<AppState>,
     db: PgPool,
@@ -915,24 +916,26 @@ impl AgentHost {
             })
         });
         Arc::new(Self {
-            service: AgentService::new(runner, Arc::clone(&store), factory)
-                .with_compactor(Arc::new(crate::gateway::handlers::compaction::compactor(
-                    state,
-                    db.clone(),
-                )))
-                .with_trajectories(TrajectorySink {
-                    db: db.clone(),
-                    root: Arc::new(move || {
-                        let state = weak_root.upgrade();
-                        Box::pin(async move {
-                            let root = match &state {
-                                Some(s) => AgentSettings::read(s).await.root,
-                                None => String::new(),
-                            };
-                            install_root(&root)
-                        })
+            service: Arc::new(
+                AgentService::new(runner, Arc::clone(&store), factory)
+                    .with_compactor(Arc::new(crate::gateway::handlers::compaction::compactor(
+                        state,
+                        db.clone(),
+                    )))
+                    .with_trajectories(TrajectorySink {
+                        db: db.clone(),
+                        root: Arc::new(move || {
+                            let state = weak_root.upgrade();
+                            Box::pin(async move {
+                                let root = match &state {
+                                    Some(s) => AgentSettings::read(s).await.root,
+                                    None => String::new(),
+                                };
+                                install_root(&root)
+                            })
+                        }),
                     }),
-                }),
+            ),
             store,
             state: Arc::downgrade(state),
             db,
