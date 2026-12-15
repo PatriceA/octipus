@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -35,6 +35,11 @@ pub(crate) const CLOSE_NORMAL: u16 = 4000;
 const CLOSE_AUTH: u16 = 4401;
 pub(crate) const CLOSE_FORBIDDEN: u16 = 4403;
 const CLOSE_PROTOCOL: u16 = 4409;
+const CLOSE_LIMIT: u16 = 4429;
+/// The floor of the send-queue cap (`SEND_QUEUE_CAP_BYTES`).
+const SEND_QUEUE_CAP_BYTES: usize = 4 * 1024 * 1024;
+/// How long a close frame may wait for a peer that stopped reading.
+const CLOSE_FRAME_WAIT: Duration = Duration::from_secs(1);
 /// Largest plain frame before `welcome`.
 const MAX_HANDSHAKE_FRAME_BYTES: usize = 4096;
 const NONCE_BYTES: usize = 32;
@@ -379,6 +384,11 @@ fn sealed_wire_limit(max_frame_bytes: usize) -> usize {
     (max_frame_bytes + 16).div_ceil(3) * 4 + 256
 }
 
+/// `sendQueueCap`: 4 MiB, or room for two of the largest sealed frames.
+fn send_queue_cap(max_frame_bytes: usize) -> usize {
+    SEND_QUEUE_CAP_BYTES.max(2 * sealed_wire_limit(max_frame_bytes))
+}
+
 /// What a link needs from the pool's settings.
 #[derive(Clone)]
 pub(crate) struct DialOptions {
@@ -625,9 +635,13 @@ pub(crate) struct LinkEvent {
     pub(crate) body: Value,
 }
 
-enum Out {
-    Message(Value),
-    Close(u16, String),
+/// One queued plaintext, sealed by the writer in send order.
+struct Out {
+    plaintext: String,
+    /// What it counts against the send-queue cap.
+    bytes: usize,
+    /// A request's id: skipped when its caller stopped waiting.
+    request: Option<String>,
 }
 
 type OnClose = Box<dyn FnOnce(usize, u16, String) + Send>;
@@ -635,6 +649,12 @@ type OnClose = Box<dyn FnOnce(usize, u16, String) + Send>;
 /// One open sealed link to a host.
 pub(crate) struct Link {
     out: mpsc::UnboundedSender<Out>,
+    /// Bytes queued and not yet taken by the writer, bounded by `cap`.
+    queued: AtomicUsize,
+    cap: usize,
+    max_frame_bytes: usize,
+    /// Wakes the writer to send the close frame ahead of the queue.
+    shut: tokio::sync::Notify,
     pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, LinkError>>>>,
     next_id: AtomicU64,
     closed: Mutex<Option<(u16, String)>>,
@@ -672,9 +692,9 @@ impl Link {
         }
         let (tx, rx) = oneshot::channel();
         lock(&self.pending).insert(id.clone(), tx);
-        if self.out.send(Out::Message(m)).is_err() {
+        if let Err(e) = self.enqueue(&m, Some(&id)) {
             lock(&self.pending).remove(&id);
-            return Err(LinkError::new("link_closed", "link closed"));
+            return Err(e);
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(r)) => r,
@@ -689,8 +709,49 @@ impl Link {
         }
     }
 
+    /// Closes now: waiting requests fail at once, queued frames are
+    /// dropped and the writer sends the close frame ahead of them.
     pub(crate) fn close(&self, code: u16, reason: &str) {
-        let _ = self.out.send(Out::Close(code, reason.to_owned()));
+        self.finish(code, reason);
+        self.shut.notify_one();
+    }
+
+    /// `write`: queue one message. `too_large` over the frame cap; a full
+    /// send queue closes the link with 4429 (`send queue full`).
+    fn enqueue(&self, m: &Value, request: Option<&str>) -> Result<(), LinkError> {
+        let plaintext = m.to_string();
+        if plaintext.len() > self.max_frame_bytes {
+            return Err(LinkError::new(
+                "too_large",
+                format!(
+                    "frame of {} bytes is over the {}-byte cap",
+                    plaintext.len(),
+                    self.max_frame_bytes
+                ),
+            ));
+        }
+        // ponytail: counts the sealed frame's upper bound, not its exact
+        // wire length (sealed later, in the writer); a little stricter than
+        // Node's cap for tiny frames.
+        let bytes = sealed_wire_limit(plaintext.len());
+        if self.queued.fetch_add(bytes, Ordering::SeqCst) + bytes > self.cap {
+            self.queued.fetch_sub(bytes, Ordering::SeqCst);
+            self.close(CLOSE_LIMIT, "send queue full");
+            return Err(LinkError::new(
+                "link_closed",
+                "link closed (send queue full)",
+            ));
+        }
+        let out = Out {
+            plaintext,
+            bytes,
+            request: request.map(str::to_owned),
+        };
+        if self.is_closed() || self.out.send(out).is_err() {
+            self.queued.fetch_sub(bytes, Ordering::SeqCst);
+            return Err(LinkError::new("link_closed", "link closed"));
+        }
+        Ok(())
     }
 
     /// `finish`: every waiting request fails with `link_closed`.
@@ -771,81 +832,100 @@ fn run_link(
     on_close: OnClose,
 ) -> Arc<Link> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
+    let max = opts.max_frame_bytes;
     let link = Arc::new(Link {
-        out: tx.clone(),
+        out: tx,
+        queued: AtomicUsize::new(0),
+        cap: send_queue_cap(max),
+        max_frame_bytes: max,
+        shut: tokio::sync::Notify::new(),
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(0),
         closed: Mutex::new(None),
         on_close: Mutex::new(Some(on_close)),
     });
     let (mut sink, mut stream) = ws.split();
-    let max = opts.max_frame_bytes;
-    // The writer owns the socket's write half and the send key.
+    // The writer owns the socket's write half and the send key. Every wait
+    // (next frame, pace, socket) gives way to `shut`, so a close goes out
+    // at once, ahead of whatever is still queued.
     let writer_link = Arc::clone(&link);
     let writer = tokio::spawn(async move {
         let mut window: VecDeque<Instant> = VecDeque::new();
-        // ponytail: no send-queue byte cap (link.ts 4429): a visitor queues
-        // only its own browsers' frames, already rate-limited by the gateway.
-        while let Some(item) = rx.recv().await {
-            match item {
-                Out::Message(m) => {
-                    let plaintext = m.to_string();
-                    if plaintext.len() > max {
-                        // `too_large`: the waiting request fails.
-                        if let Some(tx) = m["id"]
-                            .as_str()
-                            .and_then(|id| lock(&writer_link.pending).remove(id))
-                        {
-                            let _ = tx.send(Err(LinkError::new(
-                                "too_large",
-                                format!(
-                                    "frame of {} bytes is over the {max}-byte cap",
-                                    plaintext.len()
-                                ),
-                            )));
-                        }
-                        continue;
-                    }
-                    let now = Instant::now();
-                    while window
-                        .front()
-                        .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1))
-                    {
-                        window.pop_front();
-                    }
-                    if window.len() >= VISITOR_FRAMES_PER_SECOND
-                        && let Some(oldest) = window.front()
-                    {
-                        tokio::time::sleep_until((*oldest + Duration::from_secs(1)).into()).await;
-                        window.pop_front();
-                    }
-                    window.push_back(Instant::now());
-                    let wire = match send.seal(plaintext.as_bytes()) {
-                        Ok(w) => w,
-                        Err(e) => {
-                            tracing::warn!(err = e, "Federation seal failed");
-                            continue;
-                        }
-                    };
-                    if sink.send(Message::text(wire)).await.is_err() {
-                        break;
-                    }
+        loop {
+            let item = tokio::select! {
+                biased;
+                () = writer_link.shut.notified() => break,
+                item = rx.recv() => match item {
+                    Some(item) => item,
+                    None => break,
+                },
+            };
+            writer_link.queued.fetch_sub(item.bytes, Ordering::SeqCst);
+            if writer_link.is_closed() {
+                break;
+            }
+            // A request whose caller already timed out is not sent.
+            if item
+                .request
+                .as_ref()
+                .is_some_and(|id| !lock(&writer_link.pending).contains_key(id))
+            {
+                continue;
+            }
+            let now = Instant::now();
+            while window
+                .front()
+                .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1))
+            {
+                window.pop_front();
+            }
+            if window.len() >= VISITOR_FRAMES_PER_SECOND
+                && let Some(oldest) = window.front()
+            {
+                let until = *oldest + Duration::from_secs(1);
+                tokio::select! {
+                    biased;
+                    () = writer_link.shut.notified() => break,
+                    () = tokio::time::sleep_until(until.into()) => {}
                 }
-                Out::Close(code, reason) => {
-                    writer_link.finish(code, &reason);
-                    let _ = sink
-                        .send(Message::Close(Some(CloseFrame {
-                            code: CloseCode::from(code),
-                            reason: close_reason(&reason).into(),
-                        })))
-                        .await;
-                    break;
+                window.pop_front();
+                if item
+                    .request
+                    .as_ref()
+                    .is_some_and(|id| !lock(&writer_link.pending).contains_key(id))
+                {
+                    continue;
                 }
             }
+            window.push_back(Instant::now());
+            let wire = match send.seal(item.plaintext.as_bytes()) {
+                Ok(w) => w,
+                Err(e) => {
+                    tracing::warn!(err = e, "Federation seal failed");
+                    continue;
+                }
+            };
+            let written = tokio::select! {
+                biased;
+                () = writer_link.shut.notified() => break,
+                r = sink.send(Message::text(wire)) => r,
+            };
+            if written.is_err() {
+                writer_link.finish(1006, "socket write failed");
+                break;
+            }
+        }
+        let closed = lock(&writer_link.closed).clone();
+        if let Some((code, reason)) = closed {
+            let frame = Message::Close(Some(CloseFrame {
+                code: CloseCode::from(code),
+                reason: close_reason(&reason).into(),
+            }));
+            // A peer that stopped reading does not hold the close up.
+            let _ = tokio::time::timeout(CLOSE_FRAME_WAIT, sink.send(frame)).await;
         }
     });
     let reader_link = Arc::clone(&link);
-    let pong = tx.clone();
     tokio::spawn(async move {
         let (code, reason) = loop {
             let raw = match stream.next().await {
@@ -864,7 +944,7 @@ fn run_link(
                 Err(e) => break (CLOSE_AUTH, e),
             };
             if plaintext.len() > max {
-                break (4429, "frame too large".into());
+                break (CLOSE_LIMIT, "frame too large".into());
             }
             let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&plaintext) else {
                 break (CLOSE_AUTH, "malformed message".into());
@@ -897,15 +977,16 @@ fn run_link(
                         json!({ "id": id, "type": "result", "re": re, "ok": false,
                                 "error": { "code": "unsupported", "message": format!("unsupported request type {kind}") } })
                     };
-                    let _ = pong.send(Out::Message(reply));
+                    if let Err(e) = reader_link.enqueue(&reply, None) {
+                        tracing::debug!(err = e.message, "Federation heartbeat answer not queued");
+                    }
                 }
                 None => break (CLOSE_AUTH, "malformed message".into()),
             }
         };
         // The socket closed under us (`handleSocketClose`), or we refused a
         // frame: the link is done, and the writer closes the socket.
-        reader_link.finish(code, &reason);
-        let _ = tx.send(Out::Close(code, reason));
+        reader_link.close(code, &reason);
         drop(writer);
     });
     // The heartbeat: a ping every `heartbeatSeconds`, three missed closes.
@@ -996,6 +1077,11 @@ impl Pool {
             .get(host)
             .and_then(|e| e.link.as_ref())
             .is_some_and(|l| !l.is_closed())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retainers(&self, host: &str) -> usize {
+        lock(&self.entries).get(host).map_or(0, |e| e.retainers)
     }
 
     fn entry_url(&self, host: &str, url: &str) {
@@ -1428,5 +1514,173 @@ mod tests {
         assert!(in_lan(&lan, "127.0.0.1".parse().unwrap()));
         assert!(in_lan(&lan, "10.0.0.5".parse().unwrap()));
         assert!(!in_lan(&lan, "10.0.0.6".parse().unwrap()));
+    }
+
+    /// A link over loopback to a peer that either reads (counting sealed
+    /// frames, then reporting the close code it got) or never reads.
+    async fn test_link(
+        reads: bool,
+        max_frame_bytes: usize,
+    ) -> (
+        Arc<Link>,
+        oneshot::Receiver<(u16, String)>,
+        Arc<AtomicUsize>,
+        oneshot::Receiver<Option<u16>>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let frames = Arc::new(AtomicUsize::new(0));
+        let (peer_tx, peer_rx) = oneshot::channel();
+        let counted = Arc::clone(&frames);
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            if !reads {
+                // Holds the socket open without reading a byte.
+                tokio::time::sleep(Duration::from_mins(1)).await;
+                return;
+            }
+            let mut code = None;
+            while let Some(Ok(m)) = ws.next().await {
+                match m {
+                    Message::Text(_) => {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Message::Close(c) => {
+                        code = c.map(|c| u16::from(c.code));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let _ = peer_tx.send(code);
+        });
+        let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (ws, _) = tokio_tungstenite::client_async(
+            format!("ws://{addr}/"),
+            tokio_tungstenite::MaybeTlsStream::Plain(tcp),
+        )
+        .await
+        .unwrap();
+        let (close_tx, close_rx) = oneshot::channel();
+        let opts = DialOptions {
+            lan: vec![],
+            max_frame_bytes,
+            heartbeat: Duration::from_hours(1),
+        };
+        let link = run_link(
+            ws,
+            Sealer::new(&[1; 32], "visitor").unwrap(),
+            Sealer::new(&[2; 32], "host").unwrap(),
+            &opts,
+            Arc::new(|_| {}),
+            Box::new(move |_, code, reason| {
+                let _ = close_tx.send((code, reason));
+            }),
+        );
+        (link, close_rx, frames, peer_rx)
+    }
+
+    #[tokio::test]
+    async fn full_send_queue_closes_the_link_with_4429() {
+        let (link, closed, _, _) = test_link(false, 64 * 1024).await;
+        let body = json!({ "pad": "x".repeat(60_000) });
+        let mut waiting = vec![];
+        // 4 MiB / ~80 KiB sealed: the queue fills within ~60 frames, while
+        // the pace lets only 40 a second out.
+        for _ in 0..200 {
+            let (l, b) = (Arc::clone(&link), body.clone());
+            waiting.push(tokio::spawn(async move {
+                l.request("ping", b, None, None, Duration::from_secs(30))
+                    .await
+            }));
+        }
+        let (code, reason) = tokio::time::timeout(Duration::from_secs(5), closed)
+            .await
+            .expect("link closes promptly")
+            .unwrap();
+        assert_eq!((code, reason.as_str()), (CLOSE_LIMIT, "send queue full"));
+        for w in waiting {
+            let err = tokio::time::timeout(Duration::from_secs(2), w)
+                .await
+                .expect("waiting requests fail at once")
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, "link_closed");
+        }
+        assert!(link.queued.load(Ordering::SeqCst) <= link.cap);
+    }
+
+    #[tokio::test]
+    async fn close_goes_out_ahead_of_the_paced_queue() {
+        let (link, _, frames, peer) = test_link(true, 64 * 1024).await;
+        // 200 frames at 40 a second is five seconds of backlog.
+        for _ in 0..200 {
+            let l = Arc::clone(&link);
+            tokio::spawn(async move {
+                let _ = l
+                    .request("ping", json!({}), None, None, Duration::from_secs(30))
+                    .await;
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let started = Instant::now();
+        link.close(CLOSE_NORMAL, "bye");
+        let code = tokio::time::timeout(Duration::from_secs(1), peer)
+            .await
+            .expect("close frame within a second")
+            .unwrap();
+        assert_eq!(code, Some(CLOSE_NORMAL));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(frames.load(Ordering::SeqCst) <= VISITOR_FRAMES_PER_SECOND + 1);
+        let err = link
+            .request("ping", json!({}), None, None, Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "link_closed");
+    }
+
+    #[tokio::test]
+    async fn requests_that_timed_out_in_the_queue_are_not_sent() {
+        let (link, _, frames, _) = test_link(true, 64 * 1024).await;
+        // The first second's budget goes out at once ...
+        for _ in 0..VISITOR_FRAMES_PER_SECOND {
+            let l = Arc::clone(&link);
+            tokio::spawn(async move {
+                let _ = l
+                    .request("ping", json!({}), None, None, Duration::from_secs(30))
+                    .await;
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // ... these wait for the next second and time out first.
+        let expired: Vec<_> = (0..20)
+            .map(|_| link.request("ping", json!({}), None, None, Duration::from_millis(20)))
+            .collect();
+        for r in futures_util::future::join_all(expired).await {
+            assert_eq!(r.unwrap_err().code, "timeout");
+        }
+        tokio::time::sleep(Duration::from_millis(1_300)).await;
+        assert_eq!(frames.load(Ordering::SeqCst), VISITOR_FRAMES_PER_SECOND);
+        link.close(CLOSE_NORMAL, "done");
+    }
+
+    #[tokio::test]
+    async fn frames_over_the_cap_fail_without_queueing() {
+        let (link, _, _, _) = test_link(true, 1024).await;
+        let err = link
+            .request(
+                "ping",
+                json!({ "pad": "x".repeat(2048) }),
+                None,
+                None,
+                Duration::from_secs(1),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "too_large");
+        assert_eq!(link.queued.load(Ordering::SeqCst), 0);
+        assert!(!link.is_closed());
+        link.close(CLOSE_NORMAL, "done");
     }
 }

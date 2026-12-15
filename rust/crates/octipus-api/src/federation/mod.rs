@@ -388,23 +388,43 @@ impl Visitor {
         let release = retain.then(|| -> Box<dyn FnOnce() + Send> {
             Box::new(self.pool.retain(&row.host, &row.url))
         });
+        self.adopt(connection, row, frame, release);
+    }
+
+    /// Records what `track` saw, keeping at most one retain per host.
+    fn adopt(
+        &self,
+        connection: &str,
+        row: &Row,
+        frame: &Value,
+        release: Option<Box<dyn FnOnce() + Send>>,
+    ) {
         let mut tracked = lock(&self.tracked);
         let t = tracked
             .entry(connection.to_owned())
             .or_insert_with(|| Tracked {
                 hosts: HashMap::new(),
             });
-        let use_ = t.hosts.entry(row.host.clone()).or_insert_with(|| HostUse {
-            handle: row.handle.clone(),
-            release,
-            spaces: vec![],
-            last: row.id.clone(),
-            rooms: HashMap::new(),
-            notes: HashMap::new(),
-            space_subs: vec![],
-            delivered: HashSet::new(),
-            told_down: false,
-        });
+        // Two first frames may both have retained: the one that lost the
+        // race gives its retain back, so close releases the host once.
+        let mut extra = None;
+        let use_ = match t.hosts.entry(row.host.clone()) {
+            std::collections::hash_map::Entry::Occupied(o) => {
+                extra = release;
+                o.into_mut()
+            }
+            std::collections::hash_map::Entry::Vacant(v) => v.insert(HostUse {
+                handle: row.handle.clone(),
+                release,
+                spaces: vec![],
+                last: row.id.clone(),
+                rooms: HashMap::new(),
+                notes: HashMap::new(),
+                space_subs: vec![],
+                delivered: HashSet::new(),
+                told_down: false,
+            }),
+        };
         if !use_.spaces.contains(&row.id) {
             use_.spaces.push(row.id.clone());
         }
@@ -418,6 +438,10 @@ impl Visitor {
         if frame["type"] == "space.subscribe" {
             use_.space_subs.retain(|(s, _)| *s != row.space_id);
             use_.space_subs.push((row.space_id.clone(), row.id.clone()));
+        }
+        drop(tracked);
+        if let Some(release) = extra {
+            release();
         }
     }
 
@@ -663,5 +687,30 @@ mod tests {
             "r1"
         );
         assert_eq!(row_for_event(&use_, &json!({"type": "pong"})), "r2");
+    }
+
+    /// Two first frames on one connection both retained the host before
+    /// either recorded it: closing the connection must leave no retainer.
+    #[tokio::test]
+    async fn concurrent_first_frames_release_every_retain() {
+        let v = Visitor::new(Weak::new());
+        let row = Row {
+            id: "r1".into(),
+            host: "h".into(),
+            url: "wss://h.example".into(),
+            space_id: "s1".into(),
+            handle: "~a@h".into(),
+        };
+        let frame = json!({"type": "space.subscribe"});
+        let retain = || -> Option<Box<dyn FnOnce() + Send>> {
+            Some(Box::new(v.pool.retain(&row.host, &row.url)))
+        };
+        let (first, second) = (retain(), retain());
+        assert_eq!(v.pool.retainers("h"), 2);
+        v.adopt("c1", &row, &frame, first);
+        v.adopt("c1", &row, &frame, second);
+        assert_eq!(v.pool.retainers("h"), 1, "the losing retain is given back");
+        v.connection_closed("c1");
+        assert_eq!(v.pool.retainers("h"), 0);
     }
 }
