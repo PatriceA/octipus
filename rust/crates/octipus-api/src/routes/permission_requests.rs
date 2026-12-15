@@ -280,4 +280,142 @@ mod tests {
         let long = json!({"reason": "x".repeat(1001)});
         assert!(reason(long.as_object().expect("object")).is_err());
     }
+
+    /// `maxLength` counts UTF-16 units: 500 emoji are 1000 units (accepted),
+    /// one more `x` makes 1001 (rejected).
+    #[test]
+    fn reason_bounds_count_utf16_units() {
+        let emoji = "😀".repeat(500);
+        let ok = json!({ "reason": emoji });
+        assert_eq!(
+            reason(ok.as_object().expect("object")).ok(),
+            Some(emoji.as_str())
+        );
+        let bad = json!({ "reason": format!("{emoji}x") });
+        assert!(reason(bad.as_object().expect("object")).is_err());
+    }
+
+    /// `response: t.Optional(t.String({ maxLength: 4000 }))`: omitted is fine,
+    /// `null` is not a string.
+    #[test]
+    fn opt_string_omitted_null_and_bounds() {
+        let get = |v: Value| {
+            opt_string(v.as_object().expect("object"), "response", 4000).map(|s| s.map(str::len))
+        };
+        assert_eq!(get(json!({})).ok(), Some(None));
+        assert!(get(json!({ "response": null })).is_err());
+        assert_eq!(
+            get(json!({ "response": "x".repeat(4000) })).ok(),
+            Some(Some(4000))
+        );
+        assert!(get(json!({ "response": "x".repeat(4001) })).is_err());
+    }
+
+    /// `approved: t.Boolean()` takes no coercion: `false` passes, a missing
+    /// key, `"false"` or `0` do not.
+    #[test]
+    fn approved_is_a_strict_boolean() {
+        let ok = json!({ "approved": false });
+        assert_eq!(
+            boolean(ok.as_object().expect("object"), "approved").ok(),
+            Some(false)
+        );
+        for bad in [
+            json!({}),
+            json!({ "approved": "false" }),
+            json!({ "approved": 0 }),
+        ] {
+            assert!(boolean(bad.as_object().expect("object"), "approved").is_err());
+        }
+    }
+
+    /// The real `approval_resolve` behind an axum router: an admin answering a
+    /// non-UUID id gets Node's 404 without a query; a malformed body gets 422.
+    /// The pool is lazy and unreachable, so any DB access would fail the test.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)] // test: a panic fails it
+    async fn approval_resolve_over_http() {
+        use axum::Router;
+        use axum::body::Body;
+        use axum::http::Request;
+        use axum::routing::post;
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        use crate::pipeline::{Credential, Native, User};
+
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://x@127.0.0.1:1/x")
+            .unwrap();
+        let state = Arc::new(
+            AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+                .unwrap()
+                .with_native(Native::new(pool, octipus_core::config::Env::new())),
+        );
+        let admin = Principal {
+            user: Some(User {
+                id: "00000000-0000-0000-0000-000000000001".into(),
+                username: "admin".into(),
+                is_admin: true,
+                scopes: vec![],
+                credential: Credential::ApiToken,
+                actor_user_id: None,
+            }),
+            workspace: None,
+        };
+        let app = Router::new()
+            .route("/api/admin/approvals/{id}/resolve", post(approval_resolve))
+            .layer(Extension(admin))
+            .with_state(state);
+        let call = |body: &'static str| {
+            let app = app.clone();
+            async move {
+                let res = app
+                    .oneshot(
+                        Request::post("/api/admin/approvals/not-a-uuid/resolve")
+                            .header("content-type", "application/json")
+                            .body(Body::from(body))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let bytes = res.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+            }
+        };
+        let valid = r#"{"approved":true,"reason":"ok"}"#;
+        assert_eq!(
+            call(valid).await,
+            (
+                StatusCode::NOT_FOUND,
+                json!({ "error": APPROVAL_NOT_FOUND })
+            )
+        );
+        let invalid = (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "error": "Invalid request data" }),
+        );
+        for bad in [
+            "{",
+            "[]",
+            r#"{"approved":"true","reason":"ok"}"#,
+            r#"{"approved":true}"#,
+            r#"{"approved":true,"reason":"ok","response":null}"#,
+        ] {
+            assert_eq!(call(bad).await, invalid, "{bad}");
+        }
+
+        // ponytail: timing is printed, not asserted (no threshold on shared CI).
+        let n = 200;
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            assert_eq!(call(valid).await.0, StatusCode::NOT_FOUND);
+        }
+        let elapsed = start.elapsed();
+        eprintln!(
+            "approval_resolve: {n} requests in {elapsed:?} ({:?}/request)",
+            elapsed / n
+        );
+    }
 }
