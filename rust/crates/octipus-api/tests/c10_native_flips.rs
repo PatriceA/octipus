@@ -125,6 +125,24 @@ impl Client {
     }
 }
 
+async fn assert_rejected_patches_are_atomic(c: &Client, one: &str, mut expected: Value) {
+    expected["cases"] = json!([]);
+    for tags in [json!([1]), json!(vec!["x"; 21])] {
+        let (st, err) = c
+            .call(
+                "PATCH",
+                one,
+                Some(json!({ "name": "Changed", "tags": tags })),
+            )
+            .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(err, json!({ "error": "Invalid request data" }));
+        let (st, saved) = c.call("GET", one, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(saved, expected);
+    }
+}
+
 #[tokio::test]
 async fn contacts_crud_validation_and_missing_record_stay_native() {
     let (pg, _url, pool) = common::start_pg().await;
@@ -187,8 +205,7 @@ async fn contacts_crud_validation_and_missing_record_stay_native() {
         let (st, err) = c.call("POST", "/api/contacts", Some(body)).await;
         assert_eq!((st, &err), (StatusCode::UNPROCESSABLE_ENTITY, &invalid));
     }
-    let (st, err) = c.call("PATCH", &one, Some(json!({ "tags": [1] }))).await;
-    assert_eq!((st, &err), (StatusCode::UNPROCESSABLE_ENTITY, &invalid));
+    assert_rejected_patches_are_atomic(&c, &one, patched).await;
     let (st, err) = c
         .call("POST", "/api/contacts", Some(json!({ "name": "   " })))
         .await;

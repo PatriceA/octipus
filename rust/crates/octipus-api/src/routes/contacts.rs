@@ -568,6 +568,16 @@ mod tests {
     }
 
     #[test]
+    fn tag_limits_apply_before_normalisation() {
+        let tag = "😀".repeat(25);
+        let valid = obj(json!({ "tags": vec![&tag; 20] }));
+        assert_eq!(tags_member(&valid).unwrap(), Some(vec![tag.clone()]));
+        for tags in [json!(vec!["x"; 21]), json!([format!("{tag} ")])] {
+            assert!(tags_member(&obj(json!({ "tags": tags }))).is_err());
+        }
+    }
+
+    #[test]
     fn bodies_normalise_like_node() {
         let b = obj(json!({ "tags": [" Client ", "client", "", "VIP"] }));
         assert_eq!(
