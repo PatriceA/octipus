@@ -411,19 +411,29 @@ async fn frames_until_quiet(ws: &mut Ws, quiet: Duration, out: &mut Vec<Value>) 
     true
 }
 
-/// The first text frame (`ready` or the refusal).
-async fn first_frame(ws: &mut Ws, out: &mut Vec<Value>) {
-    while let Ok(Some(Ok(msg))) = tokio::time::timeout(Duration::from_secs(30), ws.next()).await {
-        match msg {
-            Message::Text(t) => {
+/// The first text frame (`ready` or the refusal). False once the socket
+/// closed, failed or stayed silent for 30 s: each of those is recorded.
+async fn first_frame(ws: &mut Ws, out: &mut Vec<Value>) -> bool {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
                 out.push(serde_json::from_str(&t).unwrap());
-                return;
+                return true;
             }
-            Message::Close(c) => {
+            Ok(Some(Ok(Message::Close(c)))) => {
                 out.push(json!({ "close": c.map(|f| (u16::from(f.code), f.reason.to_string())) }));
-                return;
+                return false;
             }
-            _ => {}
+            Ok(Some(Ok(_))) => {}
+            Ok(Some(Err(e))) => {
+                out.push(json!({ "error": e.to_string() }));
+                return false;
+            }
+            Ok(None) => return false,
+            Err(_) => {
+                out.push(json!({ "timeout": "no first frame in 30 s" }));
+                return false;
+            }
         }
     }
 }
@@ -441,15 +451,23 @@ async fn connect(host: &str, query: &str) -> Ws {
 async fn dictation(host: &str, query: &str, chunks: &[Vec<u8>]) -> Vec<Value> {
     let mut ws = connect(host, query).await;
     let mut frames = vec![];
-    first_frame(&mut ws, &mut frames).await;
+    // A peer that closed early is a result, not a harness panic: stop
+    // sending (tungstenite refuses with SendAfterClosing) and let the
+    // recorded close reach the Node/Rust comparison.
+    let mut open = first_frame(&mut ws, &mut frames).await;
     for c in chunks {
+        if !open {
+            return frames;
+        }
         ws.send(Message::Binary(c.clone().into())).await.unwrap();
-        frames_until_quiet(&mut ws, Duration::from_millis(800), &mut frames).await;
+        open = frames_until_quiet(&mut ws, Duration::from_millis(800), &mut frames).await;
     }
-    ws.send(Message::Text(json!({ "type": "stop" }).to_string().into()))
-        .await
-        .unwrap();
-    frames_until_quiet(&mut ws, Duration::from_secs(10), &mut frames).await;
+    if open {
+        ws.send(Message::Text(json!({ "type": "stop" }).to_string().into()))
+            .await
+            .unwrap();
+        frames_until_quiet(&mut ws, Duration::from_secs(10), &mut frames).await;
+    }
     frames
 }
 
@@ -480,7 +498,9 @@ async fn step(ws: &mut Ws, frames: &mut Vec<Value>, label: &str, msg: Message, q
 async fn conversation(host: &str, query: &str) -> Vec<Value> {
     let mut ws = connect(host, query).await;
     let mut frames = vec![];
-    first_frame(&mut ws, &mut frames).await;
+    if !first_frame(&mut ws, &mut frames).await {
+        return frames;
+    }
     if frames.first().is_some_and(|f| f["type"] != "ready") {
         frames_until_quiet(&mut ws, Duration::from_secs(5), &mut frames).await;
         return frames;
@@ -675,6 +695,9 @@ async fn run(fake_port: u16) {
         eprintln!("{label}: {}", serde_json::to_string(&n).unwrap());
         if n != r {
             diffs.push(format!("{label}\n  node: {n:#}\n  rust: {r:#}"));
+        } else if label.starts_with("dictation ") && !dictation_done(&n) {
+            // Equal is not enough: both sides closing early is a failure too.
+            diffs.push(format!("{label} ended early on both sides\n  {n:#}"));
         }
         if n_up != r_up {
             diffs.push(format!(
@@ -893,6 +916,73 @@ async fn run(fake_port: u16) {
     }
     pool.close().await;
     drop(pg);
+}
+
+/// A dictation that ran to its end: a final transcript, then close 1000.
+fn dictation_done(frames: &Value) -> bool {
+    let frames = frames.as_array().map_or(&[][..], Vec::as_slice);
+    frames.iter().any(|f| f["final"] == true)
+        && frames.last() == Some(&json!({ "close": [1000, "done"] }))
+}
+
+/// A `/voice` peer that sends `ready`, reads `after` binary chunks, then
+/// closes 1011 (`after == 0` closes instead of `ready`).
+async fn closing_peer(after: usize) -> String {
+    use axum::extract::ws::CloseFrame;
+    let app = axum::Router::new().route(
+        "/voice",
+        axum::routing::get(move |ws: WebSocketUpgrade| async move {
+            ws.on_upgrade(move |mut socket| async move {
+                if after > 0 {
+                    let ready = json!({ "type": "ready", "engine": "openai" }).to_string();
+                    let _ = socket.send(AxMessage::Text(ready.into())).await;
+                    let mut heard = 0;
+                    while heard < after {
+                        match socket.recv().await {
+                            Some(Ok(AxMessage::Binary(_))) => heard += 1,
+                            Some(Ok(_)) => {}
+                            _ => return,
+                        }
+                    }
+                }
+                let _ = socket
+                    .send(AxMessage::Close(Some(CloseFrame {
+                        code: 1011,
+                        reason: "upstream gone".into(),
+                    })))
+                    .await;
+                // Answer the client's close reply, then drop.
+                while let Some(Ok(m)) = socket.recv().await {
+                    if matches!(m, AxMessage::Close(_)) {
+                        break;
+                    }
+                }
+            })
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    host
+}
+
+/// Regression (a7a1ea88): a peer that closes before the dictation's last
+/// chunk once failed the full gate with `SendAfterClosing` on the next
+/// chunk. The close is now a recorded frame for the Node/Rust comparison.
+#[tokio::test]
+async fn dictation_records_an_early_close_instead_of_sending_after_it() {
+    let chunks = [pcm(40, true), pcm(40, true), pcm(40, false)];
+    let close = json!({ "close": [1011, "upstream gone"] });
+    let ready = json!({ "type": "ready", "engine": "openai" });
+    // Closed after the first chunk: no second chunk, no `stop`.
+    let host = closing_peer(1).await;
+    assert_eq!(
+        dictation(&host, "", &chunks).await,
+        vec![ready, close.clone()]
+    );
+    // Closed before `ready`: no chunk at all.
+    let host = closing_peer(0).await;
+    assert_eq!(dictation(&host, "", &chunks).await, vec![close]);
 }
 
 fn urlencode(s: &str) -> String {
