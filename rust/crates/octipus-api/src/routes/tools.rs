@@ -11,8 +11,9 @@
 //! route and the handlers; not ported), and any install where Node may run
 //! `tool:before`/`tool:after` subscribers besides the run log (their deny,
 //! rewrite and redaction are not ported; see [`node_hooks`]). For `shell`
-//! also: an active egress policy (the shell egress proxy is not ported) and
-//! any approved kubeconfig (`security.cliKubeconfigs`).
+//! also: an active egress policy that does not parse. An active policy and
+//! approved kubeconfigs (`security.cliKubeconfigs`) run natively (see
+//! [`shell`]; scenario `shell-native`).
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -85,13 +86,19 @@ pub(crate) async fn to_node(
             .get(key)
             .is_some_and(|e| e.as_array().is_none_or(|a| !a.is_empty()))
     };
+    // An active egress policy that does not parse would leave the native
+    // shell unconfined (see [`shell`]); Node answers it.
+    let unparsed_policy = || {
+        settings
+            .service
+            .get("security.egressPolicy")
+            .is_some_and(|p| {
+                super::settings_host::egress_policy_active(p)
+                    && serde_json::from_value::<EgressPolicy>(p.clone()).is_err()
+            })
+    };
     listed("security.executionEnvironments")
-        || (group == "shell"
-            && (listed("security.cliKubeconfigs")
-                || settings
-                    .service
-                    .get("security.egressPolicy")
-                    .is_some_and(super::settings_host::egress_policy_active)))
+        || (group == "shell" && unparsed_policy())
         || node_hooks(native, &settings.service).await
 }
 

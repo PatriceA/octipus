@@ -6,9 +6,13 @@
  * and the cwd refusals, the content policy, elevated and destructive permission actions), `run_background`
  * (its refusal; a started job's pid is masked), `which` and `env` (a withheld credential, an unset name), plus
  * the base checks (anonymous, a call before `shell.execute` is granted, the action-recovery block, missing and malformed arguments, an unknown function) and the requests Rust
- * leaves to Node (an `Idempotency-Key`, a percent escape). After remote-link; last, so no earlier recording
- * changes.
+ * leaves to Node (an `Idempotency-Key`, a percent escape). Appended last, so no earlier step changes: an active
+ * `security.egressPolicy` with `shellSandbox` off (the advisory per-command proxy refuses a reserved address, then
+ * `requireEnforcement` refuses the command) and an approved kubeconfig of the admin (`KUBECONFIG` for the admin's
+ * host run, none for a member, the "changed" refusal, removal). After remote-link.
  */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { APIClient } from '../../scripts/e2e/client.ts';
 import { fixtures } from '../../scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../../scripts/e2e/runner.ts';
@@ -177,4 +181,74 @@ export async function testShellNative(runner: TestRunner, _client: APIClient): P
       await res.text();
     });
   }
+
+  // ── an active egress policy (C1bc-route 6fac04c9): shellSandbox stays off, so the proxy is advisory ──
+  // The blown deadline above left the admin blocked; review it as before.
+  await runner.test('review the deadline action outside the API', async () => {
+    seedSql(`UPDATE tool_actions SET reviewed_at = '2099-01-01T00:00:00Z', review_id = 'conformance' WHERE session_id = '' AND reviewed_at IS NULL`);
+  });
+  const setting = (label: string, method: 'PUT' | 'POST', path: string, body?: unknown) =>
+    runner.test(label, async () => {
+      const res = await fetch(`${base}${path}`, {
+        method,
+        headers: { Connection: 'close', 'Content-Type': 'application/json', Authorization: `Bearer ${fixtures.authToken}` },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      check(res.status === 200, `${method} ${path}: ${res.status} ${await res.text()}`);
+    });
+  // A deny rule makes the policy active. The refused request below is NOT a policy deny: Node loses the audit row of
+  // a policy refusal over `/api/tools` (session id '', known-issue candidate), Rust writes it; that deviation is
+  // pinned in egress_policy_parity.rs. The private-address guard refuses with no audit row on either side.
+  await setting('egress policy: one deny rule', 'PUT', '/settings/security.egressPolicy', { value: { default: 'allow', rules: [{ action: 'deny', host: 'conf-denied.invalid' }], tools: {}, roles: {} } });
+  await step('egress: the proxy variables are set', 'run', { command: "sh -c 'case $HTTP_PROXY in http://127.0.0.1:*) echo proxied;; esac'" }, out('proxied\n'));
+  // Asks the proxy named by HTTP_PROXY for a TEST-NET-1 literal: no DNS lookup; the policy allows it, the proxy's
+  // private/reserved-address guard refuses it before any connection. Prints the proxy's status.
+  const fetchReserved = "python3 -c \"import http.client, os, urllib.parse as p; x = p.urlsplit(os.environ['HTTP_PROXY']); c = http.client.HTTPConnection(x.hostname, x.port, timeout=5); c.request('GET', 'http://192.0.2.1/'); print(c.getresponse().status)\"";
+  await step('egress: a reserved address through HTTP_PROXY', 'run', { command: fetchReserved, network: true }, result);
+  await step('egress: bob gets the proxy too', 'run', { command: fetchReserved }, result, BOB_TOKEN);
+  await setting('egress policy: requireEnforcement', 'PUT', '/settings/security.egressPolicy', { value: { default: 'allow', rules: [], tools: {}, roles: {}, requireEnforcement: true } });
+  await step('egress: refused without a sandbox', 'run', { command: 'echo enforced' }, failed);
+  await step('egress: which is not a command run', 'which', { name: 'sh' }, result);
+  await setting('egress policy: reset', 'POST', '/settings/security.egressPolicy/reset');
+  await step('egress: plain again', 'run', { command: 'echo plain' }, out('plain\n'));
+
+  // ── an approved kubeconfig of the admin ──
+  const kubeDir = join(process.env.CONFORMANCE_WORK ?? '', 'conf-kube');
+  const kubeconfig = join(kubeDir, 'config');
+  const writeKubeconfig = (context: string) => {
+    mkdirSync(kubeDir, { recursive: true });
+    writeFileSync(kubeconfig, [
+      'apiVersion: v1',
+      'kind: Config',
+      `current-context: ${context}`,
+      'clusters:',
+      '- name: conf-cluster',
+      '  cluster:',
+      '    server: https://192.0.2.10:6443',
+      '    certificate-authority-data: Y29uZm9ybWFuY2U=',
+      'contexts:',
+      '- name: conf-a',
+      '  context: { cluster: conf-cluster, user: conf-user }',
+      '- name: conf-b',
+      '  context: { cluster: conf-cluster, user: conf-user }',
+      'users:',
+      '- name: conf-user',
+      '  user:',
+      '    token: conformance-synthetic-token',
+      '',
+    ].join('\n'));
+  };
+  writeKubeconfig('conf-a');
+  await setting('kubeconfig: approve', 'PUT', '/settings/cli-tools-kubeconfig', { path: kubeconfig });
+  await step('kubeconfig: the admin gets it', 'run', { command: 'printenv KUBECONFIG' }, (s, d) => s === 200 && (d.result as Body).stdout === `${kubeconfig}\n`);
+  await step('kubeconfig: a member does not', 'run', { command: 'printenv KUBECONFIG' }, (s, d) => s === 200 && (d.result as Body).stdout === '', BOB_TOKEN);
+  await runner.test('kubeconfig: switch its context outside Octipus', async () => writeKubeconfig('conf-b'));
+  await step('kubeconfig: changed is refused', 'run', { command: 'printenv KUBECONFIG' }, failed);
+  await setting('kubeconfig: remove', 'PUT', '/settings/cli-tools-kubeconfig', { path: null });
+  // Node throws the "changed" refusal inside the handler: the action stays uncertain and blocks the admin again.
+  await step('blocked after the changed refusal', 'run', { command: 'echo after' });
+  await runner.test('review the refused kubeconfig action outside the API', async () => {
+    seedSql(`UPDATE tool_actions SET reviewed_at = '2099-01-01T00:00:00Z', review_id = 'conformance' WHERE session_id = '' AND reviewed_at IS NULL`);
+  });
+  await step('kubeconfig: gone after removal', 'run', { command: 'printenv KUBECONFIG' }, (s, d) => s === 200 && (d.result as Body).stdout === '');
 }

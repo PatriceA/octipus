@@ -249,7 +249,7 @@
   },
   {
    "name": "shell-native",
-   "tests": 69,
+   "tests": 88,
    "failed": 0,
    "unmatched": 0
   },
