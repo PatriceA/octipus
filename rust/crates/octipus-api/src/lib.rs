@@ -464,6 +464,77 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             in_group("POST", "/api/admin/impersonate/{userId}", "admin"),
             post(routes::admin_rest::impersonate),
         ),
+        // admin-approvals.ts: answers go through this process's permission
+        // manager, which wakes the agents running here (4f-4b).
+        (
+            in_group("GET", "/api/admin/permission-requests", "admin"),
+            get(routes::permission_requests::admin_pending),
+        ),
+        (
+            in_group(
+                "POST",
+                "/api/admin/permission-requests/{id}/resolve",
+                "admin",
+            ),
+            post(routes::permission_requests::admin_resolve),
+        ),
+        (
+            in_group("GET", "/api/admin/approvals", "admin"),
+            get(routes::permission_requests::approvals),
+        ),
+        (
+            in_group("POST", "/api/admin/approvals/{id}/resolve", "admin"),
+            post(routes::permission_requests::approval_resolve),
+        ),
+        // `orgAdminRoutes` (orgs.ts): no process state in Node (4f-4b).
+        (
+            in_group("GET", "/api/admin/orgs", "admin"),
+            get(routes::admin_orgs::list),
+        ),
+        (
+            in_group("POST", "/api/admin/orgs", "admin"),
+            post(routes::admin_orgs::create),
+        ),
+        (
+            in_group("GET", "/api/admin/orgs/{id}/members", "admin"),
+            get(routes::admin_orgs::members),
+        ),
+        (
+            in_group("POST", "/api/admin/orgs/{id}/members", "admin"),
+            post(routes::admin_orgs::add_member),
+        ),
+        (
+            in_group("DELETE", "/api/admin/orgs/{id}/members/{userId}", "admin"),
+            delete(routes::admin_orgs::remove_member),
+        ),
+        (
+            in_group("POST", "/api/admin/orgs/{id}/models", "admin"),
+            post(routes::admin_orgs::add_model),
+        ),
+        (
+            in_group("DELETE", "/api/admin/orgs/{id}/models/{modelId}", "admin"),
+            delete(routes::admin_orgs::remove_model),
+        ),
+        (
+            in_group("POST", "/api/admin/orgs/{id}/skills", "admin"),
+            post(routes::admin_orgs::add_skill),
+        ),
+        (
+            in_group("DELETE", "/api/admin/orgs/{id}/skills/{skillId}", "admin"),
+            delete(routes::admin_orgs::remove_skill),
+        ),
+        (
+            in_group("GET", "/api/admin/orgs/{id}/sso", "admin"),
+            get(routes::admin_orgs::sso),
+        ),
+        (
+            in_group("PATCH", "/api/admin/orgs/{id}/sso", "admin"),
+            patch(routes::admin_orgs::set_sso),
+        ),
+        (
+            in_group("GET", "/api/admin/orgs/{id}/usage", "admin"),
+            get(routes::admin_orgs::usage),
+        ),
         (
             in_group("GET", "/api/scim/v2/Users", "scim"),
             get(routes::scim::list_users),
@@ -540,6 +611,9 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let companion = Some("companion");
     let verification = Some("verification");
     let devices = Some("devices");
+    let permissions = Some("permissions");
+    let spend_budgets = Some("spend-budgets");
+    let protection = Some("protection");
     let graph = Some("graph");
     let artifact_client = Some("octipus-artifact-client.js");
     let context_hooks = Some("context-hooks");
@@ -716,6 +790,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/verification/{sessionId}", verification),
             get(routes::verification::read),
+        ),
+        (
+            route("GET", "/api/permission-requests/pending", permissions),
+            get(routes::permission_requests::pending),
+        ),
+        (
+            route("POST", "/api/permission-requests/{id}/respond", permissions),
+            post(routes::permission_requests::respond),
+        ),
+        (
+            route("GET", "/api/spend-budgets/me", spend_budgets),
+            get(routes::admin_rest::my_budgets),
+        ),
+        (
+            route("PUT", "/api/protection/{entity}/{id}", protection),
+            put(routes::protection::set_level),
         ),
         (
             route("POST", "/api/devices/pair/generate", devices),

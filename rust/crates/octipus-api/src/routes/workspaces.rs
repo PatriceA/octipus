@@ -96,7 +96,7 @@ fn status(code: StatusCode, body: Value) -> Reply {
     Reply::status(code, body)
 }
 
-fn coded(code: StatusCode, error: &str, slug: &str) -> Reply {
+pub(crate) fn coded(code: StatusCode, error: &str, slug: &str) -> Reply {
     status(code, json!({ "error": error, "code": slug }))
 }
 
@@ -127,7 +127,7 @@ fn invalid() -> Failure {
     Failure::Validation("body".into())
 }
 
-fn body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
+pub(crate) fn body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
     match serde_json::from_slice(bytes).map(js::normalize) {
         Ok(Value::Object(m)) => Ok(m),
         _ => Err(invalid()),
@@ -136,7 +136,7 @@ fn body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
 
 /// A `t.String({ minLength, maxLength })` member (UTF-16 lengths); `None`
 /// when absent and optional.
-fn string<'a>(
+pub(crate) fn string<'a>(
     b: &'a Map<String, Value>,
     key: &str,
     min: usize,
@@ -156,7 +156,7 @@ fn js_trim(s: &str) -> &str {
 }
 
 /// `SLUG_PATTERN`: `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`.
-fn slug_ok(slug: &str) -> bool {
+pub(crate) fn slug_ok(slug: &str) -> bool {
     let b = slug.as_bytes();
     let edge = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
     !b.is_empty()
@@ -167,7 +167,7 @@ fn slug_ok(slug: &str) -> bool {
 }
 
 /// `assertName`: the trimmed name, or the 400 `invalid_name` reply.
-fn checked_name(name: &str) -> Result<&str, Reply> {
+pub(crate) fn checked_name(name: &str) -> Result<&str, Reply> {
     let trimmed = js_trim(name);
     let len = trimmed.encode_utf16().count();
     if len == 0 || len > 120 {

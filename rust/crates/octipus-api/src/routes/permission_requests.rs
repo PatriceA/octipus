@@ -1,0 +1,283 @@
+//! Tool permission requests and root-agent approvals over REST:
+//! src/api/routes/permission-requests.ts (the requester's own view) and
+//! src/api/routes/admin-approvals.ts (an admin answering for someone else).
+//!
+//! Since the gateway cutover (c9764a53) the agents and their waiters run in
+//! this process, so an answer goes through the gateway dispatcher's
+//! [`PermissionManager`]: it wakes the waiting agent and publishes
+//! `permission.resolved`.
+
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use octipus_agent::permissions::PermissionManager;
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+
+use super::notes::{body_object, utf16_len};
+use super::spaces::iso;
+use crate::AppState;
+use crate::pipeline::guards::admin_denied;
+use crate::pipeline::workspace::is_uuid;
+use crate::pipeline::{ClientAddr, Failure, Principal, Reply};
+
+const NOT_FOUND: &str = "Permission request not found or already resolved";
+const APPROVAL_NOT_FOUND: &str = "Approval request not found or already resolved";
+
+/// `ORPHANED_APPROVAL_MESSAGE` and `TIMED_OUT_APPROVAL_MESSAGE`.
+const EXPIRED_APPROVALS: [&str; 2] = [
+    "This approval request has expired: the server restarted while it was waiting, so the agent that asked is no longer running. Ask again to rerun the step.",
+    "This approval request has expired: nobody answered in time, so the agent carried on without it.",
+];
+
+fn error(status: StatusCode, message: &str) -> Reply {
+    Reply::status(status, json!({ "error": message }))
+}
+
+/// The process's manager (`getPermissionManager()`), or one over the pool
+/// when no gateway runs (then no agent waits here).
+fn manager(state: &AppState) -> Result<Arc<PermissionManager>, Failure> {
+    Ok(match state.gateway_handler() {
+        Some(d) => Arc::clone(d.permissions()),
+        None => PermissionManager::new(state.db()?.clone()),
+    })
+}
+
+fn user_id(principal: &Principal) -> Option<&str> {
+    principal.user.as_ref().map(|u| u.id.as_str())
+}
+
+fn denied(principal: &Principal) -> Option<Reply> {
+    admin_denied(principal).map(|(status, body)| Reply::status(status, body))
+}
+
+fn invalid() -> Failure {
+    Failure::Validation("body".into())
+}
+
+fn boolean(b: &Map<String, Value>, key: &str) -> Result<bool, Failure> {
+    b.get(key).and_then(Value::as_bool).ok_or_else(invalid)
+}
+
+/// An optional `t.String({ maxLength })`.
+fn opt_string<'a>(
+    b: &'a Map<String, Value>,
+    key: &str,
+    max: usize,
+) -> Result<Option<&'a str>, Failure> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(Value::String(s)) if utf16_len(s) <= max => Ok(Some(s)),
+        Some(_) => Err(invalid()),
+    }
+}
+
+/// `reason: t.String({ minLength: 1, maxLength: 1000 })`.
+fn reason(b: &Map<String, Value>) -> Result<&str, Failure> {
+    match b.get("reason") {
+        Some(Value::String(s)) if (1..=1000).contains(&utf16_len(s)) => Ok(s),
+        _ => Err(invalid()),
+    }
+}
+
+// ── The requester's own view ─────────────────────────────────────────────
+
+/// `GET /api/permission-requests/pending`.
+pub(crate) async fn pending(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let Some(user) = user_id(&principal) else {
+        return Ok(error(StatusCode::UNAUTHORIZED, "Not authenticated"));
+    };
+    Ok(Reply::ok(manager(&state)?.pending_view(user).await?))
+}
+
+/// `POST /api/permission-requests/{id}/respond`.
+// ponytail: an approved CLI question is not checked for its answers
+// (`ApprovalNeedsAnswersError`, 400); the shared manager settles it as the
+// gateway's `permission.respond` does. Add with that check in
+// `PermissionManager::settle`.
+pub(crate) async fn respond(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    let approved = boolean(&b, "approved")?;
+    let resolution = opt_string(&b, "resolution", usize::MAX)?;
+    let Some(user) = user_id(&principal) else {
+        return Ok(error(StatusCode::UNAUTHORIZED, "Not authenticated"));
+    };
+    Ok(Reply::ok(
+        manager(&state)?
+            .respond_view(&id, user, approved, resolution)
+            .await?,
+    ))
+}
+
+// ── An admin answering for someone else ──────────────────────────────────
+
+/// `adminMayAnswer`: never a request of a space or a room (D9).
+const ADMIN_MAY_ANSWER: &str = "NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.kind = 'shared'
+   AND w.id = COALESCE(p.workspace_id, (SELECT s.workspace_id FROM sessions s WHERE s.id = p.session_id)))";
+
+/// `GET /api/admin/permission-requests`: `getAllPendingRequests(forAdmin)`.
+pub(crate) async fn admin_pending(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    if let Some(r) = denied(&principal) {
+        return Ok(r);
+    }
+    let texts: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT json_build_object('requestId', p.id, 'userId', p.user_id, 'agentId', p.agent_id,
+             'sessionId', p.session_id, 'toolId', p.skill_id, 'action', p.action,
+             'toolName', COALESCE(p.context->'toolName', to_jsonb(p.action)),
+             'createdAt', {})::text
+         FROM permission_requests p
+         WHERE p.status = 'pending' AND (p.expires_at IS NULL OR p.expires_at > NOW())
+           AND {ADMIN_MAY_ANSWER}",
+        iso("p.created_at")
+    )))
+    .fetch_all(state.db()?)
+    .await?;
+    Ok(Reply::ok(
+        json!({ "requests": super::notes::rows(&texts)? }),
+    ))
+}
+
+/// `(requester, session, tool id, action)` of a request: the columns the
+/// admin's audit row names, which never change once a request is raised.
+async fn request_row(
+    db: &PgPool,
+    id: &str,
+) -> Result<Option<(String, Option<String>, String, String)>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT user_id::text, session_id::text, skill_id, action FROM permission_requests WHERE id::text = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// `POST /api/admin/permission-requests/{id}/resolve`.
+// ponytail: same `ApprovalNeedsAnswersError` gap as [`respond`].
+pub(crate) async fn admin_resolve(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Extension(addr): Extension<ClientAddr>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    let approved = boolean(&b, "approved")?;
+    let reason = reason(&b)?;
+    if let Some(r) = denied(&principal) {
+        return Ok(r);
+    }
+    let admin = user_id(&principal).unwrap_or_default();
+    let db = state.db()?;
+    let row = request_row(db, &id).await?;
+    let resolved = row.is_some()
+        && manager(&state)?
+            .resolve_as_admin(&id, approved, admin, reason)
+            .await?;
+    let (Some((requester, session, tool_id, action)), true) = (row, resolved) else {
+        return Ok(error(StatusCode::NOT_FOUND, NOT_FOUND));
+    };
+    sqlx::query(
+        "INSERT INTO audit_log (user_id, action, resource_type, resource_id, session_id, details, ip_address)
+         VALUES ($1, $2::audit_action, 'permission', $3, $4::uuid, $5::jsonb, $6::inet)",
+    )
+    .bind(admin)
+    .bind(if approved {
+        "permission_granted"
+    } else {
+        "permission_denied"
+    })
+    .bind(&id)
+    .bind(session.as_deref().filter(|s| !s.is_empty()))
+    .bind(
+        json!({
+            "adminResolution": true,
+            "requesterUserId": requester,
+            "toolId": tool_id,
+            "action": action,
+            "reason": reason,
+        })
+        .to_string(),
+    )
+    .bind(addr.0.as_deref())
+    .execute(db)
+    .await?;
+    Ok(Reply::ok(json!({
+        "resolved": true,
+        "status": if approved { "approved" } else { "denied" },
+        "requesterUserId": requester,
+    })))
+}
+
+/// `GET /api/admin/approvals`: the live root-agent approvals.
+// ponytail: no Rust producer of root-agent approvals exists yet (the
+// gateway's `approval.respond` answers every id as unknown), so none is
+// waiting. Read them from the approval manager once `ask_user` is ported.
+pub(crate) async fn approvals(Extension(principal): Extension<Principal>) -> Reply {
+    denied(&principal).unwrap_or_else(|| Reply::ok(json!({ "approvals": [] })))
+}
+
+/// `POST /api/admin/approvals/{id}/resolve`: with no waiter here, Node's
+/// `resolveWithoutWaiter(id, null)`: unknown → 404; a row that expired by a
+/// restart or a timeout → 409 with that reason; anything else → 409.
+// ponytail: a row still `pending` is left alone (as `chat.rs`
+// `expired_reason`): Node would expire it as orphaned and notify the
+// requester. Do that with the approval manager's port.
+pub(crate) async fn approval_resolve(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    boolean(&b, "approved")?;
+    reason(&b)?;
+    opt_string(&b, "response", 4000)?;
+    if let Some(r) = denied(&principal) {
+        return Ok(r);
+    }
+    if !is_uuid(&id) {
+        return Ok(error(StatusCode::NOT_FOUND, APPROVAL_NOT_FOUND));
+    }
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT status, response FROM agent_approvals WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_optional(state.db()?)
+            .await?;
+    let Some((status, response)) = row else {
+        return Ok(error(StatusCode::NOT_FOUND, APPROVAL_NOT_FOUND));
+    };
+    let message = response
+        .filter(|r| status == "expired" && EXPIRED_APPROVALS.contains(&r.as_str()))
+        .unwrap_or_else(|| APPROVAL_NOT_FOUND.to_owned());
+    Ok(error(StatusCode::CONFLICT, &message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reason_is_required_and_bounded() {
+        let ok = json!({"reason": "x"});
+        assert!(reason(ok.as_object().expect("object")).is_ok());
+        for bad in [json!({}), json!({"reason": ""}), json!({"reason": 1})] {
+            assert!(reason(bad.as_object().expect("object")).is_err());
+        }
+        let long = json!({"reason": "x".repeat(1001)});
+        assert!(reason(long.as_object().expect("object")).is_err());
+    }
+}
