@@ -985,6 +985,71 @@ async fn dictation_records_an_early_close_instead_of_sending_after_it() {
     assert_eq!(dictation(&host, "", &chunks).await, vec![close]);
 }
 
+/// A close after the last chunk must also prevent the trailing `stop` send.
+#[tokio::test]
+async fn dictation_records_close_at_last_chunk_and_with_no_chunks() {
+    let chunks = [pcm(40, true)];
+    let close = json!({ "close": [1011, "upstream gone"] });
+    let host = closing_peer(chunks.len()).await;
+    let frames = tokio::time::timeout(Duration::from_secs(5), dictation(&host, "", &chunks))
+        .await
+        .unwrap();
+    assert_eq!(
+        frames,
+        vec![
+            json!({ "type": "ready", "engine": "openai" }),
+            close.clone()
+        ]
+    );
+    assert!(!dictation_done(&json!(frames)));
+
+    let host = closing_peer(0).await;
+    let frames = tokio::time::timeout(Duration::from_secs(5), dictation(&host, "", &[]))
+        .await
+        .unwrap();
+    assert_eq!(frames, vec![close]);
+    assert!(!dictation_done(&json!(frames)));
+}
+
+#[tokio::test]
+async fn conversation_records_close_before_ready_without_sending_say() {
+    let host = closing_peer(0).await;
+    let frames = tokio::time::timeout(Duration::from_secs(5), conversation(&host, ""))
+        .await
+        .unwrap();
+    assert_eq!(frames, vec![json!({ "close": [1011, "upstream gone"] })]);
+}
+
+/// Matching early-close frames from both backends must not count as success.
+#[test]
+fn dictation_completion_rejects_missing_final_and_abnormal_or_missing_close() {
+    let transcript = json!({ "type": "transcript", "text": "hello", "final": true });
+    let done = json!({ "close": [1000, "done"] });
+    assert!(dictation_done(&json!([transcript.clone(), done.clone()])));
+    // Empty final text is valid: silence is still a completed dictation.
+    assert!(dictation_done(&json!([
+        { "type": "transcript", "text": "", "final": true },
+        done.clone()
+    ])));
+    for incomplete in [
+        Value::Null,
+        json!({}),
+        json!([]),
+        json!([done.clone()]),
+        json!([{ "type": "transcript", "text": "hello", "final": false }, done.clone()]),
+        json!([transcript.clone()]),
+        json!([transcript.clone(), { "close": [1011, "upstream gone"] }]),
+        json!([transcript.clone(), { "close": [1000, ""] }]),
+        json!([transcript.clone(), { "close": null }]),
+        json!([done, transcript]),
+    ] {
+        assert!(
+            !dictation_done(&incomplete),
+            "accepted incomplete dictation: {incomplete}"
+        );
+    }
+}
+
 fn urlencode(s: &str) -> String {
     s.replace(' ', "%20")
 }
