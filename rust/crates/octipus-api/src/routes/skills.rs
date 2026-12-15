@@ -9,8 +9,8 @@
 //! Node keeps `POST /skills/reload-mounted` (it reloads Node's snapshot; the
 //! front reloads its own after Node's 200; behind the dark switch `skills`
 //! the front answers it, [`reload_mounted`]), the markdown exports, the
-//! exchange routes (bundle hashing, imports, registry downloads) and the
-//! proposal routes (learning service, model calls). Create and edit are
+//! exchange requests [`super::skill_exchange`] leaves to it and the proposal
+//! routes that call a model (approve, merge, consolidate). Create and edit are
 //! native: [`Principal::is_in_person_write`] decides the owner-edit lock.
 
 use std::collections::HashSet;
@@ -45,7 +45,7 @@ const SKILL_JSON: &str = "json_build_object('name', s.name, 'category', s.catego
     'frameworks', s.frameworks)::text";
 
 /// `visibleTo($1)`: system, own and the user's orgs' skills.
-const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
+pub(crate) const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
     OR s.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = $1::uuid))";
 
 /// Bodies the native handlers parse (skill create and edit, topic toggles,
@@ -53,7 +53,16 @@ const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
 /// reaches Node with the buffered body.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     (method == Method::PATCH && rest.starts_with('/'))
-        || (method == Method::POST && (rest == "/topics" || rest.is_empty()))
+        || (method == Method::POST && is_approve(rest))
+        || (method == Method::POST
+            && matches!(
+                rest,
+                "/topics"
+                    | ""
+                    | "/proposals/bulk-reject"
+                    | "/exchange/preview"
+                    | "/exchange/install"
+            ))
 }
 
 /// Whether Node answers this request (see the module comment); decided
@@ -67,16 +76,20 @@ pub(crate) fn to_node(
     headers: &HeaderMap,
     body: &[u8],
 ) -> bool {
-    // `/exchange/export` is a literal route Node matches before `/:id/export`.
-    if rest.contains('%') || rest == "/exchange/export" {
+    if rest.contains('%') {
         return true;
     }
     if *method == Method::GET {
-        // A literal route of skill-proposals.ts, not a skill id.
-        if rest == "/proposals" {
+        let Some(q) = query else { return false };
+        // skill-proposals.ts reads `include` only; another key is Node's.
+        if rest == "/proposals"
+            && serde_urlencoded::from_str::<Vec<(String, String)>>(q)
+                .unwrap_or_default()
+                .iter()
+                .any(|(k, _)| k != "include")
+        {
             return true;
         }
-        let Some(q) = query else { return false };
         if !escapes_ok(q) {
             return true;
         }
@@ -86,7 +99,18 @@ pub(crate) fn to_node(
             .iter()
             .any(|(k, v)| !seen.insert(k.as_str()) || (k == "format" && v == "markdown"));
     }
+    // An approval without a body takes the proposal as it stands.
+    if *method == Method::POST && is_approve(rest) && body.is_empty() {
+        return false;
+    }
     reads_body(method, rest) && json_body(headers, body).is_none()
+}
+
+/// `/proposals/{id}/approve`.
+fn is_approve(rest: &str) -> bool {
+    rest.strip_prefix("/proposals/")
+        .and_then(|r| r.strip_suffix("/approve"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// `toPortableSkill`: optional members only when set.
@@ -340,7 +364,7 @@ fn native(state: &AppState) -> Result<&Native, Failure> {
 }
 
 /// The registry's filesystem snapshot (taken on first use).
-async fn snapshot(state: &AppState) -> Result<Arc<Snapshot>, Failure> {
+pub(crate) async fn snapshot(state: &AppState) -> Result<Arc<Snapshot>, Failure> {
     let native = native(state)?;
     Ok(native.skills().snapshot(native).await)
 }
@@ -350,7 +374,10 @@ fn id_of(v: &Value) -> &str {
 }
 
 /// `hiddenSkillRepository.ids(user)`.
-async fn hidden_ids(state: &AppState, user: Option<&str>) -> Result<HashSet<String>, Failure> {
+pub(crate) async fn hidden_ids(
+    state: &AppState,
+    user: Option<&str>,
+) -> Result<HashSet<String>, Failure> {
     let Some(user) = user else {
         return Ok(HashSet::new());
     };
@@ -377,7 +404,7 @@ fn not_hidden(snap: &Snapshot, hidden: &HashSet<String>, skills: Vec<Value>) -> 
 
 /// `getAll(owner)`: database skills (visible to the owner; every row for the
 /// system user or none), then the mounted ones, minus the owner's removals.
-async fn all_skills(
+pub(crate) async fn all_skills(
     state: &AppState,
     snap: &Snapshot,
     owner: Option<&str>,
@@ -944,7 +971,7 @@ async fn write_selection(
 
 /// The whole `skills` row as Drizzle's `.returning()` gives it: the view
 /// columns plus `descriptionEmbedding` (pgvector text is a JSON array).
-fn row_json() -> String {
+pub(crate) fn row_json() -> String {
     VIEW_JSON.replacen(
         "'descriptionHash'",
         "'descriptionEmbedding', s.description_embedding::text::json, 'descriptionHash'",
@@ -1311,8 +1338,9 @@ mod tests {
         let h = json_headers();
         let get = |rest: &str, q: Option<&str>| to_node(&Method::GET, rest, q, &h, b"");
         assert!(!get("/export", None));
-        assert!(get("/exchange/export", None));
-        assert!(get("/exchange/export", Some("ids=a")));
+        // The bundle export is native (skill_exchange); a repeated key is still Node's.
+        assert!(!get("/exchange/export", Some("ids=a")));
+        assert!(get("/exchange/export", Some("ids=a&ids=b")));
         assert!(!get("/export", Some("format=json&ids=a,b")));
         assert!(get("/export", Some("format=markdown")));
         assert!(get("/x/export", Some("format=markdown")));
@@ -1324,7 +1352,10 @@ mod tests {
         assert!(patch("/topics/x", b"not json"));
         assert!(!patch("/topics/bulk/conf-skill", br#"{"isActive":true}"#));
         assert!(!patch("/topics/bulk/external:a:b", br#"{"isActive":true}"#));
-        assert!(get("/proposals", None));
+        assert!(!get("/proposals", None));
+        assert!(!get("/proposals", Some("include=candidates")));
+        assert!(get("/proposals", Some("include=candidates&x=1")));
+        assert!(get("/proposals", Some("include=a&include=b")));
         assert!(!get("/usage", Some("sessionId=x")));
         assert!(patch("/usage", b"nope"));
         assert!(to_node(&Method::POST, "/topics", None, &h, b"nope"));

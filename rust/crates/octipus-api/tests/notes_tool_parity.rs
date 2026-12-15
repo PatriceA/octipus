@@ -284,14 +284,6 @@ fn refused() -> Vec<(Value, &'static str)> {
             "notes: read_note in a shared space",
         ),
         (
-            op(a(), "search_notes", json!({ "query": "alpha" })),
-            "notes: search_notes is not served",
-        ),
-        (
-            op(a(), "suggest_links", json!({ "note_id": N1 })),
-            "notes: suggest_links is not served",
-        ),
-        (
             op(a(), "write_meeting_note", json!({ "title": "Sync" })),
             "notes: write_meeting_note is not served",
         ),
@@ -574,7 +566,26 @@ async fn rust_refuses_what_it_does_not_serve() {
             "{answer} should start with {start}"
         );
     }
-    // An embedding model makes the writes Node's (no Rust embedding client).
+    assert_eq!(rows(&db).await, before, "a refused call wrote");
+    // `requires: ['embedding']`: without a model the semantic tools answer
+    // the capability refusal before their arguments are read.
+    let semantic = [
+        op(
+            ctx(U1, Some(WS1), false),
+            "search_notes",
+            json!({ "query": "alpha" }),
+        ),
+        op(ctx(U1, Some(WS1), false), "suggest_links", json!({})),
+    ];
+    for answer in rust(&db, &semantic).await {
+        assert_eq!(
+            answer["result"]["error"].as_str(),
+            Some(octipus_tools::knowledge::EMBEDDING_OFF),
+            "{answer}"
+        );
+    }
+    // With a model the writes are served (C5 transfer 29c7ff8e); the index
+    // fails here (no install state to embed with) and says so.
     sqlx::query(
         "INSERT INTO model_config (name, provider, model_id, topic_roles)
          VALUES ('emb', 'openai', 'qa', '{\"embedding\":\"primary\"}')",
@@ -595,18 +606,19 @@ async fn rust_refuses_what_it_does_not_serve() {
         ),
     ];
     for answer in rust(&db, &writes).await {
-        assert!(
-            answer["notExecuted"]
-                .as_str()
-                .is_some_and(|m| m.contains("embedding model is configured")),
-            "{answer}"
-        );
+        assert!(answer["result"].is_object(), "{answer}");
     }
-    sqlx::query("DELETE FROM model_config")
-        .execute(&db)
-        .await
-        .unwrap();
-    assert_eq!(rows(&db).await, before, "a refused call wrote");
+    // The semantic tools run; a query that cannot be embedded ranks keyword-only.
+    let found = rust(
+        &db,
+        &[op(
+            ctx(U1, Some(WS1), false),
+            "search_notes",
+            json!({ "query": "e" }),
+        )],
+    )
+    .await;
+    assert!(found[0]["result"]["results"].is_array(), "{}", found[0]);
 }
 
 /// Known issue #10: no SQL in an answer, and nothing written.

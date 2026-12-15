@@ -904,7 +904,9 @@ fn parse_int(s: &str) -> Option<i64> {
 
 /// `/proposals [approve|reject <n>]`: the caller's own pending proposals.
 async fn proposals(ctx: &Ctx<'_>) -> Result<Out, String> {
-    use crate::routes::skill_proposals::{ApproveError, approve, list_pending, reject};
+    use crate::routes::skill_proposals::{
+        ApproveError, ApproveOptions, approve, list_pending, reject,
+    };
     let e = |e: sqlx::Error| e.to_string();
     let pending = list_pending(ctx.db, ctx.user).await.map_err(e)?;
     let action = ctx.args.first().copied().unwrap_or_default().to_lowercase();
@@ -969,13 +971,14 @@ async fn proposals(ctx: &Ctx<'_>) -> Result<Out, String> {
         ));
     };
     if action == "approve" {
-        return match approve(ctx.db, &target.id, ctx.user).await {
+        let opts = ApproveOptions::default();
+        return match approve(ctx.db, &target.id, Some(ctx.user), &opts).await {
             Ok(None) => text("That proposal is no longer pending."),
-            Ok(Some(name)) if target.kind == "patch" => {
-                text(format!("Approved: the patch to \"{name}\" is applied."))
+            Ok(Some(a)) if target.kind == "patch" => {
+                text(format!("Approved: the patch to \"{}\" is applied.", a.name))
             }
-            Ok(Some(name)) => text(format!("Approved: \"{name}\" is now a skill.")),
-            Err(ApproveError::Refused(m)) => text(format!("Not applied: {m}")),
+            Ok(Some(a)) => text(format!("Approved: \"{}\" is now a skill.", a.name)),
+            Err(ApproveError::Refused(_, m)) => text(format!("Not applied: {m}")),
             Err(ApproveError::Db(err)) => Err(err.to_string()),
         };
     }

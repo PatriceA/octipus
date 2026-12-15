@@ -670,31 +670,44 @@ pub(crate) struct Parsed {
 
 /// `parseSkillMd`: `None` without a non-blank `name` and `description`.
 pub(crate) fn parse_skill_md(md: &str) -> Option<Parsed> {
-    let (meta, body) = parse_frontmatter(md);
+    parse_skill_md_keys(md).map(|(p, _)| p)
+}
+
+/// `parseSkillMd` with its `frontmatterKeys` (every top-level key, in
+/// `Object.entries` order).
+pub(crate) fn parse_skill_md_keys(md: &str) -> Option<(Parsed, Vec<String>)> {
+    let (meta, keys, body) = frontmatter(md);
     let given = |k: &str| meta.get(k).is_some_and(|v| !js_trim(v).is_empty());
     if !given("name") || !given("description") {
         return None;
     }
-    Some(build_skill(&meta, body))
+    Some((build_skill(&meta, body), keys))
 }
 
 /// `parseFrontmatter`: the top-level scalars of the YAML block and the body.
+#[cfg(test)]
 fn parse_frontmatter(md: &str) -> (HashMap<String, String>, &str) {
+    let (meta, _, body) = frontmatter(md);
+    (meta, body)
+}
+
+/// `parseFrontmatter` with `keys`.
+fn frontmatter(md: &str) -> (HashMap<String, String>, Vec<String>, &str) {
     let trimmed = js_trim(md);
     let end = trimmed
         .strip_prefix("---")
         .and_then(|rest| rest.find("---"))
         .map(|i| i + 3);
     let Some(end) = end else {
-        return (HashMap::new(), trimmed);
+        return (HashMap::new(), vec![], trimmed);
     };
     let front = js_trim(&trimmed[3..end]);
     let body = js_trim(&trimmed[end + 3..]);
-    let meta = top_scalars(front).unwrap_or_else(|| {
+    let (meta, keys) = top_scalars(front).unwrap_or_else(|| {
         tracing::warn!("skill frontmatter YAML parse failed — ignoring meta");
-        HashMap::new()
+        (HashMap::new(), vec![])
     });
-    (meta, body)
+    (meta, keys, body)
 }
 
 /// A node as far as the top level needs it.
@@ -726,6 +739,8 @@ struct TopScalars {
     docs: usize,
     root_is_map: bool,
     meta: HashMap<String, String>,
+    /// Top-level keys in document order.
+    keys: Vec<String>,
     error: bool,
 }
 
@@ -887,11 +902,13 @@ impl TopScalars {
                     // js-yaml refuses a duplicated key at any depth.
                     if !keys.insert(k.clone()) {
                         self.error = true;
-                    } else if depth == 1
-                        && let Node::Scalar(y) = n
-                        && let Some(v) = scalar_string(y)
-                    {
-                        self.meta.insert(k, v);
+                    } else if depth == 1 {
+                        self.keys.push(k.clone());
+                        if let Node::Scalar(y) = n
+                            && let Some(v) = scalar_string(y)
+                        {
+                            self.meta.insert(k, v);
+                        }
                     }
                 }
             },
@@ -964,17 +981,24 @@ impl MarkedEventReceiver for TopScalars {
 // ponytail: plain timestamps stay text (js-yaml makes a `Date` and prints
 // `String(date)`), and `<<` merge keys are not applied; a SKILL.md name,
 // category or description in either form reads differently from Node.
-fn top_scalars(src: &str) -> Option<HashMap<String, String>> {
+fn top_scalars(src: &str) -> Option<(HashMap<String, String>, Vec<String>)> {
     let mut r = TopScalars::default();
     Parser::new_from_str(src).load(&mut r, true).ok()?;
     if r.error || r.docs > 1 {
         return None;
     }
-    Some(if r.root_is_map {
-        r.meta
-    } else {
-        HashMap::new()
-    })
+    if !r.root_is_map {
+        return Some((HashMap::new(), vec![]));
+    }
+    // `Object.entries`: array-index keys first, ascending.
+    let index = |k: &String| {
+        k.parse::<u32>()
+            .ok()
+            .filter(|n| *n < u32::MAX && n.to_string() == *k)
+    };
+    let mut keys = r.keys;
+    keys.sort_by_key(|k| index(k).map_or((1, 0), |n| (0, n)));
+    Some((r.meta, keys))
 }
 
 /// `parseBullets`.

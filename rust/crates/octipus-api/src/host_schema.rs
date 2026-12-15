@@ -59,6 +59,11 @@ impl Issue {
         }
     }
 
+    /// `issue.path`.
+    pub(crate) fn path(&self) -> &[Value] {
+        &self.path
+    }
+
     /// The issue object as `JSON.stringify` writes it.
     fn json(&self) -> Value {
         let mut m = Map::new();

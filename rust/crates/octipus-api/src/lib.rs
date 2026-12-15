@@ -24,6 +24,7 @@ pub mod gateway;
 mod host_schema;
 mod install_host;
 mod native;
+mod note_embed;
 pub mod notes_tool;
 pub mod oauth;
 pub mod pipeline;
@@ -544,6 +545,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let context_hooks = Some("context-hooks");
     let evaluations = Some("evaluations");
     let cases = Some("cases");
+    let contacts = Some("contacts");
     let records = Some("records");
     vec![
         (route("GET", "/health", None), get(native::health)),
@@ -630,6 +632,26 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("DELETE", "/api/cases/{id}/links/{linkId}", cases),
             delete(routes::cases::unlink),
+        ),
+        (
+            route("GET", "/api/contacts", contacts),
+            get(routes::contacts::list),
+        ),
+        (
+            route("POST", "/api/contacts", contacts),
+            post(routes::contacts::create),
+        ),
+        (
+            route("GET", "/api/contacts/{id}", contacts),
+            get(routes::contacts::get),
+        ),
+        (
+            route("PATCH", "/api/contacts/{id}", contacts),
+            patch(routes::contacts::update),
+        ),
+        (
+            route("DELETE", "/api/contacts/{id}", contacts),
+            delete(routes::contacts::delete),
         ),
         (
             route("GET", "/api/record-types", records),
@@ -1126,6 +1148,26 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::skills::create_skill),
         ),
         (
+            route("GET", "/api/skills/proposals", skills),
+            get(routes::skill_proposals::list_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/bulk-reject", skills),
+            post(routes::skill_proposals::bulk_reject_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/{id}/approve", skills),
+            post(routes::skill_proposals::approve_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/{id}/reject", skills),
+            post(routes::skill_proposals::reject_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/{id}/surface", skills),
+            post(routes::skill_proposals::surface_route),
+        ),
+        (
             route("GET", "/api/skills/usage", skills),
             get(routes::skills::usage),
         ),
@@ -1160,6 +1202,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/skills/{id}/export", skills),
             get(routes::skills::export_one),
+        ),
+        (
+            route("GET", "/api/skills/exchange/export", skills),
+            get(routes::skill_exchange::export),
+        ),
+        (
+            route("GET", "/api/skills/exchange/registry", skills),
+            get(routes::skill_exchange::registry),
+        ),
+        (
+            route("POST", "/api/skills/exchange/preview", skills),
+            post(routes::skill_exchange::preview),
+        ),
+        (
+            route("POST", "/api/skills/exchange/install", skills),
+            post(routes::skill_exchange::install),
         ),
         (
             route("PATCH", "/api/skills/topics/{id}", skills),
@@ -1311,7 +1369,10 @@ fn install_narration(hub: &Arc<octipus_agent::hub::Hub>, db: &PgPool) {
 /// The whole front. Serve it with
 /// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
 /// TCP peer for `X-Forwarded-For`.
+// The front's one assembly point, kept in one place.
+#[allow(clippy::too_many_lines)]
 pub fn router(state: Arc<AppState>) -> Router {
+    note_embed::bind(&state);
     let dark_gateway = state.is_dark("gateway");
     let dark_ws = state.is_dark("ws");
     if let Some(native) = state

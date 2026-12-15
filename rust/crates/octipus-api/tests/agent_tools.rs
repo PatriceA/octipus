@@ -302,12 +302,15 @@ async fn chat(app: &Router, message: &str) -> (StatusCode, Value) {
 }
 
 async fn request(app: &Router, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    let body = body.to_string();
     let mut req = Request::builder()
         .method(method)
         .uri(path)
         .header("authorization", "Bearer alice")
         .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
+        // The native pipeline buffers only a body of known length.
+        .header("content-length", body.len())
+        .body(Body::from(body))
         .unwrap();
     req.extensions_mut()
         .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
@@ -1156,6 +1159,81 @@ async fn swarm_child_dropped_during_attempt_persistence_is_failed() {
         })
     });
     assert!(!child_called, "the stall did not hold open_attempt");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// C5 transfer (29c7ff8e): with an embedding model bound, a note save is
+/// indexed natively with the document prefix, and its link suggestions are
+/// ranked natively. Node is unreachable here (`127.0.0.1:1`), so nothing can
+/// be handed over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn notes_index_and_suggest_with_the_bound_embedder() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![]).await;
+    seed(&pool, &fake, root.path()).await;
+    // The production front: every cutover group, notes among them.
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+
+    let mut ids = vec![];
+    for (title, body) in [
+        ("Alpha plan", "the alpha plan"),
+        ("Beta plan", "the beta plan"),
+    ] {
+        let (status, saved) = request(
+            &app,
+            "POST",
+            "/api/notes",
+            json!({"title": title, "body": body}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["indexQueued"], true, "{saved}");
+        ids.push(saved["note"]["id"].as_str().unwrap().to_owned());
+    }
+    // The deferred re-index runs once each note has been quiet for 5 s.
+    let mut chunks = 0_i64;
+    for _ in 0..60 {
+        chunks = sqlx::query_scalar(
+            "SELECT count(*) FROM embeddings WHERE purpose = 'note' AND source_id = ANY($1)",
+        )
+        .bind(ids.iter().map(|i| format!("note:{i}")).collect::<Vec<_>>())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if chunks == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(chunks, 2, "both notes indexed natively");
+    let embeds = fake.embeds.lock().unwrap().clone();
+    assert!(
+        embeds
+            .iter()
+            .any(|e| e["input"] == json!(["search_document: the alpha plan"])),
+        "{embeds:?}"
+    );
+
+    let (status, body) = request(
+        &app,
+        "GET",
+        &format!("/api/notes/{}/suggestions", ids[0]),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["suggestions"],
+        json!([{"type": "note", "id": ids[1], "title": "Beta plan", "similarity": 1.0}]),
+        "{body}"
+    );
     drop(fake);
     pool.close().await;
     drop(pg);

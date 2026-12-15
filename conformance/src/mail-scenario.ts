@@ -461,6 +461,10 @@ export async function testMailRecording(runner: TestRunner, _client: APIClient):
   await bob('GET /mail/accounts in a space he is not in', 'GET', '/mail/accounts', undefined, below500, space);
   // The team account outlives this scenario: let the cron sweep claim it now (no request, no test entry).
   await awaitMailSweep(() => scenarioPsql(['-At', '-c', "SELECT failures FROM mail_accounts WHERE address = 'team@example.com'"]).trim());
+  // One claim per run: the failed sweep backs the account off for 10 minutes only, so a slower run (the Rust front)
+  // reached that retry inside 54/55 and recorded `failures: 2` there (e90fc75b). Push the next due time past the run;
+  // `last_sync_at` is a normalised `<time>`, so this recording does not change.
+  seedSql("UPDATE mail_accounts SET last_sync_at = now() + interval '1 day' WHERE address = 'team@example.com'");
 
   await runner.test('seed one received message with an attachment', async () => {
     seedSql(`
