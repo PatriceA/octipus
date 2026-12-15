@@ -24,6 +24,7 @@ pub mod gateway;
 mod host_schema;
 mod install_host;
 mod native;
+mod note_embed;
 pub mod notes_tool;
 pub mod oauth;
 pub mod pipeline;
@@ -1364,7 +1365,10 @@ fn install_narration(hub: &Arc<octipus_agent::hub::Hub>, db: &PgPool) {
 /// The whole front. Serve it with
 /// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
 /// TCP peer for `X-Forwarded-For`.
+// The front's one assembly point, kept in one place.
+#[allow(clippy::too_many_lines)]
 pub fn router(state: Arc<AppState>) -> Router {
+    note_embed::bind(&state);
     let dark_gateway = state.is_dark("gateway");
     let dark_ws = state.is_dark("ws");
     if let Some(native) = state

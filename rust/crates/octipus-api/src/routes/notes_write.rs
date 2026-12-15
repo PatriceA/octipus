@@ -35,8 +35,8 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, QueryBuilder};
 
 use super::knowledge::embedding_on;
 use super::notes::{
-    OWNER, PERSONAL, PERSONAL_SLUG, ROW_JSON, body_object, by_slug, day_exists, day_shape, one_id,
-    opt_str, personal, rows, utf16_len,
+    OWNER, PERSONAL, PERSONAL_SLUG, ROW_JSON, body_object, by_slug, day_exists, day_shape, opt_str,
+    personal, rows, utf16_len,
 };
 use super::notifications::query_map;
 use super::tasks::note_lines;
@@ -90,9 +90,6 @@ pub(crate) fn text<'a>(note: &'a Value, key: &str) -> &'a str {
 /// `linkScope` of a member's space scope on `knowledge_links` (`k`): `$1` space.
 const K_SPACE: &str = "k.workspace_id = $1::uuid";
 
-/// `/{id}` names a note unless it is one of the group's static GET paths.
-const STATIC_GETS: [&str; 4] = ["index", "tags", "daily", "proposals"];
-
 /// The content half of [`super::notes::to_node`] (`json`: the body, when the
 /// route reads one and it is JSON).
 pub(crate) async fn to_node(
@@ -134,19 +131,8 @@ pub(crate) async fn to_node(
             }
         }
     }
-    let indexes = *method == Method::POST && matches!(rest, "" | "/capture" | "/daily");
-    let suggests = *method == Method::GET && one_id(rest) == Some("/suggestions");
-    // Unknown capability state: Node decides.
-    if (indexes || suggests) && embedding_on(db).await.unwrap_or(true) {
-        return true;
-    }
-    if *method == Method::GET
-        && let Some(id) = rest.strip_prefix('/')
-        && !id.contains('/')
-        && !STATIC_GETS.contains(&id)
-    {
-        return owed_ticks(db, id).await.unwrap_or(true) && embedding_on(db).await.unwrap_or(true);
-    }
+    // Index on write, suggestions and the owed-tick heal embed natively
+    // ([`crate::note_embed`], C5 transfer 29c7ff8e).
     false
 }
 
@@ -172,24 +158,6 @@ async fn daily_marked(db: &PgPool, day: &str) -> Result<bool, sqlx::Error> {
     .bind(MARKER)
     .fetch_one(db)
     .await
-}
-
-/// `pendingLinksOfNote`: ticks the note's lines are owed by their to-dos.
-/// The id is cast with Postgres' own uuid parser, so every spelling it
-/// accepts (braces, no or odd hyphens, upper case) matches and the index on
-/// `note_id` is usable; an id it rejects owes nothing.
-async fn owed_ticks(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
-    let owed = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM task_note_links WHERE note_id = $1::uuid
-           AND anchor IS NOT NULL AND pending_checked IS NOT NULL)",
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await;
-    match owed {
-        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("22P02") => Ok(false),
-        other => other,
-    }
 }
 
 pub(crate) fn today() -> String {
@@ -322,7 +290,11 @@ pub(crate) async fn note_by_id(
 }
 
 /// `getByIds` under the personal workspace rule (unordered, as Drizzle's).
-async fn notes_by_ids(db: &PgPool, s: Scope<'_>, ids: &[String]) -> Result<Vec<Value>, Failure> {
+pub(crate) async fn notes_by_ids(
+    db: &PgPool,
+    s: Scope<'_>,
+    ids: &[String],
+) -> Result<Vec<Value>, Failure> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -582,12 +554,32 @@ pub(crate) async fn delete_chunks(db: &PgPool, note: &Value) -> Result<(), sqlx:
     Ok(())
 }
 
-/// `reindex` without an embedding model: the earlier chunks go and a
-/// non-empty note is recorded for the catch-up (`recordSkipped`). Rust has
-/// no embedding client, so this is also what a deferred re-index does when
-/// a model was configured meanwhile (the catch-up then indexes it).
+/// `reindex`: with an embedding model the note's chunks are replaced
+/// (`indexChunks`, false and logged on failure). Without one the earlier
+/// chunks go and a non-empty note is recorded for the catch-up
+/// (`recordSkipped`).
 async fn reindex(db: &PgPool, note: &Value) -> bool {
     let id = text(note, "id");
+    if embedding_on(db).await.unwrap_or(false) {
+        let indexed = match delete_chunks(db, note).await {
+            Err(err) => Err(err.to_string()),
+            Ok(()) if js_trim(text(note, "body")).is_empty() => Ok(()),
+            Ok(()) => {
+                let kind = note
+                    .get("noteKind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("note");
+                crate::note_embed::index_note(db, note, purpose(kind)).await
+            }
+        };
+        return match indexed {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::warn!(%err, component = "notes", note_id = id, "Note saved and linked, but re-index failed (no embedding model?) — note will not appear in semantic search until re-indexed");
+                false
+            }
+        };
+    }
     if let Err(err) = delete_chunks(db, note).await {
         tracing::warn!(%err, note_id = id, "Could not remove the earlier chunks of an edited note");
     }
@@ -1870,17 +1862,23 @@ pub(crate) async fn linked_tasks(
 }
 
 /// `GET /api/notes/{id}/suggestions`: link suggestions are semantic; none
-/// without an embedding model (with one, Node answers: [`to_node`]).
+/// without an embedding model.
 pub(crate) async fn suggestions(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     Path(id): Path<String>,
 ) -> Result<Reply, Failure> {
     let s = scope_or_reply!(principal);
-    if note_by_id(state.db()?, s, &id).await?.is_none() {
+    let db = state.db()?;
+    let Some(note) = note_by_id(db, s, &id).await? else {
         return Ok(not_found());
-    }
-    Ok(Reply::ok(json!({ "suggestions": [] })))
+    };
+    let suggestions = if embedding_on(db).await? {
+        crate::note_embed::suggest(db, s, &note, 5).await?
+    } else {
+        vec![]
+    };
+    Ok(Reply::ok(json!({ "suggestions": suggestions })))
 }
 
 #[cfg(test)]

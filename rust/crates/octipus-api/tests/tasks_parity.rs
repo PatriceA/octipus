@@ -1130,10 +1130,12 @@ async fn a_completed_line_todo_ticks_its_line() {
     .execute(&db)
     .await
     .unwrap();
+    // With an embedding model the line follows at once, as in Node: the
+    // save's re-index is native since the C5 transfer (29c7ff8e).
     rust(&db, &[op("complete_task", json!({ "id": t(1) }))]).await;
     assert_eq!(
         state().await,
-        ["- [ ] From a line ^todo-abc123 true", "- [ ] attached -"]
+        ["- [x] From a line ^todo-abc123 -", "- [ ] attached -"]
     );
 }
 

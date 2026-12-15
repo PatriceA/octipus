@@ -29,7 +29,6 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::pipeline::{Failure, js_trim};
-use crate::routes::knowledge::embedding_on;
 use crate::routes::notes::{js_ws, utf16_len};
 use crate::routes::notes_space::LineWriter;
 use crate::routes::notes_write::{self, MARKER, Refused, SaveInput, Scope, text};
@@ -366,9 +365,6 @@ pub(super) async fn sync(db: &PgPool, task: &Value, checked: bool, place: Lines<
     if links.is_empty() {
         return;
     }
-    // Unknown capability state: owed, as with an embedding model. A space
-    // note's write does not re-index it (the hub's refresh does).
-    let writable = matches!(place, Lines::Space(_)) || !embedding_on(db).await.unwrap_or(true);
     for (note, anchor, pending) in links {
         let wrote = if let Lines::Space(writer) = &place {
             match writer {
@@ -380,7 +376,7 @@ pub(super) async fn sync(db: &PgPool, task: &Value, checked: bool, place: Lines<
                     .map(|_| ()),
                 None => Err(Failure::internal("the space's live notes are Node's")),
             }
-        } else if writable {
+        } else {
             let scope = Scope {
                 user: owner,
                 ws: None,
@@ -390,10 +386,6 @@ pub(super) async fn sync(db: &PgPool, task: &Value, checked: bool, place: Lines<
             })
             .await
             .map(|_| ())
-        } else {
-            Err(Failure::internal(
-                "the note's re-index needs an embedding model",
-            ))
         };
         let result = match wrote {
             Ok(()) if pending.is_some() => set_pending(db, id, &note, None).await,
@@ -493,9 +485,6 @@ pub(crate) async fn anchors_of(db: &PgPool, note_id: &str) -> Result<HashSet<Str
 /// `healNoteLines(scope, note, user)`: make the ticks a note's lines are
 /// owed by their to-dos and clear them. Called by a native
 /// `GET /notes/{id}` before the note is read. Never fails the read.
-///
-/// While an embedding model is configured the save's re-index is Node's
-/// (such reads go to Node, [`notes_write::to_node`]): the ticks stay owed.
 pub(crate) async fn heal(db: &PgPool, scope: Scope<'_>, note_id: &str) {
     // `/^[0-9a-f-]{36}$/i`.
     if note_id.len() != 36 || !note_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
@@ -515,7 +504,7 @@ pub(crate) async fn heal(db: &PgPool, scope: Scope<'_>, note_id: &str) {
             return;
         }
     };
-    if owed.is_empty() || embedding_on(db).await.unwrap_or(true) {
+    if owed.is_empty() {
         return;
     }
     for (task, anchor, checked) in owed {

@@ -1,19 +1,20 @@
 //! The `notes` tool group (`src/tools/notes/index.ts`) in the personal
 //! scope, over the note service the `/api/notes` routes already port
 //! ([`crate::routes::notes_write`]): `write_note`, `read_note`, `list_notes`,
-//! `capture_note`, `archive_note` and `query_notes`. It lives in this crate
+//! `capture_note`, `archive_note`, `query_notes`, and `search_notes` /
+//! `suggest_links` over the install's embedding client
+//! ([`crate::note_embed`]; refused as Node's `requires: ['embedding']`
+//! while no embedding model is configured). It lives in this crate
 //! because that service does; it implements `octipus_tools::ToolGroup` like
 //! every other group.
 //!
 //! Not served by Rust yet, refused as `ToolNotExecutedError` before anything
 //! is written (each waits for the dependency named in its refusal):
 //! - every call in a shared space (Yjs `DocHub`, edit proposals: 4e + 3j);
-//! - `write_note` and `capture_note` while an embedding model is configured
-//!   (no Rust embedding client: the index and the ghost-link guess need one);
 //! - a write whose old or new body carries a to-do marker (`^todo-`: the
 //!   note's to-dos follow its ticks, a task write, 3j);
 //! - `capture_note` with a date other than `YYYY-MM-DD` or RFC 3339;
-//! - `search_notes`, `suggest_links` (embeddings), `write_meeting_note`,
+//! - `write_meeting_note`,
 //!   `import_calendar_meetings` (meetings ingest, calendar providers),
 //!   `export_canvas` (knowledge-graph traversal, 3e-5d) and `sync_vault`
 //!   (vault sync).
@@ -489,17 +490,6 @@ fn normalize_day(day: &str) -> Result<String, ToolError> {
         })
 }
 
-/// The writes refuse while an embedding model is configured (or the check fails).
-async fn embedding_guard(db: &PgPool, what: &str) -> Result<(), ToolError> {
-    if embedding_on(db).await.unwrap_or(true) {
-        return Err(not_ported(
-            &format!("{what} while an embedding model is configured"),
-            "a Rust embedding client (follow-up 20e07d33)",
-        ));
-    }
-    Ok(())
-}
-
 /// `ToolPolicyRefusalError` from `assertNoCredentialTemplates` in `save`.
 fn credentials_refused() -> ToolError {
     ToolError::NotExecuted(CREDENTIAL_REFUSAL.into())
@@ -515,13 +505,81 @@ fn markers_refused() -> ToolError {
 // ── handlers ─────────────────────────────────────────────────────────────
 
 impl Notes {
+    /// `search_notes`: `hybridSearch(agentKnowledgeScope, query, limit, NOTE_PURPOSES, 0.6, 0.3)`.
+    async fn search_notes(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let user = user(ctx)?;
+        let query = args.get("query").map(js_string).unwrap_or_default();
+        let limit = limit(args, "limit", 5.0, None)?;
+        let knowledge = octipus_rag::KnowledgeScope::Personal {
+            user_id: user.to_owned(),
+            workspace_id: ctx.workspace_id.clone(),
+        };
+        let hits = crate::note_embed::hybrid(&self.db, &knowledge, &query, limit, 0.3, false)
+            .await
+            .map_err(ToolError::Failed)?;
+        let results: Vec<Value> = hits
+            .into_iter()
+            .map(|r| {
+                let summary = r
+                    .abstract_text
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or_else(|| r.content[..js::utf16_to_byte(&r.content, 200)].to_owned());
+                let mut out = json!({ "id": r.id, "sourceId": r.source_id });
+                if let Some(title) = r.metadata.get("title").filter(|t| !t.is_null()) {
+                    out["title"] = title.clone();
+                }
+                out["abstract"] = summary.into();
+                out["similarity"] = crate::note_embed::fixed3(r.similarity).into();
+                out
+            })
+            .collect();
+        Ok(json!({
+            "results": results,
+            "hint": "sourceId is note:<noteId>. Use read_note to load the full note.",
+        }))
+    }
+
+    /// `suggest_links`: `suggestForNote(notesScope(context), note_id, limit)`.
+    async fn suggest_links(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let user = user(ctx)?;
+        let id = args.get("note_id").map(js_string).unwrap_or_default();
+        let limit = usize::try_from(limit(args, "limit", 5.0, None)?).unwrap_or(0);
+        let s = Scope {
+            user,
+            ws: ctx.workspace_id.as_deref(),
+        };
+        let missing = || ToolError::Failed(format!("Note {id} not found for this user"));
+        let note = match note_by_id(&self.db, s, &id).await {
+            Ok(Some(note)) => note,
+            Ok(None) => return Err(missing()),
+            Err(e) if bad_uuid(&e) => return Err(missing()),
+            Err(e) => return Err(failed(&e)),
+        };
+        let suggestions = crate::note_embed::suggest(&self.db, s, &note, limit)
+            .await
+            .map_err(|e| failed(&e))?;
+        let hint = if suggestions.is_empty() {
+            "No suggestions (either nothing related, or no embedding model configured)."
+        } else {
+            "Accept a suggestion with knowledge.link_knowledge."
+        };
+        Ok(json!({ "suggestions": suggestions, "hint": hint }))
+    }
+
     async fn write_note(
         &self,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let user = user(ctx)?;
-        embedding_guard(&self.db, "write_note").await?;
         let id = truthy_text(args, "id");
         let slug = truthy_text(args, "slug");
         let title = args.get("title").map(js_string).unwrap_or_default();
@@ -692,7 +750,6 @@ impl Notes {
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let user = user(ctx)?;
-        embedding_guard(&self.db, "capture_note").await?;
         let line = args.get("text").map(js_string).unwrap_or_default();
         if line.contains(MARKER) {
             return Err(markers_refused());
@@ -825,10 +882,8 @@ impl Notes {
             "capture_note" => self.capture_note(args, ctx).await,
             "archive_note" => self.archive_note(args, ctx).await,
             "query_notes" => self.query_notes(args, ctx).await,
-            "search_notes" | "suggest_links" => Err(not_ported(
-                name,
-                "a Rust embedding client (follow-up 20e07d33)",
-            )),
+            "search_notes" => self.search_notes(args, ctx).await,
+            "suggest_links" => self.suggest_links(args, ctx).await,
             "write_meeting_note" => Err(not_ported(
                 name,
                 "a port of the meetings ingest (src/core/knowledge/meetings.ts)",
@@ -861,6 +916,18 @@ impl ToolGroup for Notes {
 
     fn permissions(&self) -> &[Permission] {
         PERMISSIONS
+    }
+
+    /// `requires: ['embedding']` of `search_notes` and `suggest_links`.
+    fn capability_off(&self, handler: &Handler) -> Option<String> {
+        if !matches!(handler.name, "search_notes" | "suggest_links") {
+            return None;
+        }
+        let on = tokio::runtime::Handle::try_current()
+            .ok()?
+            .block_on(embedding_on(&self.db))
+            .unwrap_or(false);
+        (!on).then(|| octipus_tools::knowledge::EMBEDDING_OFF.to_owned())
     }
 
     fn run(

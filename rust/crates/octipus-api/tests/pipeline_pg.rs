@@ -5338,8 +5338,7 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     let space = [alice[0], ("x-octipus-workspace", SPACE)];
     let (_, _, kind, _) = w.call("GET", "/api/notes", &space).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    // Personal writes and the note read are native while no embedding model
-    // is configured; to-do markers, odd capture dates and credential
+    // Personal writes and the note read are native; to-do markers, odd capture dates and credential
     // templates stay with Node.
     let (status, body, kind) = w
         .call_json(
@@ -5384,8 +5383,8 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     assert_eq!(body["linkedTasks"], json!([]));
     let (_, _, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    // A note owed to-do ticks is read (healed) by Node while an embedding
-    // model is configured (the heal's save re-indexes the note).
+    // A note owed to-do ticks (an embedding model configured or not: the
+    // heal's save re-indexes natively since the C5 transfer, 29c7ff8e).
     w.exec(&format!(
         "UPDATE notes SET body = '- [ ] t ^todo-abcdef12', body_sha256 = encode(sha256('- [ ] t ^todo-abcdef12'::bytea), 'hex') WHERE id = '{n}';
          INSERT INTO tasks (id, user_id, workspace_id, title) VALUES ('c6c6c6c6-c6c6-46c6-86c6-c6c6c6c6c6c6', '{ALICE}', '{WS_A}', 't');
@@ -5396,21 +5395,10 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
         n = ids[0]
     ))
     .await;
-    // Every spelling Postgres reads as the same uuid is owed the same ticks;
-    // a malformed id owes nothing and stays native.
-    for id in [
-        ids[0],
-        "C1C1C1C1-C1C1-41C1-81C1-C1C1C1C1C1C1",
-        "c1c1c1c1c1c141c181c1c1c1c1c1c1c1",
-        "c1c1-c1c1-c1c1-41c1-81c1-c1c1-c1c1-c1c1",
-    ] {
-        let (_, _, kind, _) = w.call("GET", &format!("/api/notes/{id}"), &alice).await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{id}");
-    }
     let (_, _, kind, _) = w.call("GET", "/api/notes/not-a-uuid", &alice).await;
     assert_eq!(kind, None);
-    // Without one the read is native and makes the owed tick first
-    // (`healNoteLines`): the line is ticked and nothing is owed any more.
+    // The read is native and makes the owed tick first (`healNoteLines`):
+    // the line is ticked and nothing is owed any more.
     w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
     // A reader the note is not found for (another user, another workspace
     // of its owner) gets a 404 and leaves line and owed tick alone.
@@ -5509,20 +5497,21 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
         .call("GET", &format!("/api/notes/{}", ids[0]), &alice)
         .await;
     assert_eq!(body["body"], "- [x] t ^todo-abcdef12");
-    // With an embedding model, indexing writes and suggestions are Node's.
+    // With an embedding model, indexing writes and suggestions stay native
+    // (C5 transfer 29c7ff8e; agent_tools covers the embedding itself).
     w.exec(
         "INSERT INTO model_config (name, provider, model_id, topics, is_enabled)
          VALUES ('emb', 'openai', 'e', ARRAY['embedding'], true)",
     )
     .await;
-    let (_, _, kind) = w
+    let (status, _, kind) = w
         .call_json("POST", "/api/notes", &alice, &json!({"title": "z"}))
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
-    let (_, _, kind, _) = w
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (status, body, kind, _) = w
         .call("GET", &format!("/api/notes/{}/suggestions", ids[0]), &alice)
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
     let (status, _, kind, _) = w
         .call("POST", &format!("/api/notes/{}/restore", ids[0]), &alice)
         .await;
