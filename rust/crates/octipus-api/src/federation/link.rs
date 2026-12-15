@@ -1339,6 +1339,67 @@ mod tests {
     }
 
     #[test]
+    fn rejected_sealed_frames_preserve_the_expected_sequence() {
+        let key = [7u8; 32];
+        let mut sender = Sealer::new(&key, "visitor").unwrap();
+        let first = sender.seal(b"").unwrap();
+        let second = sender.seal(b"next").unwrap();
+        let parsed: Value = serde_json::from_str(&first).unwrap();
+        let mut receiver = Sealer::new(&key, "visitor").unwrap();
+        for invalid in [
+            "{".to_owned(),
+            "null".to_owned(),
+            "[]".to_owned(),
+            json!({"v": PROTOCOL_VERSION, "s": 0, "c": "!"}).to_string(),
+            json!({"v": PROTOCOL_VERSION, "s": 0, "c": B64.encode([0u8; 15])}).to_string(),
+            json!({"v": PROTOCOL_VERSION, "s": 0, "c": B64.encode([0u8; 16])}).to_string(),
+            json!({"v": PROTOCOL_VERSION, "s": -1, "c": parsed["c"]}).to_string(),
+            json!({"v": PROTOCOL_VERSION + 1, "s": 0, "c": parsed["c"]}).to_string(),
+            json!({"v": PROTOCOL_VERSION, "s": 0, "c": parsed["c"], "extra": true}).to_string(),
+            second.clone(),
+        ] {
+            assert!(receiver.open(&invalid).is_err(), "{invalid}");
+            assert_eq!(receiver.seq, 0);
+        }
+        assert_eq!(receiver.open(&first).unwrap(), b"");
+        assert_eq!(receiver.open(&second).unwrap(), b"next");
+    }
+
+    #[tokio::test]
+    async fn literal_peer_targets_obey_transport_and_lan_boundaries() {
+        // Literal addresses keep this test independent of DNS and network access.
+        for raw in [
+            "not a URL",
+            "https://127.0.0.1/",
+            "ws://user:password@127.0.0.1/",
+            "ws://127.0.0.1/",
+            "wss://127.0.0.1/",
+            "wss://[::1]/",
+            "ws://8.8.8.8/",
+        ] {
+            assert!(vet(raw, &[]).await.is_err(), "{raw}");
+        }
+        for (raw, lan, expected) in [
+            (
+                "ws://127.0.0.1:4321/remote/link",
+                "127.0.0.1/32",
+                "127.0.0.1:4321",
+            ),
+            ("wss://127.0.0.1/remote/link", "127.0.0.1", "127.0.0.1:443"),
+            ("ws://[::1]/remote/link", "::1/128", "[::1]:80"),
+        ] {
+            let (url, address) = vet(raw, &[lan.into()]).await.unwrap();
+            assert_eq!(address.to_string(), expected);
+            assert_eq!(url.path(), "/remote/link");
+        }
+        assert!(
+            vet("ws://127.0.0.2/", &["127.0.0.1/32".into()])
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
     fn identity_signs_and_verifies() {
         let rng = SystemRandom::new();
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
