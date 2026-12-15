@@ -536,15 +536,15 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::admin_orgs::usage),
         ),
         (
-            in_group("GET", "/api/saml/{orgSlug}/metadata", "saml"),
+            in_group("GET", "/api/saml/{orgSlug}/metadata", "admin"),
             get(routes::saml_rest::metadata),
         ),
         (
-            in_group("GET", "/api/saml/{orgSlug}/login", "saml"),
+            in_group("GET", "/api/saml/{orgSlug}/login", "admin"),
             get(routes::saml_rest::login),
         ),
         (
-            in_group("POST", "/api/saml/{orgSlug}/acs", "saml"),
+            in_group("POST", "/api/saml/{orgSlug}/acs", "admin"),
             post(routes::saml_rest::acs),
         ),
         (
