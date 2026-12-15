@@ -14,6 +14,7 @@
 //! built-in (Node's role registry changes at runtime), paths with percent
 //! escapes, and bodies that are not plain JSON within the buffer limit.
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
@@ -115,6 +116,29 @@ fn data() -> Option<&'static Data> {
         }
     })
     .as_ref()
+}
+
+/// The presets as the narration bridge reads them: id → (persona name,
+/// default narration, templates); empty when the data is unreadable.
+pub(crate) fn narration_presets() -> HashMap<String, (String, String, HashMap<String, String>)> {
+    data()
+        .map(|d| {
+            d.presets
+                .iter()
+                .map(|p| {
+                    let templates = p
+                        .narration_templates
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                        .collect();
+                    (
+                        p.id.clone(),
+                        (p.name.clone(), p.defaults.narration.clone(), templates),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 // ── hand-over ────────────────────────────────────────────────────────────

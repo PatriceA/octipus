@@ -1062,12 +1062,12 @@ impl AgentHost {
 
     /// `agent.run(task)` in the background: running, then completed,
     /// failed or stopped.
-    pub(crate) fn run_worker(self: &Arc<Self>, handle: Arc<AgentHandle>, task: String) {
+    pub(crate) async fn run_worker(self: &Arc<Self>, handle: Arc<AgentHandle>, task: String) {
         let Some(worker) = self.workers().get(&handle.id()).cloned() else {
             return;
         };
         let me = Arc::clone(self);
-        tokio::spawn(async move {
+        let mut run = Box::pin(async move {
             let _live = handle.worker();
             let mut agent = worker.lock().await;
             handle.reopen();
@@ -1086,6 +1086,13 @@ impl AgentHost {
                 me.workers().remove(&handle.id());
             }
         });
+        // Node's `agent.run()` starts its first iteration before the request
+        // answers: poll once here (status `running`, `iteration` 1), then
+        // let the loop go on in its own task.
+        let first = std::future::poll_fn(|cx| std::task::Poll::Ready(run.as_mut().poll(cx))).await;
+        if first.is_pending() {
+            tokio::spawn(run);
+        }
     }
 
     /// Whether `handle` may take a new message (`idle` or `completed`).

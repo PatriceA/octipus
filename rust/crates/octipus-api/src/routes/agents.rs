@@ -523,7 +523,7 @@ async fn spawn_inner(
     // ponytail: no context hooks (`contextForAgentStart`) before the run;
     // they come with the context-hook runtime item.
     if let Some(message) = message {
-        h.run_worker(handle, message);
+        h.run_worker(handle, message).await;
     }
     Ok(Reply::ok(reply))
 }
@@ -557,7 +557,7 @@ pub(crate) async fn message(
         // ponytail: answered busy until root agents keep their loop.
         return ok(json!({ "error": "Agent is busy" }));
     }
-    host(&state)?.run_worker(h, text);
+    host(&state)?.run_worker(h, text).await;
     ok(json!({ "status": "processing" }))
 }
 

@@ -1295,6 +1295,17 @@ pub fn native_registry(routes: &[NativeRoute]) -> serde_json::Value {
     })
 }
 
+/// `installNarrationBridge` (Node's persona hook at boot): persona lines on
+/// swarm spawn, completion and budget events.
+fn install_narration(hub: &Arc<octipus_agent::hub::Hub>, db: &PgPool) {
+    let source: Arc<dyn octipus_agent::narration::NarrationSource> =
+        Arc::new(octipus_agent::narration::PgNarrationSource {
+            pool: db.clone(),
+            presets: routes::persona::narration_presets(),
+        });
+    octipus_agent::narration::install_narration_bridge(hub, &source);
+}
+
 /// The whole front. Serve it with
 /// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
 /// TCP peer for `X-Forwarded-For`.
@@ -1316,6 +1327,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             ..gateway::GatewayConfig::default()
         };
         let hub = octipus_agent::hub::Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS);
+        install_narration(&hub, &native.db);
         let gw = gateway::Gateway::new(hub, backend, config);
         // Every c2s type (d402553c), space and room frames through
         // `RoomFrames` (3j-3b-4).
@@ -2039,6 +2051,11 @@ mod tests {
         let _ = router(Arc::clone(&state));
         // The socket's chat frames run through that host's service.
         assert!(state.gateway_handler().and_then(|d| d.chat()).is_some());
+        // `GET /api/gateway/events/stats` counts what Node's boot leaves on
+        // its bus: the narration bridge (3) and the monitors' `*` (here the
+        // socket fan-out's `*`).
+        let bus = state.gateway().unwrap().hub().bus().stats();
+        assert_eq!(bus.active_subscriptions, 4);
         // Node's, so not in the registry: lease writes (proxied) and agent
         // refresh runs (`artifacts::to_node` hands every one over).
         let proxied = [
