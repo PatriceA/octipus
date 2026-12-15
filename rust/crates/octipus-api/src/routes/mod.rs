@@ -12,6 +12,7 @@ pub(crate) mod audit;
 pub(crate) mod cases;
 pub(crate) mod chat;
 pub(crate) mod companion;
+pub(crate) mod contacts;
 pub(crate) mod context_hooks;
 pub(crate) mod devices;
 pub(crate) mod evaluations;
@@ -83,6 +84,7 @@ enum Group {
     ContextHooks,
     Evaluations,
     Cases,
+    Contacts,
     Records,
     /// `/api/spaces/**` and `/api/invites/**`, mounted only dark (3j-3b-4).
     Spaces,
@@ -172,6 +174,11 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         .filter(|r| r.is_empty() || r.starts_with('/'))
     {
         (Group::Cases, rest.to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/contacts")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::Contacts, rest.to_owned())
     } else if ["/api/record-types", "/api/records"].iter().any(|p| {
         path.strip_prefix(p)
             .is_some_and(|r| r.is_empty() || r.starts_with('/'))
@@ -227,6 +234,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Devices => devices::reads_body(&parts.method, &rest),
         Group::ContextHooks => context_hooks::reads_body(&parts.method, &rest),
         Group::Cases => cases::reads_body(&parts.method, &rest),
+        Group::Contacts => contacts::reads_body(&parts.method, &rest),
         Group::Records => records::reads_body(&parts.method, &rest),
         Group::Spaces => spaces::reads_body(&parts.method, &rest),
         Group::Pipelines => pipelines::reads_body(&parts.method, &rest),
@@ -309,6 +317,13 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             Group::Devices => devices::to_node(&parts.method, &rest, &parts.headers, &bytes),
             Group::Evaluations => evaluations::to_node(&parts.method, &rest, parts.uri.query()),
             Group::Records => records::to_node(
+                &parts.method,
+                &rest,
+                parts.uri.query(),
+                &parts.headers,
+                &bytes,
+            ),
+            Group::Contacts => contacts::to_node(
                 &parts.method,
                 &rest,
                 parts.uri.query(),

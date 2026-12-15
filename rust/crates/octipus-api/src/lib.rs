@@ -542,6 +542,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let context_hooks = Some("context-hooks");
     let evaluations = Some("evaluations");
     let cases = Some("cases");
+    let contacts = Some("contacts");
     let records = Some("records");
     vec![
         (route("GET", "/health", None), get(native::health)),
@@ -628,6 +629,26 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("DELETE", "/api/cases/{id}/links/{linkId}", cases),
             delete(routes::cases::unlink),
+        ),
+        (
+            route("GET", "/api/contacts", contacts),
+            get(routes::contacts::list),
+        ),
+        (
+            route("POST", "/api/contacts", contacts),
+            post(routes::contacts::create),
+        ),
+        (
+            route("GET", "/api/contacts/{id}", contacts),
+            get(routes::contacts::get),
+        ),
+        (
+            route("PATCH", "/api/contacts/{id}", contacts),
+            patch(routes::contacts::update),
+        ),
+        (
+            route("DELETE", "/api/contacts/{id}", contacts),
+            delete(routes::contacts::delete),
         ),
         (
             route("GET", "/api/record-types", records),

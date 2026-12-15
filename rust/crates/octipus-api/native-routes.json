@@ -9,6 +9,7 @@
     "cases",
     "chat",
     "companion",
+    "contacts",
     "context-hooks",
     "devices",
     "evaluations",
@@ -170,6 +171,31 @@
       "method": "DELETE",
       "path": "/api/cases/{id}/links/{linkId}",
       "group": "cases"
+    },
+    {
+      "method": "GET",
+      "path": "/api/contacts",
+      "group": "contacts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/contacts",
+      "group": "contacts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/contacts/{id}",
+      "group": "contacts"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/contacts/{id}",
+      "group": "contacts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/contacts/{id}",
+      "group": "contacts"
     },
     {
       "method": "GET",
