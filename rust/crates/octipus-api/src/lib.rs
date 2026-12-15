@@ -837,6 +837,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::oauth_rest::status),
         ),
         (
+            route("POST", "/api/auth/passkey/register/options", auth),
+            post(routes::passkey_rest::register_options),
+        ),
+        (
+            route("POST", "/api/auth/passkey/register/verify", auth),
+            post(routes::passkey_rest::register_verify),
+        ),
+        (
+            route("POST", "/api/auth/passkey/auth/options", auth),
+            post(routes::passkey_rest::auth_options),
+        ),
+        (
+            route("POST", "/api/auth/passkey/auth/verify", auth),
+            post(routes::passkey_rest::auth_verify),
+        ),
+        (
             route("GET", "/api/auth/me", auth),
             get(routes::auth_rest::me),
         ),

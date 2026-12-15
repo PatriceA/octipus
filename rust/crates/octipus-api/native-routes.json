@@ -318,6 +318,26 @@
       "group": "auth"
     },
     {
+      "method": "POST",
+      "path": "/api/auth/passkey/register/options",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkey/register/verify",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkey/auth/options",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkey/auth/verify",
+      "group": "auth"
+    },
+    {
       "method": "GET",
       "path": "/api/auth/me",
       "group": "auth"

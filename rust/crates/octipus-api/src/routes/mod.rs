@@ -29,6 +29,7 @@ pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod oauth_rest;
 pub(crate) mod orgs;
+pub(crate) mod passkey_rest;
 pub(crate) mod permission_requests;
 pub(crate) mod persona;
 pub(crate) mod pipelines;
