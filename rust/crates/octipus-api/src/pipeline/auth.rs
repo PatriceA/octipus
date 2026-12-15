@@ -206,7 +206,7 @@ fn iso(ms: i64) -> String {
 
 /// `SessionManager.validate`: the session's user as it is now in `users`, or
 /// `None` (expired, disabled, deleted or remote: the session is revoked).
-async fn validate_session(
+pub(crate) async fn validate_session(
     db: &PgPool,
     token: &str,
     cfg: &SessionConfig,
@@ -305,7 +305,7 @@ async fn revoke(db: &PgPool, token: &str, cfg: &SessionConfig) -> Result<(), Fai
 }
 
 /// `ApiTokenManager.validate` plus the user lookup of the derive.
-async fn validate_api_token(db: &PgPool, token: &str) -> Result<Option<User>, Failure> {
+pub(crate) async fn validate_api_token(db: &PgPool, token: &str) -> Result<Option<User>, Failure> {
     let hash = hash_api_token(token);
     let row: Option<(String, String, String, bool, bool, Vec<String>)> = sqlx::query_as(
         "SELECT t.id::text, t.user_id::text, t.token_hash, t.revoked_at IS NOT NULL,

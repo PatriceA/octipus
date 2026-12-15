@@ -561,6 +561,24 @@ pub(crate) struct Orphan {
     pub(crate) remind_ms: Option<i64>,
 }
 
+/// What a next occurrence copies from `$1` to `$2`: its open steps (deleted
+/// steps stay deleted; done ones come back open), each user's star and
+/// order, and its attached notes (`moveAttachmentsSql`: the note line stays
+/// with its occurrence).
+const SERIES_COPIES: [&str; 4] = [
+    "INSERT INTO tasks (user_id, workspace_id, title, category, parent_id, sort_order, source)
+     SELECT user_id, workspace_id, title, category, $2::uuid, sort_order, source
+       FROM tasks WHERE parent_id = $1::uuid AND status <> 'archived'",
+    "INSERT INTO task_user_state (task_id, user_id, important, sort_order)
+     SELECT $2::uuid, user_id, important, sort_order FROM task_user_state WHERE task_id = $1::uuid",
+    "UPDATE task_note_links SET task_id = $2::uuid
+      WHERE task_id = $1::uuid AND anchor IS NULL
+        AND NOT EXISTS (SELECT 1 FROM task_note_links o WHERE o.task_id = $2::uuid AND o.note_id = task_note_links.note_id)",
+    "INSERT INTO task_note_links (task_id, note_id, anchor, created_by)
+     SELECT $2::uuid, note_id, NULL, created_by FROM task_note_links WHERE task_id = $1::uuid AND anchor IS NOT NULL
+     ON CONFLICT DO NOTHING",
+];
+
 /// `spawnNextOccurrence` with `claim`: make the next occurrence of `finished`
 /// if it is still finished and has none. The new id, or `None`.
 pub(crate) async fn spawn_next(
@@ -617,26 +635,94 @@ pub(crate) async fn spawn_next(
     .bind(remind)
     .execute(&mut *tx)
     .await?;
-    // Deleted steps stay deleted; done ones come back open.
-    for statement in [
-        "INSERT INTO tasks (user_id, workspace_id, title, category, parent_id, sort_order, source)
-         SELECT user_id, workspace_id, title, category, $2::uuid, sort_order, source
-           FROM tasks WHERE parent_id = $1::uuid AND status <> 'archived'",
-        "INSERT INTO task_user_state (task_id, user_id, important, sort_order)
-         SELECT $2::uuid, user_id, important, sort_order FROM task_user_state WHERE task_id = $1::uuid",
-        // `moveAttachmentsSql`: the note line stays with its occurrence.
-        "UPDATE task_note_links SET task_id = $2::uuid
-          WHERE task_id = $1::uuid AND anchor IS NULL
-            AND NOT EXISTS (SELECT 1 FROM task_note_links o WHERE o.task_id = $2::uuid AND o.note_id = task_note_links.note_id)",
-        "INSERT INTO task_note_links (task_id, note_id, anchor, created_by)
-         SELECT $2::uuid, note_id, NULL, created_by FROM task_note_links WHERE task_id = $1::uuid AND anchor IS NOT NULL
-         ON CONFLICT DO NOTHING",
-    ] {
+    for statement in SERIES_COPIES {
         sqlx::query(statement)
             .bind(&finished.id)
             .bind(&next_id)
             .execute(&mut *tx)
             .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(next_id))
+}
+
+/// A note link of a deleted occurrence (`TaskNoteLink`): note, anchor, maker.
+pub(crate) type Carry = (String, Option<String>, Option<String>);
+
+/// `spawnNextOccurrence` without `claim`, for an occurrence just deleted
+/// (`gone`, its row as returned by the DELETE): the next one is made
+/// unconditionally and takes over `carry`, the deleted row's note links
+/// (its line included). The new id, or `None` when the rule makes none.
+pub(crate) async fn spawn_after_delete(
+    db: &PgPool,
+    zones: &HashSet<String>,
+    gone: &Value,
+    fallback_tz: &str,
+    carry: &[Carry],
+) -> Result<Option<String>, sqlx::Error> {
+    let id = gone["id"].as_str().unwrap_or_default();
+    let rule = match normalize_repeat(&gone["repeat"], zones) {
+        Ok(Some(rule)) => rule,
+        Ok(None) => return Ok(None),
+        Err(err) => {
+            tracing::error!(task_id = %id, %err, "Repeating to-do has an invalid rule; no next occurrence");
+            return Ok(None);
+        }
+    };
+    let ms = |k: &str| {
+        gone[k]
+            .as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.timestamp_millis())
+    };
+    let (due_ms, remind_ms) = (ms("dueAt"), ms("remindAt"));
+    let now = Utc::now().timestamp_millis();
+    let due = next_occurrence(db, zones, &rule, due_ms, now, fallback_tz).await?;
+    let remind = match (remind_ms, due_ms) {
+        (None, _) => None,
+        (Some(r), Some(d)) => Some(r + (due - d)),
+        (Some(r), None) => {
+            Some(next_occurrence(db, zones, &rule, Some(r), now, fallback_tz).await?)
+        }
+    };
+    let mut tx = db.begin().await?;
+    let next_id: String = sqlx::query_scalar(
+        "INSERT INTO tasks (id, user_id, workspace_id, title, notes, priority, category, repeat,
+                sort_order, due_at, remind_at, estimate, parent_id, assignee_kind, assignee_ref,
+                source, source_ref)
+         SELECT gen_random_uuid(), (g->>'userId')::uuid, (g->>'workspaceId')::uuid, g->>'title', g->>'notes',
+                (g->>'priority')::integer, g->>'category', $2::jsonb, (g->>'sortOrder')::double precision,
+                timestamptz 'epoch' + $3::bigint * interval '1 millisecond',
+                timestamptz 'epoch' + $4::bigint * interval '1 millisecond', g->>'estimate',
+                (g->>'parentId')::uuid, g->>'assigneeKind', g->>'assigneeRef', g->>'source',
+                NULLIF(g->'sourceRef', 'null'::jsonb)
+           FROM (SELECT $1::jsonb AS g) v
+         RETURNING id::text",
+    )
+    .bind(gone.to_string())
+    .bind(rule.to_json().to_string())
+    .bind(due)
+    .bind(remind)
+    .fetch_one(&mut *tx)
+    .await?;
+    for statement in SERIES_COPIES {
+        sqlx::query(statement)
+            .bind(id)
+            .bind(&next_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for (note, anchor, by) in carry {
+        sqlx::query(
+            "INSERT INTO task_note_links (task_id, note_id, anchor, created_by)
+             VALUES ($1::uuid, $2::uuid, $3, $4::uuid) ON CONFLICT DO NOTHING",
+        )
+        .bind(&next_id)
+        .bind(note)
+        .bind(anchor)
+        .bind(by)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(Some(next_id))

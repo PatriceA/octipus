@@ -90,4 +90,5 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (cmd.cmd === 'toolNames') emit({ ev: 'reply', value: bridge.toolNames() });
   else if (cmd.cmd === 'close') { await bridge.close(); emit({ ev: 'reply', value: 'closed' }); }
 }
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);

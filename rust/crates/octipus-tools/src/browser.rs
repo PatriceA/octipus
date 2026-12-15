@@ -89,14 +89,62 @@ pub const BROWSER_HARDENING_ARGS: [&str; 2] = [
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--disable-quic",
 ];
-/// From Playwright's `chromiumSwitches`, which the Node tool launches with:
-/// Chrome for Testing otherwise runs its field-trial experiments and the
-/// stack sampling profiler, and under chromiumoxide's defaults the browser
-/// intermittently died with SIGTRAP on its main thread (pipeline item
-/// 2e91a485). ponytail: only these two, not Playwright's full switch list;
-/// adopt the rest if another Chromium-only crash or behaviour gap shows up.
-const CHROME_FOR_TESTING_ARGS: [&str; 2] =
-    ["--disable-field-trial-config", "--disable-stack-profiler"];
+/// Playwright's `chromiumSwitches` (playwright-core 1.65) plus the headless
+/// and launch arguments it adds in `defaultArgs`, which the Node tool
+/// launches with. They replace chromiumoxide's Puppeteer defaults: those
+/// leave the New Tab Page, component updater, network time and account
+/// lookups on, so the browser made its own requests to Google outside any
+/// context's egress judge (pipeline item 4b6385f1), and Chrome for Testing
+/// ran field trials and the stack sampling profiler that crashed it with
+/// SIGTRAP (2e91a485). Not adopted: `--no-sandbox` (the Rust launch keeps
+/// Chromium's sandbox) and `--remote-debugging-pipe` (chromiumoxide talks
+/// over its debugging port).
+const PLAYWRIGHT_CHROMIUM_ARGS: [&str; 40] = [
+    "--disable-field-trial-config",
+    "--disable-background-networking",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-back-forward-cache",
+    "--disable-breakpad",
+    "--disable-component-extensions-with-background-pages",
+    "--disable-component-update",
+    "--no-default-browser-check",
+    "--disable-default-apps",
+    "--disable-dev-shm-usage",
+    "--disable-edgeupdater",
+    "--disable-extensions",
+    "--disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,\
+     HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,\
+     ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,\
+     OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,\
+     msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion",
+    "--enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies",
+    "--allow-pre-commit-input",
+    "--disable-hang-monitor",
+    "--disable-ipc-flooding-protection",
+    "--disable-popup-blocking",
+    "--disable-prompt-on-repost",
+    "--disable-renderer-backgrounding",
+    "--disable-updater-scheduler",
+    "--force-color-profile=srgb",
+    "--metrics-recording-only",
+    "--no-first-run",
+    "--password-store=basic",
+    "--use-mock-keychain",
+    "--no-service-autorun",
+    "--disable-search-engine-choice-screen",
+    "--unsafely-disable-devtools-self-xss-warnings",
+    "--enable-unsafe-swiftshader",
+    "--edge-skip-compat-layer-relaunch",
+    "--disable-stack-profiler",
+    "--disable-infobars",
+    "--disable-sync",
+    "--do-not-de-elevate",
+    "--hide-scrollbars",
+    "--mute-audio",
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    "--no-startup-window",
+];
 /// Hints at or above this confidence are shown (`HINT_P`).
 const HINT_P: f64 = 0.8;
 const PAGE_QUESTIONS: [(&str, &str); 3] = [
@@ -1005,9 +1053,9 @@ impl<H: BrowserHost> Browser<H> {
             .prefix("octipus-chromium-")
             .tempdir()
             .map_err(|e| failed(e.to_string()))?;
-        let args: Vec<String> = BROWSER_HARDENING_ARGS
+        let args: Vec<String> = PLAYWRIGHT_CHROMIUM_ARGS
             .iter()
-            .chain(&CHROME_FOR_TESTING_ARGS)
+            .chain(&BROWSER_HARDENING_ARGS)
             .map(|a| (*a).to_owned())
             .chain(self.config.args.iter().cloned())
             .map(|a| a.trim_start_matches("--").to_owned())
@@ -1015,6 +1063,7 @@ impl<H: BrowserHost> Browser<H> {
         let launch = chromiumoxide::BrowserConfig::builder()
             .chrome_executable(&self.config.chromium)
             .new_headless_mode()
+            .disable_default_args()
             .user_data_dir(profile.path())
             .viewport(Viewport {
                 width: 1280,

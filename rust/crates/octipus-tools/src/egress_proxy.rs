@@ -12,14 +12,19 @@
 //! tool can tell it from a site's own 403; a refused tunnel fails the
 //! navigation (`ERR_TUNNEL_CONNECTION_FAILED`).
 //!
-//! Not here (no caller yet): declared host lists, the plugin host API, the
-//! unix socket and its token. They arrive with the plugin and shell proxy
-//! items.
+//! [`start_with_socket`] also listens on a private unix socket that a
+//! sandboxed shell command reaches through the launcher bridge
+//! ([`crate::shell::bridge`]): every connection must first send the
+//! proxy's token line (`socketToken`), else it is closed unread.
+//!
+//! Not here (no caller yet): declared host lists and the plugin host API.
+//! They arrive with the plugin proxy items.
 
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -30,7 +35,8 @@ use hyper::header::{CONNECTION, HOST, HeaderMap, HeaderValue};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -61,18 +67,44 @@ pub struct ProxyOptions {
 pub struct EgressProxy {
     /// `http://127.0.0.1:<port>`.
     pub url: String,
+    /// The unix socket ([`start_with_socket`]); its directory is removed
+    /// when the proxy is dropped.
+    pub socket: Option<ProxySocket>,
     task: JoinHandle<()>,
+    unix_task: Option<JoinHandle<()>>,
     /// Tunnels outlive their hyper connection (the upgrade is detached), so
     /// they watch this: dropping the sender ends every one of them.
-    _shutdown: watch::Sender<()>,
+    shutdown: watch::Sender<()>,
 }
 
 impl Drop for EgressProxy {
     fn drop(&mut self) {
         // The accept loop owns the connection set: aborting it drops them all.
         self.task.abort();
+        if let Some(task) = &self.unix_task {
+            task.abort();
+        }
+        if let Some(socket) = &self.socket
+            && let Err(err) = std::fs::remove_dir_all(&socket.dir)
+            && err.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(dir = %socket.dir.display(), %err, "Egress proxy: the socket directory could not be removed");
+        }
     }
 }
+
+/// The proxy's unix socket (`socketPath`, `socketDir`, `socketToken`).
+#[derive(Debug, Clone)]
+pub struct ProxySocket {
+    pub path: PathBuf,
+    /// A private directory (0700) holding only the socket.
+    pub dir: PathBuf,
+    /// Sent first, newline-terminated, on every connection.
+    pub token: String,
+}
+
+/// `MAX_SOCKET_PATH`: room under the `sun_path` limit.
+const MAX_SOCKET_PATH: usize = 100;
 
 type Body = BoxBody<Bytes, hyper::Error>;
 
@@ -85,33 +117,237 @@ pub async fn start(options: ProxyOptions) -> io::Result<EgressProxy> {
     let url = format!("http://{}", listener.local_addr()?);
     let options = Arc::new(options);
     let (shutdown, closed) = watch::channel(());
-    let task = tokio::spawn(async move {
-        let mut connections = JoinSet::new();
-        loop {
-            let Ok((socket, _)) = listener.accept().await else {
-                continue;
-            };
-            let options = options.clone();
-            let closed = closed.clone();
-            connections.spawn(async move {
-                let service = service_fn(move |req| serve(req, options.clone(), closed.clone()));
-                if let Err(err) = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(TokioIo::new(socket), service)
-                    .with_upgrades()
-                    .await
-                {
-                    tracing::debug!(%err, "Egress proxy connection ended with an error");
-                }
-            });
-            // Reap finished connections so the set does not grow.
-            while connections.try_join_next().is_some() {}
-        }
-    });
+    let listener = Arc::new(listener);
+    let task = tokio::spawn(accept_loop(
+        move || {
+            let listener = Arc::clone(&listener);
+            async move { listener.accept().await.map(|(s, _)| s) }
+        },
+        options,
+        closed,
+    ));
     Ok(EgressProxy {
         url,
+        socket: None,
         task,
-        _shutdown: shutdown,
+        unix_task: None,
+        shutdown,
     })
+}
+
+/// [`start`] plus the unix socket (`unixSocket: true`) in a new private
+/// directory under `parent` (`socketDirFor`).
+///
+/// # Errors
+/// A listener or the socket directory could not be made.
+pub async fn start_with_socket(
+    options: ProxyOptions,
+    parent: Option<&Path>,
+) -> io::Result<EgressProxy> {
+    let options = Arc::new(options);
+    let mut proxy = start(ProxyOptions::clone(&options)).await?;
+    let dir = socket_dir_for(parent)?;
+    let path = dir.join("proxy.sock");
+    let token = socket_token();
+    let listener = match UnixListener::bind(&path) {
+        Ok(l) => l,
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(err);
+        }
+    };
+    let closed = proxy.shutdown.subscribe();
+    let (listener, expected) = (Arc::new(listener), Arc::new(token.clone()));
+    proxy.unix_task = Some(tokio::spawn(accept_loop(
+        move || {
+            let (listener, expected) = (Arc::clone(&listener), Arc::clone(&expected));
+            async move {
+                loop {
+                    let (mut stream, _) = listener.accept().await?;
+                    if token_matches(&mut stream, &expected).await {
+                        return Ok(stream);
+                    }
+                    tracing::warn!(
+                        "Egress proxy socket: a client without this proxy's token was refused"
+                    );
+                }
+            }
+        },
+        options,
+        closed,
+    )));
+    proxy.socket = Some(ProxySocket { path, dir, token });
+    Ok(proxy)
+}
+
+/// Serve each accepted stream as an HTTP/1 proxy connection.
+async fn accept_loop<S, F, A>(
+    mut accept: A,
+    options: Arc<ProxyOptions>,
+    closed: watch::Receiver<()>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    F: Future<Output = io::Result<S>>,
+    A: FnMut() -> F,
+{
+    let mut connections = JoinSet::new();
+    loop {
+        let Ok(socket) = accept().await else {
+            continue;
+        };
+        let options = options.clone();
+        let closed = closed.clone();
+        connections.spawn(async move {
+            let service = service_fn(move |req| serve(req, options.clone(), closed.clone()));
+            if let Err(err) = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(socket), service)
+                .with_upgrades()
+                .await
+            {
+                tracing::debug!(%err, "Egress proxy connection ended with an error");
+            }
+        });
+        // Reap finished connections so the set does not grow.
+        while connections.try_join_next().is_some() {}
+    }
+}
+
+/// The first line must be this proxy's token, within 5 s and 256 bytes;
+/// nothing is parsed before it. Read byte by byte so nothing after the
+/// newline is consumed.
+async fn token_matches(stream: &mut UnixStream, expected: &str) -> bool {
+    use subtle::ConstantTimeEq as _;
+    let read = async {
+        let mut line = Vec::with_capacity(64);
+        loop {
+            let byte = stream.read_u8().await.ok()?;
+            if byte == b'\n' {
+                return Some(line);
+            }
+            if line.len() >= 256 {
+                return None;
+            }
+            line.push(byte);
+        }
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(5), read).await {
+        Ok(Some(given)) => {
+            given.len() == expected.len() && bool::from(given.ct_eq(expected.as_bytes()))
+        }
+        _ => false,
+    }
+}
+
+/// `randomBytes(32).toString('base64url')`, from the OS generator
+/// (two v4 UUIDs: 244 random bits).
+fn socket_token() -> String {
+    use base64::Engine as _;
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// `socketDirFor`: `parent`, else `$XDG_RUNTIME_DIR`, else the temp
+/// directory; a new 0700 directory `egress-<pid>-XXXXXX` whose socket path
+/// fits.
+fn socket_dir_for(parent: Option<&Path>) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let pid = std::process::id();
+    let name = |prefix: &str| {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        format!("{prefix}{pid}-{}", &id[..6])
+    };
+    let fits = |base: &Path| {
+        base.join(format!("egress-{pid}-XXXXXX"))
+            .join("proxy.sock")
+            .as_os_str()
+            .len()
+            < MAX_SOCKET_PATH
+    };
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    for base in parent.map(Path::to_path_buf).into_iter().chain(runtime) {
+        if !fits(&base) {
+            continue;
+        }
+        let made = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&base)
+            .and_then(|()| {
+                let dir = base.join(name("egress-"));
+                std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+                Ok(dir)
+            });
+        if let Ok(dir) = made {
+            return Ok(dir);
+        }
+    }
+    let tmp = std::env::temp_dir();
+    let tmp = if fits(&tmp) {
+        tmp
+    } else {
+        PathBuf::from("/tmp")
+    };
+    if parent.is_some() {
+        tracing::warn!(dir = %tmp.display(), "Egress proxy socket falls back to the temp directory; firejail's --private-tmp may hide it from the sandbox");
+    }
+    let dir = tmp.join(name("octipus-egress-"));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    Ok(dir)
+}
+
+/// `cleanStaleShellSockets`: remove `egress-<pid>-…` directories under
+/// `parent` whose process is gone (a crashed run never closed them). A
+/// directory without a pid is removed when it is older than `started`.
+pub fn clean_stale_sockets(
+    parent: &Path,
+    started: std::time::SystemTime,
+    alive: &dyn Fn(i32) -> bool,
+) {
+    let entries = match std::fs::read_dir(parent) {
+        Ok(e) => e,
+        Err(err) => {
+            if err.kind() != io::ErrorKind::NotFound {
+                tracing::warn!(parent = %parent.display(), %err, "Shell egress: the proxy socket directory could not be listed");
+            }
+            return;
+        }
+    };
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix("egress-") else {
+            continue;
+        };
+        let path = entry.path();
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        let pid = (!digits.is_empty() && rest[digits.len()..].starts_with('-'))
+            .then(|| digits.parse::<i32>().ok())
+            .flatten();
+        let stale = match pid {
+            Some(pid) => pid != own && !alive(pid),
+            None => entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|m| m < started),
+        };
+        if stale && let Err(err) = std::fs::remove_dir_all(&path) {
+            tracing::warn!(path = %path.display(), %err, "Shell egress: a stale proxy socket directory could not be removed");
+        }
+    }
+}
+
+/// Whether a process with this pid exists (EPERM: it does, as another user's).
+#[must_use]
+pub fn process_alive(pid: i32) -> bool {
+    let Some(pid) = rustix::process::Pid::from_raw(pid) else {
+        return false;
+    };
+    match rustix::process::test_kill_process(pid) {
+        Ok(()) => true,
+        Err(e) => e == rustix::io::Errno::PERM,
+    }
 }
 
 fn text(status: StatusCode, body: String, refused: Option<&str>) -> Response<Body> {
@@ -413,5 +649,93 @@ mod tests {
         assert_eq!(parse_authority("a:b:443"), None);
         assert_eq!(header_safe("ä\u{1F600}x"), "???x");
         assert_eq!(header_safe(&"a".repeat(400)).len(), 300);
+    }
+
+    /// shell-egress.test.ts: "the proxy socket answers only a client that
+    /// sends this command's token"; the directory is private and goes with
+    /// the proxy.
+    #[tokio::test]
+    async fn the_socket_answers_only_a_client_with_the_token() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use tokio::io::AsyncWriteExt as _;
+        let parent = tempfile::tempdir().unwrap();
+        let options = ProxyOptions {
+            decide: Arc::new(|t: &EgressTarget| {
+                Some(Denial {
+                    host: t.host.clone(),
+                    rule: "default (deny)".into(),
+                })
+            }),
+            resolve: Arc::new(|_| Box::pin(async { Ok(Vec::new()) })),
+            is_private: |_| true,
+        };
+        let proxy = start_with_socket(options, Some(parent.path()))
+            .await
+            .unwrap();
+        let socket = proxy.socket.clone().unwrap();
+        assert!(socket.dir.starts_with(parent.path()));
+        let name = socket
+            .dir
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            name.starts_with(&format!("egress-{}-", std::process::id())),
+            "{name}"
+        );
+        let mode = std::fs::metadata(&socket.dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let request = b"GET http://denied.example/ HTTP/1.1\r\nhost: denied.example\r\nconnection: close\r\n\r\n";
+        let ask = |token: String| {
+            let path = socket.path.clone();
+            async move {
+                let mut s = UnixStream::connect(&path).await.unwrap();
+                s.write_all(format!("{token}\n").as_bytes()).await.unwrap();
+                s.write_all(request).await.unwrap();
+                let mut out = Vec::new();
+                let _ = s.read_to_end(&mut out).await;
+                String::from_utf8_lossy(&out).into_owned()
+            }
+        };
+        assert_eq!(ask("wrong".into()).await, "");
+        assert_eq!(ask(format!("{}x", socket.token)).await, "");
+        let answer = ask(socket.token.clone()).await;
+        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+        assert!(answer.contains(EGRESS_REFUSED_HEADER), "{answer}");
+        drop(proxy);
+        assert!(!socket.dir.exists());
+    }
+
+    /// shell-egress.test.ts: "stale socket directories are removed only when
+    /// their process is gone".
+    #[test]
+    fn stale_socket_directories_go_only_with_their_process() {
+        let parent = tempfile::tempdir().unwrap();
+        let own = std::process::id();
+        for name in [
+            "egress-999999-aaaaaa".to_owned(),
+            "egress-4242-bbbbbb".to_owned(),
+            format!("egress-{own}-cccccc"),
+            "other-1-dddddd".to_owned(),
+            "egress-old".to_owned(),
+        ] {
+            std::fs::create_dir(parent.path().join(name)).unwrap();
+        }
+        let later = std::time::SystemTime::now() + std::time::Duration::from_mins(1);
+        clean_stale_sockets(parent.path(), later, &|pid| pid == 4242);
+        let mut left: Vec<_> = std::fs::read_dir(parent.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut want = vec![
+            "egress-4242-bbbbbb".to_owned(),
+            format!("egress-{own}-cccccc"),
+            "other-1-dddddd".to_owned(),
+        ];
+        want.sort();
+        assert_eq!(left, want);
+        assert!(process_alive(i32::try_from(own).unwrap()));
     }
 }

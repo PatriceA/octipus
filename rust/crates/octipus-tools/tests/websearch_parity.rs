@@ -12,8 +12,10 @@
 //! repository's `node_modules`.
 //!
 //! Normalized on both sides: the fixture ports (`{P}`, `{T}`, `{X}`) and the
-//! fixture log's order, without the favicon requests and the background
-//! requests Chromium makes on its own schedule ([`background`]).
+//! fixture log's order, without the favicon requests. The browser's own
+//! requests (New Tab Page, component updates, network time) are not
+//! filtered: the Playwright launch switches stop them, so any such request
+//! shows up as a log difference.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -79,6 +81,43 @@ fn chromium() -> PathBuf {
     found.pop().expect(
         "a Chromium is required: set OCTIPUS_TEST_CHROMIUM or install Playwright's chromium",
     )
+}
+
+/// Set in the child [`in_private_network`] starts.
+const NETNS_ENV: &str = "OCTIPUS_WEBSEARCH_NETNS";
+
+/// Reruns test `name` in its own network namespace with only loopback up and
+/// returns true; returns false in that child, which then runs the test body.
+/// Chromium aborts a navigation with `net::ERR_NETWORK_CHANGED` whenever the
+/// host's interfaces change, and under the full workspace gate other tests'
+/// Docker networks change them every few seconds: three attempts in a row
+/// hit it (S1 7a6091e7). Everything here (fake web, proxy, Node, both
+/// Chromiums) is on loopback, so the private namespace loses nothing and
+/// sees no other interface. The outer user namespace maps root to bring `lo`
+/// up; the inner one maps back to this user so Chromium keeps its sandbox.
+fn in_private_network(name: &str) -> bool {
+    if std::env::var_os(NETNS_ENV).is_some() {
+        return false;
+    }
+    let (uid, gid) = (
+        Command::new("id").arg("-u").output().unwrap().stdout,
+        Command::new("id").arg("-g").output().unwrap().stdout,
+    );
+    let (uid, gid) = (
+        String::from_utf8(uid).unwrap().trim().to_owned(),
+        String::from_utf8(gid).unwrap().trim().to_owned(),
+    );
+    let status = Command::new("unshare")
+        .args(["--user", "--map-root-user", "--net", "--", "sh", "-c"])
+        .arg(r#"ip link set lo up && exec unshare --user --map-user="$1" --map-group="$2" -- "$3" --exact "$4" --nocapture"#)
+        .args(["sh", &uid, &gid])
+        .arg(std::env::current_exe().unwrap())
+        .arg(name)
+        .env(NETNS_ENV, "1")
+        .status()
+        .expect("util-linux unshare and iproute2 ip are required");
+    assert!(status.success(), "{name} failed in its network namespace");
+    true
 }
 
 /// The fake web; killed when dropped.
@@ -278,19 +317,8 @@ fn ops() -> Vec<Value> {
     ]
 }
 
-/// A request the Chromium made on its own, not for the tool: its New Tab
-/// Page and component updates (unchanged user agent, or refused by the
-/// fixture proxy). Only the chromiumoxide launch makes them; see the
-/// "Known-issue candidates" of docs/handoffs/1beb43b0.md.
-fn background(entry: &Value) -> bool {
-    entry.get("proxy").is_some()
-        || entry["ua"]
-            .as_str()
-            .is_some_and(|ua| ua.contains("HeadlessChrome"))
-}
-
-/// `{P}` / `{T}` / `{X}` for the ports; the fixture log sorted, favicons and
-/// the browser's own requests dropped.
+/// `{P}` / `{T}` / `{X}` for the ports; the fixture log sorted, favicons
+/// dropped.
 fn normalize(v: &Value, f: &Fixture) -> Value {
     match v {
         Value::String(s) => Value::String(
@@ -306,7 +334,7 @@ fn normalize(v: &Value, f: &Fixture) -> Value {
                     ("log", Value::Array(entries)) => {
                         let mut sorted: Vec<Value> = entries
                             .iter()
-                            .filter(|e| e["path"] != "/favicon.ico" && !background(e))
+                            .filter(|e| e["path"] != "/favicon.ico")
                             .map(|e| normalize(e, f))
                             .collect();
                         sorted.sort_by_key(Value::to_string);
@@ -945,6 +973,9 @@ fn google_log_retry_rejects_malformed_logs_and_non_google_changes() {
 
 #[test]
 fn rust_matches_node() {
+    if in_private_network("rust_matches_node") {
+        return;
+    }
     let ops = ops();
     until_same(|| {
         let dir = tempfile::tempdir().unwrap();
@@ -965,6 +996,9 @@ fn rust_matches_node() {
 
 #[test]
 fn rust_matches_the_recorded_fixture() {
+    if in_private_network("rust_matches_the_recorded_fixture") {
+        return;
+    }
     let ops = ops();
     let want: Value =
         serde_json::from_str(&std::fs::read_to_string(recorded_path()).unwrap()).unwrap();

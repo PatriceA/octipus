@@ -36,6 +36,9 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
+    # webpki-roots (Mozilla's CA list as data), through wasmtime-wasi-http's
+    # outbound HTTPS for wasm plugins (item 977b51f7, decision D6).
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
 

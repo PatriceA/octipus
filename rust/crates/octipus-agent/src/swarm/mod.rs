@@ -66,8 +66,9 @@ pub use policy::{
     AgentPermit, FILE_CHANGE_TOOLS, FanOutLimiter, KvFanOutLimiter, RateDecision, RoleRegistry,
     RoleRule, RunningAgents, ScopeContext, SpaceRole, SpaceToolCall, SpawnCache, ToolAction,
     ToolScope, check_user_fan_out, child_tools, clamp_to_role_limits, commenter_may_run,
-    concurrency_refusal, is_read_call, personal_only_reason, resolve_child_tools, spawn_refusal,
-    strip_mutating_tools, unknown_role_message, without_personal_only_tools, writes_withheld,
+    concurrency_refusal, is_read_call, personal_only_reason, personal_source_read,
+    resolve_child_tools, spawn_refusal, strip_mutating_tools, unknown_role_message,
+    without_personal_only_tools, writes_withheld,
 };
 pub use reaper::{
     Activity, CHECK_INTERVAL, ReapResult, WEDGE_INACTIVITY, Workers, reap_orphaned_swarm_nodes,

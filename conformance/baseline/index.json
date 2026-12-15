@@ -207,7 +207,7 @@
   },
   {
    "name": "tasks-native",
-   "tests": 334,
+   "tests": 352,
    "failed": 0,
    "unmatched": 0
   },
@@ -219,7 +219,7 @@
   },
   {
    "name": "knowledge-native",
-   "tests": 126,
+   "tests": 148,
    "failed": 0,
    "unmatched": 0
   },
@@ -243,13 +243,13 @@
   },
   {
    "name": "remote-link",
-   "tests": 5,
+   "tests": 6,
    "failed": 0,
    "unmatched": 0
   },
   {
    "name": "shell-native",
-   "tests": 67,
+   "tests": 88,
    "failed": 0,
    "unmatched": 0
   },
@@ -310,6 +310,30 @@
   {
    "name": "remaining-recording",
    "tests": 289,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "agents-recording",
+   "tests": 225,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "artifacts-recording",
+   "tests": 337,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "settings-leftovers",
+   "tests": 64,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "artifact-engines",
+   "tests": 48,
    "failed": 0,
    "unmatched": 0
   }

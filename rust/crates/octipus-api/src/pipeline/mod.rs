@@ -19,7 +19,7 @@
 
 pub mod audit;
 pub mod auth;
-mod client_ip;
+pub(crate) mod client_ip;
 pub mod guards;
 pub(crate) mod settings;
 pub mod workspace;
@@ -57,6 +57,10 @@ pub struct Native {
     vault: tokio::sync::OnceCell<Arc<VaultKeys>>,
     /// The mounted-skill snapshot and usage ticks (Node's skill registry).
     skills: crate::routes::skill_registry::Registry,
+    /// Set when this front's live document hub owns space notes (`notes`
+    /// and `gateway` dark): their revisions, merge, proposals and deletes
+    /// are served here ([`crate::routes::notes::node_scope`]).
+    pub(crate) space_notes: std::sync::OnceLock<()>,
 }
 
 impl Native {
@@ -74,6 +78,7 @@ impl Native {
             quotas: QuotaCache::default(),
             vault: tokio::sync::OnceCell::new(),
             skills: crate::routes::skill_registry::Registry::default(),
+            space_notes: std::sync::OnceLock::new(),
         }
     }
 
@@ -126,7 +131,8 @@ impl Native {
         // Elysia's loose paths: one trailing slash reaches the same route.
         let route = path.strip_suffix('/').unwrap_or(path);
         if route == "/api/skills/reload-mounted" && status == StatusCode::OK {
-            self.skills.reload(self).await;
+            // A failed rescan keeps the last snapshot, as Node's does.
+            let _ = self.skills.reload(self).await;
         }
         // `setOverride`/`clearOverride` drop the user's entry (admin.ts).
         // ponytail: drops every user's entry, which only refills from the
@@ -245,6 +251,12 @@ impl Reply {
         Self { status: None, body }
     }
 
+    /// The JSON body.
+    #[must_use]
+    pub(crate) fn body(&self) -> &Value {
+        &self.body
+    }
+
     /// `ctx.set.status = status; return body`.
     #[must_use]
     pub fn status(status: StatusCode, body: Value) -> Self {
@@ -257,7 +269,12 @@ impl Reply {
 
 impl IntoResponse for Reply {
     fn into_response(self) -> Response {
-        let mut res = json_response(self.status.unwrap_or(StatusCode::OK), &self.body);
+        // `set.status = 204; return null`: no body, no content type.
+        let mut res = if self.status == Some(StatusCode::NO_CONTENT) && self.body.is_null() {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            json_response(self.status.unwrap_or(StatusCode::OK), &self.body)
+        };
         if let Some(s) = self.status {
             res.extensions_mut().insert(ExplicitStatus(s));
         }
@@ -309,7 +326,25 @@ pub(crate) async fn node_pipeline(
     // A route group keeps some requests with Node; decided before any step.
     let req = match crate::routes::hand_over(native, req).await {
         Ok(req) => req,
-        Err(req) => return crate::proxy_fallback(State(state), req).await,
+        Err(req) => {
+            let handed = if state.is_dark("artifacts") {
+                crate::routes::artifacts::before_handed_update(
+                    &native.db,
+                    req.method(),
+                    req.uri().path(),
+                )
+                .await
+            } else {
+                None
+            };
+            let res = crate::proxy_fallback(State(state.clone()), req).await;
+            if let Some(handed) = handed
+                && res.status().is_success()
+            {
+                crate::routes::artifacts::after_handed_update(&state, &native.db, handed).await;
+            }
+            return res;
+        }
     };
     let started = Instant::now();
     // No snapshot since start: Node answers from the settings it holds.
@@ -397,8 +432,8 @@ async fn before(
         }
     }
     // A route group whose requests in this workspace Node still owns.
-    if crate::routes::notes::node_scope(&facts.path, principal)
-        || crate::routes::tasks::node_scope(&facts.path, principal)
+    if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal)
+        || crate::routes::tasks::node_scope(&facts.method, &facts.path, principal)
         || crate::routes::knowledge::node_scope(&facts.path, principal)
         || crate::routes::cases::node_scope(&facts.path, principal)
         || crate::routes::records::node_scope(&facts.path, principal)

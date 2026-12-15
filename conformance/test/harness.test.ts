@@ -140,6 +140,11 @@ describe('normalize: app-minted ids', () => {
     assert.deepEqual(normalize({ encryption_iv: 'h0Rty7be8eLNScvj' }, ctx), { encryption_iv: '<redacted>' });
   });
 
+  it('labels a webchat channel id whose random hex has no digit', () => {
+    const ctx = { ids: new Map(), replace: [] as Array<[string, string]> };
+    assert.deepEqual(normalize({ channel_id: 'chat-abcdefab', other_id: 'chat-abcdefa' }, ctx), { channel_id: '<id:1>', other_id: 'chat-abcdefa' });
+  });
+
   it('truncated strings compare equal when only volatile digits before the cut differ', () => {
     const long = (ms: number) => `${'x'.repeat(100)} durationMs="${ms}" ${'y'.repeat(60)}`.slice(0, 150) + '…';
     const n = (v: string) => normalize(v, { ids: new Map(), replace: [] });
@@ -294,6 +299,18 @@ describe('normalize: every rule, positive and negative', () => {
     it('symmetric rows that differ only by id compare equal in either order', () => {
       const raw = (x: string, y: string) => ({ t: [{ id: x, v: 1 }, { id: y, v: 1 }], r: [{ ref: x, n: 'a' }, { ref: y, n: 'b' }] });
       assert.deepEqual(norm(raw(S1, S2)).tables, norm(raw(S2, S1)).tables);
+    });
+
+    it('symmetric ids tied across several row classes are numbered the same in every row order (audit_log swap)', () => {
+      // Two deleted notes X, Y each leave a 200 and a 404 audit row; X and Y get the same colour. Numbering tied rows
+      // per class in physical order paired X's 200 row with Y's 404 row in one order and not in another.
+      const X = '33333333-3333-4333-8333-333333333333';
+      const Y = '44444444-4444-4444-8444-444444444444';
+      const row = (note: string, status: number, id: string) => ({ id, path: `/api/notes/${note}`, status });
+      const rows = [row(X, 200, M1), row(Y, 200, M2), row(X, 404, S1), row(Y, 404, S2)];
+      const permutations = (xs: typeof rows): Array<typeof rows> => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+      const outputs = new Set(permutations(rows).map((p) => JSON.stringify(norm({ audit_log: p }).tables)));
+      assert.equal(outputs.size, 1, [...outputs].join('\n'));
     });
 
     it('labels of earlier snapshots are kept, new ids continue the numbering', () => {

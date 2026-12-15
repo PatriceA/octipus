@@ -14,6 +14,8 @@ octipus-core.workspace = true
 # The per-user swarm fan-out window is a `kv_store` rate counter.
 octipus-db.workspace = true
 octipus-models.workspace = true
+# The trajectory recorder's PII sweep (`filterPII`).
+octipus-memory = { path = "../octipus-memory" }
 regex = "1"
 # Scorer `regex` gates are JavaScript RegExps (UTF-16 code units, ECMAScript syntax).
 regress = { version = "0.12.0", features = ["utf16"] }
@@ -28,6 +30,8 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true
+# A timed-out git is killed with its whole process group (checkout children).
+rustix = { version = "1", features = ["process"] }
 uuid.workspace = true
 tracing.workspace = true
 # describeUserRequest names a URL argument by origin and path only (WHATWG URL).

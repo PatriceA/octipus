@@ -8,15 +8,15 @@
 //! supplies as the [`LaneHost`].
 
 use octipus_models::image_lane::{
-    LaneContext, LaneError, LaneHost, generate_with_lane, takes_references,
+    GeneratedImages, LaneContext, LaneError, LaneHost, generate_with_lane, takes_references,
 };
 use octipus_models::images::{
-    ImageAspect, ImageData, MAX_SOURCE_IMAGE_BYTES, image_dimensions, sniff_image_type,
+    EgressCheck, ImageAspect, ImageData, MAX_SOURCE_IMAGE_BYTES, image_dimensions, sniff_image_type,
 };
 use octipus_models::js;
 use serde_json::{Map, Value, json};
 
-use crate::git::js_string;
+use crate::git::{EgressJudge, js_string};
 use crate::paths::is_inside;
 use crate::permissions::{Level, Permission};
 use crate::turn_media::{TurnMediaItem, add_turn_media};
@@ -39,6 +39,7 @@ pub struct ImageGen<H> {
     host: H,
     workspace: WorkspaceConfig,
     handlers: Vec<Handler>,
+    egress: Option<std::sync::Arc<dyn EgressJudge>>,
 }
 
 impl<H: LaneHost> ImageGen<H> {
@@ -65,7 +66,49 @@ impl<H: LaneHost> ImageGen<H> {
             host,
             workspace,
             handlers,
+            egress: None,
         }
+    }
+
+    /// Under the operator's egress policy: an image URL a provider answers
+    /// with is judged on every hop before it is fetched (path `fetch`).
+    #[must_use]
+    pub fn with_egress(mut self, judge: std::sync::Arc<dyn EgressJudge>) -> Self {
+        self.egress = Some(judge);
+        self
+    }
+
+    /// One download hop under the egress policy, if any.
+    fn hop(
+        &self,
+        ctx: &ToolContext,
+        url: &str,
+        resolved: Option<&[std::net::IpAddr]>,
+    ) -> Result<(), String> {
+        self.egress.as_ref().map_or(Ok(()), |judge| {
+            crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, url, resolved)
+        })
+    }
+
+    /// The lane call, with image URLs fetched under the egress policy.
+    async fn draw(
+        &self,
+        prompt: &str,
+        n: u32,
+        aspect: ImageAspect,
+        references: &[ImageData],
+        ctx: &ToolContext,
+    ) -> Result<GeneratedImages, ToolError> {
+        let lane_ctx = lane_context(ctx);
+        let hop = |url: &str, resolved: Option<&[std::net::IpAddr]>| self.hop(ctx, url, resolved);
+        let egress = self.egress.is_some().then_some(EgressCheck(&hop));
+        generate_with_lane(&self.host, prompt, n, aspect, references, &lane_ctx, egress)
+            .await
+            .map_err(|e| match e {
+                // A spend budget refused before anything was drawn: a definite no-op.
+                LaneError::SpendExceeded(m) => ToolError::NotExecuted(m),
+                other => ToolError::Failed(other.message().to_owned()),
+            })
     }
 
     async fn generate(
@@ -119,14 +162,7 @@ impl<H: LaneHost> ImageGen<H> {
         }
         let references = read_references(&fs, &ref_paths)?;
 
-        let lane_ctx = lane_context(ctx);
-        let result = generate_with_lane(&self.host, prompt, n, aspect, &references, &lane_ctx)
-            .await
-            .map_err(|e| match e {
-                // A spend budget refused before anything was drawn: a definite no-op.
-                LaneError::SpendExceeded(m) => ToolError::NotExecuted(m),
-                other => ToolError::Failed(other.message().to_owned()),
-            })?;
+        let result = self.draw(prompt, n, aspect, &references, ctx).await?;
 
         let mut images = Vec::new();
         for (index, image) in result.images.iter().take(n as usize).enumerate() {

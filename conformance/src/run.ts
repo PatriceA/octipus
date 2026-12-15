@@ -12,12 +12,13 @@
  * still the caller's job), CONFORMANCE_KEEP=1 (leave the work dir for inspection).
  */
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareDirs } from './compare.ts';
 import { attachEmbedded, type Database, type DbState, PSQL_ENV, removeStrayContainers, snapshot, startDatabase } from './db.ts';
+import { pinExecutables, SYSTEM_PATH } from './executables.ts';
 import { type FakeProvider, type ProviderScript, startFakeProvider } from './fake-provider.ts';
 import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortRows, sortUnorderedArrays } from './normalize.ts';
 import { beginRecording, endRecording, installRecorder, unrecordedFetch } from './recorder.ts';
@@ -68,7 +69,12 @@ const FIXED_SECRET = (label: string) => Buffer.from(`conformance-${label}`.padEn
 interface Backend { proc: ChildProcess; origin: string; stop(): Promise<void> }
 
 async function startBackend(env: Record<string, string>, logPath: string, port: number, command: string): Promise<Backend> {
-  const proc = spawn('sh', ['-c', command], { cwd: REPO, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // fd 3: lifeline whose write end only this runner holds; scripts/start-rust-front.sh stops its processes on EOF,
+  // so a backend in its own session never outlives a runner killed without running stop() (5d990e53).
+  const proc = spawn('sh', ['-c', command], { cwd: REPO, env, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
+  const lifeline = proc.stdio[3] as Socket;
+  lifeline.unref();
+  proc.once('exit', () => lifeline.destroy());
   const log = createWriteStream(logPath);
   proc.stdout?.pipe(log);
   proc.stderr?.pipe(log);
@@ -97,7 +103,9 @@ async function startBackend(env: Record<string, string>, logPath: string, port: 
  * After model activity, or any request to `/api/skills` (`GET /api/skills/:id` queues a usage tick,
  * src/api/routes/skills.ts), the window must outlast the backend's slowest debounced writer (the skill usage
  * tracker flushes 5 s later, src/skills/usage-tracker.ts), hence 6 s then and 1.5 s otherwise; a shorter
- * window lets the tick land in whichever later scenario happens to be settling.
+ * window lets the tick land in whichever later scenario happens to be settling. Note and task requests get the
+ * long window too: a note save, a task-created note and a to-do sync defer the note re-index by
+ * INDEX_DEBOUNCE_MS = 5 s (src/core/knowledge/notes.ts scheduleReindex), which then writes index_backlog rows.
  */
 async function settle(db: Database, ctx: NormalizeContext, provider: FakeProvider, previous: DbState | undefined, quietMs: number): Promise<DbState> {
   const sig = (s: DbState) => Object.entries(s.tables).map(([t, v]) => `${t}:${v.sha}`).join(',');
@@ -145,13 +153,18 @@ export const peerReplace: Array<[string, string]> = [];
  * running stack alone.
  */
 export async function startStack(label: string, extraEnv: Record<string, string> | ((port: number) => Record<string, string>) = {}, peer = false): Promise<Stack> {
+  // Node's `mcp` capability probe checks this file at boot; the baseline was recorded with it present, so without it
+  // every recording's `capabilities` digest differs (docs/handoffs/c3815e7e.md). Fail here instead of as a false drift.
+  if (!existsSync(join(REPO, 'mcp-server', 'dist', 'index.js'))) {
+    throw new Error('mcp-server/dist/index.js is missing: run `npm ci --ignore-scripts && npm run build` in mcp-server/ before recording');
+  }
   const command = peer ? NODE_START : startCommand();
   const work = join(tmpdir(), `octipus-${label}-${peer ? 'peer' : target}`);
   rmSync(work, { recursive: true, force: true });
-  for (const d of ['home', 'workspace', 'data', 'documents', 'bin']) mkdirSync(join(work, d), { recursive: true });
-  // PATH holds node and the system dirs only: agent CLIs installed for the user (claude, codex, …) would
-  // otherwise be detected by the backend and make the recording depend on the workstation.
-  symlinkSync(process.execPath, join(work, 'bin', 'node'));
+  for (const d of ['home', 'workspace', 'data', 'documents']) mkdirSync(join(work, d), { recursive: true });
+  // A fixed set of executables, so neither agent CLIs installed for the user (claude, codex, …) nor any other
+  // host program makes the recording depend on the workstation (executables.ts).
+  const executables = pinExecutables(work, SYSTEM_PATH, process.execPath);
   writeFileSync(join(work, 'empty.env'), '');
 
   // A run killed before its cleanup (SIGKILL, crash in startup) leaves its labelled database behind.
@@ -173,7 +186,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
     if (!ownDb) db = await startDatabase(`octipus-${label}-${peer ? 'peer' : target}-${process.pid}`);
     const port = await freePort();
     const env: Record<string, string> = {
-      PATH: `${join(work, 'bin')}:/usr/local/bin:/usr/bin:/bin`,
+      ...executables,
       LANG: 'C.UTF-8',
       TZ: 'UTC',
       HOME: join(work, 'home'),
@@ -227,7 +240,26 @@ export async function startStack(label: string, extraEnv: Record<string, string>
   }
 }
 
+/**
+ * Node's static `ollama` capability probe (src/capabilities/service.ts) fetches this URL at boot with a 2 s timeout.
+ * The baseline was recorded with the host's Ollama reachable; when it is not, the row reads `available: false`,
+ * `reason: "fetch failed"` and every recording's `capabilities` digest differs (docs/handoffs/c3815e7e.md).
+ * ponytail: checks reachability once per run; a probe slower than 2 s inside the backend can still flip the row.
+ */
+export async function requireOllama(url = 'http://localhost:11434/api/tags'): Promise<void> {
+  let detail: string;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
+    if (res.status < 500) return;
+    detail = `HTTP ${res.status}`;
+  } catch (err) {
+    detail = (err as Error).message;
+  }
+  throw new Error(`Ollama at ${url} is unreachable (${detail}): the baseline's capabilities rows need it running before recording`);
+}
+
 export async function record(outDir: string): Promise<{ failedScenarios: string[] }> {
+  await requireOllama();
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
 
@@ -292,7 +324,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
       // RULES.unorderedArrays response arrays are sorted. DB ids stay numbered: normalizeTables orders them canonically.
       afterConcurrent ||= Boolean(sc.concurrent);
       const ctx: NormalizeContext = { ids: sc.concurrent ? undefined : new Map(), replace: [...peerReplace, ...replace], afterConcurrent };
-      const debounced = provider.log.length > 0 || rec.http.some((p) => p.path.startsWith('/api/skills'));
+      const debounced = provider.log.length > 0 || rec.http.some((p) => /^\/api\/skills|\/(notes|tasks)(\/|\?|$)/.test(p.path));
       const dbSnap = await settle(db, ctx, provider, previous, debounced ? 6000 : 1500);
       previous = dbSnap;
       endRecording();

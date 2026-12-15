@@ -68,5 +68,6 @@ try {
   await closeStorage();
   await closeDb();
 }
-console.log(JSON.stringify(answers));
+// A piped stdout write is async: wait for it before process.exit truncates it.
+await new Promise((resolve) => process.stdout.write(`${JSON.stringify(answers)}\n`, resolve));
 process.exit(0);

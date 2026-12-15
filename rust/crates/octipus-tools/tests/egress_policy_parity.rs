@@ -32,7 +32,7 @@ use octipus_tools::egress_policy::{
     EgressPolicy, EgressSubject, PolicyJudge, canonical_address, canonical_host, evaluate_egress,
 };
 use octipus_tools::git::{EgressJudge, EgressTarget};
-use octipus_tools::{Git, ToolContext, ToolError, call};
+use octipus_tools::{Git, ToolContext, ToolError, call, egress_role_chain};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -473,6 +473,30 @@ fn rust_matches_node() {
     );
 }
 
+#[test]
+fn spawn_role_metadata_keeps_order_and_drops_only_non_strings() {
+    for value in [
+        Value::Null,
+        json!(false),
+        json!(7),
+        json!("operator"),
+        json!({}),
+    ] {
+        let metadata = json!({ "egressRoleChain": value });
+        assert!(egress_role_chain(metadata.as_object().unwrap()).is_empty());
+    }
+    assert!(egress_role_chain(&serde_json::Map::new()).is_empty());
+    let metadata = json!({
+        "egressRoleChain": ["root", null, "worker", 1, false, {}, [], "root", "", "审阅者"]
+    });
+    assert_eq!(
+        egress_role_chain(metadata.as_object().unwrap()),
+        ["root", "worker", "root", "", "审阅者"]
+    );
+    // Parsing one context must not retain roles from an earlier context.
+    assert!(egress_role_chain(json!({ "egressRoleChain": [] }).as_object().unwrap()).is_empty());
+}
+
 /// The crate alone against the recorded fixture (survives phase 6).
 #[test]
 fn rust_matches_the_recorded_fixture() {
@@ -623,6 +647,13 @@ fn refusals() -> Vec<Value> {
         json!({ "policy": deny_host, "subject": subject, "url": "git://x.example/r" }),
         json!({ "policy": deny_range, "subject": subject, "url": "ssh://git@resolves.example:2222/r", "resolved": ["203.0.113.4"] }),
         json!({ "policy": deny_range, "subject": { "tool": "git" }, "url": "https://203.0.113.9/r.git" }),
+        // An ancestor's role refuses what the agent's own role allows
+        // (`egressRoleChain`, item 7f62d278).
+        json!({
+            "policy": { "roles": { "general": { "rules": [{ "action": "deny", "host": "chain.example" }] } } },
+            "subject": { "tool": "git", "role": "coding", "roles": ["general"], "userId": USER, "sessionId": SESSION },
+            "url": "https://chain.example/r.git",
+        }),
     ]
 }
 
@@ -679,6 +710,16 @@ async fn a_refusal_writes_the_audit_row_node_writes() {
             user_id: s["userId"].as_str().unwrap_or_default().into(),
             session_id: s["sessionId"].as_str().unwrap_or_default().into(),
             role: s["role"].as_str().unwrap_or_default().into(),
+            egress_role_chain: s
+                .as_object()
+                .map(|o| {
+                    let metadata = Map::from_iter([(
+                        "egressRoleChain".to_owned(),
+                        o.get("roles").cloned().unwrap_or_default(),
+                    )]);
+                    egress_role_chain(&metadata)
+                })
+                .unwrap_or_default(),
             ..ToolContext::default()
         };
         let mut args = Map::new();
@@ -696,7 +737,49 @@ async fn a_refusal_writes_the_audit_row_node_writes() {
     }
     assert_eq!(Value::Array(rust_messages), node_messages);
     let want = node_rows.len();
-    assert_eq!(want, 4, "Node wrote one row per refusal: {node_rows:?}");
+    assert_eq!(want, 5, "Node wrote one row per refusal: {node_rows:?}");
     let rust_rows = wait_for_rows(&db, want).await;
     assert_eq!(rust_rows, node_rows);
+}
+
+/// Intentional deviation (known-issue candidate, item 6fac04c9): a tool call
+/// over `/api/tools` has the session id `''`. Node passes it on as the audit
+/// row's `session_id` (`'' ?? null`), the uuid insert fails and the refusal
+/// is lost from the audit log; Rust writes the row with no session. This is
+/// why the `shell-native` scenario refuses through the private-address guard
+/// (no audit row on either side), not through a policy deny.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_session_refusal_is_audited_where_node_loses_it() {
+    let (_pg, url, db) = common::start_pg().await;
+    let refusal = json!({
+        "policy": { "rules": [{ "action": "deny", "host": "denied.example" }] },
+        "subject": { "tool": "git", "userId": USER, "sessionId": "" },
+        "url": "https://denied.example/r.git",
+    });
+    let node_messages = peer("audit", &json!([refusal.clone()]), Some(&url));
+    assert!(
+        audit_rows(&db).await.is_empty(),
+        "Node now audits an empty-session refusal: drop this deviation"
+    );
+
+    let policy: EgressPolicy = serde_json::from_value(refusal["policy"].clone()).unwrap();
+    let judge = PolicyJudge::active(policy, "git", "git", Some(db.clone())).unwrap();
+    let ctx = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = Map::new();
+    args.insert("url".into(), refusal["url"].clone());
+    args.insert("path".into(), json!(dir.path().join("c").to_string_lossy()));
+    let answer = match call(&Git::with_egress(Arc::new(judge)), "clone", &args, &ctx) {
+        Err(ToolError::Failed(m) | ToolError::NotExecuted(m)) => json!(m),
+        other => panic!("not refused: {other:?}"),
+    };
+    assert_eq!(json!([answer]), node_messages);
+    let rows = wait_for_rows(&db, 1).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["sessionId"], Value::Null);
+    assert_eq!(rows[0]["resourceId"], "denied.example:443");
+    assert_eq!(rows[0]["userId"], USER);
 }

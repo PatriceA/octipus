@@ -431,7 +431,7 @@ async fn websocket_frames_subprotocol_cookies_and_close_codes_pass_through() {
     };
 
     // Upstream-initiated close with an application code.
-    let (mut ws, res) = within("ws handshake", connect("session_token=abc"))
+    let (mut ws, res) = within("ws handshake", Box::pin(connect("session_token=abc")))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::SWITCHING_PROTOCOLS);
@@ -453,7 +453,7 @@ async fn websocket_frames_subprotocol_cookies_and_close_codes_pass_through() {
     assert_eq!(frame.reason.as_str(), "not hosting");
 
     // Client-initiated close reaches the upstream with code and reason.
-    let (mut ws, _) = within("ws handshake", connect("session_token=def"))
+    let (mut ws, _) = within("ws handshake", Box::pin(connect("session_token=def")))
         .await
         .unwrap();
     assert_eq!(next(&mut ws).await, Message::text("session_token=def"));
@@ -476,7 +476,9 @@ async fn refused_upgrade_answer_is_relayed_as_is() {
     let addr = setup(Fake::default(), None).await;
     let err = within(
         "refused handshake",
-        tokio_tungstenite::connect_async(format!("ws://{addr}/federation")),
+        Box::pin(tokio_tungstenite::connect_async(format!(
+            "ws://{addr}/federation"
+        ))),
     )
     .await
     .unwrap_err();

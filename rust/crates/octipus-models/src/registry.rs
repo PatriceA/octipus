@@ -121,7 +121,7 @@ impl ModelConfigRow {
 }
 
 /// `/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i`.
-fn is_uuid(s: &str) -> bool {
+pub(crate) fn is_uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -364,6 +364,42 @@ impl ModelRegistry {
             .await
     }
 
+    /// `getModelsForUser(userId)`: every row `user` may pick — install rows
+    /// system-wide or in one of their orgs, and their own — enabled first, by
+    /// priority, then name; extension rows after them by name. Only their own
+    /// rows when the install's models are not for them.
+    ///
+    /// # Errors
+    /// Database failure (also a `user` that is not a uuid, as in Node).
+    pub async fn get_models_for_user(
+        &self,
+        user: &str,
+    ) -> Result<Vec<ModelConfigRow>, sqlx::Error> {
+        if !self.may_use_install_models(Some(user)).await? {
+            return self.get_personal_models(user).await;
+        }
+        let mut rows = self
+            .many(
+                "(owner_user_id IS NULL AND (org_id IS NULL OR org_id IN
+                    (SELECT org_id FROM org_members WHERE user_id = $1::uuid)))
+                 OR owner_user_id = $1::uuid
+                 ORDER BY is_enabled DESC, priority DESC, name",
+                &[user],
+            )
+            .await?;
+        // ponytail: byte order where Node uses `localeCompare`; differs only for mixed-case extension names.
+        let mut ext: Vec<_> = self
+            .extensions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        ext.sort_by(|a, b| a.name.cmp(&b.name));
+        rows.extend(ext);
+        Ok(rows)
+    }
+
     /// `getModelVisibleTo(name, userId)`: the row named `name` (any state)
     /// when `user` may see it.
     ///
@@ -513,7 +549,14 @@ impl ModelRegistry {
     /// and every topic key (a cached topic row carries the changed flags).
     /// Node's in-process `notifyCapabilitiesChanged` has no cross-process
     /// equivalent yet.
-    async fn invalidate_node_cache(&self, name: &str, model_id: &str) -> Result<(), sqlx::Error> {
+    ///
+    /// # Errors
+    /// A `kv_store` delete failing.
+    pub async fn invalidate_node_cache(
+        &self,
+        name: &str,
+        model_id: &str,
+    ) -> Result<(), sqlx::Error> {
         for key in [
             format!("model:{name}"),
             format!("model:mid:{model_id}"),

@@ -1,0 +1,13 @@
+.git
+**/node_modules
+rust/target
+web/dist
+web/.next
+mcp-server/dist
+dist
+coverage
+*.log
+.env
+.env.*
+.claude
+conformance/runs

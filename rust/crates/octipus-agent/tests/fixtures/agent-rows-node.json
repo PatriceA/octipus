@@ -1,0 +1,188 @@
+{
+  "agent_events": [
+    {
+      "agent_id": "<hex>",
+      "created_at": "<time>",
+      "data": {
+        "iteration": 1,
+        "type": "iteration_update"
+      },
+      "run_id": "run_<uuid:219>",
+      "session_id": "<uuid:220>",
+      "type": "thought",
+      "user_id": "<uuid:130>",
+      "workspace_id": "<uuid:135>"
+    },
+    {
+      "agent_id": "<hex>",
+      "created_at": "<time>",
+      "data": {
+        "messageCount": 3,
+        "model": "fake-model"
+      },
+      "run_id": "run_<uuid:219>",
+      "session_id": "<uuid:220>",
+      "type": "thought",
+      "user_id": "<uuid:130>",
+      "workspace_id": "<uuid:135>"
+    },
+    {
+      "agent_id": "<hex>",
+      "created_at": "<time>",
+      "data": {
+        "result": "Conformance fake reply."
+      },
+      "run_id": "run_<uuid:219>",
+      "session_id": "<uuid:220>",
+      "type": "complete",
+      "user_id": "<uuid:130>",
+      "workspace_id": "<uuid:135>"
+    },
+    {
+      "agent_id": "<hex>",
+      "created_at": "<time>",
+      "data": {
+        "status": "completed"
+      },
+      "run_id": "run_<uuid:219>",
+      "session_id": "<uuid:220>",
+      "type": "status_change",
+      "user_id": "<uuid:130>",
+      "workspace_id": "<uuid:135>"
+    },
+    {
+      "agent_id": "<hex>",
+      "created_at": "<time>",
+      "data": {
+        "status": "running"
+      },
+      "run_id": "run_<uuid:219>",
+      "session_id": "<uuid:220>",
+      "type": "status_change",
+      "user_id": "<uuid:130>",
+      "workspace_id": "<uuid:135>"
+    },
+    {
+      "agent_id": "<hex>",
+      "created_at": "<time>",
+      "data": {
+        "text": "Conformance fake reply.",
+        "truncated": false
+      },
+      "run_id": "run_<uuid:219>",
+      "session_id": "<uuid:220>",
+      "type": "thought",
+      "user_id": "<uuid:130>",
+      "workspace_id": "<uuid:135>"
+    }
+  ],
+  "agents": [
+    {
+      "billable_tokens": 125,
+      "completed_at": "<time>",
+      "created_at": "<time>",
+      "duration_ms": "<num>",
+      "error": null,
+      "funding": "own",
+      "id": "<hex>",
+      "iterations": 1,
+      "metadata": {
+        "modelName": "custom-openai fake-model",
+        "root": true
+      },
+      "model": "fake-model",
+      "origin": {
+        "channel": "webchat",
+        "source": "chat"
+      },
+      "parent_agent_id": null,
+      "role": "general",
+      "session_id": "<uuid:220>",
+      "source": "chat",
+      "status": "completed",
+      "swarm_node_id": null,
+      "tool_calls": [],
+      "topic": "everyday",
+      "total_tokens": 125,
+      "user_id": "<uuid:130>",
+      "workspace_id": "<uuid:135>"
+    }
+  ],
+  "audit_log": [
+    {
+      "action": "agent_completed",
+      "channel_type": null,
+      "created_at": "<time>",
+      "details": {
+        "duration": "<num>",
+        "durationMs": "<num>",
+        "iterations": 1,
+        "model": "fake-model",
+        "role": "general",
+        "totalTokensUsed": "<redacted>"
+      },
+      "id": "<uuid:221>",
+      "ip_address": null,
+      "resource_id": "<hex>",
+      "resource_type": "agent",
+      "session_id": "<uuid:220>",
+      "user_agent": null,
+      "user_id": "<uuid:130>",
+      "workspace_id": null
+    },
+    {
+      "action": "agent_spawned",
+      "channel_type": null,
+      "created_at": "<time>",
+      "details": {
+        "topic": "everyday"
+      },
+      "id": "<uuid:222>",
+      "ip_address": null,
+      "resource_id": "<hex>",
+      "resource_type": "agent",
+      "session_id": "<uuid:220>",
+      "user_agent": null,
+      "user_id": "<uuid:130>",
+      "workspace_id": null
+    }
+  ],
+  "note": "Node's rows of the gateway-ws chat.send turn (session <uuid:220>), copied from conformance/baseline/25-gateway-ws.json (db snapshot, normalized there). tests/agent_persist_pg.rs keeps this copy in step with the baseline while it exists.",
+  "session": "<uuid:220>",
+  "session_context": {
+    "activeAgentId": "<hex>",
+    "currentTopic": "everyday"
+  },
+  "swarm_nodes": [
+    {
+      "brief_hash": "<redacted>",
+      "cache_hits": 0,
+      "collected_at": null,
+      "completed_at": "<time>",
+      "created_at": "<time>",
+      "depth": 0,
+      "error": null,
+      "expert_id": null,
+      "fan_out_cap": 6,
+      "fan_out_used": 0,
+      "id": "<hex>",
+      "kind": "root",
+      "model": "fake-model",
+      "parent_node_id": null,
+      "planned": false,
+      "result": null,
+      "role": "general",
+      "root_session_id": "<uuid:220>",
+      "spawn_mode": "await",
+      "status": "completed",
+      "subtopic": null,
+      "task_brief_preview": "Reply with just the word \"ok\".",
+      "token_cap": "<redacted>",
+      "tokens_used": "<redacted>",
+      "topic_path": "root",
+      "user_id": null,
+      "wall_clock_cap_ms": "<num>",
+      "workspace_id": null
+    }
+  ]
+}

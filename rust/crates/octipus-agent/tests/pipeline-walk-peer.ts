@@ -52,6 +52,15 @@ interface Scenario {
   writeAt?: Record<string, number[]>;
   /** `agent.evidenceHooks` for this scenario; `$PROJECT` is its dev-mode project directory. */
   evidenceHooks?: Array<{ name: string; command: string; root: string }>;
+  /** `security.executionEnvironments` while this scenario runs. */
+  environments?: unknown[];
+  /** Merged into the session's context while this scenario runs. */
+  sessionContext?: Record<string, unknown>;
+  /** The run's `context.workspaceId`. */
+  workspaceId?: string;
+  /** SQL run before the scenario starts and after it ends. */
+  setupSql?: string;
+  teardownSql?: string;
 }
 interface Call { stage: string; item: string | null; feedback: boolean; contract: boolean; repair: boolean; decision: boolean; correction: boolean; recheck: boolean; verify: boolean; readOnly: boolean; coordinator: boolean; hooks: boolean; hookRepair: boolean }
 
@@ -70,6 +79,7 @@ try {
   const { WorkerInterruptedError } = await import('@/core/interruption');
   const { getConfig } = await import('@/config/index');
   const agentConfig = getConfig().agent as { evidenceHooks?: unknown[] };
+  const securityConfig = getConfig().security as { executionEnvironments?: unknown[] };
   const manager = new PipelineManager();
   const service = getAgentService() as unknown as Record<string, unknown>;
   (actionRecovery as unknown as Record<string, unknown>).reviewPipeline = async () => {};
@@ -165,11 +175,16 @@ try {
       await executeRaw(`UPDATE sessions SET context = COALESCE(context, '{}'::jsonb)
         || jsonb_build_object('devMode', true, 'projectPath', '${project.replace(/'/g, "''")}') WHERE id = '${input.sessionId}'`);
     }
+    if (s.setupSql) await executeRaw(s.setupSql);
+    if (s.sessionContext) await executeRaw(`UPDATE sessions SET context = COALESCE(context, '{}'::jsonb)
+      || '${JSON.stringify(s.sessionContext).replace(/'/g, "''")}'::jsonb WHERE id = '${input.sessionId}'`);
+    securityConfig.executionEnvironments = s.environments ?? [];
     const dir = project ?? '';
     agentConfig.evidenceHooks = (s.evidenceHooks ?? []).map(hook => ({ name: hook.name,
       command: hook.command.replaceAll('$PROJECT', dir), root: hook.root.replaceAll('$PROJECT', dir) }));
     const context = { userId: input.userId, sessionId: input.sessionId, agentId: 'orch-parity',
-      ...(s.attended === undefined ? {} : { attended: s.attended }) };
+      ...(s.attended === undefined ? {} : { attended: s.attended }), ...(s.workspaceId ? { workspaceId: s.workspaceId } : {}),
+      ...(s.sessionContext ? { metadata: s.sessionContext } : {}) };
     const { pipelineId } = await manager.createAndRun('orch-parity', input.sessionId, input.userId, s.name, s.template, `parity ${s.name}`,
       context as never);
     // What each run (the first and every resume) left saved, before the next.
@@ -189,6 +204,9 @@ try {
       await snapshot();
     }
     agentConfig.evidenceHooks = [];
+    securityConfig.executionEnvironments = [];
+    if (s.sessionContext) await executeRaw(`UPDATE sessions SET context = context - ${Object.keys(s.sessionContext).map(k => `'${k}'`).join(' - ')} WHERE id = '${input.sessionId}'`);
+    if (s.teardownSql) await executeRaw(s.teardownSql);
     if (project) {
       await executeRaw(`UPDATE sessions SET context = context - 'devMode' - 'projectPath' WHERE id = '${input.sessionId}'`);
       await rm(project, { recursive: true, force: true });

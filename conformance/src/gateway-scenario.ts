@@ -310,6 +310,10 @@ export async function testGatewayNative(runner: TestRunner, client: APIClient): 
     await b.waitFor((f) => f.type === 'doc.status', 5_000);
 
     b.send({ type: 'doc.leave', noteId: GW_NOTE });
+    // b's leave and a's awareness travel on two sockets: without this barrier the server could read a's frame
+    // first and relay it to b, an extra doc.awareness in b's frames (b30540e6). Node handles b's frames in
+    // order, so b's pong comes after its leave; ping/pong are not compared.
+    await settle(b);
     a.send({ type: 'doc.awareness', noteId: GW_NOTE, update: awarenessUpdate(doc.clientID, 2, { cursor: { anchor: 4 } }) });
     await settle(b);
     const removed = await send('DELETE', `/notes/${GW_NOTE}`, undefined, space);

@@ -322,7 +322,7 @@ async fn system_secret(db: &PgPool, env: &Env, name: &str) -> Option<String> {
 /// V8's `JSON.parse` message for what `response.json()` rejects.
 // ponytail: exact for an empty body and a body whose first token is not
 // JSON (an HTML or text error page); otherwise serde_json's wording.
-fn json_parse_error(text: &str, err: &serde_json::Error) -> String {
+pub(crate) fn json_parse_error(text: &str, err: &serde_json::Error) -> String {
     let rest = text.trim_start_matches([' ', '\t', '\n', '\r']);
     let Some(c) = rest.chars().next() else {
         return "Unexpected end of JSON input".into();

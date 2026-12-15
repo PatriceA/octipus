@@ -55,6 +55,10 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         SEQ.fetch_add(1, Ordering::Relaxed)
     );
     let reaper = Reaper::arm(&name);
+    let lane = std::env::var("OCTIPUS_LANE_ID").map_or_else(
+        |_| "octipus-rust-test=1".to_owned(),
+        |lane| format!("octipus.lane={lane}"),
+    );
     docker(&[
         "run",
         "-d",
@@ -62,6 +66,8 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         &name,
         "--label",
         "octipus-rust-test=1",
+        "--label",
+        &lane,
         "-e",
         &format!("POSTGRES_PASSWORD={PASSWORD}"),
         "-e",
@@ -81,7 +87,9 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         .unwrap()
         .to_owned();
     let url = format!("postgres://postgres:{PASSWORD}@127.0.0.1:{port}/octipus");
-    let deadline = Instant::now() + Duration::from_mins(1);
+    // Three minutes: a full gate beside other lanes' gates (load average
+    // above 100) has kept a fresh container from answering for over 60 s.
+    let deadline = Instant::now() + Duration::from_mins(3);
     let pool = loop {
         let ready = Command::new("docker")
             .args([
@@ -100,7 +108,7 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         if ready && let Ok(pool) = PgPool::connect(&url).await {
             break pool;
         }
-        assert!(Instant::now() < deadline, "Postgres not ready in 60 s");
+        assert!(Instant::now() < deadline, "Postgres not ready in 180 s");
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
     let migrations = octipus_db::read_migrations(&repo().join("src/db/migrations")).unwrap();
@@ -125,17 +133,39 @@ impl Node {
     }
 
     /// [`Node::start`] with extra environment variables.
+    ///
+    /// The port is picked free and released before Node binds it, so another
+    /// process can take it in between (1f52a043). Only that collision, Node
+    /// exiting with `EADDRINUSE` on its own port, restarts on a fresh port;
+    /// any other early exit fails the test with Node's log.
     pub fn start_with(url: &str, workers: Option<&str>, extra: &[(&str, &str)]) -> Self {
+        for _ in 0..3 {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            match Self::spawn_on(port, url, workers, extra) {
+                Ok(node) => return node,
+                Err(log) => eprintln!("Node lost its port to another process, restarting:\n{log}"),
+            }
+        }
+        panic!("Node lost its listen port three times in a row");
+    }
+
+    /// One start on `port`; `Err(log)` only when Node exited on `EADDRINUSE`
+    /// for that port.
+    pub fn spawn_on(
+        port: u16,
+        url: &str,
+        workers: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Result<Self, String> {
         let work = tempfile::tempdir().unwrap();
         for d in ["home", "workspace", "data", "documents"] {
             std::fs::create_dir_all(work.path().join(d)).unwrap();
         }
         std::fs::write(work.path().join("empty.env"), "").unwrap();
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let log = work.path().join("node.log");
         let out = std::fs::File::create(&log).unwrap();
         let root = repo();
@@ -187,12 +217,22 @@ impl Node {
             _work: work,
         };
         let deadline = Instant::now() + Duration::from_mins(3);
-        while node.get("/api/health/ready") != Some(200) {
-            assert!(
-                node.child.try_wait().unwrap().is_none(),
-                "Node exited early:\n{}",
-                node.log_text()
-            );
+        // Probe only once Node says it listens: until then the port may
+        // belong to another test's server, which a probe would pollute
+        // (a fake Graph server logged this harness's /api/health/ready).
+        while !node.log_text().contains("API server started")
+            || node.get("/api/health/ready") != Some(200)
+        {
+            if node.child.try_wait().unwrap().is_some() {
+                let log = node.log_text();
+                assert!(
+                    log.contains(&format!(
+                        "EADDRINUSE: address already in use 127.0.0.1:{port}"
+                    )),
+                    "Node exited early:\n{log}"
+                );
+                return Err(log);
+            }
             assert!(
                 Instant::now() < deadline,
                 "Node not ready in 180 s:\n{}",
@@ -200,7 +240,7 @@ impl Node {
             );
             std::thread::sleep(Duration::from_millis(500));
         }
-        node
+        Ok(node)
     }
 
     pub fn get(&self, path: &str) -> Option<u16> {
@@ -255,8 +295,12 @@ impl PublicNet {
                 std::process::id()
             );
             let gateway = format!("11.222.{octet}.1");
-            let out = Command::new("docker")
-                .args(["network", "create", "--label", "octipus-rust-test=1"])
+            let mut create = Command::new("docker");
+            create.args(["network", "create", "--label", "octipus-rust-test=1"]);
+            if let Ok(lane) = std::env::var("OCTIPUS_LANE_ID") {
+                create.args(["--label", &format!("octipus.lane={lane}")]);
+            }
+            let out = create
                 .args(["--subnet", &format!("11.222.{octet}.0/24")])
                 .args(["--gateway", &gateway, &name])
                 .output()

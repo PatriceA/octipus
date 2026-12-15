@@ -9,7 +9,8 @@
 //! and taken again only when `POST /api/skills/reload-mounted` succeeds. That
 //! route stays with Node, which reloads its own snapshot; the front reloads
 //! its copy after Node's 200 (`Native::after_node_write`), so both processes
-//! serve the same files.
+//! serve the same files. Behind the dark switch (`skills`) the front answers
+//! the route itself and only its own snapshot is taken again.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -171,11 +172,13 @@ impl Registry {
         s
     }
 
-    /// `reloadExternal` after Node's: a failed rescan keeps the last snapshot.
-    pub(crate) async fn reload(&self, native: &Native) {
-        if let Some(s) = load_off_thread(native).await {
-            *self.snapshot.write().await = Some(Arc::new(s));
-        }
+    /// `reloadExternal`: a failed rescan keeps the last snapshot (false).
+    pub(crate) async fn reload(&self, native: &Native) -> bool {
+        let Some(s) = load_off_thread(native).await else {
+            return false;
+        };
+        *self.snapshot.write().await = Some(Arc::new(s));
+        true
     }
 
     /// `recordSkillUsage`.

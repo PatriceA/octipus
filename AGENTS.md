@@ -22,7 +22,7 @@ A foreground shell runner that kills its command at a time limit (SIGKILL, exit 
 - `scripts/gate-run.sh stop <id>` interrupts the run, kills its processes and removes its containers, networks and volumes. On a completed run whose cleanup failed, `stop` retries the Docker removal and exits 1 while it still fails.
 - Output and result are in `rust/target/gate-runs/<id>/`: `log` (stdout and stderr), `state`, `exit` (the command's own code), `cleanup` (`ok` or `failed`, kept apart from `exit`; `status` shows it), `cleanup.log`.
 
-Cleanup touches only the run's own session and the containers its `docker` shim labelled `octipus-gate-run=<id>`, never another run's. `scripts/gate-run.test.sh` checks success, failure, interruption, a killed supervisor and two concurrent runs.
+Cleanup touches only the run's own session and the containers its `docker` shim labelled `octipus-gate-run=<id>`, never another run's. The shim runs each `docker create`/`network create`/`volume create`/detached `run` in its own session under a shared lock on `creates.lock`; cleanup takes that lock exclusively, so `cleanup=ok` is written only after every in-flight create returned and the final inventory was empty (`GATE_CLEANUP_CREATE_WAIT`, default 120 s, else `failed` and `stop` retries). `scripts/gate-run.test.sh` checks success, failure, interruption, a killed supervisor and two concurrent runs.
 
 ### Run the full suite once per item state, not once per stage (D11)
 
@@ -32,6 +32,10 @@ Cleanup touches only the run's own session and the containers its `docker` shim 
 - The pipeline's post-merge gate still runs the full suite on the merged tree, so nothing merges unchecked.
 
 Conformance gates run from `conformance/`: `npm test`, `npm run lint`, `npm run typecheck`, `npm run coverage`.
+
+## Dark socket switch: `OCTIPUS_RUST_DARK_GROUPS`
+
+`octipus-api` serves the socket groups named in `OCTIPUS_RUST_DARK_GROUPS` (comma list, default empty) natively, without touching `native-routes.json`: `gateway` mounts `/gateway`, `ws` mounts `/ws/browser-bridge` (module `rust/crates/octipus-api/src/gateway/`). Unset, both stay proxied to Node. A dark group needs the native database; a non-upgrade request, or a configured artifact host, still goes to Node. Parity tests: `tests/gateway_protocol_parity.rs` (all 26 c2s shapes against zod), `tests/gateway_socket_parity.rs` (auth, budget, rate limit, subscriptions against Node's `GatewayHub`), `tests/gateway_ws.rs` (replays `conformance/baseline/25-gateway-ws.json` over real sockets). Re-record their fixtures with `RECORD_GATEWAY_PROTOCOL_FIXTURE=1` / `RECORD_GATEWAY_SOCKET_FIXTURE=1` only when the Node side changes.
 
 ## Pipeline walker: serial and lane paths
 

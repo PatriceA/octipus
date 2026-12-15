@@ -1,0 +1,2200 @@
+//! `/api/pipelines/*`, dark (3j-3b-6b): src/api/routes/pipelines.ts over the
+//! pipeline tables, with the pipeline manager effects these routes trigger
+//! (`pause`, `stop`, the plan's work-plan mirror and the run log).
+//!
+//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `pipelines`; the joint
+//! cutover (c9764a53) lists them in `native-routes.json`.
+//!
+//! The walker stays Node's: a request that would start, resume or abort a
+//! walk is handed to Node before the pipeline runs ([`to_node`]), so the
+//! process that walks a run is the one that starts and stops it:
+//! - `POST /api/pipelines` once its body is valid, a template of that name
+//!   exists and its session (if named) exists;
+//! - `POST /{id}/resume` on a run that is not live, at an existing checkpoint;
+//! - `POST /{id}/stop` on a live run (`running`, `awaiting_approval`);
+//! - `PUT /{id}/permission-profile` with a valid profile (the repository
+//!   checks need the session's file system, `WorkspaceFS.forSession`).
+//!
+//! Every refusal those routes give before that point is answered here.
+
+use std::sync::{Arc, LazyLock};
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::routing::{MethodRouter, get, patch, post};
+use octipus_agent::pipeline_lanes::{check_dependencies, normalize_touches};
+use octipus_agent::pipeline_stops::pipeline_budget;
+use octipus_agent::pipeline_walk::{NodeRow, PlanItem, StopActor, request_pause, stop_pipeline};
+use octipus_agent::work_plan::sync_work_plan;
+use octipus_artifacts::repository::assert_no_credential_templates;
+use octipus_models::js;
+use octipus_tools::plan::normalize_acceptance;
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
+
+use super::spaces::{Out, Refusal, Sp, done, iso, object};
+use crate::AppState;
+use crate::pipeline::workspace::is_uuid;
+use crate::pipeline::{Failure, Principal, Reply, Workspace};
+
+/// `TOKEN_BUDGET_DEFAULTS.pipeline`.
+const DEFAULT_TOKEN_BUDGET: f64 = 10_000_000.0;
+
+pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
+    vec![
+        ("/api/pipelines", get(list).post(create)),
+        ("/api/pipelines/types", get(types)),
+        (
+            "/api/pipelines/templates",
+            get(templates).post(create_template),
+        ),
+        ("/api/pipelines/templates/import", post(import_template)),
+        (
+            "/api/pipelines/templates/{id}",
+            axum::routing::put(update_template).delete(delete_template),
+        ),
+        ("/api/pipelines/templates/{id}/export", get(export_template)),
+        ("/api/pipelines/{id}", get(get_one)),
+        ("/api/pipelines/{id}/approve/{stageId}", post(approve)),
+        ("/api/pipelines/{id}/plan", get(plan).post(add_items)),
+        (
+            "/api/pipelines/{id}/plan/{itemId}",
+            patch(update_item).delete(delete_item),
+        ),
+        ("/api/pipelines/{id}/settings", patch(settings)),
+        ("/api/pipelines/{id}/checkpoints", get(checkpoints)),
+        (
+            "/api/pipelines/{id}/checkpoints/{seq}",
+            patch(edit_checkpoint),
+        ),
+        ("/api/pipelines/{id}/pause", post(pause)),
+        ("/api/pipelines/{id}/resume", post(resume)),
+        (
+            "/api/pipelines/{id}/permission-profile",
+            axum::routing::put(permission_profile),
+        ),
+        ("/api/pipelines/{id}/stop", post(stop)),
+    ]
+}
+
+// ── rows ─────────────────────────────────────────────────────────────────
+
+fn pipeline_json() -> String {
+    format!(
+        "json_build_object('id', p.id, 'rootAgentId', p.root_agent_id, 'sessionId', p.session_id,
+        'userId', p.user_id, 'workspaceId', p.workspace_id, 'title', p.title, 'type', p.type,
+        'description', p.description, 'status', p.status, 'currentNodeKey', p.current_node_key,
+        'summary', p.summary, 'metadata', p.metadata, 'maxParallelItems', p.max_parallel_items,
+        'createdAt', {}, 'updatedAt', {}, 'completedAt', {})::text",
+        iso("p.created_at"),
+        iso("p.updated_at"),
+        iso("p.completed_at")
+    )
+}
+
+fn item_json() -> String {
+    format!(
+        "json_build_object('id', id, 'pipelineId', pipeline_id, 'ordinal', ordinal, 'title', title,
+        'detail', detail, 'acceptance', acceptance, 'status', status,
+        'createdByNodeKey', created_by_node_key, 'createdByUserId', created_by_user_id,
+        'dependsOn', depends_on, 'touches', touches, 'parallel', parallel, 'lane', lane,
+        'result', result, 'error', error, 'createdAt', {}, 'updatedAt', {}, 'completedAt', {})::text",
+        iso("created_at"),
+        iso("updated_at"),
+        iso("completed_at")
+    )
+}
+
+fn node_json() -> String {
+    format!(
+        "json_build_object('id', id, 'pipelineId', pipeline_id, 'nodeKey', node_key, 'kind', kind,
+        'name', name, 'role', role, 'model', model, 'toolIds', skill_ids,
+        'systemPrompt', system_prompt, 'input', input, 'output', output,
+        'workerAgentId', worker_agent_id, 'status', status, 'requiresApproval', requires_approval,
+        'approvedAt', {}, 'approvedBy', approved_by, 'ordinal', ordinal,
+        'parentNodeKey', parent_node_key, 'visits', visits, 'tokensUsed', tokens_used,
+        'maxTokens', max_tokens, 'error', error, 'createdAt', {}, 'completedAt', {})::text",
+        iso("approved_at"),
+        iso("created_at"),
+        iso("completed_at")
+    )
+}
+
+const EDGE_JSON: &str = "json_build_object('id', id, 'pipelineId', pipeline_id,
+    'fromNodeKey', from_node_key, 'toNodeKey', to_node_key, 'condition', condition,
+    'maxTraversals', max_traversals, 'traversals', traversals, 'ordinal', ordinal)::text";
+
+fn checkpoint_json() -> String {
+    format!(
+        "json_build_object('seq', seq, 'pipelineId', pipeline_id, 'nodeKey', node_key,
+        'state', state, 'createdAt', {})::text",
+        iso("created_at")
+    )
+}
+
+fn template_json() -> String {
+    format!(
+        "json_build_object('id', id, 'userId', user_id, 'name', name, 'description', description,
+        'isPreset', is_preset, 'steps', steps, 'parameters', parameters,
+        'shippedHash', shipped_hash, 'createdAt', {}, 'updatedAt', {})::text",
+        iso("created_at"),
+        iso("updated_at")
+    )
+}
+
+fn parse(row: &str) -> Out<Value> {
+    serde_json::from_str(row).map_err(fail)
+}
+
+fn parse_all(rows: &[String]) -> Out<Vec<Value>> {
+    rows.iter().map(|r| parse(r)).collect()
+}
+
+fn fail(e: impl std::fmt::Display) -> Refusal {
+    Refusal::Fail(Failure::internal(e.to_string()))
+}
+
+fn invalid() -> Refusal {
+    Refusal::Fail(Failure::Validation("body".into()))
+}
+
+/// `return { error }`: 200, status not set.
+#[allow(clippy::unnecessary_wraps)] // the handlers' answer, as `return error(..)`
+fn error(message: impl Into<String>) -> Out<Reply> {
+    Ok(Reply::ok(json!({ "error": message.into() })))
+}
+
+/// `set.status = status; return { error }`.
+#[allow(clippy::unnecessary_wraps)] // the handlers' answer, as `return refused(..)`
+fn refused(status: StatusCode, message: impl Into<String>) -> Out<Reply> {
+    Ok(Reply::status(status, json!({ "error": message.into() })))
+}
+
+fn db(state: &AppState) -> Out<&PgPool> {
+    state
+        .native
+        .as_ref()
+        .map(|n| &n.db)
+        .ok_or_else(|| fail("native route without a database"))
+}
+
+// ── the caller ───────────────────────────────────────────────────────────
+
+/// The authenticated caller: id, admin flag, and the space the request acts
+/// in (`contentRepos`: a space scope, else the personal one).
+struct Who {
+    id: String,
+    admin: bool,
+    space: Option<String>,
+}
+
+/// `!user || !isAuthenticated(principal)`. The auth guard answers anonymous
+/// requests first, so this is the guard's twin, not a reachable path.
+fn who(p: &Principal) -> Out<Who> {
+    let user = p.user.as_ref().ok_or_else(|| {
+        Refusal::Reply(Reply::status(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Not authenticated" }),
+        ))
+    })?;
+    Ok(Who {
+        id: user.id.clone(),
+        admin: user.is_admin,
+        space: match &p.workspace {
+            Some(Workspace::Shared { id, .. }) => Some(id.clone()),
+            _ => None,
+        },
+    })
+}
+
+/// `contentRepos(principal).pipelines.findById`: in a space the caller's own
+/// runs there; personally the caller's (any for an admin), never a space's.
+async fn find(db: &PgPool, w: &Who, id: &str) -> Out<Option<Value>> {
+    if !is_uuid(id) {
+        return Ok(None);
+    }
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {} FROM pipelines p WHERE p.id = $1::uuid AND CASE WHEN $2::uuid IS NOT NULL
+            THEN p.workspace_id = $2::uuid AND p.user_id = $3::uuid
+            ELSE (p.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw
+                    WHERE pw.id = p.workspace_id AND pw.kind = 'personal'))
+                 AND ($4 OR p.user_id = $3::uuid) END
+          LIMIT 1",
+        pipeline_json()
+    )))
+    .bind(id)
+    .bind(w.space.as_deref())
+    .bind(&w.id)
+    .bind(w.admin)
+    .fetch_optional(db)
+    .await?;
+    row.as_deref().map(parse).transpose()
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or_default()
+}
+
+async fn plan_items(db: impl sqlx::PgExecutor<'_>, pipeline: &str) -> Out<Vec<Value>> {
+    let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {} FROM plan_items WHERE pipeline_id = $1::uuid ORDER BY ordinal, created_at",
+        item_json()
+    )))
+    .bind(pipeline)
+    .fetch_all(db)
+    .await?;
+    parse_all(&rows)
+}
+
+async fn sync(conn: &mut PgConnection, pipeline: &str) -> Out<()> {
+    sync_work_plan(conn, pipeline).await.map_err(fail)
+}
+
+/// `recordRunEvent`: appended, a failure logged and never thrown.
+async fn record_lane_event(db: &PgPool, run: &str, subject: &str, id: &str, payload: &Value) {
+    let inserted = sqlx::query(
+        "INSERT INTO run_events (run_id, subject, subject_id, parent_subject_id, event, payload)
+         VALUES ($1::uuid, $2::run_event_subject, $3, NULL, 'lane', $4::jsonb)",
+    )
+    .bind(run)
+    .bind(subject)
+    .bind(id)
+    .bind(payload.to_string())
+    .execute(db)
+    .await;
+    if let Err(err) = inserted {
+        tracing::error!(%err, "run-log append failed — continuing (the log is an aid, not the critical path)");
+    }
+}
+
+// ── hand-over to Node's walker ───────────────────────────────────────────
+
+/// Whether the hand-over reads the body: every route with a body schema
+/// (not `pause`, `stop` or `approve`).
+pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
+    match *method {
+        Method::PUT | Method::PATCH => true,
+        Method::POST => {
+            !(rest.ends_with("/pause") || rest.ends_with("/stop") || rest.contains("/approve/"))
+        }
+        _ => false,
+    }
+}
+
+/// Requests Node answers: a percent escape in the path (Node decodes the
+/// parameter), a body that is not plain JSON (Node's parser decides), and
+/// the requests that start, resume or abort a walk (module docs).
+pub(crate) async fn to_node(
+    db: &PgPool,
+    method: &Method,
+    rest: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> bool {
+    if rest.contains('%') {
+        return true;
+    }
+    let json = super::settings::json_body(headers, body);
+    if reads_body(method, rest) && !body.is_empty() && json.is_none() {
+        return true;
+    }
+    let parts: Vec<&str> = rest.split('/').skip(1).collect();
+    let decided = match (method.clone(), parts.as_slice()) {
+        (Method::POST, []) => starts_run(db, json.as_ref()).await,
+        (Method::POST, [id, "resume"]) => resumes_run(db, id, json.as_ref(), body.is_empty()).await,
+        (Method::POST, [id, "stop"]) => is_live(db, id).await,
+        (Method::PUT, [_, "permission-profile"]) => Ok(json
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|b| profile_body(b).ok())
+            .is_some_and(|(profile, _)| profile_valid(profile))),
+        _ => Ok(false),
+    };
+    decided.unwrap_or_else(|err| {
+        tracing::warn!(%err, "pipelines hand-over check failed; Node answers");
+        true
+    })
+}
+
+/// A create that passes its schema, names a template that exists and a
+/// session that exists (or none) gets as far as starting a run.
+async fn starts_run(db: &PgPool, json: Option<&Value>) -> Result<bool, sqlx::Error> {
+    let Some(Ok(b)) = json.and_then(Value::as_object).map(create_body) else {
+        return Ok(false);
+    };
+    let template: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pipeline_templates WHERE lower(name) = lower($1) OR id::text = $1)",
+    )
+    .bind(&b.template)
+    .fetch_one(db)
+    .await?;
+    if !template {
+        return Ok(false);
+    }
+    let Some(session) = b.session else {
+        return Ok(true);
+    };
+    if !is_uuid(&session) {
+        return Ok(false);
+    }
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1::uuid)")
+        .bind(session)
+        .fetch_one(db)
+        .await
+}
+
+/// A resume of a run that is not live, at an existing checkpoint (or none).
+async fn resumes_run(
+    db: &PgPool,
+    id: &str,
+    json: Option<&Value>,
+    empty: bool,
+) -> Result<bool, sqlx::Error> {
+    let from = match (json, empty) {
+        (_, true) => None,
+        (Some(v), false) => match resume_body(v) {
+            Ok(from) => from,
+            Err(_) => return Ok(false),
+        },
+        (None, false) => return Ok(false),
+    };
+    if !is_uuid(id) {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pipelines p WHERE p.id = $1::uuid
+            AND p.status NOT IN ('running', 'awaiting_approval')
+            AND ($2::float8 IS NULL OR EXISTS (SELECT 1 FROM pipeline_checkpoints c
+                WHERE c.pipeline_id = p.id AND c.seq::float8 = $2::float8)))",
+    )
+    .bind(id)
+    .bind(from)
+    .fetch_one(db)
+    .await
+}
+
+/// A run some walker may hold.
+async fn is_live(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
+    if !is_uuid(id) {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pipelines WHERE id = $1::uuid AND status IN ('running', 'awaiting_approval'))",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+}
+
+/// A request that reached the point where Node's walker takes over, which
+/// the hand-over sends to Node; here only after a race with a concurrent
+/// write (a template or session created in between).
+// ponytail: answered 500; upgrade path: start the run once the walker is this
+// process's (the c9764a53 cutover or the walker's own).
+fn walker_is_nodes() -> Refusal {
+    fail("pipeline walks are started by Node's walker")
+}
+
+// ── bodies (Elysia `t.Object`, additionalProperties false) ───────────────
+
+fn opt_string(b: &Map<String, Value>, key: &str) -> Out<Option<String>> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        _ => Err(invalid()),
+    }
+}
+
+fn opt_number(b: &Map<String, Value>, key: &str) -> Out<Option<f64>> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(Value::Number(n)) => n.as_f64().map(Some).ok_or_else(invalid),
+        _ => Err(invalid()),
+    }
+}
+
+fn opt_bool(b: &Map<String, Value>, key: &str) -> Out<Option<bool>> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(v)) => Ok(Some(*v)),
+        _ => Err(invalid()),
+    }
+}
+
+fn opt_strings(b: &Map<String, Value>, key: &str) -> Out<Option<Vec<String>>> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned).ok_or_else(invalid))
+            .collect::<Out<Vec<_>>>()
+            .map(Some),
+        _ => Err(invalid()),
+    }
+}
+
+fn only(b: &Map<String, Value>, allowed: &[&str]) -> Out<()> {
+    if b.keys().all(|k| allowed.contains(&k.as_str())) {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
+struct CreateBody {
+    template: String,
+    session: Option<String>,
+}
+
+/// `POST /api/pipelines`'s schema.
+fn create_body(b: &Map<String, Value>) -> Out<CreateBody> {
+    only(
+        b,
+        &[
+            "templateName",
+            "description",
+            "title",
+            "sessionId",
+            "maxRetries",
+            "permissionProfile",
+            "approvalTimeoutMs",
+            "params",
+        ],
+    )?;
+    let template = opt_string(b, "templateName")?.filter(|s| js::utf16_len(s) >= 1);
+    let description = opt_string(b, "description")?.filter(|s| js::utf16_len(s) >= 1);
+    opt_string(b, "title")?;
+    opt_number(b, "maxRetries")?;
+    if opt_number(b, "approvalTimeoutMs")?.is_some_and(|n| n < 0.0) {
+        return Err(invalid());
+    }
+    if b.get("params").is_some_and(|p| !p.is_object()) {
+        return Err(invalid());
+    }
+    let (Some(template), Some(_)) = (template, description) else {
+        return Err(invalid());
+    };
+    Ok(CreateBody {
+        template,
+        session: opt_string(b, "sessionId")?,
+    })
+}
+
+/// `t.Optional(t.Object({ fromSeq: t.Optional(t.Number()) }))`.
+fn resume_body(v: &Value) -> Out<Option<f64>> {
+    let b = v.as_object().ok_or_else(invalid)?;
+    only(b, &["fromSeq"])?;
+    opt_number(b, "fromSeq")
+}
+
+/// `{ profile: t.Unknown(), confirmed: t.Literal(true) }`.
+fn profile_body(b: &Map<String, Value>) -> Out<(&Value, bool)> {
+    only(b, &["profile", "confirmed"])?;
+    let profile = b.get("profile").ok_or_else(invalid)?;
+    if b.get("confirmed") != Some(&Value::Bool(true)) {
+        return Err(invalid());
+    }
+    Ok((profile, true))
+}
+
+/// `proposedPipelinePermissionProfileSchema.safeParse(profile).success`
+/// (src/shared/pipeline-permissions.ts, strict).
+fn profile_valid(v: &Value) -> bool {
+    static HOST: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^[a-z0-9.-]+$").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+    });
+    static PROJECT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^[a-z0-9_-]+$").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+    });
+    const KEYS: [&str; 13] = [
+        "executionScope",
+        "repoPath",
+        "repoPaths",
+        "allowTimedOutCommands",
+        "commands",
+        "publicHosts",
+        "packageManagers",
+        "dockerProjects",
+        "hostServices",
+        "rememberDecisions",
+        "overnight",
+        "autoApproveGates",
+        "allowCheckpointReplay",
+    ];
+    let Some(o) = v.as_object() else {
+        return false;
+    };
+    let nonempty = |s: &str| js::utf16_len(s) >= 1;
+    let list = |key: &str, max: usize, each: &dyn Fn(&str) -> bool| match o.get(key) {
+        None => true,
+        Some(Value::Array(a)) => a.len() <= max && a.iter().all(|x| x.as_str().is_some_and(each)),
+        _ => false,
+    };
+    let flag = |key: &str| o.get(key).is_none_or(Value::is_boolean);
+    o.keys().all(|k| KEYS.contains(&k.as_str()))
+        && o.get("executionScope")
+            .is_none_or(|s| matches!(s.as_str(), Some("commands" | "run")))
+        && o.get("repoPath")
+            .and_then(Value::as_str)
+            .is_some_and(nonempty)
+        && list("repoPaths", 30, &nonempty)
+        && list("commands", 100, &nonempty)
+        && list("publicHosts", 30, &|s| HOST.is_match(s))
+        && list("packageManagers", usize::MAX, &|s| {
+            matches!(s, "npm" | "pnpm" | "yarn" | "go")
+        })
+        && list("dockerProjects", usize::MAX, &|s| PROJECT.is_match(s))
+        && [
+            "allowTimedOutCommands",
+            "hostServices",
+            "rememberDecisions",
+            "overnight",
+            "autoApproveGates",
+            "allowCheckpointReplay",
+        ]
+        .iter()
+        .all(|k| flag(k))
+}
+
+// ── runs ─────────────────────────────────────────────────────────────────
+
+/// `GET /api/pipelines`: an admin sees every run, a user theirs; never a
+/// space's (`withoutSpaceRows`).
+pub(crate) async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT {} FROM pipelines p WHERE ($1 OR p.user_id = $2::uuid)
+                   AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = p.workspace_id AND w.kind = 'shared')
+                 ORDER BY p.created_at DESC",
+                pipeline_json()
+            )))
+            .bind(w.admin)
+            .bind(&w.id)
+            .fetch_all(db(&state)?)
+            .await?;
+            Ok(Reply::ok(json!({ "pipelines": parse_all(&rows)? })))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/pipelines`: the refusals before a run starts.
+pub(crate) async fn create(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let Ok(Value::Object(b)) = serde_json::from_slice(&bytes).map(js::normalize) else {
+                return Err(invalid());
+            };
+            let body = create_body(&b)?;
+            let w = who(&p)?;
+            let db = db(&state)?;
+            let templates = available_templates(db, Some(&w.id)).await?;
+            let wanted = body.template.to_lowercase();
+            let matched = templates.iter().any(|t| {
+                str_of(t, "name").to_lowercase() == wanted || str_of(t, "id") == body.template
+            });
+            if !matched {
+                let names: Vec<&Value> = templates.iter().map(|t| &t["name"]).collect();
+                return Ok(Reply::status(
+                    StatusCode::BAD_REQUEST,
+                    json!({
+                        "error": format!("Unknown pipeline template \"{}\"", body.template),
+                        "available": names,
+                    }),
+                ));
+            }
+            if let Some(session) = &body.session {
+                // `repos.sessions.findById`: the caller's own session.
+                let found: bool = is_uuid(session)
+                    && sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid)",
+                    )
+                    .bind(session)
+                    .bind(&w.id)
+                    .fetch_one(db)
+                    .await?;
+                if !found {
+                    return refused(StatusCode::NOT_FOUND, "Session not found");
+                }
+            }
+            Err(walker_is_nodes())
+        }
+        .await,
+    )
+}
+
+/// `GET /api/pipelines/{id}`: the run, its graph, its plan and the cost line.
+pub(crate) async fn get_one(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let sp = Sp::new(&state).await?;
+            let Some(pipeline) = find(sp.db, &w, &id).await? else {
+                return error("Pipeline not found");
+            };
+            let nodes: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT {} FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+                node_json()
+            )))
+            .bind(&id)
+            .fetch_all(sp.db)
+            .await?;
+            let nodes = parse_all(&nodes)?;
+            let edges: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT {EDGE_JSON} FROM pipeline_edges WHERE pipeline_id = $1::uuid ORDER BY ordinal"
+            )))
+            .bind(&id)
+            .fetch_all(sp.db)
+            .await?;
+            let plan = plan_items(sp.db, &id).await?;
+            let node_rows: Vec<NodeRow> = nodes
+                .iter()
+                .map(|n| NodeRow {
+                    id: str_of(n, "id").to_owned(),
+                    node_key: str_of(n, "nodeKey").to_owned(),
+                    kind: str_of(n, "kind").to_owned(),
+                    name: str_of(n, "name").to_owned(),
+                    role: str_of(n, "role").to_owned(),
+                    requires_approval: n["requiresApproval"].as_bool().unwrap_or_default(),
+                    ordinal: 0,
+                    visits: 0,
+                    tokens_used: n["tokensUsed"].as_i64().unwrap_or_default(),
+                    max_tokens: None,
+                })
+                .collect();
+            let items: Vec<PlanItem> = plan
+                .iter()
+                .map(|i| PlanItem {
+                    id: str_of(i, "id").to_owned(),
+                    ordinal: 0,
+                    title: String::new(),
+                    detail: None,
+                    acceptance: vec![],
+                    status: str_of(i, "status").to_owned(),
+                    completed: false,
+                })
+                .collect();
+            #[allow(clippy::cast_possible_truncation)] // a configured token count
+            let pool = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
+            let mut budget = pipeline_budget(&pipeline["metadata"], &node_rows, &items, pool);
+            let elapsed_ms: f64 = sqlx::query_scalar(
+                "SELECT (extract(epoch FROM (COALESCE(completed_at, now()) - created_at)) * 1000)::float8
+                   FROM pipelines WHERE id = $1::uuid",
+            )
+            .bind(&id)
+            .fetch_one(sp.db)
+            .await?;
+            let hours = (elapsed_ms / 3_600_000.0).max(1.0 / 60.0);
+            let spent = budget["spent"].as_f64().unwrap_or_default();
+            if let Value::Object(m) = &mut budget {
+                // `Math.round`.
+                m.insert(
+                    "spendPerHour".into(),
+                    js::number((spent / hours + 0.5).floor()),
+                );
+            }
+            Ok(Reply::ok(json!({
+                "pipeline": pipeline,
+                "nodes": nodes,
+                "edges": parse_all(&edges)?,
+                "plan": plan,
+                "budget": budget,
+            })))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/pipelines/{id}/approve/{stageId}`: a pointer to the chat
+/// approval route when the caller has a pending approval.
+// ponytail: Node reads its in-memory waiters; the `agent_approvals` rows
+// mirror them (`pending` while a waiter is open).
+pub(crate) async fn approve(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, _stage)): Path<(String, String)>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if find(db, &w, &id).await?.is_none() {
+                return error("Pipeline not found");
+            }
+            let found: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agent_approvals WHERE status = 'pending' AND ($1 OR user_id = $2::uuid))",
+            )
+            .bind(w.admin)
+            .bind(&w.id)
+            .fetch_one(db)
+            .await?;
+            if !found {
+                return error("No pending approval found for this stage");
+            }
+            Ok(Reply::ok(
+                json!({ "message": "Use POST /api/chat/approve with the requestId instead" }),
+            ))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/pipelines/{id}/pause`: ask a running run to pause at its next
+/// node boundary (the walker reads the flag from the row).
+pub(crate) async fn pause(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let db = db(&state)?;
+            let Some(pipeline) = find(db, &w, &id).await? else {
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
+            };
+            Ok(Reply::ok(if request_pause(db, &id).await.map_err(fail)? {
+                json!({ "pausing": true, "message": "The pipeline will pause at the next node boundary." })
+            } else {
+                json!({
+                    "pausing": false,
+                    "message": format!("Pipeline is {}, not running.", str_of(&pipeline, "status")),
+                })
+            }))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/pipelines/{id}/resume`: the refusals; a resume that starts is
+/// Node's ([`to_node`]).
+pub(crate) async fn resume(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let from = if bytes.is_empty() {
+                None
+            } else {
+                let v = serde_json::from_slice(&bytes)
+                    .map(js::normalize)
+                    .map_err(|_| invalid())?;
+                resume_body(&v)?
+            };
+            let w = who(&p)?;
+            let db = db(&state)?;
+            let Some(pipeline) = find(db, &w, &id).await? else {
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
+            };
+            if let Some(seq) = from {
+                let exists: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND seq::float8 = $2)",
+                )
+                .bind(&id)
+                .bind(seq)
+                .fetch_one(db)
+                .await?;
+                if !exists {
+                    return refused(StatusCode::NOT_FOUND, "Checkpoint not found");
+                }
+            }
+            let status = str_of(&pipeline, "status");
+            if matches!(status, "running" | "awaiting_approval") {
+                return refused(StatusCode::CONFLICT, format!("Pipeline is {status}"));
+            }
+            Err(walker_is_nodes())
+        }
+        .await,
+    )
+}
+
+/// `PUT /api/pipelines/{id}/permission-profile`: the refusals before the
+/// session's file system is consulted (then Node's, [`to_node`]).
+pub(crate) async fn permission_profile(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let b = object(&bytes, &["profile", "confirmed"])?;
+            let (profile, _) = profile_body(&b)?;
+            let w = who(&p)?;
+            let pipeline = find(db(&state)?, &w, &id).await?;
+            if pipeline.is_none_or(|p| str_of(&p, "userId") != w.id) {
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
+            }
+            if !profile_valid(profile) {
+                return refused(StatusCode::BAD_REQUEST, "Invalid run permission profile");
+            }
+            Err(walker_is_nodes())
+        }
+        .await,
+    )
+}
+
+/// `POST /api/pipelines/{id}/stop`: a run no walker holds is stopped here
+/// (a live one is Node's, [`to_node`]).
+pub(crate) async fn stop(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if find(db, &w, &id).await?.is_none() {
+                return error("Pipeline not found");
+            }
+            let actor = StopActor {
+                user_id: w.id.clone(),
+                event: "http_pipeline_stop".into(),
+            };
+            let stopped = stop_pipeline(db, &id, Some(&actor), || {})
+                .await
+                .map_err(fail)?;
+            Ok(Reply::ok(json!({ "stopped": stopped })))
+        }
+        .await,
+    )
+}
+
+// ── plan items ───────────────────────────────────────────────────────────
+
+/// `GET /api/pipelines/{id}/plan`.
+pub(crate) async fn plan(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if find(db, &w, &id).await?.is_none() {
+                return error("Pipeline not found");
+            }
+            Ok(Reply::ok(json!({ "plan": plan_items(db, &id).await? })))
+        }
+        .await,
+    )
+}
+
+/// `POST /api/pipelines/{id}/plan`: append items after the last ordinal.
+pub(crate) async fn add_items(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let b = object(&bytes, &["items"])?;
+            let Some(Value::Array(raw)) = b.get("items") else {
+                return Err(invalid());
+            };
+            let mut items = Vec::with_capacity(raw.len());
+            for item in raw {
+                let item = item.as_object().ok_or_else(invalid)?;
+                only(item, &["title", "detail", "acceptance"])?;
+                let title = opt_string(item, "title")?.ok_or_else(invalid)?;
+                let detail = opt_string(item, "detail")?;
+                opt_strings(item, "acceptance")?;
+                let acceptance = normalize_acceptance(item.get("acceptance"));
+                items.push((title, detail, acceptance));
+            }
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if find(db, &w, &id).await?.is_none() {
+                return error("Pipeline not found");
+            }
+            let start = plan_items(db, &id)
+                .await?
+                .iter()
+                .filter_map(|i| i["ordinal"].as_i64())
+                .fold(-1, i64::max)
+                + 1;
+            let check = json!(
+                items
+                    .iter()
+                    .map(|(t, d, a)| json!([t, d, a]))
+                    .collect::<Vec<_>>()
+            );
+            assert_no_credential_templates([], Some(&check)).map_err(fail)?;
+            if items.is_empty() {
+                return Ok(Reply::ok(json!({ "added": [] })));
+            }
+            let mut tx = db.begin().await?;
+            let mut added = Vec::with_capacity(items.len());
+            for (i, (title, detail, acceptance)) in (0_i64..).zip(&items) {
+                let row: String = sqlx::query_scalar(AssertSqlSafe(format!(
+                    "INSERT INTO plan_items (pipeline_id, ordinal, title, detail, acceptance, created_by_user_id)
+                     VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::uuid) RETURNING {}",
+                    item_json()
+                )))
+                .bind(&id)
+                .bind(i32::try_from(start + i).map_err(fail)?)
+                .bind(title)
+                .bind(detail)
+                .bind(acceptance.as_ref().map(|a| json!(a).to_string()))
+                .bind(&w.id)
+                .fetch_one(&mut *tx)
+                .await?;
+                added.push(parse(&row)?);
+            }
+            sync(&mut tx, &id).await?;
+            tx.commit().await?;
+            Ok(Reply::ok(json!({ "added": added })))
+        }
+        .await,
+    )
+}
+
+/// The `PATCH` body of a plan item, checked against its schema.
+struct ItemPatch {
+    title: Option<String>,
+    detail: Option<String>,
+    acceptance: Option<Value>,
+    ordinal: Option<f64>,
+    status: Option<String>,
+    parallel: Option<String>,
+    depends_on: Option<Vec<String>>,
+    /// `Some(None)`: `touches: null`.
+    touches: Option<Value>,
+}
+
+fn item_patch(bytes: &Bytes) -> Out<ItemPatch> {
+    let b = object(
+        bytes,
+        &[
+            "title",
+            "detail",
+            "acceptance",
+            "ordinal",
+            "status",
+            "parallel",
+            "dependsOn",
+            "touches",
+        ],
+    )?;
+    let one_of = |key: &str, options: &[&str]| -> Out<Option<String>> {
+        match opt_string(&b, key)? {
+            Some(s) if !options.contains(&s.as_str()) => Err(invalid()),
+            s => Ok(s),
+        }
+    };
+    if !matches!(b.get("touches"), None | Some(Value::Null)) {
+        opt_strings(&b, "touches")?;
+    }
+    opt_strings(&b, "acceptance")?;
+    Ok(ItemPatch {
+        title: opt_string(&b, "title")?,
+        detail: opt_string(&b, "detail")?,
+        acceptance: b.get("acceptance").cloned(),
+        ordinal: opt_number(&b, "ordinal")?,
+        status: one_of("status", &["pending", "skipped"])?,
+        parallel: one_of("parallel", &["auto", "serial"])?,
+        depends_on: opt_strings(&b, "dependsOn")?,
+        touches: b.get("touches").cloned(),
+    })
+}
+
+/// `PATCH /api/pipelines/{id}/plan/{itemId}`: edit an item, including the
+/// user's lane overrides (recorded in the run log).
+#[allow(clippy::too_many_lines)] // one port of one Node handler
+pub(crate) async fn update_item(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, item_id)): Path<(String, String)>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let patch = item_patch(&bytes)?;
+            let w = who(&p)?;
+            let db = db(&state)?;
+            let Some(pipeline) = find(db, &w, &id).await? else {
+                return error("Pipeline not found");
+            };
+            let items = plan_items(db, &id).await?;
+            if !items.iter().any(|i| str_of(i, "id") == item_id) {
+                return error("Plan item not found");
+            }
+            let touches = match &patch.touches {
+                None => None,
+                Some(t) => match normalize_touches(Some(t)) {
+                    Ok(t) => Some(t),
+                    Err(e) => return error(e),
+                },
+            };
+            if let Some(deps) = &patch.depends_on {
+                let lists: Vec<Vec<String>> = items
+                    .iter()
+                    .map(|i| {
+                        if str_of(i, "id") == item_id {
+                            deps.clone()
+                        } else {
+                            i["dependsOn"]
+                                .as_array()
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|d| d.as_str().map(str::to_owned))
+                                        .collect()
+                                })
+                                .unwrap_or_default()
+                        }
+                    })
+                    .collect();
+                let nodes: Vec<(&str, &str, &[String])> = items
+                    .iter()
+                    .zip(&lists)
+                    .map(|(i, d)| (str_of(i, "id"), str_of(i, "title"), d.as_slice()))
+                    .collect();
+                if let Err(e) = check_dependencies(&nodes) {
+                    return error(e);
+                }
+            }
+            let acceptance = patch
+                .acceptance
+                .as_ref()
+                .map(|a| normalize_acceptance(Some(a)).map_or(Value::Null, |list| json!(list)));
+            let check = json!([
+                &patch.title,
+                &patch.detail,
+                &acceptance,
+                &touches,
+                &patch.depends_on
+            ]);
+            assert_no_credential_templates([], Some(&check)).map_err(fail)?;
+            let mut tx = db.begin().await?;
+            let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "UPDATE plan_items SET
+                    title = CASE WHEN $2 THEN $3 ELSE title END,
+                    detail = CASE WHEN $4 THEN $5 ELSE detail END,
+                    ordinal = CASE WHEN $6 THEN $7::text::integer ELSE ordinal END,
+                    status = CASE WHEN $8 THEN $9::plan_item_status ELSE status END,
+                    parallel = CASE WHEN $10 THEN $11 ELSE parallel END,
+                    touches = CASE WHEN $12 THEN $13::jsonb ELSE touches END,
+                    depends_on = CASE WHEN $14 THEN $15::jsonb ELSE depends_on END,
+                    acceptance = CASE WHEN $16 THEN $17::jsonb ELSE acceptance END,
+                    updated_at = now()
+                  WHERE id = $1::uuid RETURNING {}",
+                item_json()
+            )))
+            .bind(&item_id)
+            .bind(patch.title.is_some())
+            .bind(&patch.title)
+            .bind(patch.detail.is_some())
+            .bind(&patch.detail)
+            .bind(patch.ordinal.is_some())
+            .bind(patch.ordinal.map(js::number_to_string))
+            .bind(patch.status.is_some())
+            .bind(&patch.status)
+            .bind(patch.parallel.is_some())
+            .bind(&patch.parallel)
+            .bind(touches.is_some())
+            .bind(
+                touches
+                    .as_ref()
+                    .and_then(|t| t.as_ref().map(|t| json!(t).to_string())),
+            )
+            .bind(patch.depends_on.is_some())
+            .bind(patch.depends_on.as_ref().map(|d| json!(d).to_string()))
+            .bind(acceptance.is_some())
+            .bind(
+                acceptance
+                    .as_ref()
+                    .filter(|a| !a.is_null())
+                    .map(Value::to_string),
+            )
+            .fetch_optional(&mut *tx)
+            .await?;
+            let updated = row.as_deref().map(parse).transpose()?;
+            if let Some(item) = &updated {
+                if matches!(str_of(item, "status"), "done" | "skipped") {
+                    clear_settled_environment_block(&mut tx, &id).await?;
+                }
+                sync(&mut tx, &id).await?;
+            }
+            tx.commit().await?;
+            if touches.is_some() || patch.depends_on.is_some() || patch.parallel.is_some() {
+                let mut payload = json!({
+                    "pipelineId": id,
+                    "itemId": item_id,
+                    "decision": "user_override",
+                    "by": w.id,
+                });
+                if let Some(t) = &touches {
+                    payload["touches"] = json!(t);
+                }
+                if let Some(d) = &patch.depends_on {
+                    payload["dependsOn"] = json!(d);
+                }
+                payload["parallel"] = json!(patch.parallel);
+                record_lane_event(
+                    db,
+                    str_of(&pipeline, "sessionId"),
+                    "plan_item",
+                    &item_id,
+                    &payload,
+                )
+                .await;
+            }
+            Ok(Reply::ok(json!({ "item": updated })))
+        }
+        .await,
+    )
+}
+
+/// `clearSettledEnvironmentBlock`: an environment block on an item that is
+/// now done or skipped no longer holds the run.
+async fn clear_settled_environment_block(conn: &mut PgConnection, pipeline: &str) -> Out<()> {
+    sqlx::query(
+        "UPDATE pipelines SET metadata = metadata - 'environmentBlock'
+          WHERE id = $1::uuid AND metadata ? 'environmentBlock'
+            AND EXISTS (SELECT 1 FROM plan_items i WHERE i.pipeline_id = pipelines.id
+                AND i.id::text = pipelines.metadata->'environmentBlock'->>'itemId'
+                AND i.status IN ('done', 'skipped'))",
+    )
+    .bind(pipeline)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// `DELETE /api/pipelines/{id}/plan/{itemId}`: only a pending item.
+pub(crate) async fn delete_item(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, item_id)): Path<(String, String)>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if find(db, &w, &id).await?.is_none() {
+                return error("Pipeline not found");
+            }
+            let items = plan_items(db, &id).await?;
+            let Some(item) = items.iter().find(|i| str_of(i, "id") == item_id) else {
+                return error("Plan item not found");
+            };
+            let status = str_of(item, "status");
+            if status != "pending" {
+                return error(format!(
+                    "Cannot delete a '{status}' item — mark it skipped instead."
+                ));
+            }
+            let mut tx = db.begin().await?;
+            let removed: Option<String> = sqlx::query_scalar(
+                "DELETE FROM plan_items WHERE id = $1::uuid RETURNING pipeline_id::text",
+            )
+            .bind(&item_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(pipeline) = removed {
+                sync(&mut tx, &pipeline).await?;
+            }
+            tx.commit().await?;
+            Ok(Reply::ok(json!({ "deleted": true })))
+        }
+        .await,
+    )
+}
+
+/// `PATCH /api/pipelines/{id}/settings`: the lane count, read by the walker
+/// every round.
+pub(crate) async fn settings(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let b = object(&bytes, &["maxParallelItems"])?;
+            let max = opt_number(&b, "maxParallelItems")?
+                .filter(|n| n.fract() == 0.0 && (1.0..=32.0).contains(n))
+                .ok_or_else(invalid)?;
+            #[allow(clippy::cast_possible_truncation)] // 1..=32
+            let max = max as i32;
+            let w = who(&p)?;
+            let db = db(&state)?;
+            let Some(pipeline) = find(db, &w, &id).await? else {
+                return error("Pipeline not found");
+            };
+            sqlx::query(
+                "UPDATE pipelines SET max_parallel_items = $2, updated_at = now() WHERE id = $1::uuid",
+            )
+            .bind(&id)
+            .bind(max)
+            .execute(db)
+            .await?;
+            let payload = json!({
+                "pipelineId": id,
+                "decision": "user_override",
+                "by": w.id,
+                "maxParallelItems": max,
+                "previous": pipeline["maxParallelItems"],
+            });
+            record_lane_event(db, str_of(&pipeline, "sessionId"), "pipeline", &id, &payload).await;
+            Ok(Reply::ok(json!({ "maxParallelItems": max })))
+        }
+        .await,
+    )
+}
+
+// ── checkpoints ──────────────────────────────────────────────────────────
+
+/// `GET /api/pipelines/{id}/checkpoints`: newest first, the state whole.
+pub(crate) async fn checkpoints(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if find(db, &w, &id).await?.is_none() {
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
+            }
+            let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT {} FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid ORDER BY seq DESC LIMIT 100",
+                checkpoint_json()
+            )))
+            .bind(&id)
+            .fetch_all(db)
+            .await?;
+            Ok(Reply::ok(json!({ "checkpoints": parse_all(&rows)? })))
+        }
+        .await,
+    )
+}
+
+/// `PATCH /api/pipelines/{id}/checkpoints/{seq}`: rewrite what the next node
+/// reads (`previousOutput`) of a run that is not running.
+pub(crate) async fn edit_checkpoint(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, seq)): Path<(String, String)>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let b = object(&bytes, &["previousOutput"])?;
+            let output = opt_string(&b, "previousOutput")?.ok_or_else(invalid)?;
+            let w = who(&p)?;
+            let db = db(&state)?;
+            let Some(pipeline) = find(db, &w, &id).await? else {
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
+            };
+            if str_of(&pipeline, "status") == "running" {
+                return refused(
+                    StatusCode::CONFLICT,
+                    "Pause the pipeline before editing its state.",
+                );
+            }
+            // `Number(params.seq)` must be an integer.
+            let Some(seq) = js::string_to_number(&seq).filter(|n| n.is_finite() && n.fract() == 0.0)
+            else {
+                return refused(StatusCode::BAD_REQUEST, "Checkpoint seq must be an integer.");
+            };
+            let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "UPDATE pipeline_checkpoints SET state = state || jsonb_build_object('previousOutput', $3::text)
+                  WHERE pipeline_id = $1::uuid AND seq::float8 = $2 RETURNING {}",
+                checkpoint_json()
+            )))
+            .bind(&id)
+            .bind(seq)
+            .bind(&output)
+            .fetch_optional(db)
+            .await?;
+            match row {
+                None => refused(StatusCode::NOT_FOUND, "Checkpoint not found"),
+                Some(row) => Ok(Reply::ok(json!({ "checkpoint": parse(&row)? }))),
+            }
+        }
+        .await,
+    )
+}
+
+// ── templates (recipes) ──────────────────────────────────────────────────
+
+/// `listAvailableTemplates(userId)`: the caller's recipes, the presets and
+/// the global ones, in table order.
+async fn available_templates(db: &PgPool, user: Option<&str>) -> Out<Vec<Value>> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT json_build_object('id', id, 'name', name, 'description', description,
+                'stageCount', jsonb_array_length(steps), 'isPreset', is_preset)::text
+           FROM pipeline_templates
+          WHERE ($1::uuid IS NOT NULL AND user_id = $1::uuid) OR is_preset OR user_id IS NULL",
+    )
+    .bind(user)
+    .fetch_all(db)
+    .await?;
+    parse_all(&rows)
+}
+
+/// `GET /api/pipelines/types`.
+pub(crate) async fn types(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            Ok(Reply::ok(
+                json!({ "types": available_templates(db(&state)?, Some(&w.id)).await? }),
+            ))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/pipelines/templates`: presets first, newest first.
+pub(crate) async fn templates(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT {} FROM pipeline_templates
+                  WHERE user_id = $1::uuid OR is_preset OR user_id IS NULL
+                  ORDER BY is_preset DESC, created_at DESC",
+                template_json()
+            )))
+            .bind(&w.id)
+            .fetch_all(db(&state)?)
+            .await?;
+            Ok(Reply::ok(json!({ "templates": parse_all(&rows)? })))
+        }
+        .await,
+    )
+}
+
+/// `recipeStepBodySchema`, mapped as `toStepConfig` stores it.
+fn step_config(v: &Value) -> Out<Map<String, Value>> {
+    let s = v.as_object().ok_or_else(invalid)?;
+    only(
+        s,
+        &[
+            "name",
+            "description",
+            "topic",
+            "toolIds",
+            "requiresApproval",
+            "promptTemplate",
+            "stageType",
+            "maxRetries",
+            "retryTargetStage",
+            "loopOverPlan",
+            "producesPlan",
+            "maxPlanItems",
+            "skillIds",
+            "autoSkills",
+            "autoApproveUnattended",
+            "humanFields",
+        ],
+    )?;
+    let name = opt_string(s, "name")?.ok_or_else(invalid)?;
+    let stage_type = opt_string(s, "stageType")?;
+    if stage_type
+        .as_deref()
+        .is_some_and(|t| !matches!(t, "standard" | "qa_validation" | "human_input"))
+    {
+        return Err(invalid());
+    }
+    if let Some(fields) = s.get("humanFields") {
+        let fields = fields.as_array().ok_or_else(invalid)?;
+        for f in fields {
+            let f = f.as_object().ok_or_else(invalid)?;
+            only(f, &["key", "label", "options"])?;
+            opt_string(f, "key")?.ok_or_else(invalid)?;
+            opt_string(f, "label")?.ok_or_else(invalid)?;
+            opt_strings(f, "options")?;
+        }
+    }
+    let mut out = Map::new();
+    out.insert("name".into(), json!(name));
+    let mut put = |key: &str, value: Option<Value>| {
+        if let Some(v) = value {
+            out.insert(key.into(), v);
+        }
+    };
+    put(
+        "description",
+        opt_string(s, "description")?.map(Value::from),
+    );
+    put(
+        "topic",
+        Some(json!(opt_string(s, "topic")?.unwrap_or_default())),
+    );
+    put(
+        "toolIds",
+        Some(json!(opt_strings(s, "toolIds")?.unwrap_or_default())),
+    );
+    put(
+        "requiresApproval",
+        Some(json!(opt_bool(s, "requiresApproval")?.unwrap_or(false))),
+    );
+    put(
+        "promptTemplate",
+        opt_string(s, "promptTemplate")?.map(Value::from),
+    );
+    put("stageType", stage_type.map(Value::from));
+    for key in ["maxRetries", "retryTargetStage"] {
+        put(key, opt_number(s, key)?.map(js::number));
+    }
+    for key in ["loopOverPlan", "producesPlan"] {
+        put(key, opt_bool(s, key)?.map(Value::from));
+    }
+    put(
+        "maxPlanItems",
+        opt_number(s, "maxPlanItems")?.map(js::number),
+    );
+    put(
+        "skillIds",
+        opt_strings(s, "skillIds")?
+            .filter(|l| !l.is_empty())
+            .map(|l| json!(l)),
+    );
+    for key in ["autoSkills", "autoApproveUnattended"] {
+        put(key, opt_bool(s, key)?.map(Value::from));
+    }
+    put("humanFields", s.get("humanFields").cloned());
+    Ok(out)
+}
+
+/// `recipeParamBodySchema` (the deep checks are `parameter_defs`).
+fn param_body(v: &Value) -> Out<()> {
+    let p = v.as_object().ok_or_else(invalid)?;
+    only(
+        p,
+        &[
+            "key",
+            "description",
+            "inputType",
+            "requirement",
+            "default",
+            "options",
+        ],
+    )?;
+    for key in ["key", "inputType", "requirement"] {
+        opt_string(p, key)?.ok_or_else(invalid)?;
+    }
+    opt_string(p, "description")?;
+    opt_string(p, "default")?;
+    opt_strings(p, "options")?;
+    Ok(())
+}
+
+/// The `{ name, description?, steps?, parameters? }` body of a recipe write.
+struct RecipeBody {
+    name: String,
+    description: Option<String>,
+    steps: Vec<Map<String, Value>>,
+    parameters: Vec<Value>,
+}
+
+fn recipe_body(bytes: &Bytes) -> Out<RecipeBody> {
+    let b = object(bytes, &["name", "description", "steps", "parameters"])?;
+    let name = opt_string(&b, "name")?.ok_or_else(invalid)?;
+    let description = opt_string(&b, "description")?;
+    let steps = match b.get("steps") {
+        None => vec![],
+        Some(Value::Array(a)) => a.iter().map(step_config).collect::<Out<Vec<_>>>()?,
+        _ => return Err(invalid()),
+    };
+    let parameters = match b.get("parameters") {
+        None => vec![],
+        Some(Value::Array(a)) => {
+            for p in a {
+                param_body(p)?;
+            }
+            a.clone()
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(RecipeBody {
+        name,
+        description,
+        steps,
+        parameters,
+    })
+}
+
+/// `describePlanLoops`: maximal runs of consecutive `loopOverPlan` steps.
+fn plan_loops(steps: &[Map<String, Value>]) -> Vec<(usize, usize)> {
+    let loops_over = |s: &Map<String, Value>| s.get("loopOverPlan").is_some_and(js::truthy);
+    let mut loops = vec![];
+    let mut i = 0;
+    while i < steps.len() {
+        if loops_over(&steps[i]) {
+            let start = i;
+            while i + 1 < steps.len() && loops_over(&steps[i + 1]) {
+                i += 1;
+            }
+            loops.push((start, i));
+        }
+        i += 1;
+    }
+    loops
+}
+
+/// `validatePipelineStages` (src/core/agent/pipeline-validation.ts).
+#[allow(clippy::cast_precision_loss)] // stage indices
+fn stage_errors(steps: &[Map<String, Value>]) -> Vec<String> {
+    let mut errors = vec![];
+    if steps.is_empty() {
+        errors.push("Pipeline must have at least one stage.".to_owned());
+    }
+    let text = |s: &Map<String, Value>, k: &str| {
+        s.get(k)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    let truthy = |s: &Map<String, Value>, k: &str| s.get(k).is_some_and(js::truthy);
+    for (i, s) in steps.iter().enumerate() {
+        let n = i + 1;
+        if js::trim(&text(s, "name")).is_empty() {
+            errors.push(format!("Stage {n}: name is required."));
+        }
+        let stage_type = text(s, "stageType");
+        if js::trim(&text(s, "topic")).is_empty() && stage_type != "human_input" {
+            errors.push(format!("Stage {n}: topic is required."));
+        }
+        if stage_type == "qa_validation" {
+            match s.get("retryTargetStage").and_then(Value::as_f64) {
+                None => errors.push(format!("Stage {n} (QA): retryTargetStage is required.")),
+                Some(t) if t < 0.0 || t >= i as f64 => errors.push(format!(
+                    "Stage {n} (QA): retry target {} must be an earlier stage (1..{i}).",
+                    js::number_to_string(t + 1.0)
+                )),
+                Some(_) => {}
+            }
+            if s.get("maxRetries")
+                .and_then(Value::as_f64)
+                .is_some_and(|m| m < 1.0)
+            {
+                errors.push(format!("Stage {n} (QA): maxRetries must be ≥ 1."));
+            }
+        }
+        if truthy(s, "autoApproveUnattended") && !truthy(s, "requiresApproval") {
+            errors.push(format!("Stage {n}: \"approve automatically when no one is watching\" only applies to a step that asks for approval."));
+        }
+        if let Some(max) = s.get("maxPlanItems").filter(|v| !v.is_null()) {
+            if !truthy(s, "loopOverPlan") {
+                errors.push(format!("Stage {n}: a plan item limit only applies to a step that repeats for each plan item."));
+            } else if !max.as_f64().is_some_and(|m| m.fract() == 0.0 && m >= 1.0) {
+                errors.push(format!(
+                    "Stage {n}: the plan item limit must be a whole number ≥ 1."
+                ));
+            }
+        }
+    }
+    for (start, end) in plan_loops(steps) {
+        for (i, s) in steps.iter().enumerate().take(end + 1).skip(start) {
+            let Some(target) = s.get("retryTargetStage").and_then(Value::as_f64) else {
+                continue;
+            };
+            if text(s, "stageType") != "qa_validation" || target >= i as f64 || target < 0.0 {
+                continue;
+            }
+            if target < start as f64 {
+                errors.push(format!(
+                    "Stage {} (QA) repeats for each plan item, so its retry target must be a step of the same plan loop (stages {}–{}), not stage {}.",
+                    i + 1,
+                    start + 1,
+                    end + 1,
+                    js::number_to_string(target + 1.0)
+                ));
+            }
+        }
+    }
+    errors
+}
+
+/// `recipeStepRoleErrors`: a worker step names a registered role.
+async fn role_errors(db: &PgPool, steps: &[Map<String, Value>]) -> Out<Vec<String>> {
+    let mut errors = vec![];
+    for (i, s) in steps.iter().enumerate() {
+        let topic = s.get("topic").and_then(Value::as_str).unwrap_or_default();
+        if s.get("stageType").and_then(Value::as_str) == Some("human_input")
+            || js::trim(topic).is_empty()
+        {
+            continue;
+        }
+        if super::roles::is_registered_role(db, topic).await? {
+            continue;
+        }
+        errors.push(if super::roles::is_lane_name(topic) {
+            format!(
+                "Stage {}: '{topic}' is a model lane, not a role; pick the role that does this step.",
+                i + 1
+            )
+        } else {
+            format!("Stage {}: '{topic}' is not a registered role.", i + 1)
+        });
+    }
+    Ok(errors)
+}
+
+/// `validateRecipeParameterDefs` then `validateRecipeParameterRefs`.
+// ponytail: a definition zod refuses is reported in one line, not as zod's
+// JSON issue list; the refusal (status, field) is the same. Upgrade path:
+// render the zod v4 issues if a client ever parses them.
+// Returns the definitions as zod outputs them: unknown keys dropped.
+fn parameter_errors(steps: &[Map<String, Value>], defs: &[Value]) -> Result<Vec<Value>, String> {
+    static KEY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+            .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+    });
+    static REF: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\{\{\s*param\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
+            .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+    });
+    let mut keys: Vec<&str> = vec![];
+    let mut out = Vec::with_capacity(defs.len());
+    for (i, d) in defs.iter().enumerate() {
+        let Some(o) = d.as_object() else {
+            return Err(format!("[{i}]: Invalid input: expected object"));
+        };
+        let field = |k: &str| o.get(k).and_then(Value::as_str);
+        let wrong = |k: &str, ok: fn(&Value) -> bool| o.get(k).is_some_and(|v| !ok(v));
+        let key = field("key").unwrap_or_default();
+        if !KEY.is_match(key) {
+            return Err(format!(
+                "[{i}].key: key must be a valid identifier (letters, digits, underscore)"
+            ));
+        }
+        if wrong("description", Value::is_string) {
+            return Err(format!("[{i}].description: Invalid input: expected string"));
+        }
+        if !matches!(
+            field("inputType"),
+            Some("string" | "number" | "boolean" | "date" | "select")
+        ) {
+            return Err(format!("[{i}].inputType: Invalid option"));
+        }
+        if !matches!(
+            field("requirement"),
+            Some("required" | "optional" | "user_prompt")
+        ) {
+            return Err(format!("[{i}].requirement: Invalid option"));
+        }
+        if wrong("default", Value::is_string) {
+            return Err(format!("[{i}].default: Invalid input: expected string"));
+        }
+        if wrong("options", |v| {
+            v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
+        }) {
+            return Err(format!(
+                "[{i}].options: Invalid input: expected array of strings"
+            ));
+        }
+        if field("inputType") == Some("select")
+            && d.get("options")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty)
+        {
+            return Err(format!(
+                "[{i}]: a select parameter must define non-empty options"
+            ));
+        }
+        if keys.contains(&key) {
+            return Err(format!("duplicate recipe parameter key: {key}"));
+        }
+        keys.push(key);
+        out.push(Value::Object(
+            [
+                "key",
+                "description",
+                "inputType",
+                "requirement",
+                "default",
+                "options",
+            ]
+            .into_iter()
+            .filter_map(|k| o.get(k).map(|v| (k.to_owned(), v.clone())))
+            .collect(),
+        ));
+    }
+    for s in steps {
+        for field in ["promptTemplate", "verifyCommand"] {
+            let Some(template) = s.get(field).and_then(Value::as_str) else {
+                continue;
+            };
+            for m in REF.captures_iter(template) {
+                let key = m.get(1).map_or("", |k| k.as_str());
+                if !keys.contains(&key) {
+                    let name = s.get("name").and_then(Value::as_str).unwrap_or_default();
+                    return Err(format!(
+                        "stage \"{name}\" references undeclared recipe parameter \"{{{{param.{key}}}}}\"; declare it in the recipe's parameters or fix the typo"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The checks of a recipe write, in Node's order: stages and roles, then
+/// parameters. `Err` is the `{ error }` to answer.
+async fn recipe_errors(db: &PgPool, r: &RecipeBody) -> Out<Result<(), String>> {
+    let mut errors = stage_errors(&r.steps);
+    errors.extend(role_errors(db, &r.steps).await?);
+    if !errors.is_empty() {
+        return Ok(Err(errors.join(" ")));
+    }
+    Ok(parameter_errors(&r.steps, &r.parameters)
+        .map(drop)
+        .map_err(|e| format!("Invalid recipe parameters: {e}")))
+}
+
+/// `POST /api/pipelines/templates`.
+pub(crate) async fn create_template(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let r = recipe_body(&bytes)?;
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if let Err(e) = recipe_errors(db, &r).await? {
+                return error(e);
+            }
+            let row: String = sqlx::query_scalar(AssertSqlSafe(format!(
+                "INSERT INTO pipeline_templates (user_id, name, description, steps, parameters)
+                 VALUES ($1::uuid, $2, $3, $4::jsonb, $5::jsonb) RETURNING {}",
+                template_json()
+            )))
+            .bind(&w.id)
+            .bind(&r.name)
+            .bind(&r.description)
+            .bind(json!(r.steps).to_string())
+            .bind(json!(r.parameters).to_string())
+            .fetch_one(db)
+            .await?;
+            Ok(Reply::ok(parse(&row)?))
+        }
+        .await,
+    )
+}
+
+/// `findOwnedTemplateById`: presets and other users' recipes are read-only
+/// (an admin may change any).
+async fn owned_template(db: &PgPool, w: &Who, id: &str) -> Out<bool> {
+    if !is_uuid(id) {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pipeline_templates WHERE id = $1::uuid AND ($2 OR user_id = $3::uuid))",
+    )
+    .bind(id)
+    .bind(w.admin)
+    .bind(&w.id)
+    .fetch_one(db)
+    .await?)
+}
+
+/// `PUT /api/pipelines/templates/{id}`.
+pub(crate) async fn update_template(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let r = recipe_body(&bytes)?;
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if !owned_template(db, &w, &id).await? {
+                return error("Template not found");
+            }
+            if let Err(e) = recipe_errors(db, &r).await? {
+                return error(e);
+            }
+            // Drizzle's `.set` skips an absent description: keep the stored one.
+            let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "UPDATE pipeline_templates SET name = $2, description = COALESCE($3, description), steps = $4::jsonb,
+                    parameters = $5::jsonb, updated_at = now()
+                  WHERE id = $1::uuid RETURNING {}",
+                template_json()
+            )))
+            .bind(&id)
+            .bind(&r.name)
+            .bind(&r.description)
+            .bind(json!(r.steps).to_string())
+            .bind(json!(r.parameters).to_string())
+            .fetch_optional(db)
+            .await?;
+            match row {
+                None => error("Template not found"),
+                Some(row) => Ok(Reply::ok(parse(&row)?)),
+            }
+        }
+        .await,
+    )
+}
+
+/// `DELETE /api/pipelines/templates/{id}`.
+pub(crate) async fn delete_template(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let db = db(&state)?;
+            if !owned_template(db, &w, &id).await? {
+                return error("Template not found");
+            }
+            let deleted = sqlx::query("DELETE FROM pipeline_templates WHERE id = $1::uuid")
+                .bind(&id)
+                .execute(db)
+                .await?
+                .rows_affected();
+            Ok(Reply::ok(json!({ "deleted": deleted > 0 })))
+        }
+        .await,
+    )
+}
+
+/// `GET /api/pipelines/templates/{id}/export`: `exportRecipe`, by id or
+/// name, within the caller's recipes, presets and global ones.
+pub(crate) async fn export_template(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let w = who(&p)?;
+            let row: Option<(String, Option<String>, String, String)> = sqlx::query_as(
+                "SELECT name, description, steps::text, parameters::text FROM pipeline_templates
+                  WHERE (name = $1 OR ($3 AND id::text = lower($1)))
+                    AND (user_id = $2::uuid OR is_preset OR user_id IS NULL)
+                  LIMIT 1",
+            )
+            .bind(&id)
+            .bind(&w.id)
+            .bind(is_uuid(&id))
+            .fetch_optional(db(&state)?)
+            .await?;
+            let Some((name, description, steps, parameters)) = row else {
+                return refused(StatusCode::NOT_FOUND, format!("Recipe \"{id}\" not found"));
+            };
+            let payload = json!({
+                "octipusRecipe": 1,
+                "name": name,
+                "description": description,
+                "steps": parse(&steps)?,
+                "parameters": parse(&parameters)?,
+            });
+            let recipe = serde_json::to_string_pretty(&payload).map_err(fail)?;
+            Ok(Reply::ok(json!({ "recipe": recipe })))
+        }
+        .await,
+    )
+}
+
+/// A parsed recipe export: name, description, steps, parameters.
+type Recipe = (String, Value, Vec<Map<String, Value>>, Vec<Value>);
+
+/// `parseRecipeExport`: the envelope, each step's name and topic, the
+/// parameters. `Err` is the message Node throws.
+fn parse_recipe(text: &str) -> Result<Recipe, String> {
+    let parsed: Value = serde_json::from_str(text)
+        .map(js::normalize)
+        .map_err(|_| "invalid recipe JSON".to_owned())?;
+    let envelope = || {
+        "not a valid octipus recipe export (expected { octipusRecipe: 1, name, steps })".to_owned()
+    };
+    let o = parsed.as_object().ok_or_else(envelope)?;
+    let (Some(1.0), Some(name), Some(steps)) = (
+        o.get("octipusRecipe").and_then(Value::as_f64),
+        o.get("name").and_then(Value::as_str),
+        o.get("steps").and_then(Value::as_array),
+    ) else {
+        return Err(envelope());
+    };
+    let mut maps = Vec::with_capacity(steps.len());
+    for (i, step) in steps.iter().enumerate() {
+        match step.as_object() {
+            Some(s)
+                if s.get("name").is_some_and(Value::is_string)
+                    && s.get("topic").is_some_and(Value::is_string) =>
+            {
+                maps.push(s.clone());
+            }
+            _ => {
+                return Err(format!(
+                    "recipe step {i} is malformed (name and topic must be strings)"
+                ));
+            }
+        }
+    }
+    let parameters = match o.get("parameters") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(a)) => a.clone(),
+        Some(_) => return Err("[]: expected array".to_owned()),
+    };
+    let parameters = parameter_errors(&maps, &parameters)?;
+    let description = o.get("description").cloned().unwrap_or(Value::Null);
+    Ok((name.to_owned(), description, maps, parameters))
+}
+
+/// `POST /api/pipelines/templates/import`: a shared recipe as the caller's
+/// new template, its name suffixed on a clash with one of theirs.
+pub(crate) async fn import_template(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let b = object(&bytes, &["recipe"])?;
+            let text = opt_string(&b, "recipe")?.ok_or_else(invalid)?;
+            let w = who(&p)?;
+            let db = db(&state)?;
+            let (name, description, steps, parameters) = match parse_recipe(&text) {
+                Ok(r) => r,
+                Err(e) => return refused(StatusCode::BAD_REQUEST, e),
+            };
+            let roles = role_errors(db, &steps).await?;
+            if !roles.is_empty() {
+                return refused(StatusCode::BAD_REQUEST, roles.join(" "));
+            }
+            let taken: Vec<String> =
+                sqlx::query_scalar("SELECT name FROM pipeline_templates WHERE user_id = $1::uuid")
+                    .bind(&w.id)
+                    .fetch_all(db)
+                    .await?;
+            let mut chosen = name.clone();
+            let mut n = 2;
+            while taken.contains(&chosen) {
+                chosen = format!("{name} ({n})");
+                n += 1;
+            }
+            let created: (String, String) = sqlx::query_as(
+                "INSERT INTO pipeline_templates (user_id, name, description, is_preset, steps, parameters)
+                 VALUES ($1::uuid, $2, $3, false, $4::jsonb, $5::jsonb) RETURNING id::text, name",
+            )
+            .bind(&w.id)
+            .bind(&chosen)
+            .bind(description.as_str())
+            .bind(json!(steps).to_string())
+            .bind(json!(parameters).to_string())
+            .fetch_one(db)
+            .await?;
+            Ok(Reply::ok(json!({ "id": created.0, "name": created.1 })))
+        }
+        .await,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn steps(v: Value) -> Vec<Map<String, Value>> {
+        match v {
+            Value::Array(a) => a
+                .into_iter()
+                .filter_map(|s| match s {
+                    Value::Object(m) => Some(m),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    #[test]
+    fn stage_errors_match_node_messages() {
+        let s = steps(
+            json!([{ "name": "Gate", "topic": "", "stageType": "qa_validation", "retryTargetStage": 9 }]),
+        );
+        assert_eq!(
+            stage_errors(&s).join(" "),
+            "Stage 1: topic is required. Stage 1 (QA): retry target 10 must be an earlier stage (1..0)."
+        );
+        assert_eq!(
+            stage_errors(&[]),
+            ["Pipeline must have at least one stage."]
+        );
+        let looped = steps(json!([
+            { "name": "a", "topic": "t" },
+            { "name": "b", "topic": "t", "loopOverPlan": true },
+            { "name": "c", "topic": "t", "loopOverPlan": true, "stageType": "qa_validation", "retryTargetStage": 0 },
+        ]));
+        assert_eq!(
+            stage_errors(&looped),
+            [
+                "Stage 3 (QA) repeats for each plan item, so its retry target must be a step of the same plan loop (stages 2–3), not stage 1."
+            ]
+        );
+    }
+
+    #[test]
+    fn parameters_check_keys_duplicates_and_references() {
+        let s = steps(json!([{ "name": "Plan", "promptTemplate": "Do {{ param.goal }}" }]));
+        let def =
+            |key: &str| json!({ "key": key, "inputType": "string", "requirement": "required" });
+        assert_eq!(parameter_errors(&s, &[def("goal")]), Ok(vec![def("goal")]));
+        assert_eq!(
+            parameter_errors(&s, &[def("goal"), def("goal")]),
+            Err("duplicate recipe parameter key: goal".into())
+        );
+        assert!(parameter_errors(&s, &[def("Bad Key")]).is_err());
+        let with = |k: &str, v: Value| {
+            let mut d = def("goal");
+            d[k] = v;
+            d
+        };
+        for (k, v) in [
+            ("description", json!(1)),
+            ("default", json!(false)),
+            ("options", json!("a")),
+            ("options", json!([1])),
+            ("description", Value::Null),
+        ] {
+            assert!(parameter_errors(&s, &[with(k, v)]).is_err(), "{k}");
+        }
+        assert!(parameter_errors(&s, &[json!("goal")]).is_err());
+        assert_eq!(
+            parameter_errors(&s, &[with("extra", json!(1))]),
+            Ok(vec![def("goal")])
+        );
+        assert_eq!(
+            parameter_errors(&s, &[]),
+            Err("stage \"Plan\" references undeclared recipe parameter \"{{param.goal}}\"; declare it in the recipe's parameters or fix the typo".into())
+        );
+    }
+
+    #[test]
+    fn recipe_envelope_and_profile_schema() {
+        assert_eq!(
+            parse_recipe("not json").err().as_deref(),
+            Some("invalid recipe JSON")
+        );
+        assert!(
+            parse_recipe(r#"{"format":"other"}"#)
+                .unwrap_err()
+                .starts_with("not a valid")
+        );
+        assert_eq!(
+            parse_recipe(r#"{"octipusRecipe":1,"name":"x","steps":[{"name":"a"}]}"#)
+                .err()
+                .as_deref(),
+            Some("recipe step 0 is malformed (name and topic must be strings)")
+        );
+        assert!(parse_recipe(r#"{"octipusRecipe":1,"name":"x","steps":[]}"#).is_ok());
+        assert!(!profile_valid(&json!({})));
+        assert!(!profile_valid(&json!({ "commands": "all" })));
+        assert!(profile_valid(
+            &json!({ "repoPath": "/r", "publicHosts": ["a.example"] })
+        ));
+        assert!(!profile_valid(&json!({ "repoPath": "/r", "extra": true })));
+        assert!(!profile_valid(
+            &json!({ "repoPath": "/r", "packageManagers": ["cargo"] })
+        ));
+    }
+
+    #[test]
+    fn permission_profile_collection_limits_and_confirmation_are_exact() {
+        for (key, limit, value) in [
+            ("repoPaths", 30, "/r"),
+            ("commands", 100, "cargo test"),
+            ("publicHosts", 30, "example.test"),
+        ] {
+            let mut profile = json!({"repoPath": "/r"});
+            profile[key] = json!(vec![value; limit]);
+            assert!(profile_valid(&profile), "{key} at limit");
+            profile[key] = json!(vec![value; limit + 1]);
+            assert!(!profile_valid(&profile), "{key} above limit");
+        }
+        for patch in [
+            json!({"repoPath": ""}),
+            json!({"publicHosts": ["https://example.test"]}),
+            json!({"publicHosts": ["example.test/path"]}),
+            json!({"dockerProjects": ["../escape"]}),
+            json!({"hostServices": "true"}),
+            json!({"executionScope": "all"}),
+        ] {
+            let mut profile = json!({"repoPath": "/r"});
+            profile
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            assert!(!profile_valid(&profile), "{profile}");
+        }
+        for confirmed in [Value::Null, json!(false), json!("true"), json!(1)] {
+            let body = json!({"profile": {"repoPath": "/r"}, "confirmed": confirmed});
+            assert!(profile_body(body.as_object().unwrap()).is_err());
+        }
+        let body = json!({"profile": {"repoPath": "/r"}, "confirmed": true});
+        assert!(profile_body(body.as_object().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn create_and_resume_schemas_reject_wrong_types_and_unknown_fields() {
+        let good = json!({"templateName": "Recipe", "description": "Goal", "approvalTimeoutMs": 0});
+        assert!(create_body(good.as_object().unwrap()).is_ok());
+        for patch in [
+            json!({"templateName": ""}),
+            json!({"description": ""}),
+            json!({"sessionId": null}),
+            json!({"approvalTimeoutMs": -1}),
+            json!({"maxRetries": "1"}),
+            json!({"params": []}),
+            json!({"extra": true}),
+        ] {
+            let mut body = good.clone();
+            body.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            assert!(create_body(body.as_object().unwrap()).is_err(), "{body}");
+        }
+        assert!(matches!(resume_body(&json!({})), Ok(None)));
+        assert!(matches!(resume_body(&json!({"fromSeq": 0})), Ok(Some(0.0))));
+        for body in [
+            Value::Null,
+            json!([]),
+            json!({"fromSeq": "1"}),
+            json!({"fromSeq": null}),
+            json!({"extra": 1}),
+        ] {
+            assert!(resume_body(&body).is_err(), "{body}");
+        }
+    }
+}

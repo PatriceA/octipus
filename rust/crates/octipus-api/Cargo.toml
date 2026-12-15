@@ -13,9 +13,21 @@ octipus-db.workspace = true
 octipus-security.workspace = true
 octipus-models.workspace = true
 octipus-tools = { path = "../octipus-tools" }
+octipus-artifacts = { path = "../octipus-artifacts" }
+octipus-memory = { path = "../octipus-memory" }
 octipus-rag = { path = "../octipus-rag" }
-axum.workspace = true
+# The gateway sockets fan out the agent runtime's event hub.
+octipus-agent = { path = "../octipus-agent" }
+octipus-collab = { path = "../octipus-collab" }
+async-trait = "0.1"
+axum = { workspace = true, features = ["ws"] }
+futures-util.workspace = true
 chrono.workspace = true
+base64.workspace = true
+# Carrier webhook signatures: Twilio/Plivo HMAC, Telnyx Ed25519.
+hmac = "0.12"
+sha1 = "0.10"
+ring = "0.17"
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "server", "http1"] }
 hyper-util.workspace = true
@@ -34,18 +46,19 @@ sqlx.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
+# The realtime transcription sockets of the live speech engines (wss).
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 url = "2"
+uuid.workspace = true
 whoami = "2"
 yaml-rust2 = "0.13"
 
 [dev-dependencies]
-octipus-agent = { path = "../octipus-agent" }
-axum = { workspace = true, features = ["ws"] }
-futures-util.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "test-util"] }
 tokio-tungstenite.workspace = true
 
 [lints]

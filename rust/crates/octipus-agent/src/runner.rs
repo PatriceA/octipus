@@ -40,6 +40,12 @@ use crate::steering::Steering;
 
 type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
+/// Runs a tool by name: `None` when it serves no such tool. As the loop's
+/// fallback ([`Agent::with_tool_fallback`]) it runs a registered tool the
+/// model was not shown (Node's lazy discovery: `describe_tool`, then a call
+/// by name).
+pub type ToolExecutor = Arc<dyn Fn(&str, Value) -> Option<ToolFuture> + Send + Sync>;
+
 /// A tool the model may call: its schema and its handler. The handler's
 /// `Err` text goes back to the model as the tool result.
 pub struct Tool {
@@ -105,6 +111,9 @@ pub struct RunOutcome {
     /// The output-guard flag when the reply was replaced.
     pub output_replaced: Option<&'static str>,
     pub billable_tokens: u64,
+    /// The model answered with no text; `text` is the stand-in. The root
+    /// turn then falls back to its last status message.
+    pub empty: bool,
 }
 
 /// Why a run failed.
@@ -185,6 +194,22 @@ fn fraction(n: usize, f: f64) -> usize {
     (n as f64 * f).floor() as usize
 }
 
+/// One completed model call of the loop, for usage accounting.
+#[derive(Debug, Clone)]
+pub struct ModelCall {
+    /// The loop iteration the call served (Node's `accountingMetadata.iteration`).
+    pub iteration: usize,
+    pub usage: octipus_models::Usage,
+    /// The model the provider says answered.
+    pub model: String,
+    pub request_id: Option<String>,
+}
+
+/// Awaited after every completed loop call (Node's `recordProviderUsage`,
+/// which the instrumented provider awaits before returning the answer).
+pub type UsageSink =
+    Arc<dyn Fn(ModelCall) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
+
 /// One agent: its history, tools and steering queue. A root turn is
 /// [`Agent::run`] on an agent whose system prompt is the `general` role's.
 pub struct Agent<M> {
@@ -199,6 +224,17 @@ pub struct Agent<M> {
     billable: u64,
     failures: FailureStreak,
     handle: Option<Arc<AgentHandle>>,
+    usage_sink: Option<UsageSink>,
+    /// A composed turn tier (`ComposedRoot`): it opens the user message and
+    /// the system prompt stays static, as Node's worker splits them.
+    prompt_context: Option<String>,
+    /// The static prompt as two system messages, the install tier first
+    /// (`splitSharedPrefix`, Node's `cacheBreak` message).
+    system_split: Option<(String, String)>,
+    /// How many system messages `set_system` placed at the front.
+    system_slots: usize,
+    /// Registered tools not advertised to the model.
+    fallback: Option<ToolExecutor>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -229,7 +265,44 @@ impl<M: ChatModel> Agent<M> {
             billable: 0,
             failures: FailureStreak::default(),
             handle: None,
+            usage_sink: None,
+            prompt_context: None,
+            system_split: None,
+            system_slots: 1,
+            fallback: None,
         }
+    }
+
+    /// Run a call to a tool not in the advertised list through `fallback`
+    /// (a registered tool called by name); without it, or when it does not
+    /// serve the name, the call answers `Tool not found`.
+    #[must_use]
+    pub fn with_tool_fallback(mut self, fallback: ToolExecutor) -> Self {
+        self.fallback = Some(fallback);
+        self
+    }
+
+    /// Send `context` (the composed turn tier: date, alerts, hints) at the
+    /// start of the user message instead of appending a date stamp to the
+    /// system prompt (`AgentWorker.addSystemMessage` / `addUserMessage`).
+    #[must_use]
+    pub fn with_prompt_context(mut self, context: impl Into<String>) -> Self {
+        self.prompt_context = Some(context.into());
+        self
+    }
+
+    /// Send the static prompt as `shared` then `rest` (a composed turn only).
+    #[must_use]
+    pub fn with_system_split(mut self, shared: String, rest: String) -> Self {
+        self.system_split = Some((shared, rest));
+        self
+    }
+
+    /// Account every completed loop call through `sink`.
+    #[must_use]
+    pub fn with_usage_sink(mut self, sink: UsageSink) -> Self {
+        self.usage_sink = Some(sink);
+        self
     }
 
     /// Report through `handle` and stop when it is stopped.
@@ -253,6 +326,17 @@ impl<M: ChatModel> Agent<M> {
         // Only a root agent streams its text (Node's `onDelta`).
         if handle.context().root && !completion.content.is_empty() {
             handle.text_delta(&completion.content);
+        }
+        // The model's prose, cut to 1000 UTF-16 units, for post-mortems.
+        if !completion.content.trim().is_empty() {
+            let units: Vec<u16> = completion.content.encode_utf16().collect();
+            handle.emit(
+                crate::agent_manager::AgentEventKind::Thought,
+                serde_json::json!({
+                    "text": String::from_utf16_lossy(&units[..units.len().min(1000)]),
+                    "truncated": units.len() > 1000,
+                }),
+            );
         }
     }
 
@@ -324,14 +408,28 @@ impl<M: ChatModel> Agent<M> {
     /// The turn's system message: the cacheable prompt, then the date stamp
     /// and, when flagged, the security reminder. Replaces the previous turn's.
     fn set_system(&mut self, flags: &[&str]) {
-        let text = assemble_system_prompt(
-            std::slice::from_ref(&self.system_prompt),
-            &build_pre_hook_volatile_parts(Utc::now(), "", flags),
-        );
-        match self.messages.first_mut() {
-            Some(m) if m.role == Role::System => m.content = text,
-            _ => self.messages.insert(0, Message::system(text)),
+        // A worker spawned without a system prompt sends none (Node's
+        // `AgentWorker` adds the system message only for a given prompt).
+        if self.system_prompt.is_empty() && self.prompt_context.is_none() {
+            return;
         }
+        let texts = match (&self.prompt_context, &self.system_split) {
+            (Some(_), Some((shared, rest))) => vec![shared.clone(), rest.clone()],
+            (Some(_), None) => vec![self.system_prompt.clone()],
+            (None, _) => vec![assemble_system_prompt(
+                std::slice::from_ref(&self.system_prompt),
+                &build_pre_hook_volatile_parts(Utc::now(), "", flags),
+            )],
+        };
+        let lead = self
+            .messages
+            .iter()
+            .take(self.system_slots)
+            .take_while(|m| m.role == Role::System)
+            .count();
+        self.system_slots = texts.len();
+        self.messages
+            .splice(0..lead, texts.into_iter().map(Message::system));
     }
 
     fn drain_steering(&mut self) {
@@ -375,7 +473,14 @@ impl<M: ChatModel> Agent<M> {
                     self.unless_stopped((tool.run)(call.arguments.clone()))
                         .await?
                 }
-                None => Err(format!("Tool not found: {}", call.name)),
+                None => match self
+                    .fallback
+                    .as_ref()
+                    .and_then(|f| f(&call.name, call.arguments.clone()))
+                {
+                    Some(run) => self.unless_stopped(run).await?,
+                    None => Err(format!("Tool not found: {}", call.name)),
+                },
             };
             let content = result.unwrap_or_else(|e| {
                 errors.push(e.clone());
@@ -422,6 +527,12 @@ impl<M: ChatModel> Agent<M> {
     /// a context overflow is compacted, a transient error is retried with
     /// backoff. `None` means "go round the loop again".
     async fn call_model(&mut self, retries: &mut u32) -> Result<Option<Completion>, AgentError> {
+        if let Some(handle) = &self.handle {
+            handle.emit(
+                crate::agent_manager::AgentEventKind::Thought,
+                serde_json::json!({"model": self.config.model, "messageCount": self.messages.len()}),
+            );
+        }
         match self.unless_stopped(self.complete()).await? {
             Ok(c) => Ok(Some(c)),
             Err(e) if is_fatal_connection(&e) => Err(e.into()),
@@ -457,6 +568,7 @@ impl<M: ChatModel> Agent<M> {
     /// # Errors
     /// A model error that is neither a context overflow nor a transient
     /// failure within its retries, or a call that would cross the token budget.
+    #[allow(clippy::too_many_lines)] // one port of `AgentWorker.run`'s loop
     pub async fn run(&mut self, user_message: &str) -> Result<RunOutcome, AgentError> {
         let guard = guard_input(user_message);
         let flags = guard.flags.clone();
@@ -467,6 +579,7 @@ impl<M: ChatModel> Agent<M> {
             guard_flags: flags.clone(),
             output_replaced: replaced,
             billable_tokens: billable,
+            empty: false,
         };
         if guard.action == GuardAction::Block {
             tracing::warn!(flags = ?guard.flags, "Input guard blocked message");
@@ -477,7 +590,11 @@ impl<M: ChatModel> Agent<M> {
             return Ok(outcome(text, RunEnd::Blocked, 0, 0, None));
         }
         self.set_system(&guard.flags);
-        self.messages.push(Message::user(user_message));
+        let content = match self.prompt_context.as_deref().map(crate::text::js_trim) {
+            Some(context) if !context.is_empty() => format!("{context}\n\n{user_message}"),
+            _ => user_message.to_owned(),
+        };
+        self.messages.push(Message::user(content));
 
         let mut max_iterations = self.config.max_iterations;
         let mut iteration = 0;
@@ -515,11 +632,25 @@ impl<M: ChatModel> Agent<M> {
             };
             retries = 0;
             self.report(&completion);
+            // ponytail: loop calls only; the graceful-finalize and compaction
+            // calls are not accounted yet (Node accounts every provider call).
+            if let Some(sink) = &self.usage_sink {
+                sink(ModelCall {
+                    iteration,
+                    usage: completion.usage.clone(),
+                    model: completion.model.clone(),
+                    request_id: completion.request_id.clone(),
+                })
+                .await;
+            }
             self.billable += if completion.usage.total_tokens > 0 {
                 billable_tokens(&completion.usage)
             } else {
                 (self.request_tokens() + estimate_tokens(&completion.content)) as u64
             };
+            if let Some(handle) = &self.handle {
+                handle.set_billable_tokens(self.billable);
+            }
 
             // Replan before acting on a reply chosen without the new guidance.
             if self.steering.pending() {
@@ -541,22 +672,24 @@ impl<M: ChatModel> Agent<M> {
                 continue;
             }
 
-            let raw = if completion.content.is_empty() {
+            let empty = completion.content.is_empty();
+            let raw = if empty {
                 NO_RESPONSE
             } else {
-                &completion.content
+                completion.content.as_str()
             };
             let guarded = guard_output(raw, &guard.flags);
             let text = strip_swarm_scaffolding(&guarded.response);
             self.messages
                 .push(Message::assistant(text.clone(), Vec::new()));
-            return Ok(outcome(
+            let done = outcome(
                 text,
                 RunEnd::Answered,
                 iteration,
                 self.billable,
                 guarded.replaced,
-            ));
+            );
+            return Ok(RunOutcome { empty, ..done });
         }
     }
 

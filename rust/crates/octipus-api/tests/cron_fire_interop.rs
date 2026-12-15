@@ -959,7 +959,35 @@ async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
             Duration::from_millis(200),
         )));
     }
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    // Fires run detached from the loop that claimed them, so a fixed sleep
+    // read the rows while a claimed hook's fire was still in flight under
+    // load. Wait until all nine fired, then keep the three loops ticking a
+    // while longer so a second claim of any slot still has its chance.
+    let deadline = Instant::now() + Duration::from_mins(3);
+    loop {
+        let fired: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM hooks h WHERE h.execution_count >= 1
+               AND EXISTS (SELECT 1 FROM hook_executions e WHERE e.hook_id = h.id)",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let notes: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM notifications WHERE type = 'schedule_failed'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        if fired == 9 && notes >= 9 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {fired}/9 hooks fired, {notes}/9 notifications after 3 min:\n{}",
+            node.log_text()
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
     for l in &loops {
         l.abort();
     }

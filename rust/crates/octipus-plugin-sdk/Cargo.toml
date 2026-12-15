@@ -1,0 +1,18 @@
+[package]
+name = "octipus-plugin-sdk"
+version = "0.1.0"
+description = "Write Octipus plugins in Rust: a stdio MCP server built as a wasm32-wasip2 component, with a host API client"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Keys in insertion order: tool results serialise as JSON.stringify does.
+serde_json = { workspace = true, features = ["preserve_order"] }
+
+[target.'cfg(target_os = "wasi")'.dependencies]
+wasi = "0.14"
+
+[lints]
+workspace = true

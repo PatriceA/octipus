@@ -291,6 +291,32 @@ fn same_prefix(a: u128, b: u128, prefix: u32, bits: u32) -> bool {
     shift >= bits || (a >> shift) == (b >> shift)
 }
 
+/// `hostPatternProblem`: why `pattern` is not a host rule (`*`, an exact
+/// host or IP literal, or `*.` and a name), `None` when it is one.
+#[must_use]
+pub fn host_pattern_problem(pattern: &str) -> Option<String> {
+    if pattern == "*" {
+        return None;
+    }
+    let rest = pattern.strip_prefix("*.");
+    if rest.unwrap_or(pattern).contains('*') {
+        return Some(format!(
+            "\"{pattern}\": a wildcard is only \"*\" (every host) or a leading \"*.\" (subdomains)"
+        ));
+    }
+    let Some(host) = canonical_host(rest.unwrap_or(pattern)) else {
+        return Some(format!("\"{pattern}\" is not a host name or IP address"));
+    };
+    (rest.is_some() && ip_family(&host) != 0)
+        .then(|| format!("\"{pattern}\": an IP address has no subdomains; use a cidr rule"))
+}
+
+/// `parseCidr(cidr) !== null`.
+#[must_use]
+pub fn is_cidr(cidr: &str) -> bool {
+    parse_cidr(cidr).is_some()
+}
+
 /// `parseCidr`: `203.0.113.0/24`, `2001:db8::/32`; an IPv6 range in the
 /// IPv4-mapped, -compatible or 6to4 space as the IPv4 range it stands for.
 fn parse_cidr(cidr: &str) -> Option<Range> {
@@ -695,16 +721,45 @@ impl PolicyJudge {
         EgressSubject {
             tool: Some(tool.to_owned()),
             role: Some(ctx.role.clone()).filter(|r| !r.is_empty()),
-            // ponytail: the spawn chain (`egressRoleChain` of the context
-            // metadata) is not on ToolContext yet; the call is judged under
-            // its own role. Add the chain when the swarm spawner sets it.
-            roles: Vec::new(),
+            roles: ctx.egress_role_chain.clone(),
         }
     }
 }
 
+/// The judge the native tool registry attaches to a group, from the
+/// install's `security.egressPolicy`: `None` (a plain group) when the policy
+/// changes nothing. `tool`/`path`: `git`/`git`, `github`/`github` (its
+/// `repo_clone` remotes are audited as `git`), `browser`/`browser`. Build
+/// the group with `judge.map_or_else(Git::new, Git::with_egress)`, the same
+/// for `Github`, and `Browser::with_egress` when `Some`.
+#[must_use]
+pub fn judge(
+    policy: &EgressPolicy,
+    tool: &'static str,
+    path: &'static str,
+    db: Option<PgPool>,
+) -> Option<std::sync::Arc<dyn EgressJudge>> {
+    PolicyJudge::active(policy.clone(), tool, path, db)
+        .map(|j| std::sync::Arc::new(j) as std::sync::Arc<dyn EgressJudge>)
+}
+
 impl EgressJudge for PolicyJudge {
     fn refuses(&self, ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
+        let named = evaluate_egress(&self.policy, &Self::subject(self.tool, ctx), target, None);
+        if !named.allowed {
+            // Refused by name: no lookup needed.
+            return self.refuses_resolved(ctx, target, None);
+        }
+        let addresses = (self.resolve)(&target.host);
+        self.refuses_resolved(ctx, target, addresses.as_deref())
+    }
+
+    fn refuses_resolved(
+        &self,
+        ctx: &ToolContext,
+        target: &EgressTarget,
+        addresses: Option<&[String]>,
+    ) -> Option<Denial> {
         let subject = Self::subject(self.tool, ctx);
         let deny = |d: EgressDecision| {
             Some(Denial {
@@ -716,8 +771,7 @@ impl EgressJudge for PolicyJudge {
         if !named.allowed {
             return deny(named);
         }
-        let addresses = (self.resolve)(&target.host);
-        let decision = evaluate_egress(&self.policy, &subject, target, addresses.as_deref());
+        let decision = evaluate_egress(&self.policy, &subject, target, addresses);
         if decision.provisional {
             return deny(EgressDecision {
                 rule: "its addresses are not known, and an address rule applies".into(),
@@ -725,6 +779,26 @@ impl EgressJudge for PolicyJudge {
             });
         }
         (!decision.allowed).then_some(decision).and_then(deny)
+    }
+
+    fn refuses_hop(
+        &self,
+        ctx: &ToolContext,
+        target: &EgressTarget,
+        resolved: Option<&[String]>,
+    ) -> Option<Denial> {
+        let subject = Self::subject(self.tool, ctx);
+        let mut decision = evaluate_egress(&self.policy, &subject, target, resolved);
+        // A provisional answer passes the precheck only (`precheckEgressName`);
+        // with the addresses known it is a refusal (`enforceEgress`).
+        if decision.provisional && resolved.is_some() {
+            decision.allowed = false;
+            decision.rule = "its addresses are not known, and an address rule applies".into();
+        }
+        (!decision.allowed).then_some(Denial {
+            host: decision.host,
+            rule: decision.rule,
+        })
     }
 
     fn role(&self, ctx: &ToolContext) -> Option<String> {
@@ -744,6 +818,19 @@ impl EgressJudge for PolicyJudge {
         scheme: &str,
         rule: &str,
     ) {
+        self.report_as(self.path, ctx, tool, host, port, scheme, rule);
+    }
+
+    fn report_as(
+        &self,
+        path: &'static str,
+        ctx: &ToolContext,
+        tool: &str,
+        host: &str,
+        port: u32,
+        scheme: &str,
+        rule: &str,
+    ) {
         let Some(db) = self.db.clone() else {
             return;
         };
@@ -755,7 +842,7 @@ impl EgressJudge for PolicyJudge {
             );
             return;
         };
-        let details = audit_details(self.path, ctx, tool, host, port, scheme, rule);
+        let details = audit_details(path, ctx, tool, host, port, scheme, rule);
         let user = if ctx.user_id.is_empty() {
             "system".to_owned()
         } else {
@@ -781,6 +868,42 @@ impl EgressJudge for PolicyJudge {
     }
 }
 
+/// One hop of a guarded fetch inside a tool call (`precheckEgressUrl` with
+/// `resolved` `None`, `enforceEgressForUrl` with the vetted addresses in
+/// `fetchGuarded`): `Err` with the refusal message, logged and audited, when
+/// the policy refuses the URL's host. Pass it as the
+/// [`octipus_models::ssrf::HopCheck`] so every redirect hop is judged too.
+///
+/// # Errors
+/// The `EgressDeniedError` message.
+pub(crate) fn hop_refusal(
+    judge: &dyn crate::git::EgressJudge,
+    ctx: &ToolContext,
+    tool: &str,
+    url: &str,
+    resolved: Option<&[std::net::IpAddr]>,
+) -> Result<(), String> {
+    let Some(target) = crate::browser::egress_target_of(url) else {
+        return Ok(());
+    };
+    let resolved: Option<Vec<String>> =
+        resolved.map(|a| a.iter().map(ToString::to_string).collect());
+    judge
+        .refuses_hop(ctx, &target, resolved.as_deref())
+        .map_or(Ok(()), |d| {
+            let err = crate::git::egress_denied(
+                judge,
+                ctx,
+                tool,
+                &d.host,
+                target.port,
+                target.scheme,
+                &d.rule,
+            );
+            Err(err.message().to_owned())
+        })
+}
+
 /// `reportEgressDenial`'s details: host, port, scheme, tool, role, rule and
 /// path — never a path of the URL, query, header or body.
 fn audit_details(
@@ -800,12 +923,145 @@ fn audit_details(
 mod tests {
     use super::*;
 
+    #[test]
+    fn registry_judge_only_for_an_active_policy_and_git_remotes_audit_as_git() {
+        use std::sync::Mutex;
+        // Which EgressPath a git-remote refusal is audited under.
+        struct Paths(Mutex<Vec<&'static str>>, PolicyJudge);
+        impl EgressJudge for Paths {
+            fn refuses(&self, ctx: &ToolContext, t: &EgressTarget) -> Option<Denial> {
+                self.1.refuses(ctx, t)
+            }
+            fn report(&self, _: &ToolContext, _: &str, _: &str, _: u32, _: &str, _: &str) {
+                self.0.lock().unwrap().push("github");
+            }
+            fn report_as(
+                &self,
+                path: &'static str,
+                _: &ToolContext,
+                _: &str,
+                _: &str,
+                _: u32,
+                _: &str,
+                _: &str,
+            ) {
+                self.0.lock().unwrap().push(path);
+            }
+        }
+        assert!(judge(&EgressPolicy::default(), "git", "git", None).is_none());
+        let policy: EgressPolicy = serde_json::from_value(
+            json!({ "rules": [{ "action": "deny", "host": "denied.example" }] }),
+        )
+        .unwrap();
+        let active = judge(&policy, "github", "github", None).unwrap();
+        let ctx = ToolContext::default();
+        assert!(active.refuses(&ctx, &https("denied.example")).is_some());
+        assert!(active.refuses(&ctx, &https("1.1.1.1")).is_none());
+
+        let paths = Paths(
+            Mutex::new(Vec::new()),
+            PolicyJudge::active(policy, "github", "github", None)
+                .unwrap()
+                .with_resolver(Box::new(|_| None)),
+        );
+        let urls = ["https://denied.example/o/r.git".to_owned()];
+        assert!(crate::git::enforce_git_remotes(&paths, &ctx, "github", &urls).is_err());
+        assert_eq!(*paths.0.lock().unwrap(), ["git"]);
+    }
+
     fn https(host: &str) -> EgressTarget {
         EgressTarget {
             host: host.into(),
             port: 443,
             scheme: "https",
         }
+    }
+
+    /// A guarded-fetch hop (image downloads, linked schemas): a refused host
+    /// is reported once with the denial message; allowed hosts and URLs that
+    /// are not http(s) pass without a report.
+    #[test]
+    fn hop_refusal_reports_a_refused_host_and_passes_the_rest() {
+        use std::sync::Mutex;
+        struct Recorder(Mutex<Vec<String>>, PolicyJudge);
+        impl EgressJudge for Recorder {
+            fn refuses(&self, ctx: &ToolContext, t: &EgressTarget) -> Option<Denial> {
+                self.1.refuses(ctx, t)
+            }
+            fn refuses_hop(
+                &self,
+                ctx: &ToolContext,
+                t: &EgressTarget,
+                resolved: Option<&[String]>,
+            ) -> Option<Denial> {
+                self.1.refuses_hop(ctx, t, resolved)
+            }
+            fn report(&self, _: &ToolContext, tool: &str, host: &str, port: u32, _: &str, _: &str) {
+                self.0.lock().unwrap().push(format!("{tool} {host}:{port}"));
+            }
+        }
+        let policy: EgressPolicy = serde_json::from_value(
+            json!({ "rules": [{ "action": "deny", "host": "cdn.denied.example" }] }),
+        )
+        .unwrap();
+        let judge = Recorder(
+            Mutex::new(Vec::new()),
+            PolicyJudge::active(policy, "imagegen", "fetch", None)
+                .unwrap()
+                .with_resolver(Box::new(|_| Some(vec!["93.184.216.34".into()]))),
+        );
+        let ctx = ToolContext::default();
+        let err = hop_refusal(
+            &judge,
+            &ctx,
+            "imagegen",
+            "https://cdn.denied.example/a.png",
+            None,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("Network access to cdn.denied.example:443 (https) is denied by the operator's egress policy for tool imagegen"), "{err}");
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", "https://ok.example/a.png", None),
+            Ok(())
+        );
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", "data:image/png;base64,AA", None),
+            Ok(())
+        );
+        assert_eq!(
+            *judge.0.lock().unwrap(),
+            ["imagegen cdn.denied.example:443"]
+        );
+    }
+
+    /// Review finding (C1bc): a guarded-fetch hop is judged on the vetted
+    /// addresses it is pinned to, not on another lookup of the judge's own.
+    /// The judge's resolver answers an allowed address; the pinned address is
+    /// in a denied range, so the hop is refused. The precheck (no addresses)
+    /// lets a provisional name pass, then the pinned answer decides.
+    #[test]
+    fn hop_refusal_judges_the_pinned_addresses_not_a_second_lookup() {
+        let policy: EgressPolicy = serde_json::from_value(json!({
+            "default": "deny",
+            "rules": [{ "action": "allow", "cidr": "93.184.216.0/24" }],
+        }))
+        .unwrap();
+        let judge = PolicyJudge::active(policy, "imagegen", "fetch", None)
+            .unwrap()
+            .with_resolver(Box::new(|_| Some(vec!["93.184.216.34".into()])));
+        let ctx = ToolContext::default();
+        let url = "https://img.rebind.example/a.png";
+        let allowed: [std::net::IpAddr; 1] = ["93.184.216.34".parse().unwrap()];
+        let other: [std::net::IpAddr; 1] = ["203.0.114.9".parse().unwrap()];
+        assert_eq!(hop_refusal(&judge, &ctx, "imagegen", url, None), Ok(()));
+        assert_eq!(
+            hop_refusal(&judge, &ctx, "imagegen", url, Some(&allowed)),
+            Ok(())
+        );
+        let err = hop_refusal(&judge, &ctx, "imagegen", url, Some(&other)).unwrap_err();
+        assert!(err.contains("img.rebind.example:443"), "{err}");
+        // The name-only `refuses` path (git, browser) still resolves itself.
+        assert!(judge.refuses(&ctx, &https("img.rebind.example")).is_none());
     }
 
     #[test]

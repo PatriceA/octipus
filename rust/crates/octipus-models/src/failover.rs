@@ -4,14 +4,19 @@
 //! `litellm`-bound model (`canFallbackToLiteLLM`). There is no other
 //! failover: a model is bound to its provider, and the topic backup model is
 //! a caller's second call (`resolveModel({ backup: true })`).
-//! Rate-limiter tokens (`rate-limiter.ts`) are not part of this port.
+//! Each call also holds a rate-limit token of its lane (`rate-limiter.ts`,
+//! [`crate::RateLimitManager`]).
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use octipus_core::{ClassifiedError, FailoverReason, RawError, classify};
 use regex::Regex;
 
-use crate::{BreakerRegistry, ChunkStream, Completion, Provider, Request};
+use crate::{
+    BreakerRegistry, ChunkStream, Completion, Priority, Provider, RateLimitManager, RateLimitToken,
+    Request, StreamChunk, Usage,
+};
 
 /// `TRANSPORT_REASONS`: the failures that count against a provider lane.
 #[must_use]
@@ -56,79 +61,129 @@ fn open_error(err: &crate::CircuitOpenError, provider: &str) -> ClassifiedError 
     )
 }
 
-/// `completeViaFallback`: the proxy call, counted on the `litellm` lane.
-async fn via_proxy(
+/// The rate-limit token for `lane`, its refusal classified as Node's caller
+/// classifies the `RateLimitError` the router throws.
+async fn acquire(
+    limits: &RateLimitManager,
+    lane: &str,
+    provider: &str,
+    priority: Priority,
+) -> Result<RateLimitToken, ClassifiedError> {
+    limits.acquire(lane, priority).await.map_err(|e| {
+        classify(
+            &RawError {
+                message: e.to_string(),
+                ..RawError::default()
+            },
+            Some(provider),
+        )
+    })
+}
+
+/// Records a whole call's outcome on its token and breaker lane.
+fn settle<T>(
     breakers: &BreakerRegistry,
-    proxy: &Provider,
-    req: &Request,
-) -> Result<Completion, ClassifiedError> {
-    match proxy.complete(req).await {
-        Ok(c) => {
-            breakers.record_success("litellm");
-            Ok(c)
+    lane: &str,
+    token: &RateLimitToken,
+    start: Instant,
+    result: &Result<T, ClassifiedError>,
+    tokens: impl FnOnce(&T) -> u64,
+) {
+    match result {
+        Ok(v) => {
+            token.report_success(elapsed_ms(start), tokens(v));
+            breakers.record_success(lane);
         }
         Err(e) => {
-            if is_transport_failure(&e) {
-                breakers.record_failure("litellm");
+            token.report_error(is_rate_limit(e));
+            // A3: only transport-class failures trip the breaker.
+            if is_transport_failure(e) {
+                breakers.record_failure(lane);
             }
-            Err(e)
         }
     }
 }
 
-/// `ProviderRouter.complete` around `provider.complete(req)`, its breaker
-/// keyed by `key` (`resolveRateLimitKey`). `proxy` is the `LiteLLM`
-/// provider when one is configured.
+fn elapsed_ms(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `completeViaFallback`: the proxy call, counted on the `litellm` lane.
+async fn via_proxy(
+    breakers: &BreakerRegistry,
+    limits: &RateLimitManager,
+    proxy: &Provider,
+    req: &Request,
+    priority: Priority,
+) -> Result<Completion, ClassifiedError> {
+    let token = acquire(limits, "litellm", "litellm", priority).await?;
+    let start = Instant::now();
+    let result = proxy.complete(req).await;
+    settle(breakers, "litellm", &token, start, &result, |c| {
+        c.usage.total_tokens
+    });
+    result
+}
+
+/// `ProviderRouter.complete` around `provider.complete(req)`: the breaker and
+/// the rate limiter keyed by `key` (`resolveRateLimitKey`). `proxy` is the
+/// `LiteLLM` provider when one is configured; `priority` is
+/// [`crate::request_priority`] of the call.
 ///
 /// # Errors
-/// The open-circuit error, or the provider's (or the proxy's) error.
+/// The open-circuit or rate-limit refusal, or the provider's (or the
+/// proxy's) error.
 pub async fn complete_guarded(
-    breakers: &BreakerRegistry,
+    breakers: &Arc<BreakerRegistry>,
+    limits: &RateLimitManager,
     key: &str,
     provider: &Provider,
     proxy: Option<&Provider>,
     req: &Request,
+    priority: Priority,
 ) -> Result<Completion, ClassifiedError> {
     if let Err(open) = breakers.check_allowed(key) {
         if let Some(proxy) = fallback(provider, proxy) {
             tracing::warn!(provider = provider.name(), model = %req.model, "Circuit open, falling back to LiteLLM");
-            return via_proxy(breakers, proxy, req).await;
+            return via_proxy(breakers, limits, proxy, req, priority).await;
         }
         return Err(open_error(&open, provider.name()));
     }
-    match provider.complete(req).await {
-        Ok(c) => {
-            breakers.record_success(key);
-            Ok(c)
-        }
-        Err(e) => {
-            if is_transport_failure(&e) {
-                breakers.record_failure(key);
-            }
-            if is_rate_limit(&e)
-                && let Some(proxy) = fallback(provider, proxy)
-            {
+    let mut token = acquire(limits, key, provider.name(), priority).await?;
+    let start = Instant::now();
+    let result = provider.complete(req).await;
+    settle(breakers, key, &token, start, &result, |c| {
+        c.usage.total_tokens
+    });
+    match result {
+        Err(e) if is_rate_limit(&e) => match fallback(provider, proxy) {
+            Some(proxy) => {
                 tracing::warn!(provider = provider.name(), model = %req.model, "Rate limited, falling back to LiteLLM");
-                return via_proxy(breakers, proxy, req).await;
+                token.release();
+                via_proxy(breakers, limits, proxy, req, priority).await
             }
-            Err(e)
-        }
+            None => Err(e),
+        },
+        result => result,
     }
 }
 
-/// `ProviderRouter.stream` up to the first byte: the breaker check (with the
-/// same proxy fallback as [`complete_guarded`]) and a failure before the
-/// stream opens. The outcome of an opened stream is the reader's to record
-/// (`record_success` / `record_failure` on `key`) when it ends.
+/// `ProviderRouter.stream`: the breaker check (with the same proxy fallback
+/// as [`complete_guarded`]), a rate-limit token held until the stream ends,
+/// and the outcome recorded when it does (`StreamMeter`): a stream read to
+/// its end is a success, one that fails (before or after it opened) a
+/// failure, one dropped early only counts its tokens.
 ///
 /// # Errors
-/// The open-circuit error, or the error opening the stream.
+/// The open-circuit or rate-limit refusal, or the error opening the stream.
 pub async fn stream_guarded(
-    breakers: &BreakerRegistry,
+    breakers: &Arc<BreakerRegistry>,
+    limits: &RateLimitManager,
     key: &str,
     provider: &Provider,
     proxy: Option<&Provider>,
     req: &Request,
+    priority: Priority,
 ) -> Result<ChunkStream, ClassifiedError> {
     let (lane, target) = match breakers.check_allowed(key) {
         Ok(()) => (key, provider),
@@ -140,9 +195,91 @@ pub async fn stream_guarded(
             None => return Err(open_error(&open, provider.name())),
         },
     };
-    target.stream(req).await.inspect_err(|e| {
-        if is_transport_failure(e) {
-            breakers.record_failure(lane);
+    let token = acquire(limits, lane, target.name(), priority).await?;
+    let meter = Meter {
+        token,
+        breakers: breakers.clone(),
+        lane: lane.to_owned(),
+        // ponytail: estimated up front on every stream; Node only when usage is missing.
+        prompt_tokens: crate::body::estimate_prompt_tokens(req) as u64,
+        start: Instant::now(),
+        chunks: 0,
+        output_chars: 0,
+        usage: None,
+        reported: false,
+    };
+    match target.stream(req).await {
+        Ok(stream) => Ok(stream.metered(meter)),
+        Err(e) => {
+            meter.failed(&e);
+            Err(e)
         }
-    })
+    }
+}
+
+/// Node's `StreamMeter` plus the breaker outcome of a routed stream. Counts
+/// the stream's tokens against its lane's TPM window: the usage the provider
+/// reported, else an estimate (prompt plus output so far, chars / 4) when
+/// anything arrived. Dropping it releases the token.
+pub(crate) struct Meter {
+    token: RateLimitToken,
+    breakers: Arc<BreakerRegistry>,
+    lane: String,
+    prompt_tokens: u64,
+    start: Instant,
+    chunks: u64,
+    output_chars: usize,
+    usage: Option<Usage>,
+    reported: bool,
+}
+
+impl Meter {
+    pub(crate) fn see(&mut self, chunk: &StreamChunk) {
+        let len = |s: &Option<String>| s.as_deref().map_or(0, crate::js::utf16_len);
+        self.chunks += 1;
+        self.output_chars += len(&chunk.content)
+            + chunk
+                .tool_call_delta
+                .as_ref()
+                .map_or(0, |d| len(&d.arguments))
+            + len(&chunk.reasoning_content);
+        if let Some(usage) = &chunk.usage {
+            self.usage = Some(usage.clone());
+        }
+    }
+
+    fn tokens(&self) -> u64 {
+        match &self.usage {
+            Some(u) if u.available => u.total_tokens,
+            _ if self.chunks > 0 => self.prompt_tokens + (self.output_chars as u64).div_ceil(4),
+            _ => 0,
+        }
+    }
+
+    /// The stream ended.
+    pub(crate) fn succeeded(mut self) {
+        self.reported = true;
+        self.token
+            .report_success(elapsed_ms(self.start), self.tokens());
+        self.breakers.record_success(&self.lane);
+    }
+
+    /// The stream failed.
+    pub(crate) fn failed(mut self, err: &ClassifiedError) {
+        self.reported = true;
+        self.token.report_error(is_rate_limit(err));
+        self.token.report_tokens(self.tokens());
+        if is_transport_failure(err) {
+            self.breakers.record_failure(&self.lane);
+        }
+    }
+}
+
+impl Drop for Meter {
+    /// A stream its reader dropped: neither a success nor a failure, but its tokens were used.
+    fn drop(&mut self) {
+        if !self.reported {
+            self.token.report_tokens(self.tokens());
+        }
+    }
 }

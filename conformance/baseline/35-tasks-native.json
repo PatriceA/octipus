@@ -22682,6 +22682,411 @@
   },
   {
    "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/tasks/<uuid:48>/notes",
+   "request": {
+    "noteId": "<uuid:49>"
+   },
+   "response": {
+    "note": {
+     "anchor": null,
+     "archived": false,
+     "id": "<uuid:49>",
+     "noteDate": null,
+     "noteKind": "note",
+     "slug": "space-plan",
+     "title": "Space plan"
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/tasks/<uuid:48>/notes",
+   "request": {
+    "noteId": "<uuid:49>"
+   },
+   "response": {
+    "note": {
+     "anchor": null,
+     "archived": false,
+     "id": "<uuid:49>",
+     "noteDate": null,
+     "noteKind": "note",
+     "slug": "space-plan",
+     "title": "Space plan"
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/tasks/<uuid:48>/notes",
+   "request": {
+    "noteId": "<uuid:2>"
+   },
+   "response": {
+    "code": "not_found",
+    "error": "Note not found"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/tasks/<uuid:12>/notes",
+   "request": {
+    "title": "Nowhere"
+   },
+   "response": {
+    "code": "not_found",
+    "error": "Task not found"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/tasks/<uuid:48>/notes",
+   "request": {
+    "title": "  Team follow-up  "
+   },
+   "response": {
+    "note": {
+     "anchor": null,
+     "archived": false,
+     "id": "<uuid:50>",
+     "noteDate": null,
+     "noteKind": "note",
+     "slug": "team-follow-up",
+     "title": "Team follow-up"
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/tasks/<uuid:48>",
+   "request": null,
+   "response": {
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "blockedBy": [],
+    "category": null,
+    "checkedOutAt": null,
+    "checkedOutBy": null,
+    "checkoutRunId": null,
+    "completedAt": null,
+    "createdAt": "<time>",
+    "dueAt": null,
+    "estimate": null,
+    "id": "<uuid:48>",
+    "important": false,
+    "linkedNotes": [
+     {
+      "anchor": null,
+      "archived": false,
+      "id": "<uuid:49>",
+      "noteDate": null,
+      "noteKind": "note",
+      "slug": "space-plan",
+      "title": "Space plan"
+     },
+     {
+      "anchor": null,
+      "archived": false,
+      "id": "<uuid:50>",
+      "noteDate": null,
+      "noteKind": "note",
+      "slug": "team-follow-up",
+      "title": "Team follow-up"
+     }
+    ],
+    "myDayOn": null,
+    "notes": null,
+    "parentId": null,
+    "priority": 0,
+    "remindAt": null,
+    "remindedAt": null,
+    "repeat": null,
+    "repeatNextId": null,
+    "sortOrder": "<time>",
+    "source": "user",
+    "sourceRef": null,
+    "status": "open",
+    "title": "Plain team task",
+    "updatedAt": "<time>",
+    "userId": "<uuid:5>",
+    "workspaceId": "<uuid:28>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/tasks/<uuid:48>/notes/<uuid:49>",
+   "request": null,
+   "response": {
+    "unlinked": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/tasks/<uuid:48>/notes/<uuid:49>",
+   "request": null,
+   "response": {
+    "error": "Link not found"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/tasks/<uuid:51>/notes",
+   "request": {
+    "title": "Archived"
+   },
+   "response": {
+    "code": "archived",
+    "error": "This space is archived"
+   },
+   "status": 409
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/tasks/<uuid:52>/notes",
+   "request": {
+    "title": "Viewed"
+   },
+   "response": {
+    "code": "forbidden_role",
+    "error": "Your role (viewer) cannot write in this space"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/tasks/<uuid:52>/notes/<uuid:49>",
+   "request": null,
+   "response": {
+    "code": "forbidden_role",
+    "error": "Your role (viewer) cannot write in this space"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/tasks/<uuid:53>",
+   "request": {
+    "status": "done"
+   },
+   "response": {
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "blockedBy": [],
+    "category": null,
+    "checkedOutAt": null,
+    "checkedOutBy": null,
+    "checkoutRunId": null,
+    "completedAt": "<time>",
+    "createdAt": "<time>",
+    "dueAt": null,
+    "estimate": null,
+    "id": "<uuid:53>",
+    "important": false,
+    "linkedNotes": [
+     {
+      "anchor": "<anchor:54>",
+      "archived": false,
+      "id": "<uuid:49>",
+      "noteDate": null,
+      "noteKind": "note",
+      "slug": "space-plan",
+      "title": "Space plan"
+     }
+    ],
+    "myDayOn": null,
+    "notes": null,
+    "parentId": null,
+    "priority": 0,
+    "remindAt": null,
+    "remindedAt": null,
+    "repeat": null,
+    "repeatNextId": null,
+    "sortOrder": "<time>",
+    "source": "user",
+    "sourceRef": null,
+    "status": "done",
+    "title": "a line",
+    "updatedAt": "<time>",
+    "userId": "<uuid:5>",
+    "workspaceId": "<uuid:28>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/notes/<uuid:49>",
+   "request": null,
+   "response": {
+    "archivedAt": null,
+    "backlinks": [],
+    "body": "# Plan\n- [x] a line ^todo-<anchor:54>\n- [ ] other line\n",
+    "bodySha256": "<hex>",
+    "createdAt": "<time>",
+    "createdByAgentId": null,
+    "frontmatter": {},
+    "id": "<uuid:49>",
+    "linkedTasks": [
+     {
+      "anchor": "<anchor:54>",
+      "completedAt": "<time>",
+      "dueAt": null,
+      "id": "<uuid:53>",
+      "repeating": false,
+      "status": "done",
+      "title": "a line"
+     }
+    ],
+    "noteDate": null,
+    "noteKind": "note",
+    "outgoing": [],
+    "pinned": false,
+    "slug": "space-plan",
+    "tags": [],
+    "title": "Space plan",
+    "updatedAt": "<time>",
+    "userId": "<uuid:5>",
+    "workspaceId": "<uuid:28>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/tasks/<uuid:53>",
+   "request": {
+    "status": "open"
+   },
+   "response": {
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "blockedBy": [],
+    "category": null,
+    "checkedOutAt": null,
+    "checkedOutBy": null,
+    "checkoutRunId": null,
+    "completedAt": null,
+    "createdAt": "<time>",
+    "dueAt": null,
+    "estimate": null,
+    "id": "<uuid:53>",
+    "important": false,
+    "linkedNotes": [
+     {
+      "anchor": "<anchor:54>",
+      "archived": false,
+      "id": "<uuid:49>",
+      "noteDate": null,
+      "noteKind": "note",
+      "slug": "space-plan",
+      "title": "Space plan"
+     }
+    ],
+    "myDayOn": null,
+    "notes": null,
+    "parentId": null,
+    "priority": 0,
+    "remindAt": null,
+    "remindedAt": null,
+    "repeat": null,
+    "repeatNextId": null,
+    "sortOrder": "<time>",
+    "source": "user",
+    "sourceRef": null,
+    "status": "open",
+    "title": "a line",
+    "updatedAt": "<time>",
+    "userId": "<uuid:5>",
+    "workspaceId": "<uuid:28>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/notes/<uuid:49>",
+   "request": null,
+   "response": {
+    "archivedAt": null,
+    "backlinks": [],
+    "body": "# Plan\n- [ ] a line ^todo-<anchor:54>\n- [ ] other line\n",
+    "bodySha256": "<hex>",
+    "createdAt": "<time>",
+    "createdByAgentId": null,
+    "frontmatter": {},
+    "id": "<uuid:49>",
+    "linkedTasks": [
+     {
+      "anchor": "<anchor:54>",
+      "completedAt": null,
+      "dueAt": null,
+      "id": "<uuid:53>",
+      "repeating": false,
+      "status": "open",
+      "title": "a line"
+     }
+    ],
+    "noteDate": null,
+    "noteKind": "note",
+    "outgoing": [],
+    "pinned": false,
+    "slug": "space-plan",
+    "tags": [],
+    "title": "Space plan",
+    "updatedAt": "<time>",
+    "userId": "<uuid:5>",
+    "workspaceId": "<uuid:28>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/notes/<uuid:49>/revisions",
+   "request": null,
+   "response": {
+    "revisions": [
+     {
+      "authors": [
+       {
+        "userId": "<uuid:5>",
+        "username": "conformance_user"
+       }
+      ],
+      "bodySha256": "<hex>",
+      "createdAt": "<time>",
+      "id": "<uuid:55>",
+      "onBehalfOf": null,
+      "origin": "external",
+      "restoredFrom": null,
+      "size": 50
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
    "method": "DELETE",
    "path": "/api/tasks/<uuid:4>/notes/<uuid:2>",
    "request": null,
@@ -23435,7 +23840,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 9 * * *",
      "description": "Every morning",
-     "id": "<uuid:48>",
+     "id": "<uuid:56>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23473,7 +23878,7 @@
      "createdAt": "<time>",
      "cronExpression": "*/15 * * * *",
      "description": null,
-     "id": "<uuid:49>",
+     "id": "<uuid:57>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23510,7 +23915,7 @@
      "createdAt": "<time>",
      "cronExpression": "30 */2 * * *",
      "description": null,
-     "id": "<uuid:50>",
+     "id": "<uuid:58>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23546,7 +23951,7 @@
      "createdAt": "<time>",
      "cronExpression": "45 * * * *",
      "description": null,
-     "id": "<uuid:51>",
+     "id": "<uuid:59>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23582,7 +23987,7 @@
      "createdAt": "<time>",
      "cronExpression": "every 5",
      "description": null,
-     "id": "<uuid:52>",
+     "id": "<uuid:60>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23618,7 +24023,7 @@
      "createdAt": "<time>",
      "cronExpression": "75 23 * * *",
      "description": null,
-     "id": "<uuid:53>",
+     "id": "<uuid:61>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23650,7 +24055,7 @@
      "createdAt": "<time>",
      "cronExpression": "5 4 * * 1",
      "description": null,
-     "id": "<uuid:54>",
+     "id": "<uuid:62>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23732,7 +24137,7 @@
       "createdAt": "<time>",
       "cronExpression": "5 4 * * 1",
       "description": null,
-      "id": "<uuid:54>",
+      "id": "<uuid:62>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23752,7 +24157,7 @@
       "createdAt": "<time>",
       "cronExpression": "75 23 * * *",
       "description": null,
-      "id": "<uuid:53>",
+      "id": "<uuid:61>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23772,7 +24177,7 @@
       "createdAt": "<time>",
       "cronExpression": "every 5",
       "description": null,
-      "id": "<uuid:52>",
+      "id": "<uuid:60>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23792,7 +24197,7 @@
       "createdAt": "<time>",
       "cronExpression": "45 * * * *",
       "description": null,
-      "id": "<uuid:51>",
+      "id": "<uuid:59>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23812,7 +24217,7 @@
       "createdAt": "<time>",
       "cronExpression": "30 */2 * * *",
       "description": null,
-      "id": "<uuid:50>",
+      "id": "<uuid:58>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23833,7 +24238,7 @@
       "createdAt": "<time>",
       "cronExpression": "*/15 * * * *",
       "description": null,
-      "id": "<uuid:49>",
+      "id": "<uuid:57>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23854,7 +24259,7 @@
       "createdAt": "<time>",
       "cronExpression": "0 9 * * *",
       "description": "Every morning",
-      "id": "<uuid:48>",
+      "id": "<uuid:56>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23877,7 +24282,7 @@
       "createdAt": "<time>",
       "cronExpression": "0 8 * * 1-5",
       "description": "Weekday-morning digest: to-dos, calendar, inbox, code, notifications — and the three things to do first.",
-      "id": "<uuid:55>",
+      "id": "<uuid:63>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -23896,7 +24301,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": null,
    "response": {
     "task": {
@@ -23908,7 +24313,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 9 * * *",
      "description": "Every morning",
-     "id": "<uuid:48>",
+     "id": "<uuid:56>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -23946,7 +24351,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:56>",
+   "path": "/api/recurring-tasks/<uuid:64>",
    "request": null,
    "response": {
     "error": "Task not found"
@@ -23985,7 +24390,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions",
+   "path": "/api/recurring-tasks/<uuid:56>/executions",
    "request": null,
    "response": {
     "executions": [
@@ -23994,8 +24399,8 @@
       "createdAt": "<time>",
       "durationMs": null,
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:57>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:65>",
       "recurringTaskId": null,
       "result": null,
       "source": "manual_test",
@@ -24009,8 +24414,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": "model unavailable",
-      "hookId": "<uuid:48>",
-      "id": "<uuid:58>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:66>",
       "recurringTaskId": null,
       "result": null,
       "source": "hook",
@@ -24024,8 +24429,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:59>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:67>",
       "recurringTaskId": null,
       "result": {
        "n": [
@@ -24048,7 +24453,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?limit=1",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?limit=1",
    "request": null,
    "response": {
     "executions": [
@@ -24057,8 +24462,8 @@
       "createdAt": "<time>",
       "durationMs": null,
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:57>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:65>",
       "recurringTaskId": null,
       "result": null,
       "source": "manual_test",
@@ -24075,7 +24480,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?limit=1&offset=1",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?limit=1&offset=1",
    "request": null,
    "response": {
     "executions": [
@@ -24084,8 +24489,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": "model unavailable",
-      "hookId": "<uuid:48>",
-      "id": "<uuid:58>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:66>",
       "recurringTaskId": null,
       "result": null,
       "source": "hook",
@@ -24102,7 +24507,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?limit=abc&offset=xyz",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?limit=abc&offset=xyz",
    "request": null,
    "response": {
     "executions": [
@@ -24111,8 +24516,8 @@
       "createdAt": "<time>",
       "durationMs": null,
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:57>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:65>",
       "recurringTaskId": null,
       "result": null,
       "source": "manual_test",
@@ -24126,8 +24531,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": "model unavailable",
-      "hookId": "<uuid:48>",
-      "id": "<uuid:58>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:66>",
       "recurringTaskId": null,
       "result": null,
       "source": "hook",
@@ -24141,8 +24546,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:59>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:67>",
       "recurringTaskId": null,
       "result": {
        "n": [
@@ -24165,7 +24570,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?limit=0",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?limit=0",
    "request": null,
    "response": {
     "executions": [
@@ -24174,8 +24579,8 @@
       "createdAt": "<time>",
       "durationMs": null,
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:57>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:65>",
       "recurringTaskId": null,
       "result": null,
       "source": "manual_test",
@@ -24189,8 +24594,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": "model unavailable",
-      "hookId": "<uuid:48>",
-      "id": "<uuid:58>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:66>",
       "recurringTaskId": null,
       "result": null,
       "source": "hook",
@@ -24204,8 +24609,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:59>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:67>",
       "recurringTaskId": null,
       "result": {
        "n": [
@@ -24228,7 +24633,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?offset=10",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?offset=10",
    "request": null,
    "response": {
     "executions": [],
@@ -24239,7 +24644,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?limit=2.9",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?limit=2.9",
    "request": null,
    "response": {
     "executions": [
@@ -24248,8 +24653,8 @@
       "createdAt": "<time>",
       "durationMs": null,
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:57>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:65>",
       "recurringTaskId": null,
       "result": null,
       "source": "manual_test",
@@ -24263,8 +24668,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": "model unavailable",
-      "hookId": "<uuid:48>",
-      "id": "<uuid:58>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:66>",
       "recurringTaskId": null,
       "result": null,
       "source": "hook",
@@ -24281,7 +24686,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?limit=-1",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?limit=-1",
    "request": null,
    "response": {
     "executions": [
@@ -24290,8 +24695,8 @@
       "createdAt": "<time>",
       "durationMs": null,
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:57>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:65>",
       "recurringTaskId": null,
       "result": null,
       "source": "manual_test",
@@ -24305,8 +24710,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": "model unavailable",
-      "hookId": "<uuid:48>",
-      "id": "<uuid:58>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:66>",
       "recurringTaskId": null,
       "result": null,
       "source": "hook",
@@ -24320,8 +24725,8 @@
       "createdAt": "<time>",
       "durationMs": "<num>",
       "error": null,
-      "hookId": "<uuid:48>",
-      "id": "<uuid:59>",
+      "hookId": "<uuid:56>",
+      "id": "<uuid:67>",
       "recurringTaskId": null,
       "result": {
        "n": [
@@ -24344,7 +24749,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>/executions?offset=-1",
+   "path": "/api/recurring-tasks/<uuid:56>/executions?offset=-1",
    "request": null,
    "response": {
     "error": "Internal server error"
@@ -24364,7 +24769,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:56>/executions",
+   "path": "/api/recurring-tasks/<uuid:64>/executions",
    "request": null,
    "response": {
     "error": "Task not found"
@@ -24385,7 +24790,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": null,
    "response": {
     "task": {
@@ -24397,7 +24802,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 9 * * *",
      "description": "Every morning",
-     "id": "<uuid:48>",
+     "id": "<uuid:56>",
      "isEnabled": true,
      "lastError": "model unavailable",
      "lastRunAt": "<time>",
@@ -24415,7 +24820,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": {
     "isEnabled": "no"
    },
@@ -24427,7 +24832,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": {
     "description": "",
     "name": "Morning digest"
@@ -24442,7 +24847,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 9 * * *",
      "description": "",
-     "id": "<uuid:48>",
+     "id": "<uuid:56>",
      "isEnabled": true,
      "lastError": "model unavailable",
      "lastRunAt": "<time>",
@@ -24460,7 +24865,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": {
     "isEnabled": false
    },
@@ -24474,7 +24879,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 9 * * *",
      "description": "",
-     "id": "<uuid:48>",
+     "id": "<uuid:56>",
      "isEnabled": false,
      "lastError": "model unavailable",
      "lastRunAt": "<time>",
@@ -24492,7 +24897,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": {
     "isEnabled": true
    },
@@ -24506,7 +24911,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 9 * * *",
      "description": "",
-     "id": "<uuid:48>",
+     "id": "<uuid:56>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": "<time>",
@@ -24524,7 +24929,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": {
     "cronExpression": "15 6 * * *"
    },
@@ -24538,7 +24943,7 @@
      "createdAt": "<time>",
      "cronExpression": "15 6 * * *",
      "description": "",
-     "id": "<uuid:48>",
+     "id": "<uuid:56>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": "<time>",
@@ -24556,7 +24961,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:49>",
+   "path": "/api/recurring-tasks/<uuid:57>",
    "request": {
     "cronExpression": "0 */3 * * *",
     "timezone": "America/New_York"
@@ -24571,7 +24976,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 */3 * * *",
      "description": null,
-     "id": "<uuid:49>",
+     "id": "<uuid:57>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -24589,7 +24994,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:49>",
+   "path": "/api/recurring-tasks/<uuid:57>",
    "request": {
     "cronExpression": ""
    },
@@ -24603,7 +25008,7 @@
      "createdAt": "<time>",
      "cronExpression": "",
      "description": null,
-     "id": "<uuid:49>",
+     "id": "<uuid:57>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -24621,7 +25026,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:49>",
+   "path": "/api/recurring-tasks/<uuid:57>",
    "request": {},
    "response": {
     "task": {
@@ -24633,7 +25038,7 @@
      "createdAt": "<time>",
      "cronExpression": "",
      "description": null,
-     "id": "<uuid:49>",
+     "id": "<uuid:57>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -24663,7 +25068,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:56>",
+   "path": "/api/recurring-tasks/<uuid:64>",
    "request": {
     "name": "Changed"
    },
@@ -24716,7 +25121,7 @@
   {
    "contentType": "application/json",
    "method": "DELETE",
-   "path": "/api/recurring-tasks/<uuid:56>",
+   "path": "/api/recurring-tasks/<uuid:64>",
    "request": null,
    "response": {
     "error": "Task not found"
@@ -24726,7 +25131,7 @@
   {
    "contentType": "application/json",
    "method": "DELETE",
-   "path": "/api/recurring-tasks/<uuid:49>",
+   "path": "/api/recurring-tasks/<uuid:57>",
    "request": null,
    "response": {
     "deleted": true
@@ -24746,7 +25151,7 @@
       "createdAt": "<time>",
       "cronExpression": "5 4 * * 1",
       "description": null,
-      "id": "<uuid:54>",
+      "id": "<uuid:62>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -24766,7 +25171,7 @@
       "createdAt": "<time>",
       "cronExpression": "75 23 * * *",
       "description": null,
-      "id": "<uuid:53>",
+      "id": "<uuid:61>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -24786,7 +25191,7 @@
       "createdAt": "<time>",
       "cronExpression": "every 5",
       "description": null,
-      "id": "<uuid:52>",
+      "id": "<uuid:60>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -24806,7 +25211,7 @@
       "createdAt": "<time>",
       "cronExpression": "45 * * * *",
       "description": null,
-      "id": "<uuid:51>",
+      "id": "<uuid:59>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -24826,7 +25231,7 @@
       "createdAt": "<time>",
       "cronExpression": "30 */2 * * *",
       "description": null,
-      "id": "<uuid:50>",
+      "id": "<uuid:58>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -24847,7 +25252,7 @@
       "createdAt": "<time>",
       "cronExpression": "15 6 * * *",
       "description": "",
-      "id": "<uuid:48>",
+      "id": "<uuid:56>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": "<time>",
@@ -24870,7 +25275,7 @@
       "createdAt": "<time>",
       "cronExpression": "0 8 * * 1-5",
       "description": "Weekday-morning digest: to-dos, calendar, inbox, code, notifications — and the three things to do first.",
-      "id": "<uuid:55>",
+      "id": "<uuid:63>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -24920,7 +25325,7 @@
   {
    "contentType": "application/json",
    "method": "GET",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": null,
    "response": {
     "error": "Task not found"
@@ -24930,7 +25335,7 @@
   {
    "contentType": "application/json",
    "method": "PATCH",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": {
     "name": "Mine"
    },
@@ -24942,7 +25347,7 @@
   {
    "contentType": "application/json",
    "method": "DELETE",
-   "path": "/api/recurring-tasks/<uuid:48>",
+   "path": "/api/recurring-tasks/<uuid:56>",
    "request": null,
    "response": {
     "error": "Task not found"
@@ -24970,7 +25375,7 @@
      "createdAt": "<time>",
      "cronExpression": "0 10 * * 1",
      "description": null,
-     "id": "<uuid:60>",
+     "id": "<uuid:68>",
      "isEnabled": true,
      "lastError": null,
      "lastRunAt": null,
@@ -24998,7 +25403,7 @@
       "createdAt": "<time>",
       "cronExpression": "5 4 * * 1",
       "description": null,
-      "id": "<uuid:54>",
+      "id": "<uuid:62>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -25018,7 +25423,7 @@
       "createdAt": "<time>",
       "cronExpression": "75 23 * * *",
       "description": null,
-      "id": "<uuid:53>",
+      "id": "<uuid:61>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -25038,7 +25443,7 @@
       "createdAt": "<time>",
       "cronExpression": "every 5",
       "description": null,
-      "id": "<uuid:52>",
+      "id": "<uuid:60>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -25058,7 +25463,7 @@
       "createdAt": "<time>",
       "cronExpression": "45 * * * *",
       "description": null,
-      "id": "<uuid:51>",
+      "id": "<uuid:59>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -25078,7 +25483,7 @@
       "createdAt": "<time>",
       "cronExpression": "30 */2 * * *",
       "description": null,
-      "id": "<uuid:50>",
+      "id": "<uuid:58>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -25099,7 +25504,7 @@
       "createdAt": "<time>",
       "cronExpression": "15 6 * * *",
       "description": "",
-      "id": "<uuid:48>",
+      "id": "<uuid:56>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": "<time>",
@@ -25122,7 +25527,7 @@
       "createdAt": "<time>",
       "cronExpression": "0 8 * * 1-5",
       "description": "Weekday-morning digest: to-dos, calendar, inbox, code, notifications — and the three things to do first.",
-      "id": "<uuid:55>",
+      "id": "<uuid:63>",
       "isEnabled": true,
       "lastError": null,
       "lastRunAt": null,
@@ -26454,6 +26859,96 @@
   },
   {
    "error": null,
+   "name": "space notes: seed a space note with a to-do line, its to-do, a plain to-do and two more spaces",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: POST /tasks/:id/notes links a space note",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: POST /tasks/:id/notes links it again",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: POST /tasks/:id/notes with a personal note",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: POST /tasks/:id/notes with a title on a missing task",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: POST /tasks/:id/notes with a title makes a space note",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: GET /tasks/:id with both notes",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: DELETE /tasks/:id/notes/:noteId",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: DELETE /tasks/:id/notes/:noteId again",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: POST /tasks/:id/notes with a title in an archived space",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: POST /tasks/:id/notes with a title as a viewer",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: DELETE /tasks/:id/notes/:noteId as a viewer",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: PATCH a line to-do done",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: GET /notes/:id with the line ticked",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: PATCH the line to-do open again",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: GET /notes/:id with the line unticked",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: GET /notes/:id/revisions",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "space notes: remove the block's rows and their audit rows",
+   "passed": true
+  },
+  {
+   "error": null,
    "name": "DELETE /tasks/:id/notes/:noteId",
    "passed": true
   },
@@ -26870,7 +27365,7 @@
   },
   "audit_log": {
    "count": 700,
-   "sha": "0e225babf8626875",
+   "sha": "5583630449b3dcb4",
    "rows": [
     {
      "action": "agent_completed",
@@ -28111,29 +28606,9 @@
       "method": "DELETE",
       "path": "/api/notes/<uuid:819>",
       "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:820>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:639>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "DELETE",
-      "path": "/api/notes/<uuid:821>",
-      "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:822>",
+     "id": "<uuid:820>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -28149,9 +28624,29 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/notes/<uuid:821>",
+      "path": "/api/notes/<uuid:819>",
       "principalKind": "user",
       "status": 404
+     },
+     "id": "<uuid:821>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/notes/<uuid:822>",
+      "principalKind": "user",
+      "status": 200
      },
      "id": "<uuid:823>",
      "ip_address": "127.0.0.1",
@@ -28169,11 +28664,11 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/notes/<uuid:824>",
+      "path": "/api/notes/<uuid:822>",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
-     "id": "<uuid:825>",
+     "id": "<uuid:824>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -28189,7 +28684,7 @@
      "details": {
       "duration": "<num>",
       "method": "DELETE",
-      "path": "/api/notes/<uuid:824>",
+      "path": "/api/notes/<uuid:825>",
       "principalKind": "user",
       "status": 404
      },
@@ -28210,8 +28705,8 @@
       "duration": "<num>",
       "method": "DELETE",
       "path": "/api/notes/<uuid:827>",
-      "principalKind": "anonymous",
-      "status": 401
+      "principalKind": "user",
+      "status": 404
      },
      "id": "<uuid:828>",
      "ip_address": "127.0.0.1",
@@ -28219,7 +28714,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": null,
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -28230,8 +28725,8 @@
       "duration": "<num>",
       "method": "DELETE",
       "path": "/api/notes/<uuid:829>",
-      "principalKind": "user",
-      "status": 404
+      "principalKind": "anonymous",
+      "status": 401
      },
      "id": "<uuid:830>",
      "ip_address": "127.0.0.1",
@@ -28239,7 +28734,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": null,
      "workspace_id": null
     },
     {
@@ -29289,9 +29784,9 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:819>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
      "id": "<uuid:831>",
      "ip_address": "127.0.0.1",
@@ -29299,7 +29794,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
+     "user_id": "<uuid:130>",
      "workspace_id": null
     },
     {
@@ -29309,7 +29804,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -29329,7 +29824,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -29349,7 +29844,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:822>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -29369,11 +29864,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:824>/pin",
+      "path": "/api/notes/<uuid:825>/pin",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
-     "id": "<uuid:835>",
+     "id": "<uuid:841>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -29390,8 +29885,8 @@
       "duration": "<num>",
       "method": "PATCH",
       "path": "/api/notes/<uuid:827>/pin",
-      "principalKind": "anonymous",
-      "status": 401
+      "principalKind": "user",
+      "status": 404
      },
      "id": "<uuid:842>",
      "ip_address": "127.0.0.1",
@@ -29399,7 +29894,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": null,
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -29409,7 +29904,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:827>/pin",
+      "path": "/api/notes/<uuid:829>/pin",
       "principalKind": "anonymous",
       "status": 401
      },
@@ -29429,9 +29924,9 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:827>/pin",
-      "principalKind": "user",
-      "status": 200
+      "path": "/api/notes/<uuid:829>/pin",
+      "principalKind": "anonymous",
+      "status": 401
      },
      "id": "<uuid:844>",
      "ip_address": "127.0.0.1",
@@ -29439,7 +29934,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": null,
      "workspace_id": null
     },
     {
@@ -29449,7 +29944,7 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:827>/pin",
+      "path": "/api/notes/<uuid:829>/pin",
       "principalKind": "user",
       "status": 200
      },
@@ -29471,9 +29966,9 @@
       "method": "PATCH",
       "path": "/api/notes/<uuid:829>/pin",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
-     "id": "<uuid:848>",
+     "id": "<uuid:846>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -29489,9 +29984,29 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:836>/pin",
+      "path": "/api/notes/<uuid:835>/pin",
       "principalKind": "user",
       "status": 200
+     },
+     "id": "<uuid:836>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/notes/<uuid:835>/pin",
+      "principalKind": "user",
+      "status": 404
      },
      "id": "<uuid:837>",
      "ip_address": "127.0.0.1",
@@ -29499,7 +30014,7 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:130>",
+     "user_id": "<uuid:639>",
      "workspace_id": null
     },
     {
@@ -29509,11 +30024,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:836>/pin",
+      "path": "/api/notes/<uuid:838>/pin",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
-     "id": "<uuid:838>",
+     "id": "<uuid:839>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -29529,9 +30044,9 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:839>/pin",
+      "path": "/api/notes/<uuid:838>/pin",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
      "id": "<uuid:840>",
      "ip_address": "127.0.0.1",
@@ -29539,26 +30054,6 @@
      "resource_type": "notes",
      "session_id": null,
      "user_agent": "node",
-     "user_id": "<uuid:639>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "PATCH",
-      "path": "/api/notes/<uuid:839>/pin",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:841>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
      "user_id": "<uuid:130>",
      "workspace_id": null
     },
@@ -29569,11 +30064,11 @@
      "details": {
       "duration": "<num>",
       "method": "PATCH",
-      "path": "/api/notes/<uuid:846>/pin",
+      "path": "/api/notes/<uuid:847>/pin",
       "principalKind": "user",
       "status": 404
      },
-     "id": "<uuid:847>",
+     "id": "<uuid:848>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -31969,7 +32464,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:819>/merge",
+      "path": "/api/notes/<uuid:822>/restore",
       "principalKind": "user",
       "status": 200
      },
@@ -31989,9 +32484,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:819>/merge",
+      "path": "/api/notes/<uuid:822>/restore",
       "principalKind": "user",
-      "status": 404
+      "status": 200
      },
      "id": "<uuid:884>",
      "ip_address": "127.0.0.1",
@@ -32009,89 +32504,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:819>/revisions/<uuid:829>/restore",
+      "path": "/api/notes/<uuid:825>/merge",
       "principalKind": "user",
       "status": 404
-     },
-     "id": "<uuid:885>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:886>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:887>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
-     },
-     "id": "<uuid:888>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:819>/todos",
-      "principalKind": "user",
-      "status": 200
      },
      "id": "<uuid:889>",
      "ip_address": "127.0.0.1",
@@ -32109,9 +32524,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:824>/restore",
+      "path": "/api/notes/<uuid:825>/move",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
      "id": "<uuid:890>",
      "ip_address": "127.0.0.1",
@@ -32129,9 +32544,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:824>/restore",
+      "path": "/api/notes/<uuid:825>/restore",
       "principalKind": "user",
-      "status": 200
+      "status": 404
      },
      "id": "<uuid:891>",
      "ip_address": "127.0.0.1",
@@ -32149,189 +32564,9 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:827>/merge",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:896>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/move",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:897>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/restore",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:898>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/revisions/<uuid:829>/restore",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:899>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:827>/todos",
-      "principalKind": "anonymous",
-      "status": 401
-     },
-     "id": "<uuid:900>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": null,
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/merge",
+      "path": "/api/notes/<uuid:825>/todos",
       "principalKind": "user",
       "status": 404
-     },
-     "id": "<uuid:901>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/move",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:902>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/restore",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:903>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:829>/todos",
-      "principalKind": "user",
-      "status": 404
-     },
-     "id": "<uuid:904>",
-     "ip_address": "127.0.0.1",
-     "resource_id": null,
-     "resource_type": "notes",
-     "session_id": null,
-     "user_agent": "node",
-     "user_id": "<uuid:130>",
-     "workspace_id": null
-    },
-    {
-     "action": "api_request",
-     "channel_type": null,
-     "created_at": "<time>",
-     "details": {
-      "duration": "<num>",
-      "method": "POST",
-      "path": "/api/notes/<uuid:836>/merge",
-      "principalKind": "user",
-      "status": 200
      },
      "id": "<uuid:892>",
      "ip_address": "127.0.0.1",
@@ -32349,7 +32584,47 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:836>/revisions/<uuid:829>/restore",
+      "path": "/api/notes/<uuid:827>/merge",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:893>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/merge",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:894>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/revisions/<uuid:825>/restore",
       "principalKind": "user",
       "status": 404
      },
@@ -32369,11 +32644,231 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/<uuid:836>/revisions/<uuid:893>/restore",
+      "path": "/api/notes/<uuid:827>/todos",
       "principalKind": "user",
       "status": 200
      },
-     "id": "<uuid:894>",
+     "id": "<uuid:896>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/todos",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:897>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/todos",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:898>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:827>/todos",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:899>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/merge",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:900>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/move",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:901>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/restore",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:902>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/revisions/<uuid:825>/restore",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:903>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:829>/todos",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:904>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:835>/merge",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:885>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:835>/revisions/<uuid:825>/restore",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:888>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "notes",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:130>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/notes/<uuid:835>/revisions/<uuid:886>/restore",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:887>",
      "ip_address": "127.0.0.1",
      "resource_id": null,
      "resource_type": "notes",
@@ -32669,7 +33164,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/accept",
+      "path": "/api/notes/proposals/<uuid:825>/accept",
       "principalKind": "anonymous",
       "status": 401
      },
@@ -32689,7 +33184,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/accept",
+      "path": "/api/notes/proposals/<uuid:825>/accept",
       "principalKind": "user",
       "status": 404
      },
@@ -32709,7 +33204,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/accept",
+      "path": "/api/notes/proposals/<uuid:825>/accept",
       "principalKind": "user",
       "status": 404
      },
@@ -32729,7 +33224,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/reject",
+      "path": "/api/notes/proposals/<uuid:825>/reject",
       "principalKind": "anonymous",
       "status": 401
      },
@@ -32749,7 +33244,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/reject",
+      "path": "/api/notes/proposals/<uuid:825>/reject",
       "principalKind": "user",
       "status": 404
      },
@@ -32769,7 +33264,7 @@
      "details": {
       "duration": "<num>",
       "method": "POST",
-      "path": "/api/notes/proposals/<uuid:829>/reject",
+      "path": "/api/notes/proposals/<uuid:825>/reject",
       "principalKind": "user",
       "status": 404
      },
@@ -41027,141 +41522,7 @@
   },
   "index_backlog": {
    "count": 12,
-   "sha": "3a8c97868c101f02",
-   "rows": [
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:322>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:323>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:819>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:821>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:824>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:836>",
-     "workspace_id": "<uuid:645>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:955>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:956>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:964>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:971>",
-     "workspace_id": "<uuid:645>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:974>",
-     "workspace_id": "<uuid:135>"
-    },
-    {
-     "attempts": 0,
-     "created_at": "<time>",
-     "kind": "note",
-     "last_error": null,
-     "metadata": {},
-     "owner_user_id": "<uuid:130>",
-     "purpose": null,
-     "source_id": "<uuid:976>",
-     "workspace_id": "<uuid:135>"
-    }
-   ]
+   "sha": "e994a355460553ba"
   },
   "inline_ui_blocks": {
    "count": 0,
@@ -41169,7 +41530,7 @@
   },
   "knowledge_links": {
    "count": 12,
-   "sha": "19fdd521e8f47bd8"
+   "sha": "ddd8362010e3c372"
   },
   "mail_accounts": {
    "count": 0,
@@ -41205,11 +41566,11 @@
   },
   "note_revisions": {
    "count": 4,
-   "sha": "df12720a420d4a10"
+   "sha": "dd05f47d10ce45d9"
   },
   "notes": {
    "count": 17,
-   "sha": "846cbd9ea9279173",
+   "sha": "8297426189a955c5",
    "rows": [
     {
      "archived_at": "<time>",
@@ -41218,7 +41579,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:821>",
+     "id": "<uuid:819>",
      "note_date": "<time>",
      "note_kind": "daily",
      "pinned": false,
@@ -41254,7 +41615,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:956>",
+     "id": "<uuid:960>",
      "note_date": "<time>",
      "note_kind": "daily",
      "pinned": false,
@@ -41274,7 +41635,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:955>",
+     "id": "<uuid:958>",
      "note_date": "<time>",
      "note_kind": "daily",
      "pinned": false,
@@ -41287,7 +41648,7 @@
     },
     {
      "archived_at": null,
-     "body": "# Alpha plan\n\nSee [[Beta notes]] and [[user-level]]. #Project #alpha\n\n- [ ] write the draft ^todo-<anchor:972>\n- [ ] review it ^todo-<anchor:973>\n- [x] done already\n\nMore text.\n",
+     "body": "# Alpha plan\n\nSee [[Beta notes]] and [[user-level]]. #Project #alpha\n\n- [ ] write the draft ^todo-<anchor:974>\n- [ ] review it ^todo-<anchor:975>\n- [x] done already\n\nMore text.\n",
      "body_sha256": "<hex>",
      "created_at": "<time>",
      "created_by_agent_id": null,
@@ -41301,7 +41662,7 @@
       "priority": 3,
       "status": "active"
      },
-     "id": "<uuid:819>",
+     "id": "<uuid:827>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -41324,7 +41685,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:836>",
+     "id": "<uuid:835>",
      "note_date": null,
      "note_kind": "note",
      "pinned": true,
@@ -41345,7 +41706,7 @@
       "flag": true,
       "rank": 2.5
      },
-     "id": "<uuid:827>",
+     "id": "<uuid:829>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -41368,7 +41729,7 @@
       "priority": 1,
       "status": "done"
      },
-     "id": "<uuid:824>",
+     "id": "<uuid:822>",
      "note_date": null,
      "note_kind": "literature",
      "pinned": true,
@@ -41406,7 +41767,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:839>",
+     "id": "<uuid:838>",
      "note_date": null,
      "note_kind": "note",
      "pinned": true,
@@ -41426,7 +41787,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:964>",
+     "id": "<uuid:957>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -41446,7 +41807,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:974>",
+     "id": "<uuid:956>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -41464,7 +41825,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:846>",
+     "id": "<uuid:847>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -41475,7 +41836,7 @@
      "title": "Side note",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
-     "workspace_id": "<uuid:975>"
+     "workspace_id": "<uuid:976>"
     },
     {
      "archived_at": null,
@@ -41484,7 +41845,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:976>",
+     "id": "<uuid:955>",
      "note_date": null,
      "note_kind": "lesson",
      "pinned": false,
@@ -41540,7 +41901,7 @@
      "created_at": "<time>",
      "created_by_agent_id": null,
      "frontmatter": {},
-     "id": "<uuid:971>",
+     "id": "<uuid:959>",
      "note_date": null,
      "note_kind": "note",
      "pinned": false,
@@ -41897,23 +42258,23 @@
   },
   "task_note_links": {
    "count": 5,
-   "sha": "b992aab5a9479e6f",
+   "sha": "7fefc428d769a0bc",
    "rows": [
     {
-     "anchor": "<anchor:972>",
+     "anchor": "<anchor:974>",
      "created_at": "<time>",
      "created_by": "<uuid:130>",
-     "note_id": "<uuid:819>",
-     "pending_checked": null,
-     "task_id": "<uuid:951>"
-    },
-    {
-     "anchor": "<anchor:973>",
-     "created_at": "<time>",
-     "created_by": "<uuid:130>",
-     "note_id": "<uuid:819>",
+     "note_id": "<uuid:827>",
      "pending_checked": null,
      "task_id": "<uuid:953>"
+    },
+    {
+     "anchor": "<anchor:975>",
+     "created_at": "<time>",
+     "created_by": "<uuid:130>",
+     "note_id": "<uuid:827>",
+     "pending_checked": null,
+     "task_id": "<uuid:951>"
     },
     {
      "anchor": null,
@@ -41962,7 +42323,7 @@
   },
   "tasks": {
    "count": 12,
-   "sha": "586d74e3666fc7d2",
+   "sha": "88596d77ae4893b9",
    "rows": [
     {
      "assignee_kind": "user",
@@ -42280,7 +42641,7 @@
      "source": "user",
      "source_ref": null,
      "status": "open",
-     "title": "write the draft",
+     "title": "review it",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -42309,7 +42670,7 @@
      "source": "user",
      "source_ref": null,
      "status": "open",
-     "title": "review it",
+     "title": "write the draft",
      "updated_at": "<time>",
      "user_id": "<uuid:130>",
      "workspace_id": "<uuid:135>"
@@ -42433,7 +42794,7 @@
   },
   "workspaces": {
    "count": 5,
-   "sha": "98b6a75224ebf118",
+   "sha": "9ecf0644e5b910a8",
    "rows": [
     {
      "agent_edit_mode": "suggest",
@@ -42496,7 +42857,7 @@
      "created_at": "<time>",
      "created_by": null,
      "files_dir": "notes-side",
-     "id": "<uuid:975>",
+     "id": "<uuid:976>",
      "is_default": false,
      "kind": "personal",
      "metadata": {},

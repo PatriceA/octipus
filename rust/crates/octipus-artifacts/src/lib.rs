@@ -3,17 +3,23 @@
 //! conflicts, version writes and restores, signed share links, and the
 //! `artifact_token` viewer check with its process-local revocation cutoffs.
 //!
-//! Not here yet: building the JS bundle (esbuild in Node; the version writer
-//! hands the source back to the caller), the hosted page runtime, data
-//! sources, refresh and cleanup tasks, and gateway events. The artifact
-//! token itself lives in `octipus_security::artifact_token`. Not wired to
-//! routes yet.
+//! The hosted page documents and stylesheets are in [`page`]; the JS bundler
+//! in [`bundler`]; the toolbox (collectors, transforms, widgets, exports) in
+//! [`toolbox`]; the data bus, widget rendering and exports of a page in
+//! [`pipeline`]. Not here yet: cleanup tasks and gateway events. The artifact
+//! token itself lives in `octipus_security::artifact_token`. The dark
+//! `artifacts` REST group (`octipus-api` `routes/artifacts.rs`) uses it.
 
+pub mod bundler;
 pub mod csp;
+pub mod page;
+pub mod pipeline;
 pub mod render;
 pub mod repository;
 pub mod share_link;
 pub mod slug;
+pub mod source;
+pub mod toolbox;
 pub mod version_writer;
 pub mod viewer_access;
 

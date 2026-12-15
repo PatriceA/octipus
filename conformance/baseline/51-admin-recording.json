@@ -2829,7 +2829,7 @@
        }
       },
       "usage": {
-       "apiCallsLastMinute": 81,
+       "apiCallsLastMinute": 34,
        "concurrentAgents": 0,
        "tokensToday": "<redacted>"
       },
@@ -2850,7 +2850,7 @@
        }
       },
       "usage": {
-       "apiCallsLastMinute": 364,
+       "apiCallsLastMinute": 183,
        "concurrentAgents": 0,
        "tokensToday": "<redacted>"
       },
@@ -23594,7 +23594,7 @@
   },
   "contacts": {
    "count": 3,
-   "sha": "75a16649205b306f"
+   "sha": "128ed1f1a3c4f82e"
   },
   "context_hooks": {
    "count": 0,
@@ -23790,7 +23790,7 @@
   },
   "mail_accounts": {
    "count": 1,
-   "sha": "16b1de769c3143e8"
+   "sha": "ce6c710e5f800a9d"
   },
   "mail_messages": {
    "count": 0,
@@ -24745,7 +24745,7 @@
   },
   "workspace_members": {
    "count": 2,
-   "sha": "aa7dc00c9f44d1df"
+   "sha": "a9050997eaafb72c"
   },
   "workspace_repos": {
    "count": 0,
@@ -24753,7 +24753,7 @@
   },
   "workspaces": {
    "count": 5,
-   "sha": "a7f0aa75612c0af9",
+   "sha": "d0ea5e6545b1bb81",
    "rows": [
     {
      "agent_edit_mode": "suggest",
@@ -24780,7 +24780,7 @@
      "created_at": "<time>",
      "created_by": null,
      "files_dir": "conf-mail",
-     "id": "<uuid:528>",
+     "id": "<uuid:529>",
      "is_default": false,
      "kind": "shared",
      "metadata": {},

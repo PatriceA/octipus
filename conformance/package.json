@@ -6,15 +6,22 @@
   "scripts": {
     "test": "tsx --tsconfig ../tsconfig.json --test test/*.test.ts",
     "test:mcp-server": "node --test mcp-server/*.test.mjs",
+    "prerecord": "bash scripts/lane-setup.sh --own-root",
     "record": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts record",
+    "prebaseline": "bash scripts/lane-setup.sh --own-root",
     "baseline": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts baseline",
+    "precompare": "bash scripts/lane-setup.sh --own-root",
     "compare": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/run.ts compare",
+    "prefullstack": "bash scripts/lane-setup.sh --own-root",
     "fullstack": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/fullstack.ts",
+    "predecisions": "bash scripts/lane-setup.sh --own-root",
     "decisions": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/decisions.ts",
+    "preseeds": "bash scripts/lane-setup.sh --own-root",
     "seeds": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/seeds.ts",
     "coverage": "tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs src/coverage.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "biome lint --error-on-warnings ."
+    "lint": "biome lint --error-on-warnings .",
+    "lane-setup": "bash scripts/lane-setup.sh --own-root"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

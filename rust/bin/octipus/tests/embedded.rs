@@ -387,3 +387,147 @@ fn import_pglite_keeps_every_row() {
         .output()
         .unwrap());
 }
+
+/// The `data` group's vault, unused by `csv_query`.
+struct NoVault;
+
+impl octipus_tools::DataHost for NoVault {
+    async fn connections(
+        &self,
+        _user_id: &str,
+        _workspace_id: Option<&str>,
+    ) -> Result<Vec<octipus_tools::data::Connection>, String> {
+        Ok(Vec::new())
+    }
+    async fn get_for_agent(
+        &self,
+        _user_id: &str,
+        _agent_id: &str,
+        _name: &str,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+}
+
+/// `csv_query` runs on the cluster's `octipus_scratch` database as its own
+/// role (a32da77c): it answers over the file, and neither reaches nor names
+/// an application table; the role cannot even connect to the application
+/// database, which the application role still owns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // one scenario: provision, start, probe, stop
+async fn csv_query_runs_on_the_scratch_database_and_cannot_read_application_tables() {
+    use sqlx::Connection as _;
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let _cluster = Cluster(data.clone());
+    let mut migrate = octipus(&data, tmp.path());
+    migrate.arg("migrate");
+    ok(&migrate.output().unwrap());
+
+    let credentials: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(data.join("postgres.credentials")).unwrap())
+            .unwrap();
+    let pw = |k: &str| credentials[k].as_str().unwrap().to_owned();
+    assert!(!pw("scratch").is_empty());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let started = Command::new(bin_dir(&data).join("pg_ctl"))
+        .args(["start", "-w", "-D"])
+        .arg(data.join("postgres"))
+        .arg("-l")
+        .arg(data.join("postgres/test.log"))
+        .arg("-o")
+        .arg(format!("-p {port} -c listen_addresses=127.0.0.1"))
+        .output()
+        .unwrap();
+    ok(&started);
+    let url = |user: &str, password: &str, db: &str| {
+        format!("postgres://{user}:{password}@127.0.0.1:{port}/{db}")
+    };
+    let scratch = url("octipus_scratch", &pw("scratch"), "octipus_scratch");
+
+    // The application role keeps its database; the scratch role is shut out.
+    let mut app = sqlx::PgConnection::connect(&url("octipus", &pw("app"), "octipus"))
+        .await
+        .unwrap();
+    let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+        .fetch_one(&mut app)
+        .await
+        .unwrap();
+    assert!(users >= 0);
+    app.close().await.unwrap();
+    let refused = sqlx::PgConnection::connect(&url("octipus_scratch", &pw("scratch"), "octipus"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("permission denied for database"),
+        "{refused}"
+    );
+
+    let user = "11111111-1111-4111-8111-111111111111";
+    let root = tmp.path().join("ws");
+    let files = root.join(format!("users/{user}/workspaces/default/files"));
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("t.csv"), "a,b\n1,x\n2,y\n").unwrap();
+    let workspace = octipus_tools::WorkspaceConfig {
+        root_path: root.to_string_lossy().into_owned(),
+        additional_paths: Vec::new(),
+        session_folders: true,
+    };
+    let group: std::sync::Arc<dyn octipus_tools::ToolGroup> = std::sync::Arc::new(
+        octipus_tools::Data::new(NoVault, workspace, Some(scratch.clone())),
+    );
+    let ctx = octipus_tools::ToolContext {
+        agent_id: "agent-1".into(),
+        user_id: user.into(),
+        ..octipus_tools::ToolContext::default()
+    };
+    let run = |query: &str| {
+        let (g, ctx) = (std::sync::Arc::clone(&group), ctx.clone());
+        let args = serde_json::json!({ "path": "t.csv", "query": query });
+        tokio::task::spawn_blocking(move || {
+            octipus_tools::call(g.as_ref(), "csv_query", args.as_object().unwrap(), &ctx).unwrap()
+        })
+    };
+    let rows = run("select a, b from data order by a").await.unwrap();
+    assert_eq!(rows["rowCount"], 2, "{rows}");
+    for query in [
+        "select * from users",
+        "select * from octipus.public.users",
+        "select * from public.sessions",
+    ] {
+        let out = run(query).await.unwrap();
+        let err = out["error"].as_str().unwrap_or_default();
+        assert!(
+            err.contains("does not exist") || err.contains("cross-database"),
+            "{query}: {out}"
+        );
+    }
+    // Nothing of the application in the scratch database's catalog either.
+    let mut conn = sqlx::PgConnection::connect(&scratch).await.unwrap();
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(tables, 0);
+    let created = sqlx::raw_sql("CREATE TABLE public.kept (x int)")
+        .execute(&mut conn)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(created.contains("permission denied"), "{created}");
+    conn.close().await.unwrap();
+
+    let stopped = Command::new(bin_dir(&data).join("pg_ctl"))
+        .args(["stop", "-m", "fast", "-D"])
+        .arg(data.join("postgres"))
+        .output()
+        .unwrap();
+    ok(&stopped);
+}

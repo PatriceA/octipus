@@ -17,6 +17,7 @@ use tracing_subscriber::filter::LevelFilter;
 
 mod embedded;
 mod pglite_import;
+mod plugin_cli;
 
 #[derive(Parser)]
 #[command(name = "octipus", version, about)]
@@ -57,20 +58,51 @@ enum Command {
         #[arg(long, default_value = "node")]
         node: PathBuf,
     },
+    #[command(flatten)]
+    Db(octipus_cli::DbCommand),
+    #[command(flatten)]
+    Cli(octipus_cli::CliCommand),
+    /// Author plugins of runtime `wasm`: `new`, `validate`, `pack`, `test`.
+    #[command(subcommand)]
+    Plugin(plugin_cli::PluginCommand),
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // The egress bridge launcher a sandboxed shell command runs under: not a
+    // CLI command (its argv is the command's), so before clap.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == octipus_tools::shell::bridge::BRIDGE_ARG)
+    {
+        let args = std::env::args_os().skip(2).collect();
+        std::process::exit(octipus_tools::shell::bridge::run(args).await);
+    }
     let cli = Cli::parse();
     if matches!(cli.command, Command::CliShellGuard) {
         return cli_shell_guard();
     }
+    if let Command::Plugin(cmd) = cli.command {
+        // Authoring needs no configuration, database or upstream.
+        let code = plugin_cli::run(cmd).await;
+        std::process::exit(code);
+    }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
+    // Process control, doctor and setup read their own settings and print
+    // their own output; a broken configuration is what doctor reports.
+    if let Command::Cli(command) = &cli.command {
+        std::process::exit(command.run(&cwd, &env).await);
+    }
     let required: &[Requirement] = match cli.command {
         Command::Serve => &[Requirement::Upstream],
         Command::Migrate { .. } | Command::Seed => &[Requirement::DatabaseUrl],
-        Command::CliShellGuard | Command::ImportPglite { .. } => &[],
+        Command::Db(ref c) if c.needs_database() => &[Requirement::DatabaseUrl],
+        Command::Db(_)
+        | Command::Cli(_)
+        | Command::CliShellGuard
+        | Command::ImportPglite { .. }
+        | Command::Plugin(_) => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
@@ -79,6 +111,11 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
+        Command::Plugin(_) | Command::Cli(_) => Ok(()),
+        Command::Db(command) => {
+            let code = db_command(&command, &config, &env).await?;
+            std::process::exit(code)
+        }
         Command::ImportPglite { node_install, node } => {
             let data_dir = data_dir(&config, &env);
             let port = match config.storage {
@@ -169,6 +206,33 @@ async fn seed(config: &Config, env: &Env) -> anyhow::Result<()> {
     anyhow::bail!("seed steps failed: {}", steps.join("; "))
 }
 
+/// An ops subcommand ([`octipus_cli::DbCommand`]) with the database it needs.
+async fn db_command(
+    command: &octipus_cli::DbCommand,
+    config: &Config,
+    env: &Env,
+) -> anyhow::Result<i32> {
+    if !command.needs_database() {
+        return command.run(env, None).await;
+    }
+    let (url, db) = database(config, env).await?;
+    let result = async {
+        let url = url.context("DATABASE_URL is required")?;
+        let pool = octipus_db::connect(&url, &config.database).await?;
+        let db = octipus_cli::Database {
+            pool: &pool,
+            url: url.expose(),
+            embedded: matches!(config.storage, StorageMode::Embedded { .. }),
+        };
+        let code = command.run(env, Some(db)).await;
+        pool.close().await;
+        code
+    }
+    .await;
+    stop_embedded(db).await?;
+    result
+}
+
 /// `scripts/migrate.ts` for an external database (`src/db/migrate.ts`).
 async fn migrate(config: &Config, env: &Env, dir: &Path) -> anyhow::Result<()> {
     if env.get("SKIP_MIGRATIONS").map(String::as_str) == Some("true") {
@@ -225,17 +289,26 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
 
 async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     let (url, db) = database(&config, &env).await?;
-    let served = serve_on(config, env, url).await;
+    let scratch = db.as_ref().map(embedded::Embedded::scratch_url);
+    let served = serve_on(config, env, url, scratch).await;
     // ponytail: a SIGKILLed front leaves the embedded server running; the next
     // start then fails until it is stopped (`pg_ctl stop -D DATA_DIR/postgres`).
     stop_embedded(db).await?;
     served
 }
 
-async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Result<()> {
+async fn serve_on(
+    config: Config,
+    env: Env,
+    url: Option<Secret>,
+    scratch: Option<Secret>,
+) -> anyhow::Result<()> {
     let upstream = config.require_upstream()?.clone();
     let web_dist = web_dist_dir(config.web_dist_dir)?;
     let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
+    if let Some(scratch) = scratch {
+        state = state.with_scratch_dsn(scratch);
+    }
     let cron_owner = CronOwner::parse(env.get("OCTIPUS_CRON_OWNER").map(String::as_str))
         .map_err(anyhow::Error::msg)?;
     let mut cron_pool = None;
@@ -254,7 +327,8 @@ async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Resu
         );
         tracing::warn!("DATABASE_URL unset: native route groups are proxied to Node");
     }
-    let app = octipus_api::router(Arc::new(state));
+    let state = Arc::new(state);
+    let app = octipus_api::router(Arc::clone(&state));
 
     let addr = (config.api.host.as_str(), config.api.port);
     let listener = tokio::net::TcpListener::bind(addr)
@@ -287,6 +361,9 @@ async fn serve_on(config: Config, env: Env, url: Option<Secret>) -> anyhow::Resu
             task.abort();
         }
     }
+    // What members typed into open space notes is saved before exit.
+    octipus_api::flush_documents(&state).await;
+    octipus_api::stop_speech_workers().await;
     tracing::info!("shut down");
     Ok(())
 }

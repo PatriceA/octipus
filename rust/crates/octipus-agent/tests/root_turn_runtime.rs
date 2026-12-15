@@ -392,7 +392,9 @@ async fn tool_loop_reports_each_call_and_iteration() {
     assert_eq!(events[9].event.payload["result"], "Done.");
     let agent = rig.runner.manager.get(&result.agent_id).unwrap();
     assert_eq!(agent.status(), AgentStatus::Completed);
-    // Polling buffer: every event but the streamed text, in order.
+    // Polling buffer: every event but the streamed text, in order. Each
+    // iteration buffers Node's three thoughts: the tick, the model call
+    // (`{model, messageCount}`) and the model's prose (`{text, truncated}`).
     let buffered: Vec<_> = rig
         .runner
         .manager
@@ -405,14 +407,27 @@ async fn tool_loop_reports_each_call_and_iteration() {
         [
             AgentEventKind::StatusChange,
             AgentEventKind::Thought,
+            AgentEventKind::Thought,
+            AgentEventKind::Thought,
             AgentEventKind::Action,
+            AgentEventKind::Thought,
+            AgentEventKind::Thought,
             AgentEventKind::Thought,
             AgentEventKind::StatusChange,
             AgentEventKind::Complete,
         ]
     );
-    let after = rig.runner.manager.events(&result.agent_id, 0)[3].seq;
-    assert_eq!(rig.runner.manager.events(&result.agent_id, after).len(), 2);
+    let all = rig.runner.manager.events(&result.agent_id, 0);
+    assert_eq!(
+        all[2].event.data,
+        json!({"model": "fake-model", "messageCount": 2})
+    );
+    assert_eq!(
+        all[3].event.data,
+        json!({"text": "Let me check.", "truncated": false})
+    );
+    let after = all[4].seq;
+    assert_eq!(rig.runner.manager.events(&result.agent_id, after).len(), 5);
 }
 
 #[tokio::test]

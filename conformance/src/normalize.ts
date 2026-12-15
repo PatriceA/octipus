@@ -8,6 +8,7 @@
  * never to hide a real behaviour difference. Each rule says why it exists.
  */
 import { createHash } from 'node:crypto';
+import { hostname, userInfo } from 'node:os';
 import * as decoding from 'lib0/decoding';
 import * as Y from 'yjs';
 
@@ -68,10 +69,13 @@ export const RULES = {
   /**
    * Keys holding app-minted ids that are not uuids (gateway event ids `<random hex><seq>`, `api-<time36>`,
    * `chat-<hex8>`): a value under such a key that contains a digit is replaced by a numbered label, like uuids.
-   * Values without a digit (`filesystem`, `fake-model`) are names, not ids, and stay.
+   * Values without a digit (`filesystem`, `fake-model`) are names, not ids, and stay. A webchat channel id
+   * (`chat-${generateId().slice(0, 8)}`, src/api/routes/chat.ts) is random hex and has no digit in (6/16)^8 of runs:
+   * it is matched by its shape, else that run left it raw, so the session row sorted after the `api` one and every
+   * later sessions snapshot differed (18-chat to 46-documents-native, plan item 29).
    */
   idKeys: /^(id|.*Id|.*_id|.*Ids|.*_ids)$/,
-  idValue: /^(?=.*\d)[A-Za-z0-9_.:-]{8,}$/,
+  idValue: /^(?:(?=.*\d)[A-Za-z0-9_.:-]{8,}|chat-[0-9a-f]{8})$/,
   /**
    * Keys holding a to-do's random line anchor (`TODO_ANCHOR`, src/shared/note-todos.ts): the value is numbered like a
    * uuid and shares its label with the `^todo-<anchor>` in the note body, so a to-do pointing at another line diffs.
@@ -135,10 +139,17 @@ export const RULES = {
    *   the Rust port's identical query in octipus-api routes/vault.rs), so rows come in heap order. An UPDATE writes a
    *   new tuple version and page pruning reuses freed line pointers whenever it happens to run, so a row updated
    *   earlier in the scenario lands before or after its siblings from run to run.
+   * - GET /api/scan-folders (`always`): ScanFolderRepo.list orders by label (src/db/repositories/scan-folders.ts:34)
+   *   under the database's en_US.utf8 collation, and 46-documents-native's second folder defaults its label to its
+   *   absolute path under the run's work dir. That collation skips punctuation, so `/tmp/…/scan-other` sorts after
+   *   `Scanner` but `/home/…/scan-other` before it: the order follows TMPDIR, which `<work>` masks.
+   *   ponytail: Node's label order is then not checked by this recording; give the folders fixed labels in a
+   *   re-recorded baseline if a native port must prove it.
    */
   unorderedArrays: [
     { method: 'GET', path: /^\/api\/swarm\/nodes\?/, at: ['nodes'] },
     { method: 'GET', path: /^\/api\/vault(\?|$)/, at: ['credentials'], always: true },
+    { method: 'GET', path: /^\/api\/scan-folders(\?|$)/, at: [], always: true },
   ] as Array<{ method: string; path: RegExp; at: string[]; always?: boolean }>,
   /** Tables whose content is runtime bookkeeping that differs run to run. */
   excludeTables: [
@@ -185,7 +196,7 @@ export interface NormalizeContext {
  * → fixed placeholders. They vary by run or machine and are not behaviour; an origin is replaced before its host.
  */
 export function runReplacements(run: { work: string; repo: string; providerUrl: string; backendOrigin: string; port: number; dbUrl: string }): Array<[string, string]> {
-  return [[run.work, '<work>'], [run.repo, '<repo>'], [run.providerUrl, '<provider>'], [run.backendOrigin, '<backend>'], [`127.0.0.1:${run.port}`, '<backend-host>'], [run.dbUrl, '<db>']];
+  return [[run.work, '<work>'], [run.repo, '<repo>'], [run.providerUrl, '<provider>'], [run.backendOrigin, '<backend>'], [`127.0.0.1:${run.port}`, '<backend-host>'], [run.dbUrl, '<db>'], [`${userInfo().username}@${hostname()}`, '<account>']];
 }
 
 const CLOCK_PATTERNS = RULES.patterns.filter((p) => p.name === 'long-date' || p.name === 'http-date');
@@ -323,9 +334,17 @@ const MARKER = /<(uuid|id|anchor):\d+>/g;
  * `known` holds the labels of earlier snapshots of the same recording; they are kept, so an unchanged table keeps
  * its rows. New ids are numbered in a canonical order computed by colour refinement: an id's colour is refined from
  * the (table, row) contexts it appears in, with other ids replaced by their colours, until the partition is stable;
- * rows are then visited by table name and canonical form, and new ids numbered by first appearance.
- * Ceiling: ids that refinement cannot tell apart (structurally symmetric) are numbered in row order; for truly
- * symmetric ids that is invisible, for the rare non-symmetric ones colour refinement misses it can still flake.
+ * ids that still share a colour and occur more than once are then individualised one at a time (first id of the
+ * smallest tied colour gets its own colour, then refinement reruns), and only then are rows visited by table name and
+ * canonical form and new ids numbered by first appearance. Without that step tied rows were taken in physical order
+ * class by class, so two symmetric ids tied in several row classes (a deleted note's 200 and 404 audit rows) could
+ * pair up differently when the physical row order changed.
+ * Ids occurring once are not individualised: rows tied on them differ only by those ids and are interchangeable.
+ * Ceiling: the individualised id is the first in row order, canonical only when tied ids are symmetric (true for the
+ * 34-notes-native snapshots, which number the same under shuffled row orders); graphs colour refinement cannot split
+ * (CFI-like) could still flake.
+ * Labels carried in `known` are fixed: ids symmetric when first seen and told apart only in a later snapshot keep
+ * their first labels.
  */
 export function normalizeTables(raw: Record<string, Array<Record<string, unknown>>>, ctx: NormalizeContext, known: ReadonlyMap<string, string> = new Map()): { tables: Record<string, unknown[]>; ids: Map<string, string> } {
   const marks = new Map<string, string>(); // id value → per-call marker `<kind:n>`
@@ -335,18 +354,31 @@ export function normalizeTables(raw: Record<string, Array<Record<string, unknown
   const kind = (m: string) => m.slice(1, m.indexOf(':'));
   let colour = new Map([...valueOf].map(([m, v]) => [m, known.get(v) ?? `<${kind(m)}>`]));
   const render = (tpl: string, self?: string) => tpl.replace(MARKER, (m) => (m === self ? '<self>' : (colour.get(m) as string)));
-  for (let round = 0; round < 16; round++) {
-    const seen = new Map<string, string[]>();
-    templates.forEach((rows, ti) => {
-      for (const tpl of rows) for (const m of new Set(tpl.match(MARKER))) {
-        if (!seen.has(m)) seen.set(m, []);
-        (seen.get(m) as string[]).push(`${tables[ti]}\t${render(tpl, m)}`);
-      }
-    });
-    const next = new Map([...colour].map(([m, c]) => [m, known.has(valueOf.get(m) as string) ? c : `<${kind(m)}#${digest(`${c}\n${(seen.get(m) ?? []).sort().join('\n')}`)}>`]));
-    const stable = new Set(next.values()).size === new Set(colour.values()).size;
-    colour = next;
-    if (stable) break;
+  const refine = () => {
+    for (let round = 0; round < 16; round++) {
+      const seen = new Map<string, string[]>();
+      templates.forEach((rows, ti) => {
+        for (const tpl of rows) for (const m of new Set(tpl.match(MARKER))) {
+          if (!seen.has(m)) seen.set(m, []);
+          (seen.get(m) as string[]).push(`${tables[ti]}\t${render(tpl, m)}`);
+        }
+      });
+      const next = new Map([...colour].map(([m, c]) => [m, known.has(valueOf.get(m) as string) ? c : `<${kind(m)}#${digest(`${c}\n${(seen.get(m) ?? []).sort().join('\n')}`)}>`]));
+      const stable = new Set(next.values()).size === new Set(colour.values()).size;
+      colour = next;
+      if (stable) break;
+    }
+  };
+  refine();
+  const uses = new Map<string, number>();
+  for (const rows of templates) for (const tpl of rows) for (const m of tpl.match(MARKER) ?? []) uses.set(m, (uses.get(m) ?? 0) + 1);
+  for (;;) {
+    const tied = new Map<string, string[]>();
+    for (const [m, c] of colour) if ((uses.get(m) ?? 0) > 1) tied.set(c, [...(tied.get(c) ?? []), m]);
+    const smallest = [...tied].filter(([, ms]) => ms.length > 1).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))[0];
+    if (!smallest) break;
+    colour.set(smallest[1][0], `${smallest[0]}!`);
+    refine();
   }
   const ids = new Map(known);
   const final = new Map<string, string>();

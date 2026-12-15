@@ -124,5 +124,4 @@ async function pure() {
 }
 
 const result = mode === 'turns' ? await turns() : mode === 'stats' ? await stats() : await pure();
-console.log(JSON.stringify(result));
-process.exit(0);
+process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0));
