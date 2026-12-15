@@ -141,3 +141,41 @@ describe('skills debounce snapshot regression', () => {
     t.diagnostic(`100 isolated delayed-write recordings: ${(performance.now() - started).toFixed(2)} ms (observational)`);
   });
 });
+
+describe('QA: notes/tasks debounce boundaries', () => {
+  it('captures writes immediately before, at and after the five-second debounce', async () => {
+    for (const path of ['/api/notes', '/api/tasks/t1/notes']) {
+      for (const writeAt of [0, 1, 4999, 5000, 5001, 5999, 6000]) {
+        const h = harness({ paths: [path], writeAt });
+        assert.equal(await h.run(), h.after, `${path} at ${writeAt}`);
+        assert.equal(h.elapsed(), writeAt === 0 ? 6000 : Math.ceil(writeAt / 750) * 750 + 6000);
+        assert.deepEqual(h.warnings, []);
+      }
+    }
+  });
+
+  it('keeps task queries and nested note routes debounced while rejecting lookalike names', async () => {
+    for (const path of ['/api/tasks?done=false', '/api/spaces/s1/notes?n=1']) {
+      const h = harness({ paths: [path], writeAt: 5000 });
+      assert.equal(await h.run(), h.after);
+    }
+    for (const path of ['/api/tasks-old', '/api/notes_backup', '/api/spaces/s1/tasksx']) {
+      const h = harness({ paths: [path], writeAt: 5000 });
+      assert.equal(await h.run(), h.before);
+      assert.equal(h.elapsed(), 1500);
+    }
+  });
+
+  it('bounds notes/tasks churn and propagates database failures without hiding them', async () => {
+    for (const path of ['/api/notes', '/api/tasks']) {
+      const churn = harness({ paths: [path], churn: true });
+      assert.equal((await churn.run()).tables.skills.sha, '121');
+      assert.equal(churn.elapsed(), 90000);
+      assert.equal(churn.warnings.length, 1);
+      const failure = new Error('notes/tasks snapshot unavailable');
+      const broken = harness({ paths: [path], failure });
+      await assert.rejects(broken.run(), (error) => error === failure);
+      assert.equal(broken.elapsed(), 0);
+    }
+  });
+});
