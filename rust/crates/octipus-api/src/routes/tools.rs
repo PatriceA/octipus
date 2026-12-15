@@ -368,6 +368,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn kubeconfig_entries_require_all_string_fields_without_losing_other_users() {
+        let valid = json!({
+            "userId": "admin", "path": "/approved/config",
+            "resolvedPath": "/real/config", "context": "dev"
+        });
+        let mut entries = vec![valid.clone()];
+        for field in ["userId", "path", "resolvedPath", "context"] {
+            let mut missing = valid.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            entries.push(missing);
+            for value in [Value::Null, json!(false), json!(42), json!([])] {
+                let mut invalid = valid.clone();
+                invalid[field] = value;
+                entries.push(invalid);
+            }
+        }
+        let mut other = valid;
+        other["userId"] = json!("member");
+        entries.push(other);
+        let service =
+            std::collections::HashMap::from([("security.cliKubeconfigs".into(), json!(entries))]);
+        let parsed = cli_kubeconfigs(&service);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].user_id, "admin");
+        assert_eq!(parsed[1].user_id, "member");
+        assert_eq!(parsed[0].path, "/approved/config");
+        assert_eq!(parsed[0].resolved_path, "/real/config");
+        assert_eq!(parsed[0].context, "dev");
+        for value in [Value::Null, json!({}), json!(false), json!([])] {
+            let service =
+                std::collections::HashMap::from([("security.cliKubeconfigs".into(), value)]);
+            assert!(cli_kubeconfigs(&service).is_empty());
+        }
+        assert!(cli_kubeconfigs(&std::collections::HashMap::new()).is_empty());
+    }
+
+    #[test]
     fn only_the_native_execute_routes_read_their_body() {
         assert!(reads_body(&Method::POST, "/shell/tools/run/execute"));
         assert!(!reads_body(&Method::POST, "/shellx/tools/run/execute"));
