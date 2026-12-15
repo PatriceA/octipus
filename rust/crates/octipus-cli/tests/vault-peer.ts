@@ -20,4 +20,6 @@ for (const row of await getDb().select().from(vault)) {
 }
 console.log(JSON.stringify(out));
 await closeDb();
+// A piped stdout write is async: wait for it before process.exit truncates it.
+await new Promise((resolve) => process.stdout.write('', resolve));
 process.exit(0);
