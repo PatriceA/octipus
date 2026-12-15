@@ -1,8 +1,7 @@
 //! `/api/artifacts/*`, dark (3j-3b-6): src/api/routes/artifacts.ts over the
 //! artifact tables and [`octipus_artifacts`].
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `artifacts`; the joint
-//! cutover (c9764a53) lists them in `native-routes.json`. The store is
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `artifacts`; listed in `native-routes.json` since the joint cutover (c9764a53). The store is
 //! `contentRepos(principal).artifacts`: the request's workspace, `private`
 //! rows for their creator only, writes by the space role, nothing for a
 //! guest.
@@ -454,7 +453,7 @@ pub(crate) async fn after_handed_update(
     }
 }
 
-/// The routes `OCTIPUS_RUST_DARK_GROUPS=artifacts` mounts, behind the pipeline.
+/// The routes of cutover group `artifacts`, behind the pipeline.
 pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     vec![
         ("/api/artifacts", get(list).post(create)),

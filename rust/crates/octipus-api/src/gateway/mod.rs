@@ -5,9 +5,8 @@
 //! fan-out, resource delivery), `resource-access.ts`, `rate-limiter.ts`,
 //! `user-change-marks.ts`, `gateway-ws.ts` and `websocket.ts`.
 //!
-//! Dark until the joint cutover (c9764a53): the routes are mounted only when
-//! `OCTIPUS_RUST_DARK_GROUPS` names them ([`DARK_GROUPS_ENV`]);
-//! `native-routes.json` does not list them and Node keeps serving both.
+//! Native since the joint cutover (c9764a53): [`CUTOVER_GROUPS`] names them
+//! and `native-routes.json` lists them.
 //! The c2s handlers (`chat.send`, rooms, documents, …) are a
 //! [`MessageHandler`] the message-handler item installs; without one a
 //! message gets Node's `NO_HANDLER` answer.
@@ -36,20 +35,32 @@ pub use backend::{AuthUser, GatewayBackend, PgBackend};
 pub use bridge::{BrowserBridge, DEFAULT_COMMAND_TIMEOUT};
 pub(crate) use ws::{bridge_socket, gateway_socket};
 
-/// Comma list of route groups Rust serves before the cutover flips them
-/// (`gateway` = `/gateway`, `ws` = `/ws/browser-bridge`). Default empty.
-pub const DARK_GROUPS_ENV: &str = "OCTIPUS_RUST_DARK_GROUPS";
-
-/// `OCTIPUS_RUST_DARK_GROUPS` as a list: trimmed, empty entries dropped.
-#[must_use]
-pub fn parse_dark_groups(raw: Option<&str>) -> Vec<String> {
-    raw.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|g| !g.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
+/// The route groups the joint cutover (c9764a53) moved from Node to this
+/// front, served by default (`gateway` = `/gateway`, `ws` =
+/// `/ws/browser-bridge`). Tests narrow them with `AppState::with_dark_groups`.
+pub const CUTOVER_GROUPS: &[&str] = &[
+    "gateway",
+    "ws",
+    "voice",
+    "spaces",
+    "rooms",
+    "artifacts",
+    "a",
+    "__artifacts__",
+    "pipelines",
+    "agents",
+    "chat",
+    "swarm",
+    "roles",
+    "tools",
+    "topics",
+    "sessions",
+    "notes",
+    "tasks",
+    "admin",
+    "scim",
+    "skills",
+];
 
 /// A boxed future (the backend and handler traits are object safe).
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -382,13 +393,6 @@ fn server_timezone() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dark_groups_are_a_trimmed_comma_list() {
-        assert!(parse_dark_groups(None).is_empty());
-        assert!(parse_dark_groups(Some(" , ")).is_empty());
-        assert_eq!(parse_dark_groups(Some("gateway, ws,")), ["gateway", "ws"]);
-    }
 
     #[test]
     fn user_changes_compare_against_a_mark() {

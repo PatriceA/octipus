@@ -1,8 +1,7 @@
 //! Dark admin user management (src/api/routes/admin.ts, `/admin/users`):
 //! list, create and edit the install's own accounts. Served only when
-//! `OCTIPUS_RUST_DARK_GROUPS` names `admin` (plan item 3j-3b-8g; the joint
-//! cutover c9764a53 flips it). `native-routes.json` does not list it, so
-//! without the switch Node keeps answering.
+//! the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `admin` (plan item 3j-3b-8g; the joint
+//! cutover c9764a53 flips it).
 //!
 //! `isActive` goes through [`super::admin_lifecycle::set_user_active`] (the
 //! one writer of `users.is_active`); an `isAdmin` change reconnects the

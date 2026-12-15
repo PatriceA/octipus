@@ -1,9 +1,8 @@
 //! Dark admin console, the rest of src/api/routes/admin.ts: quotas, spend
 //! budgets, a user's workspaces, group channels, notification destinations
-//! and impersonation. Served only when `OCTIPUS_RUST_DARK_GROUPS` names
+//! and impersonation. Served only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name
 //! `admin` (plan item ac4f80c9, 3j-3b-8h; the joint cutover c9764a53 flips
-//! it). `native-routes.json` does not list these routes, so without the
-//! switch Node keeps answering.
+//! it).
 //!
 //! None of these writes publishes to the gateway. Node's in-process caches
 //! of the same rows (quota caps 10 s, spend budgets 30 s, group channel

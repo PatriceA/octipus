@@ -1,6 +1,6 @@
 //! `/api/topics*`, dark (3j-3b-5b): src/api/routes/topics.ts.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `topics`. Topic extras
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `topics`. Topic extras
 //! live in `topics_config`, read from the table on every request where Node
 //! reads the cache `loadTopicConfigs` filled at boot and `setTopicConfig`
 //! keeps current. Before the cutover (c9764a53) a config write here does not

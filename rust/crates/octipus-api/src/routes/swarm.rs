@@ -1,7 +1,7 @@
 //! `/api/swarm/nodes*`, dark (3j-3b-5): src/api/routes/swarm.ts over the
 //! `swarm_nodes` table.
 //!
-//! Mounted only when `OCTIPUS_RUST_DARK_GROUPS` names `swarm`. A cancel stops
+//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `swarm`. A cancel stops
 //! the tree the way `AgentManager.stop` treats an id that is not in memory
 //! (the zombie row is marked `stopped`): before the cutover (c9764a53) the
 //! live agents are Node's, and this process holds none.

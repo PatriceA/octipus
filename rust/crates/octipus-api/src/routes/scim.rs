@@ -1,7 +1,6 @@
 //! Dark SCIM 2.0 provisioning (src/api/routes/scim.ts), served only when
-//! `OCTIPUS_RUST_DARK_GROUPS` names `scim` (plan item 3j-3b-8d; the joint
-//! cutover c9764a53 flips it). `native-routes.json` does not list it, so
-//! without the switch Node keeps answering.
+//! the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `scim` (plan item 3j-3b-8d; the joint
+//! cutover c9764a53 flips it).
 //!
 //! Auth is a per-org bearer, matched against the system vault entry each
 //! SCIM-enabled `org_sso_config` row names. Deactivation goes through
