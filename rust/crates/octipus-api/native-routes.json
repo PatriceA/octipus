@@ -31,6 +31,7 @@
     "roles",
     "rooms",
     "runs",
+    "saml",
     "scim",
     "sessions",
     "settings",
@@ -1424,17 +1425,17 @@
     {
       "method": "GET",
       "path": "/api/saml/{orgSlug}/metadata",
-      "group": "admin"
+      "group": "saml"
     },
     {
       "method": "GET",
       "path": "/api/saml/{orgSlug}/login",
-      "group": "admin"
+      "group": "saml"
     },
     {
       "method": "POST",
       "path": "/api/saml/{orgSlug}/acs",
-      "group": "admin"
+      "group": "saml"
     },
     {
       "method": "GET",
