@@ -213,6 +213,146 @@ impl OAuthManager {
         }))
     }
 
+    /// `getConnectionStatus`: the default account's grant and how many
+    /// accounts of `provider` are connected.
+    ///
+    /// # Errors
+    /// The query failed.
+    pub(crate) async fn connection_status(
+        &self,
+        user_id: &str,
+        provider: &str,
+    ) -> Result<Value, Failure> {
+        let entries = self.provider_entries(user_id, provider).await?;
+        let Some(entry) = entries.first() else {
+            return Ok(serde_json::json!({ "connected": false, "provider": provider }));
+        };
+        let config = entry.config.as_ref();
+        let mut out = Map::new();
+        out.insert("connected".into(), Value::Bool(true));
+        out.insert("provider".into(), provider.into());
+        // `undefined` members are dropped by `JSON.stringify`.
+        for key in ["scopes", "expiresAt"] {
+            if let Some(v) = config.and_then(|c| c.get(key)) {
+                out.insert(key.into(), v.clone());
+            }
+        }
+        if let Some(email) = normalize_account(config.and_then(|c| c.get("account"))) {
+            out.insert("email".into(), email.into());
+        }
+        out.insert("accounts".into(), entries.len().into());
+        Ok(Value::Object(out))
+    }
+
+    /// `generateAuthorizationUrl`: a PKCE flow bound to the browser, its
+    /// state in `oauth:state:<hex>` for 10 minutes. `Err(message)` is
+    /// Node's thrown error (the route answers it 400).
+    ///
+    /// # Errors
+    /// The vault or store failed.
+    pub(crate) async fn authorization_url(
+        &self,
+        user_id: &str,
+        provider: &str,
+        binding: &str,
+        add_account: bool,
+        public_url: &str,
+    ) -> Result<Result<String, String>, Failure> {
+        if binding.len() != 64
+            || !binding
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Ok(Err(
+                "OAuth: the flow must be bound to the browser that starts it".into(),
+            ));
+        }
+        let Some(p) = self.provider(provider).await? else {
+            return Ok(Err(format!(
+                "OAuth credentials not configured for {provider}. Add your Client ID and Client Secret under Settings > General."
+            )));
+        };
+        let fail = |e: octipus_security::SecurityError| Failure::internal(e.to_string());
+        let verifier = octipus_security::crypto::base64url(
+            &octipus_security::crypto::random_bytes::<32>().map_err(fail)?,
+        );
+        let challenge = octipus_security::crypto::base64url(
+            &<sha2::Sha256 as sha2::Digest>::digest(verifier.as_bytes()),
+        );
+        let state = octipus_security::crypto::random_bytes::<16>()
+            .map_err(fail)?
+            .iter()
+            .fold(String::new(), |mut s, b| {
+                use std::fmt::Write as _;
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+        let mut data = serde_json::json!({
+            "userId": user_id, "provider": provider, "codeVerifier": verifier,
+            "createdAt": chrono::Utc::now().timestamp_millis(), "browserBinding": binding,
+        });
+        if add_account {
+            data["addAccount"] = Value::Bool(true);
+        }
+        octipus_db::kv::set(
+            &self.db,
+            &format!("oauth:state:{state}"),
+            &data.to_string(),
+            600,
+        )
+        .await?;
+        let (auth_url, extra): (String, &[(&str, &str)]) = if provider == "google" {
+            (
+                "https://accounts.google.com/o/oauth2/v2/auth".into(),
+                &[("access_type", "offline"), ("prompt", "consent")],
+            )
+        } else {
+            (
+                p.token_url.trim_end_matches("/token").to_owned() + "/authorize",
+                &[],
+            )
+        };
+        let redirect = format!("{public_url}/api/auth/oauth/{provider}/callback");
+        let scope = p.scopes.join(" ");
+        let mut params: Vec<(&str, &str)> = vec![
+            ("client_id", &p.client_id),
+            ("redirect_uri", &redirect),
+            ("response_type", "code"),
+            ("scope", &scope),
+            ("state", &state),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+        ];
+        // `{ ...params, ...additionalParams, prompt? }`: a later key replaces
+        // an earlier one in place.
+        let prompt = if provider == "google" {
+            "select_account consent"
+        } else {
+            "select_account"
+        };
+        let mut set =
+            |k: &'static str, v: &'static str| match params.iter_mut().find(|(key, _)| *key == k) {
+                Some(slot) => slot.1 = v,
+                None => params.push((k, v)),
+            };
+        for (k, v) in extra {
+            set(k, v);
+        }
+        if add_account {
+            set("prompt", prompt);
+        }
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(params)
+            .finish();
+        tracing::info!(
+            user_id,
+            provider,
+            add_account,
+            "OAuth authorization URL generated"
+        );
+        Ok(Ok(format!("{auth_url}?{query}")))
+    }
+
     /// `refreshToken`: a new access token from the provider, stored with the
     /// grant it came with. `Ok(None)` for a token the response does not carry.
     ///

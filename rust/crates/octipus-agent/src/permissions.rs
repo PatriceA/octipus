@@ -10,8 +10,8 @@
 //! Requests have no deadline: a wait ends when it is answered, or when its
 //! agent is stopped ([`PermissionManager::cancel_waits`]).
 //!
-//! Not here: the rule engine (`check`), the push notification, the CLI
-//! question answer check and the recovery acknowledgement on approval.
+//! Not here: the rule engine (`check`), the push notification and the
+//! recovery acknowledgement on approval.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -23,6 +23,68 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::hub::{Hub, NewEvent};
+use crate::swarm::CLI_QUESTION_TOOL;
+
+/// Why an answer was not recorded.
+#[derive(Debug, thiserror::Error)]
+pub enum SettleError {
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+    /// `ApprovalNeedsAnswersError`: a CLI question approved without its
+    /// answers. The request stays pending; the message is for the user.
+    #[error("{0}")]
+    NeedsAnswers(String),
+}
+
+const ANSWER_ALL: &str = "Answer every question before submitting.";
+
+/// `parseCliAnswers`: the answers keyed by question text, every question
+/// answered with a non-blank string.
+// ponytail: zod's and `JSON.parse`'s own messages (malformed questions or
+// resolution) collapse to [`ANSWER_ALL`]; only well-formed requests reach a
+// user, and both raise the same 400.
+///
+/// # Errors
+/// The message `ApprovalNeedsAnswersError` carries.
+pub fn parse_cli_answers(
+    input: &Value,
+    resolution: Option<&str>,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let questions: Option<Vec<&str>> = input
+        .get("questions")
+        .and_then(Value::as_array)
+        .filter(|q| !q.is_empty())
+        .and_then(|qs| {
+            qs.iter()
+                .map(|q| q.get("question")?.as_str().filter(|t| !t.is_empty()))
+                .collect()
+        });
+    let Some(questions) = questions else {
+        return Err(ANSWER_ALL.to_owned());
+    };
+    let resolution = resolution
+        .filter(|r| !r.is_empty())
+        .ok_or_else(|| format!("{ANSWER_ALL} Allow alone does not answer a question."))?;
+    let answers: serde_json::Map<String, Value> =
+        serde_json::from_str(resolution).map_err(|_| ANSWER_ALL.to_owned())?;
+    // `z.string().trim().min(1)` over every value, then every question present.
+    let mut out = serde_json::Map::new();
+    for (k, v) in &answers {
+        let t = v
+            .as_str()
+            .map(crate::text::js_trim)
+            .filter(|t| !t.is_empty());
+        let Some(t) = t else {
+            return Err(ANSWER_ALL.to_owned());
+        };
+        out.insert(k.clone(), Value::String(t.to_owned()));
+    }
+    questions
+        .iter()
+        .map(|q| out.get(*q).map(|a| ((*q).to_owned(), a.clone())))
+        .collect::<Option<_>>()
+        .ok_or_else(|| ANSWER_ALL.to_owned())
+}
 
 /// `PermissionRequestEvent`.
 #[derive(Debug, Clone, PartialEq)]
@@ -519,7 +581,7 @@ impl PermissionManager {
         request_id: &str,
         resolved_by: &str,
         resolution: Option<&str>,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<bool, SettleError> {
         Ok(self
             .settle(
                 request_id,
@@ -542,7 +604,7 @@ impl PermissionManager {
         request_id: &str,
         resolved_by: &str,
         resolution: Option<&str>,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<bool, SettleError> {
         Ok(self
             .settle(
                 request_id,
@@ -566,7 +628,7 @@ impl PermissionManager {
         approved: bool,
         admin: &str,
         reason: &str,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<bool, SettleError> {
         Ok(self
             .settle(request_id, approved, admin, Some(reason), None, true)
             .await?
@@ -581,26 +643,51 @@ impl PermissionManager {
         resolution: Option<&str>,
         owner: Option<&str>,
         admin: bool,
-    ) -> Result<Option<Settled>, sqlx::Error> {
+    ) -> Result<Option<Settled>, SettleError> {
         type Row = (String, String, String, Option<String>, String, String);
         let status = if approved { "approved" } else { "denied" };
-        let mut sql = String::from(
-            "UPDATE permission_requests SET status = $2, resolved_by = $3::uuid, resolved_at = now(), resolution = $4
-             WHERE id::text = $1 AND status = 'pending'",
-        );
+        // `$1` the id; `${owner_at}` the owner.
+        let filters = |owner_at: u8| {
+            let mut w = String::from("id::text = $1 AND status = 'pending'");
+            if approved {
+                w.push_str(" AND (expires_at IS NULL OR expires_at > NOW())");
+            }
+            if admin {
+                w.push_str(
+                    " AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.kind = 'shared'
+                       AND w.id = COALESCE(permission_requests.workspace_id,
+                         (SELECT s.workspace_id FROM sessions s WHERE s.id = permission_requests.session_id)))",
+                );
+            }
+            if owner.is_some() {
+                w.push_str(" AND user_id::text = $");
+                w.push_str(&owner_at.to_string());
+            }
+            w
+        };
         if approved {
-            sql.push_str(" AND (expires_at IS NULL OR expires_at > NOW())");
+            let mut q = sqlx::query_as::<_, (String, Option<String>)>(sqlx::AssertSqlSafe(format!(
+                "SELECT skill_id, (context->'toolArguments')::text FROM permission_requests WHERE {} LIMIT 1",
+                filters(2)
+            )))
+            .bind(request_id);
+            if let Some(owner) = owner {
+                q = q.bind(owner);
+            }
+            let Some((tool_id, args)) = q.fetch_optional(&self.pool).await? else {
+                return Ok(None);
+            };
+            if tool_id == CLI_QUESTION_TOOL {
+                let args = args.and_then(|a| serde_json::from_str(&a).ok());
+                parse_cli_answers(&args.unwrap_or(Value::Null), resolution)
+                    .map_err(SettleError::NeedsAnswers)?;
+            }
         }
-        if admin {
-            sql.push_str(
-                " AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.kind = 'shared'
-                   AND w.id = COALESCE(permission_requests.workspace_id,
-                     (SELECT s.workspace_id FROM sessions s WHERE s.id = permission_requests.session_id)))",
-            );
-        }
-        if owner.is_some() {
-            sql.push_str(" AND user_id::text = $5");
-        }
+        let mut sql = format!(
+            "UPDATE permission_requests SET status = $2, resolved_by = $3::uuid, resolved_at = now(), resolution = $4
+             WHERE {}",
+            filters(5)
+        );
         // The audit details ride on the update: nothing fallible may follow
         // the commit, or the waiter would never hear the answer.
         sql.push(' ');
@@ -710,7 +797,7 @@ impl PermissionManager {
         user_id: &str,
         approved: bool,
         resolution: Option<&str>,
-    ) -> Result<Value, sqlx::Error> {
+    ) -> Result<Value, SettleError> {
         let recorded = if approved {
             self.approve(request_id, user_id, resolution).await?
         } else {
@@ -788,5 +875,36 @@ pub fn bridge_permissions(
                 agent.set_blocked(waiting);
             }
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_answers_follow_parse_cli_answers() {
+        let q = json!({"questions": [{"question": "Which?", "options": []}, {"question": "Why?"}]});
+        let alone = parse_cli_answers(&q, None).unwrap_err();
+        assert_eq!(
+            alone,
+            "Answer every question before submitting. Allow alone does not answer a question."
+        );
+        assert_eq!(parse_cli_answers(&q, Some("")).unwrap_err(), alone);
+        for bad in [
+            "not json",
+            r#"{"Which?":"a"}"#,
+            r#"{"Which?":"a","Why?":"  "}"#,
+            r#"{"Which?":1,"Why?":"b"}"#,
+        ] {
+            assert_eq!(
+                parse_cli_answers(&q, Some(bad)).unwrap_err(),
+                ANSWER_ALL,
+                "{bad}"
+            );
+        }
+        let ok = parse_cli_answers(&q, Some(r#"{"Why?":" b ","Which?":"a","extra":"x"}"#)).unwrap();
+        assert_eq!(Value::Object(ok), json!({"Which?": "a", "Why?": "b"}));
+        assert!(parse_cli_answers(&json!({"questions": []}), Some("{}")).is_err());
     }
 }

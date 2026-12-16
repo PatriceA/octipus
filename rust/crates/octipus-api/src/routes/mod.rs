@@ -1,6 +1,7 @@
 //! Native contract route groups (one module per `OpenAPI` tag).
 
 pub(crate) mod admin_lifecycle;
+pub(crate) mod admin_orgs;
 pub(crate) mod admin_rest;
 pub(crate) mod admin_users;
 pub(crate) mod agents;
@@ -9,6 +10,8 @@ pub(crate) mod artifact_client;
 pub(crate) mod artifact_pages;
 pub(crate) mod artifacts;
 pub(crate) mod audit;
+pub(crate) mod auth_login;
+pub(crate) mod auth_rest;
 pub(crate) mod cases;
 pub(crate) mod chat;
 pub(crate) mod companion;
@@ -24,14 +27,19 @@ pub(crate) mod notes;
 pub(crate) mod notes_space;
 pub(crate) mod notes_write;
 pub(crate) mod notifications;
+pub(crate) mod oauth_rest;
 pub(crate) mod orgs;
+pub(crate) mod passkey_rest;
+pub(crate) mod permission_requests;
 pub(crate) mod persona;
 pub(crate) mod pipelines;
+pub(crate) mod protection;
 pub(crate) mod records;
 pub(crate) mod recurring_tasks;
 pub(crate) mod roles;
 pub(crate) mod rooms;
 pub(crate) mod runs;
+pub(crate) mod saml_rest;
 pub(crate) mod scim;
 pub(crate) mod sessions;
 pub(crate) mod settings;

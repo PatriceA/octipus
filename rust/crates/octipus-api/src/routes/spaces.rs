@@ -76,7 +76,7 @@ pub(crate) fn refuse<T>(code: &'static str, message: impl Into<String>) -> Out<T
 }
 
 /// `spaceErrorStatus`.
-fn status_of(code: &str) -> StatusCode {
+pub(crate) fn status_of(code: &str) -> StatusCode {
     match code {
         "invalid_name" | "invalid_role" | "invalid_input" => StatusCode::BAD_REQUEST,
         "not_found" => StatusCode::NOT_FOUND,
@@ -2206,7 +2206,7 @@ pub(crate) async fn activity(
 /// `new Date(raw).getTime()` for the forms clients send: ISO 8601 date or
 /// date-time (`Z` or offset; a date-time without one is UTC here, as the
 /// backend runs with `TZ=UTC`). `None` for an invalid date.
-fn parse_js_date(raw: &str) -> Option<f64> {
+pub(crate) fn parse_js_date(raw: &str) -> Option<f64> {
     use chrono::{DateTime, NaiveDate, NaiveDateTime};
     let ms = |d: DateTime<chrono::Utc>| {
         #[allow(clippy::cast_precision_loss)]
@@ -2230,7 +2230,7 @@ fn parse_js_date(raw: &str) -> Option<f64> {
 // ── invites (invites.ts) ─────────────────────────────────────────────────
 
 /// `creatorMayInvite()`, for the invite row aliased `i`.
-const CREATOR_MAY_INVITE: &str = "EXISTS (SELECT 1 FROM workspace_members cm
+pub(crate) const CREATOR_MAY_INVITE: &str = "EXISTS (SELECT 1 FROM workspace_members cm
     WHERE cm.workspace_id = i.workspace_id AND cm.user_id = i.created_by AND cm.role IN ('owner'))";
 
 /// `GET /api/spaces/{id}/invites`: `listInvites`.
@@ -2415,7 +2415,7 @@ pub(crate) async fn revoke_invite(
     .await)
 }
 
-fn token_ok(token: &str) -> bool {
+pub(crate) fn token_ok(token: &str) -> bool {
     token.len() == 64
         && token
             .bytes()
@@ -2458,53 +2458,105 @@ pub(crate) async fn accept_invite(
     done(async {
         let actor = actor(&p)?;
         let sp = Sp::new(&state).await?;
-        if !is_uuid(&actor) || !token_ok(&token) {
-            return refuse("not_found", "Invite not found or expired");
-        }
         let mut tx = sp.db.begin().await?;
-        let taken: Option<(String, String, String, Option<Jsonb>, String)> = sqlx::query_as(AssertSqlSafe(format!(
-            "UPDATE workspace_invites i SET use_count = i.use_count + 1
-             WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.use_count < i.max_uses
-               AND {CREATOR_MAY_INVITE}
-             RETURNING i.id::text, i.workspace_id::text, i.role, i.scope::text, i.created_by::text"
-        )))
-        .bind(sha256_hex(token.as_bytes()))
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((invite_id, ws, role, scope, created_by)) = taken else {
-            return refuse("not_found", "Invite not found or expired");
-        };
-        let added = add_member_in_tx(&mut tx, &sp, &ws, &actor, &role, scope.as_deref(), Some(&created_by)).await?;
-        if !added {
-            sqlx::query("UPDATE workspace_invites SET use_count = use_count - 1 WHERE id = $1::uuid")
-                .bind(&invite_id)
-                .execute(&mut *tx)
-                .await?;
-            let existing = membership(&mut tx, sp.hosts(), &actor, &ws, Read::default()).await?;
-            tx.commit().await?;
-            return Ok(Reply::ok(json!({
-                "workspaceId": ws, "role": existing.map_or(role, |m| m.role), "alreadyMember": true,
-            })));
-        }
-        audit(
-            &mut tx,
-            &actor,
-            "space_invite_accepted",
-            &ws,
-            Some(("space_invite", &invite_id)),
-            json!({ "role": role, "invitedBy": created_by }),
-        )
-        .await?;
+        let accepted = accept_in_tx(&mut tx, &sp, &actor, &token).await?;
         tx.commit().await?;
-        tracing::info!(workspace_id = ws, user_id = actor, role, "Space invite accepted");
-        // `onMembershipGranted`: the data sources resume when they may write.
-        if sync_data_sources(&sp, &ws, &actor).await.is_err() {
-            tracing::error!(workspace_id = ws, "Resuming data sources after a join failed");
-        }
-        crate::collab_host::membership_changed(sp.state, &ws, &actor).await;
-        Ok(Reply::ok(json!({ "workspaceId": ws, "role": role, "alreadyMember": false })))
+        after_accepted(&sp, &actor, &accepted).await;
+        Ok(Reply::ok(json!({
+            "workspaceId": accepted.workspace_id, "role": accepted.role, "alreadyMember": accepted.already_member,
+        })))
     }
     .await)
+}
+
+/// `AcceptedInvite`.
+pub(crate) struct Accepted {
+    pub(crate) workspace_id: String,
+    pub(crate) role: String,
+    pub(crate) already_member: bool,
+}
+
+/// `acceptInviteInTx`: the use taken and the membership written in the
+/// caller's transaction (registration redeems an invite with the account).
+pub(crate) async fn accept_in_tx(
+    tx: &mut PgConnection,
+    sp: &Sp<'_>,
+    actor: &str,
+    token: &str,
+) -> Out<Accepted> {
+    if !is_uuid(actor) || !token_ok(token) {
+        return refuse("not_found", "Invite not found or expired");
+    }
+    let taken: Option<(String, String, String, Option<Jsonb>, String)> = sqlx::query_as(AssertSqlSafe(format!(
+        "UPDATE workspace_invites i SET use_count = i.use_count + 1
+         WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.use_count < i.max_uses
+           AND {CREATOR_MAY_INVITE}
+         RETURNING i.id::text, i.workspace_id::text, i.role, i.scope::text, i.created_by::text"
+    )))
+    .bind(sha256_hex(token.as_bytes()))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((invite_id, ws, role, scope, created_by)) = taken else {
+        return refuse("not_found", "Invite not found or expired");
+    };
+    let added = add_member_in_tx(
+        tx,
+        sp,
+        &ws,
+        actor,
+        &role,
+        scope.as_deref(),
+        Some(&created_by),
+    )
+    .await?;
+    if !added {
+        // An existing member keeps their role; the use goes back.
+        sqlx::query("UPDATE workspace_invites SET use_count = use_count - 1 WHERE id = $1::uuid")
+            .bind(&invite_id)
+            .execute(&mut *tx)
+            .await?;
+        let existing = membership(tx, sp.hosts(), actor, &ws, Read::default()).await?;
+        return Ok(Accepted {
+            workspace_id: ws,
+            role: existing.map_or(role, |m| m.role),
+            already_member: true,
+        });
+    }
+    audit(
+        tx,
+        actor,
+        "space_invite_accepted",
+        &ws,
+        Some(("space_invite", &invite_id)),
+        json!({ "role": role, "invitedBy": created_by }),
+    )
+    .await?;
+    Ok(Accepted {
+        workspace_id: ws,
+        role,
+        already_member: false,
+    })
+}
+
+/// `afterInviteAccepted`, once the accept committed.
+pub(crate) async fn after_accepted(sp: &Sp<'_>, actor: &str, a: &Accepted) {
+    if a.already_member {
+        return;
+    }
+    tracing::info!(
+        workspace_id = a.workspace_id,
+        user_id = actor,
+        role = a.role,
+        "Space invite accepted"
+    );
+    // `onMembershipGranted`: the data sources resume when they may write.
+    if sync_data_sources(sp, &a.workspace_id, actor).await.is_err() {
+        tracing::error!(
+            workspace_id = a.workspace_id,
+            "Resuming data sources after a join failed"
+        );
+    }
+    crate::collab_host::membership_changed(sp.state, &a.workspace_id, actor).await;
 }
 
 /// `addMemberInTx`: false when already a member.

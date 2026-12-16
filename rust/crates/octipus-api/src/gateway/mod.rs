@@ -60,6 +60,7 @@ pub const CUTOVER_GROUPS: &[&str] = &[
     "admin",
     "scim",
     "skills",
+    "saml",
 ];
 
 /// A boxed future (the backend and handler traits are object safe).

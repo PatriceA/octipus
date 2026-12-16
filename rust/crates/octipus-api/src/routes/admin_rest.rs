@@ -524,6 +524,23 @@ pub(crate) async fn budgets(
     ))
 }
 
+/// `GET /api/spend-budgets/me` (src/api/routes/spend-budgets.ts): the
+/// caller's own budgets with this period's spend, read-only.
+pub(crate) async fn my_budgets(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let Some(user) = principal.user.as_ref() else {
+        return Ok(error(StatusCode::UNAUTHORIZED, "Not authenticated"));
+    };
+    let budgets = if is_uuid(&user.id) {
+        budget_statuses(state.db()?, "b.user_id = $1::uuid", &user.id).await?
+    } else {
+        vec![]
+    };
+    Ok(Reply::ok(json!({ "budgets": budgets })))
+}
+
 /// `GET /api/admin/users/{id}/workspaces`: `listOwn` (no `ORDER BY`).
 pub(crate) async fn user_workspaces(
     State(state): State<Arc<AppState>>,

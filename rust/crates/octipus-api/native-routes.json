@@ -6,6 +6,7 @@
     "admin:/api/admin/audit",
     "agents",
     "artifacts",
+    "auth",
     "cases",
     "chat",
     "companion",
@@ -21,18 +22,22 @@
     "notifications",
     "octipus-artifact-client.js",
     "orgs",
+    "permissions",
     "persona",
     "pipelines",
+    "protection",
     "records",
     "recurring-tasks",
     "roles",
     "rooms",
     "runs",
+    "saml",
     "scim",
     "sessions",
     "settings",
     "skills",
     "spaces",
+    "spend-budgets",
     "swarm",
     "tasks",
     "tools",
@@ -271,6 +276,156 @@
       "method": "GET",
       "path": "/api/verification/{sessionId}",
       "group": "verification"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login-mobile",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/register",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/totp/setup",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/totp/enable",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/totp/disable",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oauth/{provider}/authorize",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oauth/{provider}/status",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkey/register/options",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkey/register/verify",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkey/auth/options",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/passkey/auth/verify",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/registration",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/ws-ticket",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "group": "auth"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth/recovery-policy",
+      "group": "auth"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth/distill-nudge",
+      "group": "auth"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/auth/timezone",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/api-tokens",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/api-tokens",
+      "group": "auth"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/api-tokens/{id}",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/channel-bindings",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/channel-bindings/redeem",
+      "group": "auth"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/channel-bindings/{channelType}/{externalId}",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/link",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/permission-requests/pending",
+      "group": "permissions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/permission-requests/{id}/respond",
+      "group": "permissions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spend-budgets/me",
+      "group": "spend-budgets"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/protection/{entity}/{id}",
+      "group": "protection"
     },
     {
       "method": "POST",
@@ -1186,6 +1341,101 @@
       "method": "POST",
       "path": "/api/admin/impersonate/{userId}",
       "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/permission-requests",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/permission-requests/{id}/resolve",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/approvals",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/approvals/{id}/resolve",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/orgs",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/orgs",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/orgs/{id}/members",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/orgs/{id}/members",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/orgs/{id}/members/{userId}",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/orgs/{id}/models",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/orgs/{id}/models/{modelId}",
+      "group": "admin"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/orgs/{id}/skills",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/orgs/{id}/skills/{skillId}",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/orgs/{id}/sso",
+      "group": "admin"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/orgs/{id}/sso",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/orgs/{id}/usage",
+      "group": "admin"
+    },
+    {
+      "method": "GET",
+      "path": "/api/saml/{orgSlug}/metadata",
+      "group": "saml"
+    },
+    {
+      "method": "GET",
+      "path": "/api/saml/{orgSlug}/login",
+      "group": "saml"
+    },
+    {
+      "method": "POST",
+      "path": "/api/saml/{orgSlug}/acs",
+      "group": "saml"
     },
     {
       "method": "GET",

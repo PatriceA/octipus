@@ -282,6 +282,14 @@ impl IntoResponse for Reply {
     }
 }
 
+/// A non-JSON answer whose status the handler set (`set.status`), so the
+/// audit row records it as Node's does.
+pub(crate) fn explicit(status: StatusCode, mut res: Response) -> Response {
+    *res.status_mut() = status;
+    res.extensions_mut().insert(ExplicitStatus(status));
+    res
+}
+
 /// `toResponse` for an object: `JSON.stringify` with Node's content type.
 fn json_response(status: StatusCode, body: &Value) -> Response {
     (
@@ -493,7 +501,7 @@ fn js_json_num(n: f64) -> Value {
 }
 
 /// `RateLimiter.check`: `(allowed, remaining, retry_after)`.
-async fn check(
+pub(crate) async fn check(
     db: &PgPool,
     key: &str,
     limit: f64,
