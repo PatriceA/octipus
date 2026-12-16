@@ -1703,7 +1703,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             } else {
                 handler
             };
-            r.route(route.path, handler)
+            // The contract's catch-all `{*}` (Elysia's `/*`) is axum's `{*rest}`.
+            r.route(&route.path.replace("{*}", "{*rest}"), handler)
         })
         .merge(dark)
         .fallback(fallback)

@@ -97,10 +97,15 @@ pub(crate) fn sandbox_host(off: bool) -> SandboxHost {
 }
 
 /// `hostApiTarget()`: `api.host` (loopback when it is a wildcard) and `api.port`.
-fn host_api_target(service: &std::collections::HashMap<String, Value>) -> Option<SocketAddr> {
+/// `API_PORT` is what this front listens on when `api.port` is not set.
+fn host_api_target(
+    service: &std::collections::HashMap<String, Value>,
+    env_port: Option<&String>,
+) -> Option<SocketAddr> {
     let port = service
         .get("api.port")
         .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        .or_else(|| env_port?.parse().ok())
         .and_then(|p| u16::try_from(p).ok())?;
     let host = service
         .get("api.host")
@@ -130,7 +135,10 @@ impl AppState {
                 let cfg = plugin_config(native, &snapshot.service);
                 let servers = Arc::new(
                     PluginServers::new(RegistryConfig {
-                        host_api: host_api_target(&snapshot.service),
+                        host_api: host_api_target(
+                            &snapshot.service,
+                            native.settings().env().get("API_PORT"),
+                        ),
                         launcher: std::env::current_exe().ok(),
                         socket_parent: Some(cfg.workspace_root.join("plugin-run")),
                         proxy: ProxyOptions {
