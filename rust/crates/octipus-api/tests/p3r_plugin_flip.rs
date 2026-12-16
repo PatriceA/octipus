@@ -109,6 +109,20 @@ struct Client {
 }
 
 impl Client {
+    /// One request with an empty JSON object body on a non-GET.
+    async fn send(&self, token: &str, method: &str, path: &str) -> (StatusCode, String) {
+        let mut req = self
+            .http
+            .request(method.parse().unwrap(), format!("{}{path}", self.base))
+            .bearer_auth(token);
+        if method != "GET" {
+            req = req.header("content-type", "application/json").body("{}");
+        }
+        let res = req.send().await.unwrap();
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap();
+        (status, res.text().await.unwrap_or_default())
+    }
+
     async fn call(&self, token: &str, method: &str, path: &str) -> (StatusCode, Value) {
         let mut req = self
             .http
@@ -132,6 +146,44 @@ impl Client {
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
     }
+}
+
+/// Every contract op tagged `plugins`, `plugin-packages` or `plugin-host`,
+/// with its path parameters filled in.
+fn plugin_ops() -> Vec<(String, String)> {
+    let spec: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../contract/openapi.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut ops = Vec::new();
+    for (path, item) in spec["paths"].as_object().unwrap() {
+        for (method, op) in item.as_object().unwrap() {
+            if matches!(
+                op["tags"][0].as_str(),
+                Some("plugins" | "plugin-packages" | "plugin-host")
+            ) {
+                let path = path
+                    .replace("{name}", "weather")
+                    .replace("{id}", "00000000-0000-4000-8000-000000000000")
+                    .replace("{*}", "k");
+                let path = fill_rest(&path);
+                ops.push((method.to_uppercase(), path));
+            }
+        }
+    }
+    ops
+}
+
+/// Any other `{param}` becomes `x`.
+fn fill_rest(path: &str) -> String {
+    path.split('/')
+        .map(|seg| if seg.starts_with('{') { "x" } else { seg })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// `HOME/.octipus/legacy-plugins` with two plugins, a directory without a
@@ -281,6 +333,18 @@ async fn legacy_plugins_list_read_and_reload_stay_native() {
             (st, &body),
             (StatusCode::FORBIDDEN, &denied),
             "{method} {path}"
+        );
+    }
+
+    // 292b58ab: every contract op of the plugin tags answers natively (D14).
+    let ops = plugin_ops();
+    assert_eq!(ops.len(), 82, "contract changed; recheck the plugin flip");
+    for (method, path) in &ops {
+        let (st, body) = c.send("root", method, path).await;
+        assert_ne!(
+            st,
+            StatusCode::IM_A_TEAPOT,
+            "{method} {path} reached Node: {body}"
         );
     }
 

@@ -25,6 +25,8 @@
     "permissions",
     "persona",
     "pipelines",
+    "plugin-host",
+    "plugin-packages",
     "plugins",
     "protection",
     "records",
@@ -1182,6 +1184,401 @@
       "method": "GET",
       "path": "/api/trajectories/{id}",
       "group": "trajectories"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-packages",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/bundled",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/sandbox",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/plugin-packages/{name}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-packages/{name}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugin-packages/{name}/secrets/{key}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/marketplace",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/marketplace/asset",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/registry",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/updates",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/revocations",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-packages/revocations/{id}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-packages/pins",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-packages/preview",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-packages/install",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/{name}/consent",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-packages/{name}/consent",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-ui",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-ui/{name}/{*}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/{name}/dashboards/{id}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/{name}/dashboards/{id}/widgets/{widget}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/{name}/call/{tool}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/{name}/store",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/{name}/store/{*}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugins/{name}/store/{*}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugins/{name}/store/{*}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/{name}/protected",
+      "group": "plugins"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/{name}/protected/call/{tool}",
+      "group": "plugins"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/setup/resources",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/setup/repositories",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-packages/setup/{name}/check",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/setup/{name}/draft",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugin-packages/setup/{name}/draft",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-packages/setup/{name}/preflight",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/{name}/protection",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugin-packages/{name}/protection",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/{name}/runs",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-packages/{name}/runs/{id}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/{name}/usage",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/{name}/usage/me",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/my-usage",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-packages/{name}/store/me",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-packages/{name}/companions/{id}/{file}",
+      "group": "plugin-packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/connections",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/connections/get",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/whoami",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/notes",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/notes",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/tasks",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/tasks",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/documents/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/documents",
+      "group": "plugin-host"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugin-host/documents/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/notify",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/web/read",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/model/complete",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/agent/runs",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/agent/runs/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-host/agent/runs/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/store",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/store/{*}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugin-host/store/{*}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-host/store/{*}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/mail/accounts",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/mail/messages",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/mail/messages/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/mail/drafts",
+      "group": "plugin-host"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugin-host/mail/drafts/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/mail/drafts/{id}/send",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/mail/send",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/calendar/events",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/calendar/events",
+      "group": "plugin-host"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/plugin-host/calendar/events/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/collector/environments",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/collector/repositories",
+      "group": "plugin-host"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugin-host/collector/runs",
+      "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugin-host/collector/runs/{id}",
+      "group": "plugin-host"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugin-host/collector/runs/{id}",
+      "group": "plugin-host"
     },
     {
       "method": "POST",

@@ -119,8 +119,9 @@ fn plugin_package_and_host_groups_flip_together() {
         .map(|r| (r.method.to_owned(), r.path.to_owned()))
         .filter(|op| unit.contains(op))
         .collect();
+    // Flipped in 292b58ab: the whole unit is native, none of it proxied (D14).
     assert!(
-        native.is_empty() || native == unit,
+        native == unit,
         "plugin flip unit must be mounted whole: {} of {} native, missing {:?}",
         native.len(),
         unit.len(),

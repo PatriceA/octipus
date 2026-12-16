@@ -1545,6 +1545,13 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::trajectories::read),
         ),
     ]
+    .into_iter()
+    // The plugin flip unit (292b58ab): all of it native, or none.
+    .chain(routes::plugin_packages::mount())
+    .chain(routes::plugin_market::mount())
+    .chain(routes::plugin_pages::mount())
+    .chain(routes::plugin_host::mount())
+    .collect()
 }
 
 /// Every route this front serves itself by default, without handlers:

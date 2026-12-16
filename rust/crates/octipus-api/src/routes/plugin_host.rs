@@ -4,7 +4,6 @@
 //!
 //! Tokens live in this process's memory only, as sha256 hashes: they never
 //! outlive the call, so nothing is stored. The normal API never accepts them.
-#![allow(dead_code)] // ponytail: mounted by the parent (292b58ab, `mount`); remove then
 
 mod agent;
 mod authz;
@@ -60,6 +59,9 @@ const EXTERNAL_SCOPES: [&str; 1] = ["mail:send"];
 
 /// What started a call (`HostCallKind`): only calls a user started carry a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// ponytail: `Agent`/`Command` come from the agent runtime's plugin tool calls
+// and command contributions, not wired here yet (owner N1 67921d0e).
+#[allow(dead_code)]
 pub(crate) enum HostCallKind {
     Agent,
     Command,
@@ -114,7 +116,6 @@ impl HostGrant {
 /// A background agent run of a package (`agent:run`), stoppable by its tokens' revocation.
 pub(crate) struct LiveRun {
     pub(crate) plugin: String,
-    pub(crate) user_id: String,
     pub(crate) session_id: String,
     pub(crate) stop: Box<dyn Fn(&str) + Send + Sync>,
 }

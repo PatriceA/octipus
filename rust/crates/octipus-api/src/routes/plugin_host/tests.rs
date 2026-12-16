@@ -76,7 +76,6 @@ fn runs_are_tracked_and_stopped_with_their_plugin() {
         "job-1",
         LiveRun {
             plugin: "pr".into(),
-            user_id: "u".into(),
             session_id: "sess-r".into(),
             stop: Box::new(move |_| s.store(true, std::sync::atomic::Ordering::SeqCst)),
         },

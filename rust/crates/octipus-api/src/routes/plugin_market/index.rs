@@ -50,10 +50,6 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn bad(e: impl std::fmt::Display) -> PluginPackageError {
-    PluginPackageError::new("internal", e.to_string())
-}
-
 /// `getAppVersion`: the `version` of the install's package.json, else `0.0.0`.
 pub(crate) fn app_version() -> &'static str {
     static V: OnceLock<String> = OnceLock::new();
@@ -106,7 +102,6 @@ impl PinMismatch {
 #[derive(Debug)]
 pub(crate) struct Fetched {
     pub(crate) index: ParsedIndex,
-    signed_by: Option<String>,
     replaced: Vec<PinMismatch>,
 }
 
@@ -455,7 +450,6 @@ async fn fetch_index(ctx: &Ctx, src: &Source) -> Res<Result<Fetched, String>> {
     }
     Ok(Ok(Fetched {
         index,
-        signed_by,
         replaced: changed,
     }))
 }

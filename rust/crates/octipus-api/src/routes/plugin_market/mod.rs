@@ -10,7 +10,6 @@
 //!
 //! Install previews live in this front's memory ([`previews`]), as Node keeps
 //! them per process: an install that reaches another instance fails closed.
-#![allow(dead_code)] // ponytail: the parent mounts [`mount`] (292b58ab); remove then
 #![allow(clippy::result_large_err)] // the package service's error, as it is
 
 mod index;

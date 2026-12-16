@@ -771,12 +771,6 @@ type KeysCache = Option<(Instant, String, Result<SigningKeys, String>)>;
 static KEYS: LazyLock<Mutex<KeysCache>> = LazyLock::new(Mutex::default);
 static PERSISTED: LazyLock<Mutex<Persisted>> = LazyLock::new(Mutex::default);
 
-/// `clearKeysCache`.
-pub(crate) fn clear_keys_cache() {
-    *lock(&KEYS) = None;
-    *lock(&PERSISTED) = None;
-}
-
 /// `verifyKeysFile`: the keys file, and the root that signed it.
 fn verify_keys_file(
     roots: &[mp::RootKey],

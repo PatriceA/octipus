@@ -6,8 +6,6 @@
 //! Every handler validates its input first (Elysia's 422 runs before the
 //! handler), then runs Node's guards in Node's order.
 
-#![allow(dead_code)] // ponytail: the parent mounts `mount()` in lib.rs at merge (292b58ab); remove then
-
 mod bridge;
 #[cfg(test)]
 mod db_tests;

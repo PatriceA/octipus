@@ -421,7 +421,6 @@ async fn run_in_background(state: &Arc<AppState>, db: &PgPool, job: Job) {
         &job.id,
         LiveRun {
             plugin: job.plugin.clone(),
-            user_id: job.user_id.clone(),
             session_id: job.session_id.clone(),
             stop: Box::new(move |r| tracked(r)),
         },

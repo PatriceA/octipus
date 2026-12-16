@@ -1,5 +1,4 @@
 //! The plugin package runtime of this front: the package service
-#![allow(dead_code)] // ponytail: used once the plugin routes mount (292b58ab); remove then
 //! (`octipus_plugins::service`, P3r-a), the server registry
 //! (`octipus_plugins::registry`, P3r-b) and the host API tokens (P3r-c),
 //! built once per front on first use and shared by every plugin route

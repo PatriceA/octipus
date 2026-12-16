@@ -2,7 +2,6 @@
 //! the listing, install (directory, bundled, https tarball, registry),
 //! the bundled list, the sandbox state, settings/approvals (`PATCH`),
 //! secrets and uninstall, over the P3r-a package service of
-#![allow(dead_code)] // ponytail: mounted with the whole plugin flip unit (292b58ab); remove then
 //! [`crate::plugin_runtime`].
 
 use std::path::Path as FsPath;
