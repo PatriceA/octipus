@@ -6,8 +6,12 @@
 //! outlive the call, so nothing is stored. The normal API never accepts them.
 #![allow(dead_code)] // ponytail: mounted by the parent (292b58ab, `mount`); remove then
 
+mod agent;
 mod authz;
+mod calendar;
+mod collector;
 mod handlers;
+mod mail;
 mod store;
 mod validate;
 

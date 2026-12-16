@@ -257,22 +257,14 @@ with_id_body!(
     v::documents_update
 );
 
-// ── Agent runs (host-agent.ts): not native here yet.
-with_body!(agent_start, "agent.start", "agent:run", v::agent_start);
-by_id!(agent_read, "agent.read", "agent:run", 0, 64);
-by_id!(agent_cancel, "agent.cancel", "agent:run", 0, 64);
+// ── Agent runs (host-agent.ts): routes/plugin_host/agent.rs.
+pub(crate) use super::agent::{agent_cancel, agent_read, agent_start};
 
-// ── Collector (host-collector.ts): not native here yet.
-bare!(collector_environments, "collector.options", "repos:collect");
-bare!(
-    collector_repositories,
-    "collector.repositories",
-    "repos:collect"
-);
-// `body: t.Unknown()`: anything passes the schema.
-bare!(collector_start, "collector.start", "repos:collect");
-by_id!(collector_read, "collector.read", "repos:collect", 0, 64);
-by_id!(collector_cancel, "collector.cancel", "repos:collect", 0, 64);
+// ── Collector (host-collector.ts): routes/plugin_host/collector.rs.
+pub(crate) use super::collector::{
+    collector_cancel, collector_environments, collector_read, collector_repositories,
+    collector_start,
+};
 
 // ── Web read, model completion: not native here yet.
 with_body!(web_read, "web.read", "web:read", v::web_read);
@@ -408,48 +400,12 @@ pub(crate) async fn store_delete(h: Host, uri: Uri) -> Response {
     .await
 }
 
-// ── Mail and calendar (host-mail.ts, host-calendar.ts): not native here yet.
-bare!(mail_accounts, "mail.accounts", "mail:read");
-with_query!(mail_list, "mail.list", "mail:read", v::mail_query);
-
-pub(crate) async fn mail_read(h: Host, Path(id): Path<String>, RawQuery(q): RawQuery) -> Response {
-    if !v::id(&id, 1, 1024) || query_of(q.as_deref(), v::mail_source_query).is_none() {
-        return invalid();
-    }
-    handed_over(&h, "mail.read", "mail:read").await
-}
-
-with_body!(mail_draft, "mail.draft", "mail:draft", v::mail_compose);
-with_id_body!(
-    mail_draft_update,
-    "mail.draft.update",
-    "mail:draft",
-    0,
-    64,
-    v::mail_draft_update
-);
-by_id!(mail_draft_send, "mail.draft.send", "mail:send", 0, 64);
-with_body!(mail_send, "mail.send", "mail:send", v::mail_compose);
-with_query!(
-    calendar_list,
-    "calendar.list",
-    "calendar:read",
-    v::calendar_query
-);
-with_body!(
-    calendar_create,
-    "calendar.create",
-    "calendar:write",
-    v::calendar_event
-);
-with_id_body!(
-    calendar_update,
-    "calendar.update",
-    "calendar:write",
-    1,
-    1024,
-    v::calendar_event
-);
+// ── Mail (host-mail.ts): routes/plugin_host/mail.rs.
+pub(crate) use super::mail::{
+    mail_accounts, mail_draft, mail_draft_send, mail_draft_update, mail_list, mail_read, mail_send,
+};
+// ── Calendar (host-calendar.ts): routes/plugin_host/calendar.rs.
+pub(crate) use super::calendar::{calendar_create, calendar_list, calendar_update};
 
 // ── Notify ──
 

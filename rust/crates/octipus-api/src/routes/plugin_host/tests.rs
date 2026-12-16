@@ -656,3 +656,401 @@ fn axum_rejects_an_unnamed_catch_all() {
         "axum accepts {{*}}: the parent may mount the contract path as is"
     );
 }
+
+/// A provider stub for the calendar family: Google lists one event and
+/// creates `new-1`; Graph lists nothing.
+async fn calendar_stub() -> String {
+    use axum::routing::get;
+    let app = Router::new()
+        .route(
+            "/google/calendars/primary/events",
+            get(|| async {
+                axum::Json(json!({"items": [{"id": "g1", "summary": "Standup",
+                    "start": {"dateTime": "2026-12-17T09:00:00Z"}, "end": {"dateTime": "2026-12-17T09:15:00Z"}}]}))
+            })
+            .post(|| async { axum::Json(json!({"id": "new-1"})) }),
+        )
+        .route("/graph/me/calendarView", get(|| async { axum::Json(json!({"value": []})) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+/// Mail, calendar, agent runs and collector against Postgres: one success and
+/// the refusals per family.
+#[tokio::test]
+#[allow(clippy::too_many_lines, clippy::many_single_char_names)] // one container, four families
+async fn mail_calendar_agent_collector_against_postgres() {
+    let (_pg, pool) = start_pg().await;
+    seed(&pool).await;
+    let key = EgressKey::register("host-demo");
+    let scopes = [
+        "mail:read",
+        "mail:draft",
+        "calendar:read",
+        "calendar:write",
+        "agent:run",
+        "repos:collect",
+    ];
+    let mut g = grant("host-demo", USER, &scopes);
+    g.max_protection = 2;
+    let (token, _) = mint_host_token(g, 30_000, now_ms()).unwrap();
+    let bearer = format!("Bearer {token}");
+    let h = [
+        (HOST_API_EGRESS_HEADER, "host-demo"),
+        (HOST_API_EGRESS_KEY_HEADER, key.key()),
+        ("authorization", bearer.as_str()),
+    ];
+    let call = |app: &Router, m: &'static str, p: String, b: Option<Value>| {
+        let (app, h) = (app.clone(), h.to_vec());
+        async move { send(&app, m, &p, b.as_ref(), &h, "10.9.4.1").await }
+    };
+
+    // Modules off: the refusals Node gives before any provider or row.
+    let off = app(pool.clone());
+    let (s, b, _) = call(&off, "GET", "/api/plugin-host/mail/messages".into(), None).await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("module_off")),
+        "{b}"
+    );
+    let q = "/api/plugin-host/calendar/events?from=2026-12-17T00:00:00Z&to=2026-12-18T00:00:00Z";
+    let (s, b, _) = call(&off, "GET", q.into(), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{b}");
+
+    // Turn the modules on, configure an environment, the collector and an account.
+    let repo_root = std::env::temp_dir().join(format!("octipus-collector-{}", std::process::id()));
+    let repo = repo_root.join("demo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            ok.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@x",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "DEV-1: one",
+    ]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "git@gitlab.example:group/demo.git",
+    ]);
+    let root = std::fs::canonicalize(&repo_root)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let envs =
+        json!([{"id": "env1", "name": "Host", "userId": USER, "backend": "host", "roots": [root]}]);
+    let account = "7c000000-0000-4000-8000-000000000001";
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES
+           ('modules.enabled', '[\"mail\",\"inbox\"]', 'json', 'modules'),
+           ('plugins.calendarProtectionLevel', '2', 'number', 'plugins'),
+           ('security.executionEnvironments', $1, 'json', 'security')",
+    )
+    .bind(envs.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE plugin_packages SET settings = $1::jsonb WHERE name = 'host-demo'")
+        .bind(json!({"collector_roots": root, "collector_protection_level": "2", "collector_connections": "gitlab, jira"}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO mail_accounts (id, user_id, label, address, protocol, incoming, default_protection_level)
+           VALUES ($1::uuid, $2::uuid, 'Work', 'me@example.org', 'imap',
+             '{"host": "127.0.0.1", "port": 1, "security": "none", "username": "me"}', 1)"#,
+    )
+    .bind(account)
+    .bind(USER)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = app(pool.clone());
+
+    // ── Mail: a draft of the package, listed, updated; a foreign draft is refused.
+    let (s, b, _) = call(&app, "POST", "/api/plugin-host/mail/drafts".into(),
+        Some(json!({"source": "mail", "accountId": account, "to": "x@example.org", "subject": "Hi", "body": "Hello"}))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let draft = b["id"].as_str().unwrap().to_owned();
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        "/api/plugin-host/mail/messages?status=draft".into(),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["messages"][0]["subject"], "Hi");
+    let (s, b, _) = call(
+        &app,
+        "PUT",
+        format!("/api/plugin-host/mail/drafts/{draft}"),
+        Some(json!({"subject": "Hi again"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let foreign: String = sqlx::query_scalar(
+        r#"INSERT INTO mail_messages (account_id, user_id, status, from_address, to_addresses, cc_addresses, subject, date)
+           VALUES ($1::uuid, $2::uuid, 'draft', '{"address": "me@example.org"}', '[]', '[]', 'Mine', now()) RETURNING id::text"#,
+    )
+    .bind(account)
+    .bind(USER)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (s, b, _) = call(
+        &app,
+        "PUT",
+        format!("/api/plugin-host/mail/drafts/{foreign}"),
+        Some(json!({"subject": "x"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_created_by_plugin")),
+        "{b}"
+    );
+
+    // ── Calendar against the provider stub.
+    *calendar::TEST_PROVIDER.lock().unwrap() = Some((calendar_stub().await, "tok".into()));
+    let (s, b, _) = call(&app, "GET", q.into(), None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["events"][0]["title"], "Standup");
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        "/api/plugin-host/calendar/events?from=2026-12-18&to=2026-12-17".into(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid")),
+        "{b}"
+    );
+    let event = json!({"provider": "google", "title": "Review", "start": "2026-12-17T10:00:00Z", "end": "2026-12-17T11:00:00Z", "allDay": false});
+    let (s, b, _) = call(
+        &app,
+        "POST",
+        "/api/plugin-host/calendar/events".into(),
+        Some(event.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, b, _) = call(
+        &app,
+        "PUT",
+        "/api/plugin-host/calendar/events/g1".into(),
+        Some(event),
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_created_by_plugin")),
+        "{b}"
+    );
+
+    // ── Agent runs: an unknown role; a finished run read back; cancel refusals.
+    let (s, b, _) = call(
+        &app,
+        "POST",
+        "/api/plugin-host/agent/runs".into(),
+        Some(json!({"prompt": "p", "role": "nope"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("role")),
+        "{b}"
+    );
+    let job = |kind: &'static str, status: &'static str, result: Value| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "INSERT INTO background_jobs (kind, user_id, title, status, payload, result)
+                   VALUES ($1, $2::uuid, 'T', $3, $4::jsonb, $5::jsonb) RETURNING id::text",
+            )
+            .bind(kind)
+            .bind(USER)
+            .bind(status)
+            .bind(json!({"plugin": "host-demo", "role": "research", "workspaceId": WS}).to_string())
+            .bind((!result.is_null()).then(|| result.to_string()))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let done = job(
+        "agent",
+        "done",
+        json!({"output": "answer", "protectionLevel": 1, "tokens": 7}),
+    )
+    .await;
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        format!("/api/plugin-host/agent/runs/{done}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(
+        (
+            b["status"].as_str(),
+            b["output"].as_str(),
+            b["tokens"].as_i64()
+        ),
+        (Some("done"), Some("answer"), Some(7))
+    );
+    let (s, b, _) = call(
+        &app,
+        "DELETE",
+        format!("/api/plugin-host/agent/runs/{done}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("not_running")),
+        "{b}"
+    );
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        "/api/plugin-host/agent/runs/00000000-0000-4000-8000-000000000000".into(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found")),
+        "{b}"
+    );
+
+    // ── Collector: options, the picker, a run read and cancelled; refusals.
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        "/api/plugin-host/collector/environments".into(),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    // Node concatenates both directions of the intersection: an equal root twice.
+    assert_eq!(
+        b,
+        json!({"environments": [{"id": "env1", "name": "Host", "roots": [root, root]}], "connections": ["gitlab", "jira"]})
+    );
+    let picker = |extra: &str| {
+        format!("/api/plugin-host/collector/repositories?environmentId=env1&root={root}{extra}")
+    };
+    let (s, b, _) = call(&app, "GET", picker(""), None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["repositories"][0]["name"], "demo");
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        picker(&format!("&repository={root}/demo")),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(
+        (b["branches"].clone(), b["remotePath"].as_str()),
+        (json!(["main"]), Some("/group/demo.git"))
+    );
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        "/api/plugin-host/collector/repositories?environmentId=env1&root=/".into(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("repo_not_approved")),
+        "{b}"
+    );
+    let running = job("collector", "running", Value::Null).await;
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        format!("/api/plugin-host/collector/runs/{running}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["status"].as_str(), b["evidence"].clone()),
+        (StatusCode::OK, Some("running"), Value::Null),
+        "{b}"
+    );
+    let (s, b, _) = call(
+        &app,
+        "DELETE",
+        format!("/api/plugin-host/collector/runs/{running}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["status"].as_str()),
+        (StatusCode::OK, Some("cancelled")),
+        "{b}"
+    );
+    let err: Option<String> =
+        sqlx::query_scalar("SELECT error FROM background_jobs WHERE id = $1::uuid")
+            .bind(&running)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(err.as_deref(), Some("Cancelled by host-demo"));
+    // An agent run is not a collector run.
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        format!("/api/plugin-host/collector/runs/{done}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found")),
+        "{b}"
+    );
+    sqlx::query("UPDATE plugin_packages SET settings = '{}' WHERE name = 'host-demo'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, b, _) = call(
+        &app,
+        "GET",
+        "/api/plugin-host/collector/environments".into(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_configured")),
+        "{b}"
+    );
+    let _ = std::fs::remove_dir_all(&repo_root);
+}
