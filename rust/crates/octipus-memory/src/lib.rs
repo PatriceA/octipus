@@ -12,6 +12,7 @@
 //! owner's time zone are done here.
 
 pub mod background;
+pub mod companion_basis;
 pub mod extractor;
 pub mod judge;
 pub mod owner_messages;

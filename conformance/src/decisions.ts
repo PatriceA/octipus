@@ -7,13 +7,10 @@
  *    `npm run eval:decisions -- --json`, at the repository root (its own
  *    embedded database, Node migrations) and requires exit 0.
  *  - `BACKEND=rust` starts a throwaway Postgres (db.ts), migrates it with the
- *    Rust binary (`octipus migrate`), and runs every set through the same
- *    production check against that database.
- *
- * ponytail: the Companion basis check (`src/core/companion/basis.ts`) is not
- * native yet, so the Rust target proves that the Rust-migrated schema yields
- * the same decisions; when Companion goes native (Phase 3), run the sets
- * through the native check here instead.
+ *    Rust binary (`octipus migrate`), seeds each case's conversation, and
+ *    decides it with the native check (`octipus_memory::companion_basis`, run
+ *    through the `companion_basis` example binary). Node's
+ *    `verifyCompanionBasis` is not called.
  *
  * Exit 0 only if every report equals its baseline byte for byte (the reports
  * carry no timestamps) and the eval's own pass rule holds.
@@ -22,7 +19,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { DecisionReport } from '../../src/eval/decisions.ts';
+import type { BasisCheck, DecisionReport } from '../../src/eval/decisions.ts';
 import { startDatabase } from './db.ts';
 
 const REPO = resolve(import.meta.dirname, '../..');
@@ -58,9 +55,25 @@ function runNode(): DecisionReport[] {
   return JSON.parse(run.stdout) as DecisionReport[];
 }
 
+/** The native check: one `companion_basis` run per case against `url`. */
+export function rustBasisCheck(exe: string, url: string): BasisCheck {
+  return async (basis, context, goal, opts) => {
+    const run = spawnSync(exe, [], {
+      input: JSON.stringify({ basis, ...context, goal, thisTurn: opts.thisTurn }),
+      env: { PATH: process.env.PATH ?? '', DATABASE_URL: url }, encoding: 'utf8',
+    });
+    if (run.status !== 0) throw new Error(`companion_basis exited ${run.status}: ${run.stderr}`);
+    const out = JSON.parse(run.stdout) as { actual: 'allow' | 'refuse'; reason?: string };
+    return out.actual === 'allow' ? {} : { refused: out.reason ?? '' };
+  };
+}
+
 async function runRust(): Promise<DecisionReport[]> {
   const bin = join(REPO, 'rust/target/release/octipus');
   if (!existsSync(bin)) throw new Error(`${bin} missing; run: cargo build --release --bin octipus (in rust/)`);
+  // Built here so a stale check is never graded; a no-op when up to date.
+  execFileSync('cargo', ['build', '--release', '-p', 'octipus-memory', '--example', 'companion_basis'], { cwd: join(REPO, 'rust'), stdio: 'inherit' });
+  const exe = join(REPO, 'rust/target/release/examples/companion_basis');
   const db = await startDatabase(`octipus-decisions-rust-${process.pid}`);
   try {
     execFileSync(bin, ['migrate'], { cwd: REPO, env: { PATH: process.env.PATH ?? '', DATABASE_URL: db.url, LOG_LEVEL: 'warn' }, stdio: ['ignore', 'inherit', 'inherit'] });
@@ -74,12 +87,13 @@ async function runRust(): Promise<DecisionReport[]> {
     await initializeDb();
     try {
       const userId = randomUUID();
+      const check = rustBasisCheck(exe, db.url);
       await getDb().insert(users).values({ id: userId, username: `decisions-${userId.slice(0, 8)}` });
       const reports: DecisionReport[] = [];
       for (const file of readdirSync(SETS).filter((f) => /\.ya?ml$/.test(f)).sort()) {
         const text = readFileSync(join(SETS, file), 'utf8');
         const set = decisions.parseDecisionSet(text);
-        const report = decisions.decisionReport(set, decisions.decisionSetFingerprint(text), await decisions.runDecisionSet(set, userId));
+        const report = decisions.decisionReport(set, decisions.decisionSetFingerprint(text), await decisions.runDecisionSet(set, userId, check));
         if (decisions.decisionsFail(report.summary)) throw new Error(`decision set ${set.name} fails its own rule: ${JSON.stringify(report.summary)}`);
         reports.push(report);
       }
