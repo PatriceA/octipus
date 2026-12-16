@@ -2638,6 +2638,30 @@ mod tests {
         assert_eq!(source_class(None), "direct");
     }
 
+    #[test]
+    fn upgrade_order_respects_prerelease_boundaries() {
+        let versions = [
+            "0.9.99",
+            "1.0.0-1",
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.2",
+            "1.0.0-alpha.10",
+            "1.0.0-beta",
+            "1.0.0",
+            "1.0.1",
+        ];
+        for (i, left) in versions.iter().enumerate() {
+            for (j, right) in versions.iter().enumerate() {
+                assert_eq!(
+                    compare_versions(left, right),
+                    i.cmp(&j),
+                    "{left} vs {right}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn extension_cards_are_disabled_with_a_reason() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));

@@ -391,10 +391,12 @@ async fn service_matches_node_on_postgres() {
         .unwrap(),
     )
     .unwrap();
-    let mut first_view = rust["readerView"].clone();
-    // The recording was taken before any approval.
-    first_view["approvedHostScopes"] = Value::Null;
-    matches(&baseline["view"], &first_view, "baseline", &mut diffs);
+    matches(
+        &baseline["view"],
+        &rust["readerView"],
+        "baseline",
+        &mut diffs,
+    );
     assert!(
         diffs.is_empty(),
         "Reader view differs from the baseline:\n{}",
@@ -437,5 +439,68 @@ async fn service_matches_node_on_postgres() {
 
     node_db.close().await;
     rust_db.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn legacy_cards_ignore_host_state_and_reject_approval_atomically() {
+    struct Connected;
+    impl octipus_plugins::service::HostState for Connected {
+        fn connected(&self, _: &str) -> bool {
+            true
+        }
+        fn server_problem(&self, _: &str) -> Option<String> {
+            Some("stale server".into())
+        }
+    }
+
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let extensions = tempfile::tempdir().unwrap();
+    std::fs::write(extensions.path().join("legacy.ts"), "").unwrap();
+    let mut cfg = config(workspace.path());
+    cfg.extensions_dir = Some(extensions.path().to_owned());
+    let vault = Recorded::default();
+    let svc = PluginPackages::new(pool.clone(), cfg, Connected, &vault);
+    svc.install_bundled("reader", ACTOR, false).await.unwrap();
+    let (row, _) = svc
+        .install_from_directory(
+            &repo_root().join("src/plugins/packages/fixtures/inproc-plugin"),
+            ACTOR,
+            &InstallOptions::default(),
+        )
+        .await
+        .unwrap();
+    let before = svc.list_packages().await.unwrap();
+    assert_eq!(before.len(), 3);
+    let reader = before.iter().find(|c| c["name"] == "reader").unwrap();
+    assert_eq!(reader["connected"], true);
+    assert_eq!(reader["problem"], Value::Null);
+    let package = before.iter().find(|c| c["name"] == row.name).unwrap();
+    assert_eq!(
+        package["problem"],
+        octipus_plugins::declarations::IN_PROCESS_RUST_PROBLEM
+    );
+    assert_eq!(package["inProcess"]["loaded"], false);
+    let extension = before.last().unwrap();
+    assert_eq!(extension["name"], "legacy");
+    assert_eq!(extension["origin"]["source"], "extension");
+    assert!(extension["problem"].as_str().is_some_and(|s| !s.is_empty()));
+    for card in [package, extension] {
+        assert_eq!(card["enabled"], false);
+        assert_eq!(card["connected"], false);
+    }
+    for (name, code) in [(row.name.as_str(), "incomplete"), ("reader", "invalid")] {
+        let change = Change {
+            approve_in_process: Some(json!(true)),
+            enabled: Some(true),
+            ..Change::default()
+        };
+        let err = svc.configure(name, &change, ACTOR).await.unwrap_err();
+        assert_eq!(err.code, code);
+        assert_eq!(svc.list_packages().await.unwrap(), before);
+    }
+    pool.close().await;
     drop(pg);
 }
