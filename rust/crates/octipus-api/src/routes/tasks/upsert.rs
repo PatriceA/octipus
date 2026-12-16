@@ -407,7 +407,15 @@ async fn new_note_for(db: &PgPool, s: &Scope<'_>, title: &str) -> Result<String,
             format!("{title} {}", suffix())
         };
         let saved = if let Some(space) = s.space {
-            notes_write::create_in_space(db, (&space.id, s.user), &slug, title, &body).await?
+            notes_write::create_in_space(
+                db,
+                (&space.id, s.user),
+                &slug,
+                title,
+                &body,
+                (&[], &Map::new()),
+            )
+            .await?
         } else {
             notes_write::save(
                 db,

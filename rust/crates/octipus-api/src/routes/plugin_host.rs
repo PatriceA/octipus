@@ -7,8 +7,13 @@
 #![allow(dead_code)] // ponytail: mounted by the parent (292b58ab, `mount`); remove then
 
 mod authz;
+mod connections;
+mod documents;
 mod handlers;
+mod model;
+mod notes;
 mod store;
+mod tasks;
 mod validate;
 
 use std::collections::{HashMap, HashSet};
@@ -739,5 +744,7 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     ]
 }
 
+#[cfg(test)]
+mod families_tests;
 #[cfg(test)]
 mod tests;
