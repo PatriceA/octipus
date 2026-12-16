@@ -1055,9 +1055,16 @@ pub(crate) async fn create_in_space(
     slug: &str,
     title: &str,
     body: &str,
+    (input_tags, frontmatter): (&[String], &Map<String, Value>),
 ) -> Result<Result<String, Refused>, Failure> {
     let hit = |t: &str| carries_template(&Value::String(t.to_owned()));
-    if hit(title) || hit(body) {
+    if hit(title)
+        || hit(body)
+        || input_tags.iter().any(|t| hit(t))
+        || frontmatter
+            .iter()
+            .any(|(k, v)| hit(k) || carries_template(v))
+    {
         return Ok(Err(Refused::Credentials));
     }
     // ponytail: no `spaces.noteMaxBytes` check; a to-do's note (a title of
@@ -1082,14 +1089,14 @@ pub(crate) async fn create_in_space(
     let p = patterns()?;
     let (links, parsed) = parse_links(p, strip_frontmatter(p, &body));
     let mut tags: Vec<String> = vec![];
-    for tag in parsed {
+    for tag in input_tags.iter().cloned().chain(parsed) {
         if !tags.contains(&tag) {
             tags.push(tag);
         }
     }
     let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
         "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter, tags, note_kind)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, '{{}}'::jsonb, $7::text[], 'note')
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $8::jsonb, $7::text[], 'note')
          RETURNING {ROW_JSON}"
     )))
     .bind(user)
@@ -1099,6 +1106,7 @@ pub(crate) async fn create_in_space(
     .bind(&body)
     .bind(&sha)
     .bind(&tags)
+    .bind(Value::Object(frontmatter.clone()).to_string())
     .fetch_one(db)
     .await;
     let note = match inserted {

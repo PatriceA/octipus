@@ -16,7 +16,7 @@ use tower::ServiceExt;
 use super::*;
 use crate::pipeline::{ClientAddr, Native};
 
-fn grant(plugin: &str, user: &str, scopes: &[&str]) -> HostGrant {
+pub(super) fn grant(plugin: &str, user: &str, scopes: &[&str]) -> HostGrant {
     HostGrant {
         plugin: plugin.into(),
         user_id: user.into(),
@@ -129,7 +129,7 @@ fn approval_stamp_matches_node() {
     assert_eq!(approval_stamp(None), None);
 }
 
-fn app(pool: PgPool) -> Router {
+pub(super) fn app(pool: PgPool) -> Router {
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
         .unwrap()
         .with_native(Native::new(pool, Env::new()));
@@ -157,7 +157,7 @@ fn dead_pool() -> PgPool {
         .unwrap()
 }
 
-async fn send(
+pub(super) async fn send(
     app: &Router,
     method: &str,
     path: &str,
@@ -364,11 +364,11 @@ async fn authorize_refuses_bad_tokens_rate_limits_and_missing_scopes() {
 
 // ── Against Postgres ─────────────────────────────────────────────────────
 
-const USER: &str = "7a000000-0000-4000-8000-000000000001";
-const WS: &str = "7b000000-0000-4000-8000-000000000001";
+pub(super) const USER: &str = "7a000000-0000-4000-8000-000000000001";
+pub(super) const WS: &str = "7b000000-0000-4000-8000-000000000001";
 
 /// A throwaway Postgres (label `octipus-rust-test=1`), removed on drop.
-struct Pg(String);
+pub(super) struct Pg(String);
 
 impl Drop for Pg {
     fn drop(&mut self) {
@@ -392,7 +392,12 @@ fn docker(args: &[&str]) -> String {
 }
 
 async fn start_pg() -> (Pg, PgPool) {
-    let name = format!("octipus-rust-db-test-plugin-host-{}", std::process::id());
+    start_pg_as("plugin-host").await
+}
+
+/// A throwaway Postgres named after `tag` and this process.
+pub(super) async fn start_pg_as(tag: &str) -> (Pg, PgPool) {
+    let name = format!("octipus-rust-db-test-{tag}-{}", std::process::id());
     let lane = std::env::var("OCTIPUS_LANE_ID").map_or_else(
         |_| "octipus-rust-test=1".to_owned(),
         |l| format!("octipus.lane={l}"),
@@ -443,7 +448,7 @@ async fn start_pg() -> (Pg, PgPool) {
     (pg, pool)
 }
 
-async fn seed(pool: &PgPool) {
+pub(super) async fn seed(pool: &PgPool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO users (id, username, is_admin) VALUES ('{USER}', 'hostuser', false);
          INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind)
@@ -586,7 +591,7 @@ async fn native_families_against_postgres() {
     assert_eq!(usage, (0, 0));
 
     // A handed-over family fails as Node's run() does, and is audited.
-    let mut g = grant("host-demo", USER, &["tasks:read"]);
+    let mut g = grant("host-demo", USER, &["tasks:read", "web:read"]);
     g.workspace_id = Some(WS.into());
     let (t2, _) = mint_host_token(g, 30_000, now_ms()).unwrap();
     let b2 = format!("Bearer {t2}");
@@ -595,7 +600,15 @@ async fn native_families_against_postgres() {
         (HOST_API_EGRESS_KEY_HEADER, key.key()),
         ("authorization", b2.as_str()),
     ];
-    let (s, b, _) = send(&app, "GET", "/api/plugin-host/tasks", None, &h2, "10.9.3.1").await;
+    let (s, b, _) = send(
+        &app,
+        "POST",
+        "/api/plugin-host/web/read",
+        Some(&json!({"url": "https://example.org/"})),
+        &h2,
+        "10.9.3.1",
+    )
+    .await;
     assert_eq!(
         (s, b),
         (

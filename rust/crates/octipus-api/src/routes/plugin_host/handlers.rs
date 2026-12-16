@@ -9,12 +9,11 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use super::authz::{Authorized, Host, Out, laundering_refusal, not_native, run};
+use super::authz::{Authorized, Host, Out, not_native, run};
 use super::store::{self, StoreScope};
 use super::validate as v;
 use super::{iso, note_host_read, raise_session_level};
 use crate::pipeline::Failure;
-use crate::routes::notes_write::{self, Refused, SaveInput};
 
 type Obj = Map<String, Value>;
 
@@ -102,14 +101,8 @@ macro_rules! bare {
     };
 }
 
-// ── Connections (host-connections.ts): no native connection profiles yet.
-bare!(connections, "connections.options", "connections:read");
-with_body!(
-    connections_get,
-    "connections.get",
-    "connections:read",
-    v::connections_get
-);
+// ── Connections: routes/plugin_host/connections.rs.
+pub(crate) use super::connections::{connections, connections_get};
 
 // ── Whoami ──
 
@@ -126,136 +119,14 @@ pub(crate) async fn whoami(h: Host) -> Response {
     .await
 }
 
-// ── Notes ──
+// ── Notes: routes/plugin_host/notes.rs.
+pub(crate) use super::notes::{notes_create, notes_list};
 
-pub(crate) async fn notes_list(h: Host, RawQuery(q): RawQuery) -> Response {
-    let Some(q) = query_of(q.as_deref(), v::notes_query) else {
-        return invalid();
-    };
-    run(&h, "notes.list", Some("notes:read"), false, |a| async move {
-        // ponytail: personal workspaces only; a space's notes need its note repository (N1 67921d0e).
-        if a.principal.is_shared() {
-            return Err(not_native("notes.list in a space"));
-        }
-        let limit = q
-            .get("limit")
-            .and_then(Value::as_str)
-            .map_or(Some(50.0), crate::routes::notifications::js_parse_int)
-            .filter(|n| *n != 0.0)
-            .unwrap_or(50.0)
-            .clamp(1.0, 100.0);
-        #[allow(clippy::cast_possible_truncation)]
-        let limit = limit as i64;
-        let tag = q.get("tag").and_then(Value::as_str).filter(|t| !t.is_empty());
-        let notes: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            r#"SELECT json_build_object('id', n.id, 'slug', n.slug, 'title', n.title, 'body', n.body,
-                 'tags', coalesce(to_json(n.tags), '[]'::json), 'kind', coalesce(n.note_kind, 'note'),
-                 'updatedAt', to_char(n.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text
-               FROM notes n
-               WHERE {} AND ($3::text IS NULL OR $3 = ANY(n.tags)) AND n.archived_at IS NULL
-               ORDER BY n.pinned DESC, (n.note_kind = 'lesson' OR 'session-learning' = ANY(n.tags)) ASC,
-                 n.updated_at DESC, n.id DESC
-               LIMIT $4"#,
-            crate::routes::notes::PERSONAL
-        )))
-        .bind(&a.principal.user_id)
-        .bind(a.principal.workspace_id())
-        .bind(tag)
-        .bind(limit)
-        .fetch_all(&a.db)
-        .await?;
-        let notes = notes
-            .iter()
-            .map(|n| serde_json::from_str(n))
-            .collect::<Result<Vec<Value>, _>>()
-            .map_err(|e| Failure::internal(e.to_string()))?;
-        Ok(Out::ok(json!({ "notes": notes })))
-    })
-    .await
-}
+// ── Tasks: routes/plugin_host/tasks.rs.
+pub(crate) use super::tasks::{tasks_create, tasks_list};
 
-pub(crate) async fn notes_create(h: Host, bytes: Bytes) -> Response {
-    let Some(b) = body_of(&bytes, v::notes_create) else {
-        return invalid();
-    };
-    run(
-        &h,
-        "notes.create",
-        Some("notes:write"),
-        false,
-        |a| async move {
-            if let Some(refusal) = laundering_refusal(&a.grant, "notes") {
-                return Ok(refusal);
-            }
-            if a.principal.is_shared() {
-                return Err(not_native("notes.create in a space"));
-            }
-            let text = |k: &str| b.get(k).and_then(Value::as_str);
-            let mut frontmatter = Map::new();
-            frontmatter.insert("source".into(), format!("plugin:{}", a.grant.plugin).into());
-            let input = SaveInput {
-                title: text("title").unwrap_or_default(),
-                body: Some(text("body").unwrap_or_default()),
-                tags: b
-                    .get("tags")
-                    .and_then(Value::as_array)
-                    .map(|t| {
-                        t.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                frontmatter: Some(frontmatter),
-                create_only: true,
-                // A to-do marker makes Node's save reconcile tasks: not native here yet.
-                refuse_markers: true,
-                ..SaveInput::default()
-            };
-            let scope = notes_write::Scope {
-                user: &a.principal.user_id,
-                ws: Some(a.principal.workspace_id()),
-            };
-            match notes_write::save(&a.db, scope, input).await? {
-                Ok(saved) => Ok(Out::ok(json!({
-                    "id": saved.note.get("id"),
-                    "slug": saved.note.get("slug"),
-                }))),
-                Err(Refused::Exists { .. }) => Ok(Out::refuse(
-                    StatusCode::CONFLICT,
-                    "A note with this title already exists",
-                    "exists",
-                )),
-                Err(Refused::Markers) => Err(not_native("notes.create with to-do markers")),
-                Err(_) => Err(Failure::internal(
-                    "notes.create: the note service refused the save",
-                )),
-            }
-        },
-    )
-    .await
-}
-
-// ── Tasks (provenance, task audit): not native here yet.
-with_query!(tasks_list, "tasks.list", "tasks:read", v::tasks_query);
-with_body!(tasks_create, "tasks.create", "tasks:write", v::tasks_create);
-
-// ── Documents (host-documents.ts): not native here yet.
-by_id!(documents_read, "documents.read", "documents:read", 0, 64);
-with_body!(
-    documents_create,
-    "documents.create",
-    "documents:write",
-    v::documents_create
-);
-with_id_body!(
-    documents_update,
-    "documents.update",
-    "documents:write",
-    0,
-    64,
-    v::documents_update
-);
+// ── Documents: routes/plugin_host/documents.rs.
+pub(crate) use super::documents::{documents_create, documents_read, documents_update};
 
 // ── Agent runs (host-agent.ts): not native here yet.
 with_body!(agent_start, "agent.start", "agent:run", v::agent_start);
@@ -276,12 +147,8 @@ by_id!(collector_cancel, "collector.cancel", "repos:collect", 0, 64);
 
 // ── Web read, model completion: not native here yet.
 with_body!(web_read, "web.read", "web:read", v::web_read);
-with_body!(
-    model_complete,
-    "model.complete",
-    "model:complete",
-    v::model_complete
-);
+// Model completion: routes/plugin_host/model.rs.
+pub(crate) use super::model::model_complete;
 
 // ── Store ──
 

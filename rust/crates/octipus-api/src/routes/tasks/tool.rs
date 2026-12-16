@@ -665,6 +665,91 @@ impl Tasks {
     }
 }
 
+// ── the plugin host API's TaskRepo ───────────────────────────────────────
+
+/// `contentRepos(principal).tasks` of a plugin host API call
+/// (`routes/plugin_host/tasks.rs`): `principal` personal, or acting in a space.
+/// A `SpaceError` is `Ok(Err((code, message)))`; anything else thrown fails.
+pub(crate) struct HostTasks {
+    db: PgPool,
+    user: String,
+    ws: String,
+    space: Option<SpaceScope>,
+    state: Arc<crate::AppState>,
+}
+
+pub(crate) type HostOut<T> = Result<Result<T, (&'static str, String)>, Failure>;
+
+fn host_out<T>(r: R<T>) -> HostOut<T> {
+    match r {
+        Ok(v) => Ok(Ok(v)),
+        Err(Fail::Space(code, message)) => Ok(Err((code, message))),
+        Err(Fail::Msg(m)) => Err(Failure::internal(m)),
+        Err(Fail::Db(e)) => Err(Failure::internal(e)),
+    }
+}
+
+impl HostTasks {
+    /// # Errors
+    /// The space context could not be read.
+    pub(crate) async fn of(
+        state: Arc<crate::AppState>,
+        db: PgPool,
+        principal: &crate::pipeline::Principal,
+    ) -> Result<Self, Failure> {
+        let space = SpaceScope::of(&state, principal).await?;
+        let (user, ws) = match (&principal.user, &principal.workspace) {
+            (
+                Some(u),
+                Some(
+                    crate::pipeline::Workspace::Personal { id }
+                    | crate::pipeline::Workspace::Shared { id, .. },
+                ),
+            ) => (u.id.clone(), id.clone()),
+            _ => {
+                return Err(Failure::internal(
+                    "plugin host: a task call without a principal",
+                ));
+            }
+        };
+        Ok(Self {
+            db,
+            user,
+            ws,
+            space,
+            state,
+        })
+    }
+
+    fn scope(&self) -> Scope<'_> {
+        let gateway = self.state.gateway();
+        Scope {
+            db: &self.db,
+            user: &self.user,
+            ws: Some(&self.ws),
+            admin: false,
+            tz: None,
+            hub: gateway.map(|g| g.hub().as_ref()),
+            space: self.space.as_ref(),
+            gateway: self.space.as_ref().and(gateway.map(AsRef::as_ref)),
+        }
+    }
+
+    /// `listOwn(status ? { status } : {})`: at most 200 rows, any status unless one is named.
+    pub(crate) async fn list_own(&self, status: Option<&str>) -> HostOut<Vec<Value>> {
+        let filter = ListFilter {
+            status,
+            ..ListFilter::default()
+        };
+        host_out(self.scope().list_raw(&filter, 200).await)
+    }
+
+    /// `create(data)`: the row, stamped with the caller and workspace.
+    pub(crate) async fn create(&self, data: Map<String, Value>) -> HostOut<Value> {
+        host_out(self.scope().create(data).await)
+    }
+}
+
 // ── small JavaScript helpers ─────────────────────────────────────────────
 
 fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
