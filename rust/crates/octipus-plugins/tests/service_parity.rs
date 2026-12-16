@@ -65,6 +65,9 @@ impl PluginVault for &Recorded {
         ));
         Ok(())
     }
+    async fn system_secret(&self, _name: &str) -> Result<Option<String>, PluginPackageError> {
+        Ok(None)
+    }
     async fn delete_system_secret(&self, name: &str) -> Result<(), PluginPackageError> {
         self.0.lock().unwrap().retain(|r| r.0 != name);
         Ok(())
@@ -722,6 +725,9 @@ impl PluginVault for &Racing {
         (&self.inner)
             .set_system_secret(name, value, description, tags)
             .await
+    }
+    async fn system_secret(&self, _name: &str) -> Result<Option<String>, PluginPackageError> {
+        Ok(None)
     }
     async fn delete_system_secret(&self, name: &str) -> Result<(), PluginPackageError> {
         (&self.inner).delete_system_secret(name).await

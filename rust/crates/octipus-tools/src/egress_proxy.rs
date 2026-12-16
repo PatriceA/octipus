@@ -17,16 +17,22 @@
 //! ([`crate::shell::bridge`]): every connection must first send the
 //! proxy's token line (`socketToken`), else it is closed unread.
 //!
-//! Not here (no caller yet): declared host lists and the plugin host API.
-//! They arrive with the plugin proxy items.
+//! A plugin package's proxy ([`start_plugin`], src/security/egress-proxy.ts
+//! with `allowed` and `hostApi`) lets through only the hosts its manifest
+//! declares ([`host_allowed`]), and forwards plain-HTTP requests to
+//! `http://octipus-host.internal/api/plugin-host/…` ([`PLUGIN_HOST_ALIAS`])
+//! to the Octipus API, stamped with the package's label and this proxy's own
+//! secret ([`HOST_API_EGRESS_HEADER`], [`HOST_API_EGRESS_KEY_HEADER`],
+//! [`egress_stamp_valid`]).
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt as _, Full};
@@ -44,6 +50,15 @@ use crate::git::{Denial, EgressTarget};
 
 /// Set on a 403 the egress policy (or the private-address guard) caused.
 pub const EGRESS_REFUSED_HEADER: &str = "x-octipus-egress-refused";
+
+/// `PLUGIN_HOST_ALIAS`: the name a package reaches the host API by; never resolved.
+pub const PLUGIN_HOST_ALIAS: &str = "octipus-host.internal";
+/// The only path prefix forwarded to the host API.
+pub const HOST_API_PATH_PREFIX: &str = "/api/plugin-host/";
+/// Stamped on host API requests with the package's label (any client copy is dropped).
+pub const HOST_API_EGRESS_HEADER: &str = "x-octipus-plugin-egress";
+/// Carries the proxy's own secret, which proves the request came through it.
+pub const HOST_API_EGRESS_KEY_HEADER: &str = "x-octipus-plugin-egress-key";
 
 /// A host's addresses (`EgressResolver`).
 pub type Resolve = Arc<
@@ -63,6 +78,198 @@ pub struct ProxyOptions {
     pub is_private: fn(IpAddr) -> bool,
 }
 
+impl std::fmt::Debug for ProxyOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyOptions").finish_non_exhaustive()
+    }
+}
+
+/// What a plugin package's proxy lets through (`label`, `allowed`, `hostApi`).
+#[derive(Debug, Clone)]
+pub struct PluginEgress {
+    /// The package name: the refusal log and the host API stamp.
+    pub label: String,
+    /// The manifest's `network` entries ([`host_allowed`]).
+    pub allowed: Vec<String>,
+    /// The Octipus API address, for a package granted host scopes.
+    pub host_api: Option<SocketAddr>,
+}
+
+/// The secrets of every live host API stamp, by package label (`egressKeys`):
+/// a label can briefly have two (a restart), hence a list.
+static EGRESS_KEYS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// One live stamp secret of a package; it stops being valid when dropped.
+#[derive(Debug)]
+pub struct EgressKey {
+    label: String,
+    key: String,
+}
+
+impl EgressKey {
+    /// A fresh secret for `label`, valid until this is dropped.
+    #[must_use]
+    pub fn register(label: &str) -> Self {
+        let key = socket_token();
+        EGRESS_KEYS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(label.to_owned())
+            .or_default()
+            .push(key.clone());
+        Self {
+            label: label.to_owned(),
+            key,
+        }
+    }
+
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    #[must_use]
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+impl Drop for EgressKey {
+    fn drop(&mut self) {
+        let mut keys = EGRESS_KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(list) = keys.get_mut(&self.label) {
+            list.retain(|k| k != &self.key);
+            if list.is_empty() {
+                keys.remove(&self.label);
+            }
+        }
+    }
+}
+
+/// `egressStampValid`: whether `key` is the secret of a live proxy (or wasm
+/// session) of `label`. Constant time per candidate.
+#[must_use]
+pub fn egress_stamp_valid(label: &str, key: Option<&str>) -> bool {
+    use subtle::ConstantTimeEq as _;
+    let Some(given) = key.filter(|k| !k.is_empty()) else {
+        return false;
+    };
+    let keys = EGRESS_KEYS.lock().unwrap_or_else(PoisonError::into_inner);
+    keys.get(label).is_some_and(|list| {
+        list.iter()
+            .any(|k| k.len() == given.len() && bool::from(k.as_bytes().ct_eq(given.as_bytes())))
+    })
+}
+
+/// `parseAllowEntry`: `host`, `*.host`, `host:port` or `*.host:port`
+/// (host, wildcard, ports); a missing or out-of-range port allows 443 and 80.
+fn parse_allow_entry(entry: &str) -> (String, bool, Vec<u16>) {
+    let e = entry.trim();
+    // `^(.*?)(?::(\d{1,5}))?$`: a trailing `:` and 1–5 digits is the port.
+    let split = e.rfind(':').and_then(|i| {
+        let digits = &e[i + 1..];
+        (!digits.is_empty() && digits.len() <= 5 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| (&e[..i], digits.parse::<u32>().ok()))
+    });
+    let (host, port) = split.unwrap_or((e, None));
+    let mut host = normalize_host(host);
+    let wildcard = host.starts_with("*.");
+    if wildcard {
+        host = host[2..].to_owned();
+    }
+    let ports = match port.and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0) {
+        Some(p) => vec![p],
+        None => vec![443, 80],
+    };
+    (host, wildcard, ports)
+}
+
+/// `hostAllowed`: an exact host match on an allowed port, or for
+/// `*.example.com` any subdomain of it (not the apex, not an IP literal).
+#[must_use]
+pub fn host_allowed(allowed: &[String], host: &str, port: u16) -> bool {
+    let h = normalize_host(host);
+    if h.is_empty() {
+        return false;
+    }
+    allowed.iter().any(|raw| {
+        let (entry, wildcard, ports) = parse_allow_entry(raw);
+        if !ports.contains(&port) {
+            return false;
+        }
+        if wildcard {
+            h.ends_with(&format!(".{entry}")) && h.parse::<IpAddr>().is_err()
+        } else {
+            h == entry
+        }
+    })
+}
+
+/// `hostApiPathAllowed`: under `/api/plugin-host/`, with nothing a server
+/// could decode into another path (`%`, a backslash, an empty or dot segment).
+#[must_use]
+pub fn host_api_path_allowed(path: &str) -> bool {
+    if !path.starts_with(HOST_API_PATH_PREFIX) || path.contains(['%', '\\']) {
+        return false;
+    }
+    let segments: Vec<&str> = path[1..].split('/').collect();
+    let last = segments.len() - 1;
+    segments
+        .iter()
+        .enumerate()
+        .all(|(i, s)| (!s.is_empty() || i == last) && *s != "." && *s != "..")
+}
+
+/// `hostApiHeaders`: what a host API request carries on: no cookie, no
+/// forwarding or Octipus headers of the client's; `target` (an authority) as
+/// `Host`; the package's label and the stamp secret when `stamp` is given.
+#[must_use]
+pub fn host_api_headers(
+    headers: &HeaderMap,
+    stamp: Option<(&str, &str)>,
+    target: &str,
+) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    for (name, value) in &strip_hop_by_hop(headers) {
+        let n = name.as_str();
+        if n == "cookie"
+            || n == "host"
+            || n.starts_with("x-forwarded")
+            || n == "forwarded"
+            || n.starts_with("x-octipus")
+            || n == "x-real-ip"
+        {
+            continue;
+        }
+        out.append(name.clone(), value.clone());
+    }
+    let mut set = vec![(HOST.as_str(), target)];
+    if let Some((label, key)) = stamp {
+        set.extend([
+            (HOST_API_EGRESS_HEADER, label),
+            (HOST_API_EGRESS_KEY_HEADER, key),
+        ]);
+    }
+    for (name, value) in set {
+        if let (Ok(n), Ok(v)) = (
+            hyper::header::HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            out.insert(n, v);
+        }
+    }
+    out
+}
+
+/// What one proxy serves with: the judge, and a package's routes.
+struct Served {
+    options: ProxyOptions,
+    plugin: Option<PluginEgress>,
+    /// The host API stamp's secret ([`EgressProxy`] holds its registration).
+    key: Option<String>,
+}
+
 /// A running proxy; dropping it stops it and every connection through it.
 pub struct EgressProxy {
     /// `http://127.0.0.1:<port>`.
@@ -75,6 +282,8 @@ pub struct EgressProxy {
     /// Tunnels outlive their hyper connection (the upgrade is detached), so
     /// they watch this: dropping the sender ends every one of them.
     shutdown: watch::Sender<()>,
+    /// The host API stamp; it stops being valid when the proxy is dropped.
+    stamp: Option<EgressKey>,
 }
 
 impl Drop for EgressProxy {
@@ -113,9 +322,45 @@ type Body = BoxBody<Bytes, hyper::Error>;
 /// # Errors
 /// The listener could not be bound.
 pub async fn start(options: ProxyOptions) -> io::Result<EgressProxy> {
+    listen(Arc::new(Served {
+        options,
+        plugin: None,
+        key: None,
+    }))
+    .await
+}
+
+/// `startEgressProxy` for a plugin package: only `egress.allowed`, plus the
+/// host API when `egress.host_api` is set; with `socket_parent` also the
+/// unix socket a sandboxed server is bridged to ([`start_with_socket`]).
+///
+/// # Errors
+/// A listener or the socket directory could not be made.
+pub async fn start_plugin(
+    options: ProxyOptions,
+    egress: PluginEgress,
+    socket_parent: Option<Option<&Path>>,
+) -> io::Result<EgressProxy> {
+    let stamp = egress
+        .host_api
+        .is_some()
+        .then(|| EgressKey::register(&egress.label));
+    let served = Arc::new(Served {
+        options,
+        key: stamp.as_ref().map(|k| k.key().to_owned()),
+        plugin: Some(egress),
+    });
+    let mut proxy = match socket_parent {
+        Some(parent) => with_socket(served, parent).await?,
+        None => listen(served).await?,
+    };
+    proxy.stamp = stamp;
+    Ok(proxy)
+}
+
+async fn listen(options: Arc<Served>) -> io::Result<EgressProxy> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
-    let options = Arc::new(options);
     let (shutdown, closed) = watch::channel(());
     let listener = Arc::new(listener);
     let task = tokio::spawn(accept_loop(
@@ -132,6 +377,7 @@ pub async fn start(options: ProxyOptions) -> io::Result<EgressProxy> {
         task,
         unix_task: None,
         shutdown,
+        stamp: None,
     })
 }
 
@@ -144,8 +390,16 @@ pub async fn start_with_socket(
     options: ProxyOptions,
     parent: Option<&Path>,
 ) -> io::Result<EgressProxy> {
-    let options = Arc::new(options);
-    let mut proxy = start(ProxyOptions::clone(&options)).await?;
+    let served = Arc::new(Served {
+        options,
+        plugin: None,
+        key: None,
+    });
+    with_socket(served, parent).await
+}
+
+async fn with_socket(options: Arc<Served>, parent: Option<&Path>) -> io::Result<EgressProxy> {
+    let mut proxy = listen(Arc::clone(&options)).await?;
     let dir = socket_dir_for(parent)?;
     let path = dir.join("proxy.sock");
     let token = socket_token();
@@ -181,11 +435,8 @@ pub async fn start_with_socket(
 }
 
 /// Serve each accepted stream as an HTTP/1 proxy connection.
-async fn accept_loop<S, F, A>(
-    mut accept: A,
-    options: Arc<ProxyOptions>,
-    closed: watch::Receiver<()>,
-) where
+async fn accept_loop<S, F, A>(mut accept: A, options: Arc<Served>, closed: watch::Receiver<()>)
+where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     F: Future<Output = io::Result<S>>,
     A: FnMut() -> F,
@@ -448,7 +699,8 @@ fn strip_hop_by_hop(headers: &HeaderMap) -> HeaderMap {
 }
 
 /// `policyRefusal`'s text, or `None` when the policy allows.
-fn policy_refusal(
+#[must_use]
+pub fn policy_refusal(
     options: &ProxyOptions,
     host: &str,
     port: u16,
@@ -465,7 +717,10 @@ fn policy_refusal(
 
 /// `vet`: resolve once, refuse private addresses, judge again; the address
 /// to connect to or `(status, message)`.
-async fn vet(
+///
+/// # Errors
+/// The host does not resolve, or resolves to a private address.
+pub async fn vet(
     options: &ProxyOptions,
     host: &str,
     port: u16,
@@ -497,12 +752,13 @@ async fn vet(
 
 async fn serve(
     req: Request<Incoming>,
-    options: Arc<ProxyOptions>,
+    served: Arc<Served>,
     closed: watch::Receiver<()>,
 ) -> Result<Response<Body>, Infallible> {
     if req.method() == Method::CONNECT {
-        return Ok(tunnel(req, &options, closed).await);
+        return Ok(tunnel(req, &served, closed).await);
     }
+    let options = &served.options;
     let Ok(target) = url::Url::parse(&req.uri().to_string()) else {
         return Ok(text(
             StatusCode::BAD_REQUEST,
@@ -519,14 +775,27 @@ async fn serve(
     }
     let host = normalize_host(target.host_str().unwrap_or_default());
     let port = target.port().unwrap_or(80);
-    if let Some(refused) = policy_refusal(&options, &host, port, "http") {
+    if let Some(plugin) = &served.plugin {
+        if host == PLUGIN_HOST_ALIAS {
+            return Ok(host_api(req, &target, port, plugin, served.key.as_deref()).await);
+        }
+        if !host_allowed(&plugin.allowed, &host, port) {
+            refuse(plugin, &host, port, "http");
+            return Ok(text(
+                StatusCode::FORBIDDEN,
+                format!("Host {host}:{port} is not declared in this package's network list\n"),
+                None,
+            ));
+        }
+    }
+    if let Some(refused) = policy_refusal(options, &host, port, "http") {
         return Ok(text(
             StatusCode::FORBIDDEN,
             format!("{refused}\n"),
             Some(&refused),
         ));
     }
-    let ip = match vet(&options, &host, port).await {
+    let ip = match vet(options, &host, port).await {
         Ok(ip) => ip,
         Err((status, message)) => {
             let header = (status == StatusCode::FORBIDDEN).then_some(message.as_str());
@@ -542,6 +811,56 @@ async fn serve(
     }))
 }
 
+/// A refused request of a package, logged with it.
+fn refuse(plugin: &PluginEgress, host: &str, port: u16, kind: &str) {
+    tracing::warn!(pkg = %plugin.label, host, port, kind, "Plugin package network request refused: host not declared in its manifest");
+}
+
+/// `path?query` of a target.
+fn path_and_query(target: &url::Url) -> String {
+    match target.query() {
+        Some(q) => format!("{}?{q}", target.path()),
+        None => target.path().to_owned(),
+    }
+}
+
+/// The host API: a fixed internal target, never resolved, never another port or path.
+async fn host_api(
+    req: Request<Incoming>,
+    target: &url::Url,
+    port: u16,
+    plugin: &PluginEgress,
+    key: Option<&str>,
+) -> Response<Body> {
+    let (Some(api), Some(key)) = (plugin.host_api, key) else {
+        tracing::warn!(pkg = %plugin.label, path = target.path(), "Plugin package host API request refused");
+        return text(
+            StatusCode::FORBIDDEN,
+            "This package declares no host API scopes\n".into(),
+            None,
+        );
+    };
+    if port != 80 || !host_api_path_allowed(target.path()) {
+        tracing::warn!(pkg = %plugin.label, port, path = target.path(), "Plugin package host API request refused");
+        return text(
+            StatusCode::FORBIDDEN,
+            format!("Only {HOST_API_PATH_PREFIX}… on port 80 reaches the host API\n"),
+            None,
+        );
+    }
+    let (parts, body) = req.into_parts();
+    let headers = host_api_headers(&parts.headers, Some((&plugin.label, key)), &api.to_string());
+    send(api, parts.method, path_and_query(target), headers, body)
+        .await
+        .unwrap_or_else(|err| {
+            text(
+                StatusCode::BAD_GATEWAY,
+                format!("Host API error: {err}\n"),
+                None,
+            )
+        })
+}
+
 /// Forward one plain-HTTP request to the vetted address.
 async fn forward(
     req: Request<Incoming>,
@@ -549,9 +868,36 @@ async fn forward(
     ip: IpAddr,
     port: u16,
 ) -> Result<Response<Body>, String> {
-    let stream = TcpStream::connect(SocketAddr::new(ip, port))
-        .await
-        .map_err(|e| e.to_string())?;
+    let (parts, body) = req.into_parts();
+    let mut headers = strip_hop_by_hop(&parts.headers);
+    // The Host the server sees is the target's, never what the client sent.
+    let authority = match target.port() {
+        Some(p) => format!("{}:{p}", target.host_str().unwrap_or_default()),
+        None => target.host_str().unwrap_or_default().to_owned(),
+    };
+    headers.insert(
+        HOST,
+        HeaderValue::from_str(&authority).map_err(|e| e.to_string())?,
+    );
+    send(
+        SocketAddr::new(ip, port),
+        parts.method,
+        path_and_query(target),
+        headers,
+        body,
+    )
+    .await
+}
+
+/// One request to `addr` on its own connection; the answer without hop-by-hop headers.
+async fn send(
+    addr: SocketAddr,
+    method: Method,
+    path: String,
+    headers: HeaderMap,
+    body: Incoming,
+) -> Result<Response<Body>, String> {
+    let stream = TcpStream::connect(addr).await.map_err(|e| e.to_string())?;
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|e| e.to_string())?;
@@ -560,24 +906,12 @@ async fn forward(
             tracing::debug!(%err, "Egress proxy upstream connection ended with an error");
         }
     });
-    let (parts, body) = req.into_parts();
-    let path = match target.query() {
-        Some(q) => format!("{}?{q}", target.path()),
-        None => target.path().to_owned(),
-    };
     let mut up = Request::builder()
-        .method(parts.method)
+        .method(method)
         .uri(path)
         .body(body)
         .map_err(|e| e.to_string())?;
-    *up.headers_mut() = strip_hop_by_hop(&parts.headers);
-    // The Host the server sees is the target's, never what the client sent.
-    let authority = match target.port() {
-        Some(p) => format!("{}:{p}", target.host_str().unwrap_or_default()),
-        None => target.host_str().unwrap_or_default().to_owned(),
-    };
-    let host = HeaderValue::from_str(&authority).map_err(|e| e.to_string())?;
-    up.headers_mut().insert(HOST, host);
+    *up.headers_mut() = headers;
     let res = sender.send_request(up).await.map_err(|e| e.to_string())?;
     let (mut parts, body) = res.into_parts();
     parts.headers = strip_hop_by_hop(&parts.headers);
@@ -586,9 +920,10 @@ async fn forward(
 
 async fn tunnel(
     req: Request<Incoming>,
-    options: &ProxyOptions,
+    served: &Served,
     mut closed: watch::Receiver<()>,
 ) -> Response<Body> {
+    let options = &served.options;
     let authority = req
         .uri()
         .authority()
@@ -597,6 +932,17 @@ async fn tunnel(
     let Some((host, port)) = parse_authority(&authority) else {
         return text(StatusCode::BAD_REQUEST, String::new(), None);
     };
+    // The host API is plain HTTP through the proxy only: no tunnel to it, whatever is declared.
+    if let Some(plugin) = &served.plugin
+        && (host == PLUGIN_HOST_ALIAS || !host_allowed(&plugin.allowed, &host, port))
+    {
+        refuse(plugin, &host, port, "connect");
+        return text(
+            StatusCode::FORBIDDEN,
+            "Host not declared in this package's network list\n".into(),
+            None,
+        );
+    }
     // A tunnel's contents are opaque: it is judged as https.
     if let Some(refused) = policy_refusal(options, &host, port, "https") {
         return text(StatusCode::FORBIDDEN, format!("{refused}\n"), None);

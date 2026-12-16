@@ -293,3 +293,87 @@ async fn fuel_memory_and_time_are_bounded() {
     let (err, msg) = call(&p, "alloc", json!({ "mb": 4 }), &g, &Limits::default()).await;
     assert_eq!((err, msg), (false, (4 * 1024 * 1024).to_string()));
 }
+
+/// A declared host is judged by the operator's egress policy first, and the
+/// connection goes to the address that was vetted, not to a second lookup.
+#[tokio::test(flavor = "multi_thread")]
+async fn declared_hosts_follow_the_operator_policy_and_the_vetted_address() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use octipus_tools::egress_proxy::ProxyOptions;
+    use octipus_tools::git::{Denial, EgressTarget};
+
+    let p = load(FIXTURE, "escape");
+    let host = FakeHost::start(Arc::new(|_| (200, json!({ "ok": true }))))
+        .await
+        .unwrap();
+    let other = FakeHost::start(Arc::new(|_| (200, json!({ "reached": true }))))
+        .await
+        .unwrap();
+    let port = other.url.rsplit(':').next().unwrap().to_owned();
+    // `.invalid` never resolves through DNS: reaching it proves the vetted address was used.
+    let authority = format!("pinned.invalid:{port}");
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let options = |deny: bool| {
+        let lookups = lookups.clone();
+        ProxyOptions {
+            decide: Arc::new(move |t: &EgressTarget| {
+                deny.then(|| Denial {
+                    host: t.host.clone(),
+                    rule: "global rule 1 (deny)".into(),
+                })
+            }),
+            // The first answer is the reachable one; any later lookup would rebind elsewhere.
+            resolve: Arc::new(move |_| {
+                let n = lookups.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    Ok(vec![if n == 0 {
+                        "127.0.0.1".parse().unwrap()
+                    } else {
+                        "10.255.255.1".parse().unwrap()
+                    }])
+                })
+            }),
+            is_private: |_| false,
+        }
+    };
+    let meta = host.meta(&["notes:write"]);
+    let args = json!({ "origin": format!("http://{authority}"), "path": "/x" });
+    let grants = |deny| Grants {
+        network: vec![authority.clone()],
+        egress: Some(options(deny)),
+        ..host.grants()
+    };
+
+    // The operator denies it: refused before any lookup or connection.
+    let r = p
+        .call_tool(
+            "http",
+            &args,
+            Some(&meta),
+            &grants(true),
+            &Limits::default(),
+        )
+        .await
+        .unwrap();
+    let (err, msg) = text(&r);
+    assert!(err && msg.contains("HttpRequestDenied"), "{msg}");
+    assert_eq!(lookups.load(Ordering::SeqCst), 0);
+    assert!(other.seen().is_empty());
+
+    // Allowed: one lookup, and the request reaches the vetted address.
+    let r = p
+        .call_tool(
+            "http",
+            &args,
+            Some(&meta),
+            &grants(false),
+            &Limits::default(),
+        )
+        .await
+        .unwrap();
+    let (err, msg) = text(&r);
+    assert!(!err, "{msg}");
+    assert_eq!(lookups.load(Ordering::SeqCst), 1);
+    assert_eq!(other.seen().len(), 1);
+}

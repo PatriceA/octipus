@@ -17,6 +17,10 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 
+use octipus_tools::egress_proxy::{
+    HOST_API_EGRESS_HEADER, HOST_API_EGRESS_KEY_HEADER, egress_stamp_valid,
+};
+
 use crate::PluginError;
 use crate::wasm::{Grants, Limits, WasmPlugin, WasmRuntime};
 
@@ -31,6 +35,9 @@ pub struct Seen {
     pub auth: Option<String>,
     /// The JSON body (`null` when none or not JSON).
     pub body: Value,
+    /// The `x-octipus-plugin-egress` stamp, and whether its secret was a
+    /// live one when the request arrived (`egressStampValid`).
+    pub egress: Option<(String, bool)>,
 }
 
 /// How the fake host answers: status and JSON body.
@@ -65,6 +72,15 @@ async fn record(
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+        egress: headers
+            .get(HOST_API_EGRESS_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(|label| {
+                let key = headers
+                    .get(HOST_API_EGRESS_KEY_HEADER)
+                    .and_then(|v| v.to_str().ok());
+                (label.to_owned(), egress_stamp_valid(label, key))
+            }),
     };
     let answer = s
         .answer

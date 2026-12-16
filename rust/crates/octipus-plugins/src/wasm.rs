@@ -18,7 +18,7 @@
 //! apply per call.
 // ponytail: one instance per exchange; a long-lived instance with per-call fuel top-up when a plugin needs warm in-memory state.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -32,6 +32,11 @@ use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{
     Error as HttpError, RequestOptions, WasiBody, WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks,
     WasiHttpView,
+};
+
+use octipus_tools::egress_proxy::{
+    EgressKey, ProxyOptions, host_allowed, host_api_headers, host_api_path_allowed, policy_refusal,
+    vet,
 };
 
 use crate::PluginError;
@@ -72,6 +77,13 @@ pub struct Grants {
     pub data_dir: Option<PathBuf>,
     /// Environment variables the server sees (nothing else is inherited).
     pub env: Vec<(String, String)>,
+    /// The package name: host API requests are stamped with it and a secret
+    /// valid while the call runs (`x-octipus-plugin-egress`, as the egress
+    /// proxy stamps a `package` server's); `None`: not stamped.
+    pub label: Option<String>,
+    /// The operator's egress policy and resolver for declared hosts; `None`:
+    /// no policy, the system resolver, [`is_private_ip`].
+    pub egress: Option<ProxyOptions>,
 }
 
 /// The engine every wasm plugin runs on: compiled once, shared.
@@ -182,6 +194,12 @@ impl WasmPlugin {
             wasi.preopened_dir(data, "/data", FsPerms::ReadWrite)
                 .map_err(|e| PluginError::Load(format!("data directory: {e:#}")))?;
         }
+        // The stamp's secret is valid while this instance runs.
+        let stamp = grants
+            .host_api
+            .as_ref()
+            .and(grants.label.as_deref())
+            .map(EgressKey::register);
         let state = State {
             wasi: wasi.build(),
             http: WasiHttpCtx::new(),
@@ -193,6 +211,17 @@ impl WasmPlugin {
             policy: EgressPolicy {
                 host_api: grants.host_api.clone(),
                 network: grants.network.clone(),
+                stamp: stamp
+                    .as_ref()
+                    .map(|k| (k.label().to_owned(), k.key().to_owned())),
+                egress: grants.egress.clone().unwrap_or_else(|| ProxyOptions {
+                    decide: std::sync::Arc::new(|_| None),
+                    resolve: std::sync::Arc::new(|name: String| {
+                        Box::pin(octipus_models::ssrf::system_resolve(name))
+                    }),
+                    is_private: is_private_ip,
+                }),
+                body_budget: std::sync::Arc::new(tokio::sync::Semaphore::new(limits.memory_bytes)),
             },
         };
         let mut store = Store::new(&self.engine, state);
@@ -207,6 +236,7 @@ impl WasmPlugin {
             command.wasi_cli_run().call_run(&mut store).await
         };
         let outcome = tokio::time::timeout(limits.timeout, run).await;
+        drop(stamp);
         let stderr_text = String::from_utf8_lossy(&stderr.contents()).into_owned();
         match outcome {
             Err(_) => return Err(PluginError::Timeout(limits.timeout)),
@@ -314,6 +344,14 @@ impl WasiHttpView for State {
 struct EgressPolicy {
     host_api: Option<String>,
     network: Vec<String>,
+    /// The package label and the session's stamp secret.
+    stamp: Option<(String, String)>,
+    /// The operator's policy and resolver, for declared hosts.
+    egress: ProxyOptions,
+    /// Bytes of request bodies to declared hosts held in host memory at
+    /// once, across all of this session's in-flight requests: no more than
+    /// the guest itself may hold.
+    body_budget: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 impl EgressPolicy {
@@ -328,14 +366,12 @@ impl EgressPolicy {
         {
             return Some(true);
         }
-        let default_port = if scheme == "https" { "443" } else { "80" };
         let (host, port) = split_authority(authority);
-        let declared = self.network.iter().any(|n| {
-            let (nh, np) = split_authority(n);
-            nh.eq_ignore_ascii_case(host)
-                && np.unwrap_or(default_port) == port.unwrap_or(default_port)
-        });
-        declared.then_some(false)
+        let port = port
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        // The egress proxy's rule (`hostAllowed`): exact or `*.` hosts, 443/80 or the named port.
+        host_allowed(&self.network, host, port).then_some(false)
     }
 }
 
@@ -394,39 +430,259 @@ impl WasiHttpHooks for EgressPolicy {
     ) -> Box<dyn Future<Output = Result<(http::Response<WasiBody>, IoFuture), HttpError>> + Send>
     {
         drop(fut);
-        let uri = request.uri();
+        let mut request = request;
+        let uri = request.uri().clone();
         let scheme = uri.scheme_str().unwrap_or("http").to_ascii_lowercase();
         let authority = uri
             .authority()
             .map(|a| a.as_str().to_owned())
             .unwrap_or_default();
-        let class = self.classify(&scheme, &authority);
-        let host = split_authority(&authority).0.to_owned();
+        let mut class = self.classify(&scheme, &authority);
+        if class == Some(true) {
+            // The host API: its paths only, stamped, nothing of the client's that names Octipus.
+            if host_api_path_allowed(uri.path()) {
+                let stamp = self.stamp.as_ref().map(|(l, k)| (l.as_str(), k.as_str()));
+                *request.headers_mut() = host_api_headers(request.headers(), stamp, &authority);
+            } else {
+                class = None;
+            }
+        }
+        let host = split_authority(&authority).0.to_ascii_lowercase();
         let port = uri
             .port_u16()
             .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        let egress = self.egress.clone();
+        let budget = self.body_budget.clone();
         Box::new(async move {
             let Some(host_api) = class else {
                 return Err(HttpError::HttpRequestDenied);
             };
-            if !host_api {
-                // ponytail: checked at lookup, the connection resolves again (DNS rebinding window); pin the vetted address in a custom connector to close it.
-                let addrs: Vec<_> = tokio::net::lookup_host((host.as_str(), port))
-                    .await
-                    .map_err(|_| HttpError::DnsError {
-                        rcode: Some("address not available".into()),
-                        info_code: None,
-                    })?
-                    .collect();
-                if addrs.is_empty() || addrs.iter().any(|a| is_private_ip(a.ip())) {
-                    return Err(HttpError::HttpRequestDenied);
-                }
+            if host_api {
+                // Octipus itself, by the address it was granted as.
+                let (res, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
+                return Ok((res.map(BodyExt::boxed_unsync), Box::new(io) as IoFuture));
             }
-            let (res, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
-            Ok((res.map(BodyExt::boxed_unsync), Box::new(io) as IoFuture))
+            // A declared host: the operator's policy, then one resolution
+            // whose vetted address is the one connected to.
+            let judged = if scheme == "https" { "https" } else { "http" };
+            if let Some(refusal) = policy_refusal(&egress, &host, port, judged) {
+                tracing::warn!(%host, port, %refusal, "Plugin request refused by the egress policy");
+                return Err(HttpError::HttpRequestDenied);
+            }
+            let ip = vet(&egress, &host, port)
+                .await
+                .map_err(|(status, message)| {
+                    tracing::warn!(%host, port, %message, "Plugin request refused");
+                    if status == http::StatusCode::FORBIDDEN {
+                        HttpError::HttpRequestDenied
+                    } else {
+                        HttpError::DnsError {
+                            rcode: Some("address not available".into()),
+                            info_code: None,
+                        }
+                    }
+                })?;
+            let res =
+                send_pinned(request, options, &host, SocketAddr::new(ip, port), &budget).await?;
+            Ok((res, Box::new(async { Ok(()) }) as IoFuture))
         })
     }
 }
 
+/// Send `request` to `addr` only (no second resolution): TLS still checks
+/// the certificate against `host`, no redirect is followed, no proxy is used.
+/// The body is buffered against `budget` (one permit per byte, held until
+/// the response arrives); a body the budget cannot cover is refused before
+/// anything is sent.
+// ponytail: one client per request; share one per session if plugins make many calls.
+async fn send_pinned(
+    request: http::Request<WasiBody>,
+    options: Option<RequestOptions>,
+    host: &str,
+    addr: SocketAddr,
+    budget: &std::sync::Arc<tokio::sync::Semaphore>,
+) -> Result<http::Response<WasiBody>, HttpError> {
+    let connect = options
+        .and_then(|o| o.connect_timeout)
+        .unwrap_or(Duration::from_mins(10));
+    let first_byte = options
+        .and_then(|o| o.first_byte_timeout)
+        .unwrap_or(Duration::from_mins(10));
+    let internal = |e: &dyn std::fmt::Display| HttpError::InternalError(Some(e.to_string()));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(host, addr)
+        .connect_timeout(connect)
+        .build()
+        .map_err(|e| internal(&e))?;
+    let (parts, mut body) = request.into_parts();
+    // ponytail: buffered (reqwest needs a `Sync` body, `WasiBody` is not), so
+    // budgeted per session; a streaming sender would need no budget.
+    let mut held: Option<tokio::sync::OwnedSemaphorePermit> = None;
+    let mut buf = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame?.into_data() else {
+            continue; // trailers are not forwarded
+        };
+        if data.is_empty() {
+            continue;
+        }
+        let permit = u32::try_from(data.len())
+            .ok()
+            .and_then(|n| budget.clone().try_acquire_many_owned(n).ok())
+            .ok_or(HttpError::HttpRequestBodySize(None))?;
+        match held.as_mut() {
+            Some(h) => h.merge(permit),
+            None => held = Some(permit),
+        }
+        buf.extend_from_slice(&data);
+    }
+    let body = buf;
+    let sent = client
+        .request(parts.method, parts.uri.to_string())
+        .headers(parts.headers)
+        .body(body)
+        .send();
+    let res = tokio::time::timeout(first_byte, sent)
+        .await
+        .map_err(|_| HttpError::ConnectionReadTimeout)?
+        .map_err(|e| {
+            if e.is_connect() {
+                HttpError::ConnectionRefused
+            } else {
+                internal(&e)
+            }
+        })?;
+    drop(held);
+    let res: http::Response<reqwest::Body> = res.into();
+    Ok(res.map(|b| {
+        b.map_err(|e| HttpError::InternalError(Some(e.to_string())))
+            .boxed_unsync()
+    }))
+}
+
 /// The connection driver a sent request hands back.
 type IoFuture = Box<dyn Future<Output = Result<(), HttpError>> + Send>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Bytes;
+    use http_body_util::StreamBody;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    use crate::testing::FakeHost;
+
+    fn budget(bytes: usize) -> Arc<tokio::sync::Semaphore> {
+        Arc::new(tokio::sync::Semaphore::new(bytes))
+    }
+
+    fn post(addr: SocketAddr, chunks: Vec<Result<Bytes, HttpError>>) -> http::Request<WasiBody> {
+        let frames = chunks
+            .into_iter()
+            .map(|chunk| chunk.map(hyper::body::Frame::data));
+        let body = StreamBody::new(futures_util::stream::iter(frames)).boxed_unsync();
+        http::Request::post(format!("http://pinned.invalid:{}/x", addr.port()))
+            .body(body)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn declared_host_bodies_are_capped() {
+        let host = FakeHost::start(Arc::new(|_| (200, json!({"ok": true}))))
+            .await
+            .unwrap();
+        let addr = host.url.strip_prefix("http://").unwrap().parse().unwrap();
+        let chunks = [Bytes::from_static(b"[1,2,"), Bytes::from_static(b"3,4]")];
+        let cap = 9;
+        let over_cap = chunks
+            .iter()
+            .cloned()
+            .chain([Bytes::from_static(b" ")])
+            .map(Ok)
+            .collect();
+        let result = send_pinned(
+            post(addr, over_cap),
+            None,
+            "pinned.invalid",
+            addr,
+            &budget(cap),
+        )
+        .await;
+        assert!(matches!(result, Err(HttpError::HttpRequestBodySize(None))));
+        assert!(host.seen().is_empty());
+
+        let at_cap = chunks.into_iter().map(Ok).collect();
+        let response = send_pinned(
+            post(addr, at_cap),
+            None,
+            "pinned.invalid",
+            addr,
+            &budget(cap),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), http::StatusCode::OK);
+        let seen = host.seen();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].body, json!([1, 2, 3, 4]));
+    }
+
+    #[tokio::test]
+    async fn declared_host_body_stream_errors_are_preserved() {
+        let host = FakeHost::start(Arc::new(|_| (200, json!({"ok": true}))))
+            .await
+            .unwrap();
+        let addr = host.url.strip_prefix("http://").unwrap().parse().unwrap();
+        let chunks = vec![
+            Ok(Bytes::from_static(b"123")),
+            Err(HttpError::ConnectionReadTimeout),
+        ];
+        let result =
+            send_pinned(post(addr, chunks), None, "pinned.invalid", addr, &budget(3)).await;
+        assert!(matches!(result, Err(HttpError::ConnectionReadTimeout)));
+        assert!(host.seen().is_empty());
+    }
+
+    #[tokio::test]
+    async fn concurrent_declared_host_bodies_share_one_budget() {
+        let host = FakeHost::start(Arc::new(|_| (200, json!({"ok": true}))))
+            .await
+            .unwrap();
+        let addr: SocketAddr = host.url.strip_prefix("http://").unwrap().parse().unwrap();
+        let shared = budget(9);
+        // A holds 5 bytes and never finishes its body.
+        let first = futures_util::stream::iter([Ok::<_, HttpError>(hyper::body::Frame::data(
+            Bytes::from_static(b"12345"),
+        ))]);
+        let frames = futures_util::StreamExt::chain(first, futures_util::stream::pending());
+        let stalled = http::Request::post(format!("http://pinned.invalid:{}/x", addr.port()))
+            .body(StreamBody::new(frames).boxed_unsync())
+            .unwrap();
+        let a = tokio::spawn({
+            let shared = shared.clone();
+            async move { send_pinned(stalled, None, "pinned.invalid", addr, &shared).await }
+        });
+        while shared.available_permits() != 4 {
+            tokio::task::yield_now().await;
+        }
+        // B fits its own 9-byte cap, not what A left.
+        let five = || vec![Ok(Bytes::from_static(b"[1,2]"))];
+        let result = send_pinned(post(addr, five()), None, "pinned.invalid", addr, &shared).await;
+        assert!(matches!(result, Err(HttpError::HttpRequestBodySize(None))));
+        assert!(host.seen().is_empty());
+        assert_eq!(shared.available_permits(), 4);
+        // A gone: its bytes return to the budget and B goes through.
+        a.abort();
+        assert!(a.await.unwrap_err().is_cancelled());
+        assert_eq!(shared.available_permits(), 9);
+        let response = send_pinned(post(addr, five()), None, "pinned.invalid", addr, &shared)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), http::StatusCode::OK);
+        assert_eq!(shared.available_permits(), 9);
+        assert_eq!(host.seen()[0].body, json!([1, 2]));
+    }
+}

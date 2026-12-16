@@ -82,7 +82,7 @@ pub fn sandbox_plan(
     origin: Option<&Value>,
     host: &SandboxHost,
 ) -> (bool, Option<String>, Option<String>) {
-    if runtime_of(m) == "wasm" {
+    if runtime_of(m) == "wasm" || crate::in_process::is_wasm_in_process(m) {
         return (true, Some(WASM_RUNNER.to_owned()), None);
     }
     let marketplace =
@@ -124,11 +124,14 @@ fn strs(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `networkStatus` of the Rust host: a `wasm` plugin runs here, an
-/// `in-process` one never does.
+/// `networkStatus` of the Rust host: a `wasm` plugin runs here, a
+/// JavaScript `in-process` one never does, a wasm `in-process` one has no network.
 #[must_use]
 pub fn network_status(m: &Value, origin: Option<&Value>, host: &SandboxHost) -> Value {
     if runtime_of(m) == "in-process" {
+        if crate::in_process::is_wasm_in_process(m) {
+            return json!({ "state": "offline", "detail": "No network: the in-process component gets no sockets and no HTTP." });
+        }
         return json!({ "state": "refused", "detail": IN_PROCESS_RUST_PROBLEM });
     }
     let mut hosts = strs(m, "network");

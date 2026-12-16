@@ -2,22 +2,30 @@
 //!
 //! - [`wasm`]: runtime `wasm`, components under `wasmtime`;
 //! - [`package`]: runtime `package`, a stdio server in the OS sandbox;
+//! - [`in_process`]: runtime `in-process` as a wasm component exporting the hooks world;
 //! - [`pack`]: content hash and reproducible `.tar.gz` of a package;
 //! - [`build`]: reproducible `wasm32-wasip2` builds of a plugin crate;
 //! - [`testing`]: the testing kit (fake host API, contract check);
 //! - [`authoring`]: `octipus plugin new|validate|pack|test`;
 //! - [`manifest`]: the package manifest, checked as Node checks it ([`zod`]);
 //! - [`service`]: installed packages (install, upgrade, settings, secrets, views), unmounted;
+//! - [`contributions`]: commands, schedules, events, prompt, context and roles bound for enabled packages;
+//! - [`registry`]: the plugin servers (start check, both runtimes, egress, tools), unmounted;
+//! - [`remote`]: install from an https tarball (sha256, safe unpacking, trusted signature);
 //! - [`signing`]: package and registry index signatures, keys, the permissions summary.
 
 pub mod authoring;
 pub mod build;
+pub mod contributions;
 pub mod declarations;
+pub mod in_process;
 pub mod integrity;
 pub mod manifest;
 mod mcp;
 pub mod pack;
 pub mod package;
+pub mod registry;
+pub mod remote;
 pub mod service;
 pub mod signing;
 pub mod testing;

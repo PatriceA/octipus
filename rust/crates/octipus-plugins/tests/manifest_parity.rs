@@ -64,10 +64,22 @@ fn parse_manifest_matches_node() {
             Ok(data) => serde_json::json!({ "data": data }),
             Err(e) => serde_json::json!({ "problems": e.problems }),
         };
-        let want = case.get("data").map_or_else(
+        let mut want = case.get("data").map_or_else(
             || serde_json::json!({ "problems": case["problems"] }),
             |d| serde_json::json!({ "data": d }),
         );
+        // The one recorded deviation: an in-process `.wasm` entry is the
+        // hooks component this host runs (plan §5a); Node refuses it.
+        if name == "in-process wasm entry" {
+            assert_eq!(
+                want["problems"],
+                serde_json::json!([
+                    "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+                ]),
+                "Node's answer changed: drop this deviation"
+            );
+            want = serde_json::json!({ "data": case["input"] });
+        }
         if got != want {
             failures.push(format!("{name}\n  node: {want}\n  rust: {got}"));
         }
