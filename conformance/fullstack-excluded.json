@@ -144,6 +144,7 @@
   },
   "models.spec.ts": {
    "CLI status custom models save on blur instead of on every keystroke": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+   "a disabled fallback stays visible and can be enabled from its card": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "models page Antigravity uses the CLI account catalog and accepts max effort without native permission controls": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "models page CLI settings save shared permissions and API-key inheritance without dropping hidden metadata": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "models page Claude Code (Moonshot Kimi) uses its CLI catalog instead of an unrelated provider catalog": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",

@@ -428,7 +428,7 @@ Reasons:
 | `mcp.spec.ts` | 2 tests | B |
 | `media-lanes.spec.ts` | whole spec | A |
 | `mission-control.spec.ts` | whole spec | A |
-| `models.spec.ts` | 8 tests | A |
+| `models.spec.ts` | 9 tests | A |
 | `my-models.spec.ts` | 1 test | A |
 | `note-todos.spec.ts` | whole spec | C |
 | `notes-crud.spec.ts` | whole spec | A |
