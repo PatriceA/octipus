@@ -15,7 +15,8 @@
 //! an admin impersonating a user, a user without a default workspace), the
 //! request is handed to Node untouched before any rate-limit counter moves;
 //! Node then answers exactly as it would have. Without a database the
-//! pipeline hands every request to Node.
+//! pipeline hands eligible requests to Node. Plugin routes answer in Rust
+//! even when the shared pipeline cannot run a handler.
 
 pub mod audit;
 pub mod auth;
@@ -291,7 +292,7 @@ pub(crate) fn explicit(status: StatusCode, mut res: Response) -> Response {
 }
 
 /// `toResponse` for an object: `JSON.stringify` with Node's content type.
-fn json_response(status: StatusCode, body: &Value) -> Response {
+pub(crate) fn json_response(status: StatusCode, body: &Value) -> Response {
     (
         status,
         [(
@@ -324,17 +325,20 @@ struct Facts {
 
 /// The middleware around every native `/api` route.
 pub(crate) async fn node_pipeline(
-    State(state): State<Arc<AppState>>,
+    State((state, allow_proxy)): State<(Arc<AppState>, bool)>,
     req: Request,
     next: Next,
 ) -> Response {
     let Some(native) = state.native.as_ref() else {
-        return crate::proxy_fallback(State(state), req).await;
+        return delegate(state, req, allow_proxy).await;
     };
     // A route group keeps some requests with Node; decided before any step.
     let req = match crate::routes::hand_over(native, req).await {
         Ok(req) => req,
         Err(req) => {
+            if !allow_proxy {
+                return delegate(state, req, allow_proxy).await;
+            }
             let handed = if state.is_dark("artifacts") {
                 crate::routes::artifacts::before_handed_update(
                     &native.db,
@@ -357,11 +361,36 @@ pub(crate) async fn node_pipeline(
     let started = Instant::now();
     // No snapshot since start: Node answers from the settings it holds.
     let Some(settings) = native.settings.current().await else {
-        return crate::proxy_fallback(State(state), req).await;
+        return delegate(state, req, allow_proxy).await;
     };
     // The artifact host is configured: its routing rules are Node's.
     if !settings.artifacts_host.is_empty() {
-        return crate::proxy_fallback(State(state), req).await;
+        if allow_proxy {
+            return delegate(state, req, allow_proxy).await;
+        }
+        let host = req.headers().get(header::HOST).map_or_else(
+            || {
+                req.uri()
+                    .authority()
+                    .map(axum::http::uri::Authority::as_str)
+            },
+            |value| value.to_str().ok(),
+        );
+        let public_url = settings
+            .service
+            .get("oauth.publicUrl")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| native.settings.env().get("PUBLIC_URL").cloned())
+            .unwrap_or_default();
+        if crate::routes::settings::matches_artifact_host(
+            &settings.artifacts_host,
+            &public_url,
+            host,
+        ) {
+            return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
+        }
     }
     let facts = Facts {
         method: req.method().clone(),
@@ -392,12 +421,20 @@ pub(crate) async fn node_pipeline(
         )
         .await
         {
-            Ok(Flow::Delegate(req)) => return crate::proxy_fallback(State(state), req).await,
+            Ok(Flow::Delegate(req)) => return delegate(state, req, allow_proxy).await,
             Ok(Flow::Respond(res)) => res,
             Err(failure) => failure.into_response(),
         }
     };
     after(native, &settings, &facts, principal, extra, started, res)
+}
+
+async fn delegate(state: Arc<AppState>, req: Request, allow_proxy: bool) -> Response {
+    if allow_proxy {
+        return crate::proxy_fallback(State(state), req).await;
+    }
+    let principal_unavailable = json!({"error": "Request context unavailable. Try again shortly."});
+    json_response(StatusCode::SERVICE_UNAVAILABLE, &principal_unavailable)
 }
 
 async fn before(
@@ -450,6 +487,27 @@ async fn before(
         || crate::routes::vault::node_scope(native, &facts.method, &facts.path, principal).await
     {
         return Ok(Flow::Delegate(req));
+    }
+    // The CORS preflight (api/http/cors.ts): Node's first before-hook, so it
+    // answers ahead of module-off, rate limit and the auth guard. Only routes
+    // without a Node fallback (the plugin groups) reach here with OPTIONS.
+    if facts.method == Method::OPTIONS {
+        let requested = client_ip::header(&facts.headers, "access-control-request-headers");
+        extra.extend([
+            (
+                HeaderName::from_static("access-control-allow-methods"),
+                "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
+            ),
+            (
+                HeaderName::from_static("access-control-allow-headers"),
+                requested.unwrap_or_else(|| "*".to_owned()),
+            ),
+            (
+                HeaderName::from_static("access-control-max-age"),
+                "86400".to_owned(),
+            ),
+        ]);
+        return Ok(Flow::Respond(StatusCode::NO_CONTENT.into_response()));
     }
     if let Some(off) = guards::module_off(&facts.path, &settings.modules_enabled) {
         return Ok(Flow::Respond(refusal(off)));

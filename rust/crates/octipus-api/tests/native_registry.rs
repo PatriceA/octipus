@@ -75,6 +75,60 @@ fn registry_file_matches_route_table() {
     );
 }
 
+/// The P3r audit verdict (docs/handoffs/2318598d.md): `plugin-packages`,
+/// `plugin-host` and the `/api/plugins/{name}/protected` ops share host
+/// tokens, runs, install previews and plugin MCP servers in one process, so
+/// all 79 contract ops go native together or none does. Any partial set, even
+/// one with a route from each group, splits that state between Rust and Node.
+#[test]
+#[allow(clippy::unwrap_used)] // test: a panic fails the test
+fn plugin_package_and_host_groups_flip_together() {
+    let spec: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../contract/openapi.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let unit: std::collections::BTreeSet<(String, String)> = spec["paths"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .flat_map(|(path, ops)| {
+            ops.as_object()
+                .unwrap()
+                .iter()
+                .map(move |(m, op)| (path, m, op))
+        })
+        .filter(|(path, _, op)| {
+            matches!(
+                op["tags"][0].as_str(),
+                Some("plugin-packages" | "plugin-host")
+            ) || path.starts_with("/api/plugins/{name}/protected")
+        })
+        .map(|(path, m, _)| (m.to_uppercase(), path.clone()))
+        .collect();
+    assert_eq!(
+        unit.len(),
+        79,
+        "contract changed; recheck the P3r flip unit"
+    );
+    let native: std::collections::BTreeSet<(String, String)> = native_route_table()
+        .iter()
+        .map(|r| (r.method.to_owned(), r.path.to_owned()))
+        .filter(|op| unit.contains(op))
+        .collect();
+    // Flipped in 292b58ab: the whole unit is native, none of it proxied (D14).
+    assert!(
+        native == unit,
+        "plugin flip unit must be mounted whole: {} of {} native, missing {:?}",
+        native.len(),
+        unit.len(),
+        unit.difference(&native).collect::<Vec<_>>()
+    );
+}
+
 /// A front whose native routes have a database, on which nothing listens:
 /// front-only routes answer natively; `/api` routes have no settings
 /// snapshot and go to Node (`pipeline_pg.rs` checks them with a database).
@@ -110,7 +164,12 @@ async fn router_serves_every_registered_route_natively() {
             .unwrap();
         // 405 means the path is routed but not for this method.
         assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
-        let want = r.group.map(|_| RouteKind::Proxied);
+        let want = if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
+            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
+            None
+        } else {
+            r.group.map(|_| RouteKind::Proxied)
+        };
         assert_eq!(res.extensions().get::<RouteKind>().copied(), want, "{r:?}");
     }
 }
@@ -149,7 +208,8 @@ async fn unregistered_backend_path_is_proxied() {
 async fn undeclared_method_on_native_path_is_proxied() {
     // Consistency the other way round: a native path serves natively only the
     // declared methods; every other method still belongs to Node, so Rust must
-    // proxy it instead of answering 405 itself.
+    // proxy it instead of answering 405 itself. Plugin paths are the exception:
+    // no Node behind them (D14), so every method there is answered natively.
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let app = router(Arc::new(state));
     let table = native_route_table();
@@ -171,10 +231,16 @@ async fn undeclared_method_on_native_path_is_proxied() {
                 )
                 .await
                 .unwrap();
+            let plugin = matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host"));
+            let expected = if plugin {
+                None // no `Proxied`/`Static` mark: answered by a native route
+            } else {
+                Some(&RouteKind::Proxied)
+            };
             assert_eq!(
                 res.extensions().get::<RouteKind>(),
-                Some(&RouteKind::Proxied),
-                "{method} {} answered natively ({})",
+                expected,
+                "{method} {} went to the wrong side ({})",
                 r.path,
                 res.status()
             );

@@ -684,7 +684,7 @@ pub fn system_resolve(host: &str) -> Option<Vec<String>> {
 pub struct PolicyJudge {
     policy: EgressPolicy,
     /// The tool id the calls run as (`EgressSubject.tool`).
-    tool: &'static str,
+    tool: std::borrow::Cow<'static, str>,
     /// `EgressPath` for the audit row: `git`, `github`, `browser`, …
     path: &'static str,
     db: Option<PgPool>,
@@ -697,13 +697,13 @@ impl PolicyJudge {
     #[must_use]
     pub fn active(
         policy: EgressPolicy,
-        tool: &'static str,
+        tool: impl Into<std::borrow::Cow<'static, str>>,
         path: &'static str,
         db: Option<PgPool>,
     ) -> Option<Self> {
         egress_policy_active(&policy).then(|| Self {
             policy,
-            tool,
+            tool: tool.into(),
             path,
             db,
             resolve: Box::new(system_resolve),
@@ -745,7 +745,7 @@ pub fn judge(
 
 impl EgressJudge for PolicyJudge {
     fn refuses(&self, ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
-        let named = evaluate_egress(&self.policy, &Self::subject(self.tool, ctx), target, None);
+        let named = evaluate_egress(&self.policy, &Self::subject(&self.tool, ctx), target, None);
         if !named.allowed {
             // Refused by name: no lookup needed.
             return self.refuses_resolved(ctx, target, None);
@@ -760,7 +760,7 @@ impl EgressJudge for PolicyJudge {
         target: &EgressTarget,
         addresses: Option<&[String]>,
     ) -> Option<Denial> {
-        let subject = Self::subject(self.tool, ctx);
+        let subject = Self::subject(&self.tool, ctx);
         let deny = |d: EgressDecision| {
             Some(Denial {
                 host: d.host,
@@ -787,7 +787,7 @@ impl EgressJudge for PolicyJudge {
         target: &EgressTarget,
         resolved: Option<&[String]>,
     ) -> Option<Denial> {
-        let subject = Self::subject(self.tool, ctx);
+        let subject = Self::subject(&self.tool, ctx);
         let mut decision = evaluate_egress(&self.policy, &subject, target, resolved);
         // A provisional answer passes the precheck only (`precheckEgressName`);
         // with the addresses known it is a refusal (`enforceEgress`).
@@ -876,7 +876,7 @@ impl EgressJudge for PolicyJudge {
 ///
 /// # Errors
 /// The `EgressDeniedError` message.
-pub(crate) fn hop_refusal(
+pub fn hop_refusal(
     judge: &dyn crate::git::EgressJudge,
     ctx: &ToolContext,
     tool: &str,

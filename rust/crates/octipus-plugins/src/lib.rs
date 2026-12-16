@@ -21,6 +21,7 @@ pub mod declarations;
 pub mod in_process;
 pub mod integrity;
 pub mod manifest;
+pub mod marketplace;
 mod mcp;
 pub mod pack;
 pub mod package;

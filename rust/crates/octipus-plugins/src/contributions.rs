@@ -294,7 +294,7 @@ impl ContributionBindings {
         row: &PackageRow,
         prompts: &[(String, String)],
         b: &mut Binding,
-        content_ok: &dyn Fn() -> Option<bool>,
+        content_ok: &(dyn Fn() -> Option<bool> + Sync),
         binder: &dyn ContributionBinder,
     ) {
         match content_ok() {

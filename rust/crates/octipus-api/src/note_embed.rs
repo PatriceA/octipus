@@ -93,24 +93,58 @@ pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
 /// # Errors
 /// No install state or embedding row, or no chunk stored.
 pub(crate) async fn index_note(db: &PgPool, note: &Value, purpose: &str) -> Result<(), String> {
-    let (host, row) = bound().await?;
-    let user = text(note, "userId");
-    let ws = note.get("workspaceId").and_then(Value::as_str);
     let owner = KnowledgeOwner::User {
-        owner_user_id: user.to_owned(),
-        workspace_id: ws.map(str::to_owned),
+        owner_user_id: text(note, "userId").to_owned(),
+        workspace_id: note
+            .get("workspaceId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     };
     let mut metadata = Map::new();
     metadata.insert(
         "title".into(),
         note.get("title").cloned().unwrap_or(Value::Null),
     );
+    let source_id = format!("note:{}", text(note, "id"));
+    index_source(
+        db,
+        &owner,
+        purpose,
+        &source_id,
+        text(note, "body"),
+        &metadata,
+        None,
+    )
+    .await
+}
+
+/// `EmbeddingService.indexText(owner, purpose, sourceId, content, metadata, documentId)`
+/// on the bound `embedding` row. The caller has removed the earlier chunks.
+///
+/// # Errors
+/// No install state or embedding row, or no chunk stored.
+pub(crate) async fn index_source(
+    db: &PgPool,
+    owner: &KnowledgeOwner,
+    purpose: &str,
+    source_id: &str,
+    content: &str,
+    metadata: &Map<String, Value>,
+    document_id: Option<&str>,
+) -> Result<(), String> {
+    let (host, row) = bound().await?;
+    let (user, ws) = match owner {
+        KnowledgeOwner::User {
+            owner_user_id,
+            workspace_id,
+        } => (owner_user_id.as_str(), workspace_id.as_deref()),
+        KnowledgeOwner::Product => ("", None),
+    };
     let model = EmbeddingModel {
         model_id: row.model_id.clone(),
         document_prefix: prefix(&row, "document"),
         query_prefix: prefix(&row, "query"),
     };
-    let source_id = format!("note:{}", text(note, "id"));
     let ctx = context(&row, user, ws);
     let (embedder, doc, model_id) = (
         host.clone(),
@@ -120,12 +154,12 @@ pub(crate) async fn index_note(db: &PgPool, note: &Value, purpose: &str) -> Resu
     let stored = octipus_rag::index_text(
         db,
         &IndexRequest {
-            owner: &owner,
+            owner,
             purpose,
-            source_id: &source_id,
-            content: text(note, "body"),
-            metadata: Some(&metadata),
-            document_id: None,
+            source_id,
+            content,
+            metadata: Some(metadata),
+            document_id,
             repo_id: None,
         },
         &model,

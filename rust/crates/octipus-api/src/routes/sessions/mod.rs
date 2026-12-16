@@ -1943,7 +1943,7 @@ pub(crate) async fn context(
 
 /// `configuredExecutionEnvironments()`: the stored list, parsed (a value the
 /// schema refuses throws, like Node).
-async fn configured_environments(state: &AppState) -> Result<Vec<Value>, Failure> {
+pub(crate) async fn configured_environments(state: &AppState) -> Result<Vec<Value>, Failure> {
     let stored = setting(state, ENVIRONMENTS)
         .await
         .unwrap_or_else(|| json!([]));
