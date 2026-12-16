@@ -107,7 +107,10 @@ async function startBackend(env: Record<string, string>, logPath: string, port: 
  * `notifications.count` 0 vs 1). Once the boot run wrote `last-run.json`, a marker in the far future makes every
  * later slot count as done; `last-run.json`, and so the recorded `lastRun`, stays. Settings are untouched.
  */
-export async function pinScheduledBackup(home: string, timeoutMs = 30_000): Promise<void> {
+export async function pinScheduledBackup(home: string, timeoutMs = 30_000, runtime = target): Promise<void> {
+  // Only Node runs this scheduler (the Rust front starts Node with the same HOME). A custom CONFORMANCE_START_CMD
+  // backend need not write Node's backup status files, so it is left alone.
+  if (runtime !== 'node' && runtime !== 'rust') return;
   const root = join(home, '.octipus', 'backups');
   const deadline = Date.now() + timeoutMs;
   while (!existsSync(join(root, 'last-run.json'))) {
@@ -243,7 +246,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
     mkdirSync(join(HERE, 'runs'), { recursive: true });
     const logPath = join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${peer ? 'peer' : target}.log`);
     backend = await startBackend(env, logPath, port, command);
-    await pinScheduledBackup(env.HOME);
+    await pinScheduledBackup(env.HOME, undefined, peer ? 'node' : target);
     db ??= attachEmbedded(env.DATA_DIR);
     const stack: Stack = {
       work, provider, db, backend, port, cleanup,

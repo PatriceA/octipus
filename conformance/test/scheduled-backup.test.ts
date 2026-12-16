@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -61,6 +61,14 @@ describe('pinScheduledBackup', () => {
       // Node's check: `Date.parse(last.at) >= slot` skips the slot.
       assert.ok(Date.parse(marker.at) > Date.parse('9000-01-01T02:00:00Z'));
       assert.equal(readFileSync(join(root, 'last-run.json'), 'utf8'), lastRun);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('leaves a custom target without Node backup status alone', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'conf-custom-'));
+    try {
+      await pinScheduledBackup(home, 0, 'custom');
+      assert.equal(existsSync(join(home, '.octipus')), false);
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
 
