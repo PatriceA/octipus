@@ -315,7 +315,11 @@ pub(crate) async fn install(
             .await
     };
     Ok(match result {
-        Ok((row, warnings)) => Reply::ok(installed(&row, &warnings)),
+        Ok((row, warnings)) => {
+            // An install or upgrade ends the calls of the version it replaced.
+            super::plugin_host::revoke_plugin_tokens(&row.name);
+            Reply::ok(installed(&row, &warnings))
+        }
         Err(e) => refused(&e),
     })
 }
@@ -380,8 +384,14 @@ pub(crate) async fn configure(
         approve_host_scopes,
         approve_contributions,
     };
-    if let Err(e) = rt.svc.configure(&name, &change, actor(&principal)).await {
-        return Ok(refused(&e));
+    let scopes_changed = change.approve_host_scopes.is_some();
+    match rt.svc.configure(&name, &change, actor(&principal)).await {
+        Err(e) => return Ok(refused(&e)),
+        // A disabled package, or other host scopes, ends its live calls.
+        Ok(row) if !row.enabled || scopes_changed => {
+            super::plugin_host::revoke_plugin_tokens(&name);
+        }
+        Ok(_) => {}
     }
     Ok(match rt.svc.package_view(&name).await {
         Ok(v) => Reply::ok(v),
@@ -438,7 +448,10 @@ pub(crate) async fn uninstall(
     }
     let rt = state.plugins().await?;
     Ok(match rt.svc.uninstall(&name, actor(&principal)).await {
-        Ok(()) => Reply::ok(json!({ "uninstalled": true })),
+        Ok(()) => {
+            super::plugin_host::revoke_plugin_tokens(&name);
+            Reply::ok(json!({ "uninstalled": true }))
+        }
         Err(e) => refused(&e),
     })
 }

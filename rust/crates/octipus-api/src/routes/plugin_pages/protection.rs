@@ -273,8 +273,8 @@ pub(crate) async fn approve(
     });
     let settings = protected_settings(&row, level);
     put_approval(&db, &row.name, &approval, &settings).await?;
-    // ponytail: host API tokens already issued keep their grant until they
-    // expire (minutes); `revokePluginTokens` lands with the host API (plugin_host.rs).
+    // Tokens issued under the old approval stop now (`revokePluginTokens`).
+    crate::routes::plugin_host::revoke_plugin_tokens(&row.name);
     package_audit(
         &db,
         &user,

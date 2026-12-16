@@ -338,9 +338,9 @@ pub(crate) async fn cancel_run(
     } else {
         "Cancelled by an admin"
     };
-    // ponytail: no plugin background run executes in this process yet (the
-    // host API's `agent:run`, plugin_host.rs); the row is closed as Node's
-    // `backgroundJobRepository.finish` does (a running row only).
+    // `cancelRow`: stop the run if it runs here, then close the row (a running row only, as
+    // Node's `backgroundJobRepository.finish`).
+    crate::routes::plugin_host::stop_plugin_run(id, reason);
     sqlx::query(
         "UPDATE background_jobs SET status = 'cancelled', result = NULL, result_ref = NULL, error = $2,
                 finished_at = now(), updated_at = now()
