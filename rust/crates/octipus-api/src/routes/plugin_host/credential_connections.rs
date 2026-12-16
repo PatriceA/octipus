@@ -137,11 +137,16 @@ pub(super) struct Http {
     #[serde(default = "d_root")]
     pub(super) path_prefix: String,
     methods: Vec<String>,
+    // Read only by the schema (`deny_unknown_fields`); the git and MCP
+    // uses of a profile are not wired here.
     #[serde(default)]
+    #[allow(dead_code)]
     git: bool,
     #[serde(default)]
+    #[allow(dead_code)]
     repository_roots: Vec<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     mcp_servers: Vec<String>,
 }
 

@@ -9,7 +9,7 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use super::authz::{Authorized, Host, Out, not_native, run};
+use super::authz::{Authorized, Host, Out, run};
 use super::store::{self, StoreScope};
 use super::validate as v;
 use super::{iso, note_host_read, raise_session_level};
@@ -30,30 +30,6 @@ fn body_of(bytes: &[u8], check: fn(&Obj) -> bool) -> Option<Obj> {
 
 fn query_of(raw: Option<&str>, check: fn(&Obj) -> bool) -> Option<Obj> {
     v::query(raw).filter(check)
-}
-
-/// An endpoint without a native service on this front (see module docs).
-async fn handed_over(h: &Host, op: &'static str, scope: &'static str) -> Response {
-    run(
-        h,
-        op,
-        Some(scope),
-        false,
-        |_| async move { Err(not_native(op)) },
-    )
-    .await
-}
-
-/// Handlers with a body schema and nothing else.
-macro_rules! with_body {
-    ($name:ident, $op:literal, $scope:literal, $check:path) => {
-        pub(crate) async fn $name(h: Host, bytes: Bytes) -> Response {
-            if body_of(&bytes, $check).is_none() {
-                return invalid();
-            }
-            handed_over(&h, $op, $scope).await
-        }
-    };
 }
 
 // ── Connections: routes/plugin_host/connections.rs.

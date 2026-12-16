@@ -4,7 +4,7 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::setup::{SetupError, draft_get, draft_save};
@@ -316,6 +316,42 @@ async fn store_usage_and_drafts_against_postgres() {
             .unwrap()
             .unwrap()["revision"],
         1
+    );
+
+    // Setup resources: personal (`user`) and this workspace's API connections only.
+    let ws = "cccccccc-0000-4000-8000-00000000000c";
+    exec(&db, &format!(
+        "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES ('{ws}', '{ALICE}', 'w', 'W', 'w', 'personal');
+         INSERT INTO vault (user_id, scope, workspace_id, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag, metadata, is_active)
+         SELECT '{ALICE}', s::vault_scope, w, n, 'api_key', 'x', 'x', 'x', jsonb_build_object('apiConnection', jsonb_build_object('id', n)), true
+         FROM (VALUES ('user', NULL::uuid, 'mine'), ('workspace', '{ws}'::uuid, 'team'), ('workspace', NULL::uuid, 'other')) t(s, w, n);"
+    ))
+    .await;
+    // Sorted: rows from one INSERT share `created_at`.
+    let ids = |rows: Vec<String>| -> Vec<String> {
+        let mut ids: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                serde_json::from_str::<Value>(r).unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        ids(super::setup::vault_api_connections(&db, ALICE, None)
+            .await
+            .unwrap()),
+        ["mine"]
+    );
+    assert_eq!(
+        ids(super::setup::vault_api_connections(&db, ALICE, Some(ws))
+            .await
+            .unwrap()),
+        ["mine", "team"]
     );
 
     db.close().await;

@@ -126,6 +126,26 @@ fn file_profiles(path: &std::path::Path) -> Result<Vec<(Value, Connection)>, Str
     Ok(out)
 }
 
+/// `vault.list(userId, { workspaceId })`: the saved API connections of the
+/// user's personal rows and of the workspace's own.
+pub(super) async fn vault_api_connections(
+    db: &sqlx::PgPool,
+    user: &str,
+    workspace: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT (metadata->'apiConnection')::text FROM vault
+         WHERE user_id = $1 AND is_active AND metadata ? 'apiConnection'
+           AND (scope::text = CASE WHEN $1 = 'system' THEN 'system' ELSE 'user' END
+                OR ($2::text IS NOT NULL AND scope::text = 'workspace' AND workspace_id::text = $2))
+         ORDER BY created_at",
+    )
+    .bind(user)
+    .bind(workspace)
+    .fetch_all(db)
+    .await
+}
+
 /// `readAvailableConnectionProfiles(caller)` with HTTP access: the operator
 /// file's profiles of the caller, then the vault's API connections.
 pub(super) async fn available_connections(
@@ -158,18 +178,7 @@ pub(super) async fn available_connections(
         })
         .map(|(_, c)| c)
         .collect();
-    // `vault.list(userId, { workspaceId })`: personal rows, and the workspace's own.
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT (metadata->'apiConnection')::text FROM vault
-         WHERE user_id = $1 AND is_active AND metadata ? 'apiConnection'
-           AND (scope::text = CASE WHEN $1 = 'system' THEN 'system' ELSE 'personal' END
-                OR ($2::text IS NOT NULL AND scope::text = 'workspace' AND workspace_id::text = $2))
-         ORDER BY created_at",
-    )
-    .bind(user)
-    .bind(workspace)
-    .fetch_all(&native.db)
-    .await?;
+    let rows = vault_api_connections(&native.db, user, workspace).await?;
     for c in rows
         .iter()
         .filter_map(|r| serde_json::from_str::<Value>(r).ok())
