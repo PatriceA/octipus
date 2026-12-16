@@ -92,8 +92,8 @@ pub(crate) use super::collector::{
     collector_start,
 };
 
-// ── Web read, model completion: not native here yet.
-with_body!(web_read, "web.read", "web:read", v::web_read);
+// ── Web read: routes/plugin_host/web.rs.
+pub(crate) use super::web::web_read;
 // Model completion: routes/plugin_host/model.rs.
 pub(crate) use super::model::model_complete;
 

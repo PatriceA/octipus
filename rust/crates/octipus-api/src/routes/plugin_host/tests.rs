@@ -589,7 +589,7 @@ async fn native_families_against_postgres() {
     .unwrap();
     assert_eq!(usage, (0, 0));
 
-    // A handed-over family fails as Node's run() does, and is audited.
+    // A web read the SSRF guard refuses: 422, nothing about the address.
     let mut g = grant("host-demo", USER, &["tasks:read", "web:read"]);
     g.workspace_id = Some(WS.into());
     let (t2, _) = mint_host_token(g, 30_000, now_ms()).unwrap();
@@ -603,7 +603,7 @@ async fn native_families_against_postgres() {
         &app,
         "POST",
         "/api/plugin-host/web/read",
-        Some(&json!({"url": "https://example.org/"})),
+        Some(&json!({"url": "http://10.0.0.1/"})),
         &h2,
         "10.9.3.1",
     )
@@ -611,8 +611,8 @@ async fn native_families_against_postgres() {
     assert_eq!(
         (s, b),
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "The host API request failed"})
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "This address may not be fetched", "code": "blocked"})
         )
     );
 
