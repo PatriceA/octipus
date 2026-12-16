@@ -179,4 +179,7 @@ export const SCENARIOS: Scenario[] = [
   // exports, toolbox/tool/mcp refreshes under the egress policy), served by the dark Rust routes when
   // OCTIPUS_RUST_DARK_GROUPS names artifacts, a and __artifacts__. Last, so no earlier recording changes.
   { name: 'artifact-engines', load: async () => [(await import('./artifact-engines-scenario.ts')).testArtifactEngines] },
+  // Item P3r (docs/handoffs/2318598d.md): every plugin-host, plugin-packages and plugins operation, with the bundled
+  // Reader installed disabled and removed again (src/plugins-scenario.ts). Last, so no earlier recording changes.
+  { name: 'plugins-recording', load: async () => [(await import('./plugins-scenario.ts')).testPluginsRecording] },
 ];

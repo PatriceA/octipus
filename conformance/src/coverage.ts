@@ -63,8 +63,11 @@ export function observedFrom(dir: string, covers: string[] = []): Observed {
   return out;
 }
 
-/** OpenAPI path template → regex over recorded paths (with or without the /api prefix; ids are normalised labels). */
-const templateRe = (template: string) => new RegExp(`^(/api)?${template.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\\?\{[^}]+\\?\}/g, '[^/]+').replace(/:[A-Za-z_]\w*/g, '[^/]+')}/?$`);
+/**
+ * OpenAPI path template → regex over recorded paths (with or without the /api prefix; ids are normalised labels).
+ * `{*}` (Elysia's `/*`) matches one or more segments.
+ */
+export const templateRe = (template: string) => new RegExp(`^(/api)?${template.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\\\*\}/g, '.+').replace(/\\?\{[^}]+\\?\}/g, '[^/]+').replace(/:[A-Za-z_]\w*/g, '[^/]+')}/?$`);
 
 export function httpOperations(openapi: Json): string[] {
   return Object.entries((openapi.paths ?? {}) as Record<string, Json>)
