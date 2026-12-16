@@ -17,7 +17,42 @@ const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, im
 const contract = read('../../contract/openapi.json') as Json;
 const recording = read('../baseline/57-plugins-recording.json') as Recording;
 
+const failures = (http: Recording['http']) => {
+  const cov = computeCoverage(contract, {}, {}, {
+    http: http.map(({ method, path }) => ({ method, path: path.split('?')[0] })),
+    wsOut: new Set<string>(),
+    wsIn: new Set<string>(),
+    covers: new Set<string>(),
+  });
+  return nativeGateFailures(contract, {}, cov, { groups: GROUPS, routes: [] });
+};
+
 describe('plugin route groups (P3r): recorded evidence', () => {
+  it('keeps wildcard keys inside the named plugin store', () => {
+    const key = templateRe('/api/plugins/{name}/store/{*}');
+    assert.ok(key.test('/api/plugins/x/store/0'));
+    for (const path of ['/api/plugins//store/a', '/api/plugins/x/y/store/a', '/api/plugin-host/store/a']) {
+      assert.equal(key.test(path), false, path);
+    }
+  });
+
+  it('requires independent recording evidence for each store method and owner', (t) => {
+    const start = performance.now();
+    for (const [group, template] of [
+      ['plugin-host', '/api/plugin-host/store/{*}'],
+      ['plugin-packages', '/api/plugins/{name}/store/{*}'],
+    ] as const) {
+      const key = templateRe(template);
+      for (const method of ['GET', 'PUT', 'DELETE']) {
+        const http = recording.http.filter((p) => p.method !== method || !key.test(p.path));
+        assert.deepEqual(failures(http), [
+          `${group}: uncovered ${method} ${template}`,
+        ]);
+      }
+    }
+    t.diagnostic(`Six isolated store coverage checks took ${(performance.now() - start).toFixed(2)} ms`);
+  });
+
   it('a {*} template matches one or more segments, a {param} exactly one', () => {
     assert.ok(templateRe('/api/plugins/{name}/store/{*}').test('/api/plugins/x/store/a/b'));
     assert.ok(templateRe('/api/plugins/{name}/store/{*}').test('/api/plugins/x/store/a'));
@@ -41,15 +76,6 @@ describe('plugin route groups (P3r): recorded evidence', () => {
   });
 
   it('covers all three groups independently and rejects a missing pin reset operation', () => {
-    const failures = (http: Recording['http']) => {
-      const cov = computeCoverage(contract, {}, {}, {
-        http: http.map(({ method, path }) => ({ method, path: path.split('?')[0] })),
-        wsOut: new Set<string>(),
-        wsIn: new Set<string>(),
-        covers: new Set<string>(),
-      });
-      return nativeGateFailures(contract, {}, cov, { groups: GROUPS, routes: [] });
-    };
     assert.deepEqual(failures(recording.http), []);
     const withoutReset = recording.http.filter((p) => p.method !== 'DELETE' || p.path !== '/api/plugin-packages/pins');
     assert.deepEqual(failures(withoutReset), ['plugin-packages: uncovered DELETE /api/plugin-packages/pins']);
