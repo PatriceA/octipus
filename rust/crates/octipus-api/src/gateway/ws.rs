@@ -307,9 +307,10 @@ mod tests {
     #[tokio::test]
     async fn a_frame_queued_after_the_client_closed_keeps_the_close_reply() {
         use tokio_tungstenite::tungstenite::Message as Tm;
-        for late in [
-            Outbound::Text("{\"type\":\"event\"}".into()),
-            Outbound::Close(1001, "Server shutdown".into()),
+        for (code, late) in [
+            (1000_u16, Outbound::Text("{\"type\":\"event\"}".into())),
+            (1000, Outbound::Close(1001, "Server shutdown".into())),
+            (4999, Outbound::Text("late".into())),
         ] {
             let late = std::sync::Mutex::new(Some(late));
             let late = Arc::new(late);
@@ -342,7 +343,7 @@ mod tests {
                 .expect("connect");
             ws.send(Tm::Close(Some(
                 tokio_tungstenite::tungstenite::protocol::CloseFrame {
-                    code: 1000.into(),
+                    code: code.into(),
                     reason: "test done".into(),
                 },
             )))
@@ -351,7 +352,10 @@ mod tests {
             let reply = ws.next().await;
             server.abort();
             match reply {
-                Some(Ok(Tm::Close(Some(f)))) => assert_eq!(u16::from(f.code), 1000),
+                Some(Ok(Tm::Close(Some(f)))) => {
+                    assert_eq!(u16::from(f.code), code);
+                    assert_eq!(f.reason.as_str(), "test done");
+                }
                 other => panic!("no close reply (client sees 1006): {other:?}"),
             }
         }
