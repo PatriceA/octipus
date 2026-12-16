@@ -310,3 +310,33 @@ impl HookPlugin {
         Ok(out.map(|r| serde_json::from_str(&r).unwrap_or(Value::String(r))))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_wasm_in_process;
+    use serde_json::json;
+
+    #[test]
+    fn only_in_process_manifests_with_a_case_sensitive_wasm_entry_use_hooks() {
+        for (manifest, expected) in [
+            (
+                json!({"runtime": "in-process", "entry": "lib/hooks.wasm"}),
+                true,
+            ),
+            (json!({"runtime": "wasm", "entry": "hooks.wasm"}), false),
+            (
+                json!({"runtime": "in-process", "entry": "hooks.mjs"}),
+                false,
+            ),
+            (
+                json!({"runtime": "in-process", "entry": "hooks.WASM"}),
+                false,
+            ),
+            (json!({"runtime": "in-process", "entry": 0}), false),
+            (json!({"runtime": "in-process"}), false),
+            (json!({"entry": "hooks.wasm"}), false),
+        ] {
+            assert_eq!(is_wasm_in_process(&manifest), expected, "{manifest}");
+        }
+    }
+}

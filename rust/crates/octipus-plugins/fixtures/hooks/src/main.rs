@@ -25,6 +25,9 @@ impl Guest for Hooks {
                 Before::Rewrite(v.to_string())
             }
             "fixture__trap" => panic!("hook failed on purpose"),
+            "fixture__invalid_rewrite" => Before::Rewrite("{".into()),
+            "fixture__array_rewrite" => Before::Rewrite("[]".into()),
+            "fixture__null_answer" => Before::Answer("null".into()),
             _ => Before::Proceed,
         }
     }
@@ -35,6 +38,9 @@ impl Guest for Hooks {
         status: String,
         output: Option<String>,
     ) -> Option<String> {
+        if tool == "fixture__invalid_after" {
+            return Some("{".into());
+        }
         (tool == "notes__create").then(|| {
             json!({ "status": status, "wrapped": output.and_then(|r| serde_json::from_str::<Value>(&r).ok()) }).to_string()
         })
@@ -57,6 +63,7 @@ impl Guest for Hooks {
         let args: Value = serde_json::from_str(&args).map_err(|e| e.to_string())?;
         let how = args.get("how").and_then(Value::as_str).unwrap_or("");
         match (name.as_str(), how) {
+            ("audit_count", "text") => Ok("No calls audited.".into()),
             ("audit_count", _) => Ok(json!({ "count": 0 }).to_string()),
             ("escape", "read") => std::fs::read_to_string("/etc/passwd").map_err(|e| e.to_string()),
             ("escape", "write") => std::fs::write("/tmp/octipus-escaped", "x")

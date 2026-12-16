@@ -2783,6 +2783,56 @@ mod in_process_suite {
         drop(pg);
     }
 
+    #[tokio::test]
+    async fn hook_replies_validate_json_at_the_component_boundary() {
+        let (_, wasm) = wasm_common::built("crates/octipus-plugins/fixtures/hooks", "hooks");
+        let plugin = HookRuntime::new()
+            .unwrap()
+            .load(&std::fs::read(wasm).unwrap())
+            .unwrap();
+        let limits = Limits::default();
+        let args = json!({});
+
+        for (tool, expected) in [
+            (
+                "fixture__invalid_rewrite",
+                "tool-before rewrite is not JSON:",
+            ),
+            (
+                "fixture__array_rewrite",
+                "tool-before rewrite is not a JSON object",
+            ),
+        ] {
+            let error = plugin.tool_before(tool, &args, &limits).await.unwrap_err();
+            assert!(
+                matches!(&error, PluginError::Protocol(message) if message.starts_with(expected)),
+                "{tool}: {error}"
+            );
+        }
+        let error = plugin
+            .tool_after("fixture__invalid_after", &args, "ok", None, &limits)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, PluginError::Protocol(message) if message.starts_with("tool-after result is not JSON:")),
+            "{error}"
+        );
+        assert_eq!(
+            plugin
+                .tool_before("fixture__null_answer", &args, &limits)
+                .await
+                .unwrap(),
+            Before::Answer(Value::Null)
+        );
+        assert_eq!(
+            plugin
+                .call_tool("audit_count", &json!({"how": "text"}), &limits)
+                .await
+                .unwrap(),
+            Ok(json!("No calls audited."))
+        );
+    }
+
     /// The component's own limits, without a database: fuel, memory and the
     /// deadline end a call; a hook that is not the hooks world is refused at load.
     #[tokio::test(flavor = "multi_thread")]
