@@ -681,7 +681,24 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     assert!(reg.servers()[0].connected);
     let dir = ws.path().join("plugin-packages/echo-plugin");
     std::fs::write(dir.join("planted.mjs"), "// not approved").unwrap();
-    // A call within the check's cache window still runs the approved check result; a sync checks again.
+    // The service's change signal invalidates the call check before the owner
+    // refreshes the tool list.
+    reg.sync().await;
+    assert!(reg.servers()[0].connected);
+    let refused = reg
+        .call(
+            &svc,
+            "plugin-echo-plugin",
+            "echo",
+            &json!({ "text": "hi" }),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        refused,
+        octipus_plugins::PluginError::Load(ref problem) if problem == CONTENT_MISMATCH_PROBLEM
+    ));
     reg.sync_with(&svc).await.unwrap();
     reg.sync_with(&svc).await.unwrap();
     let state = &reg.servers()[0];

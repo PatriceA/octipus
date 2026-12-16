@@ -593,6 +593,58 @@ mod tests {
     }
 
     #[test]
+    fn tools_use_manifest_order_and_only_include_offered_declarations() {
+        let schema = json!({ "type": "object", "required": ["text"] });
+        let spec = ServerSpec {
+            package: "fixture".into(),
+            version: "1.0.0".into(),
+            title: "Fixture".into(),
+            runtime: "package".into(),
+            manifest: json!({}),
+            dir: PathBuf::new(),
+            data_dir: PathBuf::new(),
+            env: vec![],
+            network: vec![],
+            host_scopes: vec![],
+            sandbox_required: true,
+            enabled: true,
+            tools: vec![
+                ("write".into(), "write".into()),
+                ("missing".into(), "read".into()),
+                ("read".into(), "read".into()),
+            ],
+            descriptions: Map::from_iter([("write".into(), json!("Manifest description"))]),
+            max_protection: 0,
+            model_cli_tools: false,
+        };
+        let offered = [
+            json!({ "name": 42 }),
+            json!({ "name": "read", "description": "Server description" }),
+            json!({ "name": "extra" }),
+            json!({
+                "name": "write",
+                "description": "Ignored server description",
+                "inputSchema": schema
+            }),
+        ];
+
+        assert!(declared_tools(&spec, &[]).is_empty());
+        let tools = declared_tools(&spec, &offered);
+        assert_eq!(
+            tools
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            ["write", "read"]
+        );
+        assert_eq!(tools[0].effect, "write");
+        assert_eq!(tools[0].description, "Manifest description");
+        assert_eq!(tools[0].input_schema, schema);
+        assert_eq!(tools[1].description, "Server description");
+        assert_eq!(tools[1].input_schema, json!({ "type": "object" }));
+    }
+
+    #[test]
     fn a_later_value_replaces_an_earlier_one() {
         let mut env = vec![
             ("OCTIPUS_PLUGIN_DATA_DIR".to_owned(), "/evil".to_owned()),
