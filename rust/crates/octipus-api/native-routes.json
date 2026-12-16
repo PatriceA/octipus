@@ -25,6 +25,7 @@
     "permissions",
     "persona",
     "pipelines",
+    "plugins",
     "protection",
     "records",
     "recurring-tasks",
@@ -136,6 +137,21 @@
       "method": "GET",
       "path": "/api/evaluations/eval/summary",
       "group": "evaluations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins",
+      "group": "plugins"
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/{name}",
+      "group": "plugins"
+    },
+    {
+      "method": "POST",
+      "path": "/api/plugins/{name}/reload",
+      "group": "plugins"
     },
     {
       "method": "GET",

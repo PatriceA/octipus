@@ -336,6 +336,12 @@
    "tests": 48,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "plugins-recording",
+   "tests": 214,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }
