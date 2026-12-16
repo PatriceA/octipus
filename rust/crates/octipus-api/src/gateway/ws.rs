@@ -49,23 +49,24 @@ async fn write(
     mut rx: UnboundedReceiver<Outbound>,
 ) {
     while let Some(out) = rx.recv().await {
-        let sent = match out {
-            Outbound::Text(t) => sink.send(Message::Text(t.into())).await,
-            Outbound::Close(code, reason) => {
-                let _ = sink
-                    .send(Message::Close(Some(CloseFrame {
-                        code,
-                        reason: reason.into(),
-                    })))
-                    .await;
-                return;
-            }
+        let (msg, last) = match out {
+            Outbound::Text(t) => (Message::Text(t.into()), false),
+            Outbound::Close(code, reason) => (
+                Message::Close(Some(CloseFrame {
+                    code,
+                    reason: reason.into(),
+                })),
+                true,
+            ),
         };
-        if sent.is_err() {
-            return;
+        // A send fails once the client's close was read (tungstenite:
+        // `SendAfterClosing`), e.g. an event published while it closed.
+        if sink.send(msg).await.is_err() || last {
+            break;
         }
     }
-    // The client closed: flush the close reply tungstenite queued.
+    // Flush the close reply tungstenite queued for the client's close;
+    // without it the client sees 1006 instead of its own code.
     let _ = sink.close().await;
 }
 
@@ -298,6 +299,62 @@ mod tests {
         finish_writer(writer).await;
         // The task, and what it held (the socket), is gone.
         assert!(released.await.is_err());
+    }
+
+    /// Conformance `40-gateway-native` ws[8]: the client closed with 1000
+    /// while a frame for it was still queued (a `*` event). The failed send
+    /// must not skip the close reply, or the client sees 1006.
+    #[tokio::test]
+    async fn a_frame_queued_after_the_client_closed_keeps_the_close_reply() {
+        use tokio_tungstenite::tungstenite::Message as Tm;
+        for late in [
+            Outbound::Text("{\"type\":\"event\"}".into()),
+            Outbound::Close(1001, "Server shutdown".into()),
+        ] {
+            let late = std::sync::Mutex::new(Some(late));
+            let late = Arc::new(late);
+            let app = axum::Router::new().route(
+                "/",
+                axum::routing::get(move |up: WebSocketUpgrade| {
+                    let late = Arc::clone(&late);
+                    async move {
+                        up.on_upgrade(move |socket| async move {
+                            let (sink, mut stream) = socket.split();
+                            // The client's close is read first: tungstenite is ClosedByPeer.
+                            assert!(matches!(stream.next().await, Some(Ok(Message::Close(_)))));
+                            let (tx, rx) = unbounded_channel();
+                            let out = late.lock().ok().and_then(|mut l| l.take());
+                            tx.send(out.expect("one connection"))
+                                .expect("receiver alive");
+                            drop(tx);
+                            write(sink, rx).await;
+                        })
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let server = tokio::spawn(async move { axum::serve(listener, app).await });
+            let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+                .await
+                .expect("connect");
+            ws.send(Tm::Close(Some(
+                tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                    code: 1000.into(),
+                    reason: "test done".into(),
+                },
+            )))
+            .await
+            .expect("send close");
+            let reply = ws.next().await;
+            server.abort();
+            match reply {
+                Some(Ok(Tm::Close(Some(f)))) => assert_eq!(u16::from(f.code), 1000),
+                other => panic!("no close reply (client sees 1006): {other:?}"),
+            }
+        }
     }
 
     #[test]
