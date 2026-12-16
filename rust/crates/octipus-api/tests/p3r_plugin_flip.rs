@@ -163,34 +163,38 @@ fn write_legacy_plugins(home: &Path) {
     std::fs::write(root.join("stray.json"), "{}").unwrap();
 }
 
+/// Parent side: prepare an isolated `HOME` and run this test again in it.
+fn run_in_isolated_home() {
+    let home = tempfile::tempdir().unwrap();
+    write_legacy_plugins(home.path());
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args([
+        "--exact",
+        "legacy_plugins_list_read_and_reload_stay_native",
+        "--nocapture",
+        "--test-threads=1",
+    ])
+    .env(CHILD, home.path())
+    .env("HOME", home.path())
+    .stdin(Stdio::null())
+    .stdout(Stdio::inherit())
+    .stderr(Stdio::inherit());
+    // Keep the user's Docker client config (context, credentials).
+    if std::env::var_os("DOCKER_CONFIG").is_none()
+        && let Some(real) = std::env::var_os("HOME")
+    {
+        cmd.env("DOCKER_CONFIG", Path::new(&real).join(".docker"));
+    }
+    let started = Instant::now();
+    let status = cmd.status().unwrap();
+    eprintln!("p3r plugins child run took {:?}", started.elapsed());
+    assert!(status.success(), "child test failed: {status}");
+}
+
 #[tokio::test]
 async fn legacy_plugins_list_read_and_reload_stay_native() {
     let Some(home) = std::env::var_os(CHILD) else {
-        // Parent: prepare an isolated HOME and run this test again in it.
-        let home = tempfile::tempdir().unwrap();
-        write_legacy_plugins(home.path());
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args([
-            "--exact",
-            "legacy_plugins_list_read_and_reload_stay_native",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CHILD, home.path())
-        .env("HOME", home.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
-        // Keep the user's Docker client config (context, credentials).
-        if std::env::var_os("DOCKER_CONFIG").is_none()
-            && let Some(real) = std::env::var_os("HOME")
-        {
-            cmd.env("DOCKER_CONFIG", Path::new(&real).join(".docker"));
-        }
-        let started = Instant::now();
-        let status = cmd.status().unwrap();
-        eprintln!("p3r plugins child run took {:?}", started.elapsed());
-        assert!(status.success(), "child test failed: {status}");
+        run_in_isolated_home();
         return;
     };
     let home = Path::new(&home);
@@ -204,7 +208,7 @@ async fn legacy_plugins_list_read_and_reload_stay_native() {
     let (base, server) = serve(&pool, &upstream).await;
     let c = Client {
         http: reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
+            .timeout(Duration::from_mins(1))
             .build()
             .unwrap(),
         base,
