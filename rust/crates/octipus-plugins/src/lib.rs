@@ -10,6 +10,7 @@
 //! - [`service`]: installed packages (install, upgrade, settings, secrets, views), unmounted;
 //! - [`contributions`]: commands, schedules, events, prompt, context and roles bound for enabled packages;
 //! - [`registry`]: the plugin servers (start check, both runtimes, egress, tools), unmounted;
+//! - [`remote`]: install from an https tarball (sha256, safe unpacking, trusted signature);
 //! - [`signing`]: package and registry index signatures, keys, the permissions summary.
 
 pub mod authoring;
@@ -22,6 +23,7 @@ mod mcp;
 pub mod pack;
 pub mod package;
 pub mod registry;
+pub mod remote;
 pub mod service;
 pub mod signing;
 pub mod testing;

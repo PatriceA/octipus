@@ -64,7 +64,7 @@ pub struct PluginPackageError {
 }
 
 impl PluginPackageError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         let message = message.into();
         Self {
             code,
@@ -769,6 +769,12 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     #[must_use]
     pub fn snapshot_root(&self) -> PathBuf {
         self.cfg.workspace_root.join("plugin-snapshots")
+    }
+
+    /// Where remote installs unpack their downloads (`plugin-downloads`).
+    #[must_use]
+    pub fn downloads_root(&self) -> PathBuf {
+        self.cfg.workspace_root.join("plugin-downloads")
     }
 
     /// `packageDir`.

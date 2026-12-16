@@ -1247,3 +1247,1022 @@ async fn marketplace_trust_comes_from_the_registry_hosts_trust_provider() {
     pool.close().await;
     drop(pg);
 }
+
+// ---------------------------------------------------------------------------
+// remote.isolation.test.ts: install from an https tarball, keys on installed
+// packages, upgrades, a disabled package whose files changed. The fetch is
+// served from a map, as Node's suite mocks `fetchGuarded`.
+// ---------------------------------------------------------------------------
+
+mod remote_suite {
+    use super::*;
+    use octipus_plugins::remote::{
+        Fetch, FetchFail, FetchFuture, Fetched, UrlInstall, install_from_url,
+    };
+    use octipus_plugins::signing;
+    use octipus_plugins::trust::TrustedPublisher;
+
+    const NAME: &str = "echo-plugin";
+    const SERVER: &str = "plugin-echo-plugin";
+
+    #[derive(Default)]
+    struct Served {
+        files: Mutex<HashMap<String, Vec<u8>>>,
+        fetched: Mutex<Vec<String>>,
+    }
+
+    impl Fetch for Served {
+        fn get<'a>(&'a self, url: &'a str, max: u64) -> FetchFuture<'a> {
+            Box::pin(async move {
+                self.fetched.lock().unwrap().push(url.to_owned());
+                let body = self.files.lock().unwrap().get(url).cloned();
+                match body {
+                    Some(b) if b.len() as u64 > max => Err(FetchFail::TooLarge),
+                    Some(body) => Ok(Fetched {
+                        status: 200,
+                        location: None,
+                        body,
+                    }),
+                    None => Ok(Fetched {
+                        status: 404,
+                        location: None,
+                        body: Vec::new(),
+                    }),
+                }
+            })
+        }
+    }
+
+    struct Key {
+        signing: signing::SigningKey,
+        public: String,
+        id: String,
+    }
+
+    fn key() -> Key {
+        let (private_pem, public, id) = signing::generate_signing_key(None).unwrap();
+        Key {
+            signing: signing::read_private_key(&private_pem, None).unwrap(),
+            public,
+            id,
+        }
+    }
+
+    fn publisher(name: &str, k: &Key) -> TrustedPublisher {
+        TrustedPublisher {
+            name: name.into(),
+            public_key: k.public.clone(),
+            not_after: None,
+            revoked: false,
+        }
+    }
+
+    fn echo_dir() -> PathBuf {
+        repo_root().join("src/plugins/packages/fixtures/echo-plugin")
+    }
+
+    /// A copy of the fixture at `version`, signed with `key` when given.
+    fn fixture(version: Option<&str>, key: Option<&Key>) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for e in std::fs::read_dir(echo_dir()).unwrap() {
+            let e = e.unwrap();
+            std::fs::copy(e.path(), dir.path().join(e.file_name())).unwrap();
+        }
+        if let Some(v) = version {
+            let path = dir.path().join("octipus-plugin.json");
+            let mut m: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            m["version"] = json!(v);
+            std::fs::write(&path, m.to_string()).unwrap();
+        }
+        if let Some(k) = key {
+            signing::sign_package(dir.path(), &k.signing).unwrap();
+        }
+        dir
+    }
+
+    /// Serve the fixture's tarball at `url`; its sha256.
+    fn serve(served: &Served, url: &str, version: Option<&str>, key: Option<&Key>) -> String {
+        let dir = fixture(version, key);
+        let entries = octipus_plugins::pack::entries(dir.path()).unwrap();
+        let packed =
+            octipus_plugins::pack::pack(&entries, NAME, version.unwrap_or("1.0.0")).unwrap();
+        served
+            .files
+            .lock()
+            .unwrap()
+            .insert(url.into(), packed.tarball);
+        format!("sha256:{}", packed.sha256)
+    }
+
+    /// A ustar `.tar.gz` of (path, type, data, link) entries, for archives `pack` would never write.
+    fn raw_tar_gz(entries: &[(&str, u8, &[u8], &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut tar = Vec::new();
+        for (path, kind, data, link) in entries {
+            let mut h = [0u8; 512];
+            h[..path.len()].copy_from_slice(path.as_bytes());
+            h[100..107].copy_from_slice(b"0000644");
+            h[108..115].copy_from_slice(b"0000000");
+            h[116..123].copy_from_slice(b"0000000");
+            h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+            h[136..147].copy_from_slice(b"00000000000");
+            h[156] = *kind;
+            h[157..157 + link.len()].copy_from_slice(link.as_bytes());
+            h[257..263].copy_from_slice(b"ustar\0");
+            h[263..265].copy_from_slice(b"00");
+            h[148..156].copy_from_slice(b"        ");
+            let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+            h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+            tar.extend_from_slice(&h);
+            tar.extend_from_slice(data);
+            tar.resize(tar.len().div_ceil(512) * 512, 0);
+        }
+        tar.resize(tar.len() + 1024, 0);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&tar).unwrap();
+        gz.finish().unwrap()
+    }
+
+    fn policy(
+        ws: &Path,
+        require: bool,
+        trusted: Vec<TrustedPublisher>,
+        revoked: Vec<String>,
+    ) -> PluginConfig {
+        PluginConfig {
+            require_signature: require,
+            trusted_publishers: trusted,
+            revoked_keys: revoked,
+            ..config(ws, sandbox(false, None))
+        }
+    }
+
+    type Svc<'a> = PluginPackages<RegistryHost<NoHost>, &'a MemVault>;
+
+    fn service<'a>(
+        pool: &PgPool,
+        cfg: PluginConfig,
+        reg: &Arc<PluginServers>,
+        vault: &'a MemVault,
+    ) -> Svc<'a> {
+        PluginPackages::new(pool.clone(), cfg, registry_host(reg), vault)
+    }
+
+    async fn configured(svc: &Svc<'_>) {
+        svc.configure(
+            NAME,
+            &Change {
+                settings: Some(json!({ "region": "eu" })),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+        .unwrap();
+        svc.set_secret(NAME, "ECHO_TOKEN", Some("tok"), ACTOR)
+            .await
+            .unwrap();
+    }
+
+    async fn set_enabled(svc: &Svc<'_>, on: bool) -> Result<PackageRowAlias, PluginPackageError> {
+        svc.configure(
+            NAME,
+            &Change {
+                enabled: Some(on),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+    }
+
+    type PackageRowAlias = octipus_plugins::service::PackageRow;
+
+    async fn view_after_sync(reg: &Arc<PluginServers>, svc: &Svc<'_>) -> Value {
+        reg.sync_with(svc).await.unwrap();
+        svc.package_view(NAME).await.unwrap()
+    }
+
+    async fn all_audit(pool: &PgPool, op: &str) -> Vec<Value> {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT details::text FROM audit_log WHERE resource_type = 'plugin_package' AND resource_id = $1 AND details->>'op' = $2 ORDER BY created_at")
+            .bind(NAME)
+            .bind(op)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect()
+    }
+
+    /// Nothing of a refused install is left: no row, no files, no unpacked download.
+    async fn nothing_left(svc: &Svc<'_>) {
+        assert!(svc.installed().await.unwrap().is_empty());
+        assert!(!svc.package_dir(NAME).exists());
+        let downloads = svc.downloads_root();
+        let left: Vec<_> = std::fs::read_dir(&downloads)
+            .map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    async fn refused(
+        svc: &Svc<'_>,
+        served: &Served,
+        url: &str,
+        opts: &UrlInstall,
+    ) -> PluginPackageError {
+        install_from_url(svc, served, url, ACTOR, opts)
+            .await
+            .unwrap_err()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remote_install_needs_a_trusted_signature_a_matching_hash_and_a_safe_archive() {
+        let pg = Pg::start();
+        let pool = migrated(&pg.url).await;
+        let ws = tempfile::tempdir().unwrap();
+        let vault = MemVault::default();
+        let reg = registry(None, None);
+        let (acme, stranger) = (key(), key());
+        let served = Served::default();
+        let svc = service(
+            &pool,
+            policy(ws.path(), false, vec![publisher("Acme", &acme)], vec![]),
+            &reg,
+            &vault,
+        );
+
+        // Signed by a trusted publisher: installed, disabled, its source audited, nothing left unpacked.
+        let url = "https://plugins.example.com/echo-1.0.0.tar.gz";
+        let sha256 = serve(&served, url, None, Some(&acme));
+        let (row, warnings) = install_from_url(
+            &svc,
+            &served,
+            url,
+            ACTOR,
+            &UrlInstall {
+                sha256: Some(sha256),
+                ..UrlInstall::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                row.name.as_str(),
+                row.enabled,
+                row.signed_by.as_deref(),
+                warnings.len()
+            ),
+            (NAME, false, Some("Acme"), 0)
+        );
+        assert_eq!(*served.fetched.lock().unwrap(), [url]);
+        let view = svc.package_view(NAME).await.unwrap();
+        assert_eq!(view["signature"]["status"], "valid");
+        assert_eq!(view["signature"]["publisher"], "Acme");
+        assert_eq!(view["signature"]["keyId"], acme.id.as_str());
+        let installed = all_audit(&pool, "installed").await;
+        let last = installed.last().unwrap();
+        assert_eq!(
+            (
+                last["source"].as_str(),
+                last["signedBy"].as_str(),
+                last["keyId"].as_str()
+            ),
+            (Some(url), Some("Acme"), Some(acme.id.as_str()))
+        );
+        assert_eq!(std::fs::read_dir(svc.downloads_root()).unwrap().count(), 0);
+        // An upgrade from a URL replaces it the same way.
+        let next = "https://plugins.example.com/echo-1.1.0.tar.gz";
+        serve(&served, next, Some("1.1.0"), Some(&acme));
+        let (row, _) = install_from_url(
+            &svc,
+            &served,
+            next,
+            ACTOR,
+            &UrlInstall {
+                upgrade: true,
+                ..UrlInstall::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(row.version, "1.1.0");
+        svc.uninstall(NAME, ACTOR).await.unwrap();
+
+        // Unsigned, or signed by an unknown key: refused even with requireSignature off.
+        serve(
+            &served,
+            "https://plugins.example.com/unsigned.tgz",
+            None,
+            None,
+        );
+        let e = refused(
+            &svc,
+            &served,
+            "https://plugins.example.com/unsigned.tgz",
+            &UrlInstall::default(),
+        )
+        .await;
+        assert_eq!(e.code, "invalid");
+        assert!(
+            e.message.contains("not signed") && e.message.contains("from a URL"),
+            "{}",
+            e.message
+        );
+        nothing_left(&svc).await;
+        serve(
+            &served,
+            "https://plugins.example.com/stranger.tgz",
+            None,
+            Some(&stranger),
+        );
+        let e = refused(
+            &svc,
+            &served,
+            "https://plugins.example.com/stranger.tgz",
+            &UrlInstall::default(),
+        )
+        .await;
+        assert_eq!(e.code, "invalid");
+        assert!(e.message.contains(&stranger.id), "{}", e.message);
+        nothing_left(&svc).await;
+
+        // A revoked or expired key is refused.
+        let url = "https://plugins.example.com/echo.tgz";
+        serve(&served, url, None, Some(&acme));
+        let revoked = TrustedPublisher {
+            revoked: true,
+            ..publisher("Acme", &acme)
+        };
+        let expired = TrustedPublisher {
+            not_after: Some("2020-01-01".into()),
+            ..publisher("Acme", &acme)
+        };
+        for (cfg, word) in [
+            (
+                policy(ws.path(), false, vec![revoked], vec![]),
+                "revoked key",
+            ),
+            (
+                policy(
+                    ws.path(),
+                    false,
+                    vec![publisher("Acme", &acme)],
+                    vec![acme.id.clone()],
+                ),
+                "revoked key",
+            ),
+            (
+                policy(ws.path(), false, vec![expired], vec![]),
+                "expired key",
+            ),
+        ] {
+            let e = refused(
+                &service(&pool, cfg, &reg, &vault),
+                &served,
+                url,
+                &UrlInstall::default(),
+            )
+            .await;
+            assert!(e.message.contains(word), "{word}: {}", e.message);
+        }
+        nothing_left(&svc).await;
+
+        // A sha256 mismatch is refused before anything is unpacked; a failed download, plain http too.
+        let e = refused(
+            &svc,
+            &served,
+            url,
+            &UrlInstall {
+                sha256: Some(format!("sha256:{}", "0".repeat(64))),
+                ..UrlInstall::default()
+            },
+        )
+        .await;
+        assert_eq!(e.code, "invalid");
+        assert!(
+            e.message.contains(", not to the expected sha256:000")
+                && e.message.contains("hashes to sha256:"),
+            "{}",
+            e.message
+        );
+        let e = refused(
+            &svc,
+            &served,
+            url,
+            &UrlInstall {
+                sha256: Some("abc".into()),
+                ..UrlInstall::default()
+            },
+        )
+        .await;
+        assert!(
+            e.message.starts_with("sha256 must be 64 hex digits"),
+            "{}",
+            e.message
+        );
+        let e = refused(
+            &svc,
+            &served,
+            "https://plugins.example.com/missing.tgz",
+            &UrlInstall::default(),
+        )
+        .await;
+        assert!(e.message.contains("HTTP 404"), "{}", e.message);
+        let e = refused(
+            &svc,
+            &served,
+            "http://plugins.example.com/echo.tgz",
+            &UrlInstall::default(),
+        )
+        .await;
+        assert!(e.message.contains("Only https"), "{}", e.message);
+        nothing_left(&svc).await;
+
+        // An archive with a link or a path out of the package is refused, and nothing escapes.
+        let files: Vec<(String, Vec<u8>)> = std::fs::read_dir(echo_dir())
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect();
+        let with = |extra: (&'static str, u8, &'static [u8], &'static str)| {
+            let mut all: Vec<(&str, u8, &[u8], &str)> = files
+                .iter()
+                .map(|(n, d)| (n.as_str(), b'0', d.as_slice(), ""))
+                .collect();
+            all.push(extra);
+            raw_tar_gz(&all)
+        };
+        served.files.lock().unwrap().extend([
+            (
+                "https://plugins.example.com/escape.tgz".to_owned(),
+                with(("../../escaped.txt", b'0', b"x", "")),
+            ),
+            (
+                "https://plugins.example.com/link.tgz".to_owned(),
+                with(("passwd", b'2', b"", "/etc/passwd")),
+            ),
+            (
+                "https://plugins.example.com/junk.tgz".to_owned(),
+                b"not a tarball".to_vec(),
+            ),
+        ]);
+        for (url, word) in [
+            ("escape", "leaves the package"),
+            ("link", "symbolic link"),
+            ("junk", "gzip"),
+        ] {
+            let e = refused(
+                &svc,
+                &served,
+                &format!("https://plugins.example.com/{url}.tgz"),
+                &UrlInstall::default(),
+            )
+            .await;
+            assert_eq!(e.code, "invalid");
+            assert!(e.message.contains(word), "{url}: {}", e.message);
+        }
+        assert!(!ws.path().join("escaped.txt").exists());
+        assert!(!ws.path().join("plugin-downloads/escaped.txt").exists());
+        nothing_left(&svc).await;
+        pool.close().await;
+        drop(pg);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn revoked_and_expired_keys_on_installed_packages() {
+        let pg = Pg::start();
+        let pool = migrated(&pg.url).await;
+        let ws = tempfile::tempdir().unwrap();
+        let vault = MemVault::default();
+        let reg = registry(None, None);
+        let acme = key();
+        let served = Served::default();
+        let trusted = || vec![publisher("Acme", &acme)];
+        let expired = || {
+            vec![TrustedPublisher {
+                not_after: Some("2020-01-01T00:00:00Z".into()),
+                ..publisher("Acme", &acme)
+            }]
+        };
+
+        // From a directory: by a revoked key refused; by an expired key installed as unsigned with a warning.
+        let dir = fixture(None, Some(&acme));
+        let revoked = service(
+            &pool,
+            policy(
+                ws.path(),
+                false,
+                vec![TrustedPublisher {
+                    revoked: true,
+                    ..publisher("Acme", &acme)
+                }],
+                vec![],
+            ),
+            &reg,
+            &vault,
+        );
+        let e = revoked
+            .install_from_directory(dir.path(), ACTOR, &InstallOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "invalid");
+        assert!(e.message.contains("revoked key"), "{}", e.message);
+        let svc = service(
+            &pool,
+            policy(ws.path(), false, expired(), vec![]),
+            &reg,
+            &vault,
+        );
+        let (row, warnings) = svc
+            .install_from_directory(dir.path(), ACTOR, &InstallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(row.signed_by, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].contains("expired key") && warnings[0].contains("installed as unsigned"),
+            "{warnings:?}"
+        );
+        svc.uninstall(NAME, ACTOR).await.unwrap();
+
+        // Installed from a URL and running.
+        let svc = service(
+            &pool,
+            policy(ws.path(), false, trusted(), vec![]),
+            &reg,
+            &vault,
+        );
+        serve(
+            &served,
+            "https://plugins.example.com/echo.tgz",
+            None,
+            Some(&acme),
+        );
+        install_from_url(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo.tgz",
+            ACTOR,
+            &UrlInstall::default(),
+        )
+        .await
+        .unwrap();
+        configured(&svc).await;
+        set_enabled(&svc, true).await.unwrap();
+        assert_eq!(view_after_sync(&reg, &svc).await["connected"], true);
+        let before = all_audit(&pool, "signature_revoked").await.len();
+
+        // requireSignature off: a revoked key still stops it, audited once per package and key.
+        let rev = service(
+            &pool,
+            policy(ws.path(), false, trusted(), vec![acme.id.clone()]),
+            &reg,
+            &vault,
+        );
+        let view = rev.package_view(NAME).await.unwrap();
+        assert_eq!(
+            (
+                view["signedBy"].clone(),
+                view["signature"]["status"].clone(),
+                view["signature"]["publisher"].clone()
+            ),
+            (Value::Null, json!("revoked"), json!("Acme"))
+        );
+        let view = view_after_sync(&reg, &rev).await;
+        assert_eq!(view["connected"], false);
+        let problem = view["problem"].as_str().unwrap();
+        assert!(
+            problem.contains("revoked key") && problem.contains("does not start"),
+            "{problem}"
+        );
+        reg.sync_with(&rev).await.unwrap();
+        assert!(
+            reg.call(&rev, SERVER, "echo", &json!({ "text": "x" }), None)
+                .await
+                .is_err()
+        );
+        let revoked_rows = all_audit(&pool, "signature_revoked").await;
+        assert_eq!(revoked_rows.len(), before + 1);
+        assert_eq!(revoked_rows.last().unwrap()["keyId"], acme.id.as_str());
+        assert_eq!(revoked_rows.last().unwrap()["publisher"], "Acme");
+
+        // Enabling and approving are refused the same way.
+        set_enabled(&rev, false).await.unwrap();
+        let e = set_enabled(&rev, true).await.unwrap_err();
+        assert_eq!(e.code, "incomplete");
+        assert!(e.message.contains("revoked key"), "{}", e.message);
+        let hash = view["contentHash"].clone();
+        let e = rev
+            .configure(
+                NAME,
+                &Change {
+                    approve_content: Some(hash),
+                    ..Change::default()
+                },
+                ACTOR,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "incomplete");
+        assert!(e.message.contains("revoked key"), "{}", e.message);
+
+        // Expired is advice without requireSignature: it runs, and the view says so.
+        let exp = service(
+            &pool,
+            policy(ws.path(), false, expired(), vec![]),
+            &reg,
+            &vault,
+        );
+        set_enabled(&exp, true).await.unwrap();
+        let view = view_after_sync(&reg, &exp).await;
+        assert_eq!(
+            (
+                view["connected"].clone(),
+                view["signature"]["status"].clone()
+            ),
+            (json!(true), json!("expired"))
+        );
+        // With requireSignature it stops.
+        let strict = service(
+            &pool,
+            policy(ws.path(), true, expired(), vec![]),
+            &reg,
+            &vault,
+        );
+        let view = view_after_sync(&reg, &strict).await;
+        assert_eq!(view["connected"], false);
+        let problem = view["problem"].as_str().unwrap();
+        assert!(
+            problem.contains("expired key") && problem.contains("requireSignature"),
+            "{problem}"
+        );
+        pool.close().await;
+        drop(pg);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn upgrades_are_bound_to_listing_signer_and_version() {
+        let pg = Pg::start();
+        let pool = migrated(&pg.url).await;
+        let ws = tempfile::tempdir().unwrap();
+        let vault = MemVault::default();
+        let reg = registry(None, None);
+        let (acme, stranger) = (key(), key());
+        let served = Served::default();
+        let svc = service(
+            &pool,
+            policy(
+                ws.path(),
+                false,
+                vec![publisher("Acme", &acme), publisher("Stranger", &stranger)],
+                vec![],
+            ),
+            &reg,
+            &vault,
+        );
+
+        // A registry entry is bound to the name and version it lists.
+        let url = "https://plugins.example.com/echo.tgz";
+        serve(&served, url, None, Some(&acme));
+        let e = refused(
+            &svc,
+            &served,
+            url,
+            &UrlInstall {
+                name: Some("finapi".into()),
+                version: Some("1.0.0".into()),
+                ..UrlInstall::default()
+            },
+        )
+        .await;
+        assert_eq!(e.code, "invalid");
+        assert!(
+            e.message
+                .contains("\"echo-plugin\", not the expected \"finapi\""),
+            "{}",
+            e.message
+        );
+        let e = refused(
+            &svc,
+            &served,
+            url,
+            &UrlInstall {
+                name: Some(NAME.into()),
+                version: Some("9.9.9".into()),
+                ..UrlInstall::default()
+            },
+        )
+        .await;
+        assert!(
+            e.message.contains("version 1.0.0, not the expected 9.9.9"),
+            "{}",
+            e.message
+        );
+        nothing_left(&svc).await;
+        install_from_url(
+            &svc,
+            &served,
+            url,
+            ACTOR,
+            &UrlInstall {
+                name: Some(NAME.into()),
+                version: Some("1.0.0".into()),
+                ..UrlInstall::default()
+            },
+        )
+        .await
+        .unwrap();
+        configured(&svc).await;
+        set_enabled(&svc, true).await.unwrap();
+        assert_eq!(view_after_sync(&reg, &svc).await["connected"], true);
+
+        // A refused upgrade (unsigned, junk) leaves the enabled package enabled and running.
+        serve(
+            &served,
+            "https://plugins.example.com/unsigned.tgz",
+            Some("1.5.0"),
+            None,
+        );
+        served.files.lock().unwrap().insert(
+            "https://plugins.example.com/junk.tgz".into(),
+            b"not a tarball".to_vec(),
+        );
+        for u in [
+            "https://plugins.example.com/unsigned.tgz",
+            "https://plugins.example.com/junk.tgz",
+        ] {
+            let e = refused(
+                &svc,
+                &served,
+                u,
+                &UrlInstall {
+                    upgrade: true,
+                    ..UrlInstall::default()
+                },
+            )
+            .await;
+            assert_eq!(e.code, "invalid", "{u}");
+            let view = view_after_sync(&reg, &svc).await;
+            assert_eq!(
+                (
+                    view["version"].clone(),
+                    view["enabled"].clone(),
+                    view["connected"].clone(),
+                    view["problem"].clone()
+                ),
+                (json!("1.0.0"), json!(true), json!(true), Value::Null),
+                "{u}"
+            );
+        }
+
+        // By another key: needs allowSignerChange; refused before anything was touched.
+        serve(
+            &served,
+            "https://plugins.example.com/echo-1.1.0.tgz",
+            Some("1.1.0"),
+            Some(&stranger),
+        );
+        let e = refused(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo-1.1.0.tgz",
+            &UrlInstall {
+                upgrade: true,
+                ..UrlInstall::default()
+            },
+        )
+        .await;
+        assert_eq!(e.code, "conflict");
+        assert!(
+            e.message
+                .contains("signed by Acme, this upgrade by Stranger")
+                && e.message.contains("allowSignerChange"),
+            "{}",
+            e.message
+        );
+        let view = view_after_sync(&reg, &svc).await;
+        assert_eq!(
+            (
+                view["version"].clone(),
+                view["enabled"].clone(),
+                view["connected"].clone()
+            ),
+            (json!("1.0.0"), json!(true), json!(true))
+        );
+        // Unsigned from a directory after a signed version: a signer change too.
+        let dir = fixture(Some("1.2.0"), None);
+        let e = svc
+            .install_from_directory(
+                dir.path(),
+                ACTOR,
+                &InstallOptions {
+                    upgrade: true,
+                    ..InstallOptions::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "conflict");
+        assert!(
+            e.message.contains("not signed by a trusted publisher"),
+            "{}",
+            e.message
+        );
+        let (row, _) = install_from_url(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo-1.1.0.tgz",
+            ACTOR,
+            &UrlInstall {
+                upgrade: true,
+                allow_signer_change: true,
+                ..UrlInstall::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (row.version.as_str(), row.signed_by.as_deref()),
+            ("1.1.0", Some("Stranger"))
+        );
+        let upgraded = all_audit(&pool, "upgraded").await;
+        assert_eq!(
+            upgraded.last().unwrap()["signerChange"],
+            json!({ "from": "Acme", "to": "Stranger", "fromKeyId": acme.id, "toKeyId": stranger.id })
+        );
+        assert_eq!(svc.package_view(NAME).await.unwrap()["enabled"], false);
+        // Same key again: no override needed.
+        serve(
+            &served,
+            "https://plugins.example.com/echo-1.1.1.tgz",
+            Some("1.1.1"),
+            Some(&stranger),
+        );
+        let (row, _) = install_from_url(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo-1.1.1.tgz",
+            ACTOR,
+            &UrlInstall {
+                upgrade: true,
+                ..UrlInstall::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(row.version, "1.1.1");
+
+        // A lower version needs allowDowngrade (audited).
+        serve(
+            &served,
+            "https://plugins.example.com/echo-2.0.0.tgz",
+            Some("2.0.0"),
+            Some(&stranger),
+        );
+        install_from_url(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo-2.0.0.tgz",
+            ACTOR,
+            &UrlInstall {
+                upgrade: true,
+                ..UrlInstall::default()
+            },
+        )
+        .await
+        .unwrap();
+        serve(
+            &served,
+            "https://plugins.example.com/echo-rc.tgz",
+            Some("2.0.0-rc.1"),
+            Some(&stranger),
+        );
+        let e = refused(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo-rc.tgz",
+            &UrlInstall {
+                upgrade: true,
+                ..UrlInstall::default()
+            },
+        )
+        .await;
+        assert_eq!(e.code, "conflict");
+        assert!(
+            e.message.contains("older than the installed 2.0.0")
+                && e.message.contains("allowDowngrade"),
+            "{}",
+            e.message
+        );
+        let (row, _) = install_from_url(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo-rc.tgz",
+            ACTOR,
+            &UrlInstall {
+                upgrade: true,
+                allow_downgrade: true,
+                ..UrlInstall::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(row.version, "2.0.0-rc.1");
+        let last = all_audit(&pool, "upgraded").await.pop().unwrap();
+        assert_eq!(
+            (last["downgrade"].clone(), last["from"].clone()),
+            (json!(true), json!("2.0.0"))
+        );
+        pool.close().await;
+        drop(pg);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_disabled_package_whose_files_changed_shows_and_takes_the_actual_hash() {
+        let pg = Pg::start();
+        let pool = migrated(&pg.url).await;
+        let ws = tempfile::tempdir().unwrap();
+        let vault = MemVault::default();
+        let reg = registry(None, None);
+        let acme = key();
+        let served = Served::default();
+        let svc = service(
+            &pool,
+            policy(ws.path(), false, vec![publisher("Acme", &acme)], vec![]),
+            &reg,
+            &vault,
+        );
+        serve(
+            &served,
+            "https://plugins.example.com/echo.tgz",
+            None,
+            Some(&acme),
+        );
+        install_from_url(
+            &svc,
+            &served,
+            "https://plugins.example.com/echo.tgz",
+            ACTOR,
+            &UrlInstall::default(),
+        )
+        .await
+        .unwrap();
+        configured(&svc).await;
+        let before = svc.package_view(NAME).await.unwrap();
+        assert_eq!(
+            (before["problem"].clone(), before["actualHash"].clone()),
+            (Value::Null, Value::Null)
+        );
+
+        let script = svc.package_dir(NAME).join("server.mjs");
+        let mut text = std::fs::read_to_string(&script).unwrap();
+        text.push_str("\n// edited while disabled\n");
+        std::fs::write(&script, text).unwrap();
+        let view = svc.package_view(NAME).await.unwrap();
+        assert!(
+            view["problem"].as_str().unwrap().contains("hash mismatch"),
+            "{view}"
+        );
+        let actual = view["actualHash"].as_str().unwrap().to_owned();
+        assert!(
+            octipus_plugins::integrity::is_content_hash(&actual),
+            "{actual}"
+        );
+        assert_ne!(view["actualHash"], view["contentHash"]);
+        let e = set_enabled(&svc, true).await.unwrap_err();
+        assert_eq!(e.code, "incomplete");
+        assert_eq!(e.details["actualHash"], actual.as_str());
+
+        svc.configure(
+            NAME,
+            &Change {
+                approve_content: Some(json!(actual)),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+        .unwrap();
+        set_enabled(&svc, true).await.unwrap();
+        let after = view_after_sync(&reg, &svc).await;
+        assert_eq!(
+            (
+                after["contentHash"].clone(),
+                after["connected"].clone(),
+                after["actualHash"].clone()
+            ),
+            (json!(actual), json!(true), Value::Null)
+        );
+        pool.close().await;
+        drop(pg);
+    }
+}
