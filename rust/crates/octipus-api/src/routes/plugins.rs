@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -58,6 +58,71 @@ fn admin_scope_denied(principal: &Principal, scope: &str) -> Option<Reply> {
             json!({ "error": format!("This API token lacks the {scope} scope") }),
         )
     })
+}
+
+/// `pluginAdminDenied(ctx, scope)` with the cross-site check
+/// (src/api/plugin-route-guard.ts). `scope` is `api:read` or `api:admin`.
+/// A bearer request skips the cross-site check; a cookie-signed change needs
+/// this site's `Origin`/`Sec-Fetch-Site`.
+pub(crate) async fn plugin_admin_denied(
+    state: &AppState,
+    principal: &Principal,
+    method: &Method,
+    headers: &HeaderMap,
+    scope: &str,
+) -> Result<Option<Reply>, Failure> {
+    if let Some(r) = admin_scope_denied(principal, scope) {
+        return Ok(Some(r));
+    }
+    cross_site(state, method, headers).await
+}
+
+/// `pluginUserDenied(ctx, scope)`: signed in, the token's scope (`api:read`
+/// or `api:write`), then the cross-site check.
+#[allow(dead_code)] // used by the plugin page routes of this item
+pub(crate) async fn plugin_user_denied(
+    state: &AppState,
+    principal: &Principal,
+    method: &Method,
+    headers: &HeaderMap,
+    scope: &str,
+) -> Result<Option<Reply>, Failure> {
+    if !principal.is_authenticated() {
+        return Ok(Some(Reply::status(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Authentication required" }),
+        )));
+    }
+    let ok = principal.user.as_ref().is_some_and(|u| {
+        u.scopes.is_empty() || u.scopes.iter().any(|s| s == SCOPE_ADMIN || s == scope)
+    });
+    if !ok {
+        return Ok(Some(Reply::status(
+            StatusCode::FORBIDDEN,
+            json!({ "error": format!("This API token lacks the {scope} scope") }),
+        )));
+    }
+    cross_site(state, method, headers).await
+}
+
+/// `crossSiteDenied`: safe methods (`GET`, `HEAD`, `OPTIONS`) pass.
+async fn cross_site(
+    state: &AppState,
+    method: &Method,
+    headers: &HeaderMap,
+) -> Result<Option<Reply>, Failure> {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return Ok(None);
+    }
+    let settings = state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("native route without a database"))?
+        .settings()
+        .current()
+        .await
+        .ok_or_else(|| Failure::internal("settings unavailable"))?;
+    Ok(cross_site_denied(headers, &settings.cors_origins))
 }
 
 /// `crossSiteDenied` for a non-safe method: a change signed by the session
@@ -230,18 +295,9 @@ pub(crate) async fn reload(
     headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Reply, Failure> {
-    if let Some(r) = admin_scope_denied(&principal, SCOPE_ADMIN) {
-        return Ok(r);
-    }
-    let settings = state
-        .native
-        .as_ref()
-        .ok_or_else(|| Failure::internal("native route without a database"))?
-        .settings()
-        .current()
-        .await
-        .ok_or_else(|| Failure::internal("settings unavailable"))?;
-    if let Some(r) = cross_site_denied(&headers, &settings.cors_origins) {
+    if let Some(r) =
+        plugin_admin_denied(&state, &principal, &Method::POST, &headers, SCOPE_ADMIN).await?
+    {
         return Ok(r);
     }
     Ok(Reply::status(

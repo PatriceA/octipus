@@ -2674,6 +2674,7 @@ dependencies = [
  "octipus-db",
  "octipus-memory",
  "octipus-models",
+ "octipus-plugins",
  "octipus-rag",
  "octipus-security",
  "octipus-tools",

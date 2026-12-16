@@ -76,7 +76,7 @@ pub struct PluginPackageError {
 }
 
 impl PluginPackageError {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         let message = message.into();
         Self {
             code,

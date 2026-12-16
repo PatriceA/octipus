@@ -28,6 +28,7 @@ mod note_embed;
 pub mod notes_tool;
 pub mod oauth;
 pub mod pipeline;
+mod plugin_runtime;
 mod proxy;
 pub mod reminders;
 pub mod repo_graph;
@@ -184,6 +185,8 @@ pub struct AppState {
     /// The embedded cluster's scratch database, where `csv_query` runs
     /// (never the application database).
     scratch_dsn: Option<Secret>,
+    /// The plugin package runtime, built on first use ([`plugin_runtime`]).
+    plugin_runtime: tokio::sync::OnceCell<Arc<plugin_runtime::PluginRuntime>>,
 }
 
 impl AppState {
@@ -212,6 +215,7 @@ impl AppState {
             agents: std::sync::OnceLock::new(),
             bridge: Arc::default(),
             scratch_dsn: None,
+            plugin_runtime: tokio::sync::OnceCell::new(),
         })
     }
 
