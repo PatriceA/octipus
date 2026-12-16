@@ -26,9 +26,9 @@ use common::{Pg, repo_root};
 use octipus_plugins::contributions::{BindFuture, ContributionBinder, Disposer};
 use octipus_plugins::declarations::SandboxHost;
 use octipus_plugins::integrity::CONTENT_MISMATCH_PROBLEM;
-use octipus_plugins::registry::{PluginServers, RegistryConfig, server_id};
+use octipus_plugins::registry::{PluginServers, RegistryConfig, RegistryHost, server_id};
 use octipus_plugins::service::{
-    Change, HostState, InstallOptions, PluginConfig, PluginPackageError, PluginPackages,
+    Change, HostState, InstallOptions, NoHost, PluginConfig, PluginPackageError, PluginPackages,
     PluginVault, SIGNATURE_FILE_CHANGED_PROBLEM,
 };
 use octipus_plugins::testing::{FakeHost, Seen};
@@ -219,6 +219,14 @@ fn launcher() -> PathBuf {
     path
 }
 
+/// The service's host: the registry, with no marketplace trust.
+fn registry_host(reg: &Arc<PluginServers>) -> RegistryHost<NoHost> {
+    RegistryHost {
+        servers: reg.clone(),
+        trust: NoHost,
+    }
+}
+
 fn registry(host_api: Option<SocketAddr>, launcher: Option<PathBuf>) -> Arc<PluginServers> {
     registry_with(host_api, launcher, Arc::new(Binder::default()))
 }
@@ -327,7 +335,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
     let wasm_svc = PluginPackages::new(
         wasm_db.clone(),
         config(wasm_ws.path(), sandbox(true, Some("bwrap"))),
-        wasm_reg.clone(),
+        registry_host(&wasm_reg),
         &vault,
     );
     wasm_svc
@@ -349,7 +357,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
     let node_svc = PluginPackages::new(
         node_db.clone(),
         config(node_ws.path(), sandbox(true, Some("bwrap"))),
-        node_reg.clone(),
+        registry_host(&node_reg),
         &vault,
     );
     node_svc
@@ -498,6 +506,24 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
         )
         .await
         .unwrap();
+        // Before the owner's sync stops it, a call is already refused and
+        // reaches no host: the runner was built for the enabled row.
+        let before = host.seen().len();
+        let refused = reg
+            .call(
+                svc,
+                "plugin-reader",
+                "read_url",
+                &json!({ "url": "https://x.example.com" }),
+                Some(grant(&ALL)),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("reader is disabled"),
+            "{refused}"
+        );
+        assert_eq!(host.seen().len(), before);
         reg.sync_with(svc).await.unwrap();
         let state = &reg.servers()[0];
         assert!(
@@ -527,7 +553,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     let svc = PluginPackages::new(
         pool.clone(),
         config(ws.path(), sandbox(false, None)),
-        reg.clone(),
+        registry_host(&reg),
         &vault,
     );
     svc.install_from_directory(&echo, ACTOR, &InstallOptions::default())
@@ -591,10 +617,17 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     let env: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(env["region"], "eu");
     assert_eq!(env["token"], "tok-1");
+    // It runs from the copy verified against the approved hash, not the live directory.
+    let hash: String =
+        sqlx::query_scalar("SELECT content_hash FROM plugin_packages WHERE name = 'echo-plugin'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(
         env["cwd"],
         ws.path()
-            .join("plugin-packages/echo-plugin")
+            .join("plugin-snapshots/echo-plugin")
+            .join(hash.trim_start_matches("sha256:"))
             .to_string_lossy()
             .as_ref()
     );
@@ -657,7 +690,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     let required = PluginPackages::new(
         pool.clone(),
         config(ws.path(), sandbox(true, None)),
-        reg.clone(),
+        registry_host(&reg),
         &vault,
     );
     reg.sync_with(&required).await.unwrap();
@@ -680,10 +713,26 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     reg.sync_with(&svc).await.unwrap();
     assert!(reg.servers()[0].connected);
     let dir = ws.path().join("plugin-packages/echo-plugin");
+    // Within the call check's TTL, changed live files still cannot change
+    // what runs: the server runs from the copy verified at start.
+    let original = std::fs::read(dir.join("server.mjs")).unwrap();
+    std::fs::write(dir.join("server.mjs"), "process.exit(3);\n").unwrap();
+    let ran = reg
+        .call(
+            &svc,
+            "plugin-echo-plugin",
+            "echo",
+            &json!({ "text": "hi" }),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_ne!(ran["isError"], json!(true), "{ran}");
+    std::fs::write(dir.join("server.mjs"), original).unwrap();
     std::fs::write(dir.join("planted.mjs"), "// not approved").unwrap();
     // The service's change signal invalidates the call check before the owner
     // refreshes the tool list.
-    reg.sync().await;
+    registry_host(&reg).sync().await;
     assert!(reg.servers()[0].connected);
     let refused = reg
         .call(
@@ -773,7 +822,7 @@ async fn an_in_process_package_never_gets_a_server() {
     let svc = PluginPackages::new(
         pool.clone(),
         config(ws.path(), sandbox(true, Some("bwrap"))),
-        reg.clone(),
+        registry_host(&reg),
         &vault,
     );
     let inproc = repo_root().join("src/plugins/packages/fixtures/inproc-plugin");
@@ -818,7 +867,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
     let svc = PluginPackages::new(
         pool.clone(),
         config(ws.path(), sandbox(false, None)),
-        reg.clone(),
+        registry_host(&reg),
         &vault,
     );
     let contrib = repo_root().join("src/plugins/packages/fixtures/contrib-plugin");
@@ -863,7 +912,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
             format!("bind {pkg} event:document.failed:boom"),
         ]
     );
-    let (bound, problems) = reg.contribution_binding(pkg).unwrap();
+    let (bound, problems) = registry_host(&reg).contribution_binding(pkg).unwrap();
     assert_eq!(
         bound,
         [
@@ -927,7 +976,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
         ]
     );
     assert!(reg.prompt_sections("general").is_empty());
-    assert_eq!(reg.contribution_binding(pkg), None);
+    assert_eq!(registry_host(&reg).contribution_binding(pkg), None);
 
     // A command name taken: the rest binds, the problem is listed; the next sync tries again.
     *binder.taken.lock().unwrap() = true;
@@ -942,7 +991,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
     .await
     .unwrap();
     reg.sync_with(&svc).await.unwrap();
-    let (bound, problems) = reg.contribution_binding(pkg).unwrap();
+    let (bound, problems) = registry_host(&reg).contribution_binding(pkg).unwrap();
     assert!(!bound.contains(&"command:greet".to_owned()), "{bound:?}");
     assert_eq!(problems, ["commands: /greet is taken by another command"]);
     *binder.taken.lock().unwrap() = false;
@@ -957,7 +1006,13 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
         log.contains(&format!("bind {pkg} command:greet")),
         "{log:?}"
     );
-    assert!(reg.contribution_binding(pkg).unwrap().1.is_empty());
+    assert!(
+        registry_host(&reg)
+            .contribution_binding(pkg)
+            .unwrap()
+            .1
+            .is_empty()
+    );
 
     // Approved contributions that no longer match: nothing binds.
     sqlx::query("UPDATE plugin_packages SET approved_contributions_hash = 'sha256:0000' WHERE name = 'contrib-plugin'")
@@ -965,7 +1020,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
         .await
         .unwrap();
     reg.sync_with(&svc).await.unwrap();
-    let (bound, problems) = reg.contribution_binding(pkg).unwrap();
+    let (bound, problems) = registry_host(&reg).contribution_binding(pkg).unwrap();
     assert!(bound.is_empty());
     assert_eq!(
         problems,
@@ -991,7 +1046,7 @@ async fn roles_bind_only_while_the_installer_is_an_active_admin() {
     let svc = PluginPackages::new(
         pool.clone(),
         config(ws.path(), sandbox(false, None)),
-        reg.clone(),
+        registry_host(&reg),
         &vault,
     );
     let fixture = repo_root().join("src/plugins/packages/fixtures/role-plugin");
@@ -1025,7 +1080,7 @@ async fn roles_bind_only_while_the_installer_is_an_active_admin() {
     .await
     .unwrap();
     reg.sync_with(&svc).await.unwrap();
-    let (bound, problems) = reg.contribution_binding(&pkg).unwrap();
+    let (bound, problems) = registry_host(&reg).contribution_binding(&pkg).unwrap();
     assert!(!bound.iter().any(|k| k.starts_with("role:")), "{bound:?}");
     assert_eq!(
         problems,
@@ -1036,7 +1091,7 @@ async fn roles_bind_only_while_the_installer_is_an_active_admin() {
     // An active admin again: the next sync binds the roles.
     *binder.not_admin.lock().unwrap() = false;
     reg.sync_with(&svc).await.unwrap();
-    let (bound, problems) = reg.contribution_binding(&pkg).unwrap();
+    let (bound, problems) = registry_host(&reg).contribution_binding(&pkg).unwrap();
     assert!(problems.is_empty(), "{problems:?}");
     assert!(bound.iter().any(|k| k.starts_with("role:")), "{bound:?}");
     // Files changed since approval: no roles.
@@ -1066,7 +1121,7 @@ async fn roles_bind_only_while_the_installer_is_an_active_admin() {
         .await
         .unwrap();
     reg.sync_with(&svc).await.unwrap();
-    let (bound, problems) = reg.contribution_binding(&pkg).unwrap();
+    let (bound, problems) = registry_host(&reg).contribution_binding(&pkg).unwrap();
     assert!(!bound.iter().any(|k| k.starts_with("role:")), "{bound:?}");
     assert!(
         problems.contains(
@@ -1075,4 +1130,120 @@ async fn roles_bind_only_while_the_installer_is_an_active_admin() {
         ),
         "{problems:?}"
     );
+}
+
+/// The marketplace's trust reaches the start check through
+/// [`RegistryHost::trust`]: a package signed by a key the marketplace
+/// endorses starts, the same package without that provider does not, and a
+/// revocation stops calls before the next sync.
+#[tokio::test(flavor = "multi_thread")]
+async fn marketplace_trust_comes_from_the_registry_hosts_trust_provider() {
+    use octipus_plugins::service::Revocation;
+    use octipus_plugins::signing;
+    use octipus_plugins::trust::TrustedPublisher;
+
+    struct Market {
+        key: TrustedPublisher,
+        revoked: Arc<Mutex<Option<Revocation>>>,
+    }
+    impl HostState for Market {
+        async fn marketplace_publishers(
+            &self,
+        ) -> Result<Vec<TrustedPublisher>, PluginPackageError> {
+            Ok(vec![self.key.clone()])
+        }
+        async fn package_revocation(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<Revocation>, PluginPackageError> {
+            let revoked = self.revoked.lock().unwrap().clone();
+            Ok(revoked)
+        }
+    }
+
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let ws = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let vault = MemVault::default();
+    let dir = wasm_reader_dir(src.path());
+    let (private_pem, public_pem, _) = signing::generate_signing_key(None).unwrap();
+    let key = signing::read_private_key(&private_pem, None).unwrap();
+    signing::sign_package(&dir, &key).unwrap();
+
+    let revoked = Arc::new(Mutex::new(None));
+    let reg = registry(None, None);
+    let svc = PluginPackages::new(
+        pool.clone(),
+        config(ws.path(), sandbox(false, None)),
+        RegistryHost {
+            servers: reg.clone(),
+            trust: Market {
+                key: TrustedPublisher {
+                    name: "Octipus Marketplace".into(),
+                    public_key: public_pem,
+                    not_after: None,
+                    revoked: false,
+                },
+                revoked: revoked.clone(),
+            },
+        },
+        &vault,
+    );
+    svc.install_from_directory(
+        &dir,
+        ACTOR,
+        &InstallOptions {
+            origin: Some(json!({ "source": "marketplace" })),
+            ..InstallOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    svc.configure("reader", &enable_with_scopes(&ALL), ACTOR)
+        .await
+        .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    assert!(reg.servers()[0].connected, "{:?}", reg.servers()[0].problem);
+
+    // Without the trust provider no marketplace key is known: it does not start.
+    let bare = PluginPackages::new(
+        pool.clone(),
+        config(ws.path(), sandbox(false, None)),
+        registry_host(&reg),
+        &vault,
+    );
+    reg.sync_with(&bare).await.unwrap();
+    let problem = reg.servers()[0].problem.clone().unwrap_or_default();
+    assert!(problem.contains("keys.json endorses"), "{problem}");
+    reg.sync_with(&svc).await.unwrap();
+    assert!(reg.servers()[0].connected, "{:?}", reg.servers()[0].problem);
+
+    // Revoked by the marketplace: the change signal makes the next call check again.
+    *revoked.lock().unwrap() = Some(Revocation {
+        reason: "compromised".into(),
+        since: "2026-12-16T00:00:00.000Z".into(),
+    });
+    registry_host(&reg).sync().await;
+    let refused = reg
+        .call(
+            &svc,
+            "plugin-reader",
+            "read_url",
+            &json!({ "url": "https://x.example.com" }),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("is revoked by the marketplace (compromised)"),
+        "{refused}"
+    );
+    reg.sync_with(&svc).await.unwrap();
+    assert!(!reg.servers()[0].connected);
+    pool.close().await;
+    drop(pg);
 }

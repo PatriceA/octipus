@@ -78,6 +78,12 @@ pub struct ProxyOptions {
     pub is_private: fn(IpAddr) -> bool,
 }
 
+impl std::fmt::Debug for ProxyOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyOptions").finish_non_exhaustive()
+    }
+}
+
 /// What a plugin package's proxy lets through (`label`, `allowed`, `hostApi`).
 #[derive(Debug, Clone)]
 pub struct PluginEgress {
@@ -693,7 +699,8 @@ fn strip_hop_by_hop(headers: &HeaderMap) -> HeaderMap {
 }
 
 /// `policyRefusal`'s text, or `None` when the policy allows.
-fn policy_refusal(
+#[must_use]
+pub fn policy_refusal(
     options: &ProxyOptions,
     host: &str,
     port: u16,
@@ -710,7 +717,10 @@ fn policy_refusal(
 
 /// `vet`: resolve once, refuse private addresses, judge again; the address
 /// to connect to or `(status, message)`.
-async fn vet(
+///
+/// # Errors
+/// The host does not resolve, or resolves to a private address.
+pub async fn vet(
     options: &ProxyOptions,
     host: &str,
     port: u16,

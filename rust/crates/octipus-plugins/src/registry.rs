@@ -19,17 +19,20 @@
 //! [`HostState`] (`connected`, the server problem).
 //!
 //! Both runtimes start one process or instance per exchange, so a call runs
-//! the start check again (cached for [`RUN_CHECK_TTL`], `packageRunProblem`)
-//! and only the bytes approved run.
+//! the start check again (cached for [`RUN_CHECK_TTL`], `packageRunProblem`).
+//! What runs is a copy of the package taken at start and checked against
+//! its approved content hash ([`PluginPackages::snapshot_root`]), never the
+//! live package directory; and a call runs only while the package's row is
+//! enabled and unchanged since its server started (any write to it asks for
+//! a sync, which starts it again).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
-use sha2::{Digest as _, Sha256};
 use tokio::sync::Notify;
 
 use octipus_tools::egress_proxy::{PluginEgress, ProxyOptions};
@@ -37,8 +40,11 @@ use octipus_tools::shell::sandbox::SandboxMode;
 
 use crate::PluginError;
 use crate::contributions::{ContributionBinder, ContributionBindings};
+use crate::integrity::{CONTENT_MISMATCH_PROBLEM, hash_package_content};
+use crate::pack::SIGNATURE_FILE;
 use crate::package::{Launch, LaunchEgress};
-use crate::service::{HostState, PluginPackages, PluginVault, ServerSpec};
+use crate::service::{HostState, PluginPackages, PluginVault, Res, Revocation, ServerSpec};
+use crate::trust::TrustedPublisher;
 use crate::wasm::{Grants, Limits, WasmPlugin, WasmRuntime};
 
 /// Server ids starting with this belong to plugin packages (`PLUGIN_SERVER_PREFIX`).
@@ -112,13 +118,15 @@ enum Runner {
     Wasm {
         plugin: Arc<WasmPlugin>,
         grants: Grants,
-        /// sha256 of the component, so an approved change is compiled again.
+        /// The approved content hash it was compiled from.
         digest: String,
     },
 }
 
 struct Entry {
     spec: ServerSpec,
+    /// The row's revision (`xmin`) the runner was built from.
+    revision: String,
     runner: Option<Arc<Runner>>,
     connected: bool,
     problem: Option<String>,
@@ -183,23 +191,23 @@ impl PluginServers {
         let mut next = HashMap::new();
         for row in rows.iter().cloned() {
             let id = server_id(&row.name);
-            let spec = match svc.server_spec(&row).await {
-                Ok(Some(spec)) => spec,
-                Ok(None) => continue, // in-process: no server
-                Err(e) => {
-                    tracing::error!(pkg = %row.name, err = %e, "Plugin package could not be prepared; it keeps its current configuration");
+            match self.start(svc, row).await {
+                Ok(Some(entry)) => {
+                    next.insert(id, entry);
+                }
+                Ok(None) => {} // in-process: no server
+                Err((name, e)) => {
+                    tracing::error!(pkg = %name, err = %e, "Plugin package could not be prepared; it keeps its current configuration");
                     let problem = Some(format!("Could not prepare the server: {e}"));
                     if let Some(mut old) = lock(&self.entries).remove(&id) {
                         old.problem = problem;
                         next.insert(id, old);
                     }
-                    continue;
                 }
-            };
-            let entry = self.start(svc, spec).await;
-            next.insert(id, entry);
+            }
         }
         *lock(&self.entries) = next;
+        prune_snapshots(&svc.snapshot_root(), &rows);
         // Commands, schedules, events, prompt, context and roles follow.
         self.contributions
             .apply(&rows, &|name| svc.package_dir(name), &*self.cfg.binder)
@@ -213,41 +221,84 @@ impl PluginServers {
         self.contributions.prompt_sections(role)
     }
 
-    /// Check and start one server; its entry.
+    /// Check and start one server; its entry, `None` for an `in-process`
+    /// package, or the package and why its server could not be prepared.
+    ///
+    /// The spec is built from the row as read after the start check (which
+    /// may pin its hash), so the runner, its revision and its copy all
+    /// describe the same approved state.
     async fn start<H: HostState, V: PluginVault>(
         &self,
         svc: &PluginPackages<H, V>,
-        spec: ServerSpec,
-    ) -> Entry {
+        row: crate::service::PackageRow,
+    ) -> Result<Option<Entry>, (String, crate::service::PluginPackageError)> {
+        let name = row.name.clone();
+        let fail = |e| (name.clone(), e);
+        let Some(spec) = svc.server_spec(&row).await.map_err(fail)? else {
+            return Ok(None);
+        };
         let mut entry = Entry {
             spec,
+            revision: row.revision.clone(),
             runner: None,
             connected: false,
             problem: None,
             tools: Vec::new(),
         };
         if !entry.spec.enabled {
-            return entry;
+            return Ok(Some(entry));
         }
-        let name = entry.spec.package.clone();
         match svc.check_before_start(&name).await {
             Ok(None) => {}
             Ok(Some(problem)) => {
                 entry.problem = Some(problem);
-                return entry;
+                return Ok(Some(entry));
             }
             Err(e) => {
                 entry.problem = Some(format!("Could not check the package: {e}"));
-                return entry;
+                return Ok(Some(entry));
+            }
+        }
+        // The row as it is now: the check may have pinned its hash.
+        let row = match svc.find_row(&name).await.map_err(fail)? {
+            Some(r) if r.enabled => r,
+            _ => {
+                entry.problem = Some(format!(
+                    "{name} changed while it started; it starts on the next sync"
+                ));
+                return Ok(Some(entry));
+            }
+        };
+        let Some(spec) = svc.server_spec(&row).await.map_err(fail)? else {
+            return Ok(None);
+        };
+        entry.spec = spec;
+        entry.revision = row.revision.clone();
+        let Some(hash) = row.content_hash.clone() else {
+            entry.problem = Some(format!("{name} has no approved content hash"));
+            return Ok(Some(entry));
+        };
+        match snapshot(
+            &entry.spec.dir,
+            &svc.snapshot_root().join(&name),
+            &name,
+            &row.version,
+            &hash,
+        ) {
+            Ok(dir) => entry.spec.dir = dir,
+            Err(problem) => {
+                tracing::warn!(pkg = %name, %problem, "Plugin package copy could not be verified; not started");
+                entry.problem = Some(problem);
+                return Ok(Some(entry));
             }
         }
         lock(&self.checked).insert(name.clone(), (None, Instant::now()));
-        let runner = match self.runner(&entry.spec) {
+        let runner = match self.runner(&entry.spec, &hash) {
             Ok(r) => Arc::new(r),
             Err(e) => {
                 tracing::warn!(pkg = %name, err = %e, "Plugin package server could not be prepared");
                 entry.problem = Some(e.to_string());
-                return entry;
+                return Ok(Some(entry));
             }
         };
         let listed = match &*runner {
@@ -267,48 +318,48 @@ impl PluginServers {
                 entry.problem = Some(format!("Could not start the server: {e}"));
             }
         }
-        entry
+        Ok(Some(entry))
     }
 
-    /// How a spec runs here.
-    fn runner(&self, spec: &ServerSpec) -> Result<Runner, PluginError> {
+    /// How a spec runs here; `hash` is the approved content its copy holds.
+    fn runner(&self, spec: &ServerSpec, hash: &str) -> Result<Runner, PluginError> {
         let host_api = (!spec.host_scopes.is_empty())
             .then_some(self.cfg.host_api)
             .flatten();
         if spec.runtime == "wasm" {
-            self.wasm_runner(spec, host_api)
+            self.wasm_runner(spec, host_api, hash)
         } else {
             Self::package_runner(&self.cfg, spec, host_api)
         }
     }
 
-    /// A `wasm` server: the component compiled once per content.
+    /// A `wasm` server: the component compiled once per approved content.
     fn wasm_runner(
         &self,
         spec: &ServerSpec,
         host_api: Option<SocketAddr>,
+        hash: &str,
     ) -> Result<Runner, PluginError> {
         let entry = spec
             .manifest
             .get("entry")
             .and_then(Value::as_str)
             .ok_or_else(|| PluginError::Manifest("entry is required".into()))?;
-        let bytes = std::fs::read(spec.dir.join(entry))
-            .map_err(|e| PluginError::Load(format!("{entry}: {e}")))?;
-        let digest = hex(&Sha256::digest(&bytes));
         let id = server_id(&spec.package);
-        // An unchanged component is not compiled again.
+        // Unchanged content (the same copy) is not compiled again.
         let cached = lock(&self.entries).get(&id).and_then(|e| {
             e.runner.as_ref().and_then(|r| match &**r {
                 Runner::Wasm {
                     plugin, digest: d, ..
-                } if *d == digest => Some(Arc::clone(plugin)),
+                } if d == hash => Some(Arc::clone(plugin)),
                 _ => None,
             })
         });
         let plugin = if let Some(p) = cached {
             p
         } else {
+            let bytes = std::fs::read(spec.dir.join(entry))
+                .map_err(|e| PluginError::Load(format!("{entry}: {e}")))?;
             // The manifest rules first (as `WasmRuntime::load`), then these bytes.
             let problems = octipus_core::plugin_runtime::runtime_problems(&spec.manifest);
             if !problems.is_empty() {
@@ -332,8 +383,9 @@ impl PluginServers {
                 data_dir: Some(spec.data_dir.clone()),
                 env,
                 label: Some(spec.package.clone()),
+                egress: Some(self.cfg.proxy.clone()),
             },
-            digest,
+            digest: hash.to_owned(),
         })
     }
 
@@ -435,7 +487,7 @@ impl PluginServers {
         arguments: &Value,
         host: Option<Map<String, Value>>,
     ) -> Result<Value, PluginError> {
-        let (runner, package) = {
+        let (runner, package, revision) = {
             let entries = lock(&self.entries);
             let e = entries
                 .get(id)
@@ -455,8 +507,25 @@ impl PluginServers {
                     e.spec.package
                 )));
             }
-            (runner, e.spec.package.clone())
+            (runner, e.spec.package.clone(), e.revision.clone())
         };
+        // Disabled, upgraded or reconfigured since it started: the sync that
+        // write asked for has not run yet, so this runner is stale.
+        match svc
+            .find_row(&package)
+            .await
+            .map_err(|e| PluginError::Load(format!("Could not check the package: {e}")))?
+        {
+            Some(row) if row.enabled && row.revision == revision => {}
+            Some(row) if !row.enabled => {
+                return Err(PluginError::Load(format!("{package} is disabled")));
+            }
+            _ => {
+                return Err(PluginError::Load(format!(
+                    "{package} changed since its server started; it runs again after the next sync"
+                )));
+            }
+        }
         if let Some(problem) = self.run_problem(svc, &package).await {
             return Err(PluginError::Load(problem));
         }
@@ -538,40 +607,145 @@ fn set_last(env: &mut Vec<(String, String)>, key: &str, value: String) {
     env.push((key.to_owned(), value));
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+/// The copy of a package its server runs from: its files (never the
+/// signature file, links or special files) copied to `root/<hash>` and
+/// checked against the approved `hash`. A change to the live directory then
+/// cannot change what runs; the start check refuses it at the next call.
+fn snapshot(
+    src: &Path,
+    root: &Path,
+    name: &str,
+    version: &str,
+    hash: &str,
+) -> Result<PathBuf, String> {
+    let dest = root.join(hash.trim_start_matches("sha256:"));
+    let hashed = |dir: &Path| hash_package_content(dir, name, version, false).ok();
+    if dest.is_dir() && hashed(&dest).as_deref() == Some(hash) {
+        return Ok(dest);
+    }
+    let io = |e: std::io::Error| format!("Could not copy the package to run it: {e}");
+    std::fs::create_dir_all(root).map_err(io)?;
+    let tmp = tempfile::Builder::new()
+        .prefix(".copy-")
+        .tempdir_in(root)
+        .map_err(io)?;
+    copy_files(src, tmp.path()).map_err(io)?;
+    if hashed(tmp.path()).as_deref() != Some(hash) {
+        return Err(CONTENT_MISMATCH_PROBLEM.to_owned());
+    }
+    if dest.exists() {
+        std::fs::remove_dir_all(&dest).map_err(io)?;
+    }
+    std::fs::rename(tmp.keep(), &dest).map_err(io)?;
+    // Copies of earlier content of this package are not run any more.
+    // ponytail: a call still running on the old copy loses its files; keep the previous copy if that shows up.
+    if let Ok(read) = std::fs::read_dir(root) {
+        for item in read.flatten() {
+            if item.path() != dest {
+                let _ = std::fs::remove_dir_all(item.path());
+            }
+        }
+    }
+    Ok(dest)
 }
 
-/// The registry is what runs packages for the service: its connected and
-/// problem state feed the package views; a change asks for a sync.
-impl HostState for Arc<PluginServers> {
+/// Copy the regular files and directories under `src` (links and special
+/// files are refused, as install refuses them).
+fn copy_files(src: &Path, dst: &Path) -> std::io::Result<()> {
+    for item in std::fs::read_dir(src)? {
+        let item = item?;
+        let kind = std::fs::symlink_metadata(item.path())?.file_type();
+        let to = dst.join(item.file_name());
+        if kind.is_dir() {
+            std::fs::create_dir(&to)?;
+            copy_files(&item.path(), &to)?;
+        } else if kind.is_file() {
+            if src.join(SIGNATURE_FILE) != item.path() {
+                std::fs::copy(item.path(), &to)?;
+            }
+        } else {
+            return Err(std::io::Error::other(format!(
+                "{} is not a regular file",
+                item.path().display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Drop the copies of packages no longer installed.
+fn prune_snapshots(root: &Path, rows: &[crate::service::PackageRow]) {
+    let Ok(read) = std::fs::read_dir(root) else {
+        return;
+    };
+    for item in read.flatten() {
+        let name = item.file_name();
+        if !rows.iter().any(|r| name.to_str() == Some(r.name.as_str())) {
+            let _ = std::fs::remove_dir_all(item.path());
+        }
+    }
+}
+
+/// The host a [`PluginPackages`] runs with once the registry runs its
+/// packages: connected and problem state, bound contributions and the sync
+/// signal come from `servers`; the marketplace's trust (signing keys,
+/// revocations) and the contributions' last runs from `trust`, the
+/// marketplace state the host already keeps. Without `trust` a marketplace
+/// package would be checked against no publisher at all.
+pub struct RegistryHost<T> {
+    pub servers: Arc<PluginServers>,
+    pub trust: T,
+}
+
+impl<T: HostState> HostState for RegistryHost<T> {
     fn server_problem(&self, name: &str) -> Option<String> {
-        lock(&self.entries)
+        lock(&self.servers.entries)
             .get(&server_id(name))
             .and_then(|e| e.problem.clone())
     }
 
     fn connected(&self, name: &str) -> bool {
-        lock(&self.entries)
+        lock(&self.servers.entries)
             .get(&server_id(name))
             .is_some_and(|e| e.connected)
     }
 
     fn contribution_binding(&self, name: &str) -> Option<(Vec<String>, Vec<String>)> {
-        self.contributions.binding(name)
+        self.servers.contributions.binding(name)
+    }
+
+    fn last_runs(&self, name: &str) -> Map<String, Value> {
+        self.trust.last_runs(name)
     }
 
     fn bound_prompt_chars(&self, name: &str) -> Option<usize> {
-        self.contributions.bound_prompt_chars(name)
+        self.servers.contributions.bound_prompt_chars(name)
+    }
+
+    fn package_revocation(
+        &self,
+        name: &str,
+        version: &str,
+    ) -> impl Future<Output = Res<Option<Revocation>>> + Send {
+        self.trust.package_revocation(name, version)
+    }
+
+    fn key_revocation(&self, key_id: &str) -> impl Future<Output = Res<Option<Revocation>>> + Send {
+        self.trust.key_revocation(key_id)
+    }
+
+    fn revoked_key_ids(&self) -> impl Future<Output = Res<Vec<String>>> + Send {
+        self.trust.revoked_key_ids()
+    }
+
+    fn marketplace_publishers(&self) -> impl Future<Output = Res<Vec<TrustedPublisher>>> + Send {
+        self.trust.marketplace_publishers()
     }
 
     async fn sync(&self) {
-        lock(&self.checked).clear();
-        self.changed.notify_one();
+        lock(&self.servers.checked).clear();
+        self.servers.changed.notify_one();
+        self.trust.sync().await;
     }
 }
 

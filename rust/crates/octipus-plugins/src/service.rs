@@ -91,7 +91,7 @@ impl From<sqlx::Error> for PluginPackageError {
     }
 }
 
-type Res<T> = Result<T, PluginPackageError>;
+pub(crate) type Res<T> = Result<T, PluginPackageError>;
 
 fn io(e: &std::io::Error) -> PluginPackageError {
     PluginPackageError::new("internal", e.to_string())
@@ -763,6 +763,12 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     #[must_use]
     pub fn plugins_root(&self) -> PathBuf {
         self.cfg.workspace_root.join("plugin-packages")
+    }
+
+    /// Where the registry keeps the verified copies its servers run from.
+    #[must_use]
+    pub fn snapshot_root(&self) -> PathBuf {
+        self.cfg.workspace_root.join("plugin-snapshots")
     }
 
     /// `packageDir`.

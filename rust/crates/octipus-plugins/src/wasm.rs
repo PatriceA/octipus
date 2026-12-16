@@ -18,7 +18,7 @@
 //! apply per call.
 // ponytail: one instance per exchange; a long-lived instance with per-call fuel top-up when a plugin needs warm in-memory state.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -35,7 +35,8 @@ use wasmtime_wasi_http::{
 };
 
 use octipus_tools::egress_proxy::{
-    EgressKey, host_allowed, host_api_headers, host_api_path_allowed,
+    EgressKey, ProxyOptions, host_allowed, host_api_headers, host_api_path_allowed, policy_refusal,
+    vet,
 };
 
 use crate::PluginError;
@@ -80,6 +81,9 @@ pub struct Grants {
     /// valid while the call runs (`x-octipus-plugin-egress`, as the egress
     /// proxy stamps a `package` server's); `None`: not stamped.
     pub label: Option<String>,
+    /// The operator's egress policy and resolver for declared hosts; `None`:
+    /// no policy, the system resolver, [`is_private_ip`].
+    pub egress: Option<ProxyOptions>,
 }
 
 /// The engine every wasm plugin runs on: compiled once, shared.
@@ -210,6 +214,13 @@ impl WasmPlugin {
                 stamp: stamp
                     .as_ref()
                     .map(|k| (k.label().to_owned(), k.key().to_owned())),
+                egress: grants.egress.clone().unwrap_or_else(|| ProxyOptions {
+                    decide: std::sync::Arc::new(|_| None),
+                    resolve: std::sync::Arc::new(|name: String| {
+                        Box::pin(octipus_models::ssrf::system_resolve(name))
+                    }),
+                    is_private: is_private_ip,
+                }),
             },
         };
         let mut store = Store::new(&self.engine, state);
@@ -334,6 +345,8 @@ struct EgressPolicy {
     network: Vec<String>,
     /// The package label and the session's stamp secret.
     stamp: Option<(String, String)>,
+    /// The operator's policy and resolver, for declared hosts.
+    egress: ProxyOptions,
 }
 
 impl EgressPolicy {
@@ -429,31 +442,91 @@ impl WasiHttpHooks for EgressPolicy {
                 class = None;
             }
         }
-        let host = split_authority(&authority).0.to_owned();
+        let host = split_authority(&authority).0.to_ascii_lowercase();
         let port = uri
             .port_u16()
             .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        let egress = self.egress.clone();
         Box::new(async move {
             let Some(host_api) = class else {
                 return Err(HttpError::HttpRequestDenied);
             };
-            if !host_api {
-                // ponytail: checked at lookup, the connection resolves again (DNS rebinding window); pin the vetted address in a custom connector to close it.
-                let addrs: Vec<_> = tokio::net::lookup_host((host.as_str(), port))
-                    .await
-                    .map_err(|_| HttpError::DnsError {
-                        rcode: Some("address not available".into()),
-                        info_code: None,
-                    })?
-                    .collect();
-                if addrs.is_empty() || addrs.iter().any(|a| is_private_ip(a.ip())) {
-                    return Err(HttpError::HttpRequestDenied);
-                }
+            if host_api {
+                // Octipus itself, by the address it was granted as.
+                let (res, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
+                return Ok((res.map(BodyExt::boxed_unsync), Box::new(io) as IoFuture));
             }
-            let (res, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
-            Ok((res.map(BodyExt::boxed_unsync), Box::new(io) as IoFuture))
+            // A declared host: the operator's policy, then one resolution
+            // whose vetted address is the one connected to.
+            let judged = if scheme == "https" { "https" } else { "http" };
+            if let Some(refusal) = policy_refusal(&egress, &host, port, judged) {
+                tracing::warn!(%host, port, %refusal, "Plugin request refused by the egress policy");
+                return Err(HttpError::HttpRequestDenied);
+            }
+            let ip = vet(&egress, &host, port)
+                .await
+                .map_err(|(status, message)| {
+                    tracing::warn!(%host, port, %message, "Plugin request refused");
+                    if status == http::StatusCode::FORBIDDEN {
+                        HttpError::HttpRequestDenied
+                    } else {
+                        HttpError::DnsError {
+                            rcode: Some("address not available".into()),
+                            info_code: None,
+                        }
+                    }
+                })?;
+            let res = send_pinned(request, options, &host, SocketAddr::new(ip, port)).await?;
+            Ok((res, Box::new(async { Ok(()) }) as IoFuture))
         })
     }
+}
+
+/// Send `request` to `addr` only (no second resolution): TLS still checks
+/// the certificate against `host`, no redirect is followed, no proxy is used.
+// ponytail: one client per request; share one per session if plugins make many calls.
+async fn send_pinned(
+    request: http::Request<WasiBody>,
+    options: Option<RequestOptions>,
+    host: &str,
+    addr: SocketAddr,
+) -> Result<http::Response<WasiBody>, HttpError> {
+    let connect = options
+        .and_then(|o| o.connect_timeout)
+        .unwrap_or(Duration::from_mins(10));
+    let first_byte = options
+        .and_then(|o| o.first_byte_timeout)
+        .unwrap_or(Duration::from_mins(10));
+    let internal = |e: &dyn std::fmt::Display| HttpError::InternalError(Some(e.to_string()));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(host, addr)
+        .connect_timeout(connect)
+        .build()
+        .map_err(|e| internal(&e))?;
+    let (parts, body) = request.into_parts();
+    let body = body.collect().await?.to_bytes();
+    let sent = client
+        .request(parts.method, parts.uri.to_string())
+        .headers(parts.headers)
+        .body(body)
+        .send();
+    let res = tokio::time::timeout(first_byte, sent)
+        .await
+        .map_err(|_| HttpError::ConnectionReadTimeout)?
+        .map_err(|e| {
+            if e.is_connect() {
+                HttpError::ConnectionRefused
+            } else {
+                internal(&e)
+            }
+        })?;
+    let res: http::Response<reqwest::Body> = res.into();
+    Ok(res.map(|b| {
+        b.map_err(|e| HttpError::InternalError(Some(e.to_string())))
+            .boxed_unsync()
+    }))
 }
 
 /// The connection driver a sent request hands back.

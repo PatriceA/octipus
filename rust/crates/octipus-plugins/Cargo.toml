@@ -38,6 +38,8 @@ wasmtime-wasi = { version = "48.0.11", default-features = false, features = ["p2
 wasmtime-wasi-http = { version = "48.0.11", default-features = false, features = ["p2", "default-send-request"] }
 http.workspace = true
 http-body-util.workspace = true
+# Declared hosts of a wasm plugin are connected to by their vetted address.
+reqwest.workspace = true
 flate2 = "1"
 # The testing kit's fake host API.
 axum.workspace = true
