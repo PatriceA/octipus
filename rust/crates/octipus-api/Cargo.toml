@@ -45,6 +45,11 @@ serde_urlencoded.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 subtle.workspace = true
+# The web:read article extraction of the plugin host API (src/core/web-read).
+html5ever = "0.40"
+markup5ever_rcdom = "=0.40.1"
+# The pinned-certificate verifier of the host API's connection reads (connection-tls.ts).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 # The realtime transcription sockets of the live speech engines (wss).

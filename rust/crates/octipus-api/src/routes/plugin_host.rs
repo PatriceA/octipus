@@ -8,6 +8,7 @@
 
 mod authz;
 mod connections;
+mod credential_connections;
 mod documents;
 mod handlers;
 mod model;
@@ -15,6 +16,7 @@ mod notes;
 mod store;
 mod tasks;
 mod validate;
+mod web;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -746,5 +748,7 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
 
 #[cfg(test)]
 mod families_tests;
+#[cfg(test)]
+mod rc_tests;
 #[cfg(test)]
 mod tests;

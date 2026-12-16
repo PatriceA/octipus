@@ -5,11 +5,16 @@
 //! refusal, billed as `plugin:<name>` like the side question's
 //! [`KeyedProvider`] call.
 //!
+//! The user's spend budgets are checked as `checkSpend` checks them; a
+//! protected call (the module on, level 3-4 carried) on a remote lane is
+//! refused as `assertMayLeave` refuses it.
+//!
 //! Not native yet (the call fails as Node's `run` answers a throw, owner N1
-//! 67921d0e): a user with a spend budget (`checkSpend`'s period sums are
-//! not ported), an approved CLI lane (`allowCliTools`), and a remote lane
-//! for a call above protection level 1 (`withContentLevel`'s pseudonymized
-//! or local-only routing).
+//! 67921d0e): an approved CLI lane (`allowCliTools`: this backend has no
+//! one-shot CLI completion provider, only the CLI agent worker), and a remote
+//! lane at level 2 (3 with `protection.remoteAtLevel3`), which Node serves
+//! pseudonymized (C6c) and this backend has no pseudonymizer for; it never
+//! sends such a call in the clear.
 
 use axum::body::Bytes;
 use axum::http::StatusCode;
@@ -71,6 +76,18 @@ async fn setting(h: &Host, key: &str) -> Option<f64> {
         .and_then(Value::as_f64)
 }
 
+/// A boolean from the front's settings.
+async fn flag(h: &Host, key: &str) -> bool {
+    let Some(native) = h.state.native.as_ref() else {
+        return false;
+    };
+    native
+        .settings()
+        .current()
+        .await
+        .is_some_and(|s| s.service.get(key) == Some(&Value::Bool(true)))
+}
+
 async fn protection_on(h: &Host) -> bool {
     let Some(native) = h.state.native.as_ref() else {
         return false;
@@ -84,15 +101,168 @@ async fn protection_on(h: &Host) -> bool {
     crate::routes::tool_registry::modules_on(&listed).contains("protection")
 }
 
-/// Whether a spend budget of the user could refuse the call (personal scopes).
-async fn has_spend_budget(db: &PgPool, user: &str) -> Result<bool, Failure> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM spend_budgets WHERE user_id = $1::uuid
-           AND scope_kind NOT IN ('space', 'space_member'))",
-    )
+/// One budget `checkSpend` evaluates, with this period's spend.
+type BudgetRow = (
+    String,         // id
+    String,         // scope_kind
+    Option<String>, // scope_ref
+    String,         // period
+    String,         // limit_usd
+    f64,            // warn_ratio
+    bool,           // paused this period
+    bool,           // warned this period
+    f64,            // spent
+    String,         // resetsAt
+    Option<String>, // user_id (the notice's recipient)
+    Option<String>, // group channel label
+);
+
+/// `checkSpend({ userId, workspaceId, sessionId, funding: 'own', spaceId: null })`:
+/// the `SpendBudgetExceededError` message, or None. The user's own budgets
+/// that cover the call (user, the workspace's), then the session's group
+/// channel's. A budget at its limit is paused (once per period) and its
+/// owner told; one past `warn_ratio` warns once per period.
+// ponytail: spend is summed fresh per call where Node reuses a 30 s cache.
+#[allow(clippy::too_many_lines)] // checkSpend: pause, warn and their notices
+async fn check_spend(
+    db: &PgPool,
+    user: &str,
+    workspace: Option<&str>,
+    session: Option<&str>,
+) -> Result<Option<String>, Failure> {
+    if !crate::pipeline::workspace::is_uuid(user) {
+        return Ok(None);
+    }
+    let start = "CASE WHEN b.period = 'day' THEN date_trunc('day', now() AT TIME ZONE 'UTC')
+                  ELSE date_trunc('month', now() AT TIME ZONE 'UTC') END";
+    let rows: Vec<BudgetRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "WITH b AS (SELECT b.*, {start} AS start_utc FROM spend_budgets b
+            WHERE (b.user_id = $1::uuid AND (b.scope_kind = 'user'
+                    OR (b.scope_kind = 'workspace' AND $2::text IS NOT NULL AND b.scope_ref = lower($2))))
+               OR (b.scope_kind = 'group_channel' AND $3::text IS NOT NULL
+                   AND b.scope_ref = (SELECT s.group_channel_id::text FROM sessions s WHERE s.id::text = $3)))
+         SELECT b.id::text, b.scope_kind, b.scope_ref, b.period, b.limit_usd::text, b.warn_ratio::float8,
+           COALESCE(b.paused_at >= b.start_utc AT TIME ZONE 'UTC', false),
+           COALESCE(b.warned_at >= b.start_utc AT TIME ZONE 'UTC', false),
+           sp.total,
+           to_char(b.start_utc + CASE WHEN b.period = 'day' THEN interval '1 day' ELSE interval '1 month' END,
+             'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+           b.user_id::text,
+           (SELECT COALESCE(g.label, g.channel_id) FROM group_channels g WHERE g.id::text = b.scope_ref)
+         FROM b, LATERAL (
+           SELECT COALESCE(SUM(c.total_cost), 0)::float8 AS total
+           FROM cost_log c
+           LEFT JOIN agents a ON b.scope_kind = 'workspace' AND a.id = c.agent_id
+           LEFT JOIN sessions s ON b.scope_kind IN ('workspace', 'group_channel') AND s.id = c.session_id
+           WHERE c.created_at >= b.start_utc AT TIME ZONE 'UTC'
+             AND CASE b.scope_kind
+               WHEN 'group_channel' THEN s.group_channel_id::text = b.scope_ref
+                 AND b.scope_ref ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
+               ELSE c.user_id = b.user_id AND c.funding <> 'sponsor' AND CASE b.scope_kind
+                 WHEN 'workspace' THEN COALESCE(a.workspace_id, s.workspace_id)::text = COALESCE(b.scope_ref, '')
+                 ELSE true END
+             END
+         ) sp
+         ORDER BY b.scope_kind = 'group_channel', b.created_at, b.id"
+    )))
     .bind(user)
-    .fetch_one(db)
-    .await?)
+    .bind(workspace)
+    .bind(session.filter(|s| crate::pipeline::workspace::is_uuid(s)))
+    .fetch_all(db)
+    .await?;
+    for (id, kind, scope_ref, period, limit, warn, paused, warned, spent, resets, owner, label) in
+        rows
+    {
+        let limit = limit.parse::<f64>().unwrap_or(f64::NAN);
+        let scope = if kind == "user" {
+            "user".to_owned()
+        } else {
+            format!("{kind} {}", scope_ref.as_deref().unwrap_or("null"))
+        };
+        let exceeded = format!(
+            "Spend budget exceeded for {scope} (per {period}): ${spent:.2}/${limit:.2}. Agents are paused until the period rolls over ({resets}). Ask an admin to raise the limit or clear the pause in Settings → System → Administration → Quotas & budgets (/admin/quotas; API: /api/admin/spend-budgets)."
+        );
+        if paused {
+            return Ok(Some(exceeded));
+        }
+        let every = if period == "day" { "daily" } else { "monthly" };
+        let r = scope_ref.as_deref().unwrap_or("null");
+        let label = match kind.as_str() {
+            "user" => format!("Your {every}"),
+            "group_channel" => format!(
+                "The group channel {}'s {every}",
+                label.as_deref().unwrap_or(r)
+            ),
+            _ => format!("The {kind} \"{r}\" {every}"),
+        };
+        // `claim(field)`: one stamp per period, across processes.
+        let claim = |column: &'static str| {
+            let id = id.clone();
+            async move {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE spend_budgets b SET {column} = now(), updated_at = now()
+                      WHERE b.id = $1::uuid AND ({column} IS NULL OR {column} < {start} AT TIME ZONE 'UTC')"
+                )))
+                .bind(id)
+                .execute(db)
+                .await
+                .map(|r| r.rows_affected() > 0)
+            }
+        };
+        let notice = |kind_: &'static str, title: &'static str, body: String| {
+            let owner = owner.clone();
+            let meta = json!({ "budgetId": id, "scopeKind": kind, "scopeRef": scope_ref, "period": period, "spentUsd": spent, "limitUsd": limit });
+            async move {
+                let Some(to) = owner else {
+                    tracing::warn!(
+                        kind_,
+                        "Spend budget notice has no recipient (no sponsor and no author)"
+                    );
+                    return Ok::<(), sqlx::Error>(());
+                };
+                // ponytail: stored only, as the host API's notify stores it;
+                // live push and channel delivery come with NotificationService (N1).
+                sqlx::query(
+                    "INSERT INTO notifications (user_id, type, title, body, metadata)
+                     VALUES ($1::uuid, $2, $3, $4, $5::jsonb)",
+                )
+                .bind(to)
+                .bind(kind_)
+                .bind(title)
+                .bind(body)
+                .bind(meta.to_string())
+                .execute(db)
+                .await
+                .map(|_| ())
+            }
+        };
+        if spent >= limit {
+            if claim("paused_at").await? {
+                tracing::warn!(
+                    budget_id = id,
+                    spent,
+                    limit,
+                    "Spend budget exhausted, pausing"
+                );
+                notice(
+                    "spend_budget_paused",
+                    "Spend budget reached — agents paused",
+                    format!("{label} budget of ${limit:.2} is spent (${spent:.2})."),
+                )
+                .await?;
+            }
+            return Ok(Some(exceeded));
+        }
+        if spent >= limit * warn && !warned && claim("warned_at").await? {
+            notice(
+                "spend_budget_warning",
+                "Spend budget almost reached",
+                format!("{label} spend is ${spent:.2} of ${limit:.2}."),
+            )
+            .await?;
+        }
+    }
+    Ok(None)
 }
 
 /// `pluginModelComplete`'s checks before the lane: the bucket, the daily
@@ -145,8 +315,13 @@ async fn admit(
             "token_cap",
         )));
     }
-    if has_spend_budget(&auth.db, &g.user_id).await? {
-        return Err(not_native("model.complete under a spend budget"));
+    let ws = Some(auth.principal.workspace_id());
+    if let Some(message) = check_spend(&auth.db, &g.user_id, ws, g.session_id.as_deref()).await? {
+        return Ok(Some(Out::refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            message,
+            "spend_budget",
+        )));
     }
     Ok(None)
 }
@@ -196,11 +371,30 @@ async fn complete(
         }
         return Err(not_native("model.complete on an approved CLI lane"));
     }
-    if g.read_level() > 1
-        && !crate::routes::voice::speech::runs_locally(&row)
-        && protection_on(host).await
-    {
-        return Err(not_native("model.complete above level 1 on a remote lane"));
+    if protection_on(host).await && !crate::routes::voice::speech::runs_locally(&row) {
+        // `carriedLevel`: what the package read, or the session holds.
+        let level = g
+            .read_level()
+            .max(super::session_level_of(&auth.db, g.session_id.as_deref()).await);
+        let remote_at_3 = flag(host, "protection.remoteAtLevel3").await;
+        if level >= if remote_at_3 { 4 } else { 3 } {
+            let what = format!("{} is not a local model", row.model_id);
+            let mut out = Out::refuse(
+                StatusCode::CONFLICT,
+                crate::install_host::refusal(i64::from(level), &what),
+                "protection_level",
+            );
+            // `details.model` was set before the call: it comes first.
+            let code = out.details.remove("code");
+            out = out.detail("model", row.name.clone());
+            out.details.extend(code.map(|c| ("code".to_owned(), c)));
+            return Ok(out);
+        }
+        if level >= 2 {
+            return Err(not_native(
+                "model.complete pseudonymized (level 2-3 on a remote lane)",
+            ));
+        }
     }
     let mut messages = vec![];
     if let Some(s) = system.filter(|s| !s.is_empty()) {

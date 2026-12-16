@@ -1,21 +1,16 @@
 //! `connections:read` of src/api/routes/plugin-host.ts and
-//! src/plugins/packages/host-connections.ts: the refusals that need no
-//! connection profile (a space, the package's `connection_grants` setting,
-//! the user's rules) answer natively.
-//!
-//! Not native yet (the call fails as Node's `run` answers a throw, owner N1
-//! 67921d0e): anything that reads a connection profile
-//! (`readAvailableConnectionProfiles`, `connectionFor`, `authenticatedFetch`
-//! of src/security/credential-connections.ts: the operator file, vault API
-//! connections, login-token sessions, certificate pinning, redaction), and
-//! a call above level 1 (the data approval's trusted connections).
+//! src/plugins/packages/host-connections.ts: the refusals, the caller's
+//! approved connection profiles, and one masked GET through an approved
+//! connection ([`super::credential_connections`]); above level 1 only the
+//! connections the plugin's data approval trusts.
 
 use axum::body::Bytes;
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 
-use super::authz::{Authorized, Host, Out, not_native, run};
+use super::authz::{Authorized, Host, Out, run};
+use super::credential_connections::{self as cc, Profile};
 use super::tasks::{answer, body_of, invalid};
 use super::validate as v;
 use crate::pipeline::Failure;
@@ -66,6 +61,7 @@ fn connection_get_allowed(settings: &Map<String, Value>, connection: &str, path:
 
 /// `GET /plugin-host/connections`.
 pub(crate) async fn connections(h: Host) -> Response {
+    let state = std::sync::Arc::clone(&h.state);
     run(
         &h,
         "connections.options",
@@ -87,16 +83,80 @@ pub(crate) async fn connections(h: Host) -> Response {
                 // parse; Node's `String(x)` of an array like ["{}"] would parse.
                 Some(_) => String::new(),
             };
-            if !matches!(serde_json::from_str::<Value>(&raw), Ok(Value::Object(_))) {
+            let Ok(Value::Object(grants)) = serde_json::from_str::<Value>(&raw) else {
                 return Ok(answer(
                     StatusCode::CONFLICT,
                     json!({ "error": "Review the plugin’s connection access in setup." }),
                 ));
+            };
+            let native = native_of(&state)?;
+            let ws = Some(a.principal.workspace_id().to_owned());
+            let profiles = cc::available(native, &a.grant.user_id, ws.as_deref()).await?;
+            let level = a.grant.read_level();
+            let approval = super::super::plugin_host::data_approval(&a.db, &a.grant.plugin).await?;
+            let hash = content_hash(&a).await?;
+            let approved = approval.as_ref().filter(|ap| {
+                hash.is_some() && ap.get("contentHash").and_then(Value::as_str) == hash.as_deref()
+            });
+            if level > 1
+                && approved.is_none_or(|ap| f64::from(level) > ap.get("level").and_then(Value::as_f64).unwrap_or(0.0))
+            {
+                return Ok(answer(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": "Review plugin Data access for this classification.", "code": "connection_context" }),
+                ));
             }
-            Err(not_native("connections.options (connection profiles)"))
+            let list: Vec<Value> = profiles
+                .iter()
+                .filter(|c| {
+                    c.http.is_some()
+                        && grants.contains_key(&c.id)
+                        && (level <= 1 || approved.is_some_and(|ap| trusted(ap, c)))
+                })
+                .filter_map(|c| {
+                    let h = c.http.as_ref()?;
+                    Some(json!({ "id": c.id, "origin": h.origin, "pathPrefix": h.path_prefix, "paths": grants.get(&c.id) }))
+                })
+                .collect();
+            Ok(Out::ok(json!({ "connections": list })))
         },
     )
     .await
+}
+
+fn native_of(state: &crate::AppState) -> Result<&crate::pipeline::Native, Failure> {
+    state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("connections without a database"))
+}
+
+/// `findRow(plugin).contentHash`.
+async fn content_hash(a: &Authorized) -> Result<Option<String>, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT content_hash FROM plugin_packages WHERE name = $1 LIMIT 1")
+            .bind(&a.grant.plugin)
+            .fetch_optional(&a.db)
+            .await?
+            .flatten(),
+    )
+}
+
+/// `trustedProtectionConnection(approval, profile)`.
+fn trusted(approval: &Value, p: &Profile) -> bool {
+    let Some(h) = p.http.as_ref() else {
+        return false;
+    };
+    approval
+        .get("connections")
+        .and_then(Value::as_array)
+        .is_some_and(|cs| {
+            cs.iter().any(|c| {
+                c.get("id").and_then(Value::as_str) == Some(p.id.as_str())
+                    && c.get("origin").and_then(Value::as_str) == Some(h.origin.as_str())
+                    && c.get("pathPrefix").and_then(Value::as_str) == Some(h.path_prefix.as_str())
+            })
+        })
 }
 
 /// A `pluginConnectionGet` refusal: its status, also in the body.
@@ -111,6 +171,7 @@ fn get_refusal(status: u16, error: &str, code: &str) -> Out {
 }
 
 /// `POST /plugin-host/connections/get`.
+#[allow(clippy::too_many_lines)] // one Node handler with pluginConnectionGet
 pub(crate) async fn connections_get(h: Host, bytes: Bytes) -> Response {
     let Some(b) = body_of(&bytes, v::connections_get) else {
         return invalid();
@@ -129,28 +190,65 @@ pub(crate) async fn connections_get(h: Host, bytes: Bytes) -> Response {
                     "connection_context",
                 ));
             }
-            if a.grant.read_level() > 1 {
-                return Err(not_native("connections.get above level 1"));
-            }
             let settings = settings_of(&a).await?;
-            let text = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or_default();
-            if !connection_get_allowed(&settings, text("connection"), text("path")) {
+            let native = native_of(&state)?;
+            let user = a.grant.user_id.clone();
+            let ws = a.grant.workspace_id.clone();
+            let text = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let (connection, path) = (text("connection"), text("path"));
+            let mut expected_origin = b.get("expectedOrigin").and_then(Value::as_str).map(str::to_owned);
+            let level = a.grant.read_level();
+            if level > 1 {
+                let approval = super::super::plugin_host::data_approval(&a.db, &a.grant.plugin).await?;
+                let hash = content_hash(&a).await?;
+                let approved = approval.filter(|ap| {
+                    hash.is_some()
+                        && ap.get("contentHash").and_then(Value::as_str) == hash.as_deref()
+                        && f64::from(level) <= ap.get("level").and_then(Value::as_f64).unwrap_or(0.0)
+                });
+                let Some(approved) = approved else {
+                    return Ok(answer(
+                        StatusCode::FORBIDDEN,
+                        json!({ "error": "Review plugin Data access for this classification.", "code": "connection_context" }),
+                    ));
+                };
+                // Outside `pluginConnectionGet`'s catch: an unknown connection is Node's throw.
+                let profile = cc::connection_for(native, &connection, &user, ws.as_deref()).await?;
+                let target = approved
+                    .get("connections")
+                    .and_then(Value::as_array)
+                    .and_then(|cs| cs.iter().find(|c| c.get("id").and_then(Value::as_str) == Some(connection.as_str())));
+                let pathname = url::Url::parse("http://connection.invalid")
+                    .ok()
+                    .and_then(|base| base.join(&path).ok())
+                    .map(|u| u.path().to_owned())
+                    .unwrap_or_default();
+                let inside = |t: &Value| {
+                    let prefix = t.get("pathPrefix").and_then(Value::as_str).unwrap_or_default();
+                    pathname == prefix
+                        || pathname.starts_with(&format!("{}/", prefix.strip_suffix('/').unwrap_or(prefix)))
+                };
+                let Some(target) = target.filter(|t| trusted(&approved, &profile) && inside(t)) else {
+                    return Ok(answer(
+                        StatusCode::FORBIDDEN,
+                        json!({ "error": "This connection is not approved for Internal data. Review plugin Data access.", "code": "connection_trust" }),
+                    ));
+                };
+                expected_origin = Some(target.get("origin").and_then(Value::as_str).unwrap_or_default().to_owned());
+            }
+            if !connection_get_allowed(&settings, &connection, &path) {
                 return Ok(get_refusal(
                     403,
                     "Connection/path is not approved in this plugin’s connection_grants setting",
                     "connection_not_approved",
                 ));
             }
-            let native = state
-                .native
-                .as_ref()
-                .ok_or_else(|| Failure::internal("connections without a database"))?;
             let held = super::user_held_scopes(
                 native,
-                &a.grant.user_id,
+                &user,
                 &["connections:read".to_owned()],
                 Some(""),
-                a.grant.workspace_id.as_deref(),
+                ws.as_deref(),
             )
             .await?;
             if !held.iter().any(|s| s == "connections:read") {
@@ -160,7 +258,40 @@ pub(crate) async fn connections_get(h: Host, bytes: Bytes) -> Response {
                     "connection_denied",
                 ));
             }
-            Err(not_native("connections.get (connection profiles)"))
+            let fetched = async {
+                let profile = cc::connection_for(native, &connection, &user, ws.as_deref())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if let Some(origin) = &expected_origin
+                    && Some(origin.as_str()) != profile.http.as_ref().map(|h| h.origin.as_str())
+                {
+                    return Ok(Err(()));
+                }
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    cc::get(native, &profile, &user, ws.as_deref(), &path),
+                )
+                .await
+                .map_err(|_| "timed out".to_owned())?
+                .map(Ok)
+            };
+            match fetched.await {
+                Ok(Ok(out)) => Ok(Out::ok(out)),
+                Ok(Err(())) => Ok(get_refusal(
+                    403,
+                    "Saved engine URL does not match the approved connection origin",
+                    "connection_origin_mismatch",
+                )),
+                Err(err) => {
+                    // The package never learns why (a credential, a configuration, a provider error).
+                    tracing::info!(err, plugin = a.grant.plugin, "plugin-host: connections.get failed");
+                    Ok(get_refusal(
+                        502,
+                        "Approved connection request failed; check connection access, TLS and service availability",
+                        "connection_failed",
+                    ))
+                }
+            }
         },
     )
     .await

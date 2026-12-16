@@ -260,7 +260,7 @@ impl InstallHost {
 }
 
 /// `ProtectionRoutingError`'s message.
-fn refusal(level: i64, what: &str) -> String {
+pub(crate) fn refusal(level: i64, what: &str) -> String {
     let label = LEVEL_LABELS[usize::try_from(level.clamp(1, 4) - 1).unwrap_or(0)];
     format!(
         "This conversation holds {} content (protection level {level}), which stays on local models, and {what}. Bind a local model (Models page) or start a new conversation for other work.",

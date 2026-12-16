@@ -352,6 +352,8 @@ struct Stored {
     access_count: Option<String>,
     /// `allowedTools` (the `allowed_skills` column) and `allowedAgents`.
     allowed: (Option<Vec<String>>, Option<Vec<String>>),
+    /// A Login's `metadata.login.origin`.
+    login_origin: Option<String>,
 }
 
 /// `vault.getByName(owner, name)` without a workspace: the decrypted value
@@ -472,12 +474,13 @@ async fn stored(
         Option<String>,
         Option<Vec<String>>,
         Option<Vec<String>>,
+        Option<String>,
     );
     let row: Option<Cols> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT id::text, scope::text, user_id, workspace_id::text, credential_type::text,
                 encrypted_value, encryption_iv, encryption_auth_tag, key_version,
                 coalesce(expires_at < clock_timestamp(), false) AS expired, access_count,
-                allowed_skills, allowed_agents
+                allowed_skills, allowed_agents, metadata->'login'->>'origin'
          FROM vault WHERE {filter} LIMIT 1"
     )))
     .bind(key)
@@ -499,7 +502,47 @@ async fn stored(
         expired: c.9,
         access_count: c.10,
         allowed: (c.11, c.12),
+        login_origin: c.13,
     }))
+}
+
+/// `vault.getLoginAuthorized({ userId, workspaceId, toolId, agentId }, name,
+/// origin)` for a personal caller: the Login bundle's JSON when the row of
+/// that name (workspace first) is a Login bound to exactly `origin` and its
+/// allowed tools and agents admit the caller. Read as [`get_by_name`] reads.
+pub(crate) async fn get_login_authorized(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    workspace_id: Option<&str>,
+    name: &str,
+    origin: &str,
+    tool_id: &str,
+) -> Result<Option<String>, Failure> {
+    if owner == "system" {
+        return Ok(None);
+    }
+    let row = stored(
+        db,
+        "name = $1 AND user_id = $2 AND is_active
+           AND (scope = $3::vault_scope OR ($4::text IS NOT NULL AND scope = 'workspace' AND workspace_id::text = $4))
+         ORDER BY scope DESC",
+        name,
+        owner,
+        workspace_id,
+    )
+    .await?;
+    // No agent on this path: a row limited to agents admits none.
+    let row = row.filter(|r| {
+        r.credential_type == "login"
+            && r.login_origin.as_deref() == Some(origin)
+            && r.allowed
+                .0
+                .as_ref()
+                .is_none_or(|l| l.is_empty() || l.iter().any(|t| t == tool_id))
+            && r.allowed.1.as_ref().is_none_or(Vec::is_empty)
+    });
+    read_entry_of(db, keys, owner, row, true).await
 }
 
 /// `readEntry`: decrypt (re-encrypting a legacy row), count and audit the
@@ -510,7 +553,18 @@ async fn read_entry(
     owner: &str,
     row: Option<Stored>,
 ) -> Result<Option<String>, Failure> {
-    let Some(row) = row.filter(|r| r.credential_type != "login") else {
+    read_entry_of(db, keys, owner, row, false).await
+}
+
+/// [`read_entry`]; `login` reads a Login row (and only a Login row).
+async fn read_entry_of(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    row: Option<Stored>,
+    login: bool,
+) -> Result<Option<String>, Failure> {
+    let Some(row) = row.filter(|r| (r.credential_type == "login") == login) else {
         return Ok(None);
     };
     if row.expired {

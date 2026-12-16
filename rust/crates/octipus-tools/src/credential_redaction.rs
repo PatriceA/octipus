@@ -82,7 +82,8 @@ pub fn database_credential_values(dsn: &str) -> Vec<String> {
 }
 
 /// `decodeURIComponent`; `None` where it throws (bad escape, bad UTF-8).
-fn decode_uri_component(s: &str) -> Option<String> {
+#[must_use]
+pub fn decode_uri_component(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
