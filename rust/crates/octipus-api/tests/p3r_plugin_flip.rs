@@ -243,6 +243,85 @@ fn run_in_isolated_home() {
     assert!(status.success(), "child test failed: {status}");
 }
 
+async fn assert_native_with_artifact_host(pool: &PgPool, upstream: &str) {
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category)
+         VALUES ('artifacts.host', 'https://artifacts.example.test', 'string', 'artifacts'),
+                ('oauth.publicUrl', 'https://app.example.test', 'string', 'oauth')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let (base, server) = serve(pool, upstream).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_mins(1))
+        .build()
+        .unwrap();
+    let url = format!("{base}/api/plugins");
+    for (host, expected) in [
+        ("ARTIFACTS.example.test:443", StatusCode::NOT_FOUND),
+        ("app.example.test", StatusCode::OK),
+    ] {
+        let response = client
+            .get(&url)
+            .header("host", host)
+            .header("x-forwarded-host", "artifacts.example.test")
+            .bearer_auth("root")
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        assert_eq!(status, expected, "{host}: {body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        if expected == StatusCode::NOT_FOUND {
+            assert_eq!(body, json!({"error": "Not found"}));
+        } else {
+            assert_eq!(body["plugins"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    sqlx::query("UPDATE workspaces SET is_default = false WHERE user_id = $1::uuid")
+        .bind(ADMIN)
+        .execute(pool)
+        .await
+        .unwrap();
+    let response = client.get(&url).bearer_auth("root").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body,
+        json!({"error": "Request context unavailable. Try again shortly."})
+    );
+    server.abort();
+}
+
+async fn assert_all_plugin_operations_are_native(client: &Client) {
+    let ops = plugin_ops();
+    assert_eq!(ops.len(), 82, "contract changed; recheck the plugin flip");
+    let started = Instant::now();
+    for (method, path) in &ops {
+        // The authorized listing fetches the public index. Check its native
+        // permission boundary using the seeded member, as in the recording.
+        let token = if path == "/api/plugin-packages/marketplace" {
+            "bob"
+        } else {
+            "root"
+        };
+        let (st, body) = client.send(token, method, path).await;
+        assert_ne!(
+            st,
+            StatusCode::IM_A_TEAPOT,
+            "{method} {path} reached Node: {body}"
+        );
+    }
+    eprintln!(
+        "{} native plugin requests in {:?}",
+        ops.len(),
+        started.elapsed()
+    );
+}
+
 #[tokio::test]
 async fn legacy_plugins_list_read_and_reload_stay_native() {
     let Some(home) = std::env::var_os(CHILD) else {
@@ -336,17 +415,8 @@ async fn legacy_plugins_list_read_and_reload_stay_native() {
         );
     }
 
-    // 292b58ab: every contract op of the plugin tags answers natively (D14).
-    let ops = plugin_ops();
-    assert_eq!(ops.len(), 82, "contract changed; recheck the plugin flip");
-    for (method, path) in &ops {
-        let (st, body) = c.send("root", method, path).await;
-        assert_ne!(
-            st,
-            StatusCode::IM_A_TEAPOT,
-            "{method} {path} reached Node: {body}"
-        );
-    }
+    assert_all_plugin_operations_are_native(&c).await;
+    assert_native_with_artifact_host(&pool, &upstream).await;
 
     assert_eq!(
         hits.load(Ordering::SeqCst),

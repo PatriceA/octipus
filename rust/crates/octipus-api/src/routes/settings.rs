@@ -136,6 +136,32 @@ fn url_host(raw: &str) -> Option<String> {
     })
 }
 
+/// Whether the request reached the dedicated artifact origin.
+pub(crate) fn matches_artifact_host(
+    configured: &str,
+    public_url: &str,
+    host: Option<&str>,
+) -> bool {
+    let configured = crate::host_schema::js_trim(configured);
+    let origin = if configured.contains("://") {
+        configured.to_owned()
+    } else {
+        format!("https://{configured}")
+    };
+    let Ok(url) = url::Url::parse(&origin) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let normalized = |raw| url_host(raw).and_then(|host| normalize_host(&host));
+    let Some(artifact) = normalized(url.as_str()) else {
+        return false;
+    };
+    normalized(crate::host_schema::js_trim(public_url)).is_some_and(|app| app != artifact)
+        && host.and_then(normalize_host).as_ref() == Some(&artifact)
+}
+
 /// `artifactHostSettingRefusal(value, requestHost)`: why `value` cannot be
 /// `artifacts.host` (not a host, or the host this app is used at: the
 /// request's `Host`, or that of `oauth.publicUrl` / `PUBLIC_URL`).
@@ -983,6 +1009,48 @@ mod qa_tests {
     }
 
     /// The cases of src/core/artifacts/settings.test.ts, and the refusal texts.
+    #[test]
+    fn artifact_host_match_requires_a_separate_http_origin() {
+        let public = "https://app.example.test";
+        let host = Some("ARTIFACTS.example.test:443");
+        assert!(matches_artifact_host(
+            "artifacts.example.test",
+            public,
+            host
+        ));
+        assert!(matches_artifact_host(
+            " https://artifacts.example.test/ ",
+            public,
+            host
+        ));
+        assert!(!matches_artifact_host(
+            "ftp://artifacts.example.test",
+            public,
+            host
+        ));
+        assert!(!matches_artifact_host("artifacts.example.test", "", host));
+        assert!(!matches_artifact_host(
+            "artifacts.example.test",
+            "https://artifacts.example.test",
+            host
+        ));
+        assert!(!matches_artifact_host(
+            "artifacts.example.test:8443",
+            public,
+            host
+        ));
+        assert!(!matches_artifact_host(
+            "artifacts.example.test",
+            public,
+            Some("artifacts.example.test.invalid")
+        ));
+        assert!(!matches_artifact_host(
+            "artifacts.example.test",
+            public,
+            None
+        ));
+    }
+
     #[test]
     fn artifact_host_refusal_follows_node() {
         let public = "https://octi.example.org";

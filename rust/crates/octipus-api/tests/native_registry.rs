@@ -164,7 +164,12 @@ async fn router_serves_every_registered_route_natively() {
             .unwrap();
         // 405 means the path is routed but not for this method.
         assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
-        let want = r.group.map(|_| RouteKind::Proxied);
+        let want = if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
+            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
+            None
+        } else {
+            r.group.map(|_| RouteKind::Proxied)
+        };
         assert_eq!(res.extensions().get::<RouteKind>().copied(), want, "{r:?}");
     }
 }

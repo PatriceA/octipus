@@ -1673,7 +1673,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     for (path, handler) in dark_api_routes(&state) {
         let handler = handler
             .route_layer(middleware::from_fn_with_state(
-                state.clone(),
+                (state.clone(), true),
                 pipeline::node_pipeline,
             ))
             .head(proxy_fallback);
@@ -1696,8 +1696,12 @@ pub fn router(state: Arc<AppState>) -> Router {
             // Contract routes run behind Node's request pipeline. Layered
             // before the HEAD fallback below, which must reach Node untouched.
             let handler = if is_backend_path(route.path) {
+                let allow_proxy = !matches!(
+                    route.group,
+                    Some("plugins" | "plugin-packages" | "plugin-host")
+                );
                 handler.route_layer(middleware::from_fn_with_state(
-                    state.clone(),
+                    (state.clone(), allow_proxy),
                     pipeline::node_pipeline,
                 ))
             } else {
