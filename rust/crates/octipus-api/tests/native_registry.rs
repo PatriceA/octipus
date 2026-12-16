@@ -75,6 +75,21 @@ fn registry_file_matches_route_table() {
     );
 }
 
+/// The P3r audit verdict (docs/handoffs/2318598d.md): `plugin-packages` and
+/// `plugin-host` share host tokens, runs and install previews in one process,
+/// so they go native together or not at all. A table with only one of them
+/// splits that state between Rust and Node.
+#[test]
+fn plugin_package_and_host_groups_flip_together() {
+    let table = native_route_table();
+    let native = |g: &str| table.iter().any(|r| r.group == Some(g));
+    assert_eq!(
+        native("plugin-packages"),
+        native("plugin-host"),
+        "plugin-packages and plugin-host must be mounted in the same change"
+    );
+}
+
 /// A front whose native routes have a database, on which nothing listens:
 /// front-only routes answer natively; `/api` routes have no settings
 /// snapshot and go to Node (`pipeline_pg.rs` checks them with a database).

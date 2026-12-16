@@ -324,6 +324,32 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Node's `loadPlugins` skips what it cannot load: a missing root, plain
+    /// files, symlinks (`Dirent.isDirectory()` does not follow them) and
+    /// directories whose `plugin.json` is absent, malformed or not an object.
+    #[test]
+    fn legacy_scan_skips_what_node_cannot_load() {
+        let root = std::env::temp_dir().join(format!("octipus-legacy-edge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(legacy_plugins(&root).is_empty(), "missing root");
+        for d in ["ok", "bad-json", "array", "manifest-dir"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("ok/plugin.json"), r#"{"name":"ok"}"#).unwrap();
+        std::fs::write(root.join("bad-json/plugin.json"), "{not json").unwrap();
+        std::fs::write(root.join("array/plugin.json"), "[]").unwrap();
+        std::fs::create_dir_all(root.join("manifest-dir/plugin.json")).unwrap();
+        std::fs::write(root.join("plugin.json"), r#"{"name":"root-file"}"#).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("ok"), root.join("link")).unwrap();
+        let names: Vec<_> = legacy_plugins(&root)
+            .into_iter()
+            .map(|(dir, m)| (dir.file_name().unwrap().to_owned(), m["name"].clone()))
+            .collect();
+        assert_eq!(names, [("ok".into(), json!("ok"))]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// `manifestTools` is `capabilities?.tools ?? tools ?? []`: only an absent
     /// or null `capabilities.tools` falls back; each tool keeps only `name`,
     /// `description` and `parameters`.
