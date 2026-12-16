@@ -2,6 +2,7 @@
 //!
 //! - [`wasm`]: runtime `wasm`, components under `wasmtime`;
 //! - [`package`]: runtime `package`, a stdio server in the OS sandbox;
+//! - [`in_process`]: runtime `in-process` as a wasm component exporting the hooks world;
 //! - [`pack`]: content hash and reproducible `.tar.gz` of a package;
 //! - [`build`]: reproducible `wasm32-wasip2` builds of a plugin crate;
 //! - [`testing`]: the testing kit (fake host API, contract check);
@@ -17,6 +18,7 @@ pub mod authoring;
 pub mod build;
 pub mod contributions;
 pub mod declarations;
+pub mod in_process;
 pub mod integrity;
 pub mod manifest;
 mod mcp;

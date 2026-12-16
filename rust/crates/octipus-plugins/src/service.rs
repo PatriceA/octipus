@@ -9,9 +9,11 @@
 //! module through [`HostState`]; the vault through [`PluginVault`].
 //!
 //! Two runtimes Node runs, this host never does (D14): `in-process` packages
-//! (JavaScript in the server process) install and list, but stay disabled
-//! with [`IN_PROCESS_RUST_PROBLEM`]; `~/.octipus/extensions` entries are
-//! listed as disabled cards ([`EXTENSION_PROBLEM`]).
+//! with a JavaScript entry install and list, but stay disabled with
+//! [`IN_PROCESS_RUST_PROBLEM`]; `~/.octipus/extensions` entries are listed as
+//! disabled cards ([`EXTENSION_PROBLEM`]). An `in-process` package whose
+//! entry is a `.wasm` component ([`crate::in_process`]) is approved and
+//! enabled as in Node, and runs in the registry.
 
 // The error carries Node's problem list and details; it is returned once per admin request.
 #![allow(clippy::result_large_err)]
@@ -48,6 +50,16 @@ pub const SIGNATURE_FILE_CHANGED_PROBLEM: &str =
     "octipus-plugin.sig changed since the content was approved; approve its content to run it";
 /// The problem of a `~/.octipus/extensions` entry on this host.
 pub const EXTENSION_PROBLEM: &str = "An extension in ~/.octipus/extensions is TypeScript the Node server loaded into its own process; this server never loads JavaScript. Rebuild it as a plugin package (runtime \"package\" or \"wasm\") to run it here";
+/// `IN_PROCESS_UNAPPROVED_PROBLEM`.
+pub const IN_PROCESS_UNAPPROVED_PROBLEM: &str =
+    "Not approved to run in the server process (for this content); approve that to load it";
+
+/// `inProcessApproved`: the in-process approval covers the approved content.
+#[must_use]
+pub fn in_process_approved(row: &PackageRow) -> bool {
+    row.content_hash.is_some() && row.in_process_approved_hash == row.content_hash
+}
+
 /// The plugins Octipus ships (`SHIPPED_PLUGINS`).
 pub const SHIPPED_PLUGINS: [&str; 2] = ["reader", "research"];
 
@@ -1695,10 +1707,18 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 ));
             }
             // D14: this host never runs JavaScript in its process, so there is nothing to approve here.
-            return Err(PluginPackageError::new(
-                "incomplete",
-                format!("{name}: {IN_PROCESS_RUST_PROBLEM}"),
-            ));
+            if !crate::in_process::is_wasm_in_process(m) {
+                return Err(PluginPackageError::new(
+                    "incomplete",
+                    format!("{name}: {IN_PROCESS_RUST_PROBLEM}"),
+                ));
+            }
+            if hash_arg(&change.approve_in_process).is_none() {
+                return Err(PluginPackageError::new(
+                    "invalid",
+                    "approveInProcess takes the content hash you reviewed (\"sha256:<64 hex>\", the approved contentHash), not true: running in the server process is approved for those bytes only",
+                ));
+            }
         }
         let approved_host_scopes = match &change.approve_host_scopes {
             Some(v) => Some(Self::check_host_scope_approval(m, v)?),
@@ -1723,7 +1743,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         let enabled = change.enabled.unwrap_or(row.enabled);
         let enabling = enabled && !row.enabled;
         let marketplace = row.origin.as_ref().map(|o| s(o, "source")) == Some("marketplace");
-        if (enabling || change.approve_content.is_some())
+        if (enabling || change.approve_content.is_some() || change.approve_in_process.is_some())
             && marketplace
             && let Some(r) = self.host.package_revocation(name, &row.version).await?
         {
@@ -1740,7 +1760,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 ),
             ));
         }
-        if enabling && in_process {
+        if enabling && in_process && !crate::in_process::is_wasm_in_process(m) {
             return Err(PluginPackageError::new(
                 "incomplete",
                 format!("{name} cannot be enabled. {IN_PROCESS_RUST_PROBLEM}"),
@@ -1884,9 +1904,71 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             }
             refuse_unsigned(&sig.check, "enabling")?;
         }
-        // Other content clears an in-process approval (kept for rows Node wrote).
+        // Running in the server process is approved for one content hash: other content clears it.
         let in_process_cleared =
             row.in_process_approved_hash.is_some() && content_hash != row.in_process_approved_hash;
+        let mut in_process_approved = if in_process_cleared {
+            None
+        } else {
+            row.in_process_approved_hash.clone()
+        };
+        let approving_in_process = hash_arg(&change.approve_in_process);
+        if let Some(reviewed) = &approving_in_process {
+            if content_hash.as_ref() != Some(reviewed) {
+                let shown = content_hash.as_deref().unwrap_or("not pinned yet");
+                return Err(PluginPackageError::new(
+                    "conflict",
+                    format!("{name}'s approved content is {shown}, not the reviewed {reviewed}: approve running in the server process for the approved content"),
+                )
+                .with(vec![format!("approveInProcess: reviewed {reviewed}, approved content {}", content_hash.as_deref().unwrap_or("none"))], Value::Null));
+            }
+            let actual = if approving.is_some() {
+                reviewed.clone()
+            } else {
+                hash_now()?
+            };
+            if &actual != reviewed {
+                return Err(PluginPackageError::new(
+                    "conflict",
+                    format!("The files of {name} hash to {actual}, not to the reviewed {reviewed}: they changed since they were approved; review them and approve their content first"),
+                )
+                .with(vec![format!("approveInProcess: reviewed {reviewed}, actual {actual}")], json!({ "actualHash": actual })));
+            }
+            if approving.is_none() {
+                let sig = self
+                    .signature_state(&dir, &actual, row.origin.as_ref())
+                    .await?;
+                if let Some(bad) = &sig.malformed {
+                    return Err(PluginPackageError::new(
+                        "invalid",
+                        format!(
+                            "{bad}; remove it or sign the package again before approving it to run in the server process"
+                        ),
+                    ));
+                }
+                if sig.sha256 != signature_hash {
+                    return Err(PluginPackageError::new(
+                        "incomplete",
+                        format!("{SIGNATURE_FILE} of {name} changed since its content was approved; approve its content first"),
+                    )
+                    .with(Vec::new(), json!({ "actualHash": actual })));
+                }
+                refuse_unsigned(&sig.check, "approving")?;
+            }
+            in_process_approved = Some(reviewed.clone());
+        }
+        if in_process
+            && change.enabled == Some(true)
+            && (content_hash.is_none() || in_process_approved != content_hash)
+        {
+            return Err(PluginPackageError::new(
+                "incomplete",
+                format!(
+                    "{name} runs in the server process, with the server's full authority: approve that for its content first (approveInProcess: \"{}\"), then enable it",
+                    content_hash.as_deref().unwrap_or("<its content hash>")
+                ),
+            ));
+        }
         let mut approved_contributions = row.approved_contributions_hash.clone();
         let mut contributions_cleared = false;
         let approving_contributions = hash_arg(&change.approve_contributions);
@@ -1931,9 +2013,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         let written = sqlx::query(
             "UPDATE plugin_packages SET settings = $2::jsonb, enabled = $3, content_hash = $4, signature_hash = $5, signed_by = $6,
                approved_host_scopes = $7::jsonb, approved_contributions_hash = $8,
-               in_process_approved_hash = CASE WHEN $9 THEN NULL ELSE in_process_approved_hash END,
-               in_process_approved_by = CASE WHEN $9 THEN NULL ELSE in_process_approved_by END,
-               in_process_approved_at = CASE WHEN $9 THEN NULL ELSE in_process_approved_at END,
+               in_process_approved_hash = CASE WHEN $11::text IS NOT NULL THEN $11 WHEN $9 THEN NULL ELSE in_process_approved_hash END,
+               in_process_approved_by = CASE WHEN $11::text IS NOT NULL THEN $12::uuid WHEN $9 THEN NULL ELSE in_process_approved_by END,
+               in_process_approved_at = CASE WHEN $11::text IS NOT NULL THEN now() WHEN $9 THEN NULL ELSE in_process_approved_at END,
                updated_at = now()
              WHERE name = $1 AND xmin::text = $10",
         )
@@ -1947,6 +2029,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         .bind(&approved_contributions)
         .bind(in_process_cleared)
         .bind(&row.revision)
+        .bind(&approving_in_process)
+        .bind(actor)
         .execute(&mut *tx)
         .await?;
         // Checked against the row as read: a write in between (a revocation, an
@@ -1985,6 +2069,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 d["inProcessApprovalCleared"] = json!(row.in_process_approved_hash);
             }
             self.audit(actor, "content_approved", name, d).await?;
+        }
+        if let Some(h) = &approving_in_process {
+            self.audit(actor, "in_process_approved", name, json!({ "version": row.version, "hash": h, "signedBy": signed_by, "previous": row.in_process_approved_hash })).await?;
         }
         if change.approve_host_scopes.is_some() {
             self.audit(actor, "host_scopes_approved", name, json!({ "version": row.version, "scopes": approved_host_scopes, "previous": row.approved_host_scopes })).await?;
@@ -2240,6 +2327,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     }
 
     /// `viewOf`: the `PluginPackageView` of a row.
+    #[allow(clippy::too_many_lines)] // Node's viewOf, field by field
     async fn view_of(
         &self,
         row: &PackageRow,
@@ -2249,12 +2337,24 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         let signature = self.current_signature(row).await;
         let runtime = runtime_of(&row.manifest).to_owned();
         let in_process = runtime == "in-process";
+        // D14: a JavaScript entry is never loaded here.
+        let js_in_process = in_process && !crate::in_process::is_wasm_in_process(&row.manifest);
         let (mut problem, connected, in_process_view) = if in_process {
-            // D14: never loaded here, whatever the row says.
-            let approved =
-                row.content_hash.is_some() && row.in_process_approved_hash == row.content_hash;
-            let view = json!({ "approved": approved, "approvedHash": row.in_process_approved_hash, "approvedBy": row.in_process_approved_by, "approvedAt": row.in_process_approved_at, "loaded": false });
-            (Some(IN_PROCESS_RUST_PROBLEM.to_owned()), false, view)
+            let approved = in_process_approved(row);
+            let (problem, loaded) = if js_in_process {
+                (Some(IN_PROCESS_RUST_PROBLEM.to_owned()), false)
+            } else if !row.enabled {
+                (None, false)
+            } else if !approved {
+                (Some(IN_PROCESS_UNAPPROVED_PROBLEM.to_owned()), false)
+            } else {
+                (
+                    self.host.server_problem(&row.name),
+                    self.host.connected(&row.name),
+                )
+            };
+            let view = json!({ "approved": approved, "approvedHash": row.in_process_approved_hash, "approvedBy": row.in_process_approved_by, "approvedAt": row.in_process_approved_at, "loaded": loaded });
+            (problem, loaded, view)
         } else {
             (
                 if row.enabled {
@@ -2268,7 +2368,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         };
         let dir = self.package_dir(&row.name);
         let mut actual_hash = None;
-        if !row.enabled && !in_process {
+        if !row.enabled && !js_in_process {
             if let Some(recorded) = &row.content_hash
                 && let Ok(now) = hash_package_content(&dir, &row.name, &row.version, false)
             {
@@ -2318,7 +2418,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             "version": row.version,
             "manifest": row.manifest,
             // An in-process plugin never runs here: shown off, whatever the row says.
-            "enabled": row.enabled && !in_process,
+            "enabled": row.enabled && !js_in_process,
             "settings": row.settings,
             "secretsSet": secrets,
             "problem": problem,
@@ -2769,7 +2869,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         let m = row.manifest.clone();
         let version = row.version.clone();
         match runtime_of(&m) {
-            "in-process" => return Ok(Some(IN_PROCESS_RUST_PROBLEM.to_owned())),
+            "in-process" if !crate::in_process::is_wasm_in_process(&m) => {
+                return Ok(Some(IN_PROCESS_RUST_PROBLEM.to_owned()));
+            }
             "package" => {
                 let (_, runner, problem) = sandbox_plan(&m, row.origin.as_ref(), &self.cfg.sandbox);
                 if let Some(problem) = problem {
@@ -2971,7 +3073,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     pub async fn server_spec(&self, row: &PackageRow) -> Res<Option<ServerSpec>> {
         let m = &row.manifest;
         let runtime = runtime_of(m).to_owned();
-        if runtime == "in-process" {
+        if runtime == "in-process" && !crate::in_process::is_wasm_in_process(m) {
             return Ok(None);
         }
         let mut env = Vec::new();
@@ -3045,7 +3147,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             max_protection: approved_protection_level(row, approval.as_ref()),
             host_scopes,
             sandbox_required: required,
-            enabled: row.enabled,
+            // An in-process plugin runs only while approved for its content.
+            enabled: row.enabled && (runtime_of(m) != "in-process" || in_process_approved(row)),
             tools,
             descriptions,
             model_cli_tools,

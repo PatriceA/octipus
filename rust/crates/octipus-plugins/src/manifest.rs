@@ -1510,10 +1510,9 @@ fn runtime_problems(m: &Value, out: &mut Vec<String>) {
             }
         }
         _ => {
+            // Deviation from Node: a `.wasm` entry is the hooks component this
+            // host runs (plan §5a, `crate::in_process`); Node refuses it.
             let entry = s(m, "entry");
-            if entry.is_some_and(|e| e.ends_with(".wasm")) {
-                issue("entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)");
-            }
             if entry.is_none() {
                 issue(
                     "entry: required for runtime \"in-process\" (the module exporting the extension factory)",

@@ -1,0 +1,18 @@
+[package]
+name = "octipus-plugin-hooks-fixture"
+version = "0.1.0"
+description = "Test component for runtime in-process: exports the octipus:plugin/hooks world (tool hooks, a prompt section, its own tools) and tries to leave its sandbox"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hooks"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+wit-bindgen = "0.57"
+
+# Not the workspace lints: the generated wit-bindgen glue needs `unsafe`, which they forbid.

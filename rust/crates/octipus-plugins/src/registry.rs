@@ -6,8 +6,15 @@
 //!   with an egress proxy for its declared hosts and the host API;
 //! - `wasm`: a component under wasmtime ([`crate::wasm`]).
 //!
-//! `in-process` packages never get a server here (D14); the service lists
-//! them disabled.
+//! - `in-process` with a `.wasm` entry: a component exporting the hooks
+//!   world ([`crate::in_process`]), loaded while enabled and approved to run
+//!   in the server process: its tools are listed like a server's, its
+//!   `tool:before`/`tool:after` hooks and prompt sections run through
+//!   [`PluginServers::tool_before`], [`PluginServers::tool_after`] and
+//!   [`PluginServers::hook_prompt_sections`].
+//!
+//! `in-process` packages with a JavaScript entry never get a server here
+//! (D14); the service lists them disabled.
 //!
 //! Every installed package gets an entry under `plugin-<name>`
 //! ([`PLUGIN_SERVER_PREFIX`]). An enabled one is started on [`PluginServers::sync_with`]:
@@ -40,6 +47,7 @@ use octipus_tools::shell::sandbox::SandboxMode;
 
 use crate::PluginError;
 use crate::contributions::{ContributionBinder, ContributionBindings};
+use crate::in_process::{Before, HookPlugin, HookRuntime};
 use crate::integrity::{CONTENT_MISMATCH_PROBLEM, hash_package_content};
 use crate::pack::SIGNATURE_FILE;
 use crate::package::{Launch, LaunchEgress};
@@ -115,6 +123,11 @@ pub struct ServerState {
 
 enum Runner {
     Package(Launch),
+    /// An in-process hooks component, compiled from the verified bytes of its approved content.
+    Hooks {
+        plugin: Arc<HookPlugin>,
+        digest: String,
+    },
     Wasm {
         plugin: Arc<WasmPlugin>,
         grants: Grants,
@@ -137,6 +150,7 @@ struct Entry {
 pub struct PluginServers {
     cfg: RegistryConfig,
     wasm: WasmRuntime,
+    hooks: HookRuntime,
     entries: Mutex<HashMap<String, Entry>>,
     /// Start checks for calls (`packageRunProblem`): problem and when.
     checked: Mutex<HashMap<String, (Option<String>, Instant)>>,
@@ -159,6 +173,7 @@ impl PluginServers {
         Ok(Self {
             cfg,
             wasm: WasmRuntime::new()?,
+            hooks: HookRuntime::new()?,
             entries: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
             syncing: tokio::sync::Mutex::new(()),
@@ -306,10 +321,15 @@ impl PluginServers {
             Runner::Wasm { plugin, grants, .. } => {
                 plugin.list_tools(grants, &self.cfg.limits).await
             }
+            Runner::Hooks { plugin, .. } => plugin.tools(&self.cfg.limits).await,
         };
         match listed {
             Ok(offered) => {
-                entry.tools = declared_tools(&entry.spec, &offered);
+                entry.tools = if matches!(&*runner, Runner::Hooks { .. }) {
+                    hook_tools(&entry.spec, &offered)
+                } else {
+                    declared_tools(&entry.spec, &offered)
+                };
                 entry.connected = true;
                 entry.runner = Some(runner);
             }
@@ -328,6 +348,8 @@ impl PluginServers {
             .flatten();
         if spec.runtime == "wasm" {
             self.wasm_runner(spec, host_api, hash)
+        } else if spec.runtime == "in-process" {
+            self.hooks_runner(spec, hash)
         } else {
             Self::package_runner(&self.cfg, spec, host_api)
         }
@@ -387,6 +409,122 @@ impl PluginServers {
             },
             digest: hash.to_owned(),
         })
+    }
+
+    /// An `in-process` hooks component: compiled once per approved content,
+    /// from the bytes read once out of the copy verified against `hash`.
+    fn hooks_runner(&self, spec: &ServerSpec, hash: &str) -> Result<Runner, PluginError> {
+        let entry = spec
+            .manifest
+            .get("entry")
+            .and_then(Value::as_str)
+            .ok_or_else(|| PluginError::Manifest("entry is required".into()))?;
+        let id = server_id(&spec.package);
+        let cached = lock(&self.entries).get(&id).and_then(|e| {
+            e.runner.as_ref().and_then(|r| match &**r {
+                Runner::Hooks { plugin, digest } if digest == hash => Some(Arc::clone(plugin)),
+                _ => None,
+            })
+        });
+        let plugin = if let Some(p) = cached {
+            p
+        } else {
+            let bytes = std::fs::read(spec.dir.join(entry))
+                .map_err(|e| PluginError::Load(format!("{entry}: {e}")))?;
+            Arc::new(self.hooks.load(&bytes)?)
+        };
+        Ok(Runner::Hooks {
+            plugin,
+            digest: hash.to_owned(),
+        })
+    }
+
+    /// The loaded hook plugins, in package-name order.
+    fn hook_plugins(&self) -> Vec<(String, Arc<HookPlugin>)> {
+        let entries = lock(&self.entries);
+        let mut out: Vec<(String, Arc<HookPlugin>)> = entries
+            .values()
+            .filter(|e| e.connected)
+            .filter_map(|e| match e.runner.as_deref() {
+                Some(Runner::Hooks { plugin, .. }) => {
+                    Some((e.spec.package.clone(), Arc::clone(plugin)))
+                }
+                _ => None,
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// `tool:before` of every loaded in-process plugin, in name order (a
+    /// waterfall: each sees the arguments the one before left). Fail-closed,
+    /// as Node's: a plugin that fails stops the call.
+    ///
+    /// # Errors
+    /// A plugin failed (trap, fuel, memory, deadline, bad JSON); the message names it.
+    pub async fn tool_before(&self, tool: &str, args: Value) -> Result<Before, PluginError> {
+        let mut args = args;
+        let mut rewritten = false;
+        for (name, plugin) in self.hook_plugins() {
+            match plugin
+                .tool_before(tool, &args, &self.cfg.limits)
+                .await
+                .map_err(|e| hook_failed(&name, "tool:before", &e))?
+            {
+                Before::Proceed => {}
+                Before::Rewrite(next) => {
+                    args = next;
+                    rewritten = true;
+                }
+                done @ (Before::Deny(_) | Before::Answer(_)) => return Ok(done),
+            }
+        }
+        Ok(if rewritten {
+            Before::Rewrite(args)
+        } else {
+            Before::Proceed
+        })
+    }
+
+    /// `tool:after` of every loaded in-process plugin, in name order: the
+    /// result as the last one that replaced it left it.
+    ///
+    /// # Errors
+    /// As [`PluginServers::tool_before`].
+    pub async fn tool_after(
+        &self,
+        tool: &str,
+        args: &Value,
+        status: &str,
+        result: Option<Value>,
+    ) -> Result<Option<Value>, PluginError> {
+        let mut result = result;
+        for (name, plugin) in self.hook_plugins() {
+            if let Some(next) = plugin
+                .tool_after(tool, args, status, result.as_ref(), &self.cfg.limits)
+                .await
+                .map_err(|e| hook_failed(&name, "tool:after", &e))?
+            {
+                result = Some(next);
+            }
+        }
+        Ok(result)
+    }
+
+    /// The prompt sections loaded in-process plugins add for an agent of
+    /// `role`: (package, text). A plugin that fails adds none (logged).
+    pub async fn hook_prompt_sections(&self, role: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (name, plugin) in self.hook_plugins() {
+            match plugin.prompt_section(role, &self.cfg.limits).await {
+                Ok(Some(text)) if !text.trim().is_empty() => out.push((name, text)),
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(pkg = %name, err = %e, "In-process plugin prompt section failed; skipped");
+                }
+            }
+        }
+        out
     }
 
     /// A `package` server: its command in the sandbox, with its egress proxy.
@@ -532,7 +670,7 @@ impl PluginServers {
         let meta = host.map(|mut grant| {
             let url = match &*runner {
                 Runner::Wasm { grants, .. } => grants.host_api.clone().unwrap_or_default(),
-                Runner::Package(_) => HOST_API_URL.to_owned(),
+                Runner::Package(_) | Runner::Hooks { .. } => HOST_API_URL.to_owned(),
             };
             grant.insert("url".into(), Value::String(url));
             json!({ PLUGIN_HOST_META_KEY: grant })
@@ -543,6 +681,19 @@ impl PluginServers {
                 plugin
                     .call_tool(tool, arguments, meta.as_ref(), grants, &self.cfg.limits)
                     .await
+            }
+            // No host API grant: an in-process plugin has no host API calls.
+            Runner::Hooks { plugin, .. } => {
+                let (is_error, value) =
+                    match plugin.call_tool(tool, arguments, &self.cfg.limits).await? {
+                        Ok(v) => (false, v),
+                        Err(e) => (true, Value::String(e)),
+                    };
+                let text = match value {
+                    Value::String(t) => t,
+                    other => other.to_string(),
+                };
+                Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
             }
         }
     }
@@ -599,6 +750,43 @@ fn declared_tools(spec: &ServerSpec, offered: &[Value]) -> Vec<PluginTool> {
             })
         })
         .collect()
+}
+
+/// The tools an in-process plugin registers itself (`octi.registerTool`):
+/// each with a name and a valid effect, or left out.
+fn hook_tools(spec: &ServerSpec, offered: &[Value]) -> Vec<PluginTool> {
+    offered
+        .iter()
+        .filter_map(|t| {
+            let name = t
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())?;
+            let effect = t
+                .get("effect")
+                .and_then(Value::as_str)
+                .filter(|e| matches!(*e, "read" | "write" | "external"))?;
+            Some(PluginTool {
+                server_id: server_id(&spec.package),
+                package: spec.package.clone(),
+                name: name.to_owned(),
+                effect: effect.to_owned(),
+                description: t
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                input_schema: t
+                    .get("inputSchema")
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "type": "object" })),
+            })
+        })
+        .collect()
+}
+
+fn hook_failed(package: &str, hook: &str, e: &PluginError) -> PluginError {
+    PluginError::Crashed(format!("in-process plugin {package} failed in {hook}: {e}"))
 }
 
 /// Set `key` last in `env`, dropping any earlier value of it.

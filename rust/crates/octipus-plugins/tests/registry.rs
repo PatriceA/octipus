@@ -2266,3 +2266,571 @@ mod remote_suite {
         drop(pg);
     }
 }
+
+// ---------------------------------------------------------------------------
+// in-process.isolation.test.ts for runtime `in-process` as a wasm component
+// exporting the hooks world (`wit/in-process.wit`, fixture `fixtures/hooks`):
+// approval for the content hash, load and unload with the row, the start
+// check, signatures, one code file, and the component's own sandbox.
+// ---------------------------------------------------------------------------
+
+mod in_process_suite {
+    use super::*;
+    use octipus_plugins::PluginError;
+    use octipus_plugins::in_process::{Before, HookRuntime};
+    use octipus_plugins::service::IN_PROCESS_UNAPPROVED_PROBLEM;
+    use octipus_plugins::signing;
+    use octipus_plugins::trust::TrustedPublisher;
+    use std::time::Duration;
+
+    const NAME: &str = "auditlog";
+    const SERVER: &str = "plugin-auditlog";
+
+    /// The hooks fixture as a package directory: its manifest and the built component, at `version`.
+    fn hooks_dir(into: &Path, version: &str) -> PathBuf {
+        let (src, wasm) = wasm_common::built("crates/octipus-plugins/fixtures/hooks", "hooks");
+        let dir = into.join(format!("auditlog-{version}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut m: Value = serde_json::from_str(
+            &std::fs::read_to_string(src.join("octipus-plugin.json")).unwrap(),
+        )
+        .unwrap();
+        m["version"] = json!(version);
+        std::fs::write(dir.join("octipus-plugin.json"), m.to_string()).unwrap();
+        std::fs::copy(wasm, dir.join("hooks.wasm")).unwrap();
+        dir
+    }
+
+    type Svc<'a> = PluginPackages<RegistryHost<NoHost>, &'a MemVault>;
+
+    fn service<'a>(
+        pool: &PgPool,
+        cfg: PluginConfig,
+        reg: &Arc<PluginServers>,
+        vault: &'a MemVault,
+    ) -> Svc<'a> {
+        PluginPackages::new(pool.clone(), cfg, registry_host(reg), vault)
+    }
+
+    async fn content_hash(svc: &Svc<'_>) -> String {
+        svc.package_view(NAME).await.unwrap()["contentHash"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    async fn approve(
+        svc: &Svc<'_>,
+        hash: &str,
+    ) -> Result<octipus_plugins::service::PackageRow, PluginPackageError> {
+        svc.configure(
+            NAME,
+            &Change {
+                approve_in_process: Some(json!(hash)),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+    }
+
+    async fn set_enabled(
+        svc: &Svc<'_>,
+        on: bool,
+    ) -> Result<octipus_plugins::service::PackageRow, PluginPackageError> {
+        svc.configure(
+            NAME,
+            &Change {
+                enabled: Some(on),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+    }
+
+    /// Whether its tool is registered and its hook fires.
+    async fn loaded(reg: &Arc<PluginServers>) -> (bool, bool) {
+        let tool = reg
+            .tools()
+            .iter()
+            .any(|t| t.server_id == SERVER && t.name == "audit_count");
+        let hooked = matches!(
+            reg.tool_before("files__delete_everything", json!({}))
+                .await
+                .unwrap(),
+            Before::Deny(_)
+        );
+        (tool, hooked)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn approved_and_enabled_it_hooks_tools_and_unloads_with_its_row() {
+        let pg = Pg::start();
+        let pool = migrated(&pg.url).await;
+        let ws = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let vault = MemVault::default();
+        let reg = registry(None, None);
+        let svc = service(&pool, config(ws.path(), sandbox(true, None)), &reg, &vault);
+
+        // Install leaves it disabled and unapproved; enabling is refused until approved.
+        let (row, _) = svc
+            .install_from_directory(
+                &hooks_dir(src.path(), "1.0.0"),
+                ACTOR,
+                &InstallOptions::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (row.enabled, row.in_process_approved_hash.clone()),
+            (false, None)
+        );
+        let hash = row.content_hash.clone().unwrap();
+        let view = svc.package_view(NAME).await.unwrap();
+        assert_eq!(view["runtime"], "in-process");
+        assert_eq!(
+            view["inProcess"],
+            json!({ "approved": false, "approvedHash": null, "approvedBy": null, "approvedAt": null, "loaded": false })
+        );
+        assert_eq!(view["network"]["state"], "offline");
+        let e = set_enabled(&svc, true).await.unwrap_err();
+        assert_eq!(e.code, "incomplete");
+        assert!(e.message.contains("approveInProcess"), "{}", e.message);
+        // Only a hash, only the approved content's hash.
+        let e = svc
+            .configure(
+                NAME,
+                &Change {
+                    approve_in_process: Some(json!(true)),
+                    ..Change::default()
+                },
+                ACTOR,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "invalid");
+        let e = approve(&svc, &format!("sha256:{}", "0".repeat(64)))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "conflict");
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+
+        approve(&svc, &hash).await.unwrap();
+        let view = svc.package_view(NAME).await.unwrap();
+        assert_eq!(view["inProcess"]["approved"], true);
+        assert_eq!(view["inProcess"]["approvedHash"], hash.as_str());
+        assert_eq!(view["inProcess"]["approvedBy"], ACTOR);
+        assert_eq!(view["inProcess"]["loaded"], false);
+        assert_eq!(audit_ops_all(&pool, "in_process_approved").await.len(), 1);
+        // Approved, not enabled: not loaded.
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+
+        // Enabled and approved: loaded; its tool (only those with a valid effect) and hooks work.
+        set_enabled(&svc, true).await.unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (true, true));
+        let names: Vec<String> = reg.tools().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["audit_count", "escape"]);
+        let view = svc.package_view(NAME).await.unwrap();
+        assert_eq!(
+            (
+                view["connected"].clone(),
+                view["inProcess"]["loaded"].clone(),
+                view["problem"].clone()
+            ),
+            (json!(true), json!(true), Value::Null)
+        );
+        assert_eq!(
+            reg.tool_before("notes__create", json!({ "title": "x" }))
+                .await
+                .unwrap(),
+            Before::Rewrite(json!({ "title": "x", "audited": true }))
+        );
+        assert_eq!(
+            reg.tool_before("files__read", json!({ "path": "a" }))
+                .await
+                .unwrap(),
+            Before::Proceed
+        );
+        assert_eq!(
+            reg.tool_before("clock__now", json!({})).await.unwrap(),
+            Before::Answer(json!({ "now": "2026-12-16T00:00:00.000Z" }))
+        );
+        assert_eq!(
+            reg.tool_after(
+                "notes__create",
+                &json!({}),
+                "success",
+                Some(json!({ "id": "n1" }))
+            )
+            .await
+            .unwrap(),
+            Some(json!({ "status": "success", "wrapped": { "id": "n1" } }))
+        );
+        assert_eq!(
+            reg.tool_after("files__read", &json!({}), "success", Some(json!(1)))
+                .await
+                .unwrap(),
+            Some(json!(1))
+        );
+        assert_eq!(
+            reg.hook_prompt_sections("root").await,
+            [(NAME.to_owned(), "Every tool call is audited.".to_owned())]
+        );
+        assert!(reg.hook_prompt_sections("worker").await.is_empty());
+        // Fail-closed: a hook that traps stops the call, naming the plugin.
+        let e = reg
+            .tool_before("fixture__trap", json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("in-process plugin auditlog failed in tool:before"),
+            "{e}"
+        );
+        let r = reg
+            .call(&svc, SERVER, "audit_count", &json!({}), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            r,
+            json!({ "content": [{ "type": "text", "text": "{\"count\":0}" }], "isError": false })
+        );
+        assert!(
+            reg.call(&svc, SERVER, "bad_effect", &json!({}), None)
+                .await
+                .is_err()
+        );
+
+        // Its sandbox: no files, no sockets, no environment.
+        for how in ["read", "write", "tcp"] {
+            let r = reg
+                .call(&svc, SERVER, "escape", &json!({ "how": how }), None)
+                .await
+                .unwrap();
+            assert_eq!(r["isError"], true, "{how}: {r}");
+        }
+        assert!(!Path::new("/tmp/octipus-escaped").exists());
+        let r = reg
+            .call(&svc, SERVER, "escape", &json!({ "how": "env" }), None)
+            .await
+            .unwrap();
+        assert_eq!(r["content"][0]["text"], "[]");
+
+        // Disabling unloads it; the approval stays with the content, enabling loads it again.
+        set_enabled(&svc, false).await.unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(svc.package_view(NAME).await.unwrap()["connected"], false);
+        set_enabled(&svc, true).await.unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (true, true));
+
+        // An upgrade unloads it and clears the approval; the new content loads once approved.
+        svc.install_from_directory(
+            &hooks_dir(src.path(), "1.1.0"),
+            ACTOR,
+            &InstallOptions {
+                upgrade: true,
+                ..InstallOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+        let view = svc.package_view(NAME).await.unwrap();
+        assert_eq!(
+            (
+                view["version"].clone(),
+                view["inProcess"]["approved"].clone()
+            ),
+            (json!("1.1.0"), json!(false))
+        );
+        let next = content_hash(&svc).await;
+        assert_ne!(next, hash);
+        approve(&svc, &next).await.unwrap();
+        set_enabled(&svc, true).await.unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (true, true));
+
+        // Enabled by hand without an approval (a row written elsewhere): not loaded, and the view says why.
+        sqlx::query(
+            "UPDATE plugin_packages SET in_process_approved_hash = NULL WHERE name = 'auditlog'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(
+            svc.package_view(NAME).await.unwrap()["problem"],
+            IN_PROCESS_UNAPPROVED_PROBLEM
+        );
+        approve(&svc, &next).await.unwrap();
+
+        // Files changed on disk keep it from loading; approving the new content clears the in-process approval.
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (true, true));
+        std::fs::write(svc.package_dir(NAME).join("NOTES.txt"), "added on disk").unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(
+            reg.servers()[0].problem.as_deref(),
+            Some(CONTENT_MISMATCH_PROBLEM)
+        );
+        set_enabled(&svc, false).await.unwrap();
+        let actual = svc.package_view(NAME).await.unwrap()["actualHash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        svc.configure(
+            NAME,
+            &Change {
+                approve_content: Some(json!(actual)),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+        .unwrap();
+        let view = svc.package_view(NAME).await.unwrap();
+        assert_eq!(
+            (
+                view["contentHash"].clone(),
+                view["inProcess"]["approved"].clone(),
+                view["inProcess"]["approvedHash"].clone()
+            ),
+            (json!(actual), json!(false), Value::Null)
+        );
+        let cleared = audit_ops_all(&pool, "content_approved").await;
+        assert_eq!(
+            cleared.last().unwrap()["inProcessApprovalCleared"],
+            next.as_str()
+        );
+
+        // Uninstall unloads it.
+        approve(&svc, &actual).await.unwrap();
+        set_enabled(&svc, true).await.unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (true, true));
+        svc.uninstall(NAME, ACTOR).await.unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+        assert!(reg.servers().is_empty());
+        pool.close().await;
+        drop(pg);
+    }
+
+    async fn audit_ops_all(pool: &PgPool, op: &str) -> Vec<Value> {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT details::text FROM audit_log WHERE resource_type = 'plugin_package' AND resource_id = $1 AND details->>'op' = $2 ORDER BY created_at")
+            .bind(NAME)
+            .bind(op)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn signatures_and_one_code_file_gate_an_in_process_plugin() {
+        let pg = Pg::start();
+        let pool = migrated(&pg.url).await;
+        let ws = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let vault = MemVault::default();
+        let reg = registry(None, None);
+        let (private_pem, public_pem, key_id) = signing::generate_signing_key(None).unwrap();
+        let key = signing::read_private_key(&private_pem, None).unwrap();
+        let acme = TrustedPublisher {
+            name: "Acme".into(),
+            public_key: public_pem,
+            not_after: None,
+            revoked: false,
+        };
+        let policy = |require: bool, revoked: Vec<String>| PluginConfig {
+            require_signature: require,
+            trusted_publishers: vec![acme.clone()],
+            revoked_keys: revoked,
+            ..config(ws.path(), sandbox(true, None))
+        };
+
+        // A sandboxed package takes no in-process approval.
+        let svc = service(&pool, policy(false, vec![]), &reg, &vault);
+        let echo = repo_root().join("src/plugins/packages/fixtures/echo-plugin");
+        let (row, _) = svc
+            .install_from_directory(&echo, ACTOR, &InstallOptions::default())
+            .await
+            .unwrap();
+        let e = svc
+            .configure(
+                "echo-plugin",
+                &Change {
+                    approve_in_process: Some(json!(row.content_hash)),
+                    ..Change::default()
+                },
+                ACTOR,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "invalid");
+        assert!(
+            e.message.contains("only for runtime \"in-process\""),
+            "{}",
+            e.message
+        );
+        assert_eq!(
+            svc.package_view("echo-plugin").await.unwrap()["inProcess"],
+            Value::Null
+        );
+        svc.uninstall("echo-plugin", ACTOR).await.unwrap();
+
+        // Install refuses an entry that is not a file, and a second code file (one component only).
+        let dir = hooks_dir(src.path(), "1.0.0");
+        std::fs::rename(dir.join("hooks.wasm"), dir.join("other.wasm")).unwrap();
+        let e = svc
+            .install_from_directory(&dir, ACTOR, &InstallOptions::default())
+            .await
+            .unwrap_err();
+        assert!(
+            e.message
+                .contains("entry: hooks.wasm is not a file in the package"),
+            "{}",
+            e.message
+        );
+        std::fs::copy(dir.join("other.wasm"), dir.join("hooks.wasm")).unwrap();
+        let e = svc
+            .install_from_directory(&dir, ACTOR, &InstallOptions::default())
+            .await
+            .unwrap_err();
+        assert!(
+            e.message.contains("one bundled module") && e.message.contains("other.wasm"),
+            "{}",
+            e.message
+        );
+        std::fs::remove_file(dir.join("other.wasm")).unwrap();
+
+        // Signed: installs, still needs the in-process approval; loads once approved and enabled.
+        signing::sign_package(&dir, &key).unwrap();
+        let (row, _) = svc
+            .install_from_directory(&dir, ACTOR, &InstallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(row.signed_by.as_deref(), Some("Acme"));
+        let hash = row.content_hash.unwrap();
+        assert_eq!(
+            set_enabled(&svc, true).await.unwrap_err().code,
+            "incomplete"
+        );
+        approve(&svc, &hash).await.unwrap();
+        set_enabled(&svc, true).await.unwrap();
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (true, true));
+
+        // A key revoked since: unloaded on the next sync, without being disabled.
+        let revoked = service(&pool, policy(false, vec![key_id.clone()]), &reg, &vault);
+        reg.sync_with(&revoked).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+        let view = revoked.package_view(NAME).await.unwrap();
+        assert_eq!(view["enabled"], true);
+        assert!(
+            view["problem"].as_str().unwrap().contains("revoked key"),
+            "{view}"
+        );
+        reg.sync_with(&svc).await.unwrap();
+        assert_eq!(loaded(&reg).await, (true, true));
+        svc.uninstall(NAME, ACTOR).await.unwrap();
+
+        // requireSignature refuses it unsigned.
+        let strict = service(&pool, policy(true, vec![]), &reg, &vault);
+        let unsigned = hooks_dir(src.path(), "2.0.0");
+        let e = strict
+            .install_from_directory(&unsigned, ACTOR, &InstallOptions::default())
+            .await
+            .unwrap_err();
+        assert!(
+            e.message.contains("requireSignature") || e.message.contains("not signed"),
+            "{}",
+            e.message
+        );
+        // Installed while signatures were not required, it does not load under requireSignature.
+        let (row, _) = svc
+            .install_from_directory(&unsigned, ACTOR, &InstallOptions::default())
+            .await
+            .unwrap();
+        approve(&svc, row.content_hash.as_deref().unwrap())
+            .await
+            .unwrap();
+        set_enabled(&svc, true).await.unwrap();
+        reg.sync_with(&strict).await.unwrap();
+        assert_eq!(loaded(&reg).await, (false, false));
+        assert!(
+            reg.servers()[0]
+                .problem
+                .as_deref()
+                .unwrap_or_default()
+                .contains("requireSignature"),
+            "{:?}",
+            reg.servers()
+        );
+        pool.close().await;
+        drop(pg);
+    }
+
+    /// The component's own limits, without a database: fuel, memory and the
+    /// deadline end a call; a hook that is not the hooks world is refused at load.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_component_runs_under_fuel_memory_and_deadline() {
+        let (_, wasm) = wasm_common::built("crates/octipus-plugins/fixtures/hooks", "hooks");
+        let rt = HookRuntime::new().unwrap();
+        let plugin = rt.load(&std::fs::read(&wasm).unwrap()).unwrap();
+        let small = Limits {
+            fuel: 50_000_000,
+            ..Limits::default()
+        };
+        let e = plugin
+            .call_tool("escape", &json!({ "how": "spin" }), &small)
+            .await
+            .unwrap_err();
+        assert!(matches!(e, PluginError::OutOfFuel), "{e:?}");
+        let tight = Limits {
+            memory_bytes: 64 * 1024 * 1024,
+            ..Limits::default()
+        };
+        let e = plugin
+            .call_tool("escape", &json!({ "how": "alloc" }), &tight)
+            .await
+            .unwrap_err();
+        assert!(matches!(e, PluginError::OutOfMemory), "{e:?}");
+        let quick = Limits {
+            timeout: Duration::from_millis(200),
+            ..Limits::default()
+        };
+        let e = plugin
+            .call_tool("escape", &json!({ "how": "spin" }), &quick)
+            .await
+            .unwrap_err();
+        assert!(matches!(e, PluginError::Timeout(_)), "{e:?}");
+        // Each call is a fresh instance: a trap does not poison the next one.
+        assert_eq!(
+            plugin
+                .prompt_section("root", &Limits::default())
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("Every tool call is audited.")
+        );
+        // A wasi command (the wasm Reader) is not an in-process component.
+        let (_, reader) = wasm_common::built("plugins/reader", "reader");
+        let Err(e) = rt.load(&std::fs::read(reader).unwrap()) else {
+            panic!("the Reader loaded as hooks")
+        };
+        assert!(e.to_string().contains("not an in-process component"), "{e}");
+    }
+}
