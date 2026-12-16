@@ -148,6 +148,25 @@ pub fn verify(
     publishers: &[TrustedPublisher],
     revoked_keys: &[String],
 ) -> SignatureCheck {
+    verify_message(
+        sig,
+        publishers,
+        revoked_keys,
+        "the package content",
+        |key, sig| verify_content_hash(content_hash, sig, key),
+    )
+}
+
+/// `verifyMessage(msg, sig, trustedKeys(publishers, { revokedKeys }), what)`:
+/// `check` verifies the signature over the message with a key.
+#[must_use]
+pub fn verify_message(
+    sig: Option<&SignatureFile>,
+    publishers: &[TrustedPublisher],
+    revoked_keys: &[String],
+    what: &str,
+    check: impl Fn(&[u8; 32], &SignatureFile) -> bool,
+) -> SignatureCheck {
     let Some(sig) = sig else {
         return SignatureCheck::Unsigned;
     };
@@ -171,9 +190,9 @@ pub fn verify(
             detail,
         };
     };
-    if !verify_content_hash(content_hash, sig, &key) {
+    if !check(&key, sig) {
         return SignatureCheck::Invalid(format!(
-            "The signature by {} ({}) does not match the package content",
+            "The signature by {} ({}) does not match {what}",
             known.name, sig.key_id
         ));
     }
@@ -189,6 +208,18 @@ pub fn verify(
             key_id: sig.key_id.clone(),
         },
     }
+}
+
+/// Whether `trustedKeys(publishers, { revokedKeys })` trusts `key_id` (known, neither revoked nor expired).
+#[must_use]
+pub fn trusts(publishers: &[TrustedPublisher], revoked_keys: &[String], key_id: &str) -> bool {
+    trusted_keys(
+        publishers,
+        revoked_keys,
+        chrono::Utc::now().timestamp_millis(),
+    )
+    .get(key_id)
+    .is_some_and(|k| k.key.is_some() && k.untrusted.is_none())
 }
 
 /// `readSignatureFile` with the `sha256:<hex>` of its bytes (pinned on the row).

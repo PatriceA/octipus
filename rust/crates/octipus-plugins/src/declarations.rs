@@ -8,7 +8,7 @@ use crate::manifest::{PLUGIN_MODEL_CLI_TOOLS_APPROVAL, format_store_bytes, runti
 
 /// `MODEL_CLI_TOOLS_WARNING`.
 pub const MODEL_CLI_TOOLS_WARNING: &str = "Its model calls may run on CLI agents with their own tools (shell, files) as the Octipus server user; only approve if its prompts never carry outside data.";
-const IN_PROCESS_NOTE: &str =
+pub(crate) const IN_PROCESS_NOTE: &str =
     "Runs in the server process: no sandbox, so it has the server's network, files and data.";
 const PAGE_EGRESS_NOTE: &str = "A page can send what it shows to any website: it can navigate to any address with that data in the URL. Custom plugin pages receive Public data only. Owner-approved higher levels use chat or the Octipus protected view.";
 const NOT_SANDBOXED_NOTE: &str = "plugins.sandbox is off and no sandbox wraps it: it runs as the Octipus server's user, and can read that user's files, the server's environment (its database URL and master key) and connect anywhere. Only a plugin that is not from the marketplace can run this way.";
@@ -166,7 +166,7 @@ pub fn network_status(m: &Value, origin: Option<&Value>, host: &SandboxHost) -> 
 }
 
 /// `egressReadWarning`.
-fn egress_read_warning(scopes: &[String], pages: bool) -> Option<String> {
+pub(crate) fn egress_read_warning(scopes: &[String], pages: bool) -> Option<String> {
     let mut out: Vec<&str> = scopes
         .iter()
         .map(String::as_str)

@@ -311,7 +311,7 @@ impl SigningKey {
         key_id(&self.public_key())
     }
 
-    fn sign(&self, msg: &[u8]) -> SignatureFile {
+    pub(crate) fn sign(&self, msg: &[u8]) -> SignatureFile {
         SignatureFile {
             key_id: self.key_id(),
             signature: B64.encode(self.pair.sign(msg).as_ref()),

@@ -271,6 +271,36 @@ pub struct InstallOptions {
     pub keep_store_data: bool,
     /// Provenance; default `{ "source": "directory" }`.
     pub origin: Option<Value>,
+    /// `requireRuntime`: the runtime the package must declare.
+    pub require_runtime: Option<String>,
+    /// `expectListing.contentHash`: what the listing states, compared with the staged copy.
+    pub expect_listing_hash: Option<String>,
+    /// `expectListing.permissions`: the listing's permissions, compared with those computed.
+    pub expect_listing_permissions: Option<Value>,
+    /// `trustOnly`: only these publishers' keys count for the signature.
+    pub trust_only: Option<Vec<TrustedPublisher>>,
+    /// `consent`: the admin's consent from an install preview.
+    pub consent: Option<InstallConsent>,
+}
+
+/// `InstallConsent`: checked on the staged copy before anything is claimed;
+/// its approvals recorded in the same transaction as the row.
+#[derive(Debug, Clone)]
+pub struct InstallConsent {
+    /// The content hash the admin agreed to.
+    pub content_hash: String,
+    /// The installed version's content hash when the admin agreed (`Some(None)`: installed without one), `None`: nothing installed.
+    pub baseline: Option<Option<String>>,
+    /// The base declarations (`declarationItems`) the admin saw, compared with those of the staged copy.
+    pub base: Vec<Value>,
+}
+
+/// `ConsentApprovals`.
+#[derive(Debug, Clone)]
+struct Approvals {
+    host_scopes: Vec<String>,
+    contributions_hash: Option<String>,
+    in_process_hash: Option<String>,
 }
 
 /// A change `configure` applies in one write.
@@ -763,6 +793,11 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         &self.cfg
     }
 
+    /// The database, as given to [`PluginPackages::new`].
+    pub const fn db(&self) -> &PgPool {
+        &self.db
+    }
+
     /// Every installed package, by name.
     ///
     /// # Errors
@@ -919,8 +954,22 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         content_hash: &str,
         origin: Option<&Value>,
     ) -> Res<SignatureState> {
+        self.signature_state_only(dir, content_hash, origin, None)
+            .await
+    }
+
+    /// `signatureState(dir, contentHash, origin, only)`.
+    async fn signature_state_only(
+        &self,
+        dir: &Path,
+        content_hash: &str,
+        origin: Option<&Value>,
+        only: Option<&[TrustedPublisher]>,
+    ) -> Res<SignatureState> {
         let marketplace = origin.map(|o| s(o, "source")) == Some("marketplace");
-        let publishers = if marketplace {
+        let publishers = if let Some(only) = only {
+            only.to_vec()
+        } else if marketplace {
             self.host.marketplace_publishers().await?
         } else {
             self.cfg.trusted_publishers.clone()
@@ -962,8 +1011,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         hash: &str,
         require_trusted: bool,
         origin: Option<&Value>,
+        only: Option<&[TrustedPublisher]>,
     ) -> Res<(Option<String>, Option<String>, Option<String>, Vec<String>)> {
-        let state = self.signature_state(dir, hash, origin).await?;
+        let state = self.signature_state_only(dir, hash, origin, only).await?;
         let sha = state.sha256;
         if let SignatureCheck::Valid { publisher, key_id } = &state.check {
             return Ok((
@@ -1015,7 +1065,26 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     }
 
     /// `stagePackage`: copy, then read, check, hash and verify the copy only.
-    async fn stage(&self, source: &Path, opts: &InstallOptions, origin: &Value) -> Res<Staged> {
+    async fn stage(
+        &self,
+        source: &Path,
+        actor: &str,
+        opts: &InstallOptions,
+        origin: &Value,
+    ) -> Res<Staged> {
+        self.stage_into(source, actor, opts, origin, &self.plugins_root())
+            .await
+    }
+
+    /// `stagePackage(source, …, area)`: staged in `area` (the plugin directory, or a preview's own).
+    async fn stage_into(
+        &self,
+        source: &Path,
+        actor: &str,
+        opts: &InstallOptions,
+        origin: &Value,
+        area: &Path,
+    ) -> Res<Staged> {
         let source = std::fs::canonicalize(source).map_err(|e| {
             PluginPackageError::new("invalid", format!("{}: {e}", source.display()))
         })?;
@@ -1026,21 +1095,21 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             ));
         }
         check_package_tree(&source).map_err(|e| PluginPackageError::new("invalid", e))?;
-        std::fs::create_dir_all(self.plugins_root()).map_err(|e| io(&e))?;
-        let staging = self
-            .plugins_root()
-            .join(format!(".installing-{}", unique_suffix()));
-        let result = self.stage_in(&source, &staging, opts, origin).await;
+        std::fs::create_dir_all(area).map_err(|e| io(&e))?;
+        let staging = area.join(format!(".installing-{}", unique_suffix()));
+        let result = self.stage_in(&source, &staging, actor, opts, origin).await;
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&staging);
         }
         result
     }
 
+    #[allow(clippy::too_many_lines)] // Node's checks, in Node's order
     async fn stage_in(
         &self,
         source: &Path,
         staging: &Path,
+        actor: &str,
         opts: &InstallOptions,
         origin: &Value,
     ) -> Res<Staged> {
@@ -1056,6 +1125,17 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             s(&manifest, "name").to_owned(),
             s(&manifest, "version").to_owned(),
         );
+        if let Some(want) = opts.require_runtime.as_deref()
+            && runtime_of(&manifest) != want
+        {
+            return Err(PluginPackageError::new(
+                "invalid",
+                format!(
+                    "{name} declares runtime \"{}\"; only runtime \"{want}\" is accepted here; not installed",
+                    runtime_of(&manifest)
+                ),
+            ));
+        }
         if let Some(want) = opts.expect_name.as_deref().filter(|w| *w != name) {
             return Err(PluginPackageError::new(
                 "invalid",
@@ -1081,13 +1161,30 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                     "system",
                     "install_refused_revoked",
                     &name,
-                    json!({ "version": version, "reason": r.reason }),
+                    json!({ "version": version, "reason": r.reason, "actor": actor }),
                 )
                 .await;
             return Err(PluginPackageError::new(
                 "invalid",
                 format!("{name} {version} is revoked by the marketplace ({reason}); not installed"),
             ));
+        }
+        if let Some(listed) = &opts.expect_listing_permissions {
+            let actual = package_permissions(&manifest, staging);
+            if canonical_json(&actual) != canonical_json(listed) {
+                self.audit_quietly("listing_mismatch", &name, json!({
+                    "version": version, "actor": actor, "what": "permissions", "listed": listed, "actual": actual,
+                    "source": origin.get("source").cloned().unwrap_or(Value::Null),
+                })).await;
+                return Err(PluginPackageError::new(
+                    "invalid",
+                    format!("The listing of {name} {version} does not state what the package asks for: its permissions differ from those computed from its manifest; not installed"),
+                )
+                .with(
+                    vec![format!("listed: {}", canonical_json(listed)), format!("actual: {}", canonical_json(&actual))],
+                    Value::Null,
+                ));
+            }
         }
         if let Some(entry) = manifest.get("entry").and_then(Value::as_str) {
             if !std::fs::symlink_metadata(staging.join(entry)).is_ok_and(|m| m.is_file()) {
@@ -1106,6 +1203,22 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         }
         let content_hash =
             hash_package_content(staging, &name, &version, false).map_err(|e| io(&e))?;
+        if let Some(listed) = opts
+            .expect_listing_hash
+            .as_deref()
+            .filter(|h| !h.is_empty() && *h != content_hash)
+        {
+            self.audit_quietly("listing_mismatch", &name, json!({
+                "version": version, "actor": actor, "what": "contentHash", "listed": listed, "actual": content_hash,
+                "source": origin.get("source").cloned().unwrap_or(Value::Null),
+            })).await;
+            return Err(PluginPackageError::new(
+                "invalid",
+                format!(
+                    "{name} {version} hashes to {content_hash}, not to the {listed} its listing states; not installed"
+                ),
+            ));
+        }
         let (signed_by, key_id, signature_hash, warnings) = self
             .accept_signature(
                 staging,
@@ -1113,6 +1226,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 &content_hash,
                 opts.require_trusted_signature,
                 Some(origin),
+                opts.trust_only.as_deref(),
             )
             .await?;
         let fit = self
@@ -1175,7 +1289,17 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             .origin
             .clone()
             .unwrap_or_else(|| json!({ "source": "directory" }));
-        let staged = self.stage(source, opts, &origin).await?;
+        let staged = self.stage(source, actor, opts, &origin).await?;
+        let approvals = match &opts.consent {
+            Some(c) => match self.consent_check(&staged, c, actor, &origin).await {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&staged.dir);
+                    return Err(e);
+                }
+            },
+            None => None,
+        };
         let name = s(&staged.manifest, "name").to_owned();
         let version = s(&staged.manifest, "version").to_owned();
         let target = self.package_dir(&name);
@@ -1314,8 +1438,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 previous.as_ref(),
                 publisher_changes,
                 opts.keep_store_data,
-                &named,
-                &target,
+                approvals.as_ref(),
+                (&named, &target),
             )
             .await;
         let store_changes = match written {
@@ -1361,6 +1485,12 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         if let Some(prev) = previous
             .as_ref()
             .and_then(|p| p.approved_contributions_hash.clone())
+            .filter(|h| {
+                approvals
+                    .as_ref()
+                    .and_then(|a| a.contributions_hash.as_ref())
+                    != Some(h)
+            })
         {
             details.insert("contributionsApprovalCleared".into(), prev.into());
         }
@@ -1368,11 +1498,19 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             .as_ref()
             .and_then(|p| p.approved_host_scopes.as_ref())
             .is_some_and(|a| a.iter().any(|x| x == PLUGIN_MODEL_CLI_TOOLS_APPROVAL))
+            && !approvals.as_ref().is_some_and(|a| {
+                a.host_scopes
+                    .iter()
+                    .any(|x| x == PLUGIN_MODEL_CLI_TOOLS_APPROVAL)
+            })
         {
             details.insert("modelCliToolsApprovalCleared".into(), Value::Bool(true));
         }
         details.extend(overrides);
         details.extend(store_changes);
+        if approvals.is_some() {
+            details.insert("consented".into(), Value::Bool(true));
+        }
         self.audit(
             actor,
             if previous.is_some() {
@@ -1403,8 +1541,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         previous: Option<&PackageRow>,
         publisher_changes: bool,
         keep_store: bool,
-        named: &Path,
-        target: &Path,
+        approvals: Option<&Approvals>,
+        (named, target): (&Path, &Path),
     ) -> Res<Map<String, Value>> {
         let mut tx = self.db.begin().await?;
         let updated = sqlx::query(
@@ -1430,6 +1568,22 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 "not_found",
                 format!("Plugin package not found: {name}"),
             ));
+        }
+        if let Some(a) = approvals {
+            sqlx::query(
+                "UPDATE plugin_packages SET approved_host_scopes = $2::jsonb, approved_contributions_hash = $3,
+                   in_process_approved_hash = COALESCE($4, in_process_approved_hash),
+                   in_process_approved_by = CASE WHEN $4::text IS NULL THEN in_process_approved_by ELSE $5::uuid END,
+                   in_process_approved_at = CASE WHEN $4::text IS NULL THEN in_process_approved_at ELSE now() END
+                 WHERE name = $1",
+            )
+            .bind(name)
+            .bind(json!(a.host_scopes).to_string())
+            .bind(&a.contributions_hash)
+            .bind(&a.in_process_hash)
+            .bind(actor)
+            .execute(&mut *tx)
+            .await?;
         }
         let mut changes = Map::new();
         if previous.is_some() {
@@ -1527,7 +1681,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     /// `not_found`, or a database or vault failure.
     pub async fn uninstall(&self, name: &str, actor: &str) -> Res<()> {
         let row = self.require_row(name).await?;
-        let deleted = delete_store(&self.db, name).await?;
+        let deleted = delete_store(&mut *self.db.acquire().await?, name).await?;
         sqlx::query("DELETE FROM kv_store WHERE key = $1")
             .bind(format!("plugin-protection:{name}"))
             .execute(&self.db)
@@ -2611,6 +2765,16 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         actor: &str,
         upgrade: bool,
     ) -> Res<(PackageRow, Vec<String>)> {
+        let (dir, mut opts) = self.bundled_source(name).await?;
+        opts.upgrade = upgrade;
+        self.install_from_directory(&dir, actor, &opts).await
+    }
+
+    /// A bundled plugin's directory and install options (`resolveSource({ bundled })`).
+    ///
+    /// # Errors
+    /// `not_found` for a name Octipus does not ship, `conflict` when another package holds the name.
+    pub async fn bundled_source(&self, name: &str) -> Res<(PathBuf, InstallOptions)> {
         let Some(dir) = self.bundled_dir(name) else {
             return Err(PluginPackageError::new(
                 "not_found",
@@ -2631,13 +2795,12 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             ));
         }
         let opts = InstallOptions {
-            upgrade,
             expect_name: Some(name.to_owned()),
             source: Some(format!("bundled:{name}")),
             origin: Some(json!({ "source": "bundled" })),
             ..InstallOptions::default()
         };
-        self.install_from_directory(&dir, actor, &opts).await
+        Ok((dir, opts))
     }
 }
 
@@ -2699,11 +2862,7 @@ fn kept_settings(manifest: &Value, previous: &Map<String, Value>) -> Map<String,
 }
 
 /// `pluginStoreRepository.deletePackage`: (entries, users).
-async fn delete_store<'e, E>(db: E, name: &str) -> Res<(u64, usize)>
-where
-    E: sqlx::Acquire<'e, Database = sqlx::Postgres>,
-{
-    let mut conn = db.acquire().await?;
+async fn delete_store(conn: &mut sqlx::PgConnection, name: &str) -> Res<(u64, usize)> {
     let users: Vec<String> = sqlx::query_scalar(
         "DELETE FROM plugin_store WHERE package_name = $1 RETURNING user_id::text",
     )
@@ -2712,7 +2871,7 @@ where
     .await?;
     sqlx::query("DELETE FROM plugin_store_usage WHERE package_name = $1")
         .bind(name)
-        .execute(&mut *conn)
+        .execute(conn)
         .await?;
     Ok((
         users.len() as u64,
@@ -2760,7 +2919,7 @@ async fn upgrade_store(
 ) -> Res<Map<String, Value>> {
     let mut out = Map::new();
     if handover == Some("delete") || manifest.get("store").is_none() {
-        let (entries, users) = delete_store(&mut **tx, name).await?;
+        let (entries, users) = delete_store(tx, name).await?;
         if entries > 0 {
             let reason = if handover == Some("delete") {
                 "publisher_changed"
@@ -3250,3 +3409,9 @@ mod tests {
         }
     }
 }
+
+mod consent;
+pub use consent::{
+    ConsentRequest, STORE_HANDOVER_CONSENT_ID, StagedPreview, check_accepted, consent_items,
+    required_consent_ids, setup_configuration,
+};
