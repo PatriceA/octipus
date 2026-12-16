@@ -551,36 +551,63 @@ type IoFuture = Box<dyn Future<Output = Result<(), HttpError>> + Send>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Bytes;
+    use http_body_util::StreamBody;
+    use serde_json::json;
+    use std::sync::Arc;
 
-    fn post(len: usize) -> http::Request<WasiBody> {
-        let body = http_body_util::Full::new(axum::body::Bytes::from(vec![b'x'; len]))
-            .map_err(|never| match never {})
-            .boxed_unsync();
-        http::Request::post("http://pinned.invalid/x")
+    use crate::testing::FakeHost;
+
+    fn post(addr: SocketAddr, chunks: Vec<Result<Bytes, HttpError>>) -> http::Request<WasiBody> {
+        let frames = chunks
+            .into_iter()
+            .map(|chunk| chunk.map(hyper::body::Frame::data));
+        let body = StreamBody::new(futures_util::stream::iter(frames)).boxed_unsync();
+        http::Request::post(format!("http://pinned.invalid:{}/x", addr.port()))
             .body(body)
             .unwrap()
     }
 
-    /// A declared host's request body is held in host memory: over the cap it
-    /// is refused before any connection, within it the request goes out.
     #[tokio::test]
     async fn declared_host_bodies_are_capped() {
-        // A port with nothing listening: reaching the connect step refuses.
-        let addr = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
+        let host = FakeHost::start(Arc::new(|_| (200, json!({"ok": true}))))
+            .await
             .unwrap();
-        let over = send_pinned(post(1025), None, "pinned.invalid", addr, 1024).await;
-        assert!(
-            matches!(over, Err(HttpError::HttpRequestBodySize(None))),
-            "{:?}",
-            over.err()
-        );
-        let within = send_pinned(post(1024), None, "pinned.invalid", addr, 1024).await;
-        assert!(
-            matches!(within, Err(HttpError::ConnectionRefused)),
-            "{:?}",
-            within.err()
-        );
+        let addr = host.url.strip_prefix("http://").unwrap().parse().unwrap();
+        let chunks = [Bytes::from_static(b"[1,2,"), Bytes::from_static(b"3,4]")];
+        let cap = 9;
+        let over_cap = chunks
+            .iter()
+            .cloned()
+            .chain([Bytes::from_static(b" ")])
+            .map(Ok)
+            .collect();
+        let result = send_pinned(post(addr, over_cap), None, "pinned.invalid", addr, cap).await;
+        assert!(matches!(result, Err(HttpError::HttpRequestBodySize(None))));
+        assert!(host.seen().is_empty());
+
+        let at_cap = chunks.into_iter().map(Ok).collect();
+        let response = send_pinned(post(addr, at_cap), None, "pinned.invalid", addr, cap)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), http::StatusCode::OK);
+        let seen = host.seen();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].body, json!([1, 2, 3, 4]));
+    }
+
+    #[tokio::test]
+    async fn declared_host_body_stream_errors_are_preserved() {
+        let host = FakeHost::start(Arc::new(|_| (200, json!({"ok": true}))))
+            .await
+            .unwrap();
+        let addr = host.url.strip_prefix("http://").unwrap().parse().unwrap();
+        let chunks = vec![
+            Ok(Bytes::from_static(b"123")),
+            Err(HttpError::ConnectionReadTimeout),
+        ];
+        let result = send_pinned(post(addr, chunks), None, "pinned.invalid", addr, 3).await;
+        assert!(matches!(result, Err(HttpError::ConnectionReadTimeout)));
+        assert!(host.seen().is_empty());
     }
 }
