@@ -221,7 +221,7 @@ impl WasmPlugin {
                     }),
                     is_private: is_private_ip,
                 }),
-                max_body: limits.memory_bytes,
+                body_budget: std::sync::Arc::new(tokio::sync::Semaphore::new(limits.memory_bytes)),
             },
         };
         let mut store = Store::new(&self.engine, state);
@@ -348,9 +348,10 @@ struct EgressPolicy {
     stamp: Option<(String, String)>,
     /// The operator's policy and resolver, for declared hosts.
     egress: ProxyOptions,
-    /// The largest request body sent to a declared host: it is held in host
-    /// memory, so no more than the guest itself may hold.
-    max_body: usize,
+    /// Bytes of request bodies to declared hosts held in host memory at
+    /// once, across all of this session's in-flight requests: no more than
+    /// the guest itself may hold.
+    body_budget: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 impl EgressPolicy {
@@ -451,7 +452,7 @@ impl WasiHttpHooks for EgressPolicy {
             .port_u16()
             .unwrap_or(if scheme == "https" { 443 } else { 80 });
         let egress = self.egress.clone();
-        let max_body = self.max_body;
+        let budget = self.body_budget.clone();
         Box::new(async move {
             let Some(host_api) = class else {
                 return Err(HttpError::HttpRequestDenied);
@@ -482,7 +483,7 @@ impl WasiHttpHooks for EgressPolicy {
                     }
                 })?;
             let res =
-                send_pinned(request, options, &host, SocketAddr::new(ip, port), max_body).await?;
+                send_pinned(request, options, &host, SocketAddr::new(ip, port), &budget).await?;
             Ok((res, Box::new(async { Ok(()) }) as IoFuture))
         })
     }
@@ -490,14 +491,16 @@ impl WasiHttpHooks for EgressPolicy {
 
 /// Send `request` to `addr` only (no second resolution): TLS still checks
 /// the certificate against `host`, no redirect is followed, no proxy is used.
-/// A body over `max_body` bytes is refused before anything is sent.
+/// The body is buffered against `budget` (one permit per byte, held until
+/// the response arrives); a body the budget cannot cover is refused before
+/// anything is sent.
 // ponytail: one client per request; share one per session if plugins make many calls.
 async fn send_pinned(
     request: http::Request<WasiBody>,
     options: Option<RequestOptions>,
     host: &str,
     addr: SocketAddr,
-    max_body: usize,
+    budget: &std::sync::Arc<tokio::sync::Semaphore>,
 ) -> Result<http::Response<WasiBody>, HttpError> {
     let connect = options
         .and_then(|o| o.connect_timeout)
@@ -513,16 +516,29 @@ async fn send_pinned(
         .connect_timeout(connect)
         .build()
         .map_err(|e| internal(&e))?;
-    let (parts, body) = request.into_parts();
-    // ponytail: buffered (reqwest needs a `Sync` body, `WasiBody` is not), so capped.
-    let body = http_body_util::Limited::new(body, max_body)
-        .collect()
-        .await
-        .map_err(|e| match e.downcast::<HttpError>() {
-            Ok(e) => *e,
-            Err(_) => HttpError::HttpRequestBodySize(None),
-        })?
-        .to_bytes();
+    let (parts, mut body) = request.into_parts();
+    // ponytail: buffered (reqwest needs a `Sync` body, `WasiBody` is not), so
+    // budgeted per session; a streaming sender would need no budget.
+    let mut held: Option<tokio::sync::OwnedSemaphorePermit> = None;
+    let mut buf = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame?.into_data() else {
+            continue; // trailers are not forwarded
+        };
+        if data.is_empty() {
+            continue;
+        }
+        let permit = u32::try_from(data.len())
+            .ok()
+            .and_then(|n| budget.clone().try_acquire_many_owned(n).ok())
+            .ok_or(HttpError::HttpRequestBodySize(None))?;
+        match held.as_mut() {
+            Some(h) => h.merge(permit),
+            None => held = Some(permit),
+        }
+        buf.extend_from_slice(&data);
+    }
+    let body = buf;
     let sent = client
         .request(parts.method, parts.uri.to_string())
         .headers(parts.headers)
@@ -538,6 +554,7 @@ async fn send_pinned(
                 internal(&e)
             }
         })?;
+    drop(held);
     let res: http::Response<reqwest::Body> = res.into();
     Ok(res.map(|b| {
         b.map_err(|e| HttpError::InternalError(Some(e.to_string())))
@@ -557,6 +574,10 @@ mod tests {
     use std::sync::Arc;
 
     use crate::testing::FakeHost;
+
+    fn budget(bytes: usize) -> Arc<tokio::sync::Semaphore> {
+        Arc::new(tokio::sync::Semaphore::new(bytes))
+    }
 
     fn post(addr: SocketAddr, chunks: Vec<Result<Bytes, HttpError>>) -> http::Request<WasiBody> {
         let frames = chunks
@@ -582,14 +603,27 @@ mod tests {
             .chain([Bytes::from_static(b" ")])
             .map(Ok)
             .collect();
-        let result = send_pinned(post(addr, over_cap), None, "pinned.invalid", addr, cap).await;
+        let result = send_pinned(
+            post(addr, over_cap),
+            None,
+            "pinned.invalid",
+            addr,
+            &budget(cap),
+        )
+        .await;
         assert!(matches!(result, Err(HttpError::HttpRequestBodySize(None))));
         assert!(host.seen().is_empty());
 
         let at_cap = chunks.into_iter().map(Ok).collect();
-        let response = send_pinned(post(addr, at_cap), None, "pinned.invalid", addr, cap)
-            .await
-            .unwrap();
+        let response = send_pinned(
+            post(addr, at_cap),
+            None,
+            "pinned.invalid",
+            addr,
+            &budget(cap),
+        )
+        .await
+        .unwrap();
         assert_eq!(response.status(), http::StatusCode::OK);
         let seen = host.seen();
         assert_eq!(seen.len(), 1);
@@ -606,8 +640,49 @@ mod tests {
             Ok(Bytes::from_static(b"123")),
             Err(HttpError::ConnectionReadTimeout),
         ];
-        let result = send_pinned(post(addr, chunks), None, "pinned.invalid", addr, 3).await;
+        let result =
+            send_pinned(post(addr, chunks), None, "pinned.invalid", addr, &budget(3)).await;
         assert!(matches!(result, Err(HttpError::ConnectionReadTimeout)));
         assert!(host.seen().is_empty());
+    }
+
+    #[tokio::test]
+    async fn concurrent_declared_host_bodies_share_one_budget() {
+        let host = FakeHost::start(Arc::new(|_| (200, json!({"ok": true}))))
+            .await
+            .unwrap();
+        let addr: SocketAddr = host.url.strip_prefix("http://").unwrap().parse().unwrap();
+        let shared = budget(9);
+        // A holds 5 bytes and never finishes its body.
+        let first = futures_util::stream::iter([Ok::<_, HttpError>(hyper::body::Frame::data(
+            Bytes::from_static(b"12345"),
+        ))]);
+        let frames = futures_util::StreamExt::chain(first, futures_util::stream::pending());
+        let stalled = http::Request::post(format!("http://pinned.invalid:{}/x", addr.port()))
+            .body(StreamBody::new(frames).boxed_unsync())
+            .unwrap();
+        let a = tokio::spawn({
+            let shared = shared.clone();
+            async move { send_pinned(stalled, None, "pinned.invalid", addr, &shared).await }
+        });
+        while shared.available_permits() != 4 {
+            tokio::task::yield_now().await;
+        }
+        // B fits its own 9-byte cap, not what A left.
+        let five = || vec![Ok(Bytes::from_static(b"[1,2]"))];
+        let result = send_pinned(post(addr, five()), None, "pinned.invalid", addr, &shared).await;
+        assert!(matches!(result, Err(HttpError::HttpRequestBodySize(None))));
+        assert!(host.seen().is_empty());
+        assert_eq!(shared.available_permits(), 4);
+        // A gone: its bytes return to the budget and B goes through.
+        a.abort();
+        assert!(a.await.unwrap_err().is_cancelled());
+        assert_eq!(shared.available_permits(), 9);
+        let response = send_pinned(post(addr, five()), None, "pinned.invalid", addr, &shared)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), http::StatusCode::OK);
+        assert_eq!(shared.available_permits(), 9);
+        assert_eq!(host.seen()[0].body, json!([1, 2]));
     }
 }
