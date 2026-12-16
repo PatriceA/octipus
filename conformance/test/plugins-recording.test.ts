@@ -10,7 +10,7 @@ interface Recording {
   unmatched: unknown[];
   provider: unknown[];
   tests: { passed: boolean; error: unknown }[];
-  http: { method: string; path: string; status: number }[];
+  http: { method: string; path: string; status: number; response: Json }[];
 }
 const GROUPS = ['plugin-host', 'plugin-packages', 'plugins'];
 const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
@@ -38,6 +38,33 @@ describe('plugin route groups (P3r): recorded evidence', () => {
       assert.equal(groups[group].covered, groups[group].total, group);
     }
     assert.deepEqual(nativeGateFailures(contract, {}, cov, { groups: GROUPS, routes: [] }), []);
+  });
+
+  it('covers all three groups independently and rejects a missing pin reset operation', () => {
+    const failures = (http: Recording['http']) => {
+      const cov = computeCoverage(contract, {}, {}, {
+        http: http.map(({ method, path }) => ({ method, path: path.split('?')[0] })),
+        wsOut: new Set<string>(),
+        wsIn: new Set<string>(),
+        covers: new Set<string>(),
+      });
+      return nativeGateFailures(contract, {}, cov, { groups: GROUPS, routes: [] });
+    };
+    assert.deepEqual(failures(recording.http), []);
+    const withoutReset = recording.http.filter((p) => p.method !== 'DELETE' || p.path !== '/api/plugin-packages/pins');
+    assert.deepEqual(failures(withoutReset), ['plugin-packages: uncovered DELETE /api/plugin-packages/pins']);
+  });
+
+  it('records pin reset validation, refusal, success and repeat deletion in order', () => {
+    const pins = recording.http.filter((p) => p.method === 'DELETE' && p.path === '/api/plugin-packages/pins');
+    assert.deepEqual(pins.map((p) => p.status), [401, 403, 404, 422, 404, 404, 403, 200, 404]);
+    const reset = pins.find((p) => p.status === 200)?.response;
+    assert.ok(reset);
+    assert.equal(reset.reset, true);
+    assert.equal(reset.registry, 'marketplace');
+    assert.equal(reset.name, 'conf-pinned');
+    assert.equal(reset.version, '1.0.0');
+    assert.deepEqual(pins.at(-1)?.response, { error: 'No pin for conf-pinned 1.0.0 in marketplace' });
   });
 
   it('records the host API on its refusals only: no host token exists outside a package call', () => {
