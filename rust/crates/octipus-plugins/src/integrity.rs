@@ -51,6 +51,14 @@ pub fn file_sha256(path: &Path) -> std::io::Result<String> {
     }
 }
 
+/// JavaScript's `a < b` on strings: UTF-16 code-unit order. It differs from
+/// byte order between U+E000..U+FFFF and astral characters, so content
+/// listings sort with it to hash as Node does.
+#[must_use]
+pub fn code_unit_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
 /// `treeEntries`: every file, link and special file under `dir`, sorted by
 /// relative path (UTF-16 order equals byte order for the names a package holds).
 fn tree_entries(dir: &Path, skip: &dyn Fn(&str) -> bool) -> std::io::Result<Vec<(String, String)>> {
@@ -92,7 +100,7 @@ fn tree_entries(dir: &Path, skip: &dyn Fn(&str) -> bool) -> std::io::Result<Vec<
     }
     let mut out = Vec::new();
     walk(dir, "", skip, &mut out)?;
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort_by(|a, b| code_unit_cmp(&a.0, &b.0));
     Ok(out)
 }
 
@@ -171,7 +179,7 @@ pub fn check_package_tree(dir: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -202,5 +210,37 @@ mod tests {
         }
         assert!(is_content_hash(&plain));
         assert!(!is_content_hash("sha256:ABC"));
+    }
+
+    /// A high-BMP (U+FF5E) and an astral (U+1F600) file name sort apart in
+    /// UTF-8 and UTF-16; the hashes are Node's (`hashPackageContent`,
+    /// `uiTreeHash`, src/plugins/packages/integrity.ts) for this tree.
+    pub(crate) fn unicode_tree() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        for (name, body) in [
+            ("\u{ff5e}.txt", "a"),
+            ("\u{1f600}.txt", "b"),
+            ("z.txt", "c"),
+        ] {
+            std::fs::write(dir.path().join(name), body).unwrap_or_else(|e| panic!("{e}"));
+        }
+        dir
+    }
+
+    #[test]
+    fn content_hash_sorts_paths_in_code_unit_order_like_node() {
+        const NODE: &str =
+            "sha256:762399894f364376f395d98637be6ed97afb91c7f13640005a11dbed8b7b549b";
+        let dir = unicode_tree();
+        let p = dir.path();
+        assert_eq!(
+            hash_package_content(p, "u", "1.0.0", false).unwrap_or_else(|e| panic!("{e}")),
+            NODE
+        );
+        let entries = crate::pack::entries(p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            crate::pack::content_hash(&entries, "u", "1.0.0", false),
+            NODE
+        );
     }
 }

@@ -21,14 +21,17 @@ import {
 const [actor, echoDir] = process.argv.slice(2);
 const results: unknown[] = [];
 
+// Each step's outcome and the plugin_packages rows right after it.
 async function step(name: string, run: () => Promise<unknown>): Promise<void> {
+  let outcome: Record<string, unknown>;
   try {
     await run();
-    results.push({ step: name, ok: true });
+    outcome = { step: name, ok: true };
   } catch (err) {
-    if (err instanceof PluginPackageError) results.push({ step: name, code: err.code, message: err.message, problems: err.problems });
-    else results.push({ step: name, thrown: String(err) });
+    if (err instanceof PluginPackageError) outcome = { step: name, code: err.code, message: err.message, problems: err.problems };
+    else outcome = { step: name, thrown: String(err) };
   }
+  results.push({ ...outcome, packages: await rows('SELECT * FROM plugin_packages ORDER BY name') });
 }
 
 const rows = async (query: string): Promise<unknown[]> => {
@@ -59,6 +62,14 @@ await step('remove secret', () => setSecret('echo-plugin', 'ECHO_TOKEN', null, a
 await step('uninstall echo', () => uninstall('echo-plugin', actor));
 await step('undeclared scope', () => configure('reader', { approveHostScopes: ['mail:send'] }, actor));
 await step('approve scopes', () => configure('reader', { approveHostScopes: ['web:read', 'model:complete', 'notes:write', 'tasks:write'] }, actor));
+// The Reader's own lifecycle: what it supports, and what it refuses.
+await step('reader settings', () => updateSettings('reader', {}, actor));
+await step('reader undeclared setting', () => updateSettings('reader', { mode: 'x' }, actor));
+await step('reader undeclared secret', () => setSecret('reader', 'TOKEN', 'x', actor));
+await step('enable reader', () => setEnabled('reader', true, actor));
+await step('disable reader', () => setEnabled('reader', false, actor));
+await step('upgrade reader', () => installBundled('reader', actor, { upgrade: true }));
+await step('uninstall reader', () => uninstall('reader', actor));
 
 const out = {
   results,

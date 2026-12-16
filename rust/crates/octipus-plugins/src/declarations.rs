@@ -71,12 +71,20 @@ pub struct SandboxHost {
     pub unavailable: Option<String>,
 }
 
-/// `pluginSandboxPlan`: `(required, runner, problem)`.
+/// The runner a `wasm` package always has: the runtime itself is the sandbox.
+pub const WASM_RUNNER: &str = "wasmtime";
+
+/// `pluginSandboxPlan`: `(required, runner, problem)`. A `wasm` package runs
+/// in wasmtime (`crate::wasm`), never as a process, so it needs no OS runner.
 #[must_use]
 pub fn sandbox_plan(
+    m: &Value,
     origin: Option<&Value>,
     host: &SandboxHost,
 ) -> (bool, Option<String>, Option<String>) {
+    if runtime_of(m) == "wasm" {
+        return (true, Some(WASM_RUNNER.to_owned()), None);
+    }
     let marketplace =
         origin.and_then(|o| o.get("source")).and_then(Value::as_str) == Some("marketplace");
     let required = marketplace || host.required;
@@ -135,7 +143,7 @@ pub fn network_status(m: &Value, origin: Option<&Value>, host: &SandboxHost) -> 
             json!({ "state": "restricted", "detail": format!("Only {}: the wasm runtime gives the component no sockets, and its HTTP reaches only the declared hosts.", hosts.join(", ")) })
         };
     }
-    let (_, runner, problem) = sandbox_plan(origin, host);
+    let (_, runner, problem) = sandbox_plan(m, origin, host);
     if let Some(problem) = problem {
         return json!({ "state": "refused", "detail": problem });
     }
@@ -240,6 +248,7 @@ pub fn declaration_items(
         item("runtime", "runtime", "Runs inside the Octipus server process", "runtime: in-process", Some(IN_PROCESS_NOTE))
     } else {
         match host {
+            _ if s(p, "runtime") == "wasm" => item("runtime", "runtime", &format!("Runs as a WebAssembly component in a sandbox ({WASM_RUNNER})"), "runtime: wasm", None),
             None => item("runtime", "runtime", "Runs as a separate program", "runtime: package", Some("Sandboxed where the host has a sandbox runner; the host you install it on says whether it has one.")),
             Some((Some(runner), _)) => item("runtime", "runtime", &format!("Runs as a separate program in a sandbox ({runner})"), "runtime: package", None),
             Some((None, Some(refused))) => item("runtime", "runtime", "NOT sandboxed on this host, so it does not run here", "runtime: package", Some(refused)),

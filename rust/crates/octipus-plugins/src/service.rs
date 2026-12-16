@@ -219,6 +219,8 @@ pub struct PackageRow {
     pub installed_by: Option<String>,
     pub installed_at: String,
     pub updated_at: String,
+    /// The row's `xmin` when read: `configure` writes only while it is unchanged.
+    pub revision: String,
 }
 
 const ISO: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
@@ -231,7 +233,7 @@ fn row_sql(filter: &str) -> String {
            'inProcessApprovedHash', in_process_approved_hash, 'inProcessApprovedBy', in_process_approved_by,
            'inProcessApprovedAt', {}, 'approvedHostScopes', approved_host_scopes,
            'approvedContributionsHash', approved_contributions_hash, 'origin', origin, 'settings', settings,
-           'installedBy', installed_by, 'installedAt', {}, 'updatedAt', {})::text
+           'installedBy', installed_by, 'installedAt', {}, 'updatedAt', {}, 'revision', xmin::text)::text
          FROM plugin_packages {filter}",
         t("in_process_approved_at"),
         t("installed_at"),
@@ -1673,7 +1675,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             ));
         }
         if enabling
-            && let (_, _, Some(problem)) = sandbox_plan(row.origin.as_ref(), &self.cfg.sandbox)
+            && let (_, _, Some(problem)) =
+                sandbox_plan(&row.manifest, row.origin.as_ref(), &self.cfg.sandbox)
         {
             return Err(PluginPackageError::new(
                 "incomplete",
@@ -1853,14 +1856,14 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             effective_max_protection(m, &granted(m, row.approved_host_scopes.as_deref()));
         let cap_after = effective_max_protection(m, &granted(m, approved_host_scopes.as_deref()));
         let mut tx = self.db.begin().await?;
-        sqlx::query(
+        let written = sqlx::query(
             "UPDATE plugin_packages SET settings = $2::jsonb, enabled = $3, content_hash = $4, signature_hash = $5, signed_by = $6,
                approved_host_scopes = $7::jsonb, approved_contributions_hash = $8,
                in_process_approved_hash = CASE WHEN $9 THEN NULL ELSE in_process_approved_hash END,
                in_process_approved_by = CASE WHEN $9 THEN NULL ELSE in_process_approved_by END,
                in_process_approved_at = CASE WHEN $9 THEN NULL ELSE in_process_approved_at END,
                updated_at = now()
-             WHERE name = $1",
+             WHERE name = $1 AND xmin::text = $10",
         )
         .bind(name)
         .bind(Value::Object(settings.clone()).to_string())
@@ -1871,8 +1874,19 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         .bind(approved_host_scopes.as_ref().map(|a| json!(a).to_string()))
         .bind(&approved_contributions)
         .bind(in_process_cleared)
+        .bind(&row.revision)
         .execute(&mut *tx)
         .await?;
+        // Checked against the row as read: a write in between (a revocation, an
+        // upgrade) must not be overwritten with approvals derived from the old one.
+        if written.rows_affected() == 0 {
+            return Err(PluginPackageError::new(
+                "conflict",
+                format!(
+                    "{name} changed while this change was checked; nothing was saved, try again"
+                ),
+            ));
+        }
         let mut store_above = (0, 0);
         if cap_after < cap_before && m.get("store").is_some() && approval.is_none() {
             store_above = delete_above(&mut tx, name, cap_after).await?;
@@ -2203,7 +2217,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         ) {
             actual_hash = hash_package_content(&dir, &row.name, &row.version, false).ok();
         }
-        let enforcement = sandbox_plan(row.origin.as_ref(), &self.cfg.sandbox);
+        let enforcement = sandbox_plan(&row.manifest, row.origin.as_ref(), &self.cfg.sandbox);
         let permissions = package_permissions(&row.manifest, &dir);
         let declarations = declaration_items(
             &permissions,

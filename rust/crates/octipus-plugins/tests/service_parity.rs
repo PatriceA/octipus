@@ -98,13 +98,16 @@ async fn rows(pool: &PgPool, sql: &str) -> Vec<Value> {
         .collect()
 }
 
-fn outcome<T>(step: &str, r: Result<T, PluginPackageError>) -> Value {
-    match r {
+/// A step's outcome and the `plugin_packages` rows right after it.
+async fn outcome<T>(pool: &PgPool, step: &str, r: Result<T, PluginPackageError>) -> Value {
+    let mut v = match r {
         Ok(_) => json!({ "step": step, "ok": true }),
         Err(e) => {
             json!({ "step": step, "code": e.code, "message": e.message, "problems": e.problems })
         }
-    }
+    };
+    v["packages"] = json!(rows(pool, "SELECT * FROM plugin_packages ORDER BY name").await);
+    v
 }
 
 /// Times and the per-side workspace path are not compared.
@@ -200,113 +203,239 @@ async fn rust_side(pool: PgPool, workspace: &Path) -> Value {
         ..Change::default()
     };
     let mut results = Vec::new();
-    results.push(outcome(
-        "install reader",
-        svc.install_bundled("reader", ACTOR, false).await,
-    ));
+    results.push(
+        outcome(
+            &pool,
+            "install reader",
+            svc.install_bundled("reader", ACTOR, false).await,
+        )
+        .await,
+    );
     let views = svc.list_packages().await;
     let reader_view = views
         .as_ref()
         .ok()
         .and_then(|v| v.iter().find(|x| x["name"] == "reader").cloned())
         .unwrap_or(Value::Null);
-    results.push(outcome("view", views));
-    results.push(outcome(
-        "install reader again",
-        svc.install_bundled("reader", ACTOR, false).await,
-    ));
-    results.push(outcome(
-        "install echo",
-        svc.install_from_directory(&echo_dir(), ACTOR, &InstallOptions::default())
-            .await,
-    ));
-    results.push(outcome(
-        "enable without settings",
-        svc.configure("echo-plugin", &enable(true), ACTOR).await,
-    ));
-    results.push(outcome(
-        "bad settings",
-        svc.configure("echo-plugin", &settings(json!({ "region": "mars" })), ACTOR)
-            .await,
-    ));
-    results.push(outcome(
-        "settings",
-        svc.configure("echo-plugin", &settings(json!({ "region": "eu" })), ACTOR)
-            .await,
-    ));
-    results.push(outcome(
-        "secret",
-        svc.set_secret("echo-plugin", "ECHO_TOKEN", Some("t0ken"), ACTOR)
-            .await,
-    ));
+    results.push(outcome(&pool, "view", views).await);
+    results.push(
+        outcome(
+            &pool,
+            "install reader again",
+            svc.install_bundled("reader", ACTOR, false).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "install echo",
+            svc.install_from_directory(&echo_dir(), ACTOR, &InstallOptions::default())
+                .await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "enable without settings",
+            svc.configure("echo-plugin", &enable(true), ACTOR).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "bad settings",
+            svc.configure("echo-plugin", &settings(json!({ "region": "mars" })), ACTOR)
+                .await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "settings",
+            svc.configure("echo-plugin", &settings(json!({ "region": "eu" })), ACTOR)
+                .await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "secret",
+            svc.set_secret("echo-plugin", "ECHO_TOKEN", Some("t0ken"), ACTOR)
+                .await,
+        )
+        .await,
+    );
     let vault_seen = vault.rows();
-    results.push(outcome(
-        "undeclared secret",
-        svc.set_secret("echo-plugin", "NOPE", Some("x"), ACTOR)
-            .await,
-    ));
-    results.push(outcome(
-        "enable",
-        svc.configure("echo-plugin", &enable(true), ACTOR).await,
-    ));
-    results.push(outcome(
-        "remove required secret while enabled",
-        svc.set_secret("echo-plugin", "ECHO_TOKEN", None, ACTOR)
-            .await,
-    ));
-    results.push(outcome(
-        "disable",
-        svc.configure("echo-plugin", &enable(false), ACTOR).await,
-    ));
+    results.push(
+        outcome(
+            &pool,
+            "undeclared secret",
+            svc.set_secret("echo-plugin", "NOPE", Some("x"), ACTOR)
+                .await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "enable",
+            svc.configure("echo-plugin", &enable(true), ACTOR).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "remove required secret while enabled",
+            svc.set_secret("echo-plugin", "ECHO_TOKEN", None, ACTOR)
+                .await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "disable",
+            svc.configure("echo-plugin", &enable(false), ACTOR).await,
+        )
+        .await,
+    );
     let upgrade = InstallOptions {
         upgrade: true,
         ..InstallOptions::default()
     };
-    results.push(outcome(
-        "upgrade",
-        svc.install_from_directory(&echo_dir(), ACTOR, &upgrade)
-            .await,
-    ));
+    results.push(
+        outcome(
+            &pool,
+            "upgrade",
+            svc.install_from_directory(&echo_dir(), ACTOR, &upgrade)
+                .await,
+        )
+        .await,
+    );
     let approve_true = Change {
         approve_content: Some(json!(true)),
         ..Change::default()
     };
-    results.push(outcome(
-        "approve content true",
-        svc.configure("echo-plugin", &approve_true, ACTOR).await,
-    ));
-    results.push(outcome(
-        "remove secret",
-        svc.set_secret("echo-plugin", "ECHO_TOKEN", None, ACTOR)
-            .await,
-    ));
-    results.push(outcome(
-        "uninstall echo",
-        svc.uninstall("echo-plugin", ACTOR).await,
-    ));
+    results.push(
+        outcome(
+            &pool,
+            "approve content true",
+            svc.configure("echo-plugin", &approve_true, ACTOR).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "remove secret",
+            svc.set_secret("echo-plugin", "ECHO_TOKEN", None, ACTOR)
+                .await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "uninstall echo",
+            svc.uninstall("echo-plugin", ACTOR).await,
+        )
+        .await,
+    );
     let scopes = |v: Value| Change {
         approve_host_scopes: Some(v),
         ..Change::default()
     };
-    results.push(outcome(
-        "undeclared scope",
-        svc.configure("reader", &scopes(json!(["mail:send"])), ACTOR)
-            .await,
-    ));
-    results.push(outcome(
-        "approve scopes",
-        svc.configure(
-            "reader",
-            &scopes(json!([
-                "web:read",
-                "model:complete",
-                "notes:write",
-                "tasks:write"
-            ])),
-            ACTOR,
+    results.push(
+        outcome(
+            &pool,
+            "undeclared scope",
+            svc.configure("reader", &scopes(json!(["mail:send"])), ACTOR)
+                .await,
         )
         .await,
-    ));
+    );
+    results.push(
+        outcome(
+            &pool,
+            "approve scopes",
+            svc.configure(
+                "reader",
+                &scopes(json!([
+                    "web:read",
+                    "model:complete",
+                    "notes:write",
+                    "tasks:write"
+                ])),
+                ACTOR,
+            )
+            .await,
+        )
+        .await,
+    );
+    // The Reader's own lifecycle: what it supports, and what it refuses.
+    results.push(
+        outcome(
+            &pool,
+            "reader settings",
+            svc.configure("reader", &settings(json!({})), ACTOR).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "reader undeclared setting",
+            svc.configure("reader", &settings(json!({ "mode": "x" })), ACTOR)
+                .await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "reader undeclared secret",
+            svc.set_secret("reader", "TOKEN", Some("x"), ACTOR).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "enable reader",
+            svc.configure("reader", &enable(true), ACTOR).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "disable reader",
+            svc.configure("reader", &enable(false), ACTOR).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "upgrade reader",
+            svc.install_bundled("reader", ACTOR, true).await,
+        )
+        .await,
+    );
+    results.push(
+        outcome(
+            &pool,
+            "uninstall reader",
+            svc.uninstall("reader", ACTOR).await,
+        )
+        .await,
+    );
     json!({
         "results": results,
         "readerView": reader_view,
@@ -501,6 +630,156 @@ async fn legacy_cards_ignore_host_state_and_reject_approval_atomically() {
         assert_eq!(err.code, code);
         assert_eq!(svc.list_packages().await.unwrap(), before);
     }
+    pool.close().await;
+    drop(pg);
+}
+
+/// A wasm package runs in wasmtime, so it enables where the host has no OS
+/// sandbox runner even though the sandbox is required.
+#[tokio::test]
+async fn wasm_package_enables_without_an_os_sandbox_runner() {
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let package = tempfile::tempdir().unwrap();
+    std::fs::write(
+        package.path().join("octipus-plugin.json"),
+        json!({
+            "name": "wasm-echo", "version": "1.0.0", "apiVersion": "1.0.0",
+            "title": "Wasm echo", "description": "Test fixture", "runtime": "wasm",
+            "entry": "echo.wasm", "tools": { "echo": { "effect": "read", "description": "Echo" } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(package.path().join("echo.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+    let mut cfg = config(workspace.path());
+    cfg.sandbox = SandboxHost {
+        required: true,
+        runner: None,
+        unavailable: Some("bwrap: not installed".to_owned()),
+    };
+    let vault = Recorded::default();
+    let svc = PluginPackages::new(pool.clone(), cfg, NoHost, &vault);
+    svc.install_from_directory(package.path(), ACTOR, &InstallOptions::default())
+        .await
+        .unwrap();
+    let enable = Change {
+        enabled: Some(true),
+        ..Change::default()
+    };
+    let row = svc.configure("wasm-echo", &enable, ACTOR).await.unwrap();
+    assert!(row.enabled);
+    let view = svc.package_view("wasm-echo").await.unwrap();
+    assert_eq!(view["enabled"], true);
+    assert_eq!(view["problem"], Value::Null);
+    assert_eq!(view["network"]["state"], "offline");
+    let runtime = view["declarations"]
+        .as_array()
+        .and_then(|d| d.iter().find(|x| x["id"] == "runtime"))
+        .unwrap_or_else(|| panic!("no runtime declaration: {view}"));
+    assert_eq!(runtime["detail"], "runtime: wasm", "{runtime}");
+
+    // A package-runtime server on the same host still does not run.
+    let echo = svc
+        .install_from_directory(&echo_dir(), ACTOR, &InstallOptions::default())
+        .await
+        .unwrap();
+    let err = svc
+        .configure(&echo.0.name, &enable, ACTOR)
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("Not sandboxed"), "{}", err.message);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Writes the row from inside `configure` (its secrets lookup), as a request
+/// running at the same time would: disables the package and drops its scopes.
+struct Racing {
+    pool: PgPool,
+    armed: std::sync::atomic::AtomicBool,
+    inner: Recorded,
+}
+
+impl PluginVault for &Racing {
+    async fn system_secret_names(&self) -> Result<Vec<String>, PluginPackageError> {
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            sqlx::query("UPDATE plugin_packages SET enabled = false, approved_host_scopes = '[]'::jsonb WHERE name = 'echo-plugin'")
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+        (&self.inner).system_secret_names().await
+    }
+    async fn set_system_secret(
+        &self,
+        name: &str,
+        value: &str,
+        description: &str,
+        tags: &[&str],
+    ) -> Result<(), PluginPackageError> {
+        (&self.inner)
+            .set_system_secret(name, value, description, tags)
+            .await
+    }
+    async fn delete_system_secret(&self, name: &str) -> Result<(), PluginPackageError> {
+        (&self.inner).delete_system_secret(name).await
+    }
+}
+
+#[tokio::test]
+async fn settings_change_racing_a_revocation_saves_nothing() {
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let vault = Racing {
+        pool: pool.clone(),
+        armed: false.into(),
+        inner: Recorded::default(),
+    };
+    let svc = PluginPackages::new(pool.clone(), config(workspace.path()), NoHost, &vault);
+    let settings = |region: &str| Change {
+        settings: Some(json!({ "region": region })),
+        ..Change::default()
+    };
+    svc.install_from_directory(&echo_dir(), ACTOR, &InstallOptions::default())
+        .await
+        .unwrap();
+    svc.configure("echo-plugin", &settings("eu"), ACTOR)
+        .await
+        .unwrap();
+    svc.set_secret("echo-plugin", "ECHO_TOKEN", Some("t"), ACTOR)
+        .await
+        .unwrap();
+    let enable = Change {
+        enabled: Some(true),
+        ..Change::default()
+    };
+    assert!(
+        svc.configure("echo-plugin", &enable, ACTOR)
+            .await
+            .unwrap()
+            .enabled
+    );
+
+    vault.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = svc
+        .configure("echo-plugin", &settings("us"), ACTOR)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "conflict", "{}", err.message);
+    let row = svc.find_row("echo-plugin").await.unwrap().unwrap();
+    assert!(!row.enabled, "the stale write re-enabled the package");
+    assert_eq!(row.approved_host_scopes, Some(Vec::new()));
+    assert_eq!(row.settings["region"], "eu");
+    // Read again, the same change goes through.
+    let row = svc
+        .configure("echo-plugin", &settings("us"), ACTOR)
+        .await
+        .unwrap();
+    assert_eq!(row.settings["region"], "us");
+    assert!(!row.enabled);
     pool.close().await;
     drop(pg);
 }
