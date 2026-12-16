@@ -634,6 +634,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let cases = Some("cases");
     let contacts = Some("contacts");
     let records = Some("records");
+    let plugins = Some("plugins");
     vec![
         (route("GET", "/health", None), get(native::health)),
         (route("GET", "/metrics", None), get(native::metrics)),
@@ -690,6 +691,18 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/evaluations/eval/summary", evaluations),
             get(routes::evaluations::summary),
+        ),
+        (
+            route("GET", "/api/plugins", plugins),
+            get(routes::plugins::list),
+        ),
+        (
+            route("GET", "/api/plugins/{name}", plugins),
+            get(routes::plugins::get),
+        ),
+        (
+            route("POST", "/api/plugins/{name}/reload", plugins),
+            post(routes::plugins::reload),
         ),
         (route("GET", "/api/cases", cases), get(routes::cases::list)),
         (

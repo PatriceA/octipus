@@ -33,6 +33,7 @@ pub(crate) mod passkey_rest;
 pub(crate) mod permission_requests;
 pub(crate) mod persona;
 pub(crate) mod pipelines;
+pub(crate) mod plugins;
 pub(crate) mod protection;
 pub(crate) mod records;
 pub(crate) mod recurring_tasks;
