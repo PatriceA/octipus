@@ -122,7 +122,8 @@ async fn read_url_has_the_host_fetch_the_page_with_the_calls_token() {
             method: "POST".into(),
             path: "/api/plugin-host/web/read".into(),
             auth: Some("Bearer ocph_test".into()),
-            body: json!({ "url": "https://news.example.com/a" })
+            body: json!({ "url": "https://news.example.com/a" }),
+            egress: None,
         }]
     );
     let (_, v) = t

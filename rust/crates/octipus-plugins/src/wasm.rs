@@ -34,6 +34,10 @@ use wasmtime_wasi_http::{
     WasiHttpView,
 };
 
+use octipus_tools::egress_proxy::{
+    EgressKey, host_allowed, host_api_headers, host_api_path_allowed,
+};
+
 use crate::PluginError;
 
 /// What one call may consume.
@@ -72,6 +76,10 @@ pub struct Grants {
     pub data_dir: Option<PathBuf>,
     /// Environment variables the server sees (nothing else is inherited).
     pub env: Vec<(String, String)>,
+    /// The package name: host API requests are stamped with it and a secret
+    /// valid while the call runs (`x-octipus-plugin-egress`, as the egress
+    /// proxy stamps a `package` server's); `None`: not stamped.
+    pub label: Option<String>,
 }
 
 /// The engine every wasm plugin runs on: compiled once, shared.
@@ -182,6 +190,12 @@ impl WasmPlugin {
             wasi.preopened_dir(data, "/data", FsPerms::ReadWrite)
                 .map_err(|e| PluginError::Load(format!("data directory: {e:#}")))?;
         }
+        // The stamp's secret is valid while this instance runs.
+        let stamp = grants
+            .host_api
+            .as_ref()
+            .and(grants.label.as_deref())
+            .map(EgressKey::register);
         let state = State {
             wasi: wasi.build(),
             http: WasiHttpCtx::new(),
@@ -193,6 +207,9 @@ impl WasmPlugin {
             policy: EgressPolicy {
                 host_api: grants.host_api.clone(),
                 network: grants.network.clone(),
+                stamp: stamp
+                    .as_ref()
+                    .map(|k| (k.label().to_owned(), k.key().to_owned())),
             },
         };
         let mut store = Store::new(&self.engine, state);
@@ -207,6 +224,7 @@ impl WasmPlugin {
             command.wasi_cli_run().call_run(&mut store).await
         };
         let outcome = tokio::time::timeout(limits.timeout, run).await;
+        drop(stamp);
         let stderr_text = String::from_utf8_lossy(&stderr.contents()).into_owned();
         match outcome {
             Err(_) => return Err(PluginError::Timeout(limits.timeout)),
@@ -314,6 +332,8 @@ impl WasiHttpView for State {
 struct EgressPolicy {
     host_api: Option<String>,
     network: Vec<String>,
+    /// The package label and the session's stamp secret.
+    stamp: Option<(String, String)>,
 }
 
 impl EgressPolicy {
@@ -328,14 +348,12 @@ impl EgressPolicy {
         {
             return Some(true);
         }
-        let default_port = if scheme == "https" { "443" } else { "80" };
         let (host, port) = split_authority(authority);
-        let declared = self.network.iter().any(|n| {
-            let (nh, np) = split_authority(n);
-            nh.eq_ignore_ascii_case(host)
-                && np.unwrap_or(default_port) == port.unwrap_or(default_port)
-        });
-        declared.then_some(false)
+        let port = port
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        // The egress proxy's rule (`hostAllowed`): exact or `*.` hosts, 443/80 or the named port.
+        host_allowed(&self.network, host, port).then_some(false)
     }
 }
 
@@ -394,13 +412,23 @@ impl WasiHttpHooks for EgressPolicy {
     ) -> Box<dyn Future<Output = Result<(http::Response<WasiBody>, IoFuture), HttpError>> + Send>
     {
         drop(fut);
-        let uri = request.uri();
+        let mut request = request;
+        let uri = request.uri().clone();
         let scheme = uri.scheme_str().unwrap_or("http").to_ascii_lowercase();
         let authority = uri
             .authority()
             .map(|a| a.as_str().to_owned())
             .unwrap_or_default();
-        let class = self.classify(&scheme, &authority);
+        let mut class = self.classify(&scheme, &authority);
+        if class == Some(true) {
+            // The host API: its paths only, stamped, nothing of the client's that names Octipus.
+            if host_api_path_allowed(uri.path()) {
+                let stamp = self.stamp.as_ref().map(|(l, k)| (l.as_str(), k.as_str()));
+                *request.headers_mut() = host_api_headers(request.headers(), stamp, &authority);
+            } else {
+                class = None;
+            }
+        }
         let host = split_authority(&authority).0.to_owned();
         let port = uri
             .port_u16()

@@ -5,11 +5,15 @@
 //!
 //! Like [`crate::wasm`], each exchange is a fresh process: requests on
 //! stdin, EOF, answers on stdout, then the process is gone.
+//!
+//! A package with declared `network` hosts or granted host scopes gets an
+//! egress proxy for the exchange ([`LaunchEgress`], Node's
+//! src/plugins/packages/network.ts): sandboxed, it keeps a network namespace
+//! with only loopback and reaches the proxy's unix socket through the bridge
+//! launcher (`octipus __egress-bridge`), so the proxy is its only way out;
+//! unwrapped (`plugins.sandbox: off`), it is pointed at the proxy's TCP
+//! listener, which is advice only.
 // ponytail: process per exchange; a long-lived server with id-matched requests when start-up latency matters.
-//
-// Not here yet: the egress proxy that gives a package the host API and its
-// declared `network` hosts (Node's src/plugins/packages/network.ts); without
-// it a package runs fully offline.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -18,10 +22,52 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use octipus_tools::shell::sandbox::{SandboxMode, WrapOptions, wrap_command};
+use octipus_tools::egress_proxy::{self, PluginEgress, ProxyOptions};
+use octipus_tools::shell::bridge::{NO_PROXY_VAR, SANDBOX_LOOPBACK, TOKEN_VAR, bridged_prefix};
+use octipus_tools::shell::sandbox::{SandboxMode, WrapOptions, detect_runner, wrap_with};
 
 use crate::PluginError;
 use crate::mcp::{self, Session};
+
+/// The network of one `package` server: its egress proxy.
+#[derive(Clone)]
+pub struct LaunchEgress {
+    /// The package label, its declared hosts and the host API address.
+    pub egress: PluginEgress,
+    /// The operator's egress policy and the resolver (deny wins).
+    pub options: ProxyOptions,
+    /// The `octipus` binary that runs `__egress-bridge` inside the sandbox.
+    pub launcher: Option<PathBuf>,
+    /// Where the proxy's socket directory is made (mounted into the sandbox).
+    pub socket_parent: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for LaunchEgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LaunchEgress")
+            .field("egress", &self.egress)
+            .field("launcher", &self.launcher)
+            .field("socket_parent", &self.socket_parent)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `proxyEnv(url)`: the proxy variables, `NO_PROXY` cleared so nothing bypasses it.
+fn proxy_env(url: &str) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ]
+    .into_iter()
+    .map(|k| (k.to_owned(), url.to_owned()))
+    .collect();
+    env.extend(["NO_PROXY", "no_proxy"].map(|k| (k.to_owned(), String::new())));
+    env
+}
 
 /// How a `package` server is started.
 #[derive(Debug, Clone)]
@@ -43,6 +89,8 @@ pub struct Launch {
     pub timeout: Duration,
     /// What the server may write to stdout, in bytes.
     pub max_output: usize,
+    /// Its egress proxy; `None`: fully offline.
+    pub egress: Option<LaunchEgress>,
 }
 
 impl Launch {
@@ -93,6 +141,7 @@ impl Launch {
             sandbox: SandboxMode::Required,
             timeout,
             max_output: 16 * 1024 * 1024,
+            egress: None,
         })
     }
 
@@ -101,6 +150,7 @@ impl Launch {
     /// # Errors
     /// No runner while one is required, a server that cannot start, the
     /// deadline, or stdout that is not JSON lines.
+    #[allow(clippy::too_many_lines)] // one exchange: proxy, sandbox, process, I/O
     pub async fn session(&self, lines: &[Value]) -> Result<Session, PluginError> {
         let scratch;
         let data = if let Some(d) = &self.data_dir {
@@ -120,15 +170,60 @@ impl Launch {
         }
         let mut argv = vec![program.to_string_lossy().into_owned()];
         argv.extend(self.args.iter().cloned());
+        let detected = if self.sandbox == SandboxMode::Off {
+            None
+        } else {
+            detect_runner()
+        };
+        let mut env = self.env.clone();
+        let mut extra_read_write = Vec::new();
+        // Kept until the exchange ends: the proxy (and its stamp) go with it.
+        let proxy = match &self.egress {
+            None => None,
+            Some(e) if detected.is_some() => {
+                let Some(launcher) = &e.launcher else {
+                    return Err(PluginError::Load(
+                        "the egress bridge launcher is not configured, so a sandboxed package with network or host scopes cannot start".into(),
+                    ));
+                };
+                let proxy = egress_proxy::start_plugin(
+                    e.options.clone(),
+                    e.egress.clone(),
+                    Some(e.socket_parent.as_deref()),
+                )
+                .await
+                .map_err(|err| PluginError::Load(format!("egress proxy: {err}")))?;
+                let socket = proxy.socket.clone().ok_or_else(|| {
+                    PluginError::Load("the egress proxy socket did not open".into())
+                })?;
+                let mut bridged = bridged_prefix(launcher, &socket.path);
+                bridged.append(&mut argv);
+                argv = bridged;
+                env.push((NO_PROXY_VAR.to_owned(), SANDBOX_LOOPBACK.to_owned()));
+                env.push((TOKEN_VAR.to_owned(), socket.token.clone()));
+                extra_read_write.push(socket.dir.to_string_lossy().into_owned());
+                extra_read_only.push(launcher.to_string_lossy().into_owned());
+                Some(proxy)
+            }
+            Some(e) => {
+                let proxy = egress_proxy::start_plugin(e.options.clone(), e.egress.clone(), None)
+                    .await
+                    .map_err(|err| PluginError::Load(format!("egress proxy: {err}")))?;
+                tracing::warn!(pkg = %e.egress.label, "Plugin package network is NOT enforced: it runs unsandboxed and is only pointed at the egress proxy");
+                env.extend(proxy_env(&proxy.url));
+                Some(proxy)
+            }
+        };
         let options = WrapOptions {
             mode: self.sandbox,
             // The data directory is the writable root; the package is read-only on top.
             workspace_root: data.to_string_lossy().into_owned(),
             extra_read_only,
+            extra_read_write,
             path: std::env::var("PATH").ok(),
             ..WrapOptions::default()
         };
-        let wrapped = wrap_command(argv.clone(), &options).map_err(PluginError::Load)?;
+        let wrapped = wrap_with(argv.clone(), &options, detected).map_err(PluginError::Load)?;
         let mut full = wrapped.argv.clone();
         if wrapped.wrapped() {
             // The server starts in its package directory (the runner's last --chdir wins).
@@ -147,7 +242,7 @@ impl Launch {
             .current_dir(&self.dir)
             .env_clear()
             .envs(std::env::var("PATH").ok().map(|p| ("PATH".to_owned(), p)))
-            .envs(self.env.iter().cloned())
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -193,6 +288,7 @@ impl Launch {
         };
         let _ = child.kill().await;
         drop(wrapped);
+        drop(proxy);
         Ok(Session {
             answers: mcp::parse_answers(&out)?,
             stderr: String::from_utf8_lossy(&err).into_owned(),

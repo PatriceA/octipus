@@ -216,14 +216,13 @@ pub fn host_api_path_allowed(path: &str) -> bool {
 }
 
 /// `hostApiHeaders`: what a host API request carries on: no cookie, no
-/// forwarding or Octipus headers of the client's; the target as `Host`; the
-/// package's label and the proxy's secret.
+/// forwarding or Octipus headers of the client's; `target` (an authority) as
+/// `Host`; the package's label and the stamp secret when `stamp` is given.
 #[must_use]
 pub fn host_api_headers(
     headers: &HeaderMap,
-    label: &str,
-    key: &str,
-    target: SocketAddr,
+    stamp: Option<(&str, &str)>,
+    target: &str,
 ) -> HeaderMap {
     let mut out = HeaderMap::new();
     for (name, value) in &strip_hop_by_hop(headers) {
@@ -239,14 +238,17 @@ pub fn host_api_headers(
         }
         out.append(name.clone(), value.clone());
     }
-    for (name, value) in [
-        (HOST.as_str(), target.to_string()),
-        (HOST_API_EGRESS_HEADER, label.to_owned()),
-        (HOST_API_EGRESS_KEY_HEADER, key.to_owned()),
-    ] {
+    let mut set = vec![(HOST.as_str(), target)];
+    if let Some((label, key)) = stamp {
+        set.extend([
+            (HOST_API_EGRESS_HEADER, label),
+            (HOST_API_EGRESS_KEY_HEADER, key),
+        ]);
+    }
+    for (name, value) in set {
         if let (Ok(n), Ok(v)) = (
             hyper::header::HeaderName::from_bytes(name.as_bytes()),
-            HeaderValue::from_str(&value),
+            HeaderValue::from_str(value),
         ) {
             out.insert(n, v);
         }
@@ -837,7 +839,7 @@ async fn host_api(
         );
     }
     let (parts, body) = req.into_parts();
-    let headers = host_api_headers(&parts.headers, &plugin.label, key, api);
+    let headers = host_api_headers(&parts.headers, Some((&plugin.label, key)), &api.to_string());
     send(api, parts.method, path_and_query(target), headers, body)
         .await
         .unwrap_or_else(|err| {

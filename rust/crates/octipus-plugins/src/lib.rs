@@ -8,6 +8,7 @@
 //! - [`authoring`]: `octipus plugin new|validate|pack|test`;
 //! - [`manifest`]: the package manifest, checked as Node checks it ([`zod`]);
 //! - [`service`]: installed packages (install, upgrade, settings, secrets, views), unmounted;
+//! - [`registry`]: the plugin servers (start check, both runtimes, egress, tools), unmounted;
 //! - [`signing`]: package and registry index signatures, keys, the permissions summary.
 
 pub mod authoring;
@@ -18,6 +19,7 @@ pub mod manifest;
 mod mcp;
 pub mod pack;
 pub mod package;
+pub mod registry;
 pub mod service;
 pub mod signing;
 pub mod testing;

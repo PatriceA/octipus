@@ -30,6 +30,8 @@ aes = "0.8"
 base64.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+# Refused starts and unenforced network are logged (the registry, the package runtime).
+tracing.workspace = true
 tokio = { workspace = true, features = ["process"] }
 wasmtime = { version = "48.0.11", default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std"] }
 wasmtime-wasi = { version = "48.0.11", default-features = false, features = ["p2"] }

@@ -177,6 +177,8 @@ pub trait PluginVault: Send + Sync {
     ) -> impl Future<Output = Res<()>> + Send;
     /// Delete every active system row of that name.
     fn delete_system_secret(&self, name: &str) -> impl Future<Output = Res<()>> + Send;
+    /// `vault.getSystemSecret(name)`: the value, for the server's environment.
+    fn system_secret(&self, name: &str) -> impl Future<Output = Res<Option<String>>> + Send;
 }
 
 /// The configuration the service reads (`workspace.rootPath`, `plugins.*`).
@@ -276,6 +278,45 @@ pub struct PluginPackages<H, V> {
     cfg: PluginConfig,
     host: H,
     vault: V,
+    /// Refused starts already audited (`mismatchesAudited`), keyed `<package>\n…`.
+    audited: std::sync::Mutex<BTreeSet<String>>,
+}
+
+/// Who the host's own audit rows name (`SYSTEM_USER_ID`).
+const SYSTEM_USER_ID: &str = "system";
+/// `MAX_MISMATCHES_REMEMBERED`.
+const MAX_AUDITED: usize = 1000;
+
+/// What a package's server runs as (`serverFor`): prepared from its row,
+/// before the runtime is chosen ([`crate::registry`]).
+#[derive(Debug, Clone)]
+pub struct ServerSpec {
+    pub package: String,
+    pub version: String,
+    /// `title`, shown as the server's name.
+    pub title: String,
+    /// `package`, `wasm` (never `in-process`: no server).
+    pub runtime: String,
+    pub manifest: Value,
+    pub dir: PathBuf,
+    pub data_dir: PathBuf,
+    /// The settings (`settingEnvName`) and the secrets set (by their key).
+    pub env: Vec<(String, String)>,
+    /// The manifest's `network` hosts.
+    pub network: Vec<String>,
+    /// Declared and approved host scopes (`grantedHostScopes`).
+    pub host_scopes: Vec<String>,
+    /// `plugins.sandbox` required, or a marketplace package (`package` runtime).
+    pub sandbox_required: bool,
+    pub enabled: bool,
+    /// The declared tools and their effect, in manifest order.
+    pub tools: Vec<(String, String)>,
+    /// The manifest's own tool descriptions (what the model is told), trimmed.
+    pub descriptions: Map<String, Value>,
+    /// `approvedProtectionLevel`.
+    pub max_protection: u8,
+    /// `modelCliToolsGranted`.
+    pub model_cli_tools: bool,
 }
 
 fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
@@ -696,7 +737,26 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             cfg,
             host,
             vault,
+            audited: std::sync::Mutex::new(BTreeSet::new()),
         }
+    }
+
+    /// What runs packages, as given to [`PluginPackages::new`].
+    pub const fn host(&self) -> &H {
+        &self.host
+    }
+
+    /// The configuration, as given to [`PluginPackages::new`].
+    pub const fn config(&self) -> &PluginConfig {
+        &self.cfg
+    }
+
+    /// Every installed package, by name.
+    ///
+    /// # Errors
+    /// A database failure.
+    pub async fn installed(&self) -> Res<Vec<PackageRow>> {
+        self.rows().await
     }
 
     /// `pluginsRoot`.
@@ -2635,6 +2695,352 @@ async fn upgrade_store(
     Ok(out)
 }
 
+/// The status word of a check (`SignatureCheck['status']`).
+fn check_status(check: &SignatureCheck) -> String {
+    status_view(check)
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("invalid")
+        .to_owned()
+}
+
+impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
+    /// An audit row by the host itself; failing to write it is logged, never
+    /// a reason to refuse or allow a start (`auditQuietly`).
+    async fn audit_quietly(&self, op: &str, name: &str, details: Value) {
+        if let Err(err) = self.audit(SYSTEM_USER_ID, op, name, details).await {
+            tracing::error!(pkg = name, op, %err, "Plugin package audit row could not be written");
+        }
+    }
+
+    /// `auditOnce`: a refused start is audited once per `key` (which starts
+    /// with `<package>\n`), so a crash-looping restart does not flood the log.
+    async fn audit_once(&self, key: String, op: &str, name: &str, details: Value) {
+        {
+            let mut seen = self
+                .audited
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if seen.contains(&key) {
+                return;
+            }
+            if seen.len() >= MAX_AUDITED {
+                seen.clear();
+            }
+            seen.insert(key);
+        }
+        self.audit_quietly(op, name, details).await;
+    }
+
+    /// `forgetMismatches`: let a package's next refused start be audited again.
+    pub fn forget_refusals(&self, name: &str) {
+        let prefix = format!("{name}\n");
+        self.audited
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|k| !k.starts_with(&prefix));
+    }
+
+    /// `checkPackageBeforeStart`: why `name` may not start now, or `None`.
+    /// Its sandbox, its files against the approved hash (pinned on first
+    /// use), a marketplace revocation of its version, a revoked key, its
+    /// signature. A `wasm` package runs in wasmtime here, so it takes the same
+    /// checks without an OS runner; an `in-process` one never starts (D14).
+    ///
+    /// # Errors
+    /// A database failure reading the row.
+    #[allow(clippy::too_many_lines)] // Node's checkPackageBeforeStart, step by step
+    pub async fn check_before_start(&self, name: &str) -> Res<Option<String>> {
+        let Some(mut row) = self.find_row(name).await? else {
+            return Ok(Some(format!("Plugin package {name} is not installed")));
+        };
+        let m = row.manifest.clone();
+        let version = row.version.clone();
+        match runtime_of(&m) {
+            "in-process" => return Ok(Some(IN_PROCESS_RUST_PROBLEM.to_owned())),
+            "package" => {
+                let (_, runner, problem) = sandbox_plan(&m, row.origin.as_ref(), &self.cfg.sandbox);
+                if let Some(problem) = problem {
+                    tracing::warn!(pkg = name, %problem, "Plugin package needs a sandbox and none works here; not started");
+                    self.audit_once(
+                        format!("{name}\nsandbox\n{problem}"),
+                        "sandbox_unavailable",
+                        name,
+                        json!({ "version": version, "problem": problem }),
+                    )
+                    .await;
+                    return Ok(Some(problem));
+                }
+                if runner.is_none() {
+                    tracing::warn!(
+                        pkg = name,
+                        "Plugin package starts NOT sandboxed (plugins.sandbox is off): it runs as the Octipus server user"
+                    );
+                }
+            }
+            _ => {}
+        }
+        let dir = self.package_dir(name);
+        let actual = match hash_package_content(&dir, name, &version, false) {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::error!(pkg = name, err = %e, "Plugin package content could not be hashed; not started");
+                return Ok(Some(format!("Could not check the package files: {e}")));
+            }
+        };
+        match row.content_hash.clone() {
+            None => {
+                // Trust on first use; the signature file is pinned with it.
+                let signature_hash = signature_on_disk(&dir).ok().flatten().map(|(_, h)| h);
+                let pinned = sqlx::query("UPDATE plugin_packages SET content_hash = $2, signature_hash = $3 WHERE name = $1 AND content_hash IS NULL")
+                    .bind(name)
+                    .bind(&actual)
+                    .bind(&signature_hash)
+                    .execute(&self.db)
+                    .await?
+                    .rows_affected();
+                // Only the start that actually pinned it is audited.
+                if pinned > 0 {
+                    self.audit_quietly(
+                        "content_pinned_first_use",
+                        name,
+                        json!({ "version": version, "hash": actual }),
+                    )
+                    .await;
+                }
+                row.signature_hash = signature_hash;
+                tracing::info!(pkg = name, %version, hash = %actual, "Plugin package had no content hash; recorded it on first start (trust on first use)");
+            }
+            Some(recorded) if recorded != actual => {
+                tracing::warn!(pkg = name, %version, %recorded, %actual, "Plugin package modified since it was approved (hash mismatch); not started");
+                self.audit_once(
+                    format!("{name}\n{recorded}\n{actual}"),
+                    "content_mismatch",
+                    name,
+                    json!({ "version": version, "recorded": recorded, "actual": actual }),
+                )
+                .await;
+                return Ok(Some(CONTENT_MISMATCH_PROBLEM.to_owned()));
+            }
+            Some(_) => {}
+        }
+        let marketplace = row.origin.as_ref().map(|o| s(o, "source")) == Some("marketplace");
+        if marketplace {
+            let revoked = match self.host.package_revocation(name, &version).await {
+                Ok(r) => r,
+                Err(e) => {
+                    return Ok(Some(format!(
+                        "Could not check whether the package is revoked: {}",
+                        e.message
+                    )));
+                }
+            };
+            if let Some(r) = revoked {
+                tracing::warn!(pkg = name, %version, reason = %r.reason, "Plugin package version is revoked; not started");
+                self.audit_once(
+                    format!("{name}\npackage-revoked\n{version}"),
+                    "package_revoked",
+                    name,
+                    json!({ "version": version, "reason": r.reason }),
+                )
+                .await;
+                let reason = if r.reason.is_empty() {
+                    "no reason given"
+                } else {
+                    &r.reason
+                };
+                return Ok(Some(format!(
+                    "{name} {version} is revoked by the marketplace ({reason}); it does not start. Upgrade to a version that is not revoked"
+                )));
+            }
+        }
+        let sig = match self
+            .signature_state(&dir, &actual, row.origin.as_ref())
+            .await
+        {
+            Ok(sig) => sig,
+            Err(e) => {
+                return Ok(Some(format!(
+                    "Could not check the package signature: {}",
+                    e.message
+                )));
+            }
+        };
+        // Whatever requireSignature says: the one unhashed file must be the canonical signature that was approved.
+        if let Some(bad) = &sig.malformed {
+            self.audit_once(
+                format!("{name}\nsignature-file\n{bad}"),
+                "signature_file_refused",
+                name,
+                json!({ "version": version, "reason": bad }),
+            )
+            .await;
+            return Ok(Some(format!(
+                "{bad}; remove it or sign the package again, then approve its content"
+            )));
+        }
+        if sig.sha256 != row.signature_hash {
+            let shown = |h: &Option<String>| h.clone().unwrap_or_else(|| "null".into());
+            self.audit_once(
+                format!(
+                    "{name}\nsignature-hash\n{}\n{}",
+                    shown(&row.signature_hash),
+                    shown(&sig.sha256)
+                ),
+                "signature_file_mismatch",
+                name,
+                json!({ "version": version, "recorded": row.signature_hash, "actual": sig.sha256 }),
+            )
+            .await;
+            return Ok(Some(SIGNATURE_FILE_CHANGED_PROBLEM.to_owned()));
+        }
+        let status = check_status(&sig.check);
+        // A revoked key stops it whatever requireSignature says.
+        if let SignatureCheck::Untrusted {
+            status: "revoked",
+            key_id,
+            publisher,
+            ..
+        } = &sig.check
+        {
+            self.audit_once(
+                format!("{name}\nrevoked\n{key_id}"),
+                "signature_revoked",
+                name,
+                json!({ "version": version, "hash": actual, "keyId": key_id, "publisher": publisher }),
+            )
+            .await;
+            return Ok(Some(format!(
+                "{}; it does not start until it is signed again by a trusted key (or its signature file is removed and its content approved)",
+                shortfall(name, &sig.check)
+            )));
+        }
+        let valid = matches!(sig.check, SignatureCheck::Valid { .. });
+        // A marketplace package runs only with a signature its keys.json endorses now.
+        if marketplace && !valid {
+            let short = match &sig.check {
+                SignatureCheck::UnknownKey(id) => format!(
+                    "{name} is signed by {id}, which is not a signing key the marketplace's keys.json endorses now"
+                ),
+                other => shortfall(name, other),
+            };
+            self.audit_once(
+                format!("{name}\nmarketplace-signature\n{actual}\n{status}"),
+                "signature_refused",
+                name,
+                json!({ "version": version, "hash": actual, "status": status, "reason": short, "origin": "marketplace" }),
+            )
+            .await;
+            return Ok(Some(format!(
+                "{short}; a package from the marketplace runs only with a valid signature by a signing key its keys.json endorses now"
+            )));
+        }
+        if self.cfg.require_signature && !valid {
+            let short = shortfall(name, &sig.check);
+            self.audit_once(
+                format!("{name}\nsignature\n{actual}\n{short}"),
+                "signature_refused",
+                name,
+                json!({ "version": version, "hash": actual, "status": status, "reason": short }),
+            )
+            .await;
+            return Ok(Some(format!(
+                "{short}; plugins.requireSignature runs only packages signed by a trusted publisher"
+            )));
+        }
+        Ok(None)
+    }
+
+    /// `serverFor`: what an installed package's server runs as. `None` for
+    /// an `in-process` package (it has no server).
+    ///
+    /// # Errors
+    /// A database or vault failure (its secrets cannot be read).
+    pub async fn server_spec(&self, row: &PackageRow) -> Res<Option<ServerSpec>> {
+        let m = &row.manifest;
+        let runtime = runtime_of(m).to_owned();
+        if runtime == "in-process" {
+            return Ok(None);
+        }
+        let mut env = Vec::new();
+        for f in arr(m, "settings") {
+            let key = s(f, "key");
+            if let Some(v) = row.settings.get(key) {
+                let text = match v {
+                    Value::String(t) => t.clone(),
+                    other => other.to_string(),
+                };
+                env.push((crate::manifest::setting_env_name(key), text));
+            }
+        }
+        for sec in arr(m, "secrets") {
+            let key = s(sec, "key");
+            if let Some(value) = self
+                .vault
+                .system_secret(&Self::secret_name(&row.name, key))
+                .await?
+            {
+                env.push((key.to_owned(), value));
+            }
+        }
+        let tools: Vec<(String, String)> = m
+            .get("tools")
+            .and_then(Value::as_object)
+            .map(|t| {
+                t.iter()
+                    .map(|(name, d)| (name.clone(), s(d, "effect").to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let descriptions: Map<String, Value> = m
+            .get("tools")
+            .and_then(Value::as_object)
+            .map(|t| {
+                t.iter()
+                    .filter_map(|(name, d)| {
+                        let text = octipus_models::js::trim(s(d, "description"));
+                        (!text.is_empty()).then(|| (name.clone(), Value::from(text)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let host_scopes = granted(m, row.approved_host_scopes.as_deref());
+        let approval = self.protection_approval(&row.name).await?;
+        let (required, _, _) = sandbox_plan(m, row.origin.as_ref(), &self.cfg.sandbox);
+        let model_cli_tools = host_scopes.iter().any(|x| x == "model:complete")
+            && m.get("model")
+                .and_then(|x| x.get("trustedInput"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            && row
+                .approved_host_scopes
+                .as_ref()
+                .is_some_and(|a| a.iter().any(|x| x == PLUGIN_MODEL_CLI_TOOLS_APPROVAL));
+        Ok(Some(ServerSpec {
+            package: row.name.clone(),
+            version: row.version.clone(),
+            title: s(m, "title").to_owned(),
+            runtime,
+            manifest: m.clone(),
+            dir: self.package_dir(&row.name),
+            data_dir: self.data_dir(&row.name),
+            env,
+            network: arr(m, "network")
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            max_protection: approved_protection_level(row, approval.as_ref()),
+            host_scopes,
+            sandbox_required: required,
+            enabled: row.enabled,
+            tools,
+            descriptions,
+            model_cli_tools,
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2723,6 +3129,9 @@ mod tests {
         }
         async fn delete_system_secret(&self, _: &str) -> Res<()> {
             Ok(())
+        }
+        async fn system_secret(&self, _: &str) -> Res<Option<String>> {
+            Ok(None)
         }
     }
 }

@@ -2916,6 +2916,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+ "tracing",
  "url",
  "uuid",
  "wasmtime",

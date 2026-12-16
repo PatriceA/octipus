@@ -1,6 +1,7 @@
 //! Runtime `package` in the OS sandbox: the Node Reader (`plugins/reader`,
 //! `node server.mjs`) answers MCP under bwrap, sees its package read-only and
-//! has no network (the egress proxy is not ported yet: fully offline).
+//! has no network (no egress proxy is given here: fully offline; with one,
+//! see tests/registry.rs).
 #![allow(clippy::unwrap_used)] // test helpers outside #[test] fns
 
 use std::path::Path;
