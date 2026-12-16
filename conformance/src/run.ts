@@ -99,6 +99,25 @@ async function startBackend(env: Record<string, string>, logPath: string, port: 
 }
 
 /**
+ * Pin the daily backup to the backend's boot. The backup (src/core/backup/service.ts, `maybeRunScheduledBackup`)
+ * runs on the boot cron tick, since a fresh HOME has no `last-scheduled.json`, and again on the first tick after every
+ * `backup.hour`:00, 02:00 under TZ=UTC. The baseline holds the boot run: pg_dump is not pinned (executables.ts), so it
+ * fails before any admin exists to be told (51-admin-recording `lastRun`). A run that crosses 02:00 starts a second
+ * one once the scenarios made admins and adds a `backup_failed` notification to every later recording (29-swarm-flow
+ * `notifications.count` 0 vs 1). Once the boot run wrote `last-run.json`, a marker in the far future makes every
+ * later slot count as done; `last-run.json`, and so the recorded `lastRun`, stays. Settings are untouched.
+ */
+export async function pinScheduledBackup(home: string, timeoutMs = 30_000): Promise<void> {
+  const root = join(home, '.octipus', 'backups');
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(join(root, 'last-run.json'))) {
+    if (Date.now() > deadline) throw new Error(`the boot backup run wrote no ${join(root, 'last-run.json')} within ${timeoutMs / 1000}s`);
+    await sleep(100);
+  }
+  writeFileSync(join(root, 'last-scheduled.json'), JSON.stringify({ at: '9999-12-31T00:00:00.000Z' }), { mode: 0o600 });
+}
+
+/**
  * Wait until background work has settled: the DB snapshot and the provider log stay unchanged for `quietMs`.
  * After model activity, or any request to `/api/skills` (`GET /api/skills/:id` queues a usage tick,
  * src/api/routes/skills.ts), the window must outlast the backend's slowest debounced writer (the skill usage
@@ -224,6 +243,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
     mkdirSync(join(HERE, 'runs'), { recursive: true });
     const logPath = join(HERE, 'runs', `backend-${label === 'conformance' ? '' : `${label}-`}${peer ? 'peer' : target}.log`);
     backend = await startBackend(env, logPath, port, command);
+    await pinScheduledBackup(env.HOME);
     db ??= attachEmbedded(env.DATA_DIR);
     const stack: Stack = {
       work, provider, db, backend, port, cleanup,
