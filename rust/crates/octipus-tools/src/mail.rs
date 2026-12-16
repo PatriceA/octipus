@@ -165,6 +165,10 @@ pub struct MailListFilter {
     pub unread: bool,
     pub q: Option<String>,
     pub limit: i64,
+    /// `maxLevel`: only messages at or below this level (none counts as 4).
+    pub max_level: Option<i64>,
+    /// `before`: older than this (ISO date, id) in list order.
+    pub before: Option<(String, String)>,
 }
 
 /// `finishSend`'s outcome.
@@ -367,6 +371,12 @@ impl<H: MailHost> Mail<H> {
         }
     }
 
+    /// The host the group runs over.
+    #[must_use]
+    pub fn host(&self) -> &H {
+        &self.host
+    }
+
     fn is_channel(&self, account_id: &str) -> bool {
         self.host
             .channel_account_id()
@@ -426,6 +436,7 @@ impl<H: MailHost> Mail<H> {
                     unread: args.get("unread") == Some(&Value::Bool(true)),
                     q: string("query").map(str::to_owned),
                     limit: clamp_limit(args.get("limit"), 20),
+                    ..MailListFilter::default()
                 };
                 let rows = self.host.list(ctx, filter).await.map_err(fail)?;
                 let messages: Vec<Value> = rows
@@ -470,7 +481,7 @@ impl<H: MailHost> Mail<H> {
                 if draft.is_some_and(|d| self.is_channel(&d.account_id)) {
                     return Err(fail("Not sent: Draft not found".into()));
                 }
-                match self.send_draft(ctx, &id).await {
+                match self.send_draft(ctx, &id, None).await {
                     Ok(()) => Ok(json!({ "sent": true, "id": id })),
                     Err(SendError::Mail(m)) => Err(fail(format!("Not sent: {m}"))),
                     Err(SendError::Other(m)) => Err(fail(m)),
@@ -540,8 +551,17 @@ impl<H: MailHost> Mail<H> {
         Ok(json!({ "draft": self.summarize(&draft, ctx), "next": NEXT }))
     }
 
-    /// `sendDraft(repo, id)`.
-    async fn send_draft(&self, ctx: &ToolContext, id: &str) -> Result<(), SendError> {
+    /// `sendDraft(repo, id, expectedRevision)`: `expected` is the draft as
+    /// it was reviewed; a draft changed since is refused.
+    ///
+    /// # Errors
+    /// [`SendError::Mail`] for what Node's `MailSendError` reports.
+    pub async fn send_draft(
+        &self,
+        ctx: &ToolContext,
+        id: &str,
+        expected: Option<&MailMessage>,
+    ) -> Result<(), SendError> {
         let other = SendError::Other;
         let mail = |m: &str| SendError::Mail(m.to_owned());
         let draft = match self.host.message(ctx, id).await.map_err(other)? {
@@ -551,6 +571,11 @@ impl<H: MailHost> Mail<H> {
             }
             Some(d) => d,
         };
+        if expected.is_some_and(|e| revision(e) != revision(&draft)) {
+            return Err(mail(
+                "The draft changed after review. Reload it and review the new content before sending.",
+            ));
+        }
         let Some(account) = self
             .host
             .account(ctx, &draft.account_id)
@@ -762,7 +787,22 @@ impl<H: MailHost> ToolGroup for Mail<H> {
     }
 }
 
-enum SendError {
+/// `mailDraftRevision`'s fields: equal revisions, equal fields.
+fn revision(m: &MailMessage) -> impl PartialEq + '_ {
+    (
+        &m.to_addresses,
+        &m.cc_addresses,
+        &m.subject,
+        &m.body_text,
+        &m.body_html,
+        &m.in_reply_to,
+        &m.references,
+    )
+}
+
+/// Why [`Mail::send_draft`] did not send.
+#[derive(Debug)]
+pub enum SendError {
     /// `MailSendError`: answered as "Not sent: …".
     Mail(String),
     /// Anything else (the repository failing), passed on as is.
