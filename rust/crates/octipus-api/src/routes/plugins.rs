@@ -323,4 +323,55 @@ mod tests {
         assert!(entry(&found[0].0, &found[0].1, false).get("main").is_none());
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// `manifestTools` is `capabilities?.tools ?? tools ?? []`: only an absent
+    /// or null `capabilities.tools` falls back; each tool keeps only `name`,
+    /// `description` and `parameters`.
+    #[test]
+    fn manifest_tools_fallback_and_filtering() {
+        let tools = |m: Value| manifest_tools(m.as_object().unwrap());
+        let top = json!([{ "name": "top", "description": "d", "parameters": {} }]);
+        let names = |v: Vec<Value>| v.iter().map(|t| t["name"].clone()).collect::<Vec<_>>();
+
+        // Absent, null or non-object `capabilities`, or a null `tools` in it: fall back.
+        for m in [
+            json!({ "tools": top }),
+            json!({ "capabilities": null, "tools": top }),
+            json!({ "capabilities": "x", "tools": top }),
+            json!({ "capabilities": {}, "tools": top }),
+            json!({ "capabilities": { "tools": null }, "tools": top }),
+        ] {
+            assert_eq!(names(tools(m.clone())), [json!("top")], "{m}");
+        }
+        // An empty list wins over the top-level tools (`??` keeps `[]`).
+        assert!(tools(json!({ "capabilities": { "tools": [] }, "tools": top })).is_empty());
+        // A malformed (non-null, non-list) `capabilities.tools` does not fall
+        // back either: it lists no tools.
+        for bad in [json!("t"), json!({ "name": "t" }), json!(3), json!(false)] {
+            let m = json!({ "capabilities": { "tools": bad }, "tools": top });
+            assert!(tools(m.clone()).is_empty(), "{m}");
+        }
+        // Nothing anywhere, or a malformed top-level `tools`: none.
+        assert!(tools(json!({})).is_empty());
+        assert!(tools(json!({ "tools": "x" })).is_empty());
+        assert!(tools(json!({ "tools": null })).is_empty());
+
+        // Filtering: extra keys dropped, absent keys stay absent, null kept,
+        // key order name/description/parameters; a non-object entry is `{}`.
+        let listed = tools(json!({ "capabilities": { "tools": [
+            { "parameters": { "type": "object" }, "extra": 1, "description": "d", "name": "a" },
+            { "name": "b", "description": null },
+            "junk",
+        ] } }));
+        assert_eq!(
+            listed,
+            [
+                json!({ "name": "a", "description": "d", "parameters": { "type": "object" } }),
+                json!({ "name": "b", "description": null }),
+                json!({}),
+            ]
+        );
+        let keys: Vec<_> = listed[0].as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["name", "description", "parameters"]);
+    }
 }
