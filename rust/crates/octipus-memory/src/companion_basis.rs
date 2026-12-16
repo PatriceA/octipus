@@ -258,4 +258,61 @@ mod tests {
         assert!(parse_basis(&json!("ship it now")).is_none());
         assert!(parse_basis(&Value::Null).is_none());
     }
+
+    #[test]
+    fn basis_limits_use_trimmed_utf16_units() {
+        for (quote, valid) in [
+            ("\u{feff}a 😀\u{a0}".to_owned(), true),
+            (" a b ".to_owned(), false),
+            ("😀".repeat(200), true),
+            (format!("{}a", "😀".repeat(200)), false),
+        ] {
+            assert_eq!(
+                parse_basis(&json!({"source": "goal", "quote": quote})).is_some(),
+                valid
+            );
+        }
+        assert!(parse_basis(&json!({"source": "goal", "quote": 1234})).is_none());
+        assert!(parse_basis(&json!({"quote": "ship it"})).is_none());
+        assert!(quote_found("𐐀 b", &["𐐨 B"]));
+        assert!(!quote_found("alpha beta", &["alpha", "beta"]));
+    }
+
+    #[tokio::test]
+    async fn goal_basis_preserves_first_match_and_needs_no_database() {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost:1/unused")
+            .unwrap();
+        db.close().await;
+        let inputs = [
+            OwnerInput {
+                text: "Déploy Ｓｏｌａｒ tonight".to_owned(),
+                message_id: None,
+            },
+            OwnerInput {
+                text: "Deploy Solar tomorrow".to_owned(),
+                message_id: Some("second-message".to_owned()),
+            },
+        ];
+        let basis = json!({"source": "goal", "quote": " Deploy Solar "});
+        let record = verify_companion_basis(&db, &basis, "", "", "schedule", Some(&inputs), false)
+            .await
+            .unwrap();
+        assert_eq!(record.quote, "Deploy Solar");
+        assert_eq!(record.source, "goal");
+        assert!(
+            serde_json::to_value(record)
+                .unwrap()
+                .get("messageId")
+                .is_none()
+        );
+        assert!(matches!(
+            verify_companion_basis(&db, &basis, "", "", "user", Some(&inputs), true).await,
+            Err(BasisError::Refused(reason)) if reason.contains("saved goal text is not enough")
+        ));
+        assert!(matches!(
+            verify_companion_basis(&db, &basis, "", "", "schedule", None, false).await,
+            Err(BasisError::Refused("A goal basis needs an existing goal."))
+        ));
+    }
 }
