@@ -322,6 +322,87 @@ async fn assert_all_plugin_operations_are_native(client: &Client) {
     );
 }
 
+/// Methods and paths no plugin route declares stay native too (D14): HEAD
+/// runs the GET route (Hono), OPTIONS is the CORS preflight, any other
+/// undeclared method or unknown sub-path is Node's 404 after its pipeline.
+async fn assert_undeclared_methods_stay_native(client: &Client) {
+    let ops = plugin_ops();
+    let not_found = json!({ "error": "Not found" }).to_string();
+    let mut paths: Vec<&String> = ops.iter().map(|(_, p)| p).collect();
+    paths.sort();
+    paths.dedup();
+    for path in paths {
+        let token = if path == "/api/plugin-packages/marketplace" {
+            "bob"
+        } else {
+            "root"
+        };
+        let declared: Vec<&str> = ops
+            .iter()
+            .filter(|(_, p)| p == path)
+            .map(|(m, _)| m.as_str())
+            .collect();
+        let (st, body) = client.send(token, "HEAD", path).await;
+        assert_ne!(st, StatusCode::IM_A_TEAPOT, "HEAD {path} reached Node");
+        assert!(body.is_empty(), "HEAD {path} carried a body: {body}");
+        if !declared.contains(&"GET") {
+            assert_eq!(st, StatusCode::NOT_FOUND, "HEAD {path}");
+        }
+
+        // Anonymous, as a browser preflight: answered before the auth guard.
+        let res = client
+            .http
+            .request(reqwest::Method::OPTIONS, format!("{}{path}", client.base))
+            .header("origin", "http://localhost:3008")
+            .header("access-control-request-headers", "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 204, "OPTIONS {path}");
+        let h = res.headers();
+        assert_eq!(
+            h["access-control-allow-methods"],
+            "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+        );
+        assert_eq!(h["access-control-allow-headers"], "content-type");
+        assert_eq!(h["access-control-max-age"], "86400");
+        assert_eq!(h["access-control-allow-origin"], "http://localhost:3008");
+
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+            if declared.contains(&method) {
+                continue;
+            }
+            let (st, body) = client.send(token, method, path).await;
+            assert_eq!(
+                (st, body.as_str()),
+                (StatusCode::NOT_FOUND, not_found.as_str()),
+                "{method} {path}"
+            );
+        }
+    }
+    for path in [
+        "/api/plugin-host/nope",
+        "/api/plugins/weather/nope/deeper",
+        "/api/plugin-packages/a/b/c/d",
+        "/api/plugin-ui",
+    ] {
+        let (st, body) = client.send("root", "DELETE", path).await;
+        assert_eq!(
+            (st, body.as_str()),
+            (StatusCode::NOT_FOUND, not_found.as_str()),
+            "DELETE {path}"
+        );
+    }
+    // The pipeline still runs first: anonymous is refused by the auth guard.
+    let res = client
+        .http
+        .delete(format!("{}/api/plugins", client.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 401);
+}
+
 #[tokio::test]
 async fn legacy_plugins_list_read_and_reload_stay_native() {
     let Some(home) = std::env::var_os(CHILD) else {
@@ -416,6 +497,7 @@ async fn legacy_plugins_list_read_and_reload_stay_native() {
     }
 
     assert_all_plugin_operations_are_native(&c).await;
+    assert_undeclared_methods_stay_native(&c).await;
     assert_native_with_artifact_host(&pool, &upstream).await;
 
     assert_eq!(

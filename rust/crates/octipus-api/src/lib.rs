@@ -1679,6 +1679,19 @@ pub fn router(state: Arc<AppState>) -> Router {
             .head(proxy_fallback);
         dark = dark.route(path, handler);
     }
+    // Node's answer for a method or path no plugin route takes: its request
+    // pipeline (preflight, guards), then `404 {"error":"Not found"}`.
+    let miss = axum::routing::any(|| async {
+        pipeline::json_response(
+            axum::http::StatusCode::NOT_FOUND,
+            &serde_json::json!({"error": "Not found"}),
+        )
+    })
+    .layer(middleware::from_fn_with_state(
+        (state.clone(), false),
+        pipeline::node_pipeline,
+    ))
+    .with_state::<()>(Arc::clone(&state));
     let mut routes = native_routes();
     routes.extend(
         dark_routes()
@@ -1695,21 +1708,22 @@ pub fn router(state: Arc<AppState>) -> Router {
         .fold(Router::new(), |r, (route, handler)| {
             // Contract routes run behind Node's request pipeline. Layered
             // before the HEAD fallback below, which must reach Node untouched.
+            let plugin = matches!(
+                route.group,
+                Some("plugins" | "plugin-packages" | "plugin-host")
+            );
             let handler = if is_backend_path(route.path) {
-                let allow_proxy = !matches!(
-                    route.group,
-                    Some("plugins" | "plugin-packages" | "plugin-host")
-                );
                 handler.route_layer(middleware::from_fn_with_state(
-                    (state.clone(), allow_proxy),
+                    (state.clone(), !plugin),
                     pipeline::node_pipeline,
                 ))
             } else {
                 handler
             };
             // Axum implicitly serves HEAD through GET handlers. Keep ownership
-            // explicit: undeclared HEAD belongs to Node like every other method.
-            let handler = if route.method == "GET" && !head_paths.contains(&route.path) {
+            // explicit: undeclared HEAD belongs to Node like every other method,
+            // except on plugin paths, where Hono's GET-for-HEAD stays native.
+            let handler = if route.method == "GET" && !plugin && !head_paths.contains(&route.path) {
                 handler.head(proxy_fallback)
             } else {
                 handler
@@ -1718,9 +1732,25 @@ pub fn router(state: Arc<AppState>) -> Router {
             r.route(&route.path.replace("{*}", "{*rest}"), handler)
         })
         .merge(dark)
-        .fallback(fallback)
+        .fallback({
+            let miss = miss.clone();
+            move |state: State<Arc<AppState>>, req: Request| async move {
+                if is_plugin_path(req.uri().path()) {
+                    return plugin_miss(miss, req).await;
+                }
+                fallback(state, req).await
+            }
+        })
         // A native path still proxies its undeclared methods: Node owns them.
-        .method_not_allowed_fallback(proxy_fallback)
+        // Plugin paths have no Node behind them (D14).
+        .method_not_allowed_fallback(
+            move |state: State<Arc<AppState>>, req: Request| async move {
+                if is_plugin_path(req.uri().path()) {
+                    return plugin_miss(miss, req).await;
+                }
+                proxy_fallback(state, req).await
+            },
+        )
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)
 }
@@ -2240,6 +2270,30 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
         );
     }
     dark_api
+}
+
+/// The plugin route groups' prefixes: none of their requests reaches Node.
+const PLUGIN_PREFIXES: &[&str] = &[
+    "/api/plugins",
+    "/api/plugin-packages",
+    "/api/plugin-host",
+    "/api/plugin-ui",
+];
+
+/// Whether `path` lies under one of [`PLUGIN_PREFIXES`] (whole segments).
+fn is_plugin_path(path: &str) -> bool {
+    PLUGIN_PREFIXES.iter().any(|prefix| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// A plugin path no plugin route takes for this method: answered natively.
+async fn plugin_miss(miss: MethodRouter, req: Request) -> Response {
+    match tower::ServiceExt::oneshot(miss, req).await {
+        Ok(res) => res,
+        Err(never) => match never {},
+    }
 }
 
 /// Not a native route: the built web app if it has the file, else Node.

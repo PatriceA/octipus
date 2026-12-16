@@ -208,7 +208,8 @@ async fn unregistered_backend_path_is_proxied() {
 async fn undeclared_method_on_native_path_is_proxied() {
     // Consistency the other way round: a native path serves natively only the
     // declared methods; every other method still belongs to Node, so Rust must
-    // proxy it instead of answering 405 itself.
+    // proxy it instead of answering 405 itself. Plugin paths are the exception:
+    // no Node behind them (D14), so every method there is answered natively.
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let app = router(Arc::new(state));
     let table = native_route_table();
@@ -230,10 +231,16 @@ async fn undeclared_method_on_native_path_is_proxied() {
                 )
                 .await
                 .unwrap();
+            let plugin = matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host"));
+            let expected = if plugin {
+                None // no `Proxied`/`Static` mark: answered by a native route
+            } else {
+                Some(&RouteKind::Proxied)
+            };
             assert_eq!(
                 res.extensions().get::<RouteKind>(),
-                Some(&RouteKind::Proxied),
-                "{method} {} answered natively ({})",
+                expected,
+                "{method} {} went to the wrong side ({})",
                 r.path,
                 res.status()
             );

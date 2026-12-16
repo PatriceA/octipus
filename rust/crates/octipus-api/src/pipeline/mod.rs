@@ -292,7 +292,7 @@ pub(crate) fn explicit(status: StatusCode, mut res: Response) -> Response {
 }
 
 /// `toResponse` for an object: `JSON.stringify` with Node's content type.
-fn json_response(status: StatusCode, body: &Value) -> Response {
+pub(crate) fn json_response(status: StatusCode, body: &Value) -> Response {
     (
         status,
         [(
@@ -487,6 +487,27 @@ async fn before(
         || crate::routes::vault::node_scope(native, &facts.method, &facts.path, principal).await
     {
         return Ok(Flow::Delegate(req));
+    }
+    // The CORS preflight (api/http/cors.ts): Node's first before-hook, so it
+    // answers ahead of module-off, rate limit and the auth guard. Only routes
+    // without a Node fallback (the plugin groups) reach here with OPTIONS.
+    if facts.method == Method::OPTIONS {
+        let requested = client_ip::header(&facts.headers, "access-control-request-headers");
+        extra.extend([
+            (
+                HeaderName::from_static("access-control-allow-methods"),
+                "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
+            ),
+            (
+                HeaderName::from_static("access-control-allow-headers"),
+                requested.unwrap_or_else(|| "*".to_owned()),
+            ),
+            (
+                HeaderName::from_static("access-control-max-age"),
+                "86400".to_owned(),
+            ),
+        ]);
+        return Ok(Flow::Respond(StatusCode::NO_CONTENT.into_response()));
     }
     if let Some(off) = guards::module_off(&facts.path, &settings.modules_enabled) {
         return Ok(Flow::Respond(refusal(off)));
