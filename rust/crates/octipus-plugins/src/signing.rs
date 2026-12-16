@@ -841,9 +841,7 @@ fn ui_tree_hash(dir: &Path) -> Value {
     if walk(dir, "", &mut entries).is_err() {
         return Value::Null;
     }
-    // ponytail: byte order, which is Node's code-unit order except between
-    // astral and U+E000..U+FFFF characters; a package path with both is not seen.
-    entries.sort();
+    entries.sort_by(|a, b| crate::integrity::code_unit_cmp(&a.0, &b.0));
     let mut listing = String::from("octipus-plugin-ui/v1\n");
     for (rel, what) in entries {
         let quoted = serde_json::to_string(&rel).unwrap_or_default();
@@ -1151,6 +1149,15 @@ pub fn package_permissions(m: &Value, dir: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_tree_hash_sorts_paths_in_code_unit_order_like_node() {
+        let dir = crate::integrity::tests::unicode_tree();
+        assert_eq!(
+            ui_tree_hash(dir.path()),
+            "1a595b1270a0a69dda52883cdca9d73da199928743833bad478f64f241ec38d6"
+        );
+    }
 
     #[test]
     fn der_lengths_round_trip() {

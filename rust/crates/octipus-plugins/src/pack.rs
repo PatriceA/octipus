@@ -111,7 +111,7 @@ pub fn entries(dir: &Path) -> Result<Vec<Entry>, PluginError> {
     }
     let mut out = Vec::new();
     walk(dir, "", &mut out, &mut 0)?;
-    out.sort_by(|a, b| a.rel().cmp(b.rel()));
+    out.sort_by(|a, b| crate::integrity::code_unit_cmp(a.rel(), b.rel()));
     Ok(out)
 }
 
