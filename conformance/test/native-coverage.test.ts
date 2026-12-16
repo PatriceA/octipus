@@ -154,6 +154,10 @@ describe('native coverage boundaries', () => {
     assert.deepEqual(gate(['notes'], { method: 'GET', path: '/api/notes/{x}', group: 'notes' }), []);
     assert.match(gate([], { method: 'GET', path: '/api/files/a/b/c', group: null })[0], /captures contract operation GET \/api\/files\/\{\*\}/);
     assert.deepEqual(gate([], { method: 'POST', path: '/api/{segment}', group: null }), []);
+    // The contract's own catch-all: allowed under its tag, still a wildcard elsewhere.
+    assert.deepEqual(gate(['files'], { method: 'GET', path: '/api/files/{*}', group: 'files' }), []);
+    assert.match(gate(['notes'], { method: 'GET', path: '/api/files/{*}', group: 'notes' })[0], /is a wildcard/);
+    assert.match(gate([], { method: 'GET', path: '/api/files/{*}', group: null })[0], /is a wildcard/);
   });
 
   it('rejects broad null-group parameter routes against the real contract', () => {

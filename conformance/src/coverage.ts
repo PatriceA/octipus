@@ -230,7 +230,9 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
     const op = `${r.method.toUpperCase()} ${r.path}`;
     const shape = opShape(op);
     const g = r.group ?? 'null';
-    if (/\{\*|\*/.test(r.path)) failures.push(`${g}: native route ${op} is a wildcard; it could serve contract operations the gate cannot attribute`);
+    // A contract catch-all (`{*}`) served under its own tag is attributable: it is that operation.
+    const ownCatchAll = r.group !== null && opName.get(shape) === `${r.method.toUpperCase()} ${r.path}` && (opTags.get(shape) ?? []).includes(r.group);
+    if (/\{\*|\*/.test(r.path) && !ownCatchAll) failures.push(`${g}: native route ${op} is a wildcard; it could serve contract operations the gate cannot attribute`);
     if (r.group !== null && !listed.has(r.group)) failures.push(`${g}: native route ${op} carries a group missing from the registry groups`);
     // Both directions: GET /notes/export steals GET /notes/{id}, GET /{x}/{y} steals GET /notes/export.
     const hits = [...opTags].filter(([s]) => shapesOverlap(shape, s));
