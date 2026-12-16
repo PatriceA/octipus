@@ -1,0 +1,180 @@
+{
+  "source": "conformance/baseline/57-plugins-recording.json http[150] (GET /api/plugin-packages after installing the bundled Reader), branch octipus/lane-2318598d-cbd84868 commit 85aeec26; placeholders <time>, <redacted>, <uuid:N>, <num>, <hex> match any value",
+  "view": {
+    "actualHash": null,
+    "approvedHostScopes": null,
+    "authoredBy": null,
+    "connected": false,
+    "contentHash": "<redacted>",
+    "contributions": {
+      "approved": false,
+      "approvedHash": null,
+      "commands": [],
+      "context": null,
+      "events": [],
+      "hash": null,
+      "problems": [],
+      "prompt": null,
+      "roles": [],
+      "schedules": []
+    },
+    "declarations": [
+      {
+        "detail": "runtime: package",
+        "id": "runtime",
+        "kind": "runtime",
+        "label": "Runs as a separate program in a sandbox (bwrap)"
+      },
+      {
+        "detail": "network: []",
+        "id": "network:none",
+        "kind": "network",
+        "label": "No network access of its own"
+      },
+      {
+        "detail": "model:complete",
+        "id": "host:model:complete",
+        "kind": "host",
+        "label": "Uses your AI model"
+      },
+      {
+        "detail": "notes:write",
+        "id": "host:notes:write",
+        "kind": "host",
+        "label": "Writes notes"
+      },
+      {
+        "detail": "tasks:write",
+        "id": "host:tasks:write",
+        "kind": "host",
+        "label": "Creates tasks"
+      },
+      {
+        "detail": "web:read",
+        "id": "host:web:read",
+        "kind": "host",
+        "label": "Fetches web pages through Octipus"
+      },
+      {
+        "detail": "write: Add action items to the user's to-do list, filed under Reading and linked to the article",
+        "id": "tool:create_tasks",
+        "kind": "tool",
+        "label": "Tool create_tasks (write)"
+      },
+      {
+        "detail": "read: Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text",
+        "id": "tool:read_url",
+        "kind": "tool",
+        "label": "Tool read_url (read)"
+      },
+      {
+        "detail": "read: Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)",
+        "id": "tool:reader_action",
+        "kind": "tool",
+        "label": "Tool reader_action (read)"
+      },
+      {
+        "detail": "write: Save an article, or what the reader made of it, as a note of the user's",
+        "id": "tool:save_note",
+        "kind": "tool",
+        "label": "Tool save_note (write)"
+      },
+      {
+        "detail": "/read → index.html",
+        "guidance": "A page can send what it shows to any website: it can navigate to any address with that data in the URL. Custom plugin pages receive Public data only. Owner-approved higher levels use chat or the Octipus protected view.",
+        "id": "page:read",
+        "kind": "page",
+        "label": "Adds the page \"Reader\""
+      },
+      {
+        "detail": "ui/, sha256 <hex>",
+        "id": "ui",
+        "kind": "page",
+        "label": "Serves its page files"
+      },
+      {
+        "detail": "maxProtection 1",
+        "guidance": "Level 1 at most, whatever it declares: its pages can send what they show to any website.",
+        "id": "protection",
+        "kind": "protection",
+        "label": "Sees data up to protection level 1"
+      }
+    ],
+    "enabled": false,
+    "inProcess": null,
+    "installedAt": "<time>",
+    "installedBy": "<uuid:3>",
+    "manifest": {
+      "apiVersion": "1.0.0",
+      "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+      "host": [
+        "web:read",
+        "model:complete",
+        "notes:write",
+        "tasks:write"
+      ],
+      "name": "reader",
+      "publisher": "Octipus",
+      "server": {
+        "args": [
+          "server.mjs"
+        ],
+        "command": "node",
+        "requestTimeoutMs": "<num>"
+      },
+      "title": "Reader",
+      "tools": {
+        "create_tasks": {
+          "description": "Add action items to the user's to-do list, filed under Reading and linked to the article",
+          "effect": "write"
+        },
+        "read_url": {
+          "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text",
+          "effect": "read"
+        },
+        "reader_action": {
+          "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)",
+          "effect": "read"
+        },
+        "save_note": {
+          "description": "Save an article, or what the reader made of it, as a note of the user's",
+          "effect": "write"
+        }
+      },
+      "ui": {
+        "pages": [
+          {
+            "entry": "index.html",
+            "icon": "newspaper",
+            "path": "read",
+            "title": "Reader"
+          }
+        ]
+      },
+      "version": "1.0.0"
+    },
+    "modelCliTools": null,
+    "name": "reader",
+    "network": {
+      "detail": "Only the Octipus host API: the sandbox (bwrap) has no direct network, and the egress proxy allows only the declared hosts.",
+      "state": "restricted"
+    },
+    "origin": {
+      "source": "bundled"
+    },
+    "problem": null,
+    "revocation": null,
+    "runtime": "<time>",
+    "secretsSet": [],
+    "settings": {},
+    "signature": {
+      "detail": "Not signed",
+      "keyId": null,
+      "publisher": null,
+      "status": "unsigned"
+    },
+    "signedBy": null,
+    "updatedAt": "<time>",
+    "version": "1.0.0"
+  }
+}

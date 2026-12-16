@@ -49,21 +49,35 @@ impl Pg {
             SEQ.fetch_add(1, Ordering::Relaxed)
         );
         let reaper = Reaper::arm(&name);
-        docker(&[
-            "run",
-            "-d",
-            "--name",
-            &name,
-            "--label",
-            "octipus-rust-test=1",
-            "-e",
-            &format!("POSTGRES_PASSWORD={PASSWORD}"),
-            "-e",
-            &format!("POSTGRES_DB={DB}"),
-            "-p",
-            "127.0.0.1::5432",
-            IMAGE,
-        ]);
+        // The lane's own label too, so a lane's leftovers can be found and removed.
+        let lane = std::env::var("OCTIPUS_LANE_ID")
+            .ok()
+            .filter(|l| !l.is_empty())
+            .map(|l| format!("octipus.lane={l}"));
+        let lane_args = lane.as_deref().map_or(Vec::new(), |l| vec!["--label", l]);
+        docker(
+            &[
+                &[
+                    "run",
+                    "-d",
+                    "--name",
+                    &name,
+                    "--label",
+                    "octipus-rust-test=1",
+                ][..],
+                &lane_args,
+                &[
+                    "-e",
+                    &format!("POSTGRES_PASSWORD={PASSWORD}"),
+                    "-e",
+                    &format!("POSTGRES_DB={DB}"),
+                    "-p",
+                    "127.0.0.1::5432",
+                    IMAGE,
+                ][..],
+            ]
+            .concat(),
+        );
         // From here on, Drop removes the container even if startup fails.
         let mut pg = Self {
             name,
