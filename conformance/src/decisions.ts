@@ -55,16 +55,31 @@ function runNode(): DecisionReport[] {
   return JSON.parse(run.stdout) as DecisionReport[];
 }
 
-/** The native check: one `companion_basis` run per case against `url`. */
-export function rustBasisCheck(exe: string, url: string): BasisCheck {
+/**
+ * The native check: one `companion_basis` run per case against `url`. Only
+ * `{"actual":"allow"}` or `{"actual":"refuse","reason":<string>}` is a
+ * verdict; anything else (malformed output, a crash, a timeout) throws, so the
+ * case is graded `error` and never counted as a correct refusal.
+ */
+export function rustBasisCheck(exe: string, url: string, timeoutMs = 60_000): BasisCheck {
   return async (basis, context, goal, opts) => {
     const run = spawnSync(exe, [], {
       input: JSON.stringify({ basis, ...context, goal, thisTurn: opts.thisTurn }),
-      env: { PATH: process.env.PATH ?? '', DATABASE_URL: url }, encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', DATABASE_URL: url }, encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL',
     });
-    if (run.status !== 0) throw new Error(`companion_basis exited ${run.status}: ${run.stderr}`);
-    const out = JSON.parse(run.stdout) as { actual: 'allow' | 'refuse'; reason?: string };
-    return out.actual === 'allow' ? {} : { refused: out.reason ?? '' };
+    const where = `companion_basis (${exe})`;
+    if (run.error) throw new Error(`${where} failed after ${timeoutMs} ms limit: ${run.error.message}; stderr: ${run.stderr ?? ''}`);
+    if (run.status !== 0) throw new Error(`${where} exited ${run.status} (signal ${run.signal ?? 'none'}): ${run.stderr}`);
+    let out: unknown;
+    try {
+      out = JSON.parse(run.stdout);
+    } catch {
+      throw new Error(`${where} wrote no JSON verdict: ${JSON.stringify(run.stdout)}`);
+    }
+    const { actual, reason } = (out ?? {}) as { actual?: unknown; reason?: unknown };
+    if (actual === 'allow') return {};
+    if (actual === 'refuse' && typeof reason === 'string') return { refused: reason };
+    throw new Error(`${where} wrote an invalid verdict: ${JSON.stringify(run.stdout)}`);
   };
 }
 
