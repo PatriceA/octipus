@@ -1527,7 +1527,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     /// `not_found`, or a database or vault failure.
     pub async fn uninstall(&self, name: &str, actor: &str) -> Res<()> {
         let row = self.require_row(name).await?;
-        let deleted = delete_store(&self.db, name).await?;
+        let deleted = delete_store(&mut *self.db.acquire().await?, name).await?;
         sqlx::query("DELETE FROM kv_store WHERE key = $1")
             .bind(format!("plugin-protection:{name}"))
             .execute(&self.db)
@@ -2699,11 +2699,10 @@ fn kept_settings(manifest: &Value, previous: &Map<String, Value>) -> Map<String,
 }
 
 /// `pluginStoreRepository.deletePackage`: (entries, users).
-async fn delete_store<'e, E>(db: E, name: &str) -> Res<(u64, usize)>
-where
-    E: sqlx::Acquire<'e, Database = sqlx::Postgres>,
-{
-    let mut conn = db.acquire().await?;
+// Not generic over `sqlx::Acquire`: its higher-ranked bound made every
+// caller's future fail `Send` ("not general enough"), so no axum handler
+// could await an install.
+async fn delete_store(conn: &mut sqlx::PgConnection, name: &str) -> Res<(u64, usize)> {
     let users: Vec<String> = sqlx::query_scalar(
         "DELETE FROM plugin_store WHERE package_name = $1 RETURNING user_id::text",
     )
@@ -2760,7 +2759,7 @@ async fn upgrade_store(
 ) -> Res<Map<String, Value>> {
     let mut out = Map::new();
     if handover == Some("delete") || manifest.get("store").is_none() {
-        let (entries, users) = delete_store(&mut **tx, name).await?;
+        let (entries, users) = delete_store(tx, name).await?;
         if entries > 0 {
             let reason = if handover == Some("delete") {
                 "publisher_changed"
