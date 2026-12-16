@@ -289,6 +289,10 @@ impl PluginServers {
         };
         entry.spec = spec;
         entry.revision = row.revision.clone();
+        // The copy the current runner uses stays: a call may still run from it.
+        let previous = lock(&self.entries)
+            .get(&server_id(&name))
+            .map(|e| e.spec.dir.clone());
         let Some(hash) = row.content_hash.clone() else {
             entry.problem = Some(format!("{name} has no approved content hash"));
             return Ok(Some(entry));
@@ -299,6 +303,7 @@ impl PluginServers {
             &name,
             &row.version,
             &hash,
+            previous.as_deref(),
         ) {
             Ok(dir) => entry.spec.dir = dir,
             Err(problem) => {
@@ -439,21 +444,53 @@ impl PluginServers {
         })
     }
 
-    /// The loaded hook plugins, in package-name order.
-    fn hook_plugins(&self) -> Vec<(String, Arc<HookPlugin>)> {
-        let entries = lock(&self.entries);
-        let mut out: Vec<(String, Arc<HookPlugin>)> = entries
+    /// The hook plugins allowed to run now, in package-name order. As for
+    /// [`PluginServers::call`], the row is read at dispatch, not trusted from
+    /// the last sync: a package disabled, removed or refused by the start
+    /// check since then is left out (it is unloaded); one still enabled but
+    /// changed since it loaded is an error, so a stale hook never decides
+    /// and no hook of an enabled package is silently skipped.
+    ///
+    /// # Errors
+    /// The row cannot be read, or an enabled package changed since it loaded.
+    async fn hook_plugins<H: HostState, V: PluginVault>(
+        &self,
+        svc: &PluginPackages<H, V>,
+    ) -> Result<Vec<(String, Arc<HookPlugin>)>, PluginError> {
+        let mut loaded: Vec<(String, String, Arc<HookPlugin>)> = lock(&self.entries)
             .values()
             .filter(|e| e.connected)
             .filter_map(|e| match e.runner.as_deref() {
-                Some(Runner::Hooks { plugin, .. }) => {
-                    Some((e.spec.package.clone(), Arc::clone(plugin)))
-                }
+                Some(Runner::Hooks { plugin, .. }) => Some((
+                    e.spec.package.clone(),
+                    e.revision.clone(),
+                    Arc::clone(plugin),
+                )),
                 _ => None,
             })
             .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out
+        loaded.sort_by(|a, b| a.0.cmp(&b.0));
+        // ponytail: one row read per loaded hook plugin per dispatch; a revision cache invalidated by HostState::sync if that shows up.
+        let mut out = Vec::with_capacity(loaded.len());
+        for (name, revision, plugin) in loaded {
+            match svc
+                .find_row(&name)
+                .await
+                .map_err(|e| PluginError::Load(format!("Could not check the package: {e}")))?
+            {
+                Some(row) if row.enabled && row.revision == revision => {}
+                Some(row) if row.enabled => {
+                    return Err(PluginError::Load(format!(
+                        "{name} changed since its hooks loaded; they run again after the next sync"
+                    )));
+                }
+                _ => continue,
+            }
+            if self.run_problem(svc, &name).await.is_none() {
+                out.push((name, plugin));
+            }
+        }
+        Ok(out)
     }
 
     /// `tool:before` of every loaded in-process plugin, in name order (a
@@ -461,11 +498,17 @@ impl PluginServers {
     /// as Node's: a plugin that fails stops the call.
     ///
     /// # Errors
-    /// A plugin failed (trap, fuel, memory, deadline, bad JSON); the message names it.
-    pub async fn tool_before(&self, tool: &str, args: Value) -> Result<Before, PluginError> {
+    /// A plugin failed (trap, fuel, memory, deadline, bad JSON); the message
+    /// names it. A package changed since its hooks loaded (see `hook_plugins`).
+    pub async fn tool_before<H: HostState, V: PluginVault>(
+        &self,
+        svc: &PluginPackages<H, V>,
+        tool: &str,
+        args: Value,
+    ) -> Result<Before, PluginError> {
         let mut args = args;
         let mut rewritten = false;
-        for (name, plugin) in self.hook_plugins() {
+        for (name, plugin) in self.hook_plugins(svc).await? {
             match plugin
                 .tool_before(tool, &args, &self.cfg.limits)
                 .await
@@ -491,15 +534,16 @@ impl PluginServers {
     ///
     /// # Errors
     /// As [`PluginServers::tool_before`].
-    pub async fn tool_after(
+    pub async fn tool_after<H: HostState, V: PluginVault>(
         &self,
+        svc: &PluginPackages<H, V>,
         tool: &str,
         args: &Value,
         status: &str,
         result: Option<Value>,
     ) -> Result<Option<Value>, PluginError> {
         let mut result = result;
-        for (name, plugin) in self.hook_plugins() {
+        for (name, plugin) in self.hook_plugins(svc).await? {
             if let Some(next) = plugin
                 .tool_after(tool, args, status, result.as_ref(), &self.cfg.limits)
                 .await
@@ -512,10 +556,22 @@ impl PluginServers {
     }
 
     /// The prompt sections loaded in-process plugins add for an agent of
-    /// `role`: (package, text). A plugin that fails adds none (logged).
-    pub async fn hook_prompt_sections(&self, role: &str) -> Vec<(String, String)> {
+    /// `role`: (package, text). A plugin that fails adds none (logged); so
+    /// does every plugin while one changed since it loaded (fail-open, logged).
+    pub async fn hook_prompt_sections<H: HostState, V: PluginVault>(
+        &self,
+        svc: &PluginPackages<H, V>,
+        role: &str,
+    ) -> Vec<(String, String)> {
+        let plugins = match self.hook_plugins(svc).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(err = %e, "In-process plugin prompt sections skipped");
+                return Vec::new();
+            }
+        };
         let mut out = Vec::new();
-        for (name, plugin) in self.hook_plugins() {
+        for (name, plugin) in plugins {
             match plugin.prompt_section(role, &self.cfg.limits).await {
                 Ok(Some(text)) if !text.trim().is_empty() => out.push((name, text)),
                 Ok(_) => {}
@@ -799,12 +855,15 @@ fn set_last(env: &mut Vec<(String, String)>, key: &str, value: String) {
 /// signature file, links or special files) copied to `root/<hash>` and
 /// checked against the approved `hash`. A change to the live directory then
 /// cannot change what runs; the start check refuses it at the next call.
+/// Other copies are removed, but `keep` (the copy the current runner runs
+/// from), so a call in flight across an upgrade keeps its files.
 fn snapshot(
     src: &Path,
     root: &Path,
     name: &str,
     version: &str,
     hash: &str,
+    keep: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let dest = root.join(hash.trim_start_matches("sha256:"));
     let hashed = |dir: &Path| hash_package_content(dir, name, version, false).ok();
@@ -825,12 +884,13 @@ fn snapshot(
         std::fs::remove_dir_all(&dest).map_err(io)?;
     }
     std::fs::rename(tmp.keep(), &dest).map_err(io)?;
-    // Copies of earlier content of this package are not run any more.
-    // ponytail: a call still running on the old copy loses its files; keep the previous copy if that shows up.
+    // Copies of earlier content are not run any more, but the one in use.
+    // ponytail: only the previous copy is kept; a call outliving two upgrades loses its files, refcount the copies if that shows up.
     if let Ok(read) = std::fs::read_dir(root) {
         for item in read.flatten() {
-            if item.path() != dest {
-                let _ = std::fs::remove_dir_all(item.path());
+            let path = item.path();
+            if path != dest && Some(path.as_path()) != keep {
+                let _ = std::fs::remove_dir_all(path);
             }
         }
     }
@@ -941,6 +1001,30 @@ impl<T: HostState> HostState for RegistryHost<T> {
 mod tests {
     use super::*;
     use octipus_tools::egress_proxy::PLUGIN_HOST_ALIAS;
+
+    #[test]
+    fn a_new_copy_keeps_the_one_in_use_and_drops_older_ones() {
+        let src = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let copy = |text: &str, keep: Option<&Path>| {
+            std::fs::write(src.path().join("server.js"), text).unwrap();
+            let hash = hash_package_content(src.path(), "p", "1.0.0", false).unwrap();
+            snapshot(src.path(), root.path(), "p", "1.0.0", &hash, keep).unwrap()
+        };
+        let first = copy("one", None);
+        // An upgrade while a call runs from `first`: both copies exist.
+        let second = copy("two", Some(&first));
+        assert_ne!(first, second);
+        assert!(first.join("server.js").is_file() && second.join("server.js").is_file());
+        // The next one keeps only the copy then in use.
+        let third = copy("three", Some(&second));
+        assert!(!first.exists());
+        assert!(second.is_dir() && third.is_dir());
+        assert_eq!(
+            std::fs::read_to_string(third.join("server.js")).unwrap(),
+            "three"
+        );
+    }
 
     #[test]
     fn listing_and_ids_are_nodes() {

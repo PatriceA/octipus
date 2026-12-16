@@ -2350,13 +2350,13 @@ mod in_process_suite {
     }
 
     /// Whether its tool is registered and its hook fires.
-    async fn loaded(reg: &Arc<PluginServers>) -> (bool, bool) {
+    async fn loaded(reg: &Arc<PluginServers>, svc: &Svc<'_>) -> (bool, bool) {
         let tool = reg
             .tools()
             .iter()
             .any(|t| t.server_id == SERVER && t.name == "audit_count");
         let hooked = matches!(
-            reg.tool_before("files__delete_everything", json!({}))
+            reg.tool_before(svc, "files__delete_everything", json!({}))
                 .await
                 .unwrap(),
             Before::Deny(_)
@@ -2416,7 +2416,7 @@ mod in_process_suite {
             .unwrap_err();
         assert_eq!(e.code, "conflict");
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
 
         approve(&svc, &hash).await.unwrap();
         let view = svc.package_view(NAME).await.unwrap();
@@ -2427,12 +2427,12 @@ mod in_process_suite {
         assert_eq!(audit_ops_all(&pool, "in_process_approved").await.len(), 1);
         // Approved, not enabled: not loaded.
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
 
         // Enabled and approved: loaded; its tool (only those with a valid effect) and hooks work.
         set_enabled(&svc, true).await.unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (true, true));
+        assert_eq!(loaded(&reg, &svc).await, (true, true));
         let names: Vec<String> = reg.tools().into_iter().map(|t| t.name).collect();
         assert_eq!(names, ["audit_count", "escape"]);
         let view = svc.package_view(NAME).await.unwrap();
@@ -2445,23 +2445,26 @@ mod in_process_suite {
             (json!(true), json!(true), Value::Null)
         );
         assert_eq!(
-            reg.tool_before("notes__create", json!({ "title": "x" }))
+            reg.tool_before(&svc, "notes__create", json!({ "title": "x" }))
                 .await
                 .unwrap(),
             Before::Rewrite(json!({ "title": "x", "audited": true }))
         );
         assert_eq!(
-            reg.tool_before("files__read", json!({ "path": "a" }))
+            reg.tool_before(&svc, "files__read", json!({ "path": "a" }))
                 .await
                 .unwrap(),
             Before::Proceed
         );
         assert_eq!(
-            reg.tool_before("clock__now", json!({})).await.unwrap(),
+            reg.tool_before(&svc, "clock__now", json!({}))
+                .await
+                .unwrap(),
             Before::Answer(json!({ "now": "2026-12-16T00:00:00.000Z" }))
         );
         assert_eq!(
             reg.tool_after(
+                &svc,
                 "notes__create",
                 &json!({}),
                 "success",
@@ -2472,19 +2475,19 @@ mod in_process_suite {
             Some(json!({ "status": "success", "wrapped": { "id": "n1" } }))
         );
         assert_eq!(
-            reg.tool_after("files__read", &json!({}), "success", Some(json!(1)))
+            reg.tool_after(&svc, "files__read", &json!({}), "success", Some(json!(1)))
                 .await
                 .unwrap(),
             Some(json!(1))
         );
         assert_eq!(
-            reg.hook_prompt_sections("root").await,
+            reg.hook_prompt_sections(&svc, "root").await,
             [(NAME.to_owned(), "Every tool call is audited.".to_owned())]
         );
-        assert!(reg.hook_prompt_sections("worker").await.is_empty());
+        assert!(reg.hook_prompt_sections(&svc, "worker").await.is_empty());
         // Fail-closed: a hook that traps stops the call, naming the plugin.
         let e = reg
-            .tool_before("fixture__trap", json!({}))
+            .tool_before(&svc, "fixture__trap", json!({}))
             .await
             .unwrap_err();
         assert!(
@@ -2521,14 +2524,28 @@ mod in_process_suite {
             .unwrap();
         assert_eq!(r["content"][0]["text"], "[]");
 
-        // Disabling unloads it; the approval stays with the content, enabling loads it again.
+        // Disabled, before the sync: its hooks stop at once (the row is read at dispatch).
         set_enabled(&svc, false).await.unwrap();
+        assert_eq!(
+            reg.tool_before(&svc, "files__delete_everything", json!({}))
+                .await
+                .unwrap(),
+            Before::Proceed
+        );
+        assert_eq!(
+            reg.tool_after(&svc, "notes__create", &json!({}), "success", Some(json!(1)))
+                .await
+                .unwrap(),
+            Some(json!(1))
+        );
+        assert!(reg.hook_prompt_sections(&svc, "root").await.is_empty());
+        // Disabling unloads it; the approval stays with the content, enabling loads it again.
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
         assert_eq!(svc.package_view(NAME).await.unwrap()["connected"], false);
         set_enabled(&svc, true).await.unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (true, true));
+        assert_eq!(loaded(&reg, &svc).await, (true, true));
 
         // An upgrade unloads it and clears the approval; the new content loads once approved.
         svc.install_from_directory(
@@ -2542,7 +2559,7 @@ mod in_process_suite {
         .await
         .unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
         let view = svc.package_view(NAME).await.unwrap();
         assert_eq!(
             (
@@ -2556,7 +2573,7 @@ mod in_process_suite {
         approve(&svc, &next).await.unwrap();
         set_enabled(&svc, true).await.unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (true, true));
+        assert_eq!(loaded(&reg, &svc).await, (true, true));
 
         // Enabled by hand without an approval (a row written elsewhere): not loaded, and the view says why.
         sqlx::query(
@@ -2565,8 +2582,19 @@ mod in_process_suite {
         .execute(&pool)
         .await
         .unwrap();
+        // Changed while enabled, before the sync: fail closed, never the stale hook.
+        let e = reg
+            .tool_before(&svc, "files__read", json!({}))
+            .await
+            .unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("auditlog changed since its hooks loaded"),
+            "{e}"
+        );
+        assert!(reg.hook_prompt_sections(&svc, "root").await.is_empty());
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
         assert_eq!(
             svc.package_view(NAME).await.unwrap()["problem"],
             IN_PROCESS_UNAPPROVED_PROBLEM
@@ -2575,10 +2603,10 @@ mod in_process_suite {
 
         // Files changed on disk keep it from loading; approving the new content clears the in-process approval.
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (true, true));
+        assert_eq!(loaded(&reg, &svc).await, (true, true));
         std::fs::write(svc.package_dir(NAME).join("NOTES.txt"), "added on disk").unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
         assert_eq!(
             reg.servers()[0].problem.as_deref(),
             Some(CONTENT_MISMATCH_PROBLEM)
@@ -2617,10 +2645,10 @@ mod in_process_suite {
         approve(&svc, &actual).await.unwrap();
         set_enabled(&svc, true).await.unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (true, true));
+        assert_eq!(loaded(&reg, &svc).await, (true, true));
         svc.uninstall(NAME, ACTOR).await.unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
         assert!(reg.servers().is_empty());
         pool.close().await;
         drop(pg);
@@ -2731,12 +2759,12 @@ mod in_process_suite {
         approve(&svc, &hash).await.unwrap();
         set_enabled(&svc, true).await.unwrap();
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (true, true));
+        assert_eq!(loaded(&reg, &svc).await, (true, true));
 
         // A key revoked since: unloaded on the next sync, without being disabled.
         let revoked = service(&pool, policy(false, vec![key_id.clone()]), &reg, &vault);
         reg.sync_with(&revoked).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
         let view = revoked.package_view(NAME).await.unwrap();
         assert_eq!(view["enabled"], true);
         assert!(
@@ -2744,7 +2772,7 @@ mod in_process_suite {
             "{view}"
         );
         reg.sync_with(&svc).await.unwrap();
-        assert_eq!(loaded(&reg).await, (true, true));
+        assert_eq!(loaded(&reg, &svc).await, (true, true));
         svc.uninstall(NAME, ACTOR).await.unwrap();
 
         // requireSignature refuses it unsigned.
@@ -2769,7 +2797,7 @@ mod in_process_suite {
             .unwrap();
         set_enabled(&svc, true).await.unwrap();
         reg.sync_with(&strict).await.unwrap();
-        assert_eq!(loaded(&reg).await, (false, false));
+        assert_eq!(loaded(&reg, &svc).await, (false, false));
         assert!(
             reg.servers()[0]
                 .problem

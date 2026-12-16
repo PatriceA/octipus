@@ -390,16 +390,19 @@ fn pax_records(data: &[u8]) -> Result<Vec<(String, String)>, String> {
             .ok()
             .and_then(|s| s.parse().ok())
             .ok_or_else(malformed)?;
-        if len <= space - off || off + len > data.len() {
+        let end = off.checked_add(len).filter(|&e| e <= data.len());
+        let Some(end) = end.filter(|_| len > space - off) else {
             return Err(malformed());
-        }
-        let record = String::from_utf8_lossy(&data[space + 1..off + len - 1]).into_owned();
+        };
+        // `<len> \n` with nothing between: an empty record, as Node's subarray.
+        let record =
+            String::from_utf8_lossy(data.get(space + 1..end - 1).unwrap_or_default()).into_owned();
         if let Some(eq) = record.find('=')
             && eq > 0
         {
             out.push((record[..eq].to_owned(), record[eq + 1..].to_owned()));
         }
-        off += len;
+        off = end;
     }
     Ok(out)
 }
@@ -479,16 +482,15 @@ fn read_tar_entries(tar: &[u8]) -> Result<Vec<TarEntry<'_>>, String> {
             }
             _ => {}
         }
-        let raw = pax_path
-            .take()
-            .or_else(|| long_path.take())
-            .unwrap_or_else(|| {
-                if prefix.is_empty() {
-                    name
-                } else {
-                    format!("{prefix}/{name}")
-                }
-            });
+        // Both extended names are used up by this entry, as Node's reader.
+        let (pax, long) = (pax_path.take(), long_path.take());
+        let raw = pax.or(long).unwrap_or_else(|| {
+            if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            }
+        });
         pax_size = None;
         let refused = match kind {
             b'1' => Some("a hard link"),
@@ -641,6 +643,56 @@ pub fn package_root_in(dir: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn header(name: &str, kind: u8, size: usize) -> Vec<u8> {
+        let mut h = vec![0u8; BLOCK];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..107].copy_from_slice(b"0000644");
+        h[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
+        h[156] = kind;
+        h[257..262].copy_from_slice(b"ustar");
+        h[148..156].fill(b' ');
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+        h
+    }
+
+    fn tar_with_pax(records: &[u8]) -> Vec<u8> {
+        let mut t = header("pax", b'x', records.len());
+        let mut data = records.to_vec();
+        data.resize(records.len().div_ceil(BLOCK) * BLOCK, 0);
+        t.extend(data);
+        t.extend(header("a.txt", b'0', 0));
+        t.extend(vec![0u8; BLOCK * 2]);
+        t
+    }
+
+    #[test]
+    fn malformed_pax_headers_are_refused_not_panicked_on() {
+        // `<len> ` with no room for the newline: an empty record, as Node.
+        let tar = tar_with_pax(b"2 ");
+        let entries = read_tar_entries(&tar).unwrap();
+        assert!(matches!(&entries[..], [TarEntry::File { path, .. }] if path == "a.txt"));
+        for bad in [
+            &b"18446744073709551615 x=y\n"[..],
+            b"99 path=a\n",
+            b"1 x",
+            b"z path=a\n",
+        ] {
+            let e = read_tar_entries(&tar_with_pax(bad)).err();
+            assert_eq!(
+                e.as_deref(),
+                Some("The archive has a malformed pax header"),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        // The whole download path returns the refusal too.
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, &tar_with_pax(b"2 ")).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        assert!(extract_tar_gz(&gz.finish().unwrap(), dest.path()).is_ok());
+    }
 
     #[test]
     fn sha256_and_paths_read_like_node() {

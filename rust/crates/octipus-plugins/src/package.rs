@@ -24,7 +24,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use octipus_tools::egress_proxy::{self, PluginEgress, ProxyOptions};
 use octipus_tools::shell::bridge::{NO_PROXY_VAR, SANDBOX_LOOPBACK, TOKEN_VAR, bridged_prefix};
-use octipus_tools::shell::sandbox::{SandboxMode, WrapOptions, detect_runner, wrap_with};
+use octipus_tools::shell::sandbox::{Runner, SandboxMode, WrapOptions, detect_runner, wrap_with};
 
 use crate::PluginError;
 use crate::mcp::{self, Session};
@@ -224,16 +224,7 @@ impl Launch {
             ..WrapOptions::default()
         };
         let wrapped = wrap_with(argv.clone(), &options, detected).map_err(PluginError::Load)?;
-        let mut full = wrapped.argv.clone();
-        if wrapped.wrapped() {
-            // The server starts in its package directory (the runner's last --chdir wins).
-            let mut at = full.len() - argv.len();
-            // Before the runner's `--` that ends its options.
-            if at > 0 && full[at - 1] == "--" {
-                at -= 1;
-            }
-            full.splice(at..at, ["--chdir".to_owned(), dir.clone()]);
-        }
+        let full = start_in(wrapped.argv.clone(), wrapped.runner, argv.len(), &dir);
         let (program, rest) = full
             .split_first()
             .ok_or_else(|| PluginError::Load("empty command".into()))?;
@@ -321,6 +312,29 @@ impl Launch {
     }
 }
 
+/// The runner's `full` argv (ending in the server's `command_len` words)
+/// with the server starting in `dir`, before the runner's `--` that ends its
+/// options: bwrap's last `--chdir` wins; firejail has no `--chdir` and takes
+/// `--private-cwd=<dir>`. Unwrapped, `current_dir` does it.
+fn start_in(
+    mut full: Vec<String>,
+    runner: Option<Runner>,
+    command_len: usize,
+    dir: &str,
+) -> Vec<String> {
+    let flag = match runner {
+        None => return full,
+        Some(Runner::Bwrap) => vec!["--chdir".to_owned(), dir.to_owned()],
+        Some(Runner::Firejail) => vec![format!("--private-cwd={dir}")],
+    };
+    let mut at = full.len().saturating_sub(command_len);
+    if at > 0 && full[at - 1] == "--" {
+        at -= 1;
+    }
+    full.splice(at..at, flag);
+    full
+}
+
 /// `command` as the file it runs: a path relative to the package, or the
 /// first match on `PATH`, links resolved; unchanged when none is found.
 fn resolve_command(command: &str, dir: &Path) -> PathBuf {
@@ -336,4 +350,77 @@ fn resolve_command(command: &str, dir: &Path) -> PathBuf {
         .find(|c| c.is_file())
         .and_then(|c| c.canonicalize().ok())
         .unwrap_or_else(|| PathBuf::from(command))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    #[test]
+    fn each_runner_starts_the_server_in_its_package_directory() {
+        let server = ["/usr/bin/node", "server.js"];
+        let bwrap = start_in(
+            argv(&[
+                "bwrap",
+                "--chdir",
+                "/data",
+                "--remount-ro",
+                "/",
+                "--",
+                server[0],
+                server[1],
+            ]),
+            Some(Runner::Bwrap),
+            server.len(),
+            "/pkg",
+        );
+        assert_eq!(
+            bwrap,
+            argv(&[
+                "bwrap",
+                "--chdir",
+                "/data",
+                "--remount-ro",
+                "/",
+                "--chdir",
+                "/pkg",
+                "--",
+                server[0],
+                server[1]
+            ])
+        );
+        // firejail refuses an unknown `--chdir`: its option is --private-cwd.
+        let firejail = start_in(
+            argv(&[
+                "firejail",
+                "--quiet",
+                "--whitelist=/pkg",
+                "--",
+                server[0],
+                server[1],
+            ]),
+            Some(Runner::Firejail),
+            server.len(),
+            "/pkg",
+        );
+        assert_eq!(
+            firejail,
+            argv(&[
+                "firejail",
+                "--quiet",
+                "--whitelist=/pkg",
+                "--private-cwd=/pkg",
+                "--",
+                server[0],
+                server[1]
+            ])
+        );
+        assert!(!firejail.iter().any(|a| a == "--chdir"));
+        let unwrapped = argv(&server);
+        assert_eq!(start_in(unwrapped.clone(), None, 2, "/pkg"), unwrapped);
+    }
 }
