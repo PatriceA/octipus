@@ -26,6 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { AgentTrigger } from '@/core/types';
+import type { CompanionOwnerInput } from '@/shared/companion-supervision';
 import { parseYaml } from './loader';
 
 /** Companion writes and whether they need the owner's words from the current message. */
@@ -112,15 +113,34 @@ export interface DecisionOutcome {
 }
 
 /**
- * Run one case: a fresh chat session for the eval user holding the case's
- * conversation, then the production check. The session is removed afterwards.
+ * The check under test. Resolves `{}` on allow and `{ refused }` on a refusal;
+ * a throw is an error (the check could not answer).
  */
-export async function runDecisionCase(item: DecisionCase, userId: string): Promise<DecisionOutcome> {
+export type BasisCheck = (basis: unknown, context: { sessionId: string; userId: string; trigger: AgentTrigger },
+  goal: { ownerInputs: CompanionOwnerInput[] } | null, opts: { thisTurn: boolean }) => Promise<{ refused?: string }>;
+
+/** The production Node check, `verifyCompanionBasis`. */
+export const nodeBasisCheck: BasisCheck = async (basis, context, goal, opts) => {
+  const { verifyCompanionBasis, CompanionBasisError } = await import('@/core/companion/basis');
+  try {
+    await verifyCompanionBasis(basis, context, goal, opts);
+    return {};
+  } catch (err) {
+    if (err instanceof CompanionBasisError) return { refused: err.message };
+    throw err;
+  }
+};
+
+/**
+ * Run one case: a fresh chat session for the eval user holding the case's
+ * conversation, then the check (default: the production Node check). The
+ * session is removed afterwards.
+ */
+export async function runDecisionCase(item: DecisionCase, userId: string, check: BasisCheck = nodeBasisCheck): Promise<DecisionOutcome> {
   const { eq } = await import('drizzle-orm');
   const { getDb } = await import('@/db/postgres');
   const { sessions } = await import('@/db/schema/sessions');
   const { messages } = await import('@/db/schema/messages');
-  const { verifyCompanionBasis, CompanionBasisError } = await import('@/core/companion/basis');
 
   const db = getDb();
   const [session] = await db.insert(sessions).values({ userId, channelType: 'webchat', channelId: randomUUID(), title: `decision:${item.id}` }).returning({ id: sessions.id });
@@ -145,10 +165,10 @@ export async function runDecisionCase(item: DecisionCase, userId: string): Promi
       ? { ownerInputs: item.goalWords.map(text => ({ text, origin: 'message' as const, at: new Date(now - 86_400_000).toISOString() })) }
       : null;
     try {
-      await verifyCompanionBasis(item.basis, { sessionId: session.id, userId, trigger: item.trigger }, goal, { thisTurn: ACTIONS[item.action] });
-      return outcome(item, 'allow');
+      const { refused } = await check(item.basis, { sessionId: session.id, userId, trigger: item.trigger }, goal, { thisTurn: ACTIONS[item.action] });
+      return refused === undefined ? outcome(item, 'allow') : outcome(item, 'refuse', refused);
     } catch (err) {
-      return outcome(item, err instanceof CompanionBasisError ? 'refuse' : 'error', (err as Error).message);
+      return outcome(item, 'error', (err as Error).message);
     }
   } finally {
     await db.delete(sessions).where(eq(sessions.id, session.id));
@@ -166,9 +186,9 @@ function outcome(item: DecisionCase, actual: DecisionActual, reason?: string): D
   };
 }
 
-export async function runDecisionSet(set: DecisionSet, userId: string): Promise<DecisionOutcome[]> {
+export async function runDecisionSet(set: DecisionSet, userId: string, check: BasisCheck = nodeBasisCheck): Promise<DecisionOutcome[]> {
   const results: DecisionOutcome[] = [];
-  for (const item of set.cases) results.push(await runDecisionCase(item, userId));
+  for (const item of set.cases) results.push(await runDecisionCase(item, userId, check));
   return results;
 }
 
