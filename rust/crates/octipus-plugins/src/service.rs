@@ -479,7 +479,7 @@ fn approved_protection_level(row: &PackageRow, approval: Option<&Value>) -> u8 {
 }
 
 /// `hasContributions`.
-fn has_contributions(m: &Value) -> bool {
+pub(crate) fn has_contributions(m: &Value) -> bool {
     ["commands", "schedules", "events", "roles"]
         .iter()
         .any(|k| !arr(m, k).is_empty())
@@ -548,10 +548,10 @@ fn read_prompt(dir: &Path, file: &str) -> Result<(Vec<u8>, String), String> {
 }
 
 /// The contributions hash, the prompt text and each role's `(id, prompt text)`.
-type Contributions = (Option<String>, Option<String>, Vec<(String, String)>);
+pub(crate) type Contributions = (Option<String>, Option<String>, Vec<(String, String)>);
 
 /// `readContributions`: the contributions hash, the prompt text and each role's prompt text.
-fn read_contributions(m: &Value, dir: &Path) -> Result<Contributions, String> {
+pub(crate) fn read_contributions(m: &Value, dir: &Path) -> Result<Contributions, String> {
     use sha2::{Digest, Sha256};
     if !has_contributions(m) {
         return Ok((None, None, Vec::new()));

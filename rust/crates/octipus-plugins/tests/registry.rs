@@ -23,12 +23,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use common::{Pg, repo_root};
+use octipus_plugins::contributions::{BindFuture, ContributionBinder, Disposer};
 use octipus_plugins::declarations::SandboxHost;
 use octipus_plugins::integrity::CONTENT_MISMATCH_PROBLEM;
 use octipus_plugins::registry::{PluginServers, RegistryConfig, server_id};
 use octipus_plugins::service::{
-    Change, InstallOptions, PluginConfig, PluginPackageError, PluginPackages, PluginVault,
-    SIGNATURE_FILE_CHANGED_PROBLEM,
+    Change, HostState, InstallOptions, PluginConfig, PluginPackageError, PluginPackages,
+    PluginVault, SIGNATURE_FILE_CHANGED_PROBLEM,
 };
 use octipus_plugins::testing::{FakeHost, Seen};
 use octipus_plugins::wasm::Limits;
@@ -63,6 +64,81 @@ impl PluginVault for &MemVault {
     }
     async fn system_secret(&self, name: &str) -> Result<Option<String>, PluginPackageError> {
         Ok(self.0.lock().unwrap().get(name).cloned())
+    }
+}
+
+/// Records every binding and disposal; a command name can be "taken", the installer "not an admin".
+#[derive(Default)]
+struct Binder {
+    log: Arc<Mutex<Vec<String>>>,
+    taken: Mutex<bool>,
+    not_admin: Mutex<bool>,
+}
+
+impl Binder {
+    fn disposer(&self, what: String) -> Disposer {
+        let log = self.log.clone();
+        self.log.lock().unwrap().push(format!("bind {what}"));
+        Box::new(move || log.lock().unwrap().push(format!("dispose {what}")))
+    }
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.log.lock().unwrap())
+    }
+}
+
+impl ContributionBinder for Binder {
+    fn bind_command<'a>(
+        &'a self,
+        pkg: &'a str,
+        decl: &'a Value,
+    ) -> BindFuture<'a, Result<Disposer, String>> {
+        Box::pin(async move {
+            let name = decl["name"].as_str().unwrap();
+            if *self.taken.lock().unwrap() {
+                return Err(format!("/{name} is taken by another command"));
+            }
+            Ok(self.disposer(format!("{pkg} command:{name}")))
+        })
+    }
+    fn bind_schedule(&self, pkg: &str, decl: &Value, installed_by: Option<&str>) -> Disposer {
+        self.disposer(format!(
+            "{pkg} schedule:{} as {}",
+            decl["id"].as_str().unwrap(),
+            installed_by.unwrap_or("-")
+        ))
+    }
+    fn bind_event<'a>(
+        &'a self,
+        pkg: &'a str,
+        decl: &'a Value,
+    ) -> BindFuture<'a, Result<Disposer, String>> {
+        Box::pin(async move {
+            Ok(self.disposer(format!(
+                "{pkg} event:{}:{}",
+                decl["on"].as_str().unwrap(),
+                decl["tool"].as_str().unwrap()
+            )))
+        })
+    }
+    fn bind_context(&self, pkg: &str, _: &Value) -> Disposer {
+        self.disposer(format!("{pkg} context"))
+    }
+    fn bind_role<'a>(
+        &'a self,
+        pkg: &'a str,
+        decl: &'a Value,
+        prompt: &'a str,
+    ) -> BindFuture<'a, Result<Disposer, String>> {
+        Box::pin(async move {
+            Ok(self.disposer(format!(
+                "{pkg} role:{} ({} chars)",
+                decl["id"].as_str().unwrap(),
+                prompt.len()
+            )))
+        })
+    }
+    fn is_active_admin<'a>(&'a self, _: &'a str) -> BindFuture<'a, bool> {
+        Box::pin(async move { !*self.not_admin.lock().unwrap() })
     }
 }
 
@@ -144,6 +220,14 @@ fn launcher() -> PathBuf {
 }
 
 fn registry(host_api: Option<SocketAddr>, launcher: Option<PathBuf>) -> Arc<PluginServers> {
+    registry_with(host_api, launcher, Arc::new(Binder::default()))
+}
+
+fn registry_with(
+    host_api: Option<SocketAddr>,
+    launcher: Option<PathBuf>,
+    binder: Arc<Binder>,
+) -> Arc<PluginServers> {
     Arc::new(
         PluginServers::new(RegistryConfig {
             host_api,
@@ -157,6 +241,7 @@ fn registry(host_api: Option<SocketAddr>, launcher: Option<PathBuf>) -> Arc<Plug
                 is_private: octipus_models::ssrf::is_private_ip,
             },
             limits: Limits::default(),
+            binder,
         })
         .unwrap(),
     )
@@ -286,7 +371,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
                 .as_bool()
                 .unwrap()
         );
-        reg.sync(svc).await.unwrap();
+        reg.sync_with(svc).await.unwrap();
         let state = reg.servers();
         assert_eq!(state.len(), 1, "{state:?}");
         assert_eq!(state[0].id, "plugin-reader");
@@ -413,7 +498,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
         )
         .await
         .unwrap();
-        reg.sync(svc).await.unwrap();
+        reg.sync_with(svc).await.unwrap();
         let state = &reg.servers()[0];
         assert!(
             !state.enabled && !state.connected && state.problem.is_none(),
@@ -422,7 +507,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
         assert!(reg.tools().is_empty());
         // Uninstalled: gone.
         svc.uninstall("reader", ACTOR).await.unwrap();
-        reg.sync(svc).await.unwrap();
+        reg.sync_with(svc).await.unwrap();
         assert!(reg.servers().is_empty());
     }
 }
@@ -471,7 +556,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     )
     .await
     .unwrap();
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     let state = &reg.servers()[0];
     assert!(state.connected, "{state:?}");
     // The declared tools only: `undeclared_tool` stays hidden.
@@ -546,7 +631,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
         .execute(&pool)
         .await
         .unwrap();
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     let state = &reg.servers()[0];
     assert!(!state.connected);
     let problem = state.problem.clone().unwrap();
@@ -575,8 +660,8 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
         reg.clone(),
         &vault,
     );
-    reg.sync(&required).await.unwrap();
-    reg.sync(&required).await.unwrap();
+    reg.sync_with(&required).await.unwrap();
+    reg.sync_with(&required).await.unwrap();
     let state = &reg.servers()[0];
     assert!(!state.connected);
     assert_eq!(
@@ -592,13 +677,13 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     );
 
     // Files changed since approval: not started, audited once; calls refused too.
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     assert!(reg.servers()[0].connected);
     let dir = ws.path().join("plugin-packages/echo-plugin");
     std::fs::write(dir.join("planted.mjs"), "// not approved").unwrap();
     // A call within the check's cache window still runs the approved check result; a sync checks again.
-    reg.sync(&svc).await.unwrap();
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     let state = &reg.servers()[0];
     assert!(!state.connected);
     assert_eq!(state.problem.as_deref(), Some(CONTENT_MISMATCH_PROBLEM));
@@ -614,7 +699,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
 
     // A signature file that was not approved: not started.
     std::fs::write(dir.join("octipus-plugin.sig"), "{}").unwrap();
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     let problem = reg.servers()[0].problem.clone().unwrap();
     assert!(
         problem.ends_with("remove it or sign the package again, then approve its content"),
@@ -627,7 +712,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
         .execute(&pool)
         .await
         .unwrap();
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     assert!(reg.servers()[0].connected, "{:?}", reg.servers()[0].problem);
     let pinned: Option<String> =
         sqlx::query_scalar("SELECT content_hash FROM plugin_packages WHERE name = 'echo-plugin'")
@@ -652,7 +737,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     .execute(&pool)
     .await
     .unwrap();
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     assert_eq!(
         reg.servers()[0].problem.as_deref(),
         Some(SIGNATURE_FILE_CHANGED_PROBLEM)
@@ -683,7 +768,7 @@ async fn an_in_process_package_never_gets_a_server() {
         .execute(&pool)
         .await
         .unwrap();
-    reg.sync(&svc).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
     assert!(reg.servers().is_empty());
     assert!(reg.tools().is_empty());
     let why = svc.check_before_start("inproc").await.unwrap().unwrap();
@@ -698,5 +783,279 @@ async fn an_in_process_package_never_gets_a_server() {
     assert_eq!(
         svc.check_before_start("ghost").await.unwrap().as_deref(),
         Some("Plugin package ghost is not installed")
+    );
+}
+
+/// contributions.isolation.test.ts: nothing binds before its contributions
+/// are approved; then every kind binds in Node's order, the prompt section
+/// is fenced for the roles it names, a command that cannot bind is retried
+/// on the next sync, and disabling disposes in reverse order.
+#[tokio::test(flavor = "multi_thread")]
+async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let ws = tempfile::tempdir().unwrap();
+    let vault = MemVault::default();
+    let binder = Arc::new(Binder::default());
+    let reg = registry_with(None, None, binder.clone());
+    let svc = PluginPackages::new(
+        pool.clone(),
+        config(ws.path(), sandbox(false, None)),
+        reg.clone(),
+        &vault,
+    );
+    let contrib = repo_root().join("src/plugins/packages/fixtures/contrib-plugin");
+    svc.install_from_directory(&contrib, ACTOR, &InstallOptions::default())
+        .await
+        .unwrap();
+    let refused = svc
+        .configure(
+            "contrib-plugin",
+            &Change {
+                enabled: Some(true),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "conflict");
+    let hash = refused.details["contributionsHash"].clone();
+    svc.configure(
+        "contrib-plugin",
+        &Change {
+            approve_contributions: Some(hash.clone()),
+            enabled: Some(true),
+            ..Change::default()
+        },
+        ACTOR,
+    )
+    .await
+    .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    assert!(reg.servers()[0].connected, "{:?}", reg.servers()[0].problem);
+    let pkg = "contrib-plugin";
+    assert_eq!(
+        binder.take(),
+        [
+            format!("bind {pkg} context"),
+            format!("bind {pkg} command:greet"),
+            format!("bind {pkg} schedule:tick as {ACTOR}"),
+            format!("bind {pkg} schedule:write-tick as {ACTOR}"),
+            format!("bind {pkg} event:chat.response:hello"),
+            format!("bind {pkg} event:document.failed:boom"),
+        ]
+    );
+    let (bound, problems) = reg.contribution_binding(pkg).unwrap();
+    assert_eq!(
+        bound,
+        [
+            "prompt",
+            "context",
+            "command:greet",
+            "schedule:tick",
+            "schedule:write-tick",
+            "event:chat.response:hello",
+            "event:document.failed:boom"
+        ]
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    // The prompt section: for the roles it names, fenced, counted in the view.
+    let sections = reg.prompt_sections("general");
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].0, "plugin-prompt:contrib-plugin");
+    assert!(
+        sections[0]
+            .1
+            .starts_with("\n\n<plugin-prompt plugin=\"contrib-plugin\">\nThird-party text"),
+        "{}",
+        sections[0].1
+    );
+    assert!(sections[0].1.ends_with("\n</plugin-prompt>"));
+    assert!(reg.prompt_sections("coder").is_empty());
+    let view = svc.package_view(pkg).await.unwrap();
+    assert_eq!(view["contributions"]["prompt"]["bound"], true, "{view}");
+    assert_eq!(view["contributions"]["commands"][0]["bound"], true);
+    let text = std::fs::read_to_string(contrib.join("prompt.md")).unwrap();
+    assert_eq!(
+        view["contributions"]["prompt"]["chars"],
+        json!(text.trim().encode_utf16().count())
+    );
+
+    // Unchanged: a sync binds nothing again.
+    reg.sync_with(&svc).await.unwrap();
+    assert!(binder.take().is_empty());
+
+    // Disabled: everything disposed, last bound first; the section is gone.
+    svc.configure(
+        pkg,
+        &Change {
+            enabled: Some(false),
+            ..Change::default()
+        },
+        ACTOR,
+    )
+    .await
+    .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    assert_eq!(
+        binder.take(),
+        [
+            format!("dispose {pkg} event:document.failed:boom"),
+            format!("dispose {pkg} event:chat.response:hello"),
+            format!("dispose {pkg} schedule:write-tick as {ACTOR}"),
+            format!("dispose {pkg} schedule:tick as {ACTOR}"),
+            format!("dispose {pkg} command:greet"),
+            format!("dispose {pkg} context"),
+        ]
+    );
+    assert!(reg.prompt_sections("general").is_empty());
+    assert_eq!(reg.contribution_binding(pkg), None);
+
+    // A command name taken: the rest binds, the problem is listed; the next sync tries again.
+    *binder.taken.lock().unwrap() = true;
+    svc.configure(
+        pkg,
+        &Change {
+            enabled: Some(true),
+            ..Change::default()
+        },
+        ACTOR,
+    )
+    .await
+    .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    let (bound, problems) = reg.contribution_binding(pkg).unwrap();
+    assert!(!bound.contains(&"command:greet".to_owned()), "{bound:?}");
+    assert_eq!(problems, ["commands: /greet is taken by another command"]);
+    *binder.taken.lock().unwrap() = false;
+    binder.take();
+    reg.sync_with(&svc).await.unwrap();
+    let log = binder.take();
+    assert_eq!(
+        log.first().map(String::as_str),
+        Some("dispose contrib-plugin event:document.failed:boom")
+    );
+    assert!(
+        log.contains(&format!("bind {pkg} command:greet")),
+        "{log:?}"
+    );
+    assert!(reg.contribution_binding(pkg).unwrap().1.is_empty());
+
+    // Approved contributions that no longer match: nothing binds.
+    sqlx::query("UPDATE plugin_packages SET approved_contributions_hash = 'sha256:0000' WHERE name = 'contrib-plugin'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    let (bound, problems) = reg.contribution_binding(pkg).unwrap();
+    assert!(bound.is_empty());
+    assert_eq!(
+        problems,
+        [format!(
+            "Not bound: its contributions are not approved (contributions hash {}); review and approve them",
+            hash.as_str().unwrap()
+        )]
+    );
+    assert!(reg.prompt_sections("general").is_empty());
+}
+
+/// role-contributions.isolation.test.ts: roles bind from approved files only
+/// while the installing admin is still an active admin.
+#[tokio::test(flavor = "multi_thread")]
+async fn roles_bind_only_while_the_installer_is_an_active_admin() {
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let ws = tempfile::tempdir().unwrap();
+    let vault = MemVault::default();
+    let binder = Arc::new(Binder::default());
+    *binder.not_admin.lock().unwrap() = true;
+    let reg = registry_with(None, None, binder.clone());
+    let svc = PluginPackages::new(
+        pool.clone(),
+        config(ws.path(), sandbox(false, None)),
+        reg.clone(),
+        &vault,
+    );
+    let fixture = repo_root().join("src/plugins/packages/fixtures/role-plugin");
+    let (row, _) = svc
+        .install_from_directory(&fixture, ACTOR, &InstallOptions::default())
+        .await
+        .unwrap();
+    let pkg = row.name.clone();
+    let hash = svc
+        .configure(
+            &pkg,
+            &Change {
+                enabled: Some(true),
+                ..Change::default()
+            },
+            ACTOR,
+        )
+        .await
+        .unwrap_err()
+        .details["contributionsHash"]
+        .clone();
+    svc.configure(
+        &pkg,
+        &Change {
+            approve_contributions: Some(hash),
+            enabled: Some(true),
+            ..Change::default()
+        },
+        ACTOR,
+    )
+    .await
+    .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    let (bound, problems) = reg.contribution_binding(&pkg).unwrap();
+    assert!(!bound.iter().any(|k| k.starts_with("role:")), "{bound:?}");
+    assert_eq!(
+        problems,
+        [
+            "roles: not added, the admin who installed the package is no longer an active admin; reinstall or upgrade it as an admin"
+        ]
+    );
+    // An active admin again: the next sync binds the roles.
+    *binder.not_admin.lock().unwrap() = false;
+    reg.sync_with(&svc).await.unwrap();
+    let (bound, problems) = reg.contribution_binding(&pkg).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(bound.iter().any(|k| k.starts_with("role:")), "{bound:?}");
+    // Files changed since approval: no roles.
+    std::fs::write(
+        ws.path()
+            .join("plugin-packages")
+            .join(&pkg)
+            .join("planted.txt"),
+        "x",
+    )
+    .unwrap();
+    // The binding key is unchanged, so rebind it: disabled, then enabled (by hand: enabling now checks the content).
+    svc.configure(
+        &pkg,
+        &Change {
+            enabled: Some(false),
+            ..Change::default()
+        },
+        ACTOR,
+    )
+    .await
+    .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    sqlx::query("UPDATE plugin_packages SET enabled = true WHERE name = $1")
+        .bind(&pkg)
+        .execute(&pool)
+        .await
+        .unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    let (bound, problems) = reg.contribution_binding(&pkg).unwrap();
+    assert!(!bound.iter().any(|k| k.starts_with("role:")), "{bound:?}");
+    assert!(
+        problems.contains(
+            &"roles: not added, the package files changed since their content was approved"
+                .to_owned()
+        ),
+        "{problems:?}"
     );
 }

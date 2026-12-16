@@ -10,7 +10,7 @@
 //! them disabled.
 //!
 //! Every installed package gets an entry under `plugin-<name>`
-//! ([`PLUGIN_SERVER_PREFIX`]). An enabled one is started on [`PluginServers::sync`]:
+//! ([`PLUGIN_SERVER_PREFIX`]). An enabled one is started on [`PluginServers::sync_with`]:
 //! the check before every start ([`PluginPackages::check_before_start`]),
 //! then `tools/list`. Its declared tools (and only those: an undeclared name
 //! the server offers is hidden) are what [`PluginServers::tools`] lists for
@@ -36,6 +36,7 @@ use octipus_tools::egress_proxy::{PluginEgress, ProxyOptions};
 use octipus_tools::shell::sandbox::SandboxMode;
 
 use crate::PluginError;
+use crate::contributions::{ContributionBinder, ContributionBindings};
 use crate::package::{Launch, LaunchEgress};
 use crate::service::{HostState, PluginPackages, PluginVault, ServerSpec};
 use crate::wasm::{Grants, Limits, WasmPlugin, WasmRuntime};
@@ -75,6 +76,8 @@ pub struct RegistryConfig {
     pub proxy: ProxyOptions,
     /// What one wasm call may consume.
     pub limits: Limits,
+    /// Where commands, schedules, events, context and roles bind.
+    pub binder: Arc<dyn ContributionBinder>,
 }
 
 /// One tool a plugin server offers the tool registry.
@@ -132,6 +135,7 @@ pub struct PluginServers {
     /// One sync at a time.
     syncing: tokio::sync::Mutex<()>,
     changed: Notify,
+    contributions: ContributionBindings,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -151,11 +155,12 @@ impl PluginServers {
             checked: Mutex::new(HashMap::new()),
             syncing: tokio::sync::Mutex::new(()),
             changed: Notify::new(),
+            contributions: ContributionBindings::default(),
         })
     }
 
     /// Resolves after the service reported a change ([`HostState::sync`]):
-    /// the owner then runs [`PluginServers::sync`].
+    /// the owner then runs [`PluginServers::sync_with`].
     pub async fn changed(&self) {
         self.changed.notified().await;
     }
@@ -167,7 +172,7 @@ impl PluginServers {
     ///
     /// # Errors
     /// The installed packages cannot be read.
-    pub async fn sync<H: HostState, V: PluginVault>(
+    pub async fn sync_with<H: HostState, V: PluginVault>(
         &self,
         svc: &PluginPackages<H, V>,
     ) -> Result<(), crate::service::PluginPackageError> {
@@ -176,7 +181,7 @@ impl PluginServers {
         lock(&self.checked).clear();
         let rows = svc.installed().await?;
         let mut next = HashMap::new();
-        for row in rows {
+        for row in rows.iter().cloned() {
             let id = server_id(&row.name);
             let spec = match svc.server_spec(&row).await {
                 Ok(Some(spec)) => spec,
@@ -195,7 +200,17 @@ impl PluginServers {
             next.insert(id, entry);
         }
         *lock(&self.entries) = next;
+        // Commands, schedules, events, prompt, context and roles follow.
+        self.contributions
+            .apply(&rows, &|name| svc.package_dir(name), &*self.cfg.binder)
+            .await;
         Ok(())
+    }
+
+    /// `pluginPromptSections`: the bound prompt sections for an agent of `role`.
+    #[must_use]
+    pub fn prompt_sections(&self, role: &str) -> Vec<(String, String)> {
+        self.contributions.prompt_sections(role)
     }
 
     /// Check and start one server; its entry.
@@ -544,6 +559,14 @@ impl HostState for Arc<PluginServers> {
         lock(&self.entries)
             .get(&server_id(name))
             .is_some_and(|e| e.connected)
+    }
+
+    fn contribution_binding(&self, name: &str) -> Option<(Vec<String>, Vec<String>)> {
+        self.contributions.binding(name)
+    }
+
+    fn bound_prompt_chars(&self, name: &str) -> Option<usize> {
+        self.contributions.bound_prompt_chars(name)
     }
 
     async fn sync(&self) {
