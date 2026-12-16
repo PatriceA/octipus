@@ -221,6 +221,7 @@ impl WasmPlugin {
                     }),
                     is_private: is_private_ip,
                 }),
+                max_body: limits.memory_bytes,
             },
         };
         let mut store = Store::new(&self.engine, state);
@@ -347,6 +348,9 @@ struct EgressPolicy {
     stamp: Option<(String, String)>,
     /// The operator's policy and resolver, for declared hosts.
     egress: ProxyOptions,
+    /// The largest request body sent to a declared host: it is held in host
+    /// memory, so no more than the guest itself may hold.
+    max_body: usize,
 }
 
 impl EgressPolicy {
@@ -447,6 +451,7 @@ impl WasiHttpHooks for EgressPolicy {
             .port_u16()
             .unwrap_or(if scheme == "https" { 443 } else { 80 });
         let egress = self.egress.clone();
+        let max_body = self.max_body;
         Box::new(async move {
             let Some(host_api) = class else {
                 return Err(HttpError::HttpRequestDenied);
@@ -476,7 +481,8 @@ impl WasiHttpHooks for EgressPolicy {
                         }
                     }
                 })?;
-            let res = send_pinned(request, options, &host, SocketAddr::new(ip, port)).await?;
+            let res =
+                send_pinned(request, options, &host, SocketAddr::new(ip, port), max_body).await?;
             Ok((res, Box::new(async { Ok(()) }) as IoFuture))
         })
     }
@@ -484,12 +490,14 @@ impl WasiHttpHooks for EgressPolicy {
 
 /// Send `request` to `addr` only (no second resolution): TLS still checks
 /// the certificate against `host`, no redirect is followed, no proxy is used.
+/// A body over `max_body` bytes is refused before anything is sent.
 // ponytail: one client per request; share one per session if plugins make many calls.
 async fn send_pinned(
     request: http::Request<WasiBody>,
     options: Option<RequestOptions>,
     host: &str,
     addr: SocketAddr,
+    max_body: usize,
 ) -> Result<http::Response<WasiBody>, HttpError> {
     let connect = options
         .and_then(|o| o.connect_timeout)
@@ -506,7 +514,15 @@ async fn send_pinned(
         .build()
         .map_err(|e| internal(&e))?;
     let (parts, body) = request.into_parts();
-    let body = body.collect().await?.to_bytes();
+    // ponytail: buffered (reqwest needs a `Sync` body, `WasiBody` is not), so capped.
+    let body = http_body_util::Limited::new(body, max_body)
+        .collect()
+        .await
+        .map_err(|e| match e.downcast::<HttpError>() {
+            Ok(e) => *e,
+            Err(_) => HttpError::HttpRequestBodySize(None),
+        })?
+        .to_bytes();
     let sent = client
         .request(parts.method, parts.uri.to_string())
         .headers(parts.headers)
@@ -531,3 +547,40 @@ async fn send_pinned(
 
 /// The connection driver a sent request hands back.
 type IoFuture = Box<dyn Future<Output = Result<(), HttpError>> + Send>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(len: usize) -> http::Request<WasiBody> {
+        let body = http_body_util::Full::new(axum::body::Bytes::from(vec![b'x'; len]))
+            .map_err(|never| match never {})
+            .boxed_unsync();
+        http::Request::post("http://pinned.invalid/x")
+            .body(body)
+            .unwrap()
+    }
+
+    /// A declared host's request body is held in host memory: over the cap it
+    /// is refused before any connection, within it the request goes out.
+    #[tokio::test]
+    async fn declared_host_bodies_are_capped() {
+        // A port with nothing listening: reaching the connect step refuses.
+        let addr = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let over = send_pinned(post(1025), None, "pinned.invalid", addr, 1024).await;
+        assert!(
+            matches!(over, Err(HttpError::HttpRequestBodySize(None))),
+            "{:?}",
+            over.err()
+        );
+        let within = send_pinned(post(1024), None, "pinned.invalid", addr, 1024).await;
+        assert!(
+            matches!(within, Err(HttpError::ConnectionRefused)),
+            "{:?}",
+            within.err()
+        );
+    }
+}
