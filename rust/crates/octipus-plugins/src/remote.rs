@@ -266,15 +266,35 @@ pub async fn download_package<H: HostState, V: PluginVault>(
     url: &str,
     sha256: Option<&str>,
 ) -> Result<Download, PluginPackageError> {
+    download_package_from(svc, fetch, url, sha256, false).await
+}
+
+/// [`download_package`] with `sameOrigin`: redirects stay on the URL's origin.
+///
+/// # Errors
+/// `invalid` with Node's message.
+pub async fn download_package_from<H: HostState, V: PluginVault>(
+    svc: &PluginPackages<H, V>,
+    fetch: &dyn Fetch,
+    url: &str,
+    sha256: Option<&str>,
+    same_origin: bool,
+) -> Result<Download, PluginPackageError> {
     let expected = match sha256 {
         Some(v) => Some(normalize_sha256(v).ok_or_else(|| {
             invalid("sha256 must be 64 hex digits (optionally after \"sha256:\")")
         })?),
         None => None,
     };
-    let tarball = download_https(fetch, url, MAX_DOWNLOAD_BYTES, DOWNLOAD_TIMEOUT, false)
-        .await
-        .map_err(invalid)?;
+    let tarball = download_https(
+        fetch,
+        url,
+        MAX_DOWNLOAD_BYTES,
+        DOWNLOAD_TIMEOUT,
+        same_origin,
+    )
+    .await
+    .map_err(invalid)?;
     let actual = format!("sha256:{}", sha256_hex(&tarball));
     if let Some(expected) = expected
         && actual != expected
