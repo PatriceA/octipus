@@ -75,18 +75,56 @@ fn registry_file_matches_route_table() {
     );
 }
 
-/// The P3r audit verdict (docs/handoffs/2318598d.md): `plugin-packages` and
-/// `plugin-host` share host tokens, runs and install previews in one process,
-/// so they go native together or not at all. A table with only one of them
-/// splits that state between Rust and Node.
+/// The P3r audit verdict (docs/handoffs/2318598d.md): `plugin-packages`,
+/// `plugin-host` and the `/api/plugins/{name}/protected` ops share host
+/// tokens, runs, install previews and plugin MCP servers in one process, so
+/// all 79 contract ops go native together or none does. Any partial set, even
+/// one with a route from each group, splits that state between Rust and Node.
 #[test]
+#[allow(clippy::unwrap_used)] // test: a panic fails the test
 fn plugin_package_and_host_groups_flip_together() {
-    let table = native_route_table();
-    let native = |g: &str| table.iter().any(|r| r.group == Some(g));
+    let spec: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../contract/openapi.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let unit: std::collections::BTreeSet<(String, String)> = spec["paths"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .flat_map(|(path, ops)| {
+            ops.as_object()
+                .unwrap()
+                .iter()
+                .map(move |(m, op)| (path, m, op))
+        })
+        .filter(|(path, _, op)| {
+            matches!(
+                op["tags"][0].as_str(),
+                Some("plugin-packages" | "plugin-host")
+            ) || path.starts_with("/api/plugins/{name}/protected")
+        })
+        .map(|(path, m, _)| (m.to_uppercase(), path.clone()))
+        .collect();
     assert_eq!(
-        native("plugin-packages"),
-        native("plugin-host"),
-        "plugin-packages and plugin-host must be mounted in the same change"
+        unit.len(),
+        79,
+        "contract changed; recheck the P3r flip unit"
+    );
+    let native: std::collections::BTreeSet<(String, String)> = native_route_table()
+        .iter()
+        .map(|r| (r.method.to_owned(), r.path.to_owned()))
+        .filter(|op| unit.contains(op))
+        .collect();
+    assert!(
+        native.is_empty() || native == unit,
+        "plugin flip unit must be mounted whole: {} of {} native, missing {:?}",
+        native.len(),
+        unit.len(),
+        unit.difference(&native).collect::<Vec<_>>()
     );
 }
 
