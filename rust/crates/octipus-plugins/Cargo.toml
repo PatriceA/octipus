@@ -9,6 +9,11 @@ publish.workspace = true
 
 [dependencies]
 octipus-core.workspace = true
+octipus-models.workspace = true
+# The manifest schema (`zod`, `manifest`): patterns, `.url()`, record dates.
+regex = "1"
+url = "2"
+chrono.workspace = true
 # The OS sandbox runner (bwrap/firejail) the shell tool uses, for runtime `package`.
 octipus-tools = { path = "../octipus-tools" }
 anyhow.workspace = true
