@@ -414,7 +414,7 @@ async fn audit(
 ) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
-         VALUES ($1, $2, $3, $4, $5::jsonb)",
+         VALUES ($1, $2::audit_action, $3, $4, $5::jsonb)",
     )
     .bind(user)
     .bind(action)

@@ -162,8 +162,8 @@ pub(super) async fn available_connections(
     let rows: Vec<String> = sqlx::query_scalar(
         "SELECT (metadata->'apiConnection')::text FROM vault
          WHERE user_id = $1 AND is_active AND metadata ? 'apiConnection'
-           AND (scope = CASE WHEN $1 = 'system' THEN 'system' ELSE 'personal' END
-                OR ($2::text IS NOT NULL AND scope = 'workspace' AND workspace_id::text = $2))
+           AND (scope::text = CASE WHEN $1 = 'system' THEN 'system' ELSE 'personal' END
+                OR ($2::text IS NOT NULL AND scope::text = 'workspace' AND workspace_id::text = $2))
          ORDER BY created_at",
     )
     .bind(user)
