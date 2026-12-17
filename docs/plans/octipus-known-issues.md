@@ -696,7 +696,7 @@ Pin graceful stop, cross-filesystem install, remove locking, error text and rege
 
 **R1 sources** N1 M3–M5, `67921d0e`.
 
-Bind credential-bearing provider requests to the checked destination, enforce redirects in the transport, apply configured limits and cover raw-provider routing and cancellation before or during a quiet stream. Compare `routes/openai_compat.rs` and `octipus-models` transport with `src/api/routes/openai-compat.ts`, provider routing and `src/models/base-custom-provider.ts`. Current upstream validation and cancellation tests do not establish full closure.
+Commit `35f4f113` pins personal custom provider addresses and stops redirects. Continue with configured limits, the raw-provider routing matrix and cancellation coverage across phases of a silent stream. Compare `routes/openai_compat.rs` and `octipus-models` with `src/api/routes/openai-compat.ts`, provider routing and `src/models/providers/custom/base-custom-provider.ts`.
 
 ## 75. Scan-folder ingestion can outlive an incomplete claim
 
@@ -715,3 +715,9 @@ Pin due native heartbeat once per slot, module automation and ordinary scheduled
 **R1 sources** `231a0630`, `67921d0e`.
 
 Verify request-shape errors and fully native replies against `src/api/app.ts` and Node space, room and companion routes. Pin `ext/` sponsor models under the real extension provider, room inline UI and permission checks, and companion session activation. `78d8c6ca` removed per-request hand-overs and added regression entry points; extension-model support and full integrated parity remain unverified.
+
+## 78. Document download response differs from the Node recording
+
+**R1 source** `46-documents-native`, compare run `20261217T185926Z-998356-2848`.
+
+The Node route in `src/api/routes/documents.ts` returns the object from `src/utils/fs-file.ts`. The two recorded raw GET responses contain `path` and `size` despite the `text/plain` content type. The Rust route in `rust/crates/octipus-api/src/routes/documents.rs` returns the file bytes. `tests/chunk_d_native.rs` pins the downloadable bytes, and the unchanged web routes use the endpoint for images. Resolve the reference discrepancy before declaring parity. Keep the existing download regression and the committed baseline intact while investigating.
