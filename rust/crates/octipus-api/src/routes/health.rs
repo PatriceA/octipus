@@ -397,6 +397,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_metrics_get_paths_can_scrape_without_settings() {
+        for path in ["/api/metrics", "/api/metrics/"] {
+            assert_eq!(probe_wait(&Method::GET, path), Some(Duration::ZERO));
+            assert_eq!(probe_wait(&Method::POST, path), None);
+        }
+        assert_eq!(probe_wait(&Method::GET, "/api/metrics/extra"), None);
+        assert_eq!(probe_wait(&Method::GET, "/api/health/channels/"), None);
+    }
+
     #[tokio::test]
     async fn bridge_health_tracks_the_extension_connection() {
         let state =

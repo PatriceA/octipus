@@ -409,11 +409,10 @@ pub(crate) async fn node_pipeline(
         return delegate(state, req, allow_proxy).await;
     };
     // The artifact host is configured: its routing rules are Node's. The
-    // health group reads no artifact setting, so only the host gate applies
-    // (Node's `onBeforeHandle`); the browser bridge's state stays with the
-    // socket this front serves.
+    // health group and public probes only need the host gate (Node's
+    // `onBeforeHandle`).
     if !settings.artifacts_host.is_empty() {
-        if allow_proxy && !facts.path.starts_with("/api/health") {
+        if allow_proxy && probe.is_none() && !facts.path.starts_with("/api/health") {
             return delegate(state, req, allow_proxy).await;
         }
         if on_artifact_host(native, &settings, &req) {

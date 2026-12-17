@@ -122,6 +122,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/health/channels/",
+      "group": "health:/api/health/channels"
+    },
+    {
+      "method": "GET",
       "path": "/metrics",
       "group": null
     },

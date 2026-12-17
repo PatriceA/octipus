@@ -197,28 +197,35 @@ async fn channels_and_metrics_answer_without_node() {
     seed_session(&pool, ADMIN, ADMIN_TOKEN, true).await;
     seed_session(&pool, MEMBER, MEMBER_TOKEN, false).await;
     let app = health_app(pool.clone());
-    let path = "/api/health/channels";
-
+    let rows = json!([{"type": "webchat", "name": "Web Chat", "connected": true}]);
+    for path in ["/api/health/channels", "/api/health/channels/"] {
+        for token in [None, Some("unknown-health-session")] {
+            assert_eq!(
+                get(&app, path, token).await,
+                (
+                    StatusCode::UNAUTHORIZED,
+                    json!({"error": "Authentication required"})
+                ),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            get(&app, path, Some(MEMBER_TOKEN)).await,
+            (
+                StatusCode::FORBIDDEN,
+                json!({"error": "Admin access required"})
+            ),
+            "{path}"
+        );
+        assert_eq!(
+            get(&app, path, Some(ADMIN_TOKEN)).await,
+            (StatusCode::OK, json!({"channels": rows})),
+            "{path}"
+        );
+    }
     assert_eq!(
-        get(&app, path, None).await,
-        (
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "Authentication required"})
-        )
-    );
-    assert_eq!(
-        get(&app, path, Some(MEMBER_TOKEN)).await,
-        (
-            StatusCode::FORBIDDEN,
-            json!({"error": "Admin access required"})
-        )
-    );
-    assert_eq!(
-        get(&app, path, Some(ADMIN_TOKEN)).await,
-        (
-            StatusCode::OK,
-            json!({"channels": [{"type": "webchat", "name": "Web Chat", "connected": true}]})
-        )
+        get(&app, "/api/gateway/adapters", Some(ADMIN_TOKEN)).await,
+        (StatusCode::OK, json!({"adapters": rows}))
     );
     for path in ["/api/metrics", "/api/metrics/"] {
         let res = request(&app, path, Some(ADMIN_TOKEN)).await;
@@ -242,8 +249,19 @@ async fn api_metrics_uses_the_app_token_not_the_front_token() {
             None,
         )
         .unwrap()
-        .with_native(Native::new(pool, env(&[("METRICS_TOKEN", "app-token")]))),
+        .with_native(Native::new(
+            pool,
+            env(&[
+                ("METRICS_TOKEN", "app-token"),
+                ("ARTIFACTS_HOST", "art.example"),
+                ("PUBLIC_URL", "https://app.example"),
+            ]),
+        )),
     ));
+    // Channels requires a settings snapshot, so the following scrapes
+    // exercise the warm path with artifact-host routing enabled.
+    let channels = request_on(&app, "app.example", "/api/health/channels", None).await;
+    assert_eq!(channels.status(), StatusCode::UNAUTHORIZED);
     for (path, status) in [
         ("/api/metrics?token=front-token", StatusCode::UNAUTHORIZED),
         ("/api/metrics?token=app-token", StatusCode::OK),
@@ -256,7 +274,37 @@ async fn api_metrics_uses_the_app_token_not_the_front_token() {
     assert_eq!(res.status(), StatusCode::OK);
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     assert!(String::from_utf8_lossy(&body).contains("http_requests_total"));
+    for path in ["/api/metrics", "/api/metrics/"] {
+        let res = request_on(&app, "art.example", path, Some("app-token")).await;
+        assert_eq!(
+            json_of(res).await,
+            (StatusCode::NOT_FOUND, json!({"error": "Not found"})),
+            "{path}"
+        );
+    }
     drop(pg);
+}
+
+#[tokio::test]
+async fn api_metrics_answers_before_a_settings_snapshot() {
+    let pool = PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap();
+    pool.close().await;
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool, env(&[("METRICS_TOKEN", "app-token")]))),
+    ));
+    for path in ["/api/metrics", "/api/metrics/"] {
+        let query = format!("{path}?token=app-token");
+        let rejected = request(&app, &query, Some("wrong-token")).await;
+        assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED, "{path}");
+        let body = to_bytes(rejected.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(body.as_ref(), b"unauthorized");
+
+        let res = request(&app, &query, None).await;
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        assert_eq!(res.headers()[header::CONTENT_TYPE], prometheus::TEXT_FORMAT);
+    }
 }
 
 #[tokio::test]

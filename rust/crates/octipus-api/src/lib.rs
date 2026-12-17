@@ -711,6 +711,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             ),
             get(routes::health::channels),
         ),
+        (
+            route(
+                "GET",
+                "/api/health/channels/",
+                health("/api/health/channels"),
+            ),
+            get(routes::health::channels),
+        ),
         (route("GET", "/metrics", None), get(native::metrics)),
         // Node's `/api/metrics` (and Elysia's trailing slash): the same token
         // gate on the app's `METRICS_TOKEN`; the exposition is this process's
