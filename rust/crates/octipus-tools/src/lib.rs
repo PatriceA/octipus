@@ -35,6 +35,7 @@ pub mod imagegen;
 mod js_regex;
 pub mod knowledge;
 pub mod mail;
+pub mod mcp_client;
 pub mod microsoft365;
 pub mod middleware;
 pub mod monitor;

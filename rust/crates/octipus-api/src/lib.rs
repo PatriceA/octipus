@@ -42,6 +42,7 @@ pub mod task_wakeups;
 #[doc(hidden)]
 pub mod turn_tools;
 /// The pipeline walker's environment autonomy, for its production effects.
+pub use routes::logs::LogSink;
 pub use routes::sessions::pipeline_autonomy;
 pub use routes::tasks::tool::Tasks;
 mod web;
@@ -647,6 +648,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let devices = Some("devices");
     let permissions = Some("permissions");
     let auth = Some("auth");
+    let calendar = Some("calendar");
     let spend_budgets = Some("spend-budgets");
     let protection = Some("protection");
     let graph = Some("graph");
@@ -959,6 +961,162 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/auth/oauth/{provider}/status", auth),
             get(routes::oauth_rest::status),
+        ),
+        (
+            route("GET", "/api/auth/oauth/{provider}/callback", auth),
+            get(routes::oauth_rest::callback),
+        ),
+        (
+            route("GET", "/api/auth/oauth/{provider}/accounts", auth),
+            get(routes::oauth_rest::accounts_list),
+        ),
+        (
+            route("POST", "/api/auth/oauth/{provider}/accounts/default", auth),
+            post(routes::oauth_rest::accounts_default),
+        ),
+        (
+            route("POST", "/api/auth/oauth/{provider}/disconnect", auth),
+            post(routes::oauth_rest::disconnect),
+        ),
+        (
+            route("GET", "/api/calendar/calendars", calendar),
+            get(routes::calendar::calendars),
+        ),
+        (
+            route("PUT", "/api/calendar/preferences", calendar),
+            put(routes::calendar::put_preferences),
+        ),
+        (
+            route("GET", "/api/calendar/events", calendar),
+            get(routes::calendar::events),
+        ),
+        (
+            route("POST", "/api/calendar/events", calendar),
+            post(routes::calendar::create),
+        ),
+        (
+            route("PATCH", "/api/calendar/events/{id}", calendar),
+            patch(routes::calendar::update),
+        ),
+        (
+            route("DELETE", "/api/calendar/events/{id}", calendar),
+            delete(routes::calendar::remove),
+        ),
+        (
+            route("GET", "/api/calendar/events/{id}/details", calendar),
+            get(routes::calendar::details),
+        ),
+        (
+            route("POST", "/api/calendar/freebusy", calendar),
+            post(routes::calendar::freebusy),
+        ),
+        (
+            route("POST", "/api/calendar/events/{id}/respond", calendar),
+            post(routes::calendar::respond),
+        ),
+        (
+            route("GET", "/api/digest/away", Some("digest")),
+            get(routes::digest::away),
+        ),
+        (
+            route("GET", "/api/heartbeat/me", Some("heartbeat")),
+            get(routes::heartbeat::get_me),
+        ),
+        (
+            route("PUT", "/api/heartbeat/me", Some("heartbeat")),
+            put(routes::heartbeat::put_me),
+        ),
+        (
+            route("GET", "/api/search", Some("search")),
+            get(routes::search::search),
+        ),
+        (
+            route("GET", "/api/backups", Some("backups")),
+            get(routes::backups::overview),
+        ),
+        (
+            route("POST", "/api/backups/run", Some("backups")),
+            post(routes::backups::run),
+        ),
+        (
+            route("POST", "/api/backups/{id}/verify", Some("backups")),
+            post(routes::backups::verify),
+        ),
+        (
+            route("GET", "/api/logs/recent", Some("logs")),
+            get(routes::logs::get_recent),
+        ),
+        (
+            route("GET", "/api/logs/stats", Some("logs")),
+            get(routes::logs::get_stats),
+        ),
+        (
+            route("GET", "/api/logs/stream", Some("logs")),
+            get(routes::logs::stream),
+        ),
+        (
+            route("GET", "/api/mcp/servers", Some("mcp")),
+            get(routes::mcp::list),
+        ),
+        (
+            route("POST", "/api/mcp/servers", Some("mcp")),
+            post(routes::mcp::add),
+        ),
+        (
+            route("DELETE", "/api/mcp/servers/{id}", Some("mcp")),
+            delete(routes::mcp::delete),
+        ),
+        (
+            route("GET", "/api/mcp/servers/{id}/config", Some("mcp")),
+            get(routes::mcp::get_config),
+        ),
+        (
+            route("PUT", "/api/mcp/servers/{id}/config", Some("mcp")),
+            put(routes::mcp::put_config),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/connect", Some("mcp")),
+            post(routes::mcp::connect),
+        ),
+        (
+            route("PUT", "/api/mcp/servers/{id}/description", Some("mcp")),
+            put(routes::mcp::put_description),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/disconnect", Some("mcp")),
+            post(routes::mcp::disconnect),
+        ),
+        (
+            route("PUT", "/api/mcp/servers/{id}/exposure", Some("mcp")),
+            put(routes::mcp::put_exposure),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/toggle", Some("mcp")),
+            post(routes::mcp::toggle),
+        ),
+        (
+            route("GET", "/api/mcp/servers/{id}/tools", Some("mcp")),
+            get(routes::mcp::server_tools),
+        ),
+        (
+            route(
+                "PUT",
+                "/api/mcp/servers/{id}/tools/{tool}/exposure",
+                Some("mcp"),
+            ),
+            put(routes::mcp::put_tool_exposure),
+        ),
+        (
+            route("GET", "/api/mcp/tools", Some("mcp")),
+            get(routes::mcp::tools),
+        ),
+        (
+            route("GET", "/api/mcp/circuit", Some("mcp")),
+            get(routes::mcp::circuit),
+        ),
+        (
+            route("POST", "/api/mcp/circuit/{serverId}/reset", Some("mcp")),
+            post(routes::mcp::circuit_reset),
         ),
         (
             route("POST", "/api/auth/passkey/register/options", auth),
@@ -1670,6 +1828,16 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     .chain(routes::plugin_market::mount())
     .chain(routes::plugin_pages::mount())
     .chain(routes::plugin_host::mount())
+    .chain(routes::modules::mount())
+    .chain(routes::capabilities::mount())
+    .chain(routes::local_engine::mount())
+    .chain(routes::onboarding::mount())
+    .chain(routes::models::mount())
+    .chain(routes::health_checker::mount())
+    .chain(routes::channels::mount())
+    .chain(routes::documents::mount())
+    .chain(routes::scan_folders::mount())
+    .chain(routes::media::mount())
     .collect()
 }
 

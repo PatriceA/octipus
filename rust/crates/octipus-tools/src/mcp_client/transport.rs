@@ -1,0 +1,540 @@
+//! MCP transports (src/mcp/transports/): a stdio child, Streamable HTTP and
+//! the legacy SSE pair. Each reports what Node's handlers receive as an
+//! [`Event`] on one channel.
+
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command;
+use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
+
+use super::config::Server;
+
+/// What a transport's `onMessage`/`onError`/`onClose` handlers would get.
+#[derive(Debug)]
+pub enum Event {
+    Message(String),
+    Error(String),
+    Close,
+}
+
+pub type Events = mpsc::UnboundedSender<Event>;
+
+/// `MINIMAL_ENV_NAMES` (src/security/child-env.ts).
+const MINIMAL_ENV: [&str; 17] = [
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SystemRoot",
+    "ComSpec",
+    "PATHEXT",
+    "WINDIR",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "ALLUSERSPROFILE",
+    "ProgramData",
+];
+
+pub enum Transport {
+    Stdio(Stdio),
+    Http(Http),
+    Sse(Sse),
+}
+
+fn str_of<'a>(s: &'a Server, k: &str) -> Option<&'a str> {
+    s.get(k).and_then(Value::as_str)
+}
+
+fn string_map(v: Option<&Value>) -> Vec<(String, String)> {
+    v.and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// undici's message for a request that never got a response.
+const FETCH_FAILED: &str = "fetch failed";
+
+fn header_map(
+    extra: &[(String, String)],
+    base: &[(HeaderName, &'static str)],
+) -> Result<HeaderMap, String> {
+    let mut map = HeaderMap::new();
+    for (k, v) in base {
+        map.insert(k.clone(), HeaderValue::from_static(v));
+    }
+    for (k, v) in extra {
+        let name = HeaderName::from_bytes(k.as_bytes())
+            .map_err(|_| format!("Headers.append: \"{k}\" is an invalid header name."))?;
+        let value = HeaderValue::from_str(v)
+            .map_err(|_| format!("Headers.append: \"{v}\" is an invalid header value."))?;
+        map.insert(name, value);
+    }
+    Ok(map)
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Calls `line` for every `\n`-terminated line of a streamed body.
+async fn lines(
+    mut response: reqwest::Response,
+    mut line: impl FnMut(&str),
+) -> Result<Vec<u8>, reqwest::Error> {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        buf.extend_from_slice(&chunk);
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let rest = buf.split_off(i + 1);
+            line(String::from_utf8_lossy(&buf[..i]).as_ref());
+            buf = rest;
+        }
+    }
+    Ok(buf)
+}
+
+impl Transport {
+    /// `createTransport` + `connect`.
+    ///
+    /// # Errors
+    /// A child that cannot start or a config this port refuses.
+    pub fn start(server: &Server, events: Events) -> Result<Self, String> {
+        let headers = string_map(server.get("headers"));
+        match (
+            str_of(server, "transport"),
+            str_of(server, "sseUrl"),
+            str_of(server, "postUrl"),
+        ) {
+            (Some("sse"), Some(sse), Some(post)) if !sse.is_empty() && !post.is_empty() => {
+                Ok(Self::Sse(Sse::start(sse, post, headers, events)?))
+            }
+            (Some("streamable-http"), Some(url), _) if !url.is_empty() => Ok(Self::Http(Http {
+                url: url.to_owned(),
+                headers,
+                client: client()?,
+                cancel: CancellationToken::new(),
+                events,
+            })),
+            _ => Ok(Self::Stdio(Stdio::start(server, events)?)),
+        }
+    }
+
+    /// `send`.
+    ///
+    /// # Errors
+    /// `Transport not connected` once a stdio child was closed.
+    pub fn send(&self, message: String) -> Result<(), String> {
+        match self {
+            Self::Stdio(t) => t.send(message),
+            Self::Http(t) => {
+                t.send(message);
+                Ok(())
+            }
+            Self::Sse(t) => {
+                t.send(message);
+                Ok(())
+            }
+        }
+    }
+
+    /// `closeAndWait` where the transport runs a process, else `close`.
+    pub async fn close_and_wait(&self, grace: Duration) {
+        match self {
+            Self::Stdio(t) => t.close_and_wait(grace).await,
+            Self::Http(t) => t.close(),
+            Self::Sse(t) => {
+                // Node fires no close here; the connection is unregistered by now, so it only ends the pump.
+                t.cancel.cancel();
+                let _ = t.events.send(Event::Close);
+            }
+        }
+    }
+}
+
+// ── stdio ────────────────────────────────────────────────────────────────
+
+pub struct Stdio {
+    writer: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    pid: Option<u32>,
+    exited: watch::Receiver<bool>,
+    command: String,
+}
+
+fn spawn_error(command: &str, err: &std::io::Error) -> String {
+    let code = match err.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT".to_owned(),
+        std::io::ErrorKind::PermissionDenied => "EACCES".to_owned(),
+        _ => return err.to_string(),
+    };
+    format!("spawn {command} {code}")
+}
+
+impl Stdio {
+    fn start(server: &Server, events: Events) -> Result<Self, String> {
+        if server.get("sandbox").is_some_and(|s| !s.is_null()) {
+            // ponytail: the shell sandbox wrapper of plugin package servers is the plugin owner's; refuse rather than run unwrapped.
+            return Err("Sandboxed MCP servers are started by plugin packages, not from an MCP server config".into());
+        }
+        let command = str_of(server, "command").unwrap_or_default().to_owned();
+        let extra = string_map(server.get("env"));
+        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+            if server.get("isolatedEnv").and_then(Value::as_bool) == Some(true) {
+                MINIMAL_ENV
+                    .iter()
+                    .filter_map(|k| std::env::var_os(k).map(|v| ((*k).into(), v)))
+                    .collect()
+            } else {
+                crate::git::child_env()
+            };
+        env.retain(|(k, _)| !extra.iter().any(|(e, _)| k == e.as_str()));
+        env.extend(extra.into_iter().map(|(k, v)| (k.into(), v.into())));
+        let mut cmd = Command::new(&command);
+        let args: Vec<&str> = server
+            .get("args")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        cmd.args(args)
+            .env_clear()
+            .envs(env)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        if let Some(cwd) = str_of(server, "cwd") {
+            cmd.current_dir(cwd);
+        }
+        let mut child = cmd.spawn().map_err(|e| spawn_error(&command, &e))?;
+        let pid = child.id();
+        let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err("MCP server stdio unavailable".into());
+        };
+        let (wtx, mut wrx) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(line) = wrx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let out_events = events.clone();
+        let out = tokio::spawn(async move {
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) if buf.last() == Some(&b'\n') => {
+                        let line = String::from_utf8_lossy(&buf[..buf.len() - 1]).into_owned();
+                        if !line.trim().is_empty() {
+                            let _ = out_events.send(Event::Message(line));
+                        }
+                    }
+                    // A last line without its newline stays in Node's buffer.
+                    Ok(_) => break,
+                }
+            }
+        });
+        let stderr_as_error = server.get("stderrAsError").and_then(Value::as_bool) != Some(false);
+        let err_events = events.clone();
+        let err = tokio::spawn(async move {
+            let mut buf = vec![0u8; 8192];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                if stderr_as_error {
+                    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let _ = err_events.send(Event::Error(text));
+                }
+            }
+        });
+        let (etx, erx) = watch::channel(false);
+        tokio::spawn(async move {
+            // `exit` (what closeAndWait waits for), then `close` once the pipes end.
+            let _ = child.wait().await;
+            let _ = etx.send(true);
+            let _ = out.await;
+            let _ = err.await;
+            let _ = events.send(Event::Close);
+        });
+        Ok(Self {
+            writer: Mutex::new(Some(wtx)),
+            pid,
+            exited: erx,
+            command,
+        })
+    }
+
+    fn send(&self, message: String) -> Result<(), String> {
+        let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let tx = writer.as_ref().ok_or("Transport not connected")?;
+        let _ = tx.send(message + "\n");
+        Ok(())
+    }
+
+    fn signal(&self, sig: rustix::process::Signal) {
+        if *self.exited.borrow() {
+            return;
+        }
+        if let Some(pid) = self
+            .pid
+            .and_then(|p| i32::try_from(p).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, sig);
+        }
+    }
+
+    /// `close`: SIGTERM, once.
+    fn close(&self) {
+        if self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_some()
+        {
+            self.signal(rustix::process::Signal::TERM);
+        }
+    }
+
+    /// `closeAndWait`: SIGKILL after `grace`, then give up waiting after 2 s.
+    async fn close_and_wait(&self, grace: Duration) {
+        self.close();
+        let mut exited = self.exited.clone();
+        if tokio::time::timeout(grace, exited.wait_for(|e| *e))
+            .await
+            .is_ok()
+        {
+            return;
+        }
+        self.signal(rustix::process::Signal::KILL);
+        if tokio::time::timeout(Duration::from_secs(2), exited.wait_for(|e| *e))
+            .await
+            .is_err()
+        {
+            tracing::warn!(pid = ?self.pid, command = self.command, "MCP server process did not exit after SIGKILL");
+        }
+    }
+}
+
+// ── Streamable HTTP ──────────────────────────────────────────────────────
+
+pub struct Http {
+    url: String,
+    headers: Vec<(String, String)>,
+    client: reqwest::Client,
+    cancel: CancellationToken,
+    events: Events,
+}
+
+impl Http {
+    fn send(&self, message: String) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let (url, client, cancel, events) = (
+            self.url.clone(),
+            self.client.clone(),
+            self.cancel.clone(),
+            self.events.clone(),
+        );
+        let extra = self.headers.clone();
+        tokio::spawn(async move {
+            let post = Self::post(&url, &client, &extra, message, &events);
+            tokio::select! {
+                () = cancel.cancelled() => {}
+                outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
+            }
+        });
+    }
+
+    async fn post(
+        url: &str,
+        client: &reqwest::Client,
+        extra: &[(String, String)],
+        message: String,
+        events: &Events,
+    ) -> Result<(), String> {
+        let failed = |m: &str| format!("MCP POST to {url} failed: {m}");
+        let map = header_map(
+            extra,
+            &[
+                (CONTENT_TYPE, "application/json"),
+                (ACCEPT, "application/json, text/event-stream"),
+            ],
+        )
+        .map_err(|e| failed(&e))?;
+        let response = client
+            .post(url)
+            .headers(map)
+            .body(message)
+            .send()
+            .await
+            .map_err(|_| failed(FETCH_FAILED))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            let text = if body.is_empty() {
+                status.canonical_reason().unwrap_or_default().to_owned()
+            } else {
+                body
+            };
+            return Err(format!(
+                "MCP POST to {url} failed ({}): {text}",
+                status.as_u16()
+            ));
+        }
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let data = |line: &str| {
+            if let Some(d) = line
+                .strip_prefix("data: ")
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+            {
+                let _ = events.send(Event::Message(d.to_owned()));
+            }
+        };
+        if content_type.contains("text/event-stream") {
+            match lines(response, data).await {
+                Ok(rest) => data(String::from_utf8_lossy(&rest).as_ref()),
+                Err(e) => {
+                    let _ = events.send(Event::Error(e.to_string()));
+                }
+            }
+        } else {
+            let text = response.text().await.map_err(|e| e.to_string())?;
+            if !text.trim().is_empty() {
+                let _ = events.send(Event::Message(text));
+            }
+        }
+        Ok(())
+    }
+
+    fn close(&self) {
+        self.cancel.cancel();
+        let _ = self.events.send(Event::Close);
+    }
+}
+
+// ── SSE ──────────────────────────────────────────────────────────────────
+
+pub struct Sse {
+    post_url: String,
+    headers: Vec<(String, String)>,
+    client: reqwest::Client,
+    cancel: CancellationToken,
+    events: Events,
+}
+
+impl Sse {
+    fn start(
+        sse_url: &str,
+        post_url: &str,
+        headers: Vec<(String, String)>,
+        events: Events,
+    ) -> Result<Self, String> {
+        let t = Self {
+            post_url: post_url.to_owned(),
+            headers,
+            client: client()?,
+            cancel: CancellationToken::new(),
+            events,
+        };
+        let (url, client, cancel, events, extra) = (
+            sse_url.to_owned(),
+            t.client.clone(),
+            t.cancel.clone(),
+            t.events.clone(),
+            t.headers.clone(),
+        );
+        tokio::spawn(async move {
+            let listen = async {
+                let map = header_map(&extra, &[])?;
+                let response = client
+                    .get(&url)
+                    .headers(map)
+                    .send()
+                    .await
+                    .map_err(|_| FETCH_FAILED.to_owned())?;
+                let status = response.status();
+                if !status.is_success() {
+                    return Err(format!(
+                        "SSE connection failed: {} {}",
+                        status.as_u16(),
+                        status.canonical_reason().unwrap_or_default()
+                    ));
+                }
+                lines(response, |line| {
+                    if let Some(d) = line.strip_prefix("data: ").filter(|d| !d.trim().is_empty()) {
+                        let _ = events.send(Event::Message(d.to_owned()));
+                    }
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                let _ = events.send(Event::Close);
+                Ok::<(), String>(())
+            };
+            tokio::select! {
+                () = cancel.cancelled() => {}
+                outcome = listen => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
+            }
+        });
+        Ok(t)
+    }
+
+    fn send(&self, message: String) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let (url, client, cancel, events, extra) = (
+            self.post_url.clone(),
+            self.client.clone(),
+            self.cancel.clone(),
+            self.events.clone(),
+            self.headers.clone(),
+        );
+        tokio::spawn(async move {
+            let post = async {
+                let map = header_map(&extra, &[(CONTENT_TYPE, "application/json")])?;
+                client
+                    .post(&url)
+                    .headers(map)
+                    .body(message)
+                    .send()
+                    .await
+                    .map(drop)
+                    .map_err(|_| FETCH_FAILED.to_owned())
+            };
+            tokio::select! {
+                () = cancel.cancelled() => {}
+                outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
+            }
+        });
+    }
+}

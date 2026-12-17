@@ -7,12 +7,18 @@
     "agents",
     "artifacts",
     "auth",
+    "backups",
+    "calendar",
+    "capabilities",
     "cases",
+    "channels",
     "chat",
     "companion",
     "contacts",
     "context-hooks",
     "devices",
+    "digest",
+    "documents",
     "evaluations",
     "gateway",
     "graph",
@@ -20,17 +26,27 @@
     "health:/api/health/browser-bridge",
     "health:/api/health/channels",
     "health:/api/health/database",
+    "health:/api/health/detailed",
     "health:/api/health/features",
     "health:/api/health/live",
+    "health:/api/health/models",
     "health:/api/health/ready",
     "health:/api/health/storage",
     "health:/api/health/time",
+    "heartbeat",
     "knowledge",
+    "local-engine",
+    "logs",
+    "mcp",
+    "media",
     "memory",
     "metrics",
+    "models",
+    "modules",
     "notes",
     "notifications",
     "octipus-artifact-client.js",
+    "onboarding",
     "orgs",
     "permissions",
     "persona",
@@ -45,7 +61,9 @@
     "rooms",
     "runs",
     "saml",
+    "scan-folders",
     "scim",
+    "search",
     "sessions",
     "settings",
     "skills",
@@ -409,6 +427,196 @@
       "method": "GET",
       "path": "/api/auth/oauth/{provider}/status",
       "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oauth/{provider}/callback",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oauth/{provider}/accounts",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oauth/{provider}/accounts/default",
+      "group": "auth"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/oauth/{provider}/disconnect",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/calendars",
+      "group": "calendar"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/calendar/preferences",
+      "group": "calendar"
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/events",
+      "group": "calendar"
+    },
+    {
+      "method": "POST",
+      "path": "/api/calendar/events",
+      "group": "calendar"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/calendar/events/{id}",
+      "group": "calendar"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/calendar/events/{id}",
+      "group": "calendar"
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/events/{id}/details",
+      "group": "calendar"
+    },
+    {
+      "method": "POST",
+      "path": "/api/calendar/freebusy",
+      "group": "calendar"
+    },
+    {
+      "method": "POST",
+      "path": "/api/calendar/events/{id}/respond",
+      "group": "calendar"
+    },
+    {
+      "method": "GET",
+      "path": "/api/digest/away",
+      "group": "digest"
+    },
+    {
+      "method": "GET",
+      "path": "/api/heartbeat/me",
+      "group": "heartbeat"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/heartbeat/me",
+      "group": "heartbeat"
+    },
+    {
+      "method": "GET",
+      "path": "/api/search",
+      "group": "search"
+    },
+    {
+      "method": "GET",
+      "path": "/api/backups",
+      "group": "backups"
+    },
+    {
+      "method": "POST",
+      "path": "/api/backups/run",
+      "group": "backups"
+    },
+    {
+      "method": "POST",
+      "path": "/api/backups/{id}/verify",
+      "group": "backups"
+    },
+    {
+      "method": "GET",
+      "path": "/api/logs/recent",
+      "group": "logs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/logs/stats",
+      "group": "logs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/logs/stream",
+      "group": "logs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp/servers",
+      "group": "mcp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers",
+      "group": "mcp"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/mcp/servers/{id}",
+      "group": "mcp"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp/servers/{id}/config",
+      "group": "mcp"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mcp/servers/{id}/config",
+      "group": "mcp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/{id}/connect",
+      "group": "mcp"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mcp/servers/{id}/description",
+      "group": "mcp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/{id}/disconnect",
+      "group": "mcp"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mcp/servers/{id}/exposure",
+      "group": "mcp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/{id}/toggle",
+      "group": "mcp"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp/servers/{id}/tools",
+      "group": "mcp"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mcp/servers/{id}/tools/{tool}/exposure",
+      "group": "mcp"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp/tools",
+      "group": "mcp"
+    },
+    {
+      "method": "GET",
+      "path": "/api/mcp/circuit",
+      "group": "mcp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/circuit/{serverId}/reset",
+      "group": "mcp"
     },
     {
       "method": "POST",
@@ -1669,6 +1877,256 @@
       "method": "DELETE",
       "path": "/api/plugin-host/collector/runs/{id}",
       "group": "plugin-host"
+    },
+    {
+      "method": "GET",
+      "path": "/api/modules",
+      "group": "modules"
+    },
+    {
+      "method": "POST",
+      "path": "/api/modules/enable",
+      "group": "modules"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/modules/{id}",
+      "group": "modules"
+    },
+    {
+      "method": "GET",
+      "path": "/api/capabilities",
+      "group": "capabilities"
+    },
+    {
+      "method": "POST",
+      "path": "/api/capabilities/probe",
+      "group": "capabilities"
+    },
+    {
+      "method": "POST",
+      "path": "/api/capabilities/install-all-missing",
+      "group": "capabilities"
+    },
+    {
+      "method": "POST",
+      "path": "/api/capabilities/{id}/install",
+      "group": "capabilities"
+    },
+    {
+      "method": "GET",
+      "path": "/api/local-engine",
+      "group": "local-engine"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/local-engine",
+      "group": "local-engine"
+    },
+    {
+      "method": "POST",
+      "path": "/api/local-engine/install",
+      "group": "local-engine"
+    },
+    {
+      "method": "GET",
+      "path": "/api/onboarding/progress",
+      "group": "onboarding"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/onboarding/progress",
+      "group": "onboarding"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/onboarding/standing-instructions",
+      "group": "onboarding"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/presets",
+      "group": "models"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/discover",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/health",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/usage",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/usage/daily",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/usage/global",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/models/usage/session/{sessionId}",
+      "group": "models"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/models/{name}",
+      "group": "models"
+    },
+    {
+      "method": "POST",
+      "path": "/api/models/{name}/default",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/detailed",
+      "group": "health:/api/health/detailed"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/models",
+      "group": "health:/api/health/models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/group-channels",
+      "group": "channels"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/group-channels/",
+      "group": "channels"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/me/group-channels/{id}",
+      "group": "channels"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/me/group-channels/{id}",
+      "group": "channels"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/group-channels/{id}/bind",
+      "group": "channels"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/me/group-channels/{id}/bind",
+      "group": "channels"
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/teams/webhook",
+      "group": "channels"
+    },
+    {
+      "method": "GET",
+      "path": "/api/channels/whatsapp/webhook",
+      "group": "channels"
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/whatsapp/webhook",
+      "group": "channels"
+    },
+    {
+      "method": "POST",
+      "path": "/api/documents/upload",
+      "group": "documents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/documents",
+      "group": "documents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/documents/",
+      "group": "documents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/documents/{id}",
+      "group": "documents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/documents/{id}/raw",
+      "group": "documents"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/documents/{id}",
+      "group": "documents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/documents/{id}/cancel",
+      "group": "documents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scan-folders",
+      "group": "scan-folders"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scan-folders/",
+      "group": "scan-folders"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scan-folders",
+      "group": "scan-folders"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scan-folders/",
+      "group": "scan-folders"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/scan-folders/{id}",
+      "group": "scan-folders"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/scan-folders/{id}",
+      "group": "scan-folders"
+    },
+    {
+      "method": "POST",
+      "path": "/api/scan-folders/{id}/scan",
+      "group": "scan-folders"
+    },
+    {
+      "method": "POST",
+      "path": "/api/media/images",
+      "group": "media"
+    },
+    {
+      "method": "POST",
+      "path": "/api/media/describe",
+      "group": "media"
+    },
+    {
+      "method": "GET",
+      "path": "/api/media/public/{token}",
+      "group": "media"
     },
     {
       "method": "POST",

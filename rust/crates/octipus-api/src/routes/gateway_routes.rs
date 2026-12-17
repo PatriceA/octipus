@@ -114,7 +114,7 @@ pub(crate) async fn event_stats(
 // (telegram, slack, …) join when the channels group goes native (4a-2,
 // f3d28736), which owns the Rust channel registry.
 pub(crate) fn channel_rows() -> Value {
-    json!([{ "type": "webchat", "name": "Web Chat", "connected": true }])
+    crate::routes::channels::registry::rows()
 }
 
 /// `GET /api/gateway/adapters`: the registered channel adapters.

@@ -1,0 +1,168 @@
+//! JSON-RPC 2.0 over an MCP transport (src/mcp/protocol.ts `MCPProtocol`):
+//! numeric ids from 1, one timeout per request, a request whose answer never
+//! comes fails `MCP request timeout: <method>`.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use octipus_models::js;
+use serde_json::{Map, Value};
+use tokio::sync::{mpsc, oneshot};
+
+use super::transport::Transport;
+
+/// `MCP_PROTOCOL_VERSION`.
+pub const PROTOCOL_VERSION: &str = "2024-11-05";
+/// `DEFAULT_REQUEST_TIMEOUT_MS`.
+pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
+
+pub struct Rpc {
+    next_id: AtomicU64,
+    pending: Mutex<Pending>,
+    timeout_ms: AtomicU64,
+    /// Requests and notifications from the server (`emit('request')`).
+    inbound: mpsc::UnboundedSender<Value>,
+}
+
+impl Rpc {
+    #[must_use]
+    pub fn new() -> (Self, mpsc::UnboundedReceiver<Value>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (
+            Self {
+                next_id: AtomicU64::new(0),
+                pending: Mutex::new(HashMap::new()),
+                timeout_ms: AtomicU64::new(DEFAULT_TIMEOUT_MS),
+                inbound: tx,
+            },
+            rx,
+        )
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `parseMessage` + `handleMessage` for one line from the transport.
+    pub fn handle(&self, line: &str) {
+        let message = match serde_json::from_str::<Value>(line) {
+            Ok(m) if m.get("jsonrpc").and_then(Value::as_str) == Some("2.0") => js::normalize(m),
+            Ok(_) => {
+                tracing::error!(
+                    line,
+                    "Failed to parse MCP message: Invalid JSON-RPC version"
+                );
+                return;
+            }
+            Err(err) => {
+                tracing::error!(line, %err, "Failed to parse MCP message");
+                return;
+            }
+        };
+        let answered =
+            message.get("result").is_some() || message.get("error").is_some_and(js::truthy);
+        if answered
+            && let Some(id) = message.get("id").and_then(Value::as_u64)
+            && let Some(tx) = self.pending().remove(&id)
+        {
+            let outcome = match message.get("error").filter(|e| js::truthy(e)) {
+                Some(e) => Err(format!(
+                    "MCP Error {}: {}",
+                    e.get("code").map_or_else(|| "undefined".into(), js_text),
+                    e.get("message").map_or_else(|| "undefined".into(), js_text),
+                )),
+                None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+            };
+            let _ = tx.send(outcome);
+            return;
+        }
+        if message.get("method").is_some_and(js::truthy) {
+            let _ = self.inbound.send(message);
+        }
+    }
+
+    /// `sendRequest`.
+    ///
+    /// # Errors
+    /// The server's error, the timeout, or the connection's end.
+    pub async fn request(
+        &self,
+        transport: &Transport,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut msg = Map::new();
+        msg.insert("jsonrpc".into(), "2.0".into());
+        msg.insert("id".into(), id.into());
+        msg.insert("method".into(), method.into());
+        if let Some(p) = params {
+            msg.insert("params".into(), p);
+        }
+        let (tx, rx) = oneshot::channel();
+        self.pending().insert(id, tx);
+        if let Err(err) = transport.send(js::stringify(&Value::Object(msg))) {
+            self.pending().remove(&id);
+            return Err(err);
+        }
+        let wait = Duration::from_millis(self.timeout_ms.load(Ordering::Relaxed));
+        match tokio::time::timeout(wait, rx).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) => Err("MCP connection closed".into()),
+            Err(_) => {
+                self.pending().remove(&id);
+                Err(format!("MCP request timeout: {method}"))
+            }
+        }
+    }
+
+    /// `sendNotification`.
+    ///
+    /// # Errors
+    /// The transport's refusal.
+    pub fn notify(&self, transport: &Transport, method: &str) -> Result<(), String> {
+        transport.send(js::stringify(
+            &serde_json::json!({ "jsonrpc": "2.0", "method": method }),
+        ))
+    }
+
+    /// `cleanup`: fail every request in flight.
+    pub fn cleanup(&self, error: &str) {
+        for (_, tx) in self.pending().drain() {
+            let _ = tx.send(Err(error.to_owned()));
+        }
+    }
+
+    /// `setRequestTimeout`.
+    ///
+    /// # Errors
+    /// A timeout that is not a positive finite number.
+    pub fn set_timeout(&self, ms: &Value) -> Result<(), String> {
+        match ms.as_f64() {
+            Some(n) if n.is_finite() && n > 0.0 => {
+                // ponytail: whole milliseconds; setTimeout truncates the same way.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                self.timeout_ms.store(n.max(1.0) as u64, Ordering::Relaxed);
+                Ok(())
+            }
+            _ => Err("MCP request timeout must be positive".into()),
+        }
+    }
+}
+
+/// `${value}` of a JSON value in a template literal.
+fn js_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n
+            .as_f64()
+            .map_or_else(|| n.to_string(), js::number_to_string),
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Array(_) | Value::Object(_) => "[object Object]".into(),
+    }
+}

@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+octipus-cli = { path = "../octipus-cli" }
 octipus-core.workspace = true
 octipus-db.workspace = true
 octipus-security.workspace = true
