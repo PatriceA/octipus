@@ -1,0 +1,331 @@
+//! The `health` tag (src/api/routes/health.ts): the public probes (`/`,
+//! `/live`, `/ready`, `/database`, `/storage`), the signed-in `/time` and
+//! `/browser-bridge`, and the admin `/features`.
+//!
+//! The storage provider of this backend is its Postgres database in both
+//! storage modes (the embedded cluster is Postgres too), so `/storage` pings
+//! the same pool as `/database`. The pipeline's API guard answers the 401
+//! of the signed-in routes before a handler runs.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::Extension;
+use axum::extract::State;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use octipus_models::local_engine::{EnginePaths, LocalEngine, manifest::local_embedding_model};
+use octipus_models::registry::ModelRegistry;
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::pipeline::guards::admin_denied;
+use crate::pipeline::{Failure, Principal, Reply};
+
+/// `checkDbHealth` / `checkCacheHealth`: `Ok(latency ms)` or the error.
+async fn ping(db: &PgPool) -> Result<u128, sqlx::Error> {
+    let start = Instant::now();
+    sqlx::query("SELECT 1").execute(db).await?;
+    Ok(start.elapsed().as_millis())
+}
+
+/// `{ service, status, latency }` of `/database` and `/storage`; the raw
+/// error goes to the log only (public route).
+async fn service(state: &AppState, name: &str) -> Result<Reply, Failure> {
+    Ok(Reply::ok(match ping(state.db()?).await {
+        Ok(latency) => json!({ "service": name, "status": "healthy", "latency": latency }),
+        Err(error) => {
+            tracing::warn!(%error, "{name} health check failed");
+            json!({ "service": name, "status": "unhealthy" })
+        }
+    }))
+}
+
+fn now_iso() -> String {
+    chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
+/// `GET /api/health`.
+pub(crate) async fn basic() -> Reply {
+    Reply::ok(json!({ "status": "ok", "timestamp": now_iso() }))
+}
+
+/// `GET /api/health/database`.
+pub(crate) async fn database(State(state): State<Arc<AppState>>) -> Result<Reply, Failure> {
+    service(&state, "database").await
+}
+
+/// `GET /api/health/storage`.
+pub(crate) async fn storage(State(state): State<Arc<AppState>>) -> Result<Reply, Failure> {
+    service(&state, "storage").await
+}
+
+/// Node's `new Response(JSON.stringify(body), { status })`: a text body.
+fn raw(status: StatusCode, body: &Value) -> Response {
+    (
+        status,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/plain;charset=UTF-8"),
+        )],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// `GET /api/health/ready`: database and storage both answer.
+pub(crate) async fn ready(State(state): State<Arc<AppState>>) -> Result<Response, Failure> {
+    let db = state.db()?;
+    let database = ping(db).await.is_ok();
+    let storage = ping(db).await.is_ok();
+    if !database || !storage {
+        return Ok(raw(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({ "ready": false, "database": database, "storage": storage }),
+        ));
+    }
+    Ok(Reply::ok(json!({ "ready": true })).into_response())
+}
+
+/// `GET /api/health/live`: the gateway runs whenever this process answers.
+pub(crate) async fn live() -> Reply {
+    Reply::ok(json!({ "live": true }))
+}
+
+/// `GET /api/health/time`.
+pub(crate) async fn time() -> Reply {
+    let now = chrono::Local::now();
+    Reply::ok(json!({
+        "serverTime": now_iso(),
+        "timezone": crate::gateway::server_timezone(),
+        "utcOffset": now.offset().local_minus_utc() / 60,
+    }))
+}
+
+/// `GET /api/health/browser-bridge`.
+pub(crate) async fn browser_bridge(State(state): State<Arc<AppState>>) -> Reply {
+    Reply::ok(json!({ "connected": state.browser_bridge().connected() }))
+}
+
+/// One row of `FEATURE_TOPICS`: key, name, topic, required, help, hint and
+/// the media need, if any.
+struct Feature {
+    key: &'static str,
+    name: &'static str,
+    topic: &'static str,
+    required: bool,
+    help: &'static str,
+    hint: &'static str,
+    need: Option<&'static str>,
+}
+
+const fn feature(
+    key: &'static str,
+    name: &'static str,
+    required: bool,
+    help: &'static str,
+    hint: &'static str,
+    need: Option<&'static str>,
+) -> Feature {
+    Feature {
+        key,
+        name,
+        topic: key,
+        required,
+        help,
+        hint,
+        need,
+    }
+}
+
+/// `FEATURE_TOPICS` (src/api/routes/health.ts), in order.
+const FEATURES: [Feature; 12] = [
+    Feature {
+        topic: "general",
+        ..feature(
+            "chat",
+            "Chat",
+            true,
+            "The base chat brain — every message that is not delegated runs on your default model. The only thing Octipus requires.",
+            "Add a model and set it as the default",
+            None,
+        )
+    },
+    feature(
+        "build",
+        "Build",
+        false,
+        "Implementation, architecture, debugging and review work. Workers on this lane fail loud while it is unbound.",
+        "Assign a model to the 'build' topic",
+        None,
+    ),
+    feature(
+        "everyday",
+        "Everyday",
+        false,
+        "Chat, lookups, summaries, drafting: high volume, low stakes.",
+        "Assign a fast, cheap model to the 'everyday' topic",
+        None,
+    ),
+    feature(
+        "verify",
+        "Verify",
+        false,
+        "Review and QA — best a different model from the one that did the work. Unbound: falls back to build.",
+        "Assign a model to the 'verify' topic",
+        None,
+    ),
+    feature(
+        "research",
+        "Research",
+        false,
+        "Investigation and deep research — the highest-token work. Research fails loud if this is unbound.",
+        "Assign a (local/cheap) model to the 'research' topic",
+        None,
+    ),
+    feature(
+        "background",
+        "Background tasks",
+        false,
+        "Memory extraction, knowledge-base review, evaluation, chunk summaries, tool-call translation. Without it these features are skipped.",
+        "Assign a (cheap/local) model to the 'background' topic",
+        None,
+    ),
+    feature(
+        "embedding",
+        "Search & memory (embeddings)",
+        false,
+        "Knowledge-base indexing, semantic search and memory. Without one these features are off (not broken); content saved meanwhile is indexed once one is added.",
+        "Assign an embedding model to the 'embedding' topic",
+        None,
+    ),
+    feature(
+        "vision",
+        "Reading images",
+        false,
+        "A model that reads images itself gets them directly. This row shows what reads images for models that cannot: the Vision lane, else the default model if it reads images.",
+        "Use a default model that reads images, or assign one to the 'vision' topic",
+        Some("see"),
+    ),
+    feature(
+        "ocr",
+        "Scanned documents (OCR)",
+        false,
+        "Extracts text from scanned PDFs and images: the OCR lane, else Vision, else the default model if it reads images.",
+        "Assign an OCR model (e.g. DeepSeek-OCR, GLM-OCR) to the 'ocr' topic",
+        Some("ocr"),
+    ),
+    feature(
+        "image_generation",
+        "Image generation",
+        false,
+        "Creates and edits images (generate_image). Without it the tool is not offered.",
+        "Assign an image model to the 'image_generation' topic",
+        Some("draw"),
+    ),
+    feature(
+        "transcription",
+        "Speech to text",
+        false,
+        "Voice notes, the microphone, phone calls and transcribe_audio. Without it voice input is off.",
+        "Add a speech-to-text engine under Settings → Voice",
+        Some("hear"),
+    ),
+    feature(
+        "speech",
+        "Text to speech",
+        false,
+        "Spoken replies, phone calls and speak. Without it spoken output is off.",
+        "Add a text-to-speech engine under Settings → Voice",
+        Some("speak"),
+    ),
+];
+
+/// The local embedding engine's state for a `local-engine` row: Node's
+/// `{ ...localEngineStatus(), installed }`. This backend starts no engine
+/// from the API process, so a fresh supervisor's status is the live one.
+// ponytail: fresh supervisor per call; read the shared one once the API
+// process owns the engine (models group, 62b734d6).
+fn local_engine(model_id: &str) -> Result<Value, Failure> {
+    let paths = EnginePaths::from_env().map_err(Failure::internal)?;
+    let engine = LocalEngine::new(paths, None);
+    let installed =
+        local_embedding_model(Some(model_id)).is_some_and(|m| engine.is_model_installed(m));
+    let mut status =
+        serde_json::to_value(engine.status()).map_err(|e| Failure::internal(e.to_string()))?;
+    status["installed"] = json!(installed);
+    Ok(status)
+}
+
+/// One feature row; `Err` is the row Node's `catch` answers.
+async fn feature_row(
+    db: &PgPool,
+    registry: &ModelRegistry,
+    default: Option<&str>,
+    f: &Feature,
+) -> Result<Map<String, Value>, Failure> {
+    let mut row = Map::new();
+    row.insert("key".into(), json!(f.key));
+    row.insert("name".into(), json!(f.name));
+    row.insert("topic".into(), json!(f.topic));
+    row.insert("required".into(), json!(f.required));
+    row.insert("help".into(), json!(f.help));
+    let model = if f.topic == "general" {
+        default.map(str::to_owned)
+    } else if let Some(need) = f.need {
+        crate::routes::topics::media_row(db, need)
+            .await?
+            .map(|(name, lane)| {
+                if lane == "default" {
+                    format!("{name} (default model)")
+                } else {
+                    name
+                }
+            })
+    } else {
+        let model = registry.get_model_for_topic(f.topic).await?;
+        if let Some(m) = model.as_ref().filter(|m| m.provider == "local-engine") {
+            row.insert("localEngine".into(), local_engine(&m.model_id)?);
+        }
+        model.map(|m| m.name)
+    };
+    row.insert("configured".into(), json!(model.is_some()));
+    // Media rows carry no hint once configured, and every unconfigured row does.
+    if model.is_none() {
+        row.insert("hint".into(), json!(f.hint));
+    }
+    row.insert("model".into(), json!(model));
+    Ok(row)
+}
+
+/// `GET /api/health/features`.
+pub(crate) async fn features(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    if let Some((status, body)) = admin_denied(&principal) {
+        return Ok(Reply::status(status, body));
+    }
+    let db = state.db()?;
+    let registry = ModelRegistry::new(db.clone());
+    // Node reads the default model outside the per-row `catch`.
+    let default = registry.get_default_model().await?.map(|m| m.name);
+    let mut out = Vec::with_capacity(FEATURES.len());
+    for f in &FEATURES {
+        let row = match feature_row(db, &registry, default.as_deref(), f).await {
+            Ok(row) => Value::Object(row),
+            Err(error) => {
+                tracing::debug!(?error, key = f.key, "feature status failed");
+                json!({
+                    "key": f.key, "name": f.name, "topic": f.topic, "required": f.required,
+                    "help": f.help, "configured": false, "model": null, "hint": f.hint,
+                })
+            }
+        };
+        out.push(row);
+    }
+    Ok(Reply::ok(json!({ "features": out })))
+}

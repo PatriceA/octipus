@@ -16,6 +16,14 @@
     "evaluations",
     "gateway",
     "graph",
+    "health:/api/health",
+    "health:/api/health/browser-bridge",
+    "health:/api/health/database",
+    "health:/api/health/features",
+    "health:/api/health/live",
+    "health:/api/health/ready",
+    "health:/api/health/storage",
+    "health:/api/health/time",
     "knowledge",
     "memory",
     "notes",
@@ -59,6 +67,51 @@
       "method": "GET",
       "path": "/health",
       "group": null
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "group": "health:/api/health"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/",
+      "group": "health:/api/health"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/live",
+      "group": "health:/api/health/live"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/ready",
+      "group": "health:/api/health/ready"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/database",
+      "group": "health:/api/health/database"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/storage",
+      "group": "health:/api/health/storage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/time",
+      "group": "health:/api/health/time"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/browser-bridge",
+      "group": "health:/api/health/browser-bridge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/features",
+      "group": "health:/api/health/features"
     },
     {
       "method": "GET",

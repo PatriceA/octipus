@@ -639,8 +639,69 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let contacts = Some("contacts");
     let records = Some("records");
     let plugins = Some("plugins");
+    // The health ops served here (coverage sub-groups); `/detailed`, `/models`
+    // and `/channels` wait on the provider health checker and channel registry.
+    let health = |path: &'static str| match path {
+        "/api/health" => Some("health:/api/health"),
+        "/api/health/live" => Some("health:/api/health/live"),
+        "/api/health/ready" => Some("health:/api/health/ready"),
+        "/api/health/database" => Some("health:/api/health/database"),
+        "/api/health/storage" => Some("health:/api/health/storage"),
+        "/api/health/time" => Some("health:/api/health/time"),
+        "/api/health/browser-bridge" => Some("health:/api/health/browser-bridge"),
+        _ => Some("health:/api/health/features"),
+    };
     vec![
         (route("GET", "/health", None), get(native::health)),
+        (
+            route("GET", "/api/health", health("/api/health")),
+            get(routes::health::basic),
+        ),
+        // Elysia's `/health` prefix with route `/` also answers the trailing slash.
+        (
+            route("GET", "/api/health/", health("/api/health")),
+            get(routes::health::basic),
+        ),
+        (
+            route("GET", "/api/health/live", health("/api/health/live")),
+            get(routes::health::live),
+        ),
+        (
+            route("GET", "/api/health/ready", health("/api/health/ready")),
+            get(routes::health::ready),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/database",
+                health("/api/health/database"),
+            ),
+            get(routes::health::database),
+        ),
+        (
+            route("GET", "/api/health/storage", health("/api/health/storage")),
+            get(routes::health::storage),
+        ),
+        (
+            route("GET", "/api/health/time", health("/api/health/time")),
+            get(routes::health::time),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/browser-bridge",
+                health("/api/health/browser-bridge"),
+            ),
+            get(routes::health::browser_bridge),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/features",
+                health("/api/health/features"),
+            ),
+            get(routes::health::features),
+        ),
         (route("GET", "/metrics", None), get(native::metrics)),
         (
             route("GET", "/api/notifications", notifications),

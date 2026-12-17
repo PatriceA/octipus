@@ -21,6 +21,7 @@ pub(crate) mod devices;
 pub(crate) mod evaluations;
 pub(crate) mod gateway_routes;
 pub(crate) mod graph;
+pub(crate) mod health;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod node_body;

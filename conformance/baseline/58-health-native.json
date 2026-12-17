@@ -1,0 +1,1027 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health",
+   "request": null,
+   "response": {
+    "status": "ok",
+    "timestamp": "<time>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/",
+   "request": null,
+   "response": {
+    "status": "ok",
+    "timestamp": "<time>"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/live",
+   "request": null,
+   "response": {
+    "live": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/ready",
+   "request": null,
+   "response": {
+    "ready": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/database",
+   "request": null,
+   "response": {
+    "latency": "<num>",
+    "service": "database",
+    "status": "healthy"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/storage",
+   "request": null,
+   "response": {
+    "latency": "<num>",
+    "service": "storage",
+    "status": "healthy"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/time",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/browser-bridge",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/detailed",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/features",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/models",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/channels",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/time",
+   "request": null,
+   "response": {
+    "serverTime": "<time>",
+    "timezone": "UTC",
+    "utcOffset": 0
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/browser-bridge",
+   "request": null,
+   "response": {
+    "connected": false
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/detailed",
+   "request": null,
+   "response": {
+    "status": "ok",
+    "version": "0.8.0"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/features",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/models",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/channels",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/browser-bridge",
+   "request": null,
+   "response": {
+    "connected": false
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/time",
+   "request": null,
+   "response": {
+    "serverTime": "<time>",
+    "timezone": "UTC",
+    "utcOffset": 0
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/health/features",
+   "request": null,
+   "response": {
+    "features": [
+     {
+      "configured": false,
+      "help": "The base chat brain — every message that is not delegated runs on your default model. The only thing Octipus requires.",
+      "hint": "Add a model and set it as the default",
+      "key": "chat",
+      "model": null,
+      "name": "Chat",
+      "required": true,
+      "topic": "general"
+     },
+     {
+      "configured": true,
+      "help": "Implementation, architecture, debugging and review work. Workers on this lane fail loud while it is unbound.",
+      "key": "build",
+      "model": "custom-openai fake-model",
+      "name": "Build",
+      "required": false,
+      "topic": "build"
+     },
+     {
+      "configured": true,
+      "help": "Chat, lookups, summaries, drafting: high volume, low stakes.",
+      "key": "everyday",
+      "model": "custom-openai fake-model",
+      "name": "Everyday",
+      "required": false,
+      "topic": "everyday"
+     },
+     {
+      "configured": true,
+      "help": "Review and QA — best a different model from the one that did the work. Unbound: falls back to build.",
+      "key": "verify",
+      "model": "custom-openai fake-model",
+      "name": "Verify",
+      "required": false,
+      "topic": "verify"
+     },
+     {
+      "configured": true,
+      "help": "Investigation and deep research — the highest-token work. Research fails loud if this is unbound.",
+      "key": "research",
+      "model": "custom-openai fake-model",
+      "name": "Research",
+      "required": false,
+      "topic": "research"
+     },
+     {
+      "configured": true,
+      "help": "Memory extraction, knowledge-base review, evaluation, chunk summaries, tool-call translation. Without it these features are skipped.",
+      "key": "background",
+      "model": "custom-openai fake-model",
+      "name": "Background tasks",
+      "required": false,
+      "topic": "background"
+     },
+     {
+      "configured": false,
+      "help": "Knowledge-base indexing, semantic search and memory. Without one these features are off (not broken); content saved meanwhile is indexed once one is added.",
+      "hint": "Assign an embedding model to the 'embedding' topic",
+      "key": "embedding",
+      "model": null,
+      "name": "Search & memory (embeddings)",
+      "required": false,
+      "topic": "embedding"
+     },
+     {
+      "configured": false,
+      "help": "A model that reads images itself gets them directly. This row shows what reads images for models that cannot: the Vision lane, else the default model if it reads images.",
+      "hint": "Use a default model that reads images, or assign one to the 'vision' topic",
+      "key": "vision",
+      "model": null,
+      "name": "Reading images",
+      "required": false,
+      "topic": "vision"
+     },
+     {
+      "configured": false,
+      "help": "Extracts text from scanned PDFs and images: the OCR lane, else Vision, else the default model if it reads images.",
+      "hint": "Assign an OCR model (e.g. DeepSeek-OCR, GLM-OCR) to the 'ocr' topic",
+      "key": "ocr",
+      "model": null,
+      "name": "Scanned documents (OCR)",
+      "required": false,
+      "topic": "ocr"
+     },
+     {
+      "configured": false,
+      "help": "Creates and edits images (generate_image). Without it the tool is not offered.",
+      "hint": "Assign an image model to the 'image_generation' topic",
+      "key": "image_generation",
+      "model": null,
+      "name": "Image generation",
+      "required": false,
+      "topic": "image_generation"
+     },
+     {
+      "configured": false,
+      "help": "Voice notes, the microphone, phone calls and transcribe_audio. Without it voice input is off.",
+      "hint": "Add a speech-to-text engine under Settings → Voice",
+      "key": "transcription",
+      "model": null,
+      "name": "Speech to text",
+      "required": false,
+      "topic": "transcription"
+     },
+     {
+      "configured": false,
+      "help": "Spoken replies, phone calls and speak. Without it spoken output is off.",
+      "hint": "Add a text-to-speech engine under Settings → Voice",
+      "key": "speech",
+      "model": null,
+      "name": "Text to speech",
+      "required": false,
+      "topic": "speech"
+     }
+    ]
+   },
+   "status": 200
+  }
+ ],
+ "provider": [],
+ "scenario": "health-native",
+ "tests": [
+  {
+   "error": null,
+   "name": "anonymous: /health",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/live",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/ready",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/database",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/storage",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/time",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/browser-bridge",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/detailed",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/features",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/models",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "anonymous: /health/channels",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: /health/time",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: /health/browser-bridge",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: /health/detailed is the reduced answer",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: /health/features",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: /health/models",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "bob: /health/channels",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "admin: /health/browser-bridge without an extension",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "admin: /health/time",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "admin: /health/features lists every feature row",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "api_tokens": {
+   "count": 1,
+   "sha": "2d887954948e1361"
+  },
+  "artifact_agent_refresh": {
+   "count": 1,
+   "sha": "82c6837b1378460e"
+  },
+  "artifact_data_snapshots": {
+   "count": 5,
+   "sha": "786b9f7c45fae13d"
+  },
+  "artifact_data_sources": {
+   "count": 20,
+   "sha": "8049da8689bf307a"
+  },
+  "artifact_exports": {
+   "count": 6,
+   "sha": "2bced0a445007229"
+  },
+  "artifact_share_links": {
+   "count": 1,
+   "sha": "92e0cb2fb1f3e85f"
+  },
+  "artifact_transforms": {
+   "count": 12,
+   "sha": "231eb119b1cd31e8"
+  },
+  "artifact_versions": {
+   "count": 10,
+   "sha": "764aa661a1668661"
+  },
+  "artifact_widgets": {
+   "count": 13,
+   "sha": "d76308d4cf891f85"
+  },
+  "artifacts": {
+   "count": 8,
+   "sha": "e53b44ade6e942fc"
+  },
+  "audit_log": {
+   "count": 1495,
+   "sha": "6bda3361a9d89f80"
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "8fd2d9533402e326"
+  },
+  "case_links": {
+   "count": 2,
+   "sha": "474c8e8f3b6fddc1"
+  },
+  "cases": {
+   "count": 4,
+   "sha": "940ed59acd554db5"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "93646c8144dbfe01"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 2,
+   "sha": "9a2b207a4b14db49"
+  },
+  "companion_goals": {
+   "count": 1,
+   "sha": "dc7e3071614a4263"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 1,
+   "sha": "544ab41512c6799e"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 3,
+   "sha": "128ed1f1a3c4f82e"
+  },
+  "context_hooks": {
+   "count": 1,
+   "sha": "2edf4fa25cce996b"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 1,
+   "sha": "d258d51f8e7d3c29"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 1,
+   "sha": "9d55698eab822f5e"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 3,
+   "sha": "9fbf7b8127bf3991"
+  },
+  "impersonation_sessions": {
+   "count": 1,
+   "sha": "a083f118b4d4391b"
+  },
+  "index_backlog": {
+   "count": 3,
+   "sha": "85f647acd3a03d47"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 1,
+   "sha": "ce6c710e5f800a9d"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 2,
+   "sha": "bdfd8e824f757084"
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "e90b18c7087cd771"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 2,
+   "sha": "4aa37238f166ccac"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 2,
+   "sha": "5451b58eaa1b1ad0"
+  },
+  "org_members": {
+   "count": 3,
+   "sha": "5a449f8f93c08e7f"
+  },
+  "org_sso_config": {
+   "count": 1,
+   "sha": "e2979095b15a1f6d"
+  },
+  "organizations": {
+   "count": 2,
+   "sha": "87c650c7972db398"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 3,
+   "sha": "433c866baadf07c9"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "52e05637235e10fa"
+  },
+  "pipelines": {
+   "count": 2,
+   "sha": "299fd0e60fc9a10f"
+  },
+  "plan_items": {
+   "count": 2,
+   "sha": "53905806c537d1e8"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 1,
+   "sha": "c5f7265fe32dac0f"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 1,
+   "sha": "57c51569a3169d8a"
+  },
+  "records": {
+   "count": 3,
+   "sha": "28b0188ef696e5ef"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "933b63288b011b7d"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 1,
+   "sha": "b24f42fa86217096"
+  },
+  "room_modes": {
+   "count": 1,
+   "sha": "16e709589844b4c2"
+  },
+  "room_reads": {
+   "count": 2,
+   "sha": "20d3711c68885b75"
+  },
+  "run_events": {
+   "count": 3,
+   "sha": "afe0ac73ee70283c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 5,
+   "sha": "603882639c420507"
+  },
+  "settings": {
+   "count": 26,
+   "sha": "0661c4eb39e7005a"
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "7091d24ddfb90d41"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "b5eb26997cbae1fe"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 2,
+   "sha": "601b9e1a2dbe74a0"
+  },
+  "spend_budgets": {
+   "count": 1,
+   "sha": "6fb7a5929a40b33f"
+  },
+  "swarm_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 2,
+   "sha": "ae76d517b6f3e84b"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 1,
+   "sha": "66f90af18f6d2389"
+  },
+  "trajectory_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 5,
+   "sha": "c54d24b9d47f0f84"
+  },
+  "vault": {
+   "count": 5,
+   "sha": "ad5f3c31f1239a6f"
+  },
+  "verification_evidence": {
+   "count": 2,
+   "sha": "2e0800fa4569954c"
+  },
+  "workspace_invites": {
+   "count": 2,
+   "sha": "8e525b23dc5df427"
+  },
+  "workspace_members": {
+   "count": 4,
+   "sha": "ef8ff17fea660339"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 6,
+   "sha": "50cea8458007b4fb"
+  }
+ }
+}
