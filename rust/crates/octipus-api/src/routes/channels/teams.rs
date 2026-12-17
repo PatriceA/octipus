@@ -22,12 +22,13 @@
 //! channel tokens are accepted), and only RS256 is accepted (Bot Framework
 //! signs with it). A body that is not JSON is the 500 of a failed turn.
 //!
-//! Not ported (row f3d28736): group chats and team channels
-//! (`toGroupInbound` → `handleGroupMessage`, reactions as group feedback,
-//! the private 1:1 hints via `createConversation`) need the group-channel
-//! handler, which has no Rust port yet; such activities are ignored, as an
-//! unenrolled group is. Attachments in and out need the shared inbound
-//! media path (`Inbound` / `Outbound` carry text only).
+//! Group chats and team channels follow the group-channel rules ([`group`]),
+//! and reactions on bot replies there are group feedback.
+//!
+//! Not ported (row f3d28736): a private hint opens no new 1:1 chat
+//! (`createConversationAsync`); it goes to a stored 1:1 chat, else in place.
+//! Attachments in and out need the shared inbound media path (`Inbound` /
+//! `Outbound` carry text only).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -46,6 +47,9 @@ use sqlx::PgPool;
 use super::inbound::{self, Inbound};
 use super::registry::{Channel, Outbound};
 use crate::AppState;
+
+#[path = "teams_group.rs"]
+mod group;
 
 const CONVREF_PREFIX: &str = "teams:convref:";
 const OPENID: &str = "https://login.botframework.com/v1/.well-known/openidconfiguration";
@@ -221,6 +225,8 @@ pub(crate) struct Teams {
     token: tokio::sync::Mutex<Option<(Instant, String)>>,
     state: Weak<AppState>,
     me: Weak<Self>,
+    /// Display names of the users seen in group chats (`accounts`).
+    names: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl Teams {
@@ -251,7 +257,44 @@ impl Teams {
             keys: tokio::sync::Mutex::default(),
             token: tokio::sync::Mutex::default(),
             state,
+            names: std::sync::Mutex::default(),
         })
+    }
+
+    fn name_of(&self, user: &str) -> Option<String> {
+        self.names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(user)
+            .cloned()
+    }
+
+    fn remember_name(&self, user: &str, name: &str) {
+        let mut names = self
+            .names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // ponytail: Node evicts the oldest past 5 000 (LRU); a full reset bounds it.
+        if names.len() >= 5_000 && !names.contains_key(user) {
+            names.clear();
+        }
+        names.insert(user.to_owned(), name.to_owned());
+    }
+
+    /// `sendDirect`: a message in one of the user's stored 1:1 chats.
+    async fn send_direct(&self, user: &str, text: &str) -> bool {
+        for conv in personal_conversations_for(user) {
+            let out = Outbound {
+                content: text.into(),
+                thread_id: None,
+                reply_to: None,
+            };
+            match self.send(&conv, &out).await {
+                Ok(_) => return true,
+                Err(err) => tracing::warn!(%err, conversation = %conv, "Teams 1:1 message failed"),
+            }
+        }
+        false
     }
 
     async fn get_json(&self, url: &str) -> Result<Value, String> {
@@ -523,7 +566,10 @@ impl Teams {
                 }
                 Ok(())
             }
-            // ponytail: reactions are group feedback (row f3d28736); a 1:1 reaction is ignored by Node too.
+            Some("messageReaction") => {
+                tokio::spawn(group::reaction(self, state, activity.clone()));
+                Ok(())
+            }
             other => {
                 tracing::debug!(r#type = ?other, "Unhandled Teams activity type");
                 Ok(())
@@ -539,11 +585,14 @@ impl Teams {
         activity: &Value,
         reference: &Value,
     ) -> Result<(), String> {
+        // Group chats and team channels follow the group-channel rules:
+        // silent unless enrolled and addressed. Only 1:1 chats go on below.
         if kind_of(activity) != "personal" {
-            // ponytail: group chats and channels go to the group-channel handler (row f3d28736); silent here.
-            tracing::debug!(
-                "Teams group message ignored: the group-channel handler is not native yet"
-            );
+            tokio::spawn(group::handle(
+                Arc::clone(self),
+                Arc::clone(state),
+                activity.clone(),
+            ));
             return Ok(());
         }
         let s = |p: &str| {

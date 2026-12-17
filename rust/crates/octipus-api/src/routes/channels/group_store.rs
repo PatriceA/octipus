@@ -566,6 +566,115 @@ pub(crate) async fn bridged_room_of(
     .await
 }
 
+/// `SpaceError` and friends as one line of text.
+pub(crate) fn refusal_text(r: Refusal) -> String {
+    match r {
+        Refusal::Space(_, message) => message,
+        Refusal::Reply(reply) => reply
+            .body()
+            .get("error")
+            .and_then(Value::as_str)
+            .map_or_else(|| reply.body().to_string(), str::to_owned),
+        Refusal::Fail(f) => format!("{f:?}"),
+    }
+}
+
+/// `resolveBridgedRoom`: the thread's room in the space the channel is bound
+/// to, created (open, by the channel's owner, audited) on the thread's first
+/// message. `title` names a thread's room after its first words.
+pub(crate) async fn resolve_bridged_room(
+    db: &PgPool,
+    group: &GroupChannel,
+    thread: &str,
+    title: Option<&str>,
+) -> Result<String, String> {
+    let ws = group
+        .workspace_id
+        .as_deref()
+        .ok_or("resolveBridgedRoom: the channel is not bound to a space")?;
+    let e = |e: sqlx::Error| e.to_string();
+    let mut c = db.acquire().await.map_err(e)?;
+    if let Some(room) = bridged_room_of(&mut c, &group.id, thread)
+        .await
+        .map_err(e)?
+    {
+        return Ok(room);
+    }
+    let place = group.label.as_deref().unwrap_or(&group.channel_id);
+    let room_title: String = match title.filter(|t| !t.is_empty() && thread != MAIN_THREAD) {
+        Some(t) => format!("{place} · {t}"),
+        None => place.to_owned(),
+    }
+    .chars()
+    .take(120)
+    .collect();
+    let mut tx = db.begin().await.map_err(e)?;
+    // Held to the commit: an unbinding (which locks the row for update) waits.
+    let current: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT workspace_id::text FROM group_channels WHERE id = $1::uuid FOR SHARE",
+    )
+    .bind(&group.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(e)?;
+    if current.flatten().as_deref() != Some(ws) {
+        return Err("This channel is no longer bound to that space".into());
+    }
+    // A mapping of the thread to a room of another space is a leftover: it goes.
+    sqlx::query(
+        "DELETE FROM group_channel_rooms r WHERE r.group_channel_id = $1::uuid AND r.thread_id = $2
+           AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = r.session_id AND s.workspace_id = $3::uuid)",
+    )
+    .bind(&group.id)
+    .bind(thread)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await
+    .map_err(e)?;
+    let room = crate::routes::rooms::create_room_in_tx(
+        &mut tx,
+        ws,
+        &group.owner_user_id,
+        &room_title,
+        "space",
+        &[],
+    )
+    .await
+    .map_err(refusal_text)?;
+    let mapped: Option<String> = sqlx::query_scalar(
+        "INSERT INTO group_channel_rooms (group_channel_id, thread_id, session_id)
+         VALUES ($1::uuid, $2, $3::uuid) ON CONFLICT DO NOTHING RETURNING session_id::text",
+    )
+    .bind(&group.id)
+    .bind(thread)
+    .bind(&room)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(e)?;
+    if mapped.is_none() {
+        // Another message of the thread created its room first: drop ours.
+        drop(tx);
+        return bridged_room_of(&mut c, &group.id, thread)
+            .await
+            .map_err(e)?
+            .ok_or_else(|| "resolveBridgedRoom: the thread's room vanished".to_owned());
+    }
+    spaces::audit(
+        &mut tx,
+        &group.owner_user_id,
+        "space_content_changed",
+        ws,
+        Some(("room", &room)),
+        json!({ "created": true, "title": room_title, "visibility": "space",
+            "groupChannelId": group.id, "threadId": thread }),
+    )
+    .await
+    .map_err(refusal_text)?;
+    tx.commit().await.map_err(e)?;
+    forget_thread(&group.id, thread);
+    Ok(room)
+}
+
 /// `isGroupThreadActive`: some member talked to the bot in this thread (or,
 /// bound, it has a room). "No" is cached 30 s, "yes" 10 min.
 pub(crate) async fn is_thread_active(db: &PgPool, group: &str, thread: &str) -> Res<bool> {
