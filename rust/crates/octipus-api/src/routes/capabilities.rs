@@ -83,22 +83,27 @@ fn mcp_executable(exe: Option<&std::path::Path>, path: &str) -> Option<PathBuf> 
     sibling.or_else(|| super::health_checker::resolve_executable("octipus-mcp", path))
 }
 
+/// The `mcp` capability row for the executable [`native_mcp`] found.
+fn mcp_probe(found: Option<PathBuf>) -> Probe {
+    match found {
+        Some(path) => Probe {
+            available: true,
+            path: Some(path.to_string_lossy().into_owned()),
+            ..Probe::default()
+        },
+        None => Probe {
+            reason: Some(
+                "The native octipus-mcp executable is missing from this installation.".into(),
+            ),
+            ..Probe::default()
+        },
+    }
+}
+
 /// `STATIC_PROBES[id]`.
 async fn static_probe(id: &str) -> Probe {
     if id == "mcp" {
-        return match native_mcp() {
-            Some(path) => Probe {
-                available: true,
-                path: Some(path.to_string_lossy().into_owned()),
-                ..Probe::default()
-            },
-            None => Probe {
-                reason: Some(
-                    "The native octipus-mcp executable is missing from this installation.".into(),
-                ),
-                ..Probe::default()
-            },
-        };
+        return mcp_probe(native_mcp());
     }
     let endpoint = format!("{LOCAL_OLLAMA}/api/tags");
     match http_reachable(&endpoint, Duration::from_secs(2)).await {
@@ -522,7 +527,17 @@ mod tests {
         assert_eq!(mcp_executable(Some(&exe), path), Some(fallback));
         // The sibling of the running binary wins over `PATH`.
         let sibling = place(install.path());
-        assert_eq!(mcp_executable(Some(&exe), path), Some(sibling));
+        assert_eq!(mcp_executable(Some(&exe), path), Some(sibling.clone()));
+        // The row records that path, not Node's `mcp-server/dist/index.js`.
+        let row = mcp_probe(mcp_executable(Some(&exe), path));
+        assert!(row.available && !row.degraded && row.reason.is_none());
+        assert_eq!(row.path.as_deref(), sibling.to_str());
+        let missing = mcp_probe(None);
+        assert!(!missing.available && missing.path.is_none());
+        assert_eq!(
+            missing.reason.as_deref(),
+            Some("The native octipus-mcp executable is missing from this installation.")
+        );
     }
 
     #[test]
