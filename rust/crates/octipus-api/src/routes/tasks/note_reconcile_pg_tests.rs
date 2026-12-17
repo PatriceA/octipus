@@ -234,17 +234,17 @@ async fn marker_saves_capture_days_due_today_and_roles_are_native() {
         .collect();
     assert_eq!(titles, ["today"], "{body}");
 
-    // A role agent of a role the registry does not hold: the toggle's 500.
+    // Node rejects an unknown role before resolving or changing a pipeline template.
     let (status, body) = call(
         &app,
         "PUT",
         "/api/tasks/role-agents",
-        &json!({ "role": "plugin-role", "enabled": true }),
+        &json!({ "role": "plugin-role", "enabled": true, "pipelineTemplate": "missing" }),
     )
     .await;
     assert_eq!(
         (status, body),
-        (500, json!({ "error": "Could not update the role agent" }))
+        (400, json!({ "error": "Unknown role \"plugin-role\"" }))
     );
     let hooks: i64 = sqlx::query_scalar("SELECT count(*) FROM hooks")
         .fetch_one(&db)

@@ -988,6 +988,22 @@ pub(crate) async fn role_agents(
         }
         return Ok(Reply::ok(json!({ "role": role, "enabled": false })));
     }
+    let registry = match super::super::roles::registry(db).await {
+        Ok(registry) => registry,
+        Err(err) => {
+            tracing::error!(%err, user_id = user.id, role, "tasks: role registry lookup failed");
+            return Ok(toggle_failed());
+        }
+    };
+    if !registry
+        .iter()
+        .any(|entry| entry.loaded() && entry.role == role)
+    {
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("Unknown role \"{role}\"") }),
+        ));
+    }
     // `Some(None)`: the agent works its tasks itself; `None`: left as it is.
     let template = match template_ref {
         None => None,
@@ -1003,14 +1019,6 @@ pub(crate) async fn role_agents(
         },
     };
     let turned_on = async {
-        // `ROLE_CONFIGS`: the built-in roles and the operator roles loaded.
-        let known = super::super::roles::registry(db)
-            .await?
-            .into_iter()
-            .any(|e| e.loaded() && e.role == role);
-        if !known {
-            return Err(Failure::internal(format!("Unknown role \"{role}\"")));
-        }
         let hook = ensure_role_hook(db, &user.id, role).await?;
         if let Some(t) = &template {
             set_role_template(db, &user.id, role, t.as_deref()).await?;
