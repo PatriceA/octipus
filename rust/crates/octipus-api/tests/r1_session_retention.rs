@@ -235,6 +235,33 @@ async fn retention_fails_closed_on_unreadable_or_invalid_policy() {
     assert!(status(&pool, &old).await.is_some());
 }
 
+/// QA of fbf688b2: a settings snapshot loaded before an outage must not
+/// authorise deletion during it; the policy is read when deleting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retention_fails_closed_on_a_settings_outage_after_a_warm_snapshot() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed_user(&pool).await;
+    let st = state(&pool);
+    let first = session(&pool, "telegram", 400, false).await;
+    // Warm: the first sweep reads a valid policy (default 14) and deletes.
+    let (_, deleted) = cron::cleanup_sessions(&st, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(deleted, 1);
+    assert!(status(&pool, &first).await.is_none());
+
+    exec(&pool, "ALTER TABLE settings RENAME TO settings_unreadable").await;
+    let old = session(&pool, "telegram", 400, false).await;
+    let (_, deleted) = cron::cleanup_sessions(&st, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        deleted, 0,
+        "a warm snapshot must not delete during an outage"
+    );
+    assert!(status(&pool, &old).await.is_some());
+}
+
 /// Review of 761089f1: a pin committed while the sweep waits on the session
 /// row is honoured; the eligibility recheck and the delete share one lock.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

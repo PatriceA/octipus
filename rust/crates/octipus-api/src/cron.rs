@@ -332,11 +332,12 @@ pub async fn cleanup_sessions(
         crate::routes::sessions::sessions_removed(state, &archived);
     }
 
-    let Some(retention_days) = retention_days(
-        crate::routes::sessions::setting(state, "sessions.retentionDays")
-            .await
-            .as_ref(),
-    ) else {
+    // The policy is read from the database, not the settings snapshot: a
+    // warm snapshot outlives a settings outage, and deletion must not.
+    let Some(env) = state.native.as_ref().map(|n| n.settings().env()) else {
+        return Ok((archived.len(), 0));
+    };
+    let Some(retention_days) = stored_retention_days(db, env).await else {
         // Fail closed: an unreadable or invalid policy deletes nothing.
         tracing::warn!(
             "Session cleanup: sessions.retentionDays unavailable or invalid; no session deleted"
@@ -374,7 +375,17 @@ pub async fn cleanup_sessions(
                 .bind(&id)
                 .fetch_optional(&mut *tx)
                 .await?;
-            if still.is_none() || !crate::routes::sessions::delete_in(&mut tx, &id).await? {
+            if still.is_none() {
+                continue;
+            }
+            // The policy must still be readable and unchanged at delete time.
+            if stored_retention_days(&mut *tx, env).await != Some(retention_days) {
+                tracing::warn!(
+                    "Session cleanup: sessions.retentionDays changed or unreadable; sweep stopped"
+                );
+                break;
+            }
+            if !crate::routes::sessions::delete_in(&mut tx, &id).await? {
                 continue;
             }
             tx.commit().await?;
@@ -390,6 +401,22 @@ pub async fn cleanup_sessions(
         }
     }
     Ok((archived.len(), deleted))
+}
+
+/// `sessions.retentionDays` as stored now (row, else registry variable or
+/// default), validated by [`retention_days`]; `None` when the settings table
+/// cannot be read.
+async fn stored_retention_days<'e>(db: impl sqlx::PgExecutor<'e>, env: &Env) -> Option<i64> {
+    const KEY: &str = "sessions.retentionDays";
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT key, value, value_type FROM settings WHERE key = $1")
+            .bind(KEY)
+            .fetch_all(db)
+            .await
+            .map_err(|err| tracing::warn!(%err, "Session cleanup: settings unreadable"))
+            .ok()?;
+    let settings = crate::pipeline::settings::Settings::resolve(&rows, env);
+    retention_days(settings.service.get(KEY))
 }
 
 /// `sessions.retentionDays` as Node's config schema accepts it
