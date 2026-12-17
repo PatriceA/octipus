@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use axum::Extension;
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use octipus_models::local_engine::{EnginePaths, LocalEngine, manifest::local_embedding_model};
 use octipus_models::registry::ModelRegistry;
@@ -22,6 +22,19 @@ use sqlx::PgPool;
 use crate::AppState;
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::{Failure, Principal, Reply};
+
+pub(crate) fn is_public_probe(method: &Method, path: &str) -> bool {
+    *method == Method::GET
+        && matches!(
+            path,
+            "/api/health"
+                | "/api/health/"
+                | "/api/health/live"
+                | "/api/health/ready"
+                | "/api/health/database"
+                | "/api/health/storage"
+        )
+}
 
 /// `checkDbHealth` / `checkCacheHealth`: `Ok(latency ms)` or the error.
 async fn ping(db: &PgPool) -> Result<u128, sqlx::Error> {
@@ -328,4 +341,52 @@ pub(crate) async fn features(
         out.push(row);
     }
     Ok(Reply::ok(json!({ "features": out })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exact_public_get_probes_can_run_without_settings() {
+        assert!(is_public_probe(&Method::GET, "/api/health/ready"));
+        assert!(!is_public_probe(&Method::POST, "/api/health/ready"));
+        assert!(!is_public_probe(&Method::GET, "/api/health/ready-extra"));
+        for name in [
+            "features",
+            "time",
+            "browser-bridge",
+            "detailed",
+            "channels",
+            "models",
+        ] {
+            assert!(!is_public_probe(
+                &Method::GET,
+                &format!("/api/health/{name}")
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn bridge_health_tracks_the_extension_connection() {
+        let state =
+            Arc::new(AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        state.browser_bridge().register(1, tx, Map::new());
+
+        assert!(bridge_connected(&state).await);
+        state.browser_bridge().disconnect();
+        assert!(!bridge_connected(&state).await);
+    }
+
+    async fn bridge_connected(state: &Arc<AppState>) -> bool {
+        let response = browser_bridge(State(state.clone())).await.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 128)
+            .await
+            .unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()["connected"]
+            .as_bool()
+            .unwrap()
+    }
 }

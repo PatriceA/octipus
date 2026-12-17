@@ -129,9 +129,8 @@ fn plugin_package_and_host_groups_flip_together() {
     );
 }
 
-/// A front whose native routes have a database, on which nothing listens:
-/// front-only routes answer natively; `/api` routes have no settings
-/// snapshot and go to Node (`pipeline_pg.rs` checks them with a database).
+/// A front configured with an unreachable database. The routing test checks
+/// which requests can answer without a settings snapshot.
 #[allow(clippy::unwrap_used)] // test helper: a panic fails the test
 fn native_state() -> AppState {
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -144,7 +143,7 @@ fn native_state() -> AppState {
 }
 
 #[tokio::test]
-async fn router_serves_every_registered_route_natively() {
+async fn registered_routes_handle_missing_settings_snapshot() {
     // Nothing listens on port 1: a proxied request would be tagged `Proxied`.
     let app = router(Arc::new(native_state()));
     let table = native_route_table();
@@ -164,8 +163,19 @@ async fn router_serves_every_registered_route_natively() {
             .unwrap();
         // 405 means the path is routed but not for this method.
         assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
+        let public_probe = r.method == "GET"
+            && r.group.is_some_and(|group| group.starts_with("health:"))
+            && octipus_api::pipeline::guards::is_public_path(r.path);
         let want = if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
             assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
+            None
+        } else if public_probe {
+            let status = if r.path == "/api/health/ready" {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::OK
+            };
+            assert_eq!(res.status(), status, "{r:?}");
             None
         } else {
             r.group.map(|_| RouteKind::Proxied)

@@ -323,6 +323,21 @@ struct Facts {
     peer: Option<IpAddr>,
 }
 
+impl Facts {
+    fn from_request(req: &Request) -> Self {
+        Self {
+            method: req.method().clone(),
+            path: req.uri().path().to_owned(),
+            query: req.uri().query().map(str::to_owned),
+            headers: req.headers().clone(),
+            peer: req
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(a)| a.ip()),
+        }
+    }
+}
+
 /// The middleware around every native `/api` route.
 pub(crate) async fn node_pipeline(
     State((state, allow_proxy)): State<(Arc<AppState>, bool)>,
@@ -359,8 +374,22 @@ pub(crate) async fn node_pipeline(
         }
     };
     let started = Instant::now();
-    // No snapshot since start: Node answers from the settings it holds.
+    let facts = Facts::from_request(&req);
     let Some(settings) = native.settings.current().await else {
+        // Public probes must report liveness and readiness even when the
+        // database failed before the first settings snapshot could load.
+        if crate::routes::health::is_public_probe(&facts.method, &facts.path) {
+            let settings = Settings::resolve(&[], native.settings.env());
+            return after(
+                native,
+                &settings,
+                &facts,
+                Principal::ANONYMOUS,
+                vec![],
+                started,
+                next.run(req).await,
+            );
+        }
         return delegate(state, req, allow_proxy).await;
     };
     // The artifact host is configured: its routing rules are Node's.
@@ -392,16 +421,6 @@ pub(crate) async fn node_pipeline(
             return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
         }
     }
-    let facts = Facts {
-        method: req.method().clone(),
-        path: req.uri().path().to_owned(),
-        query: req.uri().query().map(str::to_owned),
-        headers: req.headers().clone(),
-        peer: req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(a)| a.ip()),
-    };
     let mut principal = Principal::ANONYMOUS;
     let mut extra: Vec<(HeaderName, String)> = vec![];
     let res = if guards::is_non_canonical_path(&facts.path) {
