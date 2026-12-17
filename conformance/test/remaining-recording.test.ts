@@ -16,7 +16,6 @@ interface Recording {
 }
 const GROUPS = ['records', 'cases', 'evaluations', 'eval', 'graph', 'digest', 'notifications',
   'heartbeat', 'webhooks', 'openai-compat', 'search', 'context-hooks', 'hooks', 'octipus-artifact-client.js'];
-const NATIVE = ['records', 'cases', 'evaluations', 'graph', 'notifications', 'context-hooks', 'octipus-artifact-client.js'];
 const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
 const contract = read('../../contract/openapi.json') as Json;
 const recording = read('../baseline/52-remaining-recording.json') as Recording;
@@ -55,13 +54,13 @@ describe('remaining route groups: recorded evidence and D13 boundaries', () => {
     }
   });
 
-  it('keeps D13 deferred groups proxied and registers only accepted native groups', () => {
+  it('registers every recorded group natively', () => {
     const registry = read('../../rust/crates/octipus-api/native-routes.json') as {
       groups: string[]; routes: { group: string | null }[];
     };
     for (const group of GROUPS) {
-      assert.equal(registry.groups.includes(group), NATIVE.includes(group), group);
-      assert.equal(registry.routes.some((r) => r.group === group), NATIVE.includes(group), group);
+      assert.ok(registry.groups.includes(group), group);
+      assert.ok(registry.routes.some((r) => r.group === group), group);
     }
   });
 

@@ -32,8 +32,8 @@ const baselineTraffic = () => observedFrom(fileURLToPath(new URL('../baseline/',
 const responses = (b: Recording, method: string, path: string, status: number) => b.http
   .filter((h) => h.method === method && h.path === path && h.status === status).map((h) => h.response);
 
-describe('models record-only evidence', () => {
-  it('covers all 50 operations from traffic with no failures and keeps groups proxied', () => {
+describe('models conformance evidence', () => {
+  it('covers all 50 operations from traffic with no failures and native registration', () => {
     const b = recording();
     assert.equal(b.scenario, 'models-recording');
     assert.equal(b.crash, null);
@@ -48,8 +48,8 @@ describe('models record-only evidence', () => {
     for (const [group, total] of Object.entries(counts)) {
       assert.deepEqual(groups[group], { total, covered: total });
       assert.deepEqual(report.groups[group], groups[group]);
-      assert.equal(native.groups.some((g) => g === group || g.startsWith(group + ':/')), false);
-      assert.equal(native.routes.some((r) => r.group === group), false);
+      assert.ok(native.groups.includes(group), group);
+      assert.ok(native.routes.some((r) => r.group === group), group);
     }
     assert.deepEqual(gate(baselineTraffic()), []);
   });
