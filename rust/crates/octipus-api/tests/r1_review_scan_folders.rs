@@ -2,11 +2,13 @@
 //! Only a completed claim lets a later sweep unlink the source; a fresh
 //! pending claim (another run filing it) leaves the file alone, a stale one
 //! (a run that crashed between claim and ingestion) is taken over and filed.
+//! A stale claim whose run did ingest the document but crashed before
+//! recording it adopts that document instead of filing the content twice.
 //!
 //! Deliberate deviation from Node (src/core/documents/scan-folders/sweep.ts:163),
 //! where any existing content row reads as "filed before" and the source is
 //! unlinked although nothing was ingested.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
 
 mod common;
 
@@ -96,6 +98,7 @@ async fn only_completed_claims_unlink_and_stale_pending_ones_are_taken_over() {
         ("stale.txt", "crashed before ingestion"),
         ("done.txt", "filed before"),
         ("new.txt", "never seen"),
+        ("orphan.txt", "ingested, then crashed"),
     ] {
         std::fs::write(dir.path().join(name), content).unwrap();
     }
@@ -103,6 +106,22 @@ async fn only_completed_claims_unlink_and_stale_pending_ones_are_taken_over() {
     claim(&pool, &folder, "crashed before ingestion", "1 hour", None).await;
     let earlier = "7a1f6d0e-1b2c-4d3e-8f40-5a6b7c8d9e0f";
     claim(&pool, &folder, "filed before", "1 hour", Some(earlier)).await;
+    claim(&pool, &folder, "ingested, then crashed", "1 hour", None).await;
+    let stored = docs.path().join("orphan-stored.txt");
+    std::fs::write(&stored, "ingested, then crashed").unwrap();
+    let orphan: String = sqlx::query_scalar(
+        "INSERT INTO documents (user_id, filename, original_name, mime_type, size, storage_path, status, metadata)
+         VALUES ($1, 'orphan-stored.txt', 'orphan.txt', 'text/plain', $2, $3, 'queued',
+                 jsonb_build_object('source', 'scan_folder', 'scanFolderId', $4::text, 'scanFolder', 'Inbox'))
+         RETURNING id::text",
+    )
+    .bind(ADMIN)
+    .bind(i32::try_from("ingested, then crashed".len()).unwrap())
+    .bind(stored.to_str().unwrap())
+    .bind(&folder)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     // The scan only takes files untouched for 30 s.
     tokio::time::sleep(Duration::from_secs(31)).await;
 
@@ -127,7 +146,7 @@ async fn only_completed_claims_unlink_and_stale_pending_ones_are_taken_over() {
     let body: Value =
         serde_json::from_slice(&to_bytes(reply.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["filed"], 2, "{body}");
+    assert_eq!(body["filed"], 3, "{body}");
     assert_eq!(body["failed"], 0, "{body}");
 
     let left = |n: &str| dir.path().join(n).exists();
@@ -138,13 +157,28 @@ async fn only_completed_claims_unlink_and_stale_pending_ones_are_taken_over() {
     );
     assert!(!left("done.txt"), "a completed claim unlinks");
     assert!(!left("new.txt"));
+    assert!(
+        !left("orphan.txt"),
+        "an adopted document unlinks its source"
+    );
 
     let documents: Vec<String> =
         sqlx::query_scalar("SELECT original_name FROM documents ORDER BY original_name")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(documents, ["new.txt", "stale.txt"]);
+    assert_eq!(
+        documents,
+        ["new.txt", "orphan.txt", "stale.txt"],
+        "the orphan is adopted, not filed twice"
+    );
+    let adopted: Option<String> =
+        sqlx::query_scalar("SELECT document_id::text FROM scan_folder_files WHERE key = $1")
+            .bind(key("ingested, then crashed"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(adopted.as_deref(), Some(orphan.as_str()));
     let pending: Option<Option<String>> =
         sqlx::query_scalar("SELECT document_id::text FROM scan_folder_files WHERE key = $1")
             .bind(key("pending elsewhere"))

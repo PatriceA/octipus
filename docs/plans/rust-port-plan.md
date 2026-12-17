@@ -12226,3 +12226,10 @@ The committed baseline and the Node reference are unchanged. No compare
 normalisation rule hides the differences, so a strict compare keeps
 reporting them. The local reference patch that would have changed Node was
 deleted unapplied.
+
+D-R1-4 (recorded in the R1 QA follow-up) is outside the recordings: channel
+unbind decodes `externalId` once, and Node decodes it a second time
+(`channel-bindings.ts:80`). It is pinned by
+`tests/r1_channel_unbind.rs::unbind_decodes_the_external_id_once` and is
+`octipus-known-issues.md` entry 80. No recording uses a `%` escape, so it adds
+no compare difference.

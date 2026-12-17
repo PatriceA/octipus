@@ -694,11 +694,15 @@ Pin graceful stop, cross-filesystem install, remove locking, error text and rege
 
 ## 74. OpenAI-compatible request transport and provider behavior
 
+**Status** Fixed in R1 (61804377). M3 was fixed in `35f4f113`; M4 and M5 are closed by the R1 QA follow-up, see `docs/handoffs/61804377.md`, "QA follow-up: N1 M2, M4 and M5 closed". `config.rateLimit` is never set by Node's runtime config, so provider defaults are parity. Cancellation is pinned before and after the first tokens by `openai_compat::tests::client_disconnect_aborts_a_silent_provider`. The known-issues gate has nothing left to change here.
+
 **R1 sources** N1 M3–M5, `67921d0e`.
 
 Commit `35f4f113` pins personal custom provider addresses and stops redirects. Continue with configured limits, the raw-provider routing matrix and cancellation coverage across phases of a silent stream. Compare `routes/openai_compat.rs` and `octipus-models` with `src/api/routes/openai-compat.ts`, provider routing and `src/models/providers/custom/base-custom-provider.ts`.
 
 ## 75. Scan-folder ingestion can outlive an incomplete claim
+
+**Status** Fixed in R1 (61804377). A stale claim taken over now adopts the orphan document its crashed run ingested (same folder, same size, same stored-content hash, no claim pointing at it) instead of filing the content again. Pinned by `tests/r1_review_scan_folders.rs::only_completed_claims_unlink_and_stale_pending_ones_are_taken_over`. The known-issues gate has nothing left to change here.
 
 **R1 sources** N1 M2, `67921d0e`.
 
@@ -746,3 +750,11 @@ The Node reference and the committed baseline stay unchanged, and no normalisati
   - The cumulative capability digest makes recordings 48 to 58 differ.
 
 The Node reference and the committed baseline stay unchanged, and no normalisation rule hides these differences; the strict compare keeps reporting them. Node is deleted in 6ab. Both deviations are listed in `docs/plans/rust-port-plan.md`, "Item #30 (R1 61804377): accepted conformance deviations".
+
+## 80. Channel unbind decodes `externalId` once; Node decodes twice
+
+**Status** Accepted deliberate deviation D-R1-4 (Node bug, not reproduced; coordinator rule of 17 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**R1 source** `677673fe` handoff, "Deviations".
+
+`DELETE /api/auth/channel-bindings/{channelType}/{externalId}` in `src/api/routes/channel-bindings.ts:80` runs `decodeURIComponent` on the value Elysia has already decoded. An external id that itself contains a `%` escape therefore unbinds a different chat: `a%41b`, sent as `a%2541b`, unbinds `aAb`. A bare `%` makes the second decode throw. `rust/crates/octipus-api/src/routes/auth_rest.rs` `unbind` uses the router's single decode and unbinds exactly the id the client sent. Pinned by `tests/r1_channel_unbind.rs::unbind_decodes_the_external_id_once`. No conformance recording exercises such an id, so the differential compare does not show the deviation.

@@ -871,6 +871,9 @@ const PENDING_STALE_MINUTES: i32 = 15;
 #[derive(Debug, PartialEq)]
 enum ContentClaim {
     Mine(String),
+    /// A stale pending claim: its run may have ingested the document and
+    /// crashed before recording it (see [`orphan_document`]).
+    TakenOver(String),
     Done,
     Pending,
 }
@@ -914,7 +917,7 @@ async fn claim_content(
             folder_id = folder,
             "scan folder: taking over a stale pending claim"
         );
-        return Ok(ContentClaim::Mine(row));
+        return Ok(ContentClaim::TakenOver(row));
     }
     let done: Option<bool> = sqlx::query_scalar(
         "SELECT document_id IS NOT NULL FROM scan_folder_files WHERE folder_id = $1::uuid AND key = $2",
@@ -928,6 +931,42 @@ async fn claim_content(
     } else {
         ContentClaim::Pending
     })
+}
+
+/// The document a crashed run ingested for this content but never recorded
+/// on its claim: same folder and size, stored bytes hashing to `key`, and no
+/// claim pointing at it. Adopting it keeps a retry from filing it twice.
+// ponytail: a run that crashed between the document row and its queue job
+// leaves the adopted document `queued`; the document's own retry covers it.
+async fn orphan_document(
+    db: &PgPool,
+    folder: &str,
+    key: &str,
+    size: usize,
+) -> Result<Option<String>, sqlx::Error> {
+    let candidates: Vec<(String, String)> = sqlx::query_as(
+        "SELECT d.id::text, d.storage_path FROM documents d
+          WHERE d.metadata->>'source' = 'scan_folder' AND d.metadata->>'scanFolderId' = $1
+            AND d.size = $2
+            AND NOT EXISTS (SELECT 1 FROM scan_folder_files f WHERE f.document_id = d.id)
+          ORDER BY d.created_at",
+    )
+    .bind(folder)
+    .bind(i32::try_from(size).unwrap_or(i32::MAX))
+    .fetch_all(db)
+    .await?;
+    for (id, path) in candidates {
+        match tokio::fs::read(&path).await {
+            Ok(bytes) if format!("sha256:{:x}", Sha256::digest(&bytes)) == key => {
+                return Ok(Some(id));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::debug!(%err, document_id = id, "scan folder: orphan candidate unreadable");
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// One settled file: read, claimed by its content, ingested, removed.
@@ -950,6 +989,31 @@ async fn file_one(
     .map_err(|e| e.to_string())?
     {
         ContentClaim::Mine(row) => claim.row = Some(row),
+        ContentClaim::TakenOver(row) => {
+            let orphan = orphan_document(c.db, &c.folder.id, &key, bytes.len())
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(doc_id) = orphan {
+                tracing::warn!(
+                    folder_id = c.folder.id,
+                    document_id = doc_id,
+                    "scan folder: adopting the document a crashed run ingested"
+                );
+                sqlx::query(
+                    "UPDATE scan_folder_files SET document_id = $2::uuid WHERE id = $1::uuid",
+                )
+                .bind(&row)
+                .bind(&doc_id)
+                .execute(c.db)
+                .await
+                .map_err(|e| e.to_string())?;
+                claim.row = Some(row);
+                claim.document = Some(doc_id);
+                remove_if_unchanged(path, dev, ino)?;
+                return Ok(true);
+            }
+            claim.row = Some(row);
+        }
         ContentClaim::Done => {}
         // Another run is filing it, or crashed less than
         // `PENDING_STALE_MINUTES` ago: the source stays until it is filed.
@@ -987,8 +1051,13 @@ async fn file_one(
         }
         filed = true;
     }
-    // Filed now or before (its document recorded): remove it if it still is
-    // the file read.
+    // Filed now or before (its document recorded).
+    remove_if_unchanged(path, dev, ino)?;
+    Ok(filed)
+}
+
+/// Removes the source if it still is the file read.
+fn remove_if_unchanged(path: &FsPath, dev: u64, ino: u64) -> Result<(), String> {
     if let Ok(now) = std::fs::symlink_metadata(path)
         && now.is_file()
         && now.dev() == dev
@@ -996,7 +1065,7 @@ async fn file_one(
     {
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
     }
-    Ok(filed)
+    Ok(())
 }
 
 /// `scanDueFolders`: the cron tick's sweep over enabled folders outside

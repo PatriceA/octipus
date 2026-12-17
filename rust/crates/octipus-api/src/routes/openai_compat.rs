@@ -14,8 +14,8 @@
 //! `Invalid body: <path> <message>` (the surface's own `onError`).
 //!
 //! Not ported here (each named, none handed to Node):
-//! - the router's thinking budget and `config.rateLimit` overrides (the
-//!   breaker and rate limiter run with their defaults);
+//! - the router's thinking budget. (`config.rateLimit` overrides need no
+//!   port: Node's runtime config never sets `rateLimit`, see `LIMITS`.)
 //! - spend budgets (`budgetErrorBody`, 429): `InstallHost` refuses nothing
 //!   here yet;
 //! - a raw id `getProvider` gives to `cli`, `vertex`, `voyage`, `local-audio`
@@ -518,8 +518,11 @@ fn max_tokens(n: f64) -> u32 {
 
 /// Node's process-wide `getCircuitBreakerRegistry()` / `getRateLimitManager()`
 /// for this surface's provider calls.
-// ponytail: owned here until the router has one shared pair (then AppState);
-// `config.rateLimit` overrides are not read, the provider defaults apply.
+// ponytail: owned here until the router has one shared pair (then AppState).
+// Provider defaults only, as in Node: `ProviderRouter` applies
+// `config.rateLimit` when set, but the runtime loader fills config from
+// `SETTINGS_REGISTRY` alone (no `rateLimit.*` key) and the settings API
+// refuses unknown keys, so it is never set.
 static BREAKERS: LazyLock<Arc<BreakerRegistry>> = LazyLock::new(Arc::default);
 static LIMITS: LazyLock<RateLimitManager> = LazyLock::new(RateLimitManager::default);
 
@@ -1408,9 +1411,16 @@ mod tests {
     }
 
     /// M5: a client that leaves while the provider is silent drops the
-    /// provider call at once (`openai-token-stream.ts` aborts on disconnect).
+    /// provider call at once (`openai-token-stream.ts` aborts on disconnect),
+    /// both before the first token and after some tokens went out.
     #[tokio::test]
     async fn client_disconnect_aborts_a_silent_provider() {
+        for tokens in [0_usize, 2] {
+            client_leaves_after(tokens).await;
+        }
+    }
+
+    async fn client_leaves_after(tokens: usize) {
         let (closed_tx, closed) = tokio::sync::oneshot::channel::<()>();
         let closed_tx = std::sync::Mutex::new(Some(closed_tx));
         let (url, _) = serve(move |_, mut sock| {
@@ -1418,6 +1428,14 @@ mod tests {
             tokio::spawn(async move {
                 let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n";
                 let _ = sock.write_all(head.as_bytes()).await;
+                for i in 0..tokens {
+                    let data = format!(
+                        "data: {{\"id\":\"x\",\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"t{i}\"}}}}]}}\n\n"
+                    );
+                    let _ = sock
+                        .write_all(format!("{:x}\r\n{data}\r\n", data.len()).as_bytes())
+                        .await;
+                }
                 let mut buf = [0_u8; 64];
                 // The provider stays silent; EOF means the caller let go.
                 while sock.read(&mut buf).await.is_ok_and(|n| n > 0) {}
@@ -1450,10 +1468,19 @@ mod tests {
             tx,
         ));
         assert!(rx.recv().await.is_some(), "the role frame");
+        for i in 0..tokens {
+            let frame = rx.recv().await.expect("a token frame");
+            assert!(
+                String::from_utf8_lossy(&frame).contains(&format!("t{i}")),
+                "token {i}"
+            );
+        }
         drop(rx);
         tokio::time::timeout(Duration::from_secs(5), closed)
             .await
-            .expect("the provider call outlived its client")
+            .unwrap_or_else(|_| {
+                panic!("the provider call outlived its client after {tokens} tokens")
+            })
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), pump)
             .await
