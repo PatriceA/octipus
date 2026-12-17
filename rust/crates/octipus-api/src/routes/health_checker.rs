@@ -439,6 +439,7 @@ impl<'a> Probes<'a> {
             "cli" => {
                 if self
                     .cli_executables()
+                    .await
                     .iter()
                     .any(|c| c["status"] == "healthy")
                 {
@@ -509,12 +510,14 @@ impl<'a> Probes<'a> {
     }
 
     /// `cliExecutableHealth()`.
-    pub(crate) fn cli_executables(&self) -> Vec<Value> {
-        let path = self
+    pub(crate) async fn cli_executables(&self) -> Vec<Value> {
+        let path = match self
             .setting("cliModels.path")
-            .map(str::to_owned)
-            .or_else(|| std::env::var("PATH").ok())
-            .unwrap_or_default();
+            .filter(|path| !path.is_empty())
+        {
+            Some(path) => path,
+            None => super::settings_host::default_server_path().await,
+        };
         [
             ("claude", "cliModels.claudeCode.binaryPath", "claude"),
             ("codex", "cliModels.codexCli.binaryPath", "codex"),
@@ -525,7 +528,7 @@ impl<'a> Probes<'a> {
         .into_iter()
         .map(|(name, key, default)| {
             let binary = self.setting(key).unwrap_or(default);
-            match resolve_executable(binary, &path) {
+            match resolve_executable(binary, path) {
                 Some(p) => json!({ "name": name, "status": "healthy", "path": p.to_string_lossy() }),
                 None => json!({ "name": name, "status": "unhealthy", "message": format!(
                     "CLI executable \"{binary}\" was not found or is not executable. Searched PATH={path}. Configure cliModels binaryPath and cliModels.path, then restart Octipus."
@@ -1081,7 +1084,7 @@ pub(crate) async fn detailed(
         "uptime": ms(STARTED.0),
         "startedAt": STARTED.1,
         "agents": { "total": agents.len(), "running": running },
-        "cliExecutables": probes.cli_executables(),
+        "cliExecutables": probes.cli_executables().await,
         "health": health,
     })))
 }
@@ -1108,6 +1111,14 @@ pub(crate) async fn models(
         })
         .collect();
     Ok(Reply::ok(json!({ "providers": rows })))
+}
+
+/// Populate the initial provider snapshot, as the Node gateway does at boot.
+pub(crate) async fn warm_provider_health(state: Arc<AppState>) {
+    let result = async { Probes::new(&state).await?.check_all_providers().await }.await;
+    if let Err(err) = result {
+        tracing::warn!(?err, "Initial provider health check failed");
+    }
 }
 
 /// `getSystemHealth()` (`GET /api/models/health`).

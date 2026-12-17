@@ -1085,59 +1085,53 @@ async fn discover_cli_runtimes(c: &Ctx<'_>) -> Result<Vec<Value>, Failure> {
         .collect())
 }
 
-/// `process.env.PATH` as `initializeCliExecutables` sets it at Node's boot:
-/// `cliModels.path` when set, else the login shell's PATH (`$SHELL -lc`,
-/// 3 s), else the server's, then `~/.local/bin` and `~/.npm-global/bin`.
-// ponytail: taken at the first request, not at boot; differs only when
-// `cliModels.path` changed in between. Moves to the ops CLI's startup in
-// Phase 5.
 async fn server_path(c: &Ctx<'_>) -> Result<String, Failure> {
-    static PATH: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
     let configured = c.get("cliModels.path").await?;
-    let configured = configured
-        .as_str()
-        .filter(|p| !p.is_empty())
-        .map(str::to_owned);
-    Ok(PATH
-        .get_or_init(|| async move {
-            if let Some(p) = configured {
-                return p;
+    match configured.as_str().filter(|path| !path.is_empty()) {
+        Some(path) => Ok(path.to_owned()),
+        None => Ok(default_server_path().await.to_owned()),
+    }
+}
+
+/// Node snapshots the login PATH and appends the standard user CLI directories.
+pub(super) async fn default_server_path() -> &'static str {
+    static PATH: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+    PATH.get_or_init(|| async {
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/bin/sh".into());
+        let run = tokio::process::Command::new(shell)
+            .args(["-lc", "printf \"\\nOCTIPUS_LOGIN_PATH=%s\\n\" \"$PATH\""])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let login = match tokio::time::timeout(std::time::Duration::from_secs(3), run).await {
+            Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find_map(|l| l.strip_prefix("OCTIPUS_LOGIN_PATH=").map(str::to_owned)),
+            _ => None,
+        };
+        let home = std::env::var("HOME").unwrap_or_default();
+        let base = login.unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
+        let mut out: Vec<String> = vec![];
+        for p in base
+            .split(':')
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .chain([
+                format!("{home}/.local/bin"),
+                format!("{home}/.npm-global/bin"),
+            ])
+        {
+            if !out.contains(&p) {
+                out.push(p);
             }
-            let shell = std::env::var("SHELL")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "/bin/sh".into());
-            let run = tokio::process::Command::new(shell)
-                .args(["-lc", "printf \"\\nOCTIPUS_LOGIN_PATH=%s\\n\" \"$PATH\""])
-                .stdin(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .output();
-            let login = match tokio::time::timeout(std::time::Duration::from_secs(3), run).await {
-                Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .find_map(|l| l.strip_prefix("OCTIPUS_LOGIN_PATH=").map(str::to_owned)),
-                _ => None,
-            };
-            let home = std::env::var("HOME").unwrap_or_default();
-            let base = login.unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
-            let mut out: Vec<String> = vec![];
-            for p in base
-                .split(':')
-                .filter(|p| !p.is_empty())
-                .map(str::to_owned)
-                .chain([
-                    format!("{home}/.local/bin"),
-                    format!("{home}/.npm-global/bin"),
-                ])
-            {
-                if !out.contains(&p) {
-                    out.push(p);
-                }
-            }
-            out.join(":")
-        })
-        .await
-        .clone())
+        }
+        out.join(":")
+    })
+    .await
+    .as_str()
 }
 
 /// `KUBECONFIG` entries, then `~/.kube/config`, first occurrence kept.

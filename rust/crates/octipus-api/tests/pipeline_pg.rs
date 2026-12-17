@@ -187,27 +187,27 @@ async fn dark_task_writes_coexist_with_space_and_room_routes() {
         (StatusCode::UNPROCESSABLE_ENTITY, None)
     );
 
-    // Enabling one mechanism cannot enable the other mechanism's routes.
+    // Routes omitted by the test switches get the native route-miss response.
     let (spaces_only, _) = dark_world(pool.clone(), &["spaces", "rooms", "gateway"]);
-    let proxied = spaces_only
+    let missing = spaces_only
         .call_json("POST", "/api/tasks/lists", &auth, &json!({ "name": "Off" }))
         .await;
     assert_eq!(
-        (proxied.0, proxied.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (missing.0, missing.1, missing.2),
+        (StatusCode::NOT_FOUND, json!({"error":"Not found"}), None)
     );
     let (tasks_only, _) = dark_world(pool, &["tasks", "gateway"]);
-    let proxied = tasks_only
+    let missing = tasks_only
         .call_json("POST", "/api/spaces", &auth, &json!({ "name": "Off" }))
         .await;
     assert_eq!(
-        (proxied.0, proxied.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (missing.0, missing.1, missing.2),
+        (StatusCode::NOT_FOUND, json!({"error":"Not found"}), None)
     );
-    let proxied = tasks_only.call("GET", &rooms_uri, &auth).await;
+    let missing = tasks_only.call("GET", &rooms_uri, &auth).await;
     assert_eq!(
-        (proxied.0, proxied.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (missing.0, missing.1, missing.2),
+        (StatusCode::NOT_FOUND, json!({"error":"Not found"}), None)
     );
     assert_eq!(
         w.scalar("SELECT count(*)::text FROM task_lists")
@@ -1774,14 +1774,9 @@ impl World {
         .unwrap();
     }
 
-    /// A write the front hands to Node (none listens: 502), as the client
-    /// that changed something through Node sees it.
-    async fn node_write(&self, method: &str, uri: &str) {
+    async fn refuse_anonymous(&self, method: &str, uri: &str) {
         let (status, _, kind, _) = self.call(method, uri, &[]).await;
-        assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-        );
+        assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
     }
 
     async fn scalar(&self, sql: &str) -> Option<String> {
@@ -2698,6 +2693,17 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
     w.session("kb-guest", BOB, 3_600_000, 0).await;
     let alice = [("authorization", "Bearer kb-alice")];
     let admin = [("authorization", "Bearer kb-admin")];
+    let (status, error, kind, _) = w.call("GET", "/api/knowledge?purpose=%00", &alice).await;
+    assert_eq!((status, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
+    let message = error["error"].as_str().unwrap();
+    assert!(
+        message.starts_with("Failed to list knowledge entries: Failed query: "),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("params: {ALICE},{WS_A}")),
+        "{message}"
+    );
     w.exec(&format!(
         r#"INSERT INTO embeddings (source_id, content, model, embedding, purpose, content_sha256, embedding_version,
                                  user_id, workspace_id, metadata, created_at)
@@ -3072,7 +3078,7 @@ async fn knowledge_capability_validation_and_native_errors() {
         .call("DELETE", &format!("/api/knowledge/{ALICE}"), &[])
         .await;
     assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
-    w.node_write("HEAD", "/api/knowledge").await;
+    w.refuse_anonymous("HEAD", "/api/knowledge").await;
     let shared = [
         ("authorization", "Bearer kb-alice"),
         ("x-octipus-workspace", SPACE),
@@ -3794,7 +3800,7 @@ async fn pipeline_and_notifications_against_postgres() {
     ))
     .await;
     // Bob's cap is cached from earlier requests; the admin route drops it.
-    w.node_write("PATCH", &format!("/api/admin/quotas/{BOB}"))
+    w.refuse_anonymous("PATCH", &format!("/api/admin/quotas/{BOB}"))
         .await;
     let bob = [("authorization", "Bearer tok-bob")];
     let (s, _, _, h) = w.call("GET", "/api/notifications", &bob).await;
@@ -3831,7 +3837,7 @@ async fn pipeline_and_notifications_against_postgres() {
     w.set_setting("multiuser.auditShadow", "false", "boolean", json!(false))
         .await;
     // Settings writes are native; any write Node answers settles the same way.
-    w.node_write("PUT", "/api/node-only-write").await;
+    w.refuse_anonymous("PUT", "/api/node-only-write").await;
     w.exec("DELETE FROM kv_store WHERE key LIKE 'ratecount:%'")
         .await;
     let before = w
@@ -4057,7 +4063,7 @@ async fn concurrent_requests_enforce_exact_quota_and_benchmark_native_reads() {
         "UPDATE user_quotas SET max_api_calls_per_minute = 0 WHERE user_id = '{ALICE}'"
     ))
     .await;
-    w.node_write("PATCH", &format!("/api/admin/quotas/{ALICE}"))
+    w.refuse_anonymous("PATCH", &format!("/api/admin/quotas/{ALICE}"))
         .await;
     let started = Instant::now();
     for _ in 0..20 {
@@ -4095,7 +4101,7 @@ async fn settings_and_quota_changes_follow_node_timing() {
 
     // A row written without the notification: Node never sees it.
     w.exec("INSERT INTO settings (key, value, value_type, category) VALUES ('api.rateLimitMax', '5', 'number', 'api')").await;
-    w.node_write("PATCH", &format!("/api/admin/quotas/{ALICE}"))
+    w.refuse_anonymous("PATCH", &format!("/api/admin/quotas/{ALICE}"))
         .await;
     let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
     assert_eq!(limit(&h), "600");
@@ -4104,10 +4110,10 @@ async fn settings_and_quota_changes_follow_node_timing() {
     // (Node's quotaCache does too) until the admin route or the TTL drops it.
     w.set_setting("api.rateLimitMax", "7", "number", json!(7))
         .await;
-    w.node_write("PUT", "/api/node-only-write").await;
+    w.refuse_anonymous("PUT", "/api/node-only-write").await;
     let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
     assert_eq!(limit(&h), "600");
-    w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+    w.refuse_anonymous("DELETE", &format!("/api/admin/quotas/{ALICE}"))
         .await;
     let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
     assert_eq!(limit(&h), "7");
@@ -4134,7 +4140,7 @@ async fn settings_and_quota_changes_follow_node_timing() {
         json!(["http://new.example"]),
     )
     .await;
-    w.node_write("PUT", "/api/node-only-write").await;
+    w.refuse_anonymous("PUT", "/api/node-only-write").await;
     clear_counts().await;
     let (_, _, _, h) = w
         .call("GET", "/api/notifications", &origin("http://new.example"))
@@ -4171,7 +4177,7 @@ async fn settings_and_quota_changes_follow_node_timing() {
     )
     .await
     .unwrap();
-    w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+    w.refuse_anonymous("DELETE", &format!("/api/admin/quotas/{ALICE}"))
         .await;
     let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
     assert_eq!(limit(&h), "600");
@@ -4188,7 +4194,7 @@ async fn settings_and_quota_changes_follow_node_timing() {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         clear_counts().await;
-        w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+        w.refuse_anonymous("DELETE", &format!("/api/admin/quotas/{ALICE}"))
             .await;
         let (_, _, _, h) = w
             .call("GET", "/api/notifications", &origin("http://new.example"))
@@ -4237,7 +4243,7 @@ async fn hot_settings_table_outage_keeps_snapshot_and_applies_notifications() {
     )
     .await
     .unwrap();
-    w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
+    w.refuse_anonymous("DELETE", &format!("/api/admin/quotas/{ALICE}"))
         .await;
     let (status, _, _, h) = w.call("GET", "/api/notifications", &headers).await;
     assert_eq!(status, StatusCode::OK);
@@ -4279,7 +4285,7 @@ async fn failed_quota_lookup_is_not_cached_and_recovers_on_next_request() {
 /// No settings snapshot since start (database unreachable): the request goes
 /// to Node, which answers from the settings it holds, instead of a 500.
 #[tokio::test]
-async fn unreadable_settings_since_start_hand_the_request_to_node() {
+async fn unreadable_settings_since_start_returns_native_unavailable() {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(500))
         .connect_lazy("postgres://x@127.0.0.1:1/x")
@@ -4287,10 +4293,7 @@ async fn unreadable_settings_since_start_hand_the_request_to_node() {
     let w = World::new(pool, &[]);
     for _ in 0..2 {
         let (status, _, kind, _) = w.call("GET", "/api/notifications", &[]).await;
-        assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-        );
+        assert_eq!((status, kind), (StatusCode::SERVICE_UNAVAILABLE, None));
     }
 }
 
@@ -4753,7 +4756,7 @@ async fn settings_notifications_obey_utf8_spill_boundary_and_read_your_write() {
 }
 
 #[tokio::test]
-async fn settings_rejections_and_delegated_batches_leave_no_partial_writes() {
+async fn settings_rejections_leave_no_partial_writes() {
     let (_pg, pool) = start().await;
     let w = World::new(pool.clone(), &[]);
     seed(&w).await;
@@ -4777,63 +4780,45 @@ async fn settings_rejections_and_delegated_batches_leave_no_partial_writes() {
         .scalar("SELECT count(*)::text FROM audit_log WHERE action = 'settings_changed'")
         .await;
 
-    for (headers, uri, body, delegated) in [
+    for (headers, uri, body) in [
         (
             &admin,
             "/api/settings/logging.level",
             json!({"value": "invalid"}),
-            false,
         ),
         (
             &admin,
             "/api/settings/sessions.retentionDays",
             json!({"value": 2.5}),
-            false,
         ),
         (
             &admin,
             "/api/settings/batch",
             json!({"settings": {"no.key": 1, "logging.level": "invalid"}}),
-            false,
         ),
         (
             &alice,
             "/api/settings/batch",
             json!({"settings": {"logging.level": "error"}}),
-            false,
         ),
-        (
-            &admin,
-            "/api/settings/batch",
-            json!({"settings": {}}),
-            false,
-        ),
+        (&admin, "/api/settings/batch", json!({"settings": {}})),
         (
             &admin,
             "/api/settings/batch",
             json!({"settings": {"logging.level": "invalid", "n8n.url": "example.invalid"}}),
-            false,
         ),
         (
             &admin,
             "/api/settings/batch",
             json!({"settings": {"logging.level": "invalid", "artifacts.host": "not a host"}}),
-            false,
         ),
     ] {
         let (status, result, kind) = w.call_json("PUT", uri, headers, &body).await;
-        if delegated {
-            assert_eq!(
-                (status, kind),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-            );
-        } else {
-            assert_eq!((status, kind), (StatusCode::OK, None), "{result}");
-            assert!(
-                result.get("error").is_some() || result["updated"] == json!([]),
-                "{result}"
-            );
-        }
+        assert_eq!((status, kind), (StatusCode::OK, None), "{result}");
+        assert!(
+            result.get("error").is_some() || result["updated"] == json!([]),
+            "{result}"
+        );
         let after = settings_rows(&pool).await;
         assert_eq!(after, before, "{uri}: {body}");
         assert_eq!(
@@ -5418,10 +5403,11 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
         (StatusCode::OK, vec!["bobs".to_owned()])
     );
 
-    // Node's: the space scope, writes, the note read, escaped paths, other bodies.
+    // The workspace header selects only the shared space's notes.
     let space = [alice[0], ("x-octipus-workspace", SPACE)];
-    let (_, _, kind, _) = w.call("GET", "/api/notes", &space).await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, body, kind, _) = w.call("GET", "/api/notes", &space).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(slugs(&body), ["space"]);
     // Personal writes and the note read are native, to-do markers, capture days and credential
     // templates too.
     let (status, body, kind) = w
@@ -5474,8 +5460,11 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     assert_eq!(body["backlinks"][0]["endpoint"]["slug"], "x", "{body}");
     assert_eq!(body["backlinks"][0]["endpoint"]["resolved"], true);
     assert_eq!(body["linkedTasks"], json!([]));
-    let (_, _, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, body, kind, _) = w.call("GET", "/api/notes/a%2Fb/revisions", &alice).await;
+    assert_eq!(
+        (status, body, kind),
+        (StatusCode::NOT_FOUND, json!({"error":"Not found"}), None)
+    );
     // A note owed to-do ticks (an embedding model configured or not: the
     // heal's save re-indexes natively since the C5 transfer, 29c7ff8e).
     w.exec(&format!(
@@ -5610,13 +5599,14 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
         .await;
     assert_eq!((status, kind), (StatusCode::OK, None));
     w.exec("DELETE FROM model_config WHERE name = 'emb'").await;
-    let (_, _, kind, _) = w.call("GET", "/api/notes?q=%ZZ", &alice).await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, body, kind, _) = w.call("GET", "/api/notes?q=%ZZ", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert!(slugs(&body).is_empty(), "{body}");
 }
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one isolated database, ordered boundary checks
-async fn notes_validation_archive_and_delegation_boundaries() {
+async fn notes_validation_archive_and_space_boundaries() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     seed(&w).await;
@@ -5655,8 +5645,8 @@ async fn notes_validation_archive_and_delegation_boundaries() {
             "{body}"
         );
     }
-    let (_, _, kind, _) = w.call("POST", "/api/notes/query", &alice).await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    let (status, _, kind, _) = w.call("POST", "/api/notes/query", &alice).await;
+    assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
 
     // Refused pin writes must preserve every note column, including updated_at.
     let snapshot_sql = "SELECT jsonb_agg(to_jsonb(n) ORDER BY id)::text FROM notes n";
@@ -5689,7 +5679,7 @@ async fn notes_validation_archive_and_delegation_boundaries() {
     );
     assert_eq!(w.scalar(snapshot_sql).await, before);
 
-    // Every registered notes route delegates when workspace resolution finds a space.
+    // Every registered notes route stays native when workspace resolution finds a space.
     let space = [alice[0], ("x-octipus-workspace", SPACE)];
     for route in native_route_table()
         .into_iter()
@@ -5702,7 +5692,7 @@ async fn notes_validation_archive_and_delegation_boundaries() {
             json!({})
         };
         let (_, _, kind) = w.call_json(route.method, &path, &space, &body).await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{} {path}", route.method);
+        assert_eq!(kind, None, "{} {path}", route.method);
     }
     assert_eq!(w.scalar(snapshot_sql).await, before);
 
@@ -6163,15 +6153,13 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         (StatusCode::OK, None, json!({"groups": []}))
     );
 
-    // Task writes stay Node's without the dark switch; reads are native.
-    let (_, _, kind) = w
+    // The test router has no task writes or role-agent listing without the switch.
+    let (status, _, kind) = w
         .call_json("POST", "/api/tasks", &alice, &json!({"title": "x"}))
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
-    // Product gap: GET role-agents is mounted only with the dark switch, so
-    // here `/api/tasks/{id}` answers 404 where Node lists the roles.
-    let (_, _, kind, _) = w.call("GET", "/api/tasks/role-agents", &alice).await;
-    assert_ne!(kind, Some(RouteKind::Proxied));
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
+    let (status, _, kind, _) = w.call("GET", "/api/tasks/role-agents", &alice).await;
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
     // A repeated key keeps the last value (`Object.fromEntries`).
     let (status, body, kind, _) = w
         .call("GET", "/api/tasks?status=open&status=done", &alice)
@@ -7437,7 +7425,7 @@ async fn audit_action_labels_are_read_once_not_per_denied_request() {
 }
 
 #[tokio::test]
-async fn audit_log_caps_real_rows_preserves_filter_precedence_and_proxies_other_methods() {
+async fn audit_log_caps_real_rows_preserves_filter_precedence_and_answers_method_misses() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     seed(&w).await;
@@ -7492,12 +7480,14 @@ async fn audit_log_caps_real_rows_preserves_filter_precedence_and_proxies_other_
     // The preflight is Node's CORS answer, served natively (D14).
     let (status, _, kind, _) = w.call("OPTIONS", "/api/admin/audit", &admin).await;
     assert_eq!((status, kind), (StatusCode::NO_CONTENT, None));
-    for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE"] {
+    let (status, _, kind, _) = w.call("HEAD", "/api/admin/audit", &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
         let (status, _, kind, _) = w.call(method, "/api/admin/audit", &admin).await;
         assert_eq!(
             (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{method} must remain delegated"
+            (StatusCode::NOT_FOUND, None),
+            "{method} must get the native miss"
         );
     }
     // Diagnostic only: fixed request count and isolated fixtures; no timing threshold.
@@ -8774,8 +8764,8 @@ async fn settings_percent_values_are_checked_natively() {
 /// Mounted aliases share personal removal, while other users retain access.
 /// A failed upstream reload must leave the front's cached snapshot intact.
 #[tokio::test]
-async fn mounted_skill_aliases_are_user_scoped_and_failed_reload_preserves_snapshot() {
-    let (home, _pg, w) = mounted_skill_world().await;
+async fn mounted_skill_aliases_are_user_scoped_and_unmounted_reload_preserves_snapshot() {
+    let (home, _pg, w) = mounted_skill_world(&[]).await;
     let canonical = "external:agents-user:qa-mounted:SKILL";
     let alias = "external:codex-user:.system:qa-mounted:SKILL";
     let alice = [("authorization", "Bearer mounted-alice")];
@@ -8844,10 +8834,7 @@ async fn mounted_skill_aliases_are_user_scoped_and_failed_reload_preserves_snaps
         std::fs::remove_file(home.path().join(location).join("SKILL.md")).unwrap();
     }
     let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((status, kind), (StatusCode::NOT_FOUND, None));
     let (status, body, _, _) = w.call("GET", &alias_path, &bob).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["name"], "QA mounted");
@@ -8883,24 +8870,10 @@ async fn mounted_skill_aliases_are_user_scoped_and_failed_reload_preserves_snaps
     assert_eq!(hidden.as_deref(), Some("2"));
 }
 
-/// Elysia serves `/api/skills/reload-mounted/` as the same route; after
-/// Node's 200 on that form the front must rescan too, or it keeps serving
-/// the old mounted file while Node shows the new one.
+/// A trailing slash on the reload route refreshes the same mounted snapshot.
 #[tokio::test]
 async fn slash_form_reload_refreshes_the_mounted_snapshot() {
-    // A stand-in Node that accepts every request.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let upstream = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        let ok = Router::new().fallback(|| async { axum::Json(json!({"reloaded": 1})) });
-        axum::serve(listener, ok).await.unwrap();
-    });
-    let (home, _pg, w) = mounted_skill_world().await;
-    let w = World::with_upstream(
-        w.pool,
-        &[("HOME", home.path().to_str().unwrap())],
-        &upstream,
-    );
+    let (home, _pg, w) = mounted_skill_world(&["skills"]).await;
     let admin = [("authorization", "Bearer mounted-admin")];
     let path = "/api/skills/external:agents-user:qa-mounted:SKILL";
     let (status, body, _, _) = w.call("GET", path, &admin).await;
@@ -8912,13 +8885,13 @@ async fn slash_form_reload_refreshes_the_mounted_snapshot() {
     )
     .unwrap();
     let (status, _, kind, _) = w.call("POST", "/api/skills/reload-mounted/", &admin).await;
-    assert_eq!((status, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    assert_eq!((status, kind), (StatusCode::OK, None));
     let (status, body, _, _) = w.call("GET", path, &admin).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["name"], "QA changed");
 }
 
-async fn mounted_skill_world() -> (tempfile::TempDir, Pg, World) {
+async fn mounted_skill_world(groups: &[&str]) -> (tempfile::TempDir, Pg, World) {
     let home = tempfile::tempdir().unwrap();
     for location in [
         ".agents/skills/qa-mounted",
@@ -8933,7 +8906,8 @@ async fn mounted_skill_world() -> (tempfile::TempDir, Pg, World) {
         .unwrap();
     }
     let (pg, pool) = start().await;
-    let w = World::new(pool, &[("HOME", home.path().to_str().unwrap())]);
+    let env = Env::from([("HOME".to_owned(), home.path().to_str().unwrap().to_owned())]);
+    let (w, _) = dark_world_env(pool, groups, env);
     seed(&w).await;
     for (token, user) in [
         ("mounted-alice", ALICE),
@@ -8946,32 +8920,8 @@ async fn mounted_skill_world() -> (tempfile::TempDir, Pg, World) {
 }
 
 #[tokio::test]
-async fn non_200_mounted_reload_preserves_snapshot_until_node_accepts() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU16, Ordering};
-
-    let status = Arc::new(AtomicU16::new(403));
-    let upstream_status = status.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let upstream = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let app = Router::new().fallback(move || {
-            let code = upstream_status.load(Ordering::SeqCst);
-            async move {
-                (
-                    StatusCode::from_u16(code).unwrap(),
-                    axum::Json(json!({"upstreamStatus": code})),
-                )
-            }
-        });
-        axum::serve(listener, app).await.unwrap();
-    });
-    let (home, _pg, w) = mounted_skill_world().await;
-    let w = World::with_upstream(
-        w.pool,
-        &[("HOME", home.path().to_str().unwrap())],
-        &upstream,
-    );
+async fn non_admin_reload_preserves_snapshot_until_admin_accepts() {
+    let (home, _pg, w) = mounted_skill_world(&["skills"]).await;
     let admin = [("authorization", "Bearer mounted-admin")];
     let path = "/api/skills/external:agents-user:qa-mounted:SKILL";
     let (code, body, _, _) = w.call("GET", path, &admin).await;
@@ -8983,44 +8933,25 @@ async fn non_200_mounted_reload_preserves_snapshot_until_node_accepts() {
     )
     .unwrap();
 
-    // A transport-successful response is insufficient: only Node's exact
-    // 200 acknowledges a completed reload. Exercise both loose path forms.
-    for code in [403, 500, 201] {
-        status.store(code, Ordering::SeqCst);
-        for reload in ["/api/skills/reload-mounted", "/api/skills/reload-mounted/"] {
-            let (actual, body, kind, _) = w.call("POST", reload, &admin).await;
-            assert_eq!(actual.as_u16(), code);
-            assert_eq!(kind, Some(RouteKind::Proxied));
-            assert_eq!(body["upstreamStatus"], code);
-            let (actual, body, _, _) = w.call("GET", path, &admin).await;
-            assert_eq!(actual, StatusCode::OK);
-            assert_eq!(body["name"], "QA mounted");
-        }
+    let alice = [("authorization", "Bearer mounted-alice")];
+    for reload in ["/api/skills/reload-mounted", "/api/skills/reload-mounted/"] {
+        let (actual, _, kind, _) = w.call("POST", reload, &alice).await;
+        assert_eq!((actual, kind), (StatusCode::FORBIDDEN, None));
+        let (actual, body, _, _) = w.call("GET", path, &admin).await;
+        assert_eq!(actual, StatusCode::OK);
+        assert_eq!(body["name"], "QA mounted");
     }
 
-    status.store(200, Ordering::SeqCst);
     let (code, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
-    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    assert_eq!((code, kind), (StatusCode::OK, None));
     let (code, body, _, _) = w.call("GET", path, &admin).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(body["name"], "QA accepted");
-    server.abort();
 }
 
 #[tokio::test]
 async fn mounted_reload_promotes_remaining_source_and_removes_old_alias() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let upstream = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let app = Router::new().fallback(|| async { axum::Json(json!({"reloaded": 1})) });
-        axum::serve(listener, app).await.unwrap();
-    });
-    let (home, _pg, w) = mounted_skill_world().await;
-    let w = World::with_upstream(
-        w.pool,
-        &[("HOME", home.path().to_str().unwrap())],
-        &upstream,
-    );
+    let (home, _pg, w) = mounted_skill_world(&["skills"]).await;
     let admin = [("authorization", "Bearer mounted-admin")];
     let canonical = "/api/skills/external:agents-user:qa-mounted:SKILL";
     let alias = "/api/skills/external:codex-user:.system:qa-mounted:SKILL";
@@ -9030,12 +8961,12 @@ async fn mounted_reload_promotes_remaining_source_and_removes_old_alias() {
     assert_eq!(body["sources"].as_array().unwrap().len(), 2);
 
     std::fs::remove_file(home.path().join(".agents/skills/qa-mounted/SKILL.md")).unwrap();
-    // Filesystem changes remain invisible until the successful Node reload.
+    // Filesystem changes remain invisible until the successful reload.
     let (code, body, _, _) = w.call("GET", canonical, &admin).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(body["sources"].as_array().unwrap().len(), 2);
     let (code, _, kind, _) = w.call("POST", "/api/skills/reload-mounted/", &admin).await;
-    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    assert_eq!((code, kind), (StatusCode::OK, None));
 
     let (code, body, kind, _) = w.call("GET", canonical, &admin).await;
     assert_eq!((code, kind), (StatusCode::NOT_FOUND, None), "{body}");
@@ -9043,23 +8974,11 @@ async fn mounted_reload_promotes_remaining_source_and_removes_old_alias() {
     assert_eq!((code, kind), (StatusCode::OK, None));
     assert_eq!(body["id"], "external:codex-user:.system:qa-mounted:SKILL");
     assert_eq!(body["sources"].as_array().unwrap().len(), 1);
-    server.abort();
 }
 
 #[tokio::test]
 async fn mounted_reload_accepts_empty_snapshot_and_rediscovers_returning_sources() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let upstream = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let app = Router::new().fallback(|| async { axum::Json(json!({"reloaded": 0})) });
-        axum::serve(listener, app).await.unwrap();
-    });
-    let (home, _pg, w) = mounted_skill_world().await;
-    let w = World::with_upstream(
-        w.pool,
-        &[("HOME", home.path().to_str().unwrap())],
-        &upstream,
-    );
+    let (home, _pg, w) = mounted_skill_world(&["skills"]).await;
     let admin = [("authorization", "Bearer mounted-admin")];
     let canonical = "/api/skills/external:agents-user:qa-mounted:SKILL";
     let alias = "/api/skills/external:codex-user:.system:qa-mounted:SKILL";
@@ -9083,8 +9002,8 @@ async fn mounted_reload_accepts_empty_snapshot_and_rediscovers_returning_sources
     assert_eq!(code, StatusCode::OK);
     assert_eq!(body["name"], "QA mounted");
     let (code, body, kind, _) = w.call("POST", "/api/skills/reload-mounted/", &admin).await;
-    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
-    assert_eq!(body, json!({"reloaded": 0}));
+    assert_eq!((code, kind), (StatusCode::OK, None));
+    assert_eq!(body, json!({"reloaded": true}));
     for path in [canonical, alias] {
         let (code, body, kind, _) = w.call("GET", path, &admin).await;
         assert_eq!((code, kind), (StatusCode::NOT_FOUND, None), "{body}");
@@ -9108,7 +9027,7 @@ async fn mounted_reload_accepts_empty_snapshot_and_rediscovers_returning_sources
         .unwrap();
     }
     let (code, _, kind, _) = w.call("POST", "/api/skills/reload-mounted", &admin).await;
-    assert_eq!((code, kind), (StatusCode::OK, Some(RouteKind::Proxied)));
+    assert_eq!((code, kind), (StatusCode::OK, None));
     for path in [canonical, alias] {
         let (code, body, kind, _) = w.call("GET", path, &admin).await;
         assert_eq!((code, kind), (StatusCode::OK, None), "{body}");
@@ -9116,7 +9035,6 @@ async fn mounted_reload_accepts_empty_snapshot_and_rediscovers_returning_sources
         assert_eq!(body["name"], "Returned");
         assert_eq!(body["sources"].as_array().unwrap().len(), 2);
     }
-    server.abort();
 }
 
 #[tokio::test]
@@ -10511,7 +10429,7 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
     );
     assert_eq!(told(take()), [changed(ALICE, SERIES)]);
 
-    // Without the switch every one of these writes is Node's.
+    // Without the switch the test router has no route for these writes.
     let (plain, _) = dark_world(pool, &[]);
     for (method, uri) in [
         ("POST", format!("/api/tasks/{T1}/comments")),
@@ -10531,11 +10449,7 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
                 &json!({ "body": "x", "name": "x", "newName": "y", "taskIds": [] }),
             )
             .await;
-        assert_eq!(
-            (s, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{method} {uri}"
-        );
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None), "{method} {uri}");
     }
 }
 
@@ -10765,11 +10679,7 @@ async fn dark_task_writes_8b_note_line_tick_and_role_turn_on() {
             "PATCH"
         };
         let (s, _, kind) = plain.call_json(method, &uri, &alice, &body).await;
-        assert_eq!(
-            (s, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{uri}"
-        );
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None), "{uri}");
     }
 }
 
@@ -11320,7 +11230,7 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
     .unwrap();
     assert_eq!(take(), [ch(made["task"]["id"].as_str().unwrap())]);
 
-    // Without the switch every one of these writes is Node's.
+    // Without the switch the test router has no route for these writes.
     let (plain, _) = dark_world(pool, &[]);
     for (method, uri) in [
         ("POST", "/api/tasks".to_owned()),
@@ -11337,11 +11247,7 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
                 &json!({ "title": "x", "role": "coding", "enabled": false, "noteId": NOTE }),
             )
             .await;
-        assert_eq!(
-            (s, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{method} {uri}"
-        );
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None), "{method} {uri}");
     }
 }
 
@@ -11544,7 +11450,7 @@ async fn dark_task_writes_8b_role_disable_is_idempotent_and_owner_scoped() {
 /// Node's.
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One isolated world walks every dark op and both switch states.
-async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_switch() {
+async fn dark_notes_space_only_ops_and_skill_reload_require_the_test_switch_to_be_mounted() {
     use std::sync::Mutex;
     const NOTE: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
     const MISSING: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
@@ -11642,7 +11548,7 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
             );
         }
     }
-    // A body that is not JSON is Node's.
+    // The native merge route treats a non-JSON empty body as missing.
     let (s, _, kind, _) = w
         .call(
             "POST",
@@ -11654,10 +11560,7 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
             ],
         )
         .await;
-    assert_eq!(
-        (s, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((s, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
     // `gateway` is dark too, so this front's live document hub serves
     // requests in a space: the personal note is not in it.
     for uri in &ops {
@@ -11761,11 +11664,7 @@ async fn dark_notes_space_only_ops_and_skill_reload_stay_with_node_without_the_s
             &alice
         };
         let (s, _, kind) = plain.call_json("POST", uri, who, &edit).await;
-        assert_eq!(
-            (s, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{uri}"
-        );
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None), "{uri}");
     }
 }
 
@@ -12729,7 +12628,7 @@ async fn dark_space_notes_live_documents_follow_node() {
         json!({"type": "doc.closed", "noteId": note, "reason": "archived"})
     );
 
-    // Without `gateway` (or without `notes`) every space note request is Node's.
+    // Without both test groups, these requests stay in Rust and no live hub is available.
     for groups in [&["spaces", "rooms", "gateway"][..], &["notes"][..]] {
         let (off, off_state) = dark_world(pool.clone(), groups);
         for (method, path) in [
@@ -12745,11 +12644,7 @@ async fn dark_space_notes_live_documents_follow_node() {
             ("DELETE", format!("/api/notes/{closed}")),
         ] {
             let r = off.call(method, &path, &space).await;
-            assert_eq!(
-                (r.0, r.2),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-                "{groups:?} {method} {path}"
-            );
+            assert_eq!(r.2, None, "{groups:?} {method} {path}");
         }
         let r = off
             .call_json(
@@ -12759,10 +12654,7 @@ async fn dark_space_notes_live_documents_follow_node() {
                 &json!({"base": "", "text": ""}),
             )
             .await;
-        assert_eq!(
-            (r.0, r.2),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-        );
+        assert_eq!(r.2, None);
         // No hub: no live documents in this front.
         assert!(
             off_state
@@ -13534,11 +13426,7 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
                 &json!({ "title": "x", "body": "x", "name": "x" }),
             )
             .await;
-        assert_eq!(
-            (s, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{method} {uri}"
-        );
+        assert_eq!((s, kind), (StatusCode::NOT_FOUND, None), "{method} {uri}");
     }
     drop(sockets);
     server.abort();
@@ -14078,15 +13966,12 @@ async fn dark_space_todos_from_note_marks_through_the_hub_or_links_when_suggesti
     );
     assert_eq!(stored().await, before);
 
-    // Node's hub owns the space's notes: Node answers, nothing is written.
-    let (_, node_front) = dark_world(pool.clone(), &["tasks"]);
-    let handed = call(node_front, ALICE, json!({ "noteId": NOTE, "lines": [1] }))
+    // Without a live hub the tool fails before writing any task.
+    let (_, no_hub) = dark_world(pool.clone(), &["tasks"]);
+    let result = call(no_hub, ALICE, json!({ "noteId": NOTE, "lines": [1] }))
         .await
         .unwrap();
-    assert!(
-        matches!(handed, Err(ToolError::NotExecuted(_))),
-        "{handed:?}"
-    );
+    assert!(matches!(result, Err(ToolError::Failed(_))), "{result:?}");
     assert_eq!(
         made().await,
         format!("call ann:open:{SPACE}:{anchor},filed:done:{SPACE}:-")

@@ -375,6 +375,10 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::skills::reload_mounted),
         ),
         (
+            in_group("POST", "/api/skills/reload-mounted/", "skills"),
+            post(routes::skills::reload_mounted),
+        ),
+        (
             route("POST", "/api/tasks/lists"),
             post(routes::tasks::create_list),
         ),
@@ -2125,6 +2129,9 @@ pub fn start_background(state: &Arc<AppState>) {
                 host.reconcile_pipelines().await;
             }
         });
+        tokio::spawn(routes::health_checker::warm_provider_health(Arc::clone(
+            state,
+        )));
         tokio::spawn(routes::mcp::start(Arc::clone(state)));
         tokio::spawn(routes::documents_worker::start(Arc::clone(state)));
         tokio::spawn(routes::channels::start(Arc::clone(state)));
