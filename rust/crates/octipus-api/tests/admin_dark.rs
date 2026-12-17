@@ -1328,9 +1328,7 @@ const GROUP: &str = "6a6a6a6a-0000-4000-8000-000000000001";
 /// The rest of admin.ts (ac4f80c9): quotas (and the front's rate-limit cap
 /// cache), spend budgets with their statuses, a user's workspaces, group
 /// channels (a bound channel's removal ends its space binding and takes its
-/// budget), notification destinations and impersonation (the started
-/// window hands the admin's next request to Node). Without the switch every
-/// op is Node's.
+/// budget), notification destinations and a native impersonation window.
 #[tokio::test]
 #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // One database: every remaining admin.ts op.
 async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_switch() {
@@ -1846,8 +1844,8 @@ async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_sw
     let (st, _) = call(&app, "GET", "/api/admin/impersonate", "root", None).await;
     assert_eq!(
         st,
-        StatusCode::BAD_GATEWAY,
-        "inside the window Node owns the identity swap"
+        StatusCode::FORBIDDEN,
+        "the actor's token has the non-admin target's privileges"
     );
     let logins: Vec<(String, String)> = sqlx::query_as(
         "SELECT user_id, details::text FROM audit_log WHERE resource_type = 'impersonation_session' ORDER BY created_at, id",
@@ -1860,16 +1858,38 @@ async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_sw
         [ADMIN, CAROL]
     );
     assert!(logins[0].1.contains(r#""reason": "check""#) && logins[0].1.contains("expiresAt"));
-    // An expired window is closed natively by stop.
-    exec(&pool, "UPDATE impersonation_sessions SET expires_at = now() - interval '1 minute' WHERE ended_at IS NULL").await;
-    let (_, list) = call(&app, "GET", "/api/admin/impersonate?limit=1", "root", None).await;
-    assert_eq!(list["sessions"].as_array().unwrap().len(), 1);
-    assert_eq!(list["sessions"][0]["ipAddress"], json!("127.0.0.1"));
     let (st, stopped) = call(&app, "POST", "/api/admin/impersonate/stop", "root", None).await;
     assert_eq!(
         (st, stopped["stopped"].clone()),
         (StatusCode::OK, json!(true))
     );
+    let audit = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let rows: Vec<(String, bool)> = sqlx::query_as(
+                "SELECT user_id, details ? 'mirroredFromTarget' FROM audit_log
+                 WHERE action = 'api_request' AND details->>'path' = '/api/admin/impersonate/stop'
+                   AND details->'impersonate'->>'actorUserId' = $1
+                   AND details->'impersonate'->>'targetUserId' = $2
+                 ORDER BY user_id",
+            )
+            .bind(ADMIN)
+            .bind(CAROL)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            if rows.len() == 2 {
+                break rows;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(audit, [(CAROL.to_owned(), false), (ADMIN.to_owned(), true)]);
+    let (st, list) = call(&app, "GET", "/api/admin/impersonate?limit=1", "root", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(list["sessions"][0]["ipAddress"], json!("127.0.0.1"));
     pool.close().await;
     drop(pg);
 }

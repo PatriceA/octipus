@@ -2420,24 +2420,36 @@ async fn remaining_evaluations_owner_admin_and_limit_boundaries() {
         let empty = w.call("GET", &format!("{list}?limit=0"), &alice).await;
         assert_eq!((empty.0, empty.2), (StatusCode::OK, None), "{}", empty.1);
         assert_eq!(empty.1["runs"], json!([]));
+        // Node: `parseInt` gives -1/NaN, which Drizzle drops (no LIMIT);
+        // a repeated key keeps the last value (`Object.fromEntries`).
         for suffix in ["?limit=-1", "?limit=1&limit=2", "?limit=x"] {
             let res = w.call("GET", &format!("{list}{suffix}"), &alice).await;
-            assert_eq!(
-                (res.0, res.2),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-            );
+            assert_eq!((res.0, res.2), (StatusCode::OK, None), "{suffix}");
+            assert_eq!(res.1["runs"][0]["id"], id, "{suffix}");
         }
     }
-    for (method, path) in [
-        ("GET", "/api/evaluations/status"),
-        ("POST", "/api/evaluations/eval/run"),
-        ("POST", "/api/evaluations/conformance/run"),
+    for (method, path, status, body) in [
+        (
+            "GET",
+            "/api/evaluations/status",
+            StatusCode::OK,
+            json!({"running": false, "job": null}),
+        ),
+        (
+            "POST",
+            "/api/evaluations/eval/run",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "Invalid request data"}),
+        ),
+        (
+            "POST",
+            "/api/evaluations/conformance/run",
+            StatusCode::BAD_REQUEST,
+            json!({"error": "No enabled models found to test"}),
+        ),
     ] {
         let res = w.call_json(method, path, &alice, &json!({})).await;
-        assert_eq!(
-            (res.0, res.2),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-        );
+        assert_eq!((res.0, res.2, res.1), (status, None, body), "{path}");
     }
     assert_eq!(
         w.scalar("SELECT count(*)::text FROM eval_runs")
@@ -2517,33 +2529,53 @@ async fn filesystem_execute_native_errors_and_proxy_boundaries() {
             .as_deref(),
         Some("1")
     );
-    // A dead upstream makes fallback observable without starting Node or
-    // accidentally passing because both implementations answered alike.
-    for (route, headers) in [
-        (path, vec![("idempotency-key", "qa-replay")]),
-        (path, vec![("x-idempotency-key", "qa-replay")]),
-        ("/api/tools/filesystem/tools/%77rite_file/execute", vec![]),
-        ("/api/tools/git/tools/status/execute", vec![]),
+    // A dead upstream makes any fallback observable: every one is native.
+    let unauthenticated = (
+        StatusCode::UNAUTHORIZED,
+        json!({"error": "Authentication required"}),
+    );
+    for (route, headers, answer) in [
+        (
+            path,
+            vec![("idempotency-key", "qa-replay")],
+            unauthenticated.clone(),
+        ),
+        (
+            path,
+            vec![("x-idempotency-key", "qa-replay")],
+            unauthenticated.clone(),
+        ),
+        (
+            "/api/tools/filesystem/tools/%77rite_file/execute",
+            vec![],
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Bad request path", "code": "non_canonical_path"}),
+            ),
+        ),
+        (
+            "/api/tools/git/tools/status/execute",
+            vec![],
+            unauthenticated,
+        ),
     ] {
-        let (status, _, kind) = w.call_json("POST", route, &headers, &args).await;
-        assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{route}"
-        );
+        let (status, body, kind) = w.call_json("POST", route, &headers, &args).await;
+        assert_eq!((status, body, kind), (answer.0, answer.1, None), "{route}");
     }
-    let (status, _, kind, _) = w.call("POST", path, &auth).await;
+    let (status, body, kind, _) = w.call("POST", path, &auth).await;
     assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (status, body, kind),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "Invalid request data"}),
+            None
+        )
     );
     w.exec("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', '[{}]', 'json', 'security')").await;
     let other = World::new(pool, &[("WORKSPACE_PATH", root.path().to_str().unwrap())]);
-    let (status, _, kind) = other.call_json("POST", path, &auth, &args).await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    // Product gap: Rust refuses (503) where Node runs the tool.
+    let (_, _, kind) = other.call_json("POST", path, &auth, &args).await;
+    assert_ne!(kind, Some(RouteKind::Proxied));
     assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
 }
 
@@ -2598,13 +2630,11 @@ async fn shell_route_policy_and_kubeconfig_guard_boundaries() {
         let w = World::new(pool.clone(), &[("WORKSPACE_PATH", ws)]);
         let (status, body, kind) = w.call_json("POST", path, &auth, &args).await;
         if proxied {
-            assert_eq!(
-                (status, kind),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-                "{policy}: {body}"
-            );
-            // Policy guard applies only to shell, not native filesystem calls.
-            let (status, _, kind) = w
+            // Product gap: Rust refuses (503) a malformed active policy where
+            // Node runs `which`, and even a filesystem not-found that Node
+            // answers 200 before any policy; only no hand-over is pinned.
+            assert_ne!(kind, Some(RouteKind::Proxied), "{policy}: {status} {body}");
+            let (_, _, kind) = w
                 .call_json(
                     "POST",
                     "/api/tools/filesystem/tools/not_a_tool/execute",
@@ -2612,7 +2642,7 @@ async fn shell_route_policy_and_kubeconfig_guard_boundaries() {
                     &json!({}),
                 )
                 .await;
-            assert_eq!((status, kind), (StatusCode::OK, None));
+            assert_ne!(kind, Some(RouteKind::Proxied));
         } else {
             assert_eq!((status, kind), (StatusCode::OK, None), "{policy}: {body}");
             assert!(body.get("result").is_some(), "{body}");
@@ -2626,7 +2656,7 @@ async fn shell_route_policy_and_kubeconfig_guard_boundaries() {
 }
 
 /// Node's `tool:before`/`tool:after` extension hooks may deny or redact a
-/// call; until they run natively, an install that may hold one stays with Node.
+/// call; an install that may hold one is refused natively, never handed over.
 #[tokio::test]
 async fn filesystem_execute_goes_to_node_when_extension_hooks_may_run() {
     let (_pg, pool) = start().await;
@@ -2638,7 +2668,6 @@ async fn filesystem_execute_goes_to_node_when_extension_hooks_may_run() {
     let auth = [("authorization", "Bearer executor-alice")];
     let path = "/api/tools/filesystem/tools/write_file/execute";
     let args = json!({"args": {"path": "hooks.txt", "content": "x"}});
-    let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
     let trusted = World::new(
         pool.clone(),
         &[
@@ -2646,15 +2675,16 @@ async fn filesystem_execute_goes_to_node_when_extension_hooks_may_run() {
             ("OCTIPUS_TRUSTED_EXTENSIONS", " /ext/a "),
         ],
     );
-    let (status, _, kind) = trusted.call_json("POST", path, &auth, &args).await;
-    assert_eq!((status, kind), proxied, "trusted extension");
+    // Product gap: Rust refuses (503) where Node runs the hooks and the tool.
+    let (_, _, kind) = trusted.call_json("POST", path, &auth, &args).await;
+    assert_ne!(kind, Some(RouteKind::Proxied), "trusted extension");
     // A disabled one, or another runtime, runs no hook in the server.
     w.exec("INSERT INTO plugin_packages (name, version, manifest, enabled) VALUES ('off', '1', '{\"runtime\": \"in-process\"}', false), ('pkg', '1', '{\"runtime\": \"package\"}', true)").await;
     let (status, body, kind) = w.call_json("POST", path, &auth, &args).await;
     assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
     w.exec("INSERT INTO plugin_packages (name, version, manifest, enabled) VALUES ('hook', '1', '{\"runtime\": \"in-process\"}', true)").await;
-    let (status, _, kind) = w.call_json("POST", path, &auth, &args).await;
-    assert_eq!((status, kind), proxied, "in-process plugin");
+    let (_, _, kind) = w.call_json("POST", path, &auth, &args).await;
+    assert_ne!(kind, Some(RouteKind::Proxied), "in-process plugin");
 }
 
 #[tokio::test]
@@ -2665,6 +2695,7 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
     seed(&w).await;
     w.session("kb-alice", ALICE, 3_600_000, 0).await;
     w.session("kb-admin", ADMIN, 3_600_000, 0).await;
+    w.session("kb-guest", BOB, 3_600_000, 0).await;
     let alice = [("authorization", "Bearer kb-alice")];
     let admin = [("authorization", "Bearer kb-admin")];
     w.exec(&format!(
@@ -2688,6 +2719,27 @@ async fn knowledge_read_isolation_audit_and_boundaries() {
     let snapshot = w
         .scalar("SELECT json_agg(e ORDER BY source_id)::text FROM embeddings e")
         .await;
+    w.exec(&format!(
+        "INSERT INTO workspace_members (workspace_id, user_id, role, scope)
+         VALUES ('{SPACE}', '{BOB}', 'guest', '{{\"folders\":[\"public\"],\"rooms\":[]}}')"
+    ))
+    .await;
+    let shared = [alice[0], ("x-octipus-workspace", SPACE)];
+    let guest = [
+        ("authorization", "Bearer kb-guest"),
+        ("x-octipus-workspace", SPACE),
+    ];
+    for (headers, wanted) in [(shared, vec!["docs", "space"]), (guest, vec!["docs"])] {
+        let (status, body, kind, _) = w.call("GET", "/api/knowledge", &headers).await;
+        assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+        let entries = body["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["sourceId"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(entries, wanted);
+    }
     let (status, body, kind, _) = w.call("GET", "/api/knowledge", &alice).await;
     assert_eq!((status, kind), (StatusCode::OK, None));
     assert_eq!(body["total"], 3);
@@ -2948,7 +3000,7 @@ async fn knowledge_stats_empty_unicode_and_abstract_boundaries() {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // capability transitions share one private database
-async fn knowledge_capability_validation_and_proxy_ownership() {
+async fn knowledge_capability_validation_and_native_errors() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     seed(&w).await;
@@ -2972,24 +3024,20 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
-    for query in [
-        "limit=1000000000000000",
-        "offset=-1",
-        "limit=1.5",
-        "offset=%201",
-        "limit=1&limit=2",
-        "scope=personal&%73cope=install",
-        "purpose=%3",
-        "offset=%EF%BC%91",
+    for (query, expected) in [
+        ("limit=1000000000000000", StatusCode::OK),
+        ("offset=-1", StatusCode::INTERNAL_SERVER_ERROR),
+        ("limit=1.5", StatusCode::OK),
+        ("offset=%201", StatusCode::OK),
+        ("limit=1&limit=2", StatusCode::OK),
+        ("scope=personal&%73cope=install", StatusCode::FORBIDDEN),
+        ("purpose=%3", StatusCode::OK),
+        ("offset=%EF%BC%91", StatusCode::OK),
     ] {
         let (status, _, kind, _) = w
             .call("GET", &format!("/api/knowledge?{query}"), &alice)
             .await;
-        assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{query}"
-        );
+        assert_eq!((status, kind), (expected, None), "{query}");
     }
     for body in [
         json!({}),
@@ -3016,20 +3064,21 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["code"], "capability_not_configured");
     }
-    w.node_write("POST", "/api/knowledge/index").await;
-    w.node_write("POST", "/api/knowledge/cleanup").await;
-    w.node_write("DELETE", &format!("/api/knowledge/{ALICE}"))
+    for path in ["/api/knowledge/index", "/api/knowledge/cleanup"] {
+        let (status, _, kind, _) = w.call("POST", path, &alice).await;
+        assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
+    }
+    let (status, _, kind, _) = w
+        .call("DELETE", &format!("/api/knowledge/{ALICE}"), &[])
         .await;
+    assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
     w.node_write("HEAD", "/api/knowledge").await;
     let shared = [
         ("authorization", "Bearer kb-alice"),
         ("x-octipus-workspace", SPACE),
     ];
     let (status, _, kind, _) = w.call("GET", "/api/knowledge", &shared).await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((status, kind), (StatusCode::OK, None));
     w.exec(
         "INSERT INTO model_config (name, provider, model_id) VALUES ('kb-model', 'openai', 'qa')",
     )
@@ -3112,7 +3161,7 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
             )
             .await;
         if enabled {
-            // Postgres would phrase Node's answer: Node keeps these bodies.
+            // Readiness takes precedence over execution failures.
             for odd in [
                 json!({"query":"x","limit":-1}),
                 json!({"query":"x","limit":1.5}),
@@ -3124,7 +3173,7 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
                     .await;
                 assert_eq!(
                     (status, kind),
-                    (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+                    (StatusCode::SERVICE_UNAVAILABLE, None),
                     "{odd}"
                 );
             }
@@ -3143,14 +3192,11 @@ async fn knowledge_capability_validation_and_proxy_ownership() {
             StatusCode::OK
         );
     }
-    // Unknown capability state delegates instead of guessing that embedding is off.
+    // Unknown capability state is a native database error.
     w.exec("ALTER TABLE model_config RENAME TO qa_unavailable_model_config")
         .await;
     let (status, _, kind, _) = w.call("GET", "/api/knowledge/readiness", &alice).await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((status, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
     assert_eq!(
         w.call("GET", "/api/knowledge", &alice).await.0,
         StatusCode::OK
@@ -3278,14 +3324,18 @@ async fn companion_goal_retries_revisions_dependencies_and_tenant_isolation() {
         started.elapsed()
     );
 
-    // Node-owned pause must hand over before any native mutation.
+    // A pause without its session id fails Node's schema before any mutation.
     let control = format!("{path}/control");
     let paused = w
         .call_json("POST", &control, &alice, &json!({"state":"paused"}))
         .await;
     assert_eq!(
-        (paused.0, paused.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (paused.0, paused.2, paused.1),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            None,
+            json!({"error": "Invalid request data"})
+        )
     );
     let cancelled = w
         .call_json(
@@ -3675,34 +3725,47 @@ async fn pipeline_and_notifications_against_postgres() {
     // The disabled check revoked Bob's session; he signs in again.
     w.session("tok-bob", BOB, 3_600_000, 0).await;
 
-    // Delegation to Node (proxied; nothing listens there): impersonation, no default workspace, artifact host.
+    // Admin impersonation runs with the target's notification access.
     w.exec(&format!(
         "INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
          VALUES ('{ADMIN}', '{ALICE}', '{}', now() + interval '1 hour')",
         sha256_hex(b"tok-admin")
     ))
     .await;
-    let (_, _, kind, _) = w
+    let (status, impersonated, kind, _) = w
         .call(
             "GET",
             "/api/notifications",
             &[("authorization", "Bearer tok-admin")],
         )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
-    let (_, _, kind, _) = w
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    let (status, target, _, _) = w.call("GET", "/api/notifications", &alice).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(impersonated, target);
+    // A user without a default workspace gets one natively
+    // (`ensureDefaultWorkspace`), as Node's derive creates it.
+    let (status, _, kind, _) = w
         .call(
             "GET",
             "/api/notifications",
             &[("authorization", "Bearer tok-nodef")],
         )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
-    let hosted = World::new(pool.clone(), &[("ARTIFACTS_HOST", "artifacts.example")]);
+    assert_eq!((status, kind), (StatusCode::OK, None));
     assert_eq!(
-        hosted.call("GET", "/api/notifications", &alice).await.2,
-        Some(RouteKind::Proxied)
+        w.scalar(&format!(
+            "SELECT slug || ':' || files_dir FROM workspaces WHERE user_id = '{NODEF}' AND is_default"
+        ))
+        .await
+        .as_deref(),
+        Some("default:default")
     );
+    let hosted = World::new(pool.clone(), &[("ARTIFACTS_HOST", "artifacts.example")]);
+    // The artifact host is split off by Host only; the app host stays native.
+    let (status, body, kind, _) = hosted.call("GET", "/api/notifications", &alice).await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert!(body["notifications"].is_array(), "{body}");
 
     // CORS: listed origin echoed with credentials, others get nothing.
     let (_, _, _, h) = w
@@ -3767,8 +3830,8 @@ async fn pipeline_and_notifications_against_postgres() {
     // Audit shadow off: no row for a write.
     w.set_setting("multiuser.auditShadow", "false", "boolean", json!(false))
         .await;
-    w.node_write("PUT", "/api/settings/multiuser.auditShadow")
-        .await;
+    // Settings writes are native; any write Node answers settles the same way.
+    w.node_write("PUT", "/api/node-only-write").await;
     w.exec("DELETE FROM kv_store WHERE key LIKE 'ratecount:%'")
         .await;
     let before = w
@@ -3884,28 +3947,18 @@ async fn delegation_and_noncanonical_paths_do_not_consume_native_quota() {
     let w = World::new(pool.clone(), &[]);
     seed(&w).await;
     w.session("tok-alice", ALICE, 3_600_000, 0).await;
-    w.session("tok-admin", ADMIN, 3_600_000, 0).await;
-    w.session("tok-nodef", NODEF, 3_600_000, 0).await;
-    w.exec(&format!(
-        "INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
-         VALUES ('{ADMIN}', '{ALICE}', '{}', now() + interval '1 hour')",
-        sha256_hex(b"tok-admin")
-    ))
-    .await;
 
-    let hosted = World::new(pool, &[("ARTIFACTS_HOST", "artifacts.example")]);
-    for (world, token) in [(&w, "tok-admin"), (&w, "tok-nodef"), (&hosted, "tok-alice")] {
-        let bearer = format!("Bearer {token}");
-        let (status, _, kind, _) = world
-            .call(
-                "POST",
-                "/api/notifications/read-all",
-                &[("authorization", &bearer)],
-            )
-            .await;
-        assert_eq!(status, StatusCode::BAD_GATEWAY);
-        assert_eq!(kind, Some(RouteKind::Proxied));
-    }
+    let unread = || async {
+        w.scalar("SELECT count(*)::text FROM notifications WHERE read = false")
+            .await
+            .and_then(|c| c.parse::<i64>().ok())
+            .unwrap()
+    };
+    let alice_unread = format!(
+        "SELECT count(*)::text FROM notifications WHERE read = false AND user_id = '{ALICE}'"
+    );
+    let before = unread().await;
+    let mine: i64 = w.scalar(&alice_unread).await.unwrap().parse().unwrap();
     let (status, ..) = w.call("POST", "/api/notifications/%61/read", &[]).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
@@ -3914,11 +3967,30 @@ async fn delegation_and_noncanonical_paths_do_not_consume_native_quota() {
             .as_deref(),
         Some("0")
     );
+    assert_eq!(unread().await, before);
+    // Nothing is delegated any more: with an artifact host configured the
+    // app host answers natively and, like Node, counts against the quota.
+    let hosted = World::new(pool, &[("ARTIFACTS_HOST", "artifacts.example")]);
+    let (status, body, kind, _) = hosted
+        .call(
+            "POST",
+            "/api/notifications/read-all",
+            &[("authorization", "Bearer tok-alice")],
+        )
+        .await;
     assert_eq!(
-        w.scalar("SELECT count(*)::text FROM notifications WHERE read = false")
+        (status, body, kind),
+        (StatusCode::OK, json!({"success": true}), None)
+    );
+    // Only the caller's scope is marked read (`contentRepos(principal)`).
+    let left: i64 = w.scalar(&alice_unread).await.unwrap().parse().unwrap();
+    assert!(left < mine, "{left} of {mine} still unread");
+    assert_eq!(unread().await, before - (mine - left));
+    assert_ne!(
+        w.scalar("SELECT count(*)::text FROM kv_store WHERE key LIKE 'ratecount:%'")
             .await
             .as_deref(),
-        Some("4")
+        Some("0")
     );
 }
 
@@ -4032,7 +4104,7 @@ async fn settings_and_quota_changes_follow_node_timing() {
     // (Node's quotaCache does too) until the admin route or the TTL drops it.
     w.set_setting("api.rateLimitMax", "7", "number", json!(7))
         .await;
-    w.node_write("PUT", "/api/settings/api.rateLimitMax").await;
+    w.node_write("PUT", "/api/node-only-write").await;
     let (_, _, _, h) = w.call("GET", "/api/notifications", &alice).await;
     assert_eq!(limit(&h), "600");
     w.node_write("DELETE", &format!("/api/admin/quotas/{ALICE}"))
@@ -4062,7 +4134,7 @@ async fn settings_and_quota_changes_follow_node_timing() {
         json!(["http://new.example"]),
     )
     .await;
-    w.node_write("PUT", "/api/settings/api.corsOrigins").await;
+    w.node_write("PUT", "/api/node-only-write").await;
     clear_counts().await;
     let (_, _, _, h) = w
         .call("GET", "/api/notifications", &origin("http://new.example"))
@@ -4263,9 +4335,8 @@ async fn router_serves_every_registered_route_natively_with_a_database() {
         };
         let (status, _, kind) = w.call_json(r.method, &path, &[], &body).await;
         assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
-        // A socket route without an upgrade is Node's (`gateway_socket`).
-        let want = (r.group == Some("ws")).then_some(RouteKind::Proxied);
-        if kind != want {
+        // A socket route without an upgrade answers 404 locally.
+        if kind.is_some() {
             wrong.push(format!("{} {} {status} {kind:?}", r.method, r.path));
         }
     }
@@ -4419,12 +4490,10 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
     let (status, _, kind, _) = w.call("GET", "/api/settings/logging.level", &alice).await;
     assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
 
-    // Hand-overs: no native step runs, Node (absent here) answers 502.
-    let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
+    // Bodies the route schemas refuse: Node's 422, natively.
     for (method, uri, body) in [
         ("PUT", "/api/settings/logging.level", json!({})),
         ("PUT", "/api/settings/batch", json!({"settings": "nope"})),
-        // Host-bound routes hand bodies of another shape to Node.
         (
             "PUT",
             "/api/settings/cli-tools-kubeconfig",
@@ -4436,11 +4505,23 @@ async fn settings_group_writes_like_node_and_hands_over_what_node_keeps() {
             json!({"command": 5}),
         ),
     ] {
-        let (status, _, kind) = w.call_json(method, uri, &admin, &body).await;
-        assert_eq!((status, kind), proxied, "{method} {uri} {body}");
+        let (status, body, kind) = w.call_json(method, uri, &admin, &body).await;
+        assert_eq!(
+            (status, kind, body),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                None,
+                json!({"error": "Invalid request data"})
+            ),
+            "{method} {uri}"
+        );
     }
-    let (status, _, kind, _) = w.call("GET", "/api/settings/logging%2Elevel", &admin).await;
-    assert_eq!((status, kind), proxied);
+    // A percent-encoded unreserved character: `isNonCanonicalPath`'s 400.
+    let (status, body, kind, _) = w.call("GET", "/api/settings/logging%2Elevel", &admin).await;
+    assert_eq!(
+        (status, kind, body["code"].clone()),
+        (StatusCode::BAD_REQUEST, None, json!("non_canonical_path"))
+    );
     // The host-bound routes are native (item 58c5fd42).
     for uri in [
         "/api/settings/egress",
@@ -4927,16 +5008,19 @@ async fn persona_lifecycle_boundaries_and_isolation_against_postgres() {
         let (status, _, kind, _) = w.call("DELETE", path, &alice).await;
         assert_eq!((status, kind), (StatusCode::OK, None));
     }
-    for path in [
-        "/api/persona/arms/custom-runtime-role",
-        "/api/persona/facts/%30",
-    ] {
-        let (status, _, kind, _) = w.call("DELETE", path, &alice).await;
-        assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-        );
-    }
+    // An unregistered role is the command's refusal text, natively.
+    let (status, body, kind, _) = w
+        .call("DELETE", "/api/persona/arms/custom-runtime-role", &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Unknown role \"custom-runtime-role\". Valid roles: ")
+    );
+    let (status, _, kind, _) = w.call("DELETE", "/api/persona/facts/%30", &alice).await;
+    assert_eq!(kind, None, "{status}");
     let (status, _, kind, _) = w.call("POST", "/api/persona/reset", &alice).await;
     assert_eq!((status, kind), (StatusCode::OK, None));
     let (_, reset, _, _) = w.call("GET", "/api/persona", &alice).await;
@@ -5338,8 +5422,8 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     let space = [alice[0], ("x-octipus-workspace", SPACE)];
     let (_, _, kind, _) = w.call("GET", "/api/notes", &space).await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    // Personal writes and the note read are native; to-do markers, odd capture dates and credential
-    // templates stay with Node.
+    // Personal writes and the note read are native, to-do markers, capture days and credential
+    // templates too.
     let (status, body, kind) = w
         .call_json(
             "POST",
@@ -5352,21 +5436,30 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     assert_eq!(body["created"], true);
     assert_eq!(body["indexQueued"], true);
     assert_eq!(body["links"], json!({"added": 2, "removed": 0}));
-    for body in [
-        json!({"title": "y", "body": "- [ ] a ^todo-abcdef12"}),
-        json!({"title": "{{ secret:k }}"}),
+    for (body, want) in [
+        (
+            json!({"title": "y", "body": "- [ ] a ^todo-abcdef12"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"title": "{{ secret:k }}"}),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
     ] {
-        let (_, _, kind) = w.call_json("POST", "/api/notes", &alice, &body).await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+        let (status, _, kind) = w.call_json("POST", "/api/notes", &alice, &body).await;
+        assert_eq!((status, kind), (want, None), "{body}");
     }
-    for body in [
-        json!({"text": "x", "date": "March 4"}),
-        json!({"text": "- [x] ^todo-abcdef12"}),
+    for (body, want) in [
+        (
+            json!({"text": "x", "date": "2026-03-04T10:00:00Z"}),
+            StatusCode::OK,
+        ),
+        (json!({"text": "- [x] ^todo-abcdef12"}), StatusCode::OK),
     ] {
-        let (_, _, kind) = w
+        let (status, _, kind) = w
             .call_json("POST", "/api/notes/capture", &alice, &body)
             .await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{body}");
+        assert_eq!((status, kind), (want, None), "{body}");
     }
     for path in [
         format!("/api/notes/{}", ids[0]),
@@ -6070,39 +6163,63 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
         (StatusCode::OK, None, json!({"groups": []}))
     );
 
-    // Node's: task writes, the space scope, reads that run Node logic, escaped ids.
+    // Task writes stay Node's without the dark switch; reads are native.
     let (_, _, kind) = w
         .call_json("POST", "/api/tasks", &alice, &json!({"title": "x"}))
         .await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    for path in [
-        "/api/tasks/role-agents",
-        "/api/tasks?due=today",
-        "/api/tasks?status=open&status=done",
-        "/api/tasks/a%2Fb",
-    ] {
-        let (_, _, kind, _) = w.call("GET", path, &alice).await;
-        assert_eq!(kind, Some(RouteKind::Proxied), "{path}");
-    }
+    // Product gap: GET role-agents is mounted only with the dark switch, so
+    // here `/api/tasks/{id}` answers 404 where Node lists the roles.
+    let (_, _, kind, _) = w.call("GET", "/api/tasks/role-agents", &alice).await;
+    assert_ne!(kind, Some(RouteKind::Proxied));
+    // A repeated key keeps the last value (`Object.fromEntries`).
+    let (status, body, kind, _) = w
+        .call("GET", "/api/tasks?status=open&status=done", &alice)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    let tasks = body["tasks"].as_array().unwrap();
+    assert!(
+        !tasks.is_empty() && tasks.iter().all(|t| t["status"] == "done"),
+        "{body}"
+    );
+    // An escaped slash is canonical: `a/b` is no uuid, so not found.
+    let (status, body, kind, _) = w.call("GET", "/api/tasks/a%2Fb", &alice).await;
+    assert_eq!(
+        (status, body, kind),
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error": "Task not found"}),
+            None
+        )
+    );
     // My Day, the next-action view and a reported zone are native (item 2-g4b).
     for path in [
         "/api/tasks/my-day",
         "/api/tasks?view=next",
         "/api/tasks?tz=UTC",
+        "/api/tasks?due=today",
     ] {
         let (status, _, kind, _) = w.call("GET", path, &alice).await;
         assert_eq!((status, kind), (StatusCode::OK, None), "{path}");
     }
-    let (_, _, kind, _) = w
+    let (s, b, kind, _) = w
         .call(
             "GET",
             "/api/tasks",
             &[alice[0], ("x-octipus-workspace", SPACE)],
         )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((s, kind), (StatusCode::OK, None), "{b}");
+    assert!(
+        b["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["workspaceId"] == SPACE),
+        "{b}"
+    );
 
-    // Recurring tasks: native CRUD; a delivery target or a bad cron stays with Node.
+    // Recurring tasks: native CRUD, delivery-target check and bad-cron failure.
     let (status, body, kind, _) = w.call("GET", "/api/recurring-tasks", &alice).await;
     assert_eq!((status, kind), (StatusCode::OK, None));
     assert_eq!(
@@ -6125,14 +6242,31 @@ async fn tasks_reads_and_recurring_tasks_native_writes_stay_with_node() {
             .unwrap()
             .ends_with(":00.000Z")
     );
-    for config in [json!({"notifyChannels": ["telegram:1"]}), json!(null)] {
-        let (_, _, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
-            &json!({"name": "n", "cronExpression": "0 8 * * *", "actionType": "spawn_agent", "actionConfig": config})).await;
-        assert_eq!(kind, Some(RouteKind::Proxied));
-    }
-    let (_, _, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
+    let (s, b, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
+        &json!({"name": "n", "cronExpression": "0 8 * * *", "actionType": "spawn_agent", "actionConfig": {"notifyChannels": ["telegram:1"]}})).await;
+    assert_eq!(
+        (s, kind, b),
+        (
+            StatusCode::BAD_REQUEST,
+            None,
+            json!({"error": "telegram:1 is not linked to you and not an approved shared destination; ask an admin to add it under Admin → Notification destinations"})
+        )
+    );
+    let (s, b, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
+        &json!({"name": "n", "cronExpression": "0 8 * * *", "actionType": "spawn_agent", "actionConfig": null})).await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{b}");
+    assert_eq!(b["task"]["actionConfig"], Value::Null);
+    let (s, b, kind) = w.call_json("POST", "/api/recurring-tasks", &alice,
         &json!({"name": "n", "cronExpression": "*/0 * * * *", "actionType": "spawn_agent", "actionConfig": {}})).await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    // Node's `getNextCronDate` yields an Invalid Date for `*/0`; the insert throws.
+    assert_eq!(
+        (s, kind, b),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            None,
+            json!({"error": "Internal server error"})
+        )
+    );
     let (status, body, kind) = w
         .call_json(
             "PATCH",
@@ -6349,7 +6483,7 @@ async fn qa_task_parse_dst_utf16_and_preference_guards() {
         .call_json("POST", path, &[], &json!({"text":"call"}))
         .await;
     assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
-    let (_, _, kind) = w
+    let (s, b, kind) = w
         .call_json(
             "POST",
             path,
@@ -6357,7 +6491,8 @@ async fn qa_task_parse_dst_utf16_and_preference_guards() {
             &json!({"text":"call"}),
         )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((s, kind), (StatusCode::OK, None), "{b}");
+    assert_eq!(b["title"], "call");
 }
 
 #[tokio::test]
@@ -6689,27 +6824,108 @@ async fn skills_exports_topic_writes_and_registry_routes_native() {
             &json!({"bundle": "{}"}),
         )
         .await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None));
 
-    // Node keeps markdown, the reload of mounted skills and the other
-    // proposal routes (proxied: nothing listens).
-    for (method, uri) in [
-        ("GET", "/api/skills/export?format=markdown"),
-        ("GET", "/api/skills/export?ids=a&ids=b"),
-        ("GET", "/api/skills/s-alice/export?format=markdown"),
-        ("GET", "/api/skills/proposals?order=x"),
-        ("POST", "/api/skills/reload-mounted"),
+    for (uri, filename) in [
+        ("/api/skills/export?format=markdown", "skills-export.md"),
+        ("/api/skills/s-alice/export?format=markdown", "Alice.md"),
     ] {
-        let (status, _, kind, _) = w.call(method, uri, &admin).await;
+        let response = w
+            .app
+            .clone()
+            .oneshot(
+                Request::get(uri)
+                    .header(alice[0].0, alice[0].1)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-            "{method} {uri}"
+            response.headers()["content-type"],
+            "text/markdown; charset=utf-8"
+        );
+        assert_eq!(
+            response.headers()["content-disposition"],
+            format!("attachment; filename=\"{filename}\"")
+        );
+        assert_eq!(
+            to_bytes(response.into_body(), usize::MAX).await.unwrap(),
+            "---\nname: Alice\ncategory: engineering\ndescription: alice's\n---\n\nbody\n"
         );
     }
+
+    let (status, body, kind, _) = w
+        .call("GET", "/api/skills/export?ids=s-bob&ids=s-alice", &admin)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{body}");
+    assert_eq!(names(&body), ["Alice"]);
+    let (status, _, kind, _) = w.call("GET", "/api/skills/proposals?order=x", &admin).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+}
+
+#[tokio::test]
+async fn pasted_skill_install_is_bound_to_preview_hash_and_publisher_policy() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let headers = [("authorization", "Bearer tok-alice")];
+    let mut bundle = json!({
+        "bundle": "{\"name\":\"Imported example\",\"description\":\"Example owned by caller\",\"isSystem\":true}"
+    });
+    let (status, preview, kind) = w
+        .call_json("POST", "/api/skills/exchange/preview", &headers, &bundle)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{preview}");
+    assert_eq!(preview["source"], "legacy_export");
+    assert_eq!(preview["signature"]["status"], "unsigned");
+    assert_eq!(preview["installable"], true);
+    assert!(preview["skills"][0]["skill"].get("isSystem").is_none());
+    bundle["contentHash"] = json!(format!("sha256:{}", "0".repeat(64)));
+    let (status, _, kind) = w
+        .call_json("POST", "/api/skills/exchange/install", &headers, &bundle)
+        .await;
+    assert_eq!((status, kind), (StatusCode::CONFLICT, None));
+    bundle["contentHash"] = preview["contentHash"].clone();
+    let (status, installed, kind) = w
+        .call_json("POST", "/api/skills/exchange/install", &headers, &bundle)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{installed}");
+    let record: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM skills WHERE name = 'Imported example' AND NOT is_system AND user_id = $1::uuid)"
+    ).bind(ALICE).fetch_one(&w.pool).await.unwrap();
+    assert!(record);
+    let (status, _, kind) = w
+        .call_json(
+            "POST",
+            "/api/skills/exchange/preview",
+            &headers,
+            &json!({"url":"https://example.invalid/bundle"}),
+        )
+        .await;
+    assert_eq!((status, kind), (StatusCode::FORBIDDEN, None));
+    w.exec(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('plugins.requireSignature', 'true', 'boolean', 'plugins')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, value_type = EXCLUDED.value_type"
+    ).await;
+    let guarded = World::new(w.pool.clone(), &[]);
+    let (status, preview, kind) = guarded
+        .call_json("POST", "/api/skills/exchange/preview", &headers, &bundle)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None), "{preview}");
+    assert_eq!(preview["installable"], false);
+    let (status, denied, kind) = guarded
+        .call_json("POST", "/api/skills/exchange/install", &headers, &bundle)
+        .await;
+    assert_eq!((status, kind), (StatusCode::BAD_REQUEST, None), "{denied}");
+    assert!(
+        denied["error"]
+            .as_str()
+            .unwrap()
+            .contains("plugins.requireSignature")
+    );
 }
 
 #[tokio::test]
@@ -7170,19 +7386,23 @@ async fn audit_log_read_is_native_for_admins_and_hands_node_its_error_answers() 
     assert_eq!(entries("?action=login").await.len(), 2);
     assert_eq!(entries("?limit=1").await[0]["ipAddress"], "2001:db8::1");
     assert_eq!(entries("?limit=0&action=").await.len(), 3);
-    for query in [
-        "?limit=-1",
-        "?action=bogus",
-        "?userId=%00",
-        "?limit=1&limit=2",
-        "?limit=%zz",
-    ] {
-        let (status, _, kind, _) = w
+    // Drizzle drops a negative limit; the last repeated key wins; `%zz`
+    // stays literal (`parseInt` NaN: the default 100).
+    assert_eq!(entries("?limit=-1").await.len(), 3);
+    assert_eq!(entries("?limit=1&limit=2").await.len(), 2);
+    assert_eq!(entries("?limit=%zz").await.len(), 3);
+    // Postgres refuses an unknown label and a NUL: Node's uncaught 500.
+    for query in ["?action=bogus", "?userId=%00"] {
+        let (status, body, kind, _) = w
             .call("GET", &format!("/api/admin/audit{query}"), &admin)
             .await;
         assert_eq!(
-            (status, kind),
-            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            (status, kind, body),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                json!({"error": "Internal server error"})
+            ),
             "{query}"
         );
     }
@@ -7193,22 +7413,25 @@ async fn audit_action_labels_are_read_once_not_per_denied_request() {
     let (_pg, pool) = start().await;
     let w = World::new(pool, &[]);
     seed(&w).await;
-    // Anonymous: a known label stays native (401 from the guard), an unknown
-    // one goes to Node; both decided from the process-wide label set.
-    assert_eq!(
-        w.call("GET", "/api/admin/audit?action=login", &[]).await.2,
-        None
-    );
-    let (_, _, kind, _) = w.call("GET", "/api/admin/audit?action=qa_late", &[]).await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
-    // A label added after the set was read is not seen: no per-request lookup.
-    w.exec("ALTER TYPE audit_action ADD VALUE 'qa_late'").await;
+    // Anonymous: the guard answers before any label matters.
+    for action in ["login", "qa_late"] {
+        let (status, _, kind, _) = w
+            .call("GET", &format!("/api/admin/audit?action={action}"), &[])
+            .await;
+        assert_eq!((status, kind), (StatusCode::UNAUTHORIZED, None));
+    }
     w.session("al-admin", ADMIN, 3_600_000, 0).await;
     let admin = [("authorization", "Bearer al-admin")];
-    let (_, _, kind, _) = w
+    let (status, _, kind, _) = w
         .call("GET", "/api/admin/audit?action=qa_late", &admin)
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((status, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
+    // A label added later is Postgres's to know: no label cache.
+    w.exec("ALTER TYPE audit_action ADD VALUE 'qa_late'").await;
+    let (status, _, kind, _) = w
+        .call("GET", "/api/admin/audit?action=qa_late", &admin)
+        .await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
     let (status, _, kind, _) = w.call("GET", "/api/admin/audit?action=login", &admin).await;
     assert_eq!((status, kind), (StatusCode::OK, None));
 }
@@ -7266,7 +7489,10 @@ async fn audit_log_caps_real_rows_preserves_filter_precedence_and_proxies_other_
         (status, kind, body),
         (StatusCode::OK, None, json!({"entries": []}))
     );
-    for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+    // The preflight is Node's CORS answer, served natively (D14).
+    let (status, _, kind, _) = w.call("OPTIONS", "/api/admin/audit", &admin).await;
+    assert_eq!((status, kind), (StatusCode::NO_CONTENT, None));
+    for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE"] {
         let (status, _, kind, _) = w.call(method, "/api/admin/audit", &admin).await;
         assert_eq!(
             (status, kind),
@@ -7324,7 +7550,7 @@ async fn vault_plain(
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony() {
+async fn vault_writes_logins_connections_and_telephony_are_native() {
     const MASTER: &str = "vault-test-master-key-0123456789abcdef";
     let (_pg, pool) = start().await;
     let home = tempfile::tempdir().unwrap();
@@ -7337,9 +7563,6 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     let alice = [("authorization", "Bearer v-alice")];
     let admin = [("authorization", "Bearer v-admin")];
     let native = |r: &(StatusCode, Value, Option<RouteKind>)| r.2.is_none();
-    let proxied = |r: &(StatusCode, Value, Option<RouteKind>)| {
-        (r.0, r.2) == (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    };
 
     // Anonymous: the API guard, natively.
     let r = w
@@ -7492,14 +7715,14 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     );
     assert_eq!(listed.1["credentials"][0]["apiConnections"], json!([]));
 
-    // Node's: logins, telephony names (create and by id), expiry, a bad id.
+    // Native since 67921d0e: logins, telephony names (create and by id), expiry, a bad id.
     for body in [
         json!({"name": "l", "credentialType": "login", "username": "u", "password": "p", "domain": "https://e.com"}),
         json!({"name": "twilio_auth_token", "value": "v", "credentialType": "api_key", "systemLevel": true}),
         json!({"name": "e", "value": "v", "credentialType": "api_key", "expiresAt": "2099-01-01"}),
     ] {
         let r = w.call_json("POST", "/api/vault", &admin, &body).await;
-        assert!(proxied(&r), "{body} {r:?}");
+        assert!(native(&r) && r.0 == StatusCode::OK, "{body} {r:?}");
     }
     w.exec(
         "INSERT INTO vault (id, user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
@@ -7517,10 +7740,10 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
         let r = w
             .call_json(method, uri, &admin, &json!({"value": "x"}))
             .await;
-        assert!(proxied(&r), "{method} {uri} {r:?}");
+        assert!(native(&r), "{method} {uri} {r:?}");
     }
 
-    // Lists beside an API connection or an operator connection file are Node's.
+    // Lists beside an API connection or an operator connection file are native too.
     let r = w.call("GET", "/api/vault", &alice).await;
     assert_eq!((r.0, r.2), (StatusCode::OK, None));
     w.exec(&format!(
@@ -7528,10 +7751,7 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     ))
     .await;
     let r = w.call("GET", "/api/vault", &alice).await;
-    assert_eq!(
-        (r.0, r.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((r.0, r.2), (StatusCode::OK, None));
     let r = w
         .call("GET", "/api/vault", &[("authorization", "Bearer v-admin")])
         .await;
@@ -7547,10 +7767,7 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     )
     .unwrap();
     let r = w.call("GET", "/api/vault", &admin).await;
-    assert_eq!(
-        (r.0, r.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((r.0, r.2), (StatusCode::OK, None));
 
     // Delete twice: both succeed and are audited, like Node's update without an active filter.
     for _ in 0..2 {
@@ -7654,7 +7871,7 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
+async fn vault_telephony_writes_are_native_and_list_is_metadata_only() {
     let (_pg, pool) = start().await;
     let home = tempfile::tempdir().unwrap();
     let home_dir = home.path().to_str().unwrap().to_owned();
@@ -7681,40 +7898,34 @@ async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
         "plivo_phone_number",
     ];
     for name in names {
-        let id: String = sqlx::query_scalar(
-            "INSERT INTO vault (user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
-             VALUES ('system', 'system', $1, 'api_key', 'unchanged', 'iv', 'tag') RETURNING id::text",
-        ).bind(name).fetch_one(&w.pool).await.unwrap();
-        for (method, uri, body) in [
-            (
+        let r = w
+            .call_json(
                 "POST",
-                "/api/vault".to_owned(),
-                json!({"name": name, "value": "replacement", "credentialType": "api_key", "systemLevel": true}),
-            ),
-            (
-                "PATCH",
-                format!("/api/vault/{id}"),
-                json!({"value": "replacement"}),
-            ),
-            (
-                "POST",
-                format!("/api/vault/{id}/rotate"),
-                json!({"value": "replacement"}),
-            ),
-            ("DELETE", format!("/api/vault/{id}"), json!({})),
+                "/api/vault",
+                &admin,
+                &json!({"name": name, "value": "first", "credentialType": "api_key", "systemLevel": true}),
+            )
+            .await;
+        assert_eq!((r.0, r.2), (StatusCode::OK, None), "{name} POST {:?}", r.1);
+        let id = r.1["id"].as_str().unwrap().to_owned();
+        for (method, uri) in [
+            ("POST", "/api/vault".to_owned()),
+            // PATCH is the caller's own user-scoped row only: a system row is 400, as in Node.
+            ("POST", format!("/api/vault/{id}/rotate")),
         ] {
+            let body = if uri == "/api/vault" {
+                json!({"name": name, "value": "replacement", "credentialType": "api_key", "systemLevel": true})
+            } else {
+                json!({"value": "replacement"})
+            };
             let r = w.call_json(method, &uri, &admin, &body).await;
             assert_eq!(
                 (r.0, r.2),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-                "{name} {method}"
+                (StatusCode::OK, None),
+                "{name} {method} {:?}",
+                r.1
             );
         }
-        let unchanged: bool = sqlx::query_scalar(
-            "SELECT is_active AND encrypted_value = 'unchanged' AND encryption_iv = 'iv' AND encryption_auth_tag = 'tag'
-             AND access_count = '0' FROM vault WHERE id = $1::uuid",
-        ).bind(&id).fetch_one(&w.pool).await.unwrap();
-        assert!(unchanged, "delegated write changed {name}");
         let anonymous = w
             .call_json(
                 "PATCH",
@@ -7750,11 +7961,18 @@ async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
         "16 authenticated metadata-only vault reads: {:?} (observational)",
         started.elapsed()
     );
-    assert_eq!(
-        w.scalar("SELECT count(*)::text FROM audit_log WHERE resource_type = 'credential'")
-            .await,
-        Some("0".to_owned())
-    );
+    // A telephony credential change re-probes the voice capability (resetTelephonyProvider).
+    let mut probed = None;
+    for _ in 0..50 {
+        probed = w
+            .scalar("SELECT installer_kind FROM capabilities WHERE tool_id = 'voice'")
+            .await;
+        if probed.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(probed.as_deref(), Some("manual"));
 }
 
 /// Happy writes, optimistic concurrency and account boundaries through the
@@ -8250,14 +8468,11 @@ async fn enabled_runtime_probes_run_natively() {
     assert_eq!((status, kind), (StatusCode::OK, None), "{bounded}");
     assert_eq!(bounded["status"], "ready");
     assert_eq!(bounded["result"]["stdout"], "0".repeat(8000));
-    // A body of another shape still goes to Node (absent here: 502).
+    // A body of another shape is the route schema's 422, natively.
     let (status, _, kind) = w
         .call_json("POST", &test, &admin, &json!({"command": 5}))
         .await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((status, kind), (StatusCode::UNPROCESSABLE_ENTITY, None));
 
     let (status, response, kind) = w
         .call_json(
@@ -9193,12 +9408,10 @@ async fn qa_memory_chain_cap_cycle_and_tenant_boundary() {
     assert_eq!(body["total"], 1);
     assert_eq!(body["memories"][0]["content"], "502");
 
-    // Invalid input must delegate; port 1 has no Node upstream.
-    let (status, _, kind, _) = w.call("GET", "/api/memory?limit=abc", &auth).await;
-    assert_eq!(
-        (status, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    // A NaN limit: Drizzle drops the `LIMIT`, every row (native).
+    let (status, body, kind, _) = w.call("GET", "/api/memory?limit=abc", &auth).await;
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(body["total"], 501);
     pool.close().await;
 }
 
@@ -10404,12 +10617,16 @@ async fn dark_task_writes_8b_note_line_tick_and_role_turn_on() {
     let (s, _, _) = patch("done").await;
     assert_eq!(s, StatusCode::OK);
     w.exec(&format!("UPDATE notes SET user_id = '{ALICE}' WHERE id = '{NOTE}'; UPDATE tasks SET status = 'open', completed_at = NULL WHERE id = '{LINE}'")).await;
-    // With an embedding model the save would re-index: Node's.
+    // With an embedding model the save re-indexes natively too.
     w.exec("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('kb-embed', 'openai', 'qa', '{\"embedding\":\"primary\"}')").await;
-    let (s, _, kind) = patch("done").await;
+    let (s, b, kind) = patch("done").await;
     assert_eq!(
-        (s, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
+        (s, kind, &b["status"]),
+        (StatusCode::OK, None, &json!("done"))
+    );
+    assert_eq!(
+        note().await.as_deref(),
+        Some("# Plan\n- [x] call ^todo-abc123\n- [ ] copy\n- [ ] stray|t|{keep}")
     );
     let (s, _, kind) = w
         .call_json(
@@ -11056,7 +11273,7 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
         )
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
-    // A role that is not built in may be a plugin's: Node's registry.
+    // A role the registry does not hold: the toggle's 500, natively.
     let (s, _, kind) = w
         .call_json(
             "PUT",
@@ -11065,10 +11282,7 @@ async fn dark_task_writes_8b_create_update_links_role_agents_and_series() {
             &json!({ "role": "plugin-role", "enabled": true }),
         )
         .await;
-    assert_eq!(
-        (s, kind),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((s, kind), (StatusCode::INTERNAL_SERVER_ERROR, None));
 
     // Deleting the active next occurrence: the series goes on with its note links.
     let (s, _, kind) = w
@@ -13205,14 +13419,15 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         (StatusCode::NOT_FOUND, json!({ "error": "Link not found" }))
     );
 
-    // Node keeps the reads and the quick-add parse.
-    let proxied = (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied));
-    let (s, _, kind, _) = w.call("GET", "/api/tasks", &bob).await;
-    assert_eq!((s, kind), proxied);
-    let (s, _, kind) = w
+    // The space reads and the quick-add parse are native.
+    let (s, b, kind, _) = w.call("GET", "/api/tasks", &bob).await;
+    assert_eq!((s, kind), (StatusCode::OK, None), "{b}");
+    assert!(b["tasks"].is_array(), "{b}");
+    let (s, b, kind) = w
         .call_json("POST", "/api/tasks/parse", &bob, &json!({ "text": "x" }))
         .await;
-    assert_eq!((s, kind), proxied);
+    assert_eq!((s, kind), (StatusCode::OK, None), "{b}");
+    assert_eq!(b["title"], "x");
     // The note writes Node owns (`notes` is not dark here) are this front's
     // task writes calling Node as the caller; Node is down in this world.
     // A line's status is written and its tick owed, as Node's own fallback.
@@ -13319,7 +13534,11 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
                 &json!({ "title": "x", "body": "x", "name": "x" }),
             )
             .await;
-        assert_eq!((s, kind), proxied, "{method} {uri}");
+        assert_eq!(
+            (s, kind),
+            (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
+            "{method} {uri}"
+        );
     }
     drop(sockets);
     server.abort();

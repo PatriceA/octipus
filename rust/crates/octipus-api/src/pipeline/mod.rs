@@ -12,11 +12,12 @@
 //! 5. after-hooks: CORS and security headers, rate-limit headers, audit shadow.
 //!
 //! Where a request needs Node state Rust does not own yet (the artifact host,
-//! an admin impersonating a user, a user without a default workspace), the
+//! an admin impersonating a user), the
 //! request is handed to Node untouched before any rate-limit counter moves;
 //! Node then answers exactly as it would have. Without a database the
-//! pipeline hands eligible requests to Node. Plugin routes answer in Rust
-//! even when the shared pipeline cannot run a handler.
+//! pipeline hands eligible requests to Node. Plugin routes and every CORS
+//! preflight answer in Rust even when the shared pipeline cannot run a
+//! handler.
 
 pub mod audit;
 pub mod auth;
@@ -323,88 +324,111 @@ struct Facts {
     peer: Option<IpAddr>,
 }
 
+impl Facts {
+    fn from_request(req: &Request) -> Self {
+        Self {
+            method: req.method().clone(),
+            path: req.uri().path().to_owned(),
+            query: req.uri().query().map(str::to_owned),
+            headers: req.headers().clone(),
+            peer: req
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(a)| a.ip()),
+        }
+    }
+}
+
 /// The middleware around every native `/api` route.
+#[allow(clippy::too_many_lines)] // Node's hook order, read top to bottom
 pub(crate) async fn node_pipeline(
     State((state, allow_proxy)): State<(Arc<AppState>, bool)>,
     req: Request,
     next: Next,
 ) -> Response {
+    // Node's CORS preflight answers in every state (no database, settings
+    // still loading, a hand-over, a user without a default workspace): no
+    // preflight reaches Node (D14).
+    if req.method() == Method::OPTIONS {
+        return preflight(&state, req).await;
+    }
     let Some(native) = state.native.as_ref() else {
+        // Without a database the public probes still answer from Rust (the
+        // database ones as unhealthy); the rest of the health and metrics
+        // groups refuse rather than reach Node (D14).
+        let (method, path) = (req.method(), req.uri().path());
+        let settings = Settings::resolve(&[], state.env());
+        if blocked_artifact_request(state.env(), &settings, &req) {
+            return json_response(StatusCode::NOT_FOUND, &json!({"error":"Not found"}));
+        }
+        if crate::routes::health::probe_wait(method, path).is_some() {
+            return next.run(req).await;
+        }
+        let allow_proxy = allow_proxy && !crate::routes::health::node_free(path);
         return delegate(state, req, allow_proxy).await;
+    };
+    let started = Instant::now();
+    let facts = Facts::from_request(&req);
+    // Public probes wait for the settings snapshot at most their bound
+    // (liveness not at all): a stalled database must not hold them.
+    let probe = crate::routes::health::probe_wait(&facts.method, &facts.path);
+    let current = match probe {
+        Some(wait) => tokio::time::timeout(wait, native.settings.current())
+            .await
+            .ok()
+            .flatten(),
+        None => native.settings.current().await,
+    };
+    let Some(settings) = current else {
+        if probe.is_some() {
+            // Answer from the environment's settings; the artifact host
+            // stays closed as far as they configure it.
+            // ponytail: an `artifacts.host` stored only in the database is
+            // unknown until the first snapshot loads; the probes set no
+            // cookie and read no user data, so the gap is a status body.
+            let settings = Settings::resolve(&[], native.settings.env());
+            if on_artifact_host(native.settings.env(), &settings, &req) {
+                return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
+            }
+            // The token-gated scrape needs more: an `artifacts.host` stored
+            // only in the database is unknown here, so it answers only on
+            // the app's own `PUBLIC_URL` host until the snapshot loads.
+            if facts.path.starts_with("/api/metrics") && !on_app_host(native, &req) {
+                return delegate(state, req, false).await;
+            }
+            return after(
+                native,
+                &settings,
+                &facts,
+                Principal::ANONYMOUS,
+                vec![],
+                started,
+                next.run(req).await,
+            );
+        }
+        let allow_proxy = allow_proxy && !crate::routes::health::node_free(&facts.path);
+        return delegate(state, req, allow_proxy).await;
+    };
+    let artifact = on_artifact_host(native.settings.env(), &settings, &req);
+    if blocked_artifact_request(native.settings.env(), &settings, &req) {
+        return json_response(StatusCode::NOT_FOUND, &json!({"error":"Not found"}));
+    }
+    let mut req = req;
+    let facts = if artifact {
+        req.headers_mut().remove(header::AUTHORIZATION);
+        req.headers_mut().remove(header::COOKIE);
+        Facts::from_request(&req)
+    } else {
+        facts
     };
     // A route group keeps some requests with Node; decided before any step.
     let req = match crate::routes::hand_over(native, req).await {
         Ok(req) => req,
-        Err(req) => {
-            if !allow_proxy {
-                return delegate(state, req, allow_proxy).await;
-            }
-            let handed = if state.is_dark("artifacts") {
-                crate::routes::artifacts::before_handed_update(
-                    &native.db,
-                    req.method(),
-                    req.uri().path(),
-                )
-                .await
-            } else {
-                None
-            };
-            let res = crate::proxy_fallback(State(state.clone()), req).await;
-            if let Some(handed) = handed
-                && res.status().is_success()
-            {
-                crate::routes::artifacts::after_handed_update(&state, &native.db, handed).await;
-            }
-            return res;
-        }
-    };
-    let started = Instant::now();
-    // No snapshot since start: Node answers from the settings it holds.
-    let Some(settings) = native.settings.current().await else {
-        return delegate(state, req, allow_proxy).await;
-    };
-    // The artifact host is configured: its routing rules are Node's.
-    if !settings.artifacts_host.is_empty() {
-        if allow_proxy {
-            return delegate(state, req, allow_proxy).await;
-        }
-        let host = req.headers().get(header::HOST).map_or_else(
-            || {
-                req.uri()
-                    .authority()
-                    .map(axum::http::uri::Authority::as_str)
-            },
-            |value| value.to_str().ok(),
-        );
-        let public_url = settings
-            .service
-            .get("oauth.publicUrl")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned)
-            .or_else(|| native.settings.env().get("PUBLIC_URL").cloned())
-            .unwrap_or_default();
-        if crate::routes::settings::matches_artifact_host(
-            &settings.artifacts_host,
-            &public_url,
-            host,
-        ) {
-            return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
-        }
-    }
-    let facts = Facts {
-        method: req.method().clone(),
-        path: req.uri().path().to_owned(),
-        query: req.uri().query().map(str::to_owned),
-        headers: req.headers().clone(),
-        peer: req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(a)| a.ip()),
+        Err(req) => return delegate(state, req, allow_proxy).await,
     };
     let mut principal = Principal::ANONYMOUS;
     let mut extra: Vec<(HeaderName, String)> = vec![];
-    let res = if guards::is_non_canonical_path(&facts.path) {
+    let mut res = if guards::is_non_canonical_path(&facts.path) {
         refusal((
             StatusCode::BAD_REQUEST,
             json!({ "error": "Bad request path", "code": "non_canonical_path" }),
@@ -426,7 +450,162 @@ pub(crate) async fn node_pipeline(
             Err(failure) => failure.into_response(),
         }
     };
+    if artifact {
+        res.headers_mut().remove(header::SET_COOKIE);
+    }
     after(native, &settings, &facts, principal, extra, started, res)
+}
+
+/// `isArtifactHostRequest`: `req` is addressed to the configured artifact
+/// host (and that host is not the app's own).
+pub(crate) fn on_artifact_host(env: &Env, settings: &Settings, req: &Request) -> bool {
+    if settings.artifacts_host.is_empty() {
+        return false;
+    }
+    crate::routes::settings::matches_artifact_host(
+        &settings.artifacts_host,
+        public_url(env, settings),
+        request_host(req),
+    )
+}
+
+fn public_url<'a>(env: &'a Env, settings: &'a Settings) -> &'a str {
+    settings
+        .service
+        .get("oauth.publicUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| env.get("PUBLIC_URL").map(String::as_str))
+        .unwrap_or_default()
+}
+
+fn root_artifact_page(path: &str) -> bool {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let Some(rest) = path.strip_prefix("/a/") else {
+        return false;
+    };
+    let parts: Vec<_> = rest.split('/').collect();
+    match parts.as_slice() {
+        [slug] | [slug, "embed"] => !slug.is_empty(),
+        [slug, "export" | "data", value] => !slug.is_empty() && !value.is_empty(),
+        _ => false,
+    }
+}
+
+fn blocked_artifact_request(env: &Env, settings: &Settings, req: &Request) -> bool {
+    let path = req.uri().path();
+    if on_artifact_host(env, settings, req) {
+        !matches!(*req.method(), Method::GET | Method::HEAD)
+            || (path != "/octipus-artifact-client.js" && !root_artifact_page(path))
+    } else {
+        root_artifact_page(path)
+            && crate::routes::settings::artifact_host_name(
+                &settings.artifacts_host,
+                public_url(env, settings),
+            )
+            .is_some()
+    }
+}
+
+/// Apply artifact-origin restrictions before serving unmatched paths.
+pub(crate) async fn fallback_host(state: &AppState, req: Request) -> Result<Request, Response> {
+    let (env, current) = match &state.native {
+        Some(native) => (
+            native.settings.env(),
+            tokio::time::timeout(
+                crate::routes::health::PROBE_TIMEOUT,
+                native.settings.current(),
+            )
+            .await
+            .ok()
+            .flatten(),
+        ),
+        None => (state.env(), None),
+    };
+    let settings = current.unwrap_or_else(|| Arc::new(Settings::resolve(&[], env)));
+    if blocked_artifact_request(env, &settings, &req) {
+        return Err(json_response(
+            StatusCode::NOT_FOUND,
+            &json!({"error":"Not found"}),
+        ));
+    }
+    Ok(req)
+}
+
+/// The request is addressed to the host of the environment's `PUBLIC_URL`,
+/// which can never be the artifact host (`artifactHostSettingRefusal`).
+fn on_app_host(native: &Native, req: &Request) -> bool {
+    let public_url = native
+        .settings
+        .env()
+        .get("PUBLIC_URL")
+        .map_or("", String::as_str);
+    crate::routes::settings::matches_app_host(public_url, request_host(req))
+}
+
+fn request_host(req: &Request) -> Option<&str> {
+    req.headers().get(header::HOST).map_or_else(
+        || {
+            req.uri()
+                .authority()
+                .map(axum::http::uri::Authority::as_str)
+        },
+        |value| value.to_str().ok(),
+    )
+}
+
+/// The CORS preflight (api/http/cors.ts) in Node's order: non-canonical path
+/// → 400, artifact host → 404 (`createServer`'s first before-hook), else 204.
+/// The after-hooks (CORS, security headers) run on all three. Settings are the
+/// snapshot, else the environment's (no database, or not loaded within
+/// [`PROBE_TIMEOUT`](crate::routes::health::PROBE_TIMEOUT)).
+///
+/// ponytail: Node runs its derives (session lookup, default workspace
+/// creation) before this hook; a preflight carries no credentials, so they
+/// are skipped. Run them here if a credentialed OPTIONS caller ever matters.
+async fn preflight(state: &AppState, req: Request) -> Response {
+    let facts = Facts::from_request(&req);
+    let (env, snapshot) = match state.native.as_ref() {
+        Some(native) => (
+            native.settings.env(),
+            tokio::time::timeout(
+                crate::routes::health::PROBE_TIMEOUT,
+                native.settings.current(),
+            )
+            .await
+            .ok()
+            .flatten(),
+        ),
+        None => (state.env(), None),
+    };
+    let settings = snapshot.unwrap_or_else(|| Arc::new(Settings::resolve(&[], env)));
+    let mut extra = vec![];
+    let res = if guards::is_non_canonical_path(&facts.path) {
+        refusal((
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Bad request path", "code": "non_canonical_path" }),
+        ))
+    } else if blocked_artifact_request(env, &settings, &req) {
+        json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}))
+    } else {
+        let requested = client_ip::header(&facts.headers, "access-control-request-headers");
+        extra.extend([
+            (
+                HeaderName::from_static("access-control-allow-methods"),
+                "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
+            ),
+            (
+                HeaderName::from_static("access-control-allow-headers"),
+                requested.unwrap_or_else(|| "*".to_owned()),
+            ),
+            (
+                HeaderName::from_static("access-control-max-age"),
+                "86400".to_owned(),
+            ),
+        ]);
+        StatusCode::NO_CONTENT.into_response()
+    };
+    after_headers(&settings, &facts, extra, res)
 }
 
 async fn delegate(state: Arc<AppState>, req: Request, allow_proxy: bool) -> Response {
@@ -450,10 +629,7 @@ async fn before(
         #[allow(clippy::cast_possible_truncation)] // milliseconds of a configured age
         index_ttl_secs: (settings.session_max_age_ms.max(settings.mobile_session_max_age_ms) / 1000.0) as i64,
     };
-    match auth::derive(&native.db, &facts.headers, &cfg).await? {
-        auth::Derived::Impersonating => return Ok(Flow::Delegate(req)),
-        auth::Derived::Principal(p) => *principal = p,
-    }
+    *principal = auth::derive(&native.db, &facts.headers, &cfg).await?;
     let mut unresolved = false;
     let mut denied = false;
     if let Some(user) = &principal.user {
@@ -469,45 +645,14 @@ async fn before(
         match resolved {
             Ok(workspace::Resolved::Use(ws)) => principal.workspace = ws,
             Ok(workspace::Resolved::Denied) => denied = true,
-            Ok(workspace::Resolved::NoDefault) => return Ok(Flow::Delegate(req)),
             Err(err) => {
                 tracing::error!(%err, user_id = user.id, "Workspace resolution failed; refusing the request");
                 unresolved = true;
             }
         }
     }
-    // A route group whose requests in this workspace Node still owns.
-    if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal)
-        || crate::routes::tasks::node_scope(&facts.method, &facts.path, principal)
-        || crate::routes::knowledge::node_scope(&facts.path, principal)
-        || crate::routes::cases::node_scope(&facts.path, principal)
-        || crate::routes::contacts::node_scope(&facts.path, principal)
-        || crate::routes::records::node_scope(&facts.path, principal)
-        || crate::routes::workspace::node_scope(&facts.path, principal)
-        || crate::routes::vault::node_scope(native, &facts.method, &facts.path, principal).await
-    {
+    if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal) {
         return Ok(Flow::Delegate(req));
-    }
-    // The CORS preflight (api/http/cors.ts): Node's first before-hook, so it
-    // answers ahead of module-off, rate limit and the auth guard. Only routes
-    // without a Node fallback (the plugin groups) reach here with OPTIONS.
-    if facts.method == Method::OPTIONS {
-        let requested = client_ip::header(&facts.headers, "access-control-request-headers");
-        extra.extend([
-            (
-                HeaderName::from_static("access-control-allow-methods"),
-                "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
-            ),
-            (
-                HeaderName::from_static("access-control-allow-headers"),
-                requested.unwrap_or_else(|| "*".to_owned()),
-            ),
-            (
-                HeaderName::from_static("access-control-max-age"),
-                "86400".to_owned(),
-            ),
-        ]);
-        return Ok(Flow::Respond(StatusCode::NO_CONTENT.into_response()));
     }
     if let Some(off) = guards::module_off(&facts.path, &settings.modules_enabled) {
         return Ok(Flow::Respond(refusal(off)));
@@ -521,7 +666,14 @@ async fn before(
     if let Some(limited) = rate_limit(native, settings, facts, principal, extra).await? {
         return Ok(Flow::Respond(refusal(limited)));
     }
-    if let Some(refused) = guards::auth_guard(&facts.method, &facts.path, principal) {
+    // The configured Teams adapter authenticates Bot Framework requests
+    // with its own issuer, audience, signature, and service URL checks.
+    let teams_callback = facts.method == Method::POST
+        && facts.path == "/api/channels/teams/webhook"
+        && crate::routes::channels::accepts_teams_callback(&facts.headers);
+    if !teams_callback
+        && let Some(refused) = guards::auth_guard(&facts.method, &facts.path, principal)
+    {
         return Ok(Flow::Respond(refusal(refused)));
     }
     if denied && (facts.path.starts_with("/api/") || facts.path.starts_with("/v1/")) {
@@ -719,19 +871,9 @@ fn after(
     principal: Principal,
     extra: Vec<(HeaderName, String)>,
     started: Instant,
-    mut res: Response,
+    res: Response,
 ) -> Response {
-    let origin = client_ip::header(&facts.headers, "origin");
-    let headers = res.headers_mut();
-    for (name, value) in extra.into_iter().chain(guards::cors_headers(
-        &settings.cors_origins,
-        origin.as_deref(),
-    )) {
-        if let Ok(v) = HeaderValue::from_str(&value) {
-            headers.insert(name, v);
-        }
-    }
-    guards::security_headers(&facts.path, headers);
+    let res = after_headers(settings, facts, extra, res);
     if settings.audit_shadow && audit::should_audit(&facts.method, &facts.path) {
         let status = res
             .extensions()
@@ -753,6 +895,27 @@ fn after(
             },
         );
     }
+    res
+}
+
+/// The header after-hooks: the step's `extra`, CORS, security headers.
+fn after_headers(
+    settings: &Settings,
+    facts: &Facts,
+    extra: Vec<(HeaderName, String)>,
+    mut res: Response,
+) -> Response {
+    let origin = client_ip::header(&facts.headers, "origin");
+    let headers = res.headers_mut();
+    for (name, value) in extra.into_iter().chain(guards::cors_headers(
+        &settings.cors_origins,
+        origin.as_deref(),
+    )) {
+        if let Ok(v) = HeaderValue::from_str(&value) {
+            headers.insert(name, v);
+        }
+    }
+    guards::security_headers(&facts.path, headers);
     res
 }
 

@@ -562,6 +562,23 @@ impl<H: MailHost> Mail<H> {
         id: &str,
         expected: Option<&MailMessage>,
     ) -> Result<(), SendError> {
+        self.send_draft_with(ctx, id, expected, &[]).await.map(drop)
+    }
+
+    /// `sendDraft(repo, id, expectedRevision, { headers })`: the sent
+    /// message's `Message-ID`. A reply drafted in the email channel's
+    /// mailbox is marked `Auto-Submitted: auto-replied` (RFC 3834) even when
+    /// a person sends it; `headers` come on top.
+    ///
+    /// # Errors
+    /// As [`Mail::send_draft`].
+    pub async fn send_draft_with(
+        &self,
+        ctx: &ToolContext,
+        id: &str,
+        expected: Option<&MailMessage>,
+        headers: &[(&str, &str)],
+    ) -> Result<String, SendError> {
         let other = SendError::Other;
         let mail = |m: &str| SendError::Mail(m.to_owned());
         let draft = match self.host.message(ctx, id).await.map_err(other)? {
@@ -605,7 +622,20 @@ impl<H: MailHost> Mail<H> {
                 .map_err(other)?;
             return Err(SendError::Mail(e));
         }
-        let composed = match self.deliver(&account, &outgoing, &claimed).await {
+        let mut extra: Vec<(&str, &str)> = Vec::new();
+        if claimed
+            .in_reply_to
+            .as_deref()
+            .is_some_and(|v| !v.is_empty())
+            && self.is_channel(&account.id)
+        {
+            extra.push(("Auto-Submitted", "auto-replied"));
+        }
+        for &(name, value) in headers {
+            extra.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+            extra.push((name, value));
+        }
+        let composed = match self.deliver(&account, &outgoing, &claimed, &extra).await {
             Ok(c) => c,
             Err(message) => {
                 let error = js_slice(&collapse_space(&message), 300).to_owned();
@@ -622,11 +652,12 @@ impl<H: MailHost> Mail<H> {
             }
         };
         // Accepted by the server: from here on it is sent.
+        let message_id_header = composed.message_id_header.clone();
         self.host
             .finish_send(
                 id,
                 SendOutcome::Sent {
-                    message_id_header: composed.message_id_header,
+                    message_id_header: message_id_header.clone(),
                 },
             )
             .await
@@ -639,7 +670,32 @@ impl<H: MailHost> Mail<H> {
         // Best-effort, after the answer (Node's `void appendToSent`).
         let host = Arc::clone(&self.host);
         tokio::spawn(async move { append_to_sent(&*host, &account, &composed.raw).await });
-        Ok(())
+        Ok(message_id_header)
+    }
+
+    /// `sendUnstored(account, message, headers)`: compose and send without
+    /// a row or a Sent copy (the email channel's link code); the
+    /// `Message-ID`.
+    ///
+    /// # Errors
+    /// [`SendError::Mail`]: no outgoing server, bad recipients, or the send
+    /// failed (one line, at most 300 characters).
+    pub async fn send_unstored(
+        &self,
+        account: &MailAccount,
+        message: &MailMessage,
+        headers: &[(&str, &str)],
+    ) -> Result<String, SendError> {
+        let Some(outgoing) = account.outgoing.clone() else {
+            return Err(SendError::Mail(
+                "This mail account has no outgoing server".into(),
+            ));
+        };
+        check_recipients(message).map_err(SendError::Mail)?;
+        self.deliver(account, &outgoing, message, headers)
+            .await
+            .map(|c| c.message_id_header)
+            .map_err(|e| SendError::Mail(js_slice(&collapse_space(&e), 300).to_owned()))
     }
 
     /// The `try` block of `sendDraft`: password, host, compose, SMTP.
@@ -648,6 +704,7 @@ impl<H: MailHost> Mail<H> {
         account: &MailAccount,
         outgoing: &MailServer,
         claimed: &MailMessage,
+        headers: &[(&str, &str)],
     ) -> Result<Composed, String> {
         let password = outgoing_password(&*self.host, account)
             .await?
@@ -655,7 +712,7 @@ impl<H: MailHost> Mail<H> {
             .ok_or("No password is stored for the outgoing server")?;
         let pinned =
             pin_mail_host(&outgoing.host, &outgoing.security, account.local_network).await?;
-        let composed = compose_message(account, claimed);
+        let composed = compose_message_with(account, claimed, headers);
         let from: Address = composed.envelope_from.parse().map_err(|e| format!("{e}"))?;
         let to = composed
             .envelope_to
@@ -1378,10 +1435,21 @@ fn quoted_printable(text: &str) -> String {
     out
 }
 
-/// `composeMessage` (without extra headers: the tool never sends from the
-/// email channel's mailbox).
+/// `composeMessage` without further headers.
 #[must_use]
 pub fn compose_message(account: &MailAccount, draft: &MailMessage) -> Composed {
+    compose_message_with(account, draft, &[])
+}
+
+/// `composeMessage(account, draft, headers)`: `headers` (the email
+/// channel's `Auto-Submitted`) follow `Date`; a line break in a value is
+/// dropped, so no header can be injected.
+#[must_use]
+pub fn compose_message_with(
+    account: &MailAccount,
+    draft: &MailMessage,
+    extra: &[(&str, &str)],
+) -> Composed {
     let message_id_header = format!("<{}@{}>", uuid::Uuid::new_v4(), domain_of(&account.address));
     let from = MailAddress {
         name: account
@@ -1413,6 +1481,14 @@ pub fn compose_message(account: &MailAccount, draft: &MailMessage) -> Composed {
         "Date: {}",
         chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S +0000")
     ));
+    for (name, value) in extra {
+        let clean = |v: &str| v.replace(['\r', '\n'], " ");
+        headers.push(format!(
+            "{}: {}",
+            clean(name).replace(':', ""),
+            clean(value)
+        ));
+    }
     let text = &draft.body_text;
     let body = if text.is_empty() {
         headers.push("MIME-Version: 1.0".into());
@@ -1742,7 +1818,21 @@ mod tests {
             "references": refs, "error": null
         }))
         .unwrap();
+        // Further headers (the email channel's) come after Date; a line break cannot inject one.
+        let extra = compose_message_with(
+            &account,
+            &draft,
+            &[
+                ("Auto-Submitted", "auto-replied"),
+                ("X-Test", "a\r\nBcc: victim@evil.example"),
+            ],
+        );
+        let extra = String::from_utf8(extra.raw).unwrap();
+        let extra_head = extra.split("\r\n\r\n").next().unwrap();
+        assert!(extra_head.contains("\r\nAuto-Submitted: auto-replied\r\n"));
+        assert!(!extra_head.split("\r\n").any(|l| l.starts_with("Bcc:")));
         let raw = String::from_utf8(compose_message(&account, &draft).raw).unwrap();
+        assert!(!raw.contains("Auto-Submitted"));
         let head = raw.split("\r\n\r\n").next().unwrap();
         for line in head.split("\r\n") {
             assert!(line.len() <= 998, "line over 998: {} bytes", line.len());

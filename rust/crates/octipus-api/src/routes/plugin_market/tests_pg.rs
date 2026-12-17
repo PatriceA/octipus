@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../../tests/common/mod.rs"]
+#[allow(clippy::duplicate_mod)]
 mod common;
 
 use std::collections::{HashMap, HashSet};

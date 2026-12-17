@@ -1,13 +1,11 @@
 //! `/api/skills/exchange/*` (src/api/routes/skills.ts, src/skills/exchange.ts,
 //! src/skills/exchange-import.ts, src/skills/registries.ts).
 //!
-//! Native: the bundle export, the registry listing while no registry is
-//! configured, and the preview and install of a SKILL.md (unsigned, so only
-//! while `plugins.requireSignature` is off). Node keeps a bundle or legacy
-//! export paste (strict Zod schema, signature check against the publisher key
-//! ring), a URL import (SSRF-guarded download) and a registry install, and the
-//! registry listing once a registry is configured (index downloads, caches);
-//! [`to_node`] decides that before the pipeline.
+//! Parses pasted bundles, legacy JSON and Markdown, checks publisher trust,
+//! and writes each installation and its audit entries in one transaction.
+
+mod bundle;
+mod registry;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,7 +13,8 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
+use octipus_plugins::signing::SignatureFile;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -25,7 +24,8 @@ use super::skill_registry::{is_external, parse_skill_md_keys};
 use super::skills::{VISIBLE, all_skills, snapshot};
 use crate::AppState;
 use crate::host_schema::{self, Field, S};
-use crate::pipeline::{Failure, Native, Principal, Reply, js_trim};
+use crate::pipeline::settings::Settings;
+use crate::pipeline::{Failure, Principal, Reply, User, js_trim};
 
 const FORMAT: &str = "octipus-skill-bundle";
 /// `MAX_BUNDLE_BYTES`.
@@ -36,50 +36,10 @@ const UNSIGNED_EXPORT_NOTE: &str = "Unsigned: this Octipus holds no publisher si
 /// `BUNDLE_SKILL_FIELDS`, the canonical order.
 const LISTS: [&str; 4] = ["principles", "bestPractices", "antiPatterns", "frameworks"];
 
-/// Whether Node answers this exchange request: a configured registry, a
-/// source other than a SKILL.md, or `plugins.requireSignature` (see the
-/// module comment). Other skills paths are not decided here.
-pub(crate) async fn to_node(native: &Native, method: &Method, rest: &str, body: &[u8]) -> bool {
-    let exchange = matches!(
-        (method, rest),
-        (&Method::GET, "/exchange/registry")
-            | (&Method::POST, "/exchange/preview" | "/exchange/install")
-    );
-    if !exchange {
-        return false;
-    }
-    let settings = native.settings().current().await;
-    let reads = |key: &str| settings.as_ref().and_then(|s| s.service.get(key).cloned());
-    match (method, rest) {
-        (&Method::GET, "/exchange/registry") => !no_registries(reads("skills.registries")),
-        (&Method::POST, _) => {
-            let signature = !matches!(
-                reads("plugins.requireSignature"),
-                None | Some(Value::Bool(false))
-            );
-            let other = serde_json::from_slice::<Value>(body).is_ok_and(|b| {
-                b.as_object().is_some_and(|o| {
-                    ["bundle", "url", "registry"]
-                        .iter()
-                        .any(|k| o.contains_key(*k))
-                })
-            });
-            signature || other
-        }
-        _ => false,
-    }
-}
-
-/// `skills.registries` is empty (a `json` setting may still be its text).
-fn no_registries(v: Option<Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => true,
-        Some(Value::Array(a)) => a.is_empty(),
-        Some(Value::String(s)) => {
-            serde_json::from_str::<Value>(&s).is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty))
-        }
-        Some(_) => false,
-    }
+async fn settings(state: &AppState) -> Result<Arc<Settings>, Failure> {
+    let unavailable = || Failure::internal("Skill exchange settings unavailable");
+    let native = state.native.as_ref().ok_or_else(unavailable)?;
+    native.settings().current().await.ok_or_else(unavailable)
 }
 
 fn status(code: StatusCode, error: &str) -> Reply {
@@ -205,9 +165,9 @@ pub(crate) async fn export(
     })))
 }
 
-/// `GET /api/skills/exchange/registry?q&tag` with no registry configured
-/// (otherwise Node's, [`to_node`]).
+/// `GET /api/skills/exchange/registry?q&tag`.
 pub(crate) async fn registry(
+    State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
@@ -216,16 +176,18 @@ pub(crate) async fn registry(
     if too_long("q", 200) || too_long("tag", 32) {
         return Err(Failure::Validation("query".into()));
     }
-    if principal.user.is_none() {
+    let Some(user) = principal.user.as_ref() else {
         return Ok(not_authenticated());
-    }
-    Ok(Reply::ok(json!({
-        "registries": [],
-        "listings": [],
-        "errors": [],
-        "problems": [],
-        "truncated": false,
-    })))
+    };
+    Ok(Reply::ok(
+        registry::list(
+            &state,
+            &user.id,
+            q.get("q").map_or("", String::as_str),
+            q.get("tag").map_or("", String::as_str),
+        )
+        .await?,
+    ))
 }
 
 /// A refused import (`SkillBundleError`).
@@ -246,6 +208,10 @@ struct Import {
     skills: Vec<Value>,
     hash: String,
     warnings: Vec<String>,
+    source: &'static str,
+    signature: Option<SignatureFile>,
+    url: Option<String>,
+    registry: Option<registry::Source>,
 }
 
 fn no_control(s: &str) -> bool {
@@ -357,6 +323,10 @@ fn strict_skill(parsed: super::skill_registry::Parsed, which: &str) -> Result<Va
         "antiPatterns": list(parsed.anti_patterns),
         "frameworks": list(parsed.frameworks),
     });
+    validate_skill(&input, which)
+}
+
+fn validate_skill(input: &Value, which: &str) -> Result<Value, Refusal> {
     let shape = [
         ("name", Field::Required(name_schema)),
         ("category", Field::Required(category_schema)),
@@ -367,7 +337,7 @@ fn strict_skill(parsed: super::skill_registry::Parsed, which: &str) -> Result<Va
         ("antiPatterns", Field::Required(list_schema)),
         ("frameworks", Field::Required(list_schema)),
     ];
-    host_schema::object(Some(&input), &shape, |_| vec![])
+    host_schema::object(Some(input), &shape, |_| vec![])
         .result()
         .map_err(|issues| {
             Refusal::bad(format!(
@@ -463,34 +433,85 @@ fn parse_skill_md_import(md: &str) -> Result<Import, Refusal> {
         skills,
         hash,
         warnings,
+        source: "skill_md",
+        signature: None,
+        url: None,
+        registry: None,
     })
 }
 
-/// `IMPORT_SOURCE_FIELDS` as far as a native request carries them (a
-/// `bundle`, `url` or `registry` request is Node's): `skillMd` optional.
-fn source_md(b: &Map<String, Value>) -> Result<Option<&str>, Failure> {
-    match b.get("skillMd") {
-        None => Ok(None),
-        Some(Value::String(s)) if (1..=MAX_BUNDLE_BYTES).contains(&utf16_len(s)) => Ok(Some(s)),
-        Some(_) => Err(Failure::Validation("body".into())),
+fn import_text<'a>(body: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, Failure> {
+    body.get(key)
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| (1..=MAX_BUNDLE_BYTES).contains(&utf16_len(s)))
+                .ok_or_else(|| Failure::Validation("body".into()))
+        })
+        .transpose()
+}
+
+fn import_url(body: &Map<String, Value>) -> Result<Option<&str>, Failure> {
+    body.get("url")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|url| (9..=2000).contains(&utf16_len(url)) && url.starts_with("https://"))
+                .ok_or_else(|| Failure::Validation("body".into()))
+        })
+        .transpose()
+}
+
+struct Sources<'a> {
+    md: Option<&'a str>,
+    json: Option<&'a str>,
+    url: Option<&'a str>,
+    registry: Option<registry::Request>,
+}
+
+impl<'a> Sources<'a> {
+    fn from(body: &'a Map<String, Value>) -> Result<Self, Failure> {
+        Ok(Self {
+            md: import_text(body, "skillMd")?,
+            json: import_text(body, "bundle")?,
+            url: import_url(body)?,
+            registry: registry::request(body)?,
+        })
+    }
+
+    fn downloads(&self) -> bool {
+        self.url.is_some() || self.registry.is_some()
+    }
+
+    async fn read(self, state: &AppState, user: &User) -> Result<Result<Import, Refusal>, Failure> {
+        let Self {
+            md,
+            json,
+            url,
+            registry,
+        } = self;
+        Ok(match (md, json, url, registry) {
+            (Some(text), None, None, None) => parse_skill_md_import(text),
+            (None, Some(text), None, None) => bundle::parse(text),
+            (None, None, Some(url), None) if user.is_admin => bundle::download(url).await,
+            (None, None, Some(_), None) => Err(Refusal(
+                StatusCode::FORBIDDEN,
+                "Only an administrator imports skills from a URL; download the bundle and upload it instead".into(),
+            )),
+            (None, None, None, Some(request)) => return registry::read(state, &user.id, request).await,
+            _ => Err(Refusal::bad(
+                "Give exactly one of bundle (the JSON text), skillMd (a SKILL.md), url (an https bundle) or registry (a registry listing)",
+            )),
+        })
     }
 }
 
-/// `readSource` for a SKILL.md.
-fn read_source(md: Option<&str>) -> Result<Import, Refusal> {
-    let Some(md) = md else {
-        return Err(Refusal::bad(
-            "Give exactly one of bundle (the JSON text), skillMd (a SKILL.md), url (an https bundle) or registry (a registry listing)",
-        ));
-    };
-    parse_skill_md_import(md)
+fn may_write(scopes: &[String]) -> bool {
+    scopes.is_empty()
+        || scopes
+            .iter()
+            .any(|scope| scope == "api:admin" || scope == "api:write")
 }
-
-/// The unsigned signature view (`signatureView` of `unsigned`).
-fn unsigned() -> Value {
-    json!({ "status": "unsigned", "publisher": null, "keyId": null, "detail": "Not signed" })
-}
-
 /// `SkillImportCollision`.
 #[derive(Clone)]
 struct Collision {
@@ -553,21 +574,29 @@ async fn collisions(
     Ok(out)
 }
 
-/// `POST /api/skills/exchange/preview` of a SKILL.md: written nowhere.
+/// `POST /api/skills/exchange/preview`: written nowhere.
 pub(crate) async fn preview(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
-    let md = source_md(&b)?;
+    let sources = Sources::from(&b)?;
     let Some(user) = principal.user.as_ref() else {
         return Ok(not_authenticated());
     };
-    let import = match read_source(md) {
+    if sources.downloads() && !may_write(&user.scopes) {
+        return Ok(status(
+            StatusCode::FORBIDDEN,
+            "This token lacks the api:write scope a download needs",
+        ));
+    }
+    let mut import = match sources.read(&state, user).await? {
         Ok(i) => i,
         Err(r) => return Ok(r.reply()),
     };
+    let trust = bundle::trust(&state, &import).await?;
+    import.warnings.extend(trust.warning);
     let existing = collisions(&state, &user.id, user.is_admin).await?;
     let skills: Vec<Value> = import
         .skills
@@ -578,13 +607,13 @@ pub(crate) async fn preview(
         })
         .collect();
     Ok(Reply::ok(json!({
-        "source": "skill_md",
-        "url": null,
-        "registry": null,
+        "source": import.source,
+        "url": import.url,
+        "registry": import.registry.as_ref().map(registry::Source::preview),
         "contentHash": import.hash,
-        "signature": unsigned(),
-        "installable": true,
-        "refusal": null,
+        "signature": trust.view,
+        "installable": trust.refusal.is_none(),
+        "refusal": trust.refusal,
         "warnings": import.warnings,
         "skills": skills,
     })))
@@ -756,7 +785,7 @@ fn plan(
     Ok(plans)
 }
 
-/// `POST /api/skills/exchange/install` of a SKILL.md: the source read again,
+/// `POST /api/skills/exchange/install`: the source read again,
 /// the previewed hash required, every write and its audit row in one
 /// transaction under the caller's advisory lock.
 pub(crate) async fn install(
@@ -765,42 +794,37 @@ pub(crate) async fn install(
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
-    let md = source_md(&b)?;
+    let sources = Sources::from(&b)?;
     let expected = b
         .get("contentHash")
         .and_then(Value::as_str)
-        .filter(|h| {
-            h.strip_prefix("sha256:").is_some_and(|hex| {
-                hex.len() == 64 && hex.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-            })
-        })
+        .filter(|hash| bundle::is_hash(hash, "sha256:"))
         .ok_or_else(|| Failure::Validation("body".into()))?;
     let decisions = decisions(&b)?;
     let Some(user) = principal.user.as_ref() else {
         return Ok(not_authenticated());
     };
-    let write = user.scopes.is_empty()
-        || user
-            .scopes
-            .iter()
-            .any(|s| s == "api:admin" || s == "api:write");
-    if !write {
+    if !may_write(&user.scopes) {
         return Ok(status(
             StatusCode::FORBIDDEN,
             "This token lacks the api:write scope",
         ));
     }
-    match install_md(&state, &principal, md, expected, &decisions).await? {
+    let import = match sources.read(&state, user).await? {
+        Ok(import) => import,
+        Err(refusal) => return Ok(refusal.reply()),
+    };
+    match install_import(&state, &principal, import, expected, &decisions).await? {
         Ok(result) => Ok(Reply::ok(result)),
         Err(refusal) => Ok(refusal.reply()),
     }
 }
 
 #[allow(clippy::too_many_lines)] // one transaction, in `installImport` order
-async fn install_md(
+async fn install_import(
     state: &AppState,
     principal: &Principal,
-    md: Option<&str>,
+    import: Import,
     expected: &str,
     decisions: &[Decision],
 ) -> Result<Result<Value, Refusal>, Failure> {
@@ -810,10 +834,7 @@ async fn install_md(
             "Not authenticated".into(),
         )));
     };
-    let import = match read_source(md) {
-        Ok(i) => i,
-        Err(r) => return Ok(Err(r)),
-    };
+    let trust = bundle::trust(state, &import).await?;
     if import.hash != expected {
         return Ok(Err(Refusal(
             StatusCode::CONFLICT,
@@ -822,6 +843,9 @@ async fn install_md(
                 import.hash
             ),
         )));
+    }
+    if let Some(refusal) = trust.refusal {
+        return Ok(Err(Refusal::bad(refusal)));
     }
     let existing = collisions(state, &user.id, user.is_admin).await?;
     let plans = match plan(&import, decisions, &existing) {
@@ -970,10 +994,19 @@ async fn install_md(
         .map(|s| ("skill_imported", s))
         .chain(replaced.iter().map(|s| ("skill_replaced_by_import", s)));
     for (op, s) in audited {
-        let details = json!({
-            "op": op, "name": s["name"], "source": "skill_md", "contentHash": import.hash,
-            "signature": "unsigned", "publisher": null, "keyId": null,
+        let mut details = json!({
+            "op": op, "name": s["name"], "source": import.source, "contentHash": import.hash,
+            "signature": trust.view["status"], "publisher": trust.view["publisher"], "keyId": trust.view["keyId"],
         });
+        if let Some(actor_id) = &user.actor_user_id {
+            details["actorUserId"] = json!(actor_id);
+        }
+        if let Some(url) = &import.url {
+            details["url"] = json!(url);
+        }
+        if let Some(registry) = &import.registry {
+            registry.audit(&mut details);
+        }
         sqlx::query(
             "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
              VALUES ($1, 'settings_changed', 'skill', $2, $3::jsonb)",
@@ -1000,13 +1033,21 @@ async fn install_md(
         .execute(&mut *tx)
         .await?;
     }
+    if let Some(registry) = &import.registry {
+        let ids = created
+            .iter()
+            .chain(&replaced)
+            .filter_map(|row| row["id"].as_str())
+            .collect::<Vec<_>>();
+        registry::record(&mut tx, &user.id, registry, &import.hash, &ids).await?;
+    }
     tx.commit().await?;
     Ok(Ok(json!({
         "created": created,
         "replaced": replaced,
         "skipped": skipped,
         "contentHash": import.hash,
-        "signature": unsigned(),
+        "signature": trust.view,
     })))
 }
 
@@ -1064,14 +1105,5 @@ mod tests {
         let long = format!("---\nname: {}\ndescription: d\n---\n", "n".repeat(201));
         assert!(parse_skill_md_import(&long).is_err_and(|r| r.1
             == "Not a valid skill (the skill.md): name: Too big: expected string to have <=200 characters"));
-    }
-
-    #[test]
-    fn registries_setting() {
-        assert!(no_registries(None));
-        assert!(no_registries(Some(json!([]))));
-        assert!(no_registries(Some(json!("[]"))));
-        assert!(!no_registries(Some(json!([{ "name": "x" }]))));
-        assert!(!no_registries(Some(json!("[{}]"))));
     }
 }

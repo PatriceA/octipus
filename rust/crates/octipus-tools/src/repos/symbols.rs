@@ -674,6 +674,14 @@ fn source_candidates(root: &Path) -> Option<Vec<String>> {
     )
 }
 
+/// Read a repository's curated guide with the scanner's regular-file,
+/// symlink, root, and size checks.
+#[must_use]
+pub fn agents_guide(root: &Path) -> Option<String> {
+    let root = root.canonicalize().ok()?;
+    read_source(&root, "AGENTS.md").ok()
+}
+
 /// Reads one candidate: no symlink component, inside the root, a regular
 /// file, at most [`MAX_FILE_BYTES`]. `Err(true)` = too large, `Err(false)` =
 /// unreadable.

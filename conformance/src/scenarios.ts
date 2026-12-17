@@ -182,4 +182,7 @@ export const SCENARIOS: Scenario[] = [
   // Item P3r (docs/handoffs/2318598d.md): every plugin-host, plugin-packages and plugins operation, with the bundled
   // Reader installed disabled and removed again (src/plugins-scenario.ts). Last, so no earlier recording changes.
   { name: 'plugins-recording', load: async () => [(await import('./plugins-scenario.ts')).testPluginsRecording] },
+  // Item N1 (docs/handoffs/67921d0e.md): every health operation for the anonymous caller, a member and the admin
+  // (src/health-scenario.ts). Writes nothing; last, so no earlier recording changes.
+  { name: 'health-native', load: async () => [(await import('./health-scenario.ts')).testHealthNative] },
 ];

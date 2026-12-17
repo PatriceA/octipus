@@ -16,6 +16,7 @@
 //! subscribers. Node keeps the in-process close listeners
 //! (`notifyTaskClosed`) of a delete.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -27,7 +28,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
 use super::space::SpaceScope;
-use super::tool::{Claim, Fail, NOW_MS, Scope, is_active, slice16};
+use super::tool::{Claim, Fail, NOW_MS, Scope, is_active, make_from_note, slice16};
 use super::{ROW_JSON, list_rows, not_found, scope};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
@@ -371,6 +372,57 @@ pub(super) fn refused(f: Fail) -> Result<Reply, Failure> {
         Fail::Space(code, message) => spaces::done(Err(Refusal::Space(code, message))),
         other => Err(fail(other)),
     }
+}
+
+/// `POST /api/notes/{id}/todos` (notes.ts): `makeTodosFromNote` with the
+/// body's `lines`; each to-do made is audited and served with its linked
+/// notes, `marked: false` with the `reason` when the lines took no marks.
+pub(crate) async fn todos_from_note(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    // `t.Optional(t.Object({ lines: t.Optional(t.Array(t.Integer({ minimum: 0 }), { maxItems: 200 })) }))`.
+    let wanted = if bytes.is_empty() {
+        None
+    } else {
+        match body_object(&bytes)?.get("lines") {
+            None => None,
+            Some(Value::Array(a)) if a.len() <= 200 => Some(
+                a.iter()
+                    .map(|v| match v.as_f64() {
+                        #[allow(clippy::cast_possible_truncation)]
+                        Some(n) if n.fract() == 0.0 && n >= 0.0 => Ok(n as i64),
+                        _ => Err(invalid()),
+                    })
+                    .collect::<Result<HashSet<i64>, _>>()?,
+            ),
+            Some(_) => return Err(invalid()),
+        }
+    };
+    let (user, ws, _) = scope_or_reply!(principal);
+    let space = SpaceScope::of(&state, &principal).await?;
+    let s = by_id(&state, (user, ws, false), space.as_ref(), None)?;
+    let made = match make_from_note(&s, &id, wanted.as_ref(), ("user", None), true).await {
+        Ok(made) => made,
+        Err(f) => return refused(f),
+    };
+    let Some((mut tasks, reason)) = made else {
+        return Ok(Reply::status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Note not found" }),
+        ));
+    };
+    for task in &tasks {
+        audit(s.db, user, task, "create", &["title", "status"]).await;
+    }
+    super::with_linked_notes(s.db, space.as_ref(), (user, ws), &mut tasks).await?;
+    let mut out = json!({ "tasks": tasks, "marked": reason.is_none() });
+    if let Some(why) = reason {
+        out["reason"] = Value::String(why);
+    }
+    Ok(Reply::ok(out))
 }
 
 /// `DELETE /api/tasks/{id}`.

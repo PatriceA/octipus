@@ -1,0 +1,218 @@
+[
+ {
+  "id": "business",
+  "title": "Cases, contacts and records",
+  "description": "Matters of business, the people and organisations involved, structured records and public forms.",
+  "profiles": [
+   "company"
+  ],
+  "dependsOn": [],
+  "routes": [
+   "/api/cases",
+   "/api/contacts",
+   "/api/record-types",
+   "/api/records",
+   "/api/forms"
+  ],
+  "pages": [
+   "/cases",
+   "/contacts",
+   "/records",
+   "/forms"
+  ],
+  "tools": [
+   "cases",
+   "records"
+  ],
+  "jobs": []
+ },
+ {
+  "id": "mail",
+  "title": "Mail (IMAP, POP3, SMTP)",
+  "description": "Mailboxes connected over IMAP or POP3, drafts, and sending over SMTP with approval: info@, a practice mailbox, the KIM address.",
+  "profiles": [
+   "company"
+  ],
+  "dependsOn": [],
+  "routes": [
+   "/api/mail"
+  ],
+  "pages": [
+   "/mail"
+  ],
+  "tools": [
+   "mail"
+  ],
+  "jobs": [
+   "mail-sync"
+  ]
+ },
+ {
+  "id": "scan-folders",
+  "title": "Scan folders",
+  "description": "Folders on this machine (a scanner or fax drop) whose new files are filed into the documents.",
+  "profiles": [
+   "company"
+  ],
+  "dependsOn": [],
+  "routes": [
+   "/api/scan-folders"
+  ],
+  "pages": [],
+  "tools": [],
+  "jobs": [
+   "scan-folders"
+  ]
+ },
+ {
+  "id": "protection",
+  "title": "Protection levels",
+  "description": "Levels 1-4 on documents, cases, records and mail, saying how sensitive they are. Off, levels are neither shown nor enforced.",
+  "profiles": [
+   "company"
+  ],
+  "dependsOn": [],
+  "routes": [
+   "/api/protection"
+  ],
+  "pages": [],
+  "tools": [
+   "protection"
+  ],
+  "jobs": []
+ },
+ {
+  "id": "recall",
+  "title": "Recall",
+  "description": "Context hooks: relevant knowledge passages and the notes index handed to every agent as it starts, and how well they are used.",
+  "profiles": [
+   "research"
+  ],
+  "dependsOn": [],
+  "routes": [
+   "/api/context-hooks"
+  ],
+  "pages": [
+   "/recall"
+  ],
+  "tools": [],
+  "jobs": [
+   "context-hooks"
+  ]
+ },
+ {
+  "id": "inbox",
+  "title": "Email & calendar (Google, Microsoft 365)",
+  "description": "The Gmail or Outlook inbox of a connected account: triage, summaries, drafts, tasks from mail, and the heartbeat's watch for new mail.",
+  "profiles": [
+   "company"
+  ],
+  "dependsOn": [],
+  "routes": [
+   "/api/email",
+   "/api/calendar"
+  ],
+  "pages": [
+   "/email",
+   "/calendar"
+  ],
+  "tools": [
+   "email-processor"
+  ],
+  "jobs": [
+   "inbox-watch",
+   "email-index",
+   "inbox-auto-triage",
+   "email-snooze"
+  ]
+ },
+ {
+  "id": "artifacts",
+  "title": "Live artifacts",
+  "description": "Hosted dashboards, tables, feeds and pages agents build from live data, and saving a chat answer as one.",
+  "profiles": [
+   "product",
+   "research"
+  ],
+  "dependsOn": [],
+  "routes": [
+   "/api/artifacts",
+   "/a",
+   "/__artifacts__",
+   "/octipus-artifact-client.js"
+  ],
+  "pages": [
+   "/artifacts"
+  ],
+  "tools": [
+   "artifacts",
+   "artifacts_toolbox"
+  ],
+  "jobs": [
+   "artifacts-refresh",
+   "artifacts-cleanup"
+  ]
+ },
+ {
+  "id": "people",
+  "title": "People and profiles",
+  "description": "Profiles of the people, pets and organisations in your life, the profiles tool, and the profile context agents get about you and the people you name.",
+  "profiles": [
+   "company",
+   "product"
+  ],
+  "dependsOn": [],
+  "routes": [],
+  "pages": [
+   "/profiles"
+  ],
+  "tools": [
+   "profiles"
+  ],
+  "jobs": [
+   "profile-context"
+  ]
+ },
+ {
+  "id": "voice",
+  "title": "Voice and phone calls",
+  "description": "Speech to text and text to speech in the chat and the mobile app, and phone calls through a telephony provider.",
+  "profiles": [],
+  "dependsOn": [],
+  "routes": [
+   "/api/voice",
+   "/voice"
+  ],
+  "pages": [],
+  "tools": [
+   "voice"
+  ],
+  "jobs": []
+ },
+ {
+  "id": "channels",
+  "title": "Chat channels",
+  "description": "Telegram, Slack, Teams and WhatsApp: talk to Octipus from your chats, get its messages there, and group channels.",
+  "profiles": [],
+  "dependsOn": [],
+  "routes": [
+   "/api/auth/channel-bindings",
+   "/api/auth/link",
+   "/api/me/group-channels",
+   "/api/channels",
+   "/api/admin/group-channels",
+   "/api/admin/notification-destinations"
+  ],
+  "pages": [
+   "/link-account",
+   "/admin/group-channels",
+   "/admin/destinations"
+  ],
+  "tools": [
+   "messaging"
+  ],
+  "jobs": [
+   "channels-listen"
+  ]
+ }
+]

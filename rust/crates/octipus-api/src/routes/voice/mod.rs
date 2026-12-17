@@ -48,7 +48,7 @@ use crate::gateway::{GatewayBackend, Outbound, PgBackend, USER_CHANGED_CLOSE_COD
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
-use crate::{AppState, RouteKind, proxy_fallback};
+use crate::{AppState, RouteKind};
 
 /// The `/api/voice/*` routes, mounted dark under the pipeline.
 pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
@@ -977,6 +977,63 @@ async fn telephony_provider(
     })
 }
 
+/// `resetTelephonyProvider()` after a telephony secret changed: Rust keeps
+/// no provider cache, so what is left is the `voice` capability re-probe
+/// (`getCapabilityService().reprobe('voice')`), in the background as in Node.
+pub(crate) fn reset_telephony(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        if let Err(err) = reprobe_voice(&state).await {
+            tracing::error!(%err, "voice capability re-probe failed after telephony reset");
+        }
+    });
+}
+
+/// `reprobe('voice')`: the voice tool's `checkAvailability`, upserted.
+async fn reprobe_voice(state: &AppState) -> Result<(), Failure> {
+    let c = ctx(state).await?;
+    let (available, degraded, reason) = match telephony_provider(state, &c, None).await {
+        Ok(None) => (
+            false,
+            false,
+            Some("No telephony provider configured (voice.telephonyProvider)".to_owned()),
+        ),
+        Ok(Some(provider)) => {
+            let health = provider.health().await;
+            if health.get("healthy").and_then(Value::as_bool) == Some(true) {
+                (true, false, None)
+            } else {
+                (
+                    false,
+                    true,
+                    health
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                )
+            }
+        }
+        Err(err) => (
+            false,
+            false,
+            Some(format!("Telephony is not available: {err}")),
+        ),
+    };
+    sqlx::query(
+        "INSERT INTO capabilities (tool_id, available, degraded, reason, version, path, installer_kind, checked_at)
+         VALUES ('voice', $1, $2, $3, NULL, NULL, 'manual', date_trunc('milliseconds', clock_timestamp()))
+         ON CONFLICT (tool_id) DO UPDATE SET available = $1, degraded = $2, reason = $3, version = NULL,
+           path = NULL, checked_at = date_trunc('milliseconds', clock_timestamp()),
+           updated_at = date_trunc('milliseconds', clock_timestamp())",
+    )
+    .bind(available)
+    .bind(degraded)
+    .bind(reason)
+    .execute(state.db()?)
+    .await?;
+    tracing::info!(tool_id = "voice", available, "capability re-probed");
+    Ok(())
+}
+
 /// `GET /api/voice/telephony/health`.
 pub(crate) async fn telephony_health(
     State(state): State<Arc<AppState>>,
@@ -1222,19 +1279,33 @@ async fn answer_and_close(mut socket: WebSocket, frames: Vec<Value>, code: u16, 
     .await;
 }
 
-/// Take the upgrade out of `req`, or give the request back (Node keeps it).
+/// Admit upgrades on the application host when the voice module is active.
 async fn upgrade(
-    state: &Arc<AppState>,
+    state: &AppState,
     req: Request,
-) -> Result<(WebSocketUpgrade, axum::http::request::Parts), Request> {
-    if state.native.is_none() || PgBackend::new(state).hand_to_node().await {
-        return Err(req);
+) -> Option<(WebSocketUpgrade, axum::http::request::Parts)> {
+    let native = state.native.as_ref()?;
+    let settings = tokio::time::timeout(
+        crate::routes::health::PROBE_TIMEOUT,
+        native.settings().current(),
+    )
+    .await
+    .ok()
+    .flatten()?;
+    if crate::pipeline::guards::module_off(req.uri().path(), &settings.modules_enabled).is_some()
+        || crate::pipeline::on_artifact_host(native.settings().env(), &settings, &req)
+    {
+        return None;
     }
-    let (mut parts, body) = req.into_parts();
-    match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(up) => Ok((up, parts)),
-        Err(_) => Err(Request::from_parts(parts, body)),
-    }
+    let (mut parts, _) = req.into_parts();
+    let up = WebSocketUpgrade::from_request_parts(&mut parts, &())
+        .await
+        .ok()?;
+    Some((up, parts))
+}
+
+fn missing_upgrade() -> Response {
+    crate::pipeline::json_response(StatusCode::NOT_FOUND, &json!({"error":"Not found"}))
 }
 
 /// A refused `/voice` socket: the frames to send, then the close.
@@ -1603,9 +1674,8 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
 
 /// `GET /voice`.
 pub(crate) async fn voice_socket(State(state): State<Arc<AppState>>, req: Request) -> Response {
-    let (up, parts) = match upgrade(&state, req).await {
-        Ok(v) => v,
-        Err(req) => return proxy_fallback(State(state), req).await,
+    let Some((up, parts)) = upgrade(&state, req).await else {
+        return missing_upgrade();
     };
     let query = parts.uri.query().map(str::to_owned);
     let mut res = up.on_upgrade(move |socket| async move {
@@ -1627,9 +1697,8 @@ pub(crate) async fn media_socket(
     Path(provider): Path<String>,
     req: Request,
 ) -> Response {
-    let (up, parts) = match upgrade(&state, req).await {
-        Ok(v) => v,
-        Err(req) => return proxy_fallback(State(state), req).await,
+    let Some((up, parts)) = upgrade(&state, req).await else {
+        return missing_upgrade();
     };
     let token = query_param(parts.uri.query(), "token");
     let known = matches!(provider.as_str(), "twilio" | "telnyx" | "plivo");

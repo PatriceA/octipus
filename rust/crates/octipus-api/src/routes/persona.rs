@@ -10,9 +10,8 @@
 //! profile row on every call and caches nothing else that changes, so a
 //! native write needs no side effect beyond the row.
 //!
-//! Node keeps ([`to_node`]): the arm routes for a role that is not a
-//! built-in (Node's role registry changes at runtime), paths with percent
-//! escapes, and bodies that are not plain JSON within the buffer limit.
+//! An arm's role is checked against the live role registry
+//! (`routes::roles::registry`, Node's `ROLE_CONFIGS`) with JavaScript's `in`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -47,7 +46,6 @@ const NARRATIONS: &[&str] = &["off", "minimal", "chatty"];
 #[serde(rename_all = "camelCase")]
 struct Data {
     presets: Vec<Preset>,
-    builtin_roles: Vec<String>,
     companion: Companion,
 }
 
@@ -149,22 +147,6 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
         (method.as_str(), rest),
         ("PATCH", "") | ("PUT", "/appearance") | ("POST", "/facts")
     ) || (method == Method::PUT && rest.starts_with("/arms/"))
-}
-
-/// Whether Node answers this `/api/persona…` request; `body` is the
-/// buffered body of a [`reads_body`] request. Decided before the pipeline.
-pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    let Some(data) = data() else { return true };
-    // Percent escapes: Node decodes the parameter; keep one decoder.
-    if rest.contains('%') {
-        return true;
-    }
-    if let Some(role) = rest.strip_prefix("/arms/")
-        && !data.builtin_roles.contains(&role.to_lowercase())
-    {
-        return true;
-    }
-    reads_body(method, rest) && json_body(headers, body).is_none()
 }
 
 /// `application/json` body as `JSON.parse` gives it, else `None`.
@@ -658,8 +640,26 @@ async fn reset_persona(db: &PgPool, data: &Data, user: &str) -> Result<String, F
     Ok("Persona reset to Octipus default. Tone: dry. Narration: minimal.".into())
 }
 
-/// `/persona arm <role> <preset|off>`; [`to_node`] already left every
-/// non-built-in role to Node.
+/// `role in ROLE_CONFIGS`: a registered role, or a key of
+/// `Object.prototype` (lower-cased names only reach here).
+async fn role_known(db: &PgPool, role: &str) -> Result<Result<(), String>, Failure> {
+    let mut ids: Vec<String> = super::roles::registry(db)
+        .await?
+        .into_iter()
+        .filter(super::roles::Entry::loaded)
+        .map(|e| e.role)
+        .collect();
+    if ids.iter().any(|id| id == role) || matches!(role, "constructor" | "__proto__") {
+        return Ok(Ok(()));
+    }
+    ids.sort_unstable();
+    Ok(Err(format!(
+        "Unknown role \"{role}\". Valid roles: {}.",
+        ids.join(", ")
+    )))
+}
+
+/// `/persona arm <role> <preset|off>`.
 async fn set_arm(db: &PgPool, data: &Data, user: &str, args: &str) -> Result<String, Failure> {
     let mut w = words(js_trim(args));
     let role = w.next().unwrap_or_default().to_lowercase();
@@ -667,10 +667,8 @@ async fn set_arm(db: &PgPool, data: &Data, user: &str, args: &str) -> Result<Str
     if role.is_empty() || preset.is_empty() {
         return Ok("Usage: `/persona arm <role> <preset|off>`. Example: `/persona arm review terse-engineer`.".into());
     }
-    if !data.builtin_roles.contains(&role) {
-        return Err(Failure::internal(
-            "a non-built-in role reached a native arm route",
-        ));
+    if let Err(text) = role_known(db, &role).await? {
+        return Ok(text);
     }
     let p = ensure_profile(db, data, user).await?;
     let key = format!("arm:{role}");
@@ -790,24 +788,7 @@ pub(crate) async fn command(db: &PgPool, user: &str, raw_args: &str) -> Result<S
                 format!("Arms with their own voice:\n{}", lines.join("\n"))
             })
         }
-        "arm" => {
-            // ponytail: ROLE_CONFIGS here is the built-in roles of
-            // contract/persona.json; an install's own role folders are not
-            // known to Rust yet (the same split as `to_node`).
-            let role = words(rest).next().unwrap_or_default().to_lowercase();
-            if !role.is_empty()
-                && words(rest).nth(1).is_some()
-                && !data.builtin_roles.contains(&role)
-            {
-                let mut roles: Vec<&str> = data.builtin_roles.iter().map(String::as_str).collect();
-                roles.sort_unstable();
-                return Ok(format!(
-                    "Unknown role \"{role}\". Valid roles: {}.",
-                    roles.join(", ")
-                ));
-            }
-            set_arm(db, data, user, rest).await
-        }
+        "arm" => set_arm(db, data, user, rest).await,
         _ => Ok(format!(
             "Unknown persona subcommand: `{sub}`. Available:\n  `/persona`                — show current persona\n  `/persona name <X>`       — rename\n  `/persona tone <tone>`    — set tone (dry|playful|neutral|professional|terse|verbose)\n  `/persona narration <X>`  — off | minimal | chatty\n  `/persona say <fact>`     — add a self-fact\n  `/persona reset`          — restore Octipus default\n  `/persona personas`       — list available presets\n  `/persona use <preset>`   — switch to a different preset\n  `/persona arms`           — show which arms have their own voice\n  `/persona arm <role> <preset|off>` — shadow one arm's voice"
         )),
@@ -840,7 +821,7 @@ fn user_id(p: &Principal) -> Result<&str, Reply> {
     }
 }
 
-/// The body as an object (JSON checked by [`to_node`]); else the route schema's 422.
+/// The body as an object (Node's `parseBody` value, `node_body`); else the route schema's 422.
 fn body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
     match serde_json::from_slice(bytes).map(js::normalize) {
         Ok(Value::Object(m)) => Ok(m),
@@ -1141,7 +1122,6 @@ mod tests {
     fn captured_data_loads_with_its_base_preset() {
         let d = data().unwrap();
         assert_eq!(d.base().id, "octipus");
-        assert!(d.builtin_roles.iter().any(|r| r == "review"));
         assert!(d.is_appearance(&json!({ "form": "ink", "color": "coral" })));
         assert!(!d.is_appearance(&json!({ "form": "ink", "color": "toString" })));
         assert!(!d.is_appearance(&json!(["ink", "coral"])));
@@ -1192,50 +1172,6 @@ mod tests {
         };
         assert_eq!(arms(Some(&p)).to_string(), r#"{"qa":"d","review":"c"}"#);
         assert_eq!(arms(None), json!({}));
-    }
-
-    #[test]
-    fn hand_over_keeps_runtime_roles_escapes_and_odd_bodies_with_node() {
-        let json_ct = {
-            let mut h = HeaderMap::new();
-            h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-            h
-        };
-        let put = Method::PUT;
-        assert!(!to_node(
-            &put,
-            "/arms/Review",
-            &json_ct,
-            br#"{"presetId":"x"}"#
-        ));
-        assert!(to_node(
-            &put,
-            "/arms/no-such-role",
-            &json_ct,
-            br#"{"presetId":"x"}"#
-        ));
-        assert!(to_node(&Method::DELETE, "/arms/constructor", &json_ct, b""));
-        assert!(!to_node(
-            &Method::DELETE,
-            "/arms/qa",
-            &HeaderMap::new(),
-            b""
-        ));
-        assert!(to_node(
-            &Method::DELETE,
-            "/facts/%31",
-            &HeaderMap::new(),
-            b""
-        ));
-        assert!(to_node(
-            &Method::PATCH,
-            "",
-            &HeaderMap::new(),
-            br#"{"name":"x"}"#
-        ));
-        assert!(to_node(&Method::PATCH, "", &json_ct, b"{bad"));
-        assert!(!to_node(&Method::PATCH, "", &json_ct, b"[]"));
-        assert!(!to_node(&Method::POST, "/reset", &HeaderMap::new(), b""));
     }
 
     #[test]

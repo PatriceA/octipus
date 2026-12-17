@@ -5,8 +5,7 @@
 //! events come back as `remote.event` to the connection that sent them, link
 //! changes as `remote.link`, and a closed connection sends `conn.close`.
 //!
-//! Joining, leaving, the REST reads and posts (`/api/remote-spaces/**`),
-//! leave tombstones, room notices and the agent listeners stay Node's.
+//! The REST pointer list and refresh use the same visitor as the gateway.
 //!
 //! Deviation while both processes run: a host keeps one inbound link per
 //! visiting install (host-server.ts, "replaced by a newer link"), so this
@@ -14,7 +13,14 @@
 //! are used; the replaced side redials if it is retained. Ends with the
 //! cutover of `/api/remote-spaces/**`.
 
+pub(crate) mod admin;
+pub(crate) mod host_links;
+mod host_ops;
+mod host_virtual;
 pub(crate) mod link;
+mod remote_listener;
+mod remote_post;
+pub(crate) mod remote_spaces;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -83,10 +89,24 @@ pub(crate) struct Visitor {
     pool: Arc<Pool>,
     /// Browser connection id → what it opened on other installs.
     tracked: Mutex<HashMap<String, Tracked>>,
+    post_waiters: Mutex<remote_post::Waiters>,
+    listeners: remote_listener::Listeners,
+    departure_retains: Mutex<HashMap<String, Box<dyn FnOnce() + Send>>>,
 }
 
 /// The vault columns `decryptRow` needs.
 type IdentityRow = (String, String, Option<String>, String, String, String, i32);
+
+/// The fingerprint this install includes in federated invite links.
+pub(crate) async fn instance_id(state: &Arc<AppState>) -> Result<String, String> {
+    Ok(state
+        .federation_visitor()
+        .pool
+        .instance_identity()
+        .await?
+        .instance_id
+        .clone())
+}
 
 /// The pool's view of this process: mode, identity, dial options.
 struct Host {
@@ -107,6 +127,15 @@ impl Host {
 }
 
 /// `federationVisits()`.
+fn host_frame_limit(s: &crate::pipeline::settings::Settings) -> usize {
+    s.service
+        .get("gateway.maxFrameBytes")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(262_144)
+}
+
 fn visits(s: &crate::pipeline::settings::Settings) -> bool {
     matches!(
         s.service.get("federation.mode").and_then(Value::as_str),
@@ -124,8 +153,6 @@ impl PoolHost for Host {
     /// Read without `readEntry`'s access count and `credential_accessed`
     /// audit row: Node counts its own one read per start; a second process
     /// reading the same key is not a second access of the install's.
-    // ponytail: absent identity is an error here (Node creates it on the
-    // first join, which only Node serves); create it once joins move.
     fn identity(&self) -> BoxFuture<'_, Result<Arc<Identity>, String>> {
         async {
             self.identity
@@ -133,17 +160,46 @@ impl PoolHost for Host {
                     let state = self.state.upgrade().ok_or("front shut down")?;
                     let native = state.native.as_ref().ok_or("no database")?;
                     let keys = native.vault_keys().await.map_err(|e| e.to_string())?;
+                    let mut tx = native.db.begin().await.map_err(|err| err.to_string())?;
+                    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('vault:system:federation.identity'))")
+                        .execute(&mut *tx).await.map_err(|err| err.to_string())?;
                     let row: Option<IdentityRow> = sqlx::query_as(
                         "SELECT scope::text, user_id, workspace_id::text, encrypted_value,
                                 encryption_iv, encryption_auth_tag, key_version
                          FROM vault WHERE name = 'federation.identity' AND user_id = 'system'
                            AND scope = 'system' AND is_active LIMIT 1",
                     )
-                    .fetch_optional(&native.db)
+                    .fetch_optional(&mut *tx)
                     .await
                     .map_err(|e| e.to_string())?;
-                    let (scope, user, ws, value, iv, tag, version) =
-                        row.ok_or("federation.identity is absent")?;
+                    let Some((scope, user, ws, value, iv, tag, version)) = row else {
+                        let pem = Identity::generate_pem()?;
+                        let identity = Identity::from_pem(pem.expose())?;
+                        let encrypted = keys.encrypt_for_row(
+                            octipus_security::vault::VaultKeyRow {
+                                scope: "system", user_id: "system", workspace_id: None,
+                            }, pem.expose(),
+                        ).map_err(|err| err.to_string())?;
+                        let id: String = sqlx::query_scalar(
+                            "INSERT INTO vault (user_id, name, scope, credential_type, encrypted_value,
+                                encryption_iv, encryption_auth_tag, key_version, description, tags)
+                             VALUES ('system','federation.identity','system','certificate',$1,$2,$3,$4,
+                                 'Federation identity of this install (Ed25519). Peers pin it: never edit or delete.',
+                                 ARRAY['system','federation'])
+                             RETURNING id::text"
+                        )
+                        .bind(encrypted.encrypted_value).bind(encrypted.encryption_iv)
+                        .bind(encrypted.encryption_auth_tag).bind(encrypted.key_version)
+                        .fetch_one(&mut *tx).await.map_err(|err| err.to_string())?;
+                        sqlx::query(
+                            "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
+                             VALUES ('system', 'credential_created', 'credential', $1,
+                                '{\"name\":\"federation.identity\",\"credentialType\":\"certificate\",\"scope\":\"system\"}'::jsonb)"
+                        ).bind(id).execute(&mut *tx).await.map_err(|err| err.to_string())?;
+                        tx.commit().await.map_err(|err| err.to_string())?;
+                        return Ok(Arc::new(identity));
+                    };
+                    tx.commit().await.map_err(|err| err.to_string())?;
                     let plain = keys
                         .decrypt_row(
                             octipus_security::vault::VaultKeyRow {
@@ -221,6 +277,22 @@ impl Visitor {
                     }),
                 ),
                 tracked: Mutex::new(HashMap::new()),
+                post_waiters: Mutex::new(HashMap::new()),
+                listeners: remote_listener::Listeners::default(),
+                departure_retains: Mutex::new(HashMap::new()),
+            }
+        });
+        let listeners = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(remote_listener::TICK);
+            loop {
+                tick.tick().await;
+                let Some(state) = listeners.upgrade() else {
+                    break;
+                };
+                if let Err(err) = remote_listener::refresh(&state).await {
+                    tracing::warn!(%err, "Could not refresh remote agent room subscriptions");
+                }
             }
         });
         let weak = Arc::downgrade(&me);
@@ -237,6 +309,10 @@ impl Visitor {
                 .current()
                 .await
                 .is_some_and(|s| visits(&s));
+            if was && let Err(err) = remote_spaces::membership::load_departures(&native_state).await
+            {
+                tracing::warn!(%err, "Could not load pending federation leaves");
+            }
             drop(native_state);
             while changes.changed().await {
                 let (Some(v), Some(st)) = (weak.upgrade(), state.upgrade()) else {
@@ -245,20 +321,91 @@ impl Visitor {
                 let Some(native) = st.native.as_ref() else {
                     return;
                 };
-                let now = native
-                    .settings()
-                    .current()
-                    .await
-                    .is_some_and(|s| visits(&s));
+                let current = native.settings().current().await;
+                let now = current.as_ref().is_some_and(|s| visits(s));
+                let hosting = current.as_ref().is_some_and(|s| {
+                    matches!(
+                        s.service.get("federation.mode").and_then(Value::as_str),
+                        Some("host" | "both")
+                    )
+                });
+                if !hosting {
+                    st.federation_host
+                        .close_all(CLOSE_FORBIDDEN, "federation off");
+                }
                 if was && !now {
                     v.pool.close_all(CLOSE_FORBIDDEN, "federation off");
+                    for (_, release) in std::mem::take(&mut *lock(&v.departure_retains)) {
+                        release();
+                    }
                 } else if !was && now {
                     v.pool.resume();
+                    if let Err(err) = remote_spaces::membership::load_departures(&st).await {
+                        tracing::warn!(%err, "Could not load pending federation leaves");
+                    }
                 }
                 was = now;
             }
         });
         me
+    }
+
+    pub(crate) fn link_up(&self, host: &str) -> bool {
+        self.pool.is_up(host)
+    }
+
+    pub(crate) async fn read_space(
+        &self,
+        host: &str,
+        url: &str,
+        space_id: &str,
+        handle: &str,
+        operation: &str,
+    ) -> Result<Value, link::LinkError> {
+        self.forward_space(host, url, space_id, handle, operation, json!({}))
+            .await
+    }
+
+    pub(crate) async fn forward_space(
+        &self,
+        host: &str,
+        url: &str,
+        space_id: &str,
+        handle: &str,
+        operation: &str,
+        mut fields: Value,
+    ) -> Result<Value, link::LinkError> {
+        let map = fields.as_object_mut().ok_or_else(|| {
+            link::LinkError::new("bad_request", "Expected an object for the peer request")
+        })?;
+        map.insert("spaceId".into(), json!(space_id));
+        self.pool
+            .request_without_connection(host, url, operation, fields, handle)
+            .await
+    }
+
+    fn forget_space(&self, id: &str) {
+        for tracked in lock(&self.tracked).values_mut() {
+            for usage in tracked.hosts.values_mut() {
+                usage.spaces.retain(|row| row != id);
+            }
+        }
+    }
+
+    fn retain_departures(&self, host: &str, url: Option<&str>) {
+        let mut retains = lock(&self.departure_retains);
+        match url {
+            Some(url) => {
+                retains
+                    .entry(host.to_owned())
+                    .or_insert_with(|| Box::new(self.pool.retain(host, url)));
+            }
+            None => {
+                if let Some(release) = retains.remove(host) {
+                    release();
+                }
+            }
+        }
     }
 
     fn send(&self, connection: &str, msg: &Value) {
@@ -484,6 +631,9 @@ impl Visitor {
     /// and agent connections); a revocation reaches the connections here
     /// that use that space.
     fn on_host_event(&self, host: &str, e: &LinkEvent) {
+        if self.answer_post(host, e) || self.addressed_event(host, e) {
+            return;
+        }
         let body = if e.body.is_object() {
             e.body.clone()
         } else {
@@ -511,6 +661,9 @@ impl Visitor {
             return;
         };
         let remote = row_for_event(use_, &body);
+        if !use_.spaces.iter().any(|id| id == &remote) {
+            return;
+        }
         drop(tracked);
         self.send(
             &e.conn,
@@ -602,6 +755,16 @@ impl Visitor {
         let me = Arc::clone(self);
         let host = host.to_owned();
         tokio::spawn(async move {
+            if let Some(state) = me.state.upgrade()
+                && let Err(err) = remote_spaces::membership::deliver(&state, &host).await
+            {
+                tracing::warn!(%err, %host, "Could not deliver pending federation leaves");
+            }
+            if let Some(state) = me.state.upgrade()
+                && let Err(err) = me.sync_listeners(&state, Some(&host)).await
+            {
+                tracing::warn!(%err, "Could not restore remote room agent subscriptions");
+            }
             for (conn, handle, space) in resubscribe {
                 let frame = json!({ "frame": { "type": "space.subscribe", "spaceId": space } });
                 if let Err(e) = me

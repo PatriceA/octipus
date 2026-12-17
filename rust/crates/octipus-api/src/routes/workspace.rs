@@ -3,20 +3,18 @@
 //! folders under the root and the repo registry (`registry-service.ts`,
 //! scanning in [`octipus_tools::repos`]).
 //!
-//! Requests acting in a space are Node's ([`node_scope`]): the space's
-//! files root, a guest's folders and the space roles come from Node's
-//! membership reads. A scan is Node's while an embedding model is configured
-//! (Rust has no embedding client; `indexRepoKnowledge` would embed the repo
-//! map and AGENTS.md); without one it records the repo for the catch-up as
-//! Node does.
+//! Workspace resolution maps these routes to the caller's personal workspace.
+//! Repo scans index curated guides and
+//! maps with the configured model.
+//! Without one the scan records the repository for catch-up indexing.
 
 use std::path::Path as FsPath;
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::extract::State;
+use axum::http::{Method, StatusCode};
 use octipus_models::js;
 use octipus_tools::paths::resolve;
 use octipus_tools::repos::{
@@ -38,14 +36,7 @@ const DENIED_PATHS: [&str; 16] = [
     "/sbin", "/srv", "/sys", "/usr", "/var",
 ];
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// A request acting in a space (see module docs).
-pub(crate) fn node_scope(path: &str, principal: &Principal) -> bool {
-    path.strip_prefix("/api/workspace")
-        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-        && matches!(principal.workspace, Some(Workspace::Shared { .. }))
-}
+use super::DecodedPath;
 
 /// Whether the front buffers the body (`rest` follows `/api/workspace`).
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
@@ -54,46 +45,6 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
         (method.as_str(), rest),
         ("PUT", "") | ("POST", "/validate" | "/repositories")
     )
-}
-
-/// Whether Node answers: a percent escape, a body that is not plain JSON, a
-/// path setting whose boot check Rust does not reproduce for the value, or a
-/// scan while an embedding model is configured.
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &Method,
-    rest: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') {
-        return true;
-    }
-    if reads_body(method, rest) {
-        let Some(json) = super::settings::json_body(headers, body) else {
-            return true;
-        };
-        if *method == Method::PUT {
-            let Some(reg) = crate::settings_registry::registry() else {
-                return true;
-            };
-            for (field, key) in [
-                ("rootPath", "workspace.rootPath"),
-                ("additionalPaths", "workspace.additionalPaths"),
-            ] {
-                if let Some(v) = json.get(field)
-                    && reg.def(key).is_none_or(|d| d.set_error(v).is_err())
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    if *method == Method::POST && rest == "/repos/scan" {
-        return super::knowledge::embedding_on(db).await.unwrap_or(true);
-    }
-    false
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -177,6 +128,16 @@ async fn files_root(
     ]);
     std::fs::create_dir_all(&root).map_err(|e| Failure::internal(e.to_string()))?;
     Ok(root)
+}
+
+async fn scoped_scan_roots(
+    db: &PgPool,
+    paths: &Paths,
+    user: &str,
+    p: &Principal,
+) -> Result<Vec<String>, Failure> {
+    let root = files_root(db, paths, user, p).await?;
+    Ok(scan_roots_of(&root, paths))
 }
 
 fn workspace_id(p: &Principal) -> Option<&str> {
@@ -540,13 +501,13 @@ pub(crate) async fn repos(
     };
     let native = native(&state)?;
     let paths = config_paths(native).await?;
-    let root = files_root(&native.db, &paths, &user.id, &p).await?;
+    let roots = scoped_scan_roots(&native.db, &paths, &user.id, &p).await?;
     let RepoGraph {
         repos,
         edges,
         ambiguous_packages: ambiguous,
         ..
-    } = load_stored(&native.db, &user.id, &scan_roots_of(&root, &paths)).await?;
+    } = load_stored(&native.db, &user.id, &roots).await?;
     let summaries: Vec<Value> = repos
         .iter()
         .map(|r| {
@@ -586,20 +547,21 @@ pub(crate) async fn repos(
 pub(crate) async fn repo(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedPath(path): DecodedPath,
 ) -> Result<Reply, Failure> {
+    let id = path.first().map_or("", String::as_str);
     let Some(user) = &p.user else {
         return Ok(unauthenticated());
     };
     let native = native(&state)?;
     let paths = config_paths(native).await?;
-    let root = files_root(&native.db, &paths, &user.id, &p).await?;
+    let roots = scoped_scan_roots(&native.db, &paths, &user.id, &p).await?;
     let RepoGraph {
         repos,
         nodes,
         edges,
         ambiguous_packages: ambiguous,
-    } = load_stored(&native.db, &user.id, &scan_roots_of(&root, &paths)).await?;
+    } = load_stored(&native.db, &user.id, &roots).await?;
     let Some(r) = repos.iter().find(|r| r.id == id) else {
         return Ok(status(StatusCode::NOT_FOUND, "Repo not found"));
     };
@@ -627,8 +589,7 @@ pub(crate) async fn repo(
     })))
 }
 
-/// `POST /api/workspace/repos/scan` (`scanUserRepos`, without an embedding
-/// model: see the module docs).
+/// `POST /api/workspace/repos/scan` (`scanUserRepos`).
 pub(crate) async fn scan(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -639,9 +600,9 @@ pub(crate) async fn scan(
     let native = native(&state)?;
     let db = &native.db;
     let paths = config_paths(native).await?;
-    let root = files_root(db, &paths, &user.id, &p).await?;
-    let roots = scan_roots_of(&root, &paths);
+    let roots = scoped_scan_roots(db, &paths, &user.id, &p).await?;
     let workspace = workspace_id(&p);
+    let embedding = super::knowledge::embedding_on(db).await?;
     let scan_roots_owned = roots.clone();
     let scanned = tokio::task::spawn_blocking(move || {
         scan_roots(&scan_roots_owned)
@@ -684,19 +645,13 @@ pub(crate) async fn scan(
         .bind(r.has_agents_md)
         .fetch_one(db)
         .await?;
-        // `indexRepoKnowledge` without an embedding model: `recordSkipped`.
-        sqlx::query(
-            "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata)
-             VALUES ('repo', $1, $2::uuid, $3::uuid, NULL, '{}'::jsonb)
-             ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
-               workspace_id = EXCLUDED.workspace_id, purpose = NULL, metadata = '{}'::jsonb,
-               attempts = 0, last_error = NULL",
-        )
-        .bind(&id)
-        .bind(&user.id)
-        .bind(workspace)
-        .execute(db)
-        .await?;
+        if embedding {
+            if let Err(error) = index_repo_knowledge(db, &id, &user.id, workspace, &r).await {
+                tracing::warn!(%error, repo_id = id, "Repository knowledge indexing failed");
+            }
+        } else {
+            record_unindexed_repo(db, &id, &user.id, workspace).await?;
+        }
     }
     tracing::info!(
         user_id = user.id,
@@ -712,13 +667,117 @@ pub(crate) async fn scan(
     Ok(Reply::ok(json!({ "scanned": list.len(), "repos": list })))
 }
 
+async fn record_unindexed_repo(
+    db: &PgPool,
+    id: &str,
+    user: &str,
+    workspace: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata)
+         VALUES ('repo', $1, $2::uuid, $3::uuid, NULL, '{}'::jsonb)
+         ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
+           workspace_id = EXCLUDED.workspace_id, purpose = NULL, metadata = '{}'::jsonb,
+           attempts = 0, last_error = NULL",
+    )
+    .bind(id).bind(user).bind(workspace).execute(db).await?;
+    Ok(())
+}
+
+async fn index_repo_knowledge(
+    db: &PgPool,
+    id: &str,
+    user: &str,
+    workspace: Option<&str>,
+    repo: &octipus_tools::repos::RepoScan,
+) -> Result<(), String> {
+    use octipus_rag::{IndexRequest, KnowledgeOwner};
+    let owner = KnowledgeOwner::User {
+        owner_user_id: user.to_owned(),
+        workspace_id: workspace.map(str::to_owned),
+    };
+    let root = repo.root_path.clone();
+    let guide = tokio::task::spawn_blocking(move || {
+        octipus_tools::repos::symbols::agents_guide(FsPath::new(&root))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let name = &repo.name;
+    let file = FsPath::new(&repo.root_path).join("AGENTS.md");
+    let items = [
+        (
+            "map",
+            "knowledge_artifact",
+            (!js::trim(&repo.repo_map).is_empty())
+                .then(|| format!("# {name} — repo map\n\n{}", repo.repo_map)),
+            json!({"source":"repo-map","title":format!("{name} repo map")}),
+        ),
+        (
+            "agents",
+            "document",
+            guide,
+            json!({
+                "source":"repo-agents","title":format!("{name} AGENTS.md"),"filePath":file
+            }),
+        ),
+    ];
+    for (suffix, purpose, content, metadata) in items {
+        let source = format!("repo:{id}:{suffix}");
+        let content = content.filter(|text| !js::trim(text).is_empty());
+        let hash = content
+            .as_ref()
+            .map(|text| octipus_security::crypto::sha256_hex(text.as_bytes()));
+        if let Some(hash) = &hash {
+            let unchanged: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM embeddings WHERE repo_id = $1::uuid
+                 AND user_id = $2::uuid AND workspace_id IS NOT DISTINCT FROM $3::uuid
+                 AND purpose = $4 AND source_id = $5 AND metadata->>'fileSha' = $6)",
+            )
+            .bind(id)
+            .bind(user)
+            .bind(workspace)
+            .bind(purpose)
+            .bind(&source)
+            .bind(hash)
+            .fetch_one(db)
+            .await
+            .map_err(|error| error.to_string())?;
+            if unchanged {
+                continue;
+            }
+        }
+        octipus_rag::delete_by_source(db, &owner, purpose, &source)
+            .await
+            .map_err(|error| error.to_string())?;
+        if let (Some(content), Some(hash), Value::Object(mut metadata)) = (content, hash, metadata)
+        {
+            metadata.insert("fileSha".into(), Value::String(hash));
+            crate::note_embed::index_request(
+                db,
+                IndexRequest {
+                    owner: &owner,
+                    purpose,
+                    source_id: &source,
+                    content: &content,
+                    metadata: Some(&metadata),
+                    document_id: None,
+                    repo_id: Some(id),
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 /// `DELETE /api/workspace/repos/{id}`: the row and every embedding attached
 /// to it, under the row lock (`deleteById`).
 pub(crate) async fn delete_repo(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedPath(path): DecodedPath,
 ) -> Result<Reply, Failure> {
+    let id = path.first().map_or("", String::as_str);
     let Some(user) = &p.user else {
         return Ok(unauthenticated());
     };
@@ -727,7 +786,7 @@ pub(crate) async fn delete_repo(
         "SELECT id::text FROM workspace_repos WHERE user_id = $1::uuid AND id = $2::uuid LIMIT 1 FOR UPDATE",
     )
     .bind(&user.id)
-    .bind(&id)
+    .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
     if owned.is_none() {
@@ -735,13 +794,13 @@ pub(crate) async fn delete_repo(
         return Ok(status(StatusCode::NOT_FOUND, "Repo not found"));
     }
     sqlx::query("DELETE FROM embeddings WHERE repo_id = $1::uuid")
-        .bind(&id)
+        .bind(id)
         .execute(&mut *tx)
         .await?;
     let deleted =
         sqlx::query("DELETE FROM workspace_repos WHERE user_id = $1::uuid AND id = $2::uuid")
             .bind(&user.id)
-            .bind(&id)
+            .bind(id)
             .execute(&mut *tx)
             .await?
             .rows_affected();

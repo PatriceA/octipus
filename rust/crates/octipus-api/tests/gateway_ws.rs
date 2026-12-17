@@ -327,12 +327,16 @@ async fn without_the_dark_switch_the_sockets_stay_with_node() {
             "{path}: {err:?}"
         );
     }
-    // With the switch, a plain GET (no upgrade) still goes to Node.
+    // The Rust handler refuses a plain GET locally.
     let front = front(&["gateway"], baseline_stub(), 262_144).await;
     let res = reqwest::get(format!("http://{}/gateway", front.addr))
         .await
         .unwrap();
-    assert_eq!(res.status(), 502);
+    assert_eq!(res.status(), 404);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({"error":"Not found"})
+    );
 }
 
 #[tokio::test]
@@ -592,17 +596,21 @@ async fn production_defaults_serve_both_sockets_and_keep_protocol_refusals() {
             if u16::from(f.code) == 4001 && f.reason == "Missing authentication token"),
         "{refusal:?}"
     );
-    // Cutover applies to upgrades. Ordinary HTTP still uses the Node fallback.
+    // Ordinary HTTP receives the same native refusal on both socket paths.
     for path in ["/gateway", "/ws/browser-bridge"] {
         let response = reqwest::get(format!("http://{}{path}", front.addr))
             .await
             .unwrap();
-        assert_eq!(response.status(), 502, "{path}");
+        assert_eq!(response.status(), 404, "{path}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"error":"Not found"})
+        );
     }
 }
 
 #[test]
-fn cutover_registry_advertises_sockets_but_excludes_node_only_writes() {
+fn cutover_registry_advertises_sockets_and_native_writes() {
     let table = octipus_api::native_route_table();
     let registry = octipus_api::native_registry(&table);
     for group in octipus_api::gateway::CUTOVER_GROUPS {
@@ -630,8 +638,8 @@ fn cutover_registry_advertises_sockets_but_excludes_node_only_writes() {
         assert_eq!(socket.group, Some("ws"), "{path}");
     }
     assert!(
-        !routes.contains(&("POST", "/api/artifacts/{id}/agent-refresh/run")),
-        "Node-only operation"
+        routes.contains(&("POST", "/api/artifacts/{id}/agent-refresh/run")),
+        "missing native artifact agent refresh"
     );
     // Lease writes are native (3bee88d1): `file.leases` reaches this
     // process's gateway subscribers.

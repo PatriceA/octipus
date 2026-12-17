@@ -33,14 +33,18 @@ use octipus_tools::format::model_text;
 use octipus_tools::knowledge::{
     BatchEmbedding, FileIndexer, QueryEmbedding, RepoList, VisibleRepo,
 };
+use octipus_tools::mcp_client::{
+    bridge,
+    dispatch::{META_TOOLS, TurnAuthorization, meta_tools},
+};
 use octipus_tools::middleware::{Caller, dispatch};
 use octipus_tools::permissions::Rules;
 use octipus_tools::session_level::SessionLevels;
 use octipus_tools::{
     Browser, BrowserConfig, Data, Filesystem, Git, Github, ImageGen, Knowledge, ToolContext,
-    ToolError, ToolGroup, Vision, WorkspaceConfig,
+    ToolError, ToolGroup, Vision, WebSearch, WebSearchConfig, WorkspaceConfig,
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
@@ -88,20 +92,22 @@ struct Tools {
     groups: Vec<Arc<dyn ToolGroup>>,
     turn: Turn,
     segment: Option<String>,
+    email: bool,
 }
 
 /// One headless browser per process (Node's singleton), rebuilt when the
 /// egress policy or the workspace root changes.
 // ponytail: a replaced browser closes on its idle timer; key by user if
 // browsers ever need to be per account.
-static BROWSER: Mutex<Option<(String, Arc<dyn ToolGroup>)>> = Mutex::new(None);
+type CachedBrowser = (String, Arc<Browser<InstallHost>>);
+static BROWSER: Mutex<Option<CachedBrowser>> = Mutex::new(None);
 
 fn browser(
     workspace: &WorkspaceConfig,
     policy: Option<&EgressPolicy>,
     host: &InstallHost,
     db: &PgPool,
-) -> Arc<dyn ToolGroup> {
+) -> Arc<Browser<InstallHost>> {
     let key = format!(
         "{}\u{0}{}",
         workspace.root_path,
@@ -122,7 +128,7 @@ fn browser(
         workspace: workspace.clone(),
     };
     let group = Browser::new(config, host.clone());
-    let group: Arc<dyn ToolGroup> = match policy
+    let group = match policy
         .and_then(|p| egress_policy::judge(p, "browser", "browser", Some(db.clone())))
     {
         Some(judge) => Arc::new(group.with_egress(judge)),
@@ -248,38 +254,14 @@ fn judge(
     policy.and_then(|p| egress_policy::judge(p, tool, path, Some(db.clone())))
 }
 
-/// The turn's tool executor.
-///
-/// # Errors
-/// No database, settings or vault to build the groups from.
-pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor, String> {
-    let native = state
-        .native
-        .as_ref()
-        .ok_or("native route without a database")?;
+async fn build_groups(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    settings: &crate::pipeline::settings::Settings,
+    turn: &Turn,
+) -> Result<Vec<Arc<dyn ToolGroup>>, String> {
     let db = native.db.clone();
-    let settings = native
-        .settings()
-        .current()
-        .await
-        .ok_or("settings unavailable")?;
     let service = &settings.service;
-    // Execution environments are resolved by Tools::environment on
-    // every call. JavaScript extension hooks still require Node.
-    let refusal = if crate::routes::tools::node_hooks(native, service).await {
-        Some("extension hooks guard this install's tools, and native turns do not run them yet")
-    } else {
-        None
-    };
-    if let Some(reason) = refusal {
-        return Ok(Arc::new(move |name: &str, _args: Value| {
-            let error = format!("Tool \"{name}\" refused: {reason}.");
-            name.contains("__").then(|| {
-                Box::pin(async move { Err(error) })
-                    as futures_util::future::BoxFuture<'static, Result<String, String>>
-            })
-        }));
-    }
     let host = InstallHost::load(state).await?;
     let workspace = crate::routes::tools::workspace_config(service);
     let policy = service
@@ -299,15 +281,22 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
     if let Some(j) = judge(policy, "vision", "fetch", &db) {
         vision = vision.with_egress(j);
     }
+    let browser = browser(&workspace, policy, &host, &db);
+    let search = WebSearch::new(WebSearchConfig::from_env(), browser.clone());
+    let search = match judge(policy, "websearch", "search", &db) {
+        Some(judge) => search.with_egress(judge),
+        None => search,
+    };
     let mut groups: Vec<Arc<dyn ToolGroup>> = vec![
         Arc::new(Filesystem::new(workspace.clone())),
         Arc::new(crate::routes::tools::shell(service, &db)),
         Arc::new(git),
         Arc::new(github),
-        browser(&workspace, policy, &host, &db),
+        browser,
+        Arc::new(search),
         Arc::new(imagegen),
         Arc::new(vision),
-        Arc::new(knowledge(db.clone(), &host, &turn, &workspace, protection_on).await),
+        Arc::new(knowledge(db.clone(), &host, turn, &workspace, protection_on).await),
         Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
     ];
     // `data` reads its connections from the vault: none without a master key.
@@ -319,6 +308,97 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
         ))),
         Err(err) => tracing::warn!(?err, "data tools unavailable: the vault cannot be opened"),
     }
+    Ok(groups)
+}
+
+/// Select a registered native group for a scoped direct API call.
+pub(crate) async fn direct_group(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    settings: &crate::pipeline::settings::Settings,
+    turn: &Turn,
+    id: &str,
+) -> Result<Option<Arc<dyn ToolGroup>>, String> {
+    Ok(build_groups(state, native, settings, turn)
+        .await?
+        .into_iter()
+        .find(|g| g.id() == id))
+}
+
+/// The turn's tool executor.
+///
+/// # Errors
+/// No database, settings or vault to build the groups from.
+pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor, String> {
+    executor_with_mode(state, turn, false).await
+}
+
+pub(crate) async fn executor_with_mode(
+    state: &Arc<AppState>,
+    turn: Turn,
+    email: bool,
+) -> Result<ToolExecutor, String> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or("native route without a database")?;
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or("settings unavailable")?;
+    let service = &settings.service;
+    // Execution environments are resolved by Tools::environment on
+    // every call. JavaScript extension hooks still require Node.
+    let refusal = if crate::routes::tools::node_hooks(native, service).await {
+        Some("extension hooks guard this install's tools, and native turns do not run them yet")
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        return Ok(Arc::new(move |name: &str, _args: Value| {
+            if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
+                return None;
+            }
+            let error = format!("Tool \"{name}\" refused: {reason}.");
+            (name.contains("__") || META_TOOLS.contains(&name)).then(|| {
+                Box::pin(async move { Err(error) })
+                    as futures_util::future::BoxFuture<'static, Result<String, String>>
+            })
+        }));
+    }
+    let tools = Arc::new(build_runtime(state, native, &settings, turn, email).await?);
+    Ok(Arc::new(move |name: &str, args: Value| {
+        if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
+            return None;
+        }
+        let (group, handler) = if name == "request_user_approval"
+            || META_TOOLS.contains(&name)
+            || name.starts_with("mcp__")
+        {
+            (None, name)
+        } else {
+            let (id, handler) = name.split_once("__")?;
+            let group = tools.groups.iter().find(|g| g.id() == id)?;
+            (Some(Arc::clone(group)), handler)
+        };
+        let tools = Arc::clone(&tools);
+        let handler = handler.to_owned();
+        Some(Box::pin(async move {
+            tools.call(group.as_ref(), &handler, args).await
+        }))
+    }))
+}
+
+async fn build_runtime(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    settings: &crate::pipeline::settings::Settings,
+    turn: Turn,
+    email: bool,
+) -> Result<Tools, String> {
+    let db = native.db.clone();
+    let groups = build_groups(state, native, settings, &turn).await?;
     // `workspaceSegment`: the personal workspace's stored `files_dir`.
     let segment = match &turn.workspace_id {
         Some(ws) => sqlx::query_scalar::<_, String>(
@@ -331,22 +411,119 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
         .map_err(|e| e.to_string())?,
         None => None,
     };
-    let tools = Arc::new(Tools {
+    Ok(Tools {
         state: Arc::downgrade(state),
         db,
         rules: Rules::from_setting(Some(&settings.permission_rules)),
         groups,
         turn,
         segment,
+        email,
+    })
+}
+
+/// An unattended collector uses the same per-tool authority as a turn.
+/// Store its structured response as the snapshot rather than model-formatted text.
+pub(crate) async fn artifact_value(
+    state: &Arc<AppState>,
+    owner: &str,
+    workspace: Option<String>,
+    server: Option<&str>,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or("native route without a database")?;
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or("settings unavailable")?;
+    if crate::routes::tools::node_hooks(native, &settings.service).await {
+        return Err(
+            "extension hooks guard this install's tools, and native turns do not run them yet"
+                .into(),
+        );
+    }
+    let synthetic = format!("artifact-refresh:{owner}");
+    let turn = Turn {
+        agent: AgentRef::Fixed(synthetic.clone()),
+        session_id: synthetic,
+        user_id: owner.to_owned(),
+        workspace_id: workspace,
+        role: "system".into(),
+        root: false,
+        topic: Some("artifact-refresh".into()),
+        model_name: None,
+        funding: None,
+        trigger: "schedule".into(),
+    };
+    let runtime = build_runtime(state, native, &settings, turn, false).await?;
+    if let Some(server) = server {
+        return runtime
+            .call_raw(
+                None,
+                "mcp_call_tool",
+                json!({"server_id":server,"tool_name":name,"arguments":args}),
+            )
+            .await;
+    }
+    let registered = name.split_once("__").and_then(|(id, method)| {
+        runtime
+            .groups
+            .iter()
+            .find(|group| {
+                group.id() == id
+                    && group
+                        .handlers()
+                        .iter()
+                        .any(|handler| handler.name == method)
+            })
+            .map(|group| (group, method))
     });
-    Ok(Arc::new(move |name: &str, args: Value| {
-        let (id, handler) = name.split_once("__")?;
-        let group = tools.groups.iter().find(|g| g.id() == id)?;
-        let (tools, group, handler) = (Arc::clone(&tools), Arc::clone(group), handler.to_owned());
-        Some(Box::pin(
-            async move { tools.call(&group, &handler, args).await },
-        ))
-    }))
+    let (group, handler) = registered.ok_or_else(|| format!("tool not registered: {name}"))?;
+    runtime.call_raw(Some(group), handler, args).await
+}
+
+/// The visible MCP descriptors for one turn, with the same server access
+/// check discovery and dispatch use. Credential-bound tools stay deferred.
+pub(crate) async fn mcp_specs(
+    user: String,
+    session: String,
+    workspace: Option<String>,
+) -> Vec<octipus_models::ToolSpec> {
+    let context = ToolContext {
+        user_id: user,
+        session_id: session,
+        workspace_id: workspace,
+        ..ToolContext::default()
+    };
+    let (discover, tools) = bridge().visible_routed_tools(&context).await;
+    if !discover {
+        return Vec::new();
+    }
+    meta_tools()
+        .into_iter()
+        .map(|tool| octipus_models::ToolSpec {
+            name: tool.name.into(),
+            description: tool.description.into(),
+            parameters: tool.parameters,
+            strict: false,
+        })
+        .chain(
+            tools
+                .into_iter()
+                .filter(|tool| tool.exposure == "direct")
+                .map(|tool| octipus_models::ToolSpec {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters: tool.parameters,
+                    strict: false,
+                }),
+        )
+        .collect()
 }
 
 impl Tools {
@@ -395,7 +572,10 @@ impl Tools {
             },
             None => false,
         };
-        octipus_tools::flow_guard::Mode { off, email: false }
+        octipus_tools::flow_guard::Mode {
+            off,
+            email: self.email,
+        }
     }
 
     /// The call's execution environment (`None`: none selected). Vault
@@ -476,12 +656,78 @@ impl Tools {
         }))
     }
 
+    async fn ask_user_approval(
+        &self,
+        agent_id: &str,
+        args: &Map<String, Value>,
+    ) -> Result<String, String> {
+        let state = self.state.upgrade().ok_or("server is shutting down")?;
+        let required = |key| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{key} must be a string"))
+        };
+        let summary = required("summary")?;
+        let question = required("question")?;
+        let options: Option<Vec<String>> = args
+            .get("options")
+            .map(|v| {
+                let options = v.as_array().ok_or("options must be an array")?;
+                options
+                    .iter()
+                    .map(|option| {
+                        option
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or("options must contain strings")
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        let cancel = crate::agent_host::live_manager(&state)
+            .and_then(|manager| manager.get(agent_id))
+            .map_or_else(tokio_util::sync::CancellationToken::new, |agent| {
+                agent.cancelled()
+            });
+        let request = crate::approvals::Ask {
+            user: &self.turn.user_id,
+            session: &self.turn.session_id,
+            agent: agent_id,
+            summary,
+            question,
+            options,
+            kind: "gate",
+        };
+        state
+            .approvals
+            .ask(&state, request, std::time::Duration::from_hours(1), cancel)
+            .await
+            .map(|answer| answer.to_string())
+            .map_err(|err| err.to_string())
+    }
+
     async fn call(
         &self,
-        group: &Arc<dyn ToolGroup>,
+        group: Option<&Arc<dyn ToolGroup>>,
         name: &str,
         args: Value,
     ) -> Result<String, String> {
+        if name == "request_user_approval" {
+            let args = args.as_object().cloned().unwrap_or_default();
+            return self.ask_user_approval(&self.agent_id(), &args).await;
+        }
+        self.call_raw(group, name, args)
+            .await
+            .map(|value| model_text(&Ok(value)))
+            .map_err(|error| model_text(&Err(ToolError::Failed(error))))
+    }
+
+    async fn call_raw(
+        &self,
+        group: Option<&Arc<dyn ToolGroup>>,
+        name: &str,
+        args: Value,
+    ) -> Result<Value, String> {
         let args = match args {
             Value::Object(o) => o,
             _ => Map::new(),
@@ -490,10 +736,8 @@ impl Tools {
         let agent_id = self.agent_id();
         // `executionEnvironmentFor(context)`, resolved for this call: an
         // edited, disabled or removed environment reaches a running turn.
-        let selected = match self.environment(group.id(), &agent_id).await {
-            Ok(s) => s,
-            Err(e) => return Err(model_text(&Err(ToolError::Failed(e)))),
-        };
+        let group_id = group.map_or("mcp", |tool| tool.id());
+        let selected = self.environment(group_id, &agent_id).await?;
         let caller = Caller {
             agent_id: agent_id.clone(),
             user_id: t.user_id.clone(),
@@ -501,7 +745,7 @@ impl Tools {
             workspace_id: t.workspace_id.clone(),
             role: t.role.clone(),
             root: t.root,
-            attended: None,
+            attended: self.email.then_some(false),
             trigger: t.trigger.clone(),
             metadata: Map::new(),
             companion_maintenance: self.companion_maintenance().await,
@@ -539,11 +783,20 @@ impl Tools {
             environment: selected.map(|s| s.environment),
             ..ToolContext::default()
         };
-        let outcome = dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await;
-        match outcome {
-            Ok(v) => Ok(model_text(&Ok(v))),
-            Err(e) => Err(model_text(&Err(ToolError::Failed(e.message().to_owned())))),
+        if let Some(group) = group {
+            return dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx)
+                .await
+                .map_err(|error| error.message().to_owned());
         }
+        let authorization = TurnAuthorization {
+            db: &self.db,
+            rules: &self.rules,
+            caller: &caller,
+        };
+        bridge()
+            .dispatch(name, &args, &ctx, &authorization, false)
+            .await
+            .map_err(|error| error.message().to_owned())
     }
 }
 

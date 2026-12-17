@@ -1,4 +1,4 @@
-//! `/api/knowledge` (src/api/routes/knowledge.ts): the read operations.
+//! `/api/knowledge` (src/api/routes/knowledge.ts): reads, deletion and cleanup.
 //!
 //! Native: the list (`listAll`), one entry (`readById`) and the cleanup
 //! history (`getCleanupHistory`) in the personal and the audited install
@@ -15,35 +15,33 @@
 //! verdict for the bound model yet (Node's boot check and its re-check when
 //! the capability turns on). See [`Kb`].
 //!
-//! Node keeps: every request acting in a space (space scope, guest folders),
-//! a search `limit` that is not a plain non-negative integer or a NUL in the
-//! query or purpose (Postgres's error texts), and the writes (`DELETE /{id}`,
-//! `/cleanup`, `/index`: consistency audit, MOVE-WITH-4c).
+//! File indexing (`POST /index`) is native too ([`index`]).
+//!
+//! Space reads include the guest's folder restrictions.
 
-use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::extract::{RawQuery, State};
+use axum::http::{Method, StatusCode};
 use chrono::{SecondsFormat, Utc};
 use octipus_models::embed::{EmbedContext, EmbedHost, EmbedUsage, embed};
 use octipus_models::image_lane::ModelRow;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
 use octipus_models::vision::LiteLlmProxy;
-use octipus_rag::{KnowledgeScope, SearchScope};
+use octipus_rag::{GuestKnowledge, KnowledgeScope, SearchScope, push_scope_predicate};
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::{AssertSqlSafe, PgPool, Postgres, QueryBuilder};
 
-use super::notes::{body_object, escapes_ok, rows};
+use super::DecodedParam;
+use super::notes::{body_object, rows};
 use super::notifications::{js_parse_int, query_map};
-use super::persona::json_body;
 use crate::AppState;
 use crate::pipeline::settings::Settings;
 use crate::pipeline::workspace::is_uuid;
-use crate::pipeline::{Failure, Native, Principal, Reply, Workspace};
+use crate::pipeline::{Failure, Native, Principal, Reply, Workspace, js_trim};
 
 /// `capabilityOffText('embedding')` (src/shared/capabilities.ts).
 const EMBEDDING_OFF: &str = "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page.";
@@ -59,112 +57,13 @@ macro_rules! iso {
     };
 }
 
-/// `scopePredicate(scope, 'read', 'e')`: `$1` user id, `$2` workspace id,
-/// `$3` install (every row). Personal: own rows of the request's workspace
-/// or user-level ones, never a space's; product docs for everyone.
-const VISIBLE: &str = "($3 OR (e.user_id = $1::uuid
-      AND ($2::uuid IS NULL OR e.workspace_id = $2::uuid OR e.workspace_id IS NULL)
-      AND (e.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = e.workspace_id AND pw.kind = 'personal')))
-    OR (e.user_id IS NULL AND e.metadata->>'source' = 'octipus-docs'))";
-
 /// `notArchivedNoteSql`: an archived note's chunks are out of the listing.
 const NOT_ARCHIVED: &str = "NOT EXISTS (SELECT 1 FROM notes archived_note
     WHERE archived_note.archived_at IS NOT NULL AND 'note:' || archived_note.id::text = e.source_id)";
 
 /// The bodies the native handlers parse.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    method == Method::POST && rest == "/search"
-}
-
-/// A request acting in a space: the space scope (and a guest's folders) is
-/// Node's.
-pub(crate) fn node_scope(path: &str, principal: &Principal) -> bool {
-    path.strip_prefix("/api/knowledge")
-        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-        && matches!(principal.workspace, Some(Workspace::Shared { .. }))
-}
-
-/// Whether Node answers this request (see the module comment); decided
-/// before the pipeline.
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if shape_to_node(method, rest, query, headers, body) {
-        return true;
-    }
-    let gated = matches!(
-        (method, rest),
-        (&Method::GET, "/readiness") | (&Method::POST, "/search")
-    );
-    if !gated {
-        return false;
-    }
-    match embedding_on(db).await {
-        // Unknown capability state: Node decides.
-        Err(_) => true,
-        Ok(false) => false,
-        Ok(true) => rest == "/search" && search_body_to_node(body),
-    }
-}
-
-/// A search body whose answer is Postgres's error text in Node: a `limit`
-/// that is not a non-negative integer (`LIMIT -1`, `LIMIT 1.5` rounding), or
-/// a NUL in the query or purpose. Reached only once the gate is open.
-fn search_body_to_node(body: &[u8]) -> bool {
-    let Ok(Value::Object(b)) = serde_json::from_slice::<Value>(body) else {
-        return false;
-    };
-    let odd_limit = b
-        .get("limit")
-        .and_then(Value::as_f64)
-        .is_some_and(|n| n < 0.0 || n.fract() != 0.0 || n > 9_007_199_254_740_991.0);
-    let nul = |k: &str| {
-        b.get(k)
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.contains('\0'))
-    };
-    odd_limit || nul("query") || nul("purpose")
-}
-
-/// The request-shape half of [`to_node`]: escaped paths, query strings Node
-/// could read differently (bad escapes, repeated keys), a `limit`/`offset`
-/// that is not plain digits (`parseInt` of anything else reaches the
-/// database as `NaN`, a negative or a fraction), a decoded NUL (the database
-/// rejects it in text, and Node's error body is its own) and a search body
-/// that is not JSON.
-fn shape_to_node(
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') {
-        return true;
-    }
-    if let Some(q) = query {
-        if !escapes_ok(q) {
-            return true;
-        }
-        let pairs = serde_urlencoded::from_str::<Vec<(String, String)>>(q).unwrap_or_default();
-        let mut seen = HashSet::new();
-        let odd_number = |k: &str, v: &str| {
-            (k == "limit" || k == "offset")
-                && !v.is_empty()
-                && !(v.len() <= 15 && v.bytes().all(|c| c.is_ascii_digit()))
-        };
-        if pairs.iter().any(|(k, v)| {
-            !seen.insert(k.as_str()) || odd_number(k, v) || v.contains('\0') || k.contains('\0')
-        }) {
-            return true;
-        }
-    }
-    reads_body(method, rest) && json_body(headers, body).is_none()
+    method == Method::POST && matches!(rest, "/search" | "/cleanup" | "/index")
 }
 
 /// The `embedding` capability resolver: an enabled install model explicitly
@@ -179,7 +78,7 @@ pub(crate) async fn embedding_on(db: &PgPool) -> Result<bool, sqlx::Error> {
 }
 
 /// `capabilityRefused(set, 'embedding')`.
-fn embedding_refused() -> Reply {
+pub(crate) fn embedding_refused() -> Reply {
     Reply::status(
         StatusCode::CONFLICT,
         json!({
@@ -202,6 +101,57 @@ fn scope_param(q: &std::collections::HashMap<String, String>) -> Result<bool, Fa
 
 /// A resolved knowledge scope: `(user id, workspace id, install)`.
 type Scope = (String, Option<String>, bool);
+
+/// Shared readers use the active membership and guest folder predicate also used by retrieval.
+async fn knowledge_scope(
+    state: &AppState,
+    principal: &Principal,
+    scope: &Scope,
+) -> Result<Result<KnowledgeScope, Reply>, Failure> {
+    use super::spaces::{self, Refusal, Sp};
+
+    let (user, workspace, install) = scope;
+    if *install {
+        return Ok(Ok(KnowledgeScope::Install));
+    }
+    let Some(Workspace::Shared { id, .. }) = &principal.workspace else {
+        return Ok(Ok(KnowledgeScope::Personal {
+            user_id: user.clone(),
+            workspace_id: workspace.clone(),
+        }));
+    };
+    let guest = match async {
+        let space = Sp::new(state).await?;
+        let member = spaces::require_can(spaces::membership_of(&space, user, id).await?, "read")?;
+        Ok::<_, Refusal>((member.role == "guest").then(|| {
+            GuestKnowledge {
+                folders: member.scope.map_or_else(Vec::new, |scope| scope.folders),
+                files_root: octipus_rag::posix_join(
+                    space
+                        .setting("workspace.rootPath")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    &format!("spaces/{id}/files"),
+                ),
+            }
+        }))
+    }
+    .await
+    {
+        Ok(guest) => guest,
+        Err(refusal) => return spaces::done(Err(refusal)).map(Err),
+    };
+    Ok(Ok(KnowledgeScope::Space {
+        workspace_id: id.clone(),
+        guest,
+    }))
+}
+
+fn visible_query(prefix: &str, scope: &KnowledgeScope) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(prefix.to_owned());
+    push_scope_predicate(&mut query, scope, true);
+    query
+}
 
 /// `requestScope` for a read: the personal scope, or the install scope for
 /// an admin (audited). `Err` is the route's refusal.
@@ -263,14 +213,11 @@ macro_rules! scope_or_reply {
     };
 }
 
-/// `query.x ? parseInt(query.x, 10) : fallback` for the plain digits
-/// [`shape_to_node`] lets through.
-fn int_param(q: &std::collections::HashMap<String, String>, key: &str, fallback: i64) -> i64 {
-    #[allow(clippy::cast_possible_truncation)] // at most 15 digits
+/// `query.x ? parseInt(query.x, 10) : fallback`. NaN serializes as null.
+fn int_param(q: &std::collections::HashMap<String, String>, key: &str, fallback: f64) -> f64 {
     q.get(key)
         .filter(|v| !v.is_empty())
-        .and_then(|v| js_parse_int(v))
-        .map_or(fallback, |n| n as i64)
+        .map_or(fallback, |value| js_parse_int(value).unwrap_or(f64::NAN))
 }
 
 /// `metadata || {}`.
@@ -406,6 +353,12 @@ fn model_row(r: ModelConfigRow) -> ModelRow {
 }
 
 impl EmbedHost for Host<'_> {
+    fn local_engine(&self) -> Result<Arc<octipus_models::local_engine::LocalEngine>, String> {
+        super::local_engine::supervisor()
+            .map(Arc::clone)
+            .map_err(|error| error.to_string())
+    }
+
     async fn topic_row(&self, topic: &str) -> Option<ModelRow> {
         (topic == "embedding").then_some(())?;
         self.topic().await.map(model_row)
@@ -524,6 +477,16 @@ async fn generate_embedding(
                 row.model_id
             )
         })
+}
+
+/// Embed a recall-evaluation query with the same model binding as search.
+pub(crate) async fn recall_embedding(
+    state: &AppState,
+    query: &str,
+    user: &str,
+) -> Result<Vec<f64>, String> {
+    let host = Host::new(state).await.map_err(|err| err.to_string())?;
+    generate_embedding(&host, query, "query", Some(user)).await
 }
 
 /// One finished self-check.
@@ -801,15 +764,14 @@ pub(crate) async fn stats(
     if !embedding_on(db).await? {
         return Ok(embedding_refused());
     }
-    let (user, ws, all) =
-        scope_or_reply!(request_scope(db, &principal, install, "stats", Map::new()).await);
+    let scope = scope_or_reply!(request_scope(db, &principal, install, "stats", Map::new()).await);
+    let scope = scope_or_reply!(knowledge_scope(&state, &principal, &scope).await);
     // Node's counts in one statement; `min/max(created_at)::text` is the
     // session's text form, as Node's `pg` reads it.
-    let text: String = sqlx::query_scalar(AssertSqlSafe(format!(
-        "WITH v AS (SELECT e.* FROM embeddings e WHERE {VISIBLE})
-         SELECT json_build_object(
+    let text: String = visible_query("WITH v AS (SELECT e.* FROM embeddings e WHERE ", &scope)
+        .push(") SELECT json_build_object(
            'total', (SELECT count(*)::int FROM v),
-           'byPurpose', (SELECT coalesce(json_object_agg(purpose, n), '{{}}')
+           'byPurpose', (SELECT coalesce(json_object_agg(purpose, n), '{}')
                            FROM (SELECT purpose, count(*)::int AS n FROM v GROUP BY purpose) p),
            'avgContentLength', (SELECT coalesce(avg(length(content)), 0)::int FROM v),
            'oldestEntry', (SELECT min(created_at)::text FROM v),
@@ -822,21 +784,17 @@ pub(crate) async fn stats(
            'abstractCoverage', (SELECT json_build_object(
               'withAbstract', count(*) FILTER (WHERE abstract IS NOT NULL)::int,
               'withoutAbstract', count(*) FILTER (WHERE abstract IS NULL)::int) FROM v)
-         )::text"
-    )))
-    .bind(&user)
-    .bind(&ws)
-    .bind(all)
+         )::text")
+    .build_query_scalar()
     .fetch_one(db)
     .await?;
     // Node's own statement: `DISTINCT` has no order, so the plan (and with it
     // the order Node returns) has to be the same one.
-    let models: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT DISTINCT model FROM embeddings e WHERE model IS NOT NULL AND {VISIBLE}"
-    )))
-    .bind(&user)
-    .bind(&ws)
-    .bind(all)
+    let models: Vec<String> = visible_query(
+        "SELECT DISTINCT model FROM embeddings e WHERE model IS NOT NULL AND ",
+        &scope,
+    )
+    .build_query_scalar()
     .fetch_all(db)
     .await?;
     let mut out = rows(&[text])?.remove(0);
@@ -867,12 +825,15 @@ fn search_body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
 }
 
 /// The ids of the requester's repositories (`loadRepoGraph({ userId,
-/// workspaceId })`, the request's workspace whatever the knowledge scope;
-/// a space never gets here, see [`node_scope`]). `Err` is the message.
+/// workspaceId })`, the request's workspace whatever the knowledge scope).
+/// `Err` is the message.
 async fn known_repos(native: &Native, p: &Principal, user: &str) -> Result<Vec<String>, String> {
+    if matches!(p.workspace, Some(Workspace::Shared { .. })) {
+        return Ok(Vec::new());
+    }
     let workspace_id = match &p.workspace {
-        Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id.as_str()),
-        None => None,
+        Some(Workspace::Personal { id }) => Some(id.as_str()),
+        _ => None,
     };
     let graph = match super::workspace::config_paths(native).await {
         Ok(paths) => {
@@ -922,12 +883,7 @@ pub(crate) async fn search(
     }
 
     let mode = b.get("mode").and_then(Value::as_str).unwrap_or("hybrid");
-    // `to_node` sent every other limit to Node.
-    #[allow(clippy::cast_possible_truncation)]
-    let limit = b
-        .get("limit")
-        .and_then(Value::as_f64)
-        .map_or(10, |n| n as i64);
+    let limit = b.get("limit").and_then(Value::as_f64).unwrap_or(10.0);
     let purposes: Vec<String> = b
         .get("purpose")
         .and_then(Value::as_str)
@@ -946,16 +902,9 @@ pub(crate) async fn search(
 
     let mut details = Map::new();
     details.insert("query".into(), Value::String(query.to_owned()));
-    let (user, ws, all) =
-        scope_or_reply!(request_scope(db, &principal, install, "search", details).await);
-    let knowledge = if all {
-        KnowledgeScope::Install
-    } else {
-        KnowledgeScope::Personal {
-            user_id: user.clone(),
-            workspace_id: ws,
-        }
-    };
+    let scope = scope_or_reply!(request_scope(db, &principal, install, "search", details).await);
+    let knowledge = scope_or_reply!(knowledge_scope(&state, &principal, &scope).await);
+    let (user, _, _) = scope;
     let threshold = b
         .get("minSimilarity")
         .cloned()
@@ -981,6 +930,17 @@ pub(crate) async fn search(
             json!({ "error": "Unknown or unavailable repository id" }),
         ));
     }
+    if limit < 0.0 {
+        return Ok(failed("LIMIT must not be negative".into()));
+    }
+    if !limit.is_finite() || limit.fract() != 0.0 || limit >= 9_223_372_036_854_775_808.0 {
+        return Ok(failed("Invalid bigint search limit".into()));
+    }
+    if query.contains('\0') || purposes.iter().any(|purpose| purpose.contains('\0')) {
+        return Ok(failed("PostgreSQL text contains a NUL byte".into()));
+    }
+    #[allow(clippy::cast_possible_truncation)] // integral and range checked above
+    let limit = limit as i64;
     let scope = SearchScope {
         repo_ids,
         allowed_repo_ids: Some(allowed),
@@ -1091,41 +1051,57 @@ pub(crate) async fn list(
     let q = query_map(raw.as_deref());
     let install = scope_param(&q)?;
     let db = state.db()?;
-    let limit = int_param(&q, "limit", 50);
-    let offset = int_param(&q, "offset", 0);
+    let limit = int_param(&q, "limit", 50.0);
+    let offset = int_param(&q, "offset", 0.0);
     let purpose = q.get("purpose").filter(|p| !p.is_empty()).cloned();
     let mut details = Map::new();
     details.insert(
         "purpose".into(),
         purpose.clone().map_or(Value::Null, Value::String),
     );
-    let (user, ws, all) =
-        scope_or_reply!(request_scope(db, &principal, install, "list", details).await);
-    let entries: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+    let scope = scope_or_reply!(request_scope(db, &principal, install, "list", details).await);
+    let scope = scope_or_reply!(knowledge_scope(&state, &principal, &scope).await);
+    let select = format!(
         "SELECT json_build_object('id', e.id, 'purpose', e.purpose, 'sourceId', e.source_id,
                 'abstract', e.abstract, 'metadata', e.metadata, 'createdAt', {})::text
-           FROM embeddings e
-          WHERE {VISIBLE} AND {NOT_ARCHIVED} AND ($4::text IS NULL OR e.purpose = $4)
-          ORDER BY e.created_at DESC LIMIT $5 OFFSET $6",
+           FROM embeddings e WHERE ",
         iso!("e.created_at")
-    )))
-    .bind(&user)
-    .bind(&ws)
-    .bind(all)
-    .bind(&purpose)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(db)
-    .await?;
-    let total: i32 = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT count(*)::int FROM embeddings e WHERE {VISIBLE} AND ($4::text IS NULL OR e.purpose = $4)"
-    )))
-    .bind(&user)
-    .bind(&ws)
-    .bind(all)
-    .bind(&purpose)
-    .fetch_one(db)
-    .await?;
+    );
+    let mut entries = visible_query(&select, &scope);
+    entries.push(" AND ").push(NOT_ARCHIVED);
+    let mut total = visible_query("SELECT count(*)::int FROM embeddings e WHERE ", &scope);
+    if let Some(purpose) = purpose {
+        entries.push(" AND e.purpose = ").push_bind(purpose.clone());
+        total.push(" AND e.purpose = ").push_bind(purpose);
+    }
+    entries.push(" ORDER BY e.created_at DESC");
+    if limit >= 0.0 {
+        entries
+            .push(" LIMIT ")
+            .push_bind(octipus_models::js::number_to_string(limit))
+            .push("::text::bigint");
+    }
+    if !offset.is_nan() && offset != 0.0 {
+        entries
+            .push(" OFFSET ")
+            .push_bind(octipus_models::js::number_to_string(offset))
+            .push("::text::bigint");
+    }
+    let (entries, total): (Vec<String>, i32) = match tokio::try_join!(
+        entries.build_query_scalar().fetch_all(db),
+        total.build_query_scalar().fetch_one(db)
+    ) {
+        Ok(page) => page,
+        Err(err) => {
+            let message = err
+                .as_database_error()
+                .map_or_else(|| err.to_string(), |database| database.message().to_owned());
+            return Ok(Reply::status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!("Failed to list knowledge entries: {message}")}),
+            ));
+        }
+    };
     let entries: Vec<Value> = rows(&entries)?.into_iter().map(metadata_or_empty).collect();
     Ok(Reply::ok(json!({
         "entries": entries,
@@ -1139,29 +1115,30 @@ pub(crate) async fn list(
 pub(crate) async fn read(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
     RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
     let install = scope_param(&query_map(raw.as_deref()))?;
     let db = state.db()?;
     let mut details = Map::new();
     details.insert("id".into(), Value::String(id.clone()));
-    let (user, ws, all) =
-        scope_or_reply!(request_scope(db, &principal, install, "read", details).await);
+    let scope = scope_or_reply!(request_scope(db, &principal, install, "read", details).await);
+    let scope = scope_or_reply!(knowledge_scope(&state, &principal, &scope).await);
     let text: Option<String> = if is_uuid(&id) {
-        sqlx::query_scalar(AssertSqlSafe(format!(
+        let select = format!(
             "SELECT json_build_object('id', e.id, 'content', e.content, 'abstract', e.abstract,
                     'purpose', e.purpose, 'sourceId', e.source_id, 'similarity', 1,
                     'metadata', e.metadata, 'createdAt', {})::text
-               FROM embeddings e WHERE e.id = $4::uuid AND {VISIBLE} LIMIT 1",
+               FROM embeddings e WHERE ",
             iso!("e.created_at")
-        )))
-        .bind(&user)
-        .bind(&ws)
-        .bind(all)
-        .bind(&id)
-        .fetch_optional(db)
-        .await?
+        );
+        visible_query(&select, &scope)
+            .push(" AND e.id = ")
+            .push_bind(&id)
+            .push("::uuid LIMIT 1")
+            .build_query_scalar()
+            .fetch_optional(db)
+            .await?
     } else {
         None
     };
@@ -1174,6 +1151,379 @@ pub(crate) async fn read(
     })
 }
 
+/// A knowledge write authorizes the space role before resolving its scope.
+async fn write_scope(
+    db: &PgPool,
+    principal: &Principal,
+    install: bool,
+    op: &str,
+    details: Map<String, Value>,
+) -> Result<Result<Scope, Reply>, Failure> {
+    use super::spaces::{self, Membership};
+
+    if !install && let Some(Workspace::Shared { role, archived, .. }) = &principal.workspace {
+        let granted = if *archived {
+            spaces::refuse("archived", "This space is archived")
+        } else {
+            spaces::require_can(
+                Some(Membership {
+                    role: role.clone(),
+                    scope: None,
+                    remote: None,
+                }),
+                "write",
+            )
+        };
+        if let Err(refusal) = granted {
+            return spaces::done(Err(refusal)).map(Err);
+        }
+    }
+    request_scope(db, principal, install, op, details).await
+}
+
+/// Scope for mutation, excluding globally visible product documentation.
+const WRITE_VISIBLE: &str = "($3 OR
+    ($4 AND e.workspace_id = $2::uuid) OR
+    (NOT $4 AND e.user_id = $1::uuid
+      AND ($2::uuid IS NULL OR e.workspace_id = $2::uuid OR e.workspace_id IS NULL)
+      AND (e.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces w WHERE w.id = e.workspace_id AND w.kind = 'personal'))))";
+
+/// `DELETE /api/knowledge/{id}`.
+pub(crate) async fn delete_entry(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    DecodedParam(id): DecodedParam,
+    RawQuery(raw): RawQuery,
+) -> Result<Reply, Failure> {
+    let install = scope_param(&query_map(raw.as_deref()))?;
+    let db = state.db()?;
+    let space = matches!(principal.workspace, Some(Workspace::Shared { .. }));
+    let details = Map::from_iter([("id".into(), json!(id))]);
+    let (user, ws, all) =
+        scope_or_reply!(write_scope(db, &principal, install, "delete", details).await);
+    let deleted = is_uuid(&id)
+        && sqlx::query(AssertSqlSafe(format!(
+            "DELETE FROM embeddings e WHERE e.id = $5::uuid AND {WRITE_VISIBLE}"
+        )))
+        .bind(user)
+        .bind(ws)
+        .bind(all)
+        .bind(space)
+        .bind(id)
+        .execute(db)
+        .await?
+        .rows_affected()
+            != 0;
+    Ok(if deleted {
+        Reply::ok(json!({ "deleted": true }))
+    } else {
+        Reply::status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Knowledge entry not found" }),
+        )
+    })
+}
+
+/// A missing file in an index request: the caller's mistake (400).
+static USER_ERROR: LazyLock<Option<regex::Regex>> =
+    LazyLock::new(|| regex::Regex::new("(?i)file not found|ENOENT").ok());
+
+/// `POST /api/knowledge/index`: a file or a directory of the caller's
+/// workspace (`WorkspaceFS.forRequest`) indexed as documents into their
+/// knowledge, after the capability gate, the write permission, the path
+/// sandbox and the self-check verdict, in Node's order.
+#[allow(clippy::too_many_lines)] // Node's gate order, one place
+pub(crate) async fn index(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = body_object(&bytes)?;
+    let text = |key: &str| match b.get(key) {
+        None => Ok(None),
+        Some(Value::String(v)) => Ok(Some(v.as_str())),
+        Some(_) => Err(Failure::Validation("body".into())),
+    };
+    let path = text("path")?.ok_or_else(|| Failure::Validation("body".into()))?;
+    let directory = match text("type")? {
+        None | Some("file") => false,
+        Some("directory") => true,
+        Some(_) => return Err(Failure::Validation("body".into())),
+    };
+    let purpose = text("purpose")?;
+    let patterns = text("patterns")?;
+    let Some(user) = &principal.user else {
+        return Ok(Reply::status(
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "Authentication required" }),
+        ));
+    };
+    let db = state.db()?;
+    if !embedding_on(db).await? {
+        return Ok(embedding_refused());
+    }
+    if purpose == Some("code") {
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": octipus_rag::CODE_NOT_INDEXED_MESSAGE }),
+        ));
+    }
+    // `contentRepos(principal).can('write')`, then `principalKnowledgeOwner`.
+    let space = match &principal.workspace {
+        Some(Workspace::Shared {
+            id, role, archived, ..
+        }) => {
+            use super::spaces::{self, Membership};
+            let granted = if *archived {
+                spaces::refuse("archived", "This space is archived")
+            } else {
+                spaces::require_can(
+                    Some(Membership {
+                        role: role.clone(),
+                        scope: None,
+                        remote: None,
+                    }),
+                    "write",
+                )
+            };
+            if let Err(refusal) = granted {
+                return spaces::done(Err(refusal));
+            }
+            Some(id.as_str())
+        }
+        _ => None,
+    };
+    if !is_uuid(&user.id) {
+        return Err(Failure::internal(format!(
+            "Knowledge indexing needs a signed-in user (got \"{}\")",
+            user.id
+        )));
+    }
+    let ws = match &principal.workspace {
+        Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id.as_str()),
+        None => None,
+    };
+    let owner = octipus_rag::KnowledgeOwner::User {
+        owner_user_id: user.id.clone(),
+        workspace_id: ws.map(str::to_owned),
+    };
+    let fs = request_fs(&state, db, &user.id, ws, space).await?;
+    let Ok(safe) = fs.resolve(path) else {
+        tracing::warn!(path, user_id = %user.id, "Index request rejected — path outside workspace");
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("Path '{path}' is outside allowed workspace directories") }),
+        ));
+    };
+    let host = Host::new(&state).await?;
+    let (bound, check) = bound_check(&state, &host).await;
+    if let Some(body) = KB.ensure_ready(bound, check, Duration::from_secs(30)).await {
+        return Ok(Reply::status(StatusCode::SERVICE_UNAVAILABLE, body));
+    }
+    let failed = |message: String| {
+        tracing::error!(%message, path = safe, directory, user_id = %user.id, "Index request failed");
+        let status = if USER_ERROR.as_ref().is_some_and(|re| re.is_match(&message)) {
+            StatusCode::BAD_REQUEST
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        Reply::status(status, json!({ "error": message }))
+    };
+    let indexer = match crate::note_embed::file_indexer(&user.id, ws).await {
+        Ok(indexer) => indexer,
+        Err(message) => return Ok(failed(message)),
+    };
+    if directory {
+        let globs: Vec<String> = patterns.map_or_else(
+            || vec!["**/*.md".to_owned(), "**/*.txt".to_owned()],
+            |p| p.split(',').map(|p| js_trim(p).to_owned()).collect(),
+        );
+        let result =
+            octipus_tools::index_directory_at(db, &indexer, &owner, &fs, &safe, &globs).await;
+        let errors = result["errors"].as_array().map_or(0, Vec::len);
+        tracing::info!(path = safe, files_indexed = %result["filesIndexed"], chunks_stored = %result["chunksStored"], errors, user_id = %user.id, "Directory indexed");
+        if result["filesIndexed"] == 0 && errors > 0 {
+            let first = result["errors"][0].as_str().unwrap_or_default();
+            let mut out = json!({
+                "error": format!("Failed to index any files — {errors} error(s). First: {first}"),
+            });
+            if let (Some(o), Some(r)) = (out.as_object_mut(), result.as_object()) {
+                o.extend(r.clone());
+            }
+            return Ok(Reply::status(StatusCode::INTERNAL_SERVER_ERROR, out));
+        }
+        return Ok(Reply::ok(result));
+    }
+    if octipus_rag::is_code_file(&safe) {
+        tracing::info!(path = safe, user_id = %user.id, "Index request rejected — raw code file");
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": octipus_rag::CODE_NOT_INDEXED_MESSAGE }),
+        ));
+    }
+    match octipus_tools::index_file_at(db, &indexer, &owner, &safe).await {
+        Ok(chunks) => {
+            tracing::info!(path = safe, chunks, user_id = %user.id, "File indexed");
+            Ok(Reply::ok(
+                json!({ "filesIndexed": 1, "chunksStored": chunks, "errors": [] }),
+            ))
+        }
+        Err(message) => Ok(failed(message)),
+    }
+}
+
+/// `WorkspaceFS.forRequest(principal)`: the space's files in a space (a
+/// writer is never a guest), else the caller's workspace files with
+/// `additionalPaths` and the `assistant-` scratch prefixes.
+async fn request_fs(
+    state: &AppState,
+    db: &PgPool,
+    user: &str,
+    ws: Option<&str>,
+    space: Option<&str>,
+) -> Result<octipus_tools::workspace_fs::WorkspaceFs, Failure> {
+    use octipus_tools::workspace_fs::WorkspaceFs;
+    let settings = state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("native route without a database"))?
+        .settings()
+        .current()
+        .await
+        .ok_or_else(|| Failure::internal("settings unavailable"))?;
+    let config = super::tools::workspace_config(&settings.service);
+    if let Some(id) = space {
+        return WorkspaceFs::for_space(&config, id, None).map_err(Failure::internal);
+    }
+    let paths = crate::repo_graph::WorkspacePaths {
+        root: config.root_path.clone(),
+        additional: config.additional_paths.clone(),
+    };
+    let root = crate::repo_graph::personal_files_root(db, &paths, user, ws).await?;
+    let tmp = std::env::temp_dir();
+    let mut extra: Vec<String> = config.additional_paths.clone();
+    extra.push("/tmp/assistant-".to_owned());
+    extra.push(format!(
+        "{}/assistant-",
+        tmp.to_string_lossy().trim_end_matches('/')
+    ));
+    Ok(WorkspaceFs::with_root(&root, &extra))
+}
+
+/// `POST /api/knowledge/cleanup`.
+pub(crate) async fn cleanup(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let body = body_object(&bytes)?;
+    let number = |key: &str, default| {
+        body.get(key).map_or(Ok(default), |v| {
+            v.as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| Failure::Validation("body".into()))
+        })
+    };
+    let age = number("maxAgeDays", 30.0)?;
+    let length = number("minContentLength", 50.0)?;
+    let dry = body.get("dryRun").map_or(Ok(false), |v| {
+        v.as_bool()
+            .ok_or_else(|| Failure::Validation("body".into()))
+    })?;
+    let install = scope_param(&query_map(raw.as_deref()))?;
+    let db = state.db()?;
+    let space = matches!(principal.workspace, Some(Workspace::Shared { .. }));
+    let details = Map::from_iter([("dryRun".into(), json!(dry))]);
+    let scope = scope_or_reply!(write_scope(db, &principal, install, "cleanup", details).await);
+    match cleanup_rows(db, scope, space, age, length, dry).await {
+        Ok(result) => Ok(Reply::ok(result)),
+        Err(err) => {
+            tracing::error!(%err, "Knowledge cleanup failed");
+            Ok(Reply::status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({
+                    "error": format!("Cleanup failed: {err}"),
+                }),
+            ))
+        }
+    }
+}
+
+/// Classify against one snapshot. Dry runs count overlaps like Node's passes,
+/// while a live run counts each row in the first pass that would remove it.
+async fn cleanup_rows(
+    db: &PgPool,
+    (user, workspace, install): Scope,
+    space: bool,
+    age: f64,
+    length: f64,
+    dry: bool,
+) -> Result<Value, sqlx::Error> {
+    let start = Instant::now();
+    let result: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        "WITH owned AS (
+            SELECT e.id, e.purpose::text AS purpose,
+              (p.max_age_days IS NOT NULL AND e.created_at < now() - p.max_age_days * interval '1 day'
+                OR p.lfu_min_access IS NOT NULL AND p.lfu_min_age_days IS NOT NULL
+                  AND e.access_count < p.lfu_min_access AND e.created_at < now() - p.lfu_min_age_days * interval '1 day') AS retention,
+              coalesce((e.purpose = 'document'
+                AND e.source_id ~ '^[0-9a-fA-F]{{8}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{4}}-[0-9a-fA-F]{{12}}$'
+                AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id::text = e.source_id)), false) AS orphan,
+              (e.purpose = 'ephemeral' AND e.created_at < now() - $5::float8 * interval '1 day') AS stale,
+              (length(e.content) < $6::float8 AND e.content NOT LIKE '[%'
+                AND e.metadata->>'source' IS DISTINCT FROM 'octipus-docs') AS short
+            FROM embeddings e LEFT JOIN retention_policies p ON p.purpose = e.purpose::text
+            WHERE {WRITE_VISIBLE}
+        ), matched AS (
+            SELECT id, purpose, retention,
+              (orphan AND ($7 OR NOT retention)) AS orphan,
+              (stale AND ($7 OR NOT (retention OR orphan))) AS stale,
+              (short AND ($7 OR NOT (retention OR orphan OR stale))) AS short
+            FROM owned
+        ), deleted AS (
+            DELETE FROM embeddings e USING matched m WHERE NOT $7 AND e.id = m.id
+              AND (m.retention OR m.orphan OR m.stale OR m.short) AND {WRITE_VISIBLE}
+            RETURNING e.id
+        ), counts AS (
+            SELECT count(*)::int AS before, count(*) FILTER (WHERE orphan)::int AS orphan,
+              count(*) FILTER (WHERE stale)::int AS stale, count(*) FILTER (WHERE short)::int AS short,
+              count(*) FILTER (WHERE retention)::int AS retention
+            FROM matched
+        ), purposes AS (
+            SELECT purpose, count(*)::int AS n FROM matched WHERE retention GROUP BY purpose
+        )
+        SELECT jsonb_build_object(
+            'orphanedDocuments', orphan, 'staleAgentOutputs', stale, 'shortEntries', short,
+            'duplicates', 0, 'byPurpose', coalesce((SELECT jsonb_object_agg(purpose, n) FROM purposes), '{{}}'::jsonb),
+            'total', orphan + stale + short + retention,
+            'before', before, 'after', before - (SELECT count(*) FROM deleted)
+        )::text FROM counts"
+    )))
+    .bind(&user).bind(&workspace).bind(install).bind(space).bind(age).bind(length).bind(dry)
+    .fetch_one(db).await?;
+    if let Err(err) = sqlx::query(
+        "INSERT INTO cleanup_audit_log (user_id, workspace_id, dry_run, max_age_days, min_content_length,
+            orphaned_documents, stale_agent_outputs, short_entries, total_removed, total_before, total_after, duration_ms)
+         VALUES ($1::uuid, $2::uuid, $3, $4::text::integer, $5::text::integer,
+                ($6::text::jsonb ->> 'orphanedDocuments')::integer, ($6::text::jsonb ->> 'staleAgentOutputs')::integer, ($6::text::jsonb ->> 'shortEntries')::integer,
+                ($6::text::jsonb ->> 'total')::integer, ($6::text::jsonb ->> 'before')::integer, ($6::text::jsonb ->> 'after')::integer, $7)"
+    )
+    .bind((!install && !space).then_some(user)).bind(workspace).bind(dry)
+    .bind(age.to_string()).bind(length.to_string()).bind(&result)
+    .bind(i32::try_from(start.elapsed().as_millis()).unwrap_or(i32::MAX))
+    .execute(db).await {
+        tracing::warn!(%err, "Failed to write cleanup audit log");
+    }
+    let mut result =
+        serde_json::from_str::<Value>(&result).map_err(|err| sqlx::Error::Decode(Box::new(err)))?;
+    if let Some(fields) = result.as_object_mut() {
+        fields.remove("before");
+        fields.remove("after");
+    }
+    Ok(result)
+}
+
 /// `GET /api/knowledge/cleanup-history?limit&scope` (`getCleanupHistory`):
 /// a personal scope sees the user's runs, the install scope every run.
 pub(crate) async fn cleanup_history(
@@ -1184,21 +1534,29 @@ pub(crate) async fn cleanup_history(
     let q = query_map(raw.as_deref());
     let install = scope_param(&q)?;
     let db = state.db()?;
-    let (user, _, all) = scope_or_reply!(
+    let scope = scope_or_reply!(
         request_scope(db, &principal, install, "cleanup-history", Map::new()).await
     );
-    let limit = int_param(&q, "limit", 20);
+    let scope = scope_or_reply!(knowledge_scope(&state, &principal, &scope).await);
+    let (user, workspace, all) = match scope {
+        KnowledgeScope::Personal { user_id, .. } => (Some(user_id), None, false),
+        KnowledgeScope::Space { workspace_id, .. } => (None, Some(workspace_id), false),
+        KnowledgeScope::Install => (None, None, true),
+    };
+    let limit = int_param(&q, "limit", 20.0);
+    let limit = (limit >= 0.0).then(|| octipus_models::js::number_to_string(limit));
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT json_build_object('id', c.id, 'triggeredBy', c.triggered_by, 'dryRun', c.dry_run,
                 'orphanedDocuments', c.orphaned_documents, 'staleAgentOutputs', c.stale_agent_outputs,
                 'shortEntries', c.short_entries, 'duplicates', c.duplicates,
                 'totalRemoved', c.total_removed, 'totalBefore', c.total_before,
                 'totalAfter', c.total_after, 'durationMs', c.duration_ms, 'createdAt', {})::text
-           FROM cleanup_audit_log c WHERE $2 OR c.user_id = $1::uuid
-          ORDER BY c.created_at DESC LIMIT $3",
+           FROM cleanup_audit_log c WHERE $3 OR c.user_id = $1::uuid OR c.workspace_id = $2::uuid
+          ORDER BY c.created_at DESC LIMIT $4::text::bigint",
         iso!("c.created_at")
     )))
     .bind(&user)
+    .bind(&workspace)
     .bind(all)
     .bind(limit)
     .fetch_all(db)
@@ -1411,7 +1769,6 @@ mod tests {
             for (key, value) in body.as_object().unwrap() {
                 assert_eq!(parsed.get(key), Some(value), "{body}");
             }
-            assert!(!search_body_to_node(&bytes), "{body}");
         }
     }
 
@@ -1437,93 +1794,6 @@ mod tests {
                 matches!(search_body(&bytes), Err(Failure::Validation(_))),
                 "{body}"
             );
-        }
-    }
-
-    #[test]
-    fn search_proxy_boundary_distinguishes_database_errors_from_schema_errors() {
-        for body in [
-            json!({"query": "x", "limit": -0.5}),
-            json!({"query": "x", "limit": 9_007_199_254_740_992_u64}),
-            json!({"query": "x\0y"}),
-            json!({"query": "x", "purpose": "document\0"}),
-        ] {
-            let bytes = Bytes::from(serde_json::to_vec(&body).unwrap());
-            assert!(search_body(&bytes).is_ok(), "{body}");
-            assert!(search_body_to_node(&bytes), "{body}");
-        }
-        // Repo identifiers are validated against the requester's graph, not
-        // passed into a Postgres text query before validation.
-        let body = Bytes::from_static(br#"{"query":"x","repoIds":["\u0000"]}"#);
-        assert!(search_body(&body).is_ok());
-        assert!(!search_body_to_node(&body));
-    }
-
-    fn json_headers() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json".parse().unwrap(),
-        );
-        h
-    }
-
-    #[test]
-    fn hands_escapes_repeated_keys_odd_numbers_and_non_json_to_node() {
-        let h = json_headers();
-        let get = |rest: &str, q: Option<&str>| shape_to_node(&Method::GET, rest, q, &h, b"");
-        assert!(!get("", None));
-        assert!(!get(
-            "",
-            Some("limit=2&offset=1&purpose=memory&scope=install")
-        ));
-        assert!(!get("", Some("limit=007&offset=")));
-        assert!(!get("", Some("scope=everything")));
-        for odd in [
-            "limit=abc",
-            "limit=-1",
-            "limit=2x",
-            "offset=1.5",
-            "limit=+3",
-            "limit=%201",
-        ] {
-            assert!(get("", Some(odd)), "{odd}");
-        }
-        assert!(get("", Some("limit=1234567890123456")));
-        assert!(get("", Some("limit=1&limit=2")));
-        assert!(get("", Some("purpose=%zz")));
-        assert!(get("", Some("purpose=%00")));
-        assert!(get("", Some("purpose=a%00b&scope=install")));
-        assert!(get("", Some("%00=x")));
-        assert!(get("/a%2Db", None));
-        assert!(!get("/cleanup-history", Some("limit=0")));
-        let post =
-            |body: &[u8], h: &HeaderMap| shape_to_node(&Method::POST, "/search", None, h, body);
-        assert!(!post(br#"{"query":"x"}"#, &h));
-        assert!(!post(b"[]", &h));
-        assert!(post(b"{\"query\":", &h));
-        assert!(post(br#"{"query":"x"}"#, &HeaderMap::new()));
-    }
-
-    #[test]
-    fn odd_search_limits_and_nuls_go_to_node() {
-        for odd in [
-            r#"{"query":"x","limit":-1}"#,
-            r#"{"query":"x","limit":1.5}"#,
-            r#"{"query":"x","limit":1e300}"#,
-            r#"{"query":"a\u0000"}"#,
-            r#"{"query":"x","purpose":"\u0000"}"#,
-        ] {
-            assert!(search_body_to_node(odd.as_bytes()), "{odd}");
-        }
-        for plain in [
-            r#"{"query":"x"}"#,
-            r#"{"query":"x","limit":0}"#,
-            r#"{"query":"x","limit":20.0,"purpose":"memory","repoIds":["\u0000"]}"#,
-            "[]",
-            "{",
-        ] {
-            assert!(!search_body_to_node(plain.as_bytes()), "{plain}");
         }
     }
 
@@ -1554,22 +1824,6 @@ mod tests {
     }
 
     #[test]
-    fn space_requests_go_to_node() {
-        let shared = Principal {
-            user: None,
-            workspace: Some(Workspace::Shared {
-                id: "s".into(),
-                role: "owner".into(),
-                archived: false,
-            }),
-        };
-        assert!(node_scope("/api/knowledge", &shared));
-        assert!(node_scope("/api/knowledge/x", &shared));
-        assert!(!node_scope("/api/knowledgebase", &shared));
-        assert!(!node_scope("/api/knowledge", &Principal::ANONYMOUS));
-    }
-
-    #[test]
     fn metadata_falls_back_to_an_empty_object_like_or() {
         for falsy in [json!(null), json!(false), json!(0), json!("")] {
             assert_eq!(
@@ -1594,22 +1848,17 @@ mod tests {
     #[test]
     fn pagination_preserves_zero_and_fifteen_digit_boundary() {
         for (raw, expected) in [
-            (None, 50),
-            (Some("limit="), 50),
-            (Some("limit=0"), 0),
-            (Some("limit=000000000000001"), 1),
-            (Some("limit=999999999999999"), 999_999_999_999_999),
+            (None, 50.0),
+            (Some("limit="), 50.0),
+            (Some("limit=0"), 0.0),
+            (Some("limit=000000000000001"), 1.0),
+            (Some("limit=999999999999999"), 999_999_999_999_999.0),
+            (Some("limit=+1.5"), 1.0),
         ] {
-            assert!(!shape_to_node(
-                &Method::GET,
-                "",
-                raw,
-                &HeaderMap::new(),
-                b""
-            ));
-            assert_eq!(int_param(&query_map(raw), "limit", 50), expected);
+            assert!((int_param(&query_map(raw), "limit", 50.0) - expected).abs() < f64::EPSILON);
         }
-        assert_eq!(int_param(&query_map(Some("offset=")), "offset", 0), 0);
+        assert!(int_param(&query_map(Some("offset=")), "offset", 0.0).abs() < f64::EPSILON);
+        assert!(int_param(&query_map(Some("offset=abc")), "offset", 0.0).is_nan());
     }
 
     #[test]

@@ -286,13 +286,17 @@ async fn assert_native_with_artifact_host(pool: &PgPool, upstream: &str) {
         .execute(pool)
         .await
         .unwrap();
+    // `ensureDefaultWorkspace` promotes the `default`-slug workspace natively.
     let response = client.get(&url).bearer_auth("root").send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(
-        body,
-        json!({"error": "Request context unavailable. Try again shortly."})
-    );
+    assert_eq!(response.status(), StatusCode::OK);
+    let promoted: bool = sqlx::query_scalar(
+        "SELECT is_default FROM workspaces WHERE user_id = $1::uuid AND slug = 'default'",
+    )
+    .bind(ADMIN)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(promoted);
     server.abort();
 }
 

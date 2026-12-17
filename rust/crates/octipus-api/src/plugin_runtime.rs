@@ -255,6 +255,7 @@ impl PluginVault for ApiVault {
                 ct,
                 Some(description),
                 [tags(), None, None],
+                vault::Expiry::Unset,
             )
             .await
             .map_err(|f| vault_err(&f))?;
@@ -274,6 +275,7 @@ impl PluginVault for ApiVault {
             "api_key",
             Some(description),
             [tags(), None, None],
+            vault::Expiry::Unset,
         )
         .await
         .map_err(|f| vault_err(&f))?

@@ -3,23 +3,24 @@
 //! built-ins as the caller left them. Personal: every query is bound to the
 //! caller's user id.
 //!
-//! Native-safe (consistency audit): Node reads `context_hooks` from the
-//! database at every agent start (`listContextHooks`), no cache. Node keeps
-//! `GET /stats` (the memory panel asks the model registry for the
-//! `background` and `embedding` topics) and `POST /eval`, `/eval/sweep`
-//! (embedding search); see [`to_node`].
+//! Hook configuration is read from the database at every agent start
+//! (`listContextHooks`), with no process-local cache.
+
+#[path = "context_hook_eval.rs"]
+pub(crate) mod evaluation;
+#[path = "context_hook_stats.rs"]
+pub(crate) mod statistics;
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::notes::{body_object, rows, utf16_len};
-use super::persona::json_body;
 use crate::AppState;
 use crate::host_schema::{self, Parsed};
 use crate::pipeline::workspace::is_uuid;
@@ -62,21 +63,12 @@ const ROW_JSON: &str = "json_build_object('id', id, 'builtin', builtin, 'name', 
 
 /// Requests whose body the route reads (`rest` follows `/api/context-hooks`).
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    (*method == Method::POST && rest.is_empty())
+    (*method == Method::POST && matches!(rest, "" | "/eval" | "/eval/sweep"))
         || (*method == Method::PATCH && is_one_segment(rest))
 }
 
 fn is_one_segment(rest: &str) -> bool {
     rest.len() > 1 && !rest[1..].contains('/')
-}
-
-/// Node answers the stats and the recall eval, escaped paths, and bodies that
-/// are not plain JSON.
-pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    rest.contains('%')
-        || rest.starts_with("/stats")
-        || rest.starts_with("/eval")
-        || (reads_body(method, rest) && json_body(headers, body).is_none())
 }
 
 // ── body ─────────────────────────────────────────────────────────────────

@@ -342,6 +342,12 @@
    "tests": 214,
    "failed": 0,
    "unmatched": 0
+  },
+  {
+   "name": "health-native",
+   "tests": 21,
+   "failed": 0,
+   "unmatched": 0
   }
  ]
 }

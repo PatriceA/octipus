@@ -12,8 +12,8 @@
 //! itself). Native here also resolves the pairing-URL deviation of the
 //! proxy: the LAN URL is the front's own address.
 //!
-//! Node answers a percent escape in the path and a body that is not plain
-//! JSON (`to_node`).
+//! Bodies arrive as the JSON of Node's `parseBody` value (`node_body`), so a
+//! body that is not an object is the schema's 422 here as in Node.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -47,16 +47,6 @@ const APPWRITE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     (*method == Method::POST && rest == "/pair/redeem")
         || (*method == Method::PUT && rest == "/push-token")
-}
-
-/// Whether Node answers: a percent escape in the path (Node decodes the
-/// parameter), a body that is not plain JSON (Node's parser decides), or
-/// `DELETE /push-token`, which Node routes to `/:sessionId` while the front
-/// has only `PUT` on that path.
-pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    rest.contains('%')
-        || (*method == Method::DELETE && rest == "/push-token")
-        || (reads_body(method, rest) && super::settings::json_body(headers, body).is_none())
 }
 
 fn native(state: &AppState) -> Result<&Native, Failure> {
@@ -610,6 +600,16 @@ pub(crate) async fn revoke(
     Ok(Reply::ok(json!({ "success": true })))
 }
 
+/// `DELETE /api/devices/push-token`: Node's router sends it to
+/// `/:sessionId` (only `PUT` is declared on the static path), so it revokes
+/// a session named `push-token`.
+pub(crate) async fn revoke_push_token_path(
+    state: State<Arc<AppState>>,
+    principal: Extension<Principal>,
+) -> Result<Reply, Failure> {
+    revoke(state, principal, Path("push-token".to_owned())).await
+}
+
 // ── push tokens ────────────────────────────────────────────────────────────
 
 /// `AppwritePushConfig`.
@@ -901,41 +901,6 @@ pub(crate) async fn delete_push_token(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hand_over_only_escapes_and_odd_bodies() {
-        let json_ct = {
-            let mut h = HeaderMap::new();
-            h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-            h
-        };
-        assert!(!to_node(
-            &Method::PUT,
-            "/push-token",
-            &json_ct,
-            br#"{"token":"x"}"#
-        ));
-        assert!(to_node(
-            &Method::PUT,
-            "/push-token",
-            &HeaderMap::new(),
-            br#"{"token":"x"}"#
-        ));
-        assert!(to_node(
-            &Method::POST,
-            "/pair/redeem",
-            &json_ct,
-            b"not json"
-        ));
-        assert!(to_node(&Method::DELETE, "/push-token/a%20b", &json_ct, b""));
-        assert!(!to_node(&Method::DELETE, "/abc", &HeaderMap::new(), b""));
-        assert!(to_node(
-            &Method::DELETE,
-            "/push-token",
-            &HeaderMap::new(),
-            b""
-        ));
-    }
 
     #[test]
     fn iso_and_target_ids_match_node() {

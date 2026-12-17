@@ -16,7 +16,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use octipus_models::js;
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
 use serde_json::{Map, Value, json};
@@ -71,7 +71,7 @@ const MOVE_TABLES: [(&str, &str, &str); 25] = [
 
 const NOT_FOUND: &str = "Workspace not found";
 
-// ── hand-over ────────────────────────────────────────────────────────────
+// ── body ────────────────────────────────────────────────────────────
 
 /// Whether the front buffers the body of this request (`rest` follows
 /// `/api/me/workspaces`).
@@ -81,13 +81,6 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
         Method::PATCH => true,
         _ => false,
     }
-}
-
-/// Whether Node answers: a percent escape in the path (Node decodes the
-/// parameter) or a body that is not plain JSON (Node's parser decides).
-pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    rest.contains('%')
-        || (reads_body(method, rest) && super::settings::json_body(headers, body).is_none())
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

@@ -60,10 +60,6 @@ pub trait GatewayBackend: Send + Sync {
     fn max_connections_per_user(&self) -> BoxFut<'_, usize>;
     /// The client address of an upgrade request (`clientIp`).
     fn client_ip<'a>(&'a self, headers: &'a HeaderMap, peer: Option<IpAddr>) -> BoxFut<'a, String>;
-    /// Whether this upgrade stays with Node: no settings snapshot yet, or an
-    /// artifact host is configured (whose routing is Node's, as in the
-    /// pipeline).
-    fn hand_to_node(&self) -> BoxFut<'_, bool>;
     /// `MASTER_KEY` (the browser bridge's legacy credential).
     fn master_key(&self) -> Option<String>;
 }
@@ -290,14 +286,6 @@ impl GatewayBackend for PgBackend {
                 .ok()
                 .and_then(|list| client_ip(headers, peer, &list))
                 .unwrap_or_else(|| "unknown".to_owned())
-        })
-    }
-
-    fn hand_to_node(&self) -> BoxFut<'_, bool> {
-        Box::pin(async move {
-            self.settings()
-                .await
-                .map_or(true, |s| !s.artifacts_host.is_empty())
         })
     }
 

@@ -240,17 +240,19 @@ async fn contacts_crud_validation_and_missing_record_stay_native() {
         "a request fell back to Node"
     );
 
-    // The stub does see a hand-over: a 101-unit attribute key stays with Node.
+    // A 101-unit attribute key: TypeBox's `t.Record` ignores the key's
+    // `maxLength`, so Node stores it, and so does Rust (no stub hit).
     let key = "k".repeat(101);
-    let (st, _) = c
+    let (st, made) = c
         .call(
             "POST",
             "/api/contacts",
-            Some(json!({ "name": "A", "attributes": { (key): "v" } })),
+            Some(json!({ "name": "A", "attributes": { (key.clone()): "v" } })),
         )
         .await;
-    assert_eq!(st, StatusCode::IM_A_TEAPOT);
-    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(made["attributes"], json!({ (key): "v" }));
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
 
     server.abort();
     stub.abort();

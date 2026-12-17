@@ -3,32 +3,30 @@
 //! and `HookManager` (src/hooks/manager.ts) as SQL, with `getNextCronDate`
 //! (src/core/cron-runner.ts) for the next run.
 //!
-//! Native-safe (consistency audit §3): the cron loop reads hook rows every
-//! tick and fires them by id; Node's hook cache only serves event fan-out,
-//! which never reaches a schedule hook. Node keeps a create whose action
-//! config names a tool or a delivery target (`notifyTargetsError` reads the
-//! module switches and the user's linked chats), a create without an action
-//! config, a cron expression whose next run Node would compute as an
-//! invalid date (a 500 there), and a cron change on a hook with a
-//! `scheduledAt` (Node parses it with `new Date`).
+//! The cron loop reads schedule rows each tick. The recurring-task routes
+//! share target validation and schedule-time parsing with the hooks routes.
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method};
+use axum::http::{Method, StatusCode};
 use octipus_models::js;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-use super::notes::{body_object, escapes_ok, opt_str, rows, utf16_len};
+use super::notes::{body_object, opt_str, rows, utf16_len};
 use super::notifications::query_map;
-use super::persona::json_body;
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 pub(crate) use octipus_tools::cron_date::next_cron;
+
+#[path = "hook_history.rs"]
+pub(crate) mod hook_history;
+#[path = "hooks.rs"]
+pub(crate) mod hooks;
 
 /// The hook members `hookToTask` reads, as Drizzle returns them.
 const HOOK_JSON: &str = "json_build_object('id', h.id, 'userId', h.user_id, 'name', h.name,
@@ -42,12 +40,12 @@ const HOOK_JSON: &str = "json_build_object('id', h.id, 'userId', h.user_id, 'nam
 
 /// `ScopedHookRepo` past the id: the owner (dropped for an admin by id, `$3`)
 /// and `workspaceFilter` on `$2`.
-const SCOPE: &str = "($3 OR h.user_id = $1::uuid)
+pub(super) const SCOPE: &str = "($3 OR h.user_id = $1::uuid)
     AND ($2::uuid IS NULL OR h.workspace_id = $2::uuid OR h.workspace_id IS NULL)
     AND (h.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = h.workspace_id AND pw.kind = 'personal'))";
 
 /// `SERVER_TRIGGER_CONFIG_KEYS` (src/db/schema/hooks.ts).
-const SERVER_KEYS: [&str; 7] = [
+pub(super) const SERVER_KEYS: [&str; 7] = [
     "heartbeatDayKey",
     "heartbeatRunsToday",
     "heartbeatSeen",
@@ -57,61 +55,10 @@ const SERVER_KEYS: [&str; 7] = [
     "watchState",
 ];
 
-/// Action config keys `notifyTargetsError` acts on.
-const TARGET_KEYS: [&str; 4] = ["toolId", "notifyChannels", "channelType", "channelId"];
-
-// ── hand-over ────────────────────────────────────────────────────────────
-
 /// Requests whose body the route reads (`rest` follows `/api/recurring-tasks`).
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     (method == Method::POST && rest.is_empty())
         || (method == Method::PATCH && rest.len() > 1 && !rest[1..].contains('/'))
-}
-
-/// Whether Node answers this request (see the module comment); decided
-/// before the pipeline. Escaped paths and query strings and bodies that are
-/// not plain JSON go to Node as well.
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') || query.is_some_and(|q| !escapes_ok(q)) {
-        return true;
-    }
-    if !reads_body(method, rest) {
-        return false;
-    }
-    let Some(Value::Object(b)) = json_body(headers, body) else {
-        return true;
-    };
-    let cron = b.get("cronExpression").and_then(Value::as_str);
-    if *method == Method::POST {
-        let config = b.get("actionConfig");
-        let targets = match config {
-            None | Some(Value::Null) => true,
-            Some(Value::Object(c)) => TARGET_KEYS.iter().any(|k| c.contains_key(*k)),
-            Some(_) => false,
-        };
-        return targets || cron.is_some_and(|c| !c.is_empty() && next_cron(c).is_none());
-    }
-    let Some(cron) = cron else { return false };
-    if !cron.is_empty() && next_cron(cron).is_none() {
-        return true;
-    }
-    let id = &rest[1..];
-    // A `scheduledAt` already on the hook wins over the new cron in Node.
-    !is_uuid(id)
-        || sqlx::query_scalar::<_, bool>(
-            "SELECT coalesce(trigger_config ? 'scheduledAt', false) FROM hooks WHERE id = $1::uuid",
-        )
-        .bind(id)
-        .fetch_optional(db)
-        .await
-        .map_or(true, |found| found.unwrap_or(false))
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -282,6 +229,16 @@ pub(crate) async fn create(
         return Err(Failure::Validation("body".into()));
     };
     let (user, _, _) = scope_or_reply!(principal);
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("native route without a database"))?;
+    if let Some(error) = hooks::rules::notify_targets_error(native, user, config, None).await? {
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({"error":error}),
+        ));
+    }
     let timezone = timezone.filter(|t| !t.is_empty()).unwrap_or("UTC");
     let action = if matches!(action, "spawn_agent" | "execute_tool" | "webhook") {
         action
@@ -346,12 +303,7 @@ pub(crate) async fn update(
             };
             user_keys.insert("cronExpression".into(), json!(cron));
             user_keys.insert("timezone".into(), tz.clone());
-            let next = if cron.is_empty() {
-                None
-            } else {
-                // `(timezone as string) || 'UTC'`: the next run ignores it.
-                Some(next_cron(cron).ok_or_else(|| Failure::internal("Invalid time value"))?)
-            };
+            let next = hooks::next_run(&user_keys)?;
             for k in SERVER_KEYS {
                 user_keys.remove(k);
             }
@@ -396,19 +348,28 @@ pub(crate) async fn executions(
     Path(id): Path<String>,
     RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
-    let q = query_map(raw.as_deref());
     let scope = scope_or_reply!(principal);
     let db = state.db()?;
     if find(db, scope, &id).await?.is_none() {
         return Ok(not_found());
     }
+    hook_execution_history(db, &id, raw.as_deref(), 20.0).await
+}
+
+async fn hook_execution_history(
+    db: &PgPool,
+    id: &str,
+    raw: Option<&str>,
+    default_limit: f64,
+) -> Result<Reply, Failure> {
+    let q = query_map(raw);
     // `query.x ? parseInt(x) : default`, then the manager's `|| 50` / `|| 0`;
     // Drizzle drops a negative (or `NaN`) limit and any falsy offset.
     let num = |k: &str, d: f64| match q.get(k).filter(|v| !v.is_empty()) {
         Some(v) => js::parse_int(v).unwrap_or(f64::NAN),
         None => d,
     };
-    let limit = num("limit", 20.0);
+    let limit = num("limit", default_limit);
     let limit = if limit.is_nan() || limit == 0.0 {
         50.0
     } else {
@@ -438,14 +399,14 @@ pub(crate) async fn executions(
          FROM hook_executions e WHERE e.hook_id = $1::uuid
          ORDER BY e.created_at DESC LIMIT $2 OFFSET $3",
     )
-    .bind(&id)
+    .bind(id)
     .bind(limit)
     .bind(offset)
     .fetch_all(db)
     .await?;
     let total: i32 =
         sqlx::query_scalar("SELECT count(*)::int FROM hook_executions WHERE hook_id = $1::uuid")
-            .bind(&id)
+            .bind(id)
             .fetch_one(db)
             .await?;
     Ok(Reply::ok(

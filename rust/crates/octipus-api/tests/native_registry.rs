@@ -129,9 +129,8 @@ fn plugin_package_and_host_groups_flip_together() {
     );
 }
 
-/// A front whose native routes have a database, on which nothing listens:
-/// front-only routes answer natively; `/api` routes have no settings
-/// snapshot and go to Node (`pipeline_pg.rs` checks them with a database).
+/// A front configured with an unreachable database. The routing test checks
+/// which requests can answer without a settings snapshot.
 #[allow(clippy::unwrap_used)] // test helper: a panic fails the test
 fn native_state() -> AppState {
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -144,7 +143,7 @@ fn native_state() -> AppState {
 }
 
 #[tokio::test]
-async fn router_serves_every_registered_route_natively() {
+async fn registered_routes_handle_missing_settings_snapshot() {
     // Nothing listens on port 1: a proxied request would be tagged `Proxied`.
     let app = router(Arc::new(native_state()));
     let table = native_route_table();
@@ -164,7 +163,41 @@ async fn router_serves_every_registered_route_natively() {
             .unwrap();
         // 405 means the path is routed but not for this method.
         assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
-        let want = if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
+        let public_probe = r.method == "GET"
+            && r.group
+                .is_some_and(|group| group.starts_with("health:") || group == "metrics")
+            && octipus_api::pipeline::guards::is_public_path(r.path);
+        let socket = matches!(
+            r.path,
+            "/gateway"
+                | "/ws/browser-bridge"
+                | "/federation"
+                | "/voice"
+                | "/voice/media/{provider}"
+        );
+        let want = if socket {
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{r:?}");
+            None
+        } else if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
+            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
+            None
+        } else if public_probe {
+            let status = if r.path.trim_end_matches('/') == "/api/health/ready" {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else if r.group == Some("metrics") {
+                // No snapshot and no `PUBLIC_URL` to verify the host against:
+                // the scrape waits rather than risk the artifact host.
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::OK
+            };
+            assert_eq!(res.status(), status, "{r:?}");
+            None
+        } else if r
+            .group
+            .is_some_and(|g| g.starts_with("health:") || g == "metrics")
+        {
+            // The signed-in health routes wait for the snapshot, never Node.
             assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
             None
         } else {
@@ -195,7 +228,11 @@ async fn native_api_routes_are_proxied_without_a_database() {
 async fn unregistered_backend_path_is_proxied() {
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let res = router(Arc::new(state))
-        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/api/no-such-group")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -206,10 +243,8 @@ async fn unregistered_backend_path_is_proxied() {
 
 #[tokio::test]
 async fn undeclared_method_on_native_path_is_proxied() {
-    // Consistency the other way round: a native path serves natively only the
-    // declared methods; every other method still belongs to Node, so Rust must
-    // proxy it instead of answering 405 itself. Plugin paths are the exception:
-    // no Node behind them (D14), so every method there is answered natively.
+    // Registered plugin, health and metrics paths serve every method in Rust
+    // (D14). Other groups still proxy undeclared methods to Node.
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let app = router(Arc::new(state));
     let table = native_route_table();
@@ -232,7 +267,22 @@ async fn undeclared_method_on_native_path_is_proxied() {
                 .await
                 .unwrap();
             let plugin = matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host"));
-            let expected = if plugin {
+            let health_or_metrics = r
+                .group
+                .is_some_and(|g| g == "metrics" || g.starts_with("health:"));
+            // Every `/api` or `/v1` preflight is native, mounted or not (D14).
+            let preflight =
+                method == "OPTIONS" && (r.path.starts_with("/api/") || r.path.starts_with("/v1/"));
+            let socket_head = method == "HEAD"
+                && matches!(
+                    r.path,
+                    "/gateway"
+                        | "/ws/browser-bridge"
+                        | "/federation"
+                        | "/voice"
+                        | "/voice/media/{provider}"
+                );
+            let expected = if plugin || health_or_metrics || preflight || socket_head {
                 None // no `Proxied`/`Static` mark: answered by a native route
             } else {
                 Some(&RouteKind::Proxied)

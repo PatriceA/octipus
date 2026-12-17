@@ -278,6 +278,12 @@ impl KeyVault for InstallHost {
 }
 
 impl EmbedHost for InstallHost {
+    fn local_engine(&self) -> Result<Arc<octipus_models::local_engine::LocalEngine>, String> {
+        crate::routes::local_engine::supervisor()
+            .map(Arc::clone)
+            .map_err(|error| error.to_string())
+    }
+
     async fn topic_row(&self, topic: &str) -> Option<ModelRow> {
         self.topic(topic).await
     }

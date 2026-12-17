@@ -168,7 +168,7 @@ fn scopes_satisfy(granted: &[String], required: &str) -> bool {
 }
 
 /// `mentionsOctipus`: `/(^|[^\w@])@octipus\b(?!@)/i`.
-fn mentions_octipus(content: &str) -> bool {
+pub(crate) fn mentions_octipus(content: &str) -> bool {
     const NAME: &[u8] = b"@octipus";
     let b = content.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -243,9 +243,6 @@ pub struct Dispatcher {
     docs: tokio::sync::OnceCell<Option<Arc<Docs>>>,
     docs_enabled: bool,
     gateway: OnceLock<Weak<Gateway>>,
-    /// The federation visitor of this process's connections, built on the
-    /// first `remote.frame`.
-    visitor: OnceLock<Arc<crate::federation::Visitor>>,
     /// Each connection's last `doc.*` frame: the next one waits for it
     /// (Node's per-note mutex queues them in arrival order).
     doc_tails: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
@@ -288,7 +285,6 @@ impl Dispatcher {
             // writes that publish to it (`lib.rs` sets `space_notes`).
             docs_enabled: state.is_dark("gateway") && state.is_dark("notes"),
             gateway: OnceLock::new(),
-            visitor: OnceLock::new(),
             doc_tails: Mutex::default(),
         })
     }
@@ -682,11 +678,11 @@ impl Dispatcher {
             mode.service.get("federation.mode").and_then(Value::as_str),
             Some("visit" | "both")
         );
-        let visitor = Arc::clone(
-            self.visitor
-                .get_or_init(|| crate::federation::Visitor::new(self.state.clone())),
-        );
-        visitor.remote_frame(id, &ctx.user_id, visits, m).await
+        let state = self.state.upgrade().ok_or("front shut down")?;
+        state
+            .federation_visitor()
+            .remote_frame(id, &ctx.user_id, visits, m)
+            .await
     }
 
     fn chat_connection(ctx: &ConnectionContext) -> ChatConnection {
@@ -720,19 +716,30 @@ fn voice_held_elsewhere(gw: &Gateway, user: &str, id: &str, session: &str) -> bo
         .any(|c| c.connection_id != id && c.voice_session_id.as_deref() == Some(session))
 }
 
-/// `handleApprovalRespond`.
-fn approval_respond(gw: &Gateway, id: &str) {
-    // ponytail: no Rust producer of root-agent approvals yet (`ask_user`
-    // arrives with tool registration, c9da4a2d): every id is unknown,
-    // answered as Node answers one.
-    gw.send_to_connection(
-        id,
-        &error_frame(
-            "APPROVAL_NOT_FOUND",
-            "Approval request not found or already resolved",
-            Map::new(),
-        ),
-    );
+/// `handleApprovalRespond`: only the requester answers over the socket.
+async fn approval_respond(state: &AppState, gw: &Gateway, id: &str, user: &str, frame: &Value) {
+    use crate::approvals::{Decision, NOT_FOUND, Responder};
+    let request = frame["requestId"].as_str().unwrap_or_default();
+    let answer = state
+        .approvals
+        .decide(
+            state,
+            request,
+            Responder::Owner(user),
+            frame["approved"] == Value::Bool(true),
+            frame["response"].as_str(),
+        )
+        .await;
+    let (code, message) = match answer {
+        Ok(Decision::Resolved(_)) => return,
+        Ok(Decision::Expired(reason)) => ("APPROVAL_EXPIRED", reason),
+        Ok(Decision::Missing | Decision::Settled) => ("APPROVAL_NOT_FOUND", NOT_FOUND.into()),
+        Err(err) => {
+            tracing::warn!(%err, "Could not settle approval");
+            ("APPROVAL_ERROR", "Could not settle approval".into())
+        }
+    };
+    gw.send_to_connection(id, &error_frame(code, &message, Map::new()));
 }
 
 fn no_handler(gw: &Gateway, id: &str, kind: &str) {
@@ -836,7 +843,8 @@ impl MessageHandler for Dispatcher {
                     Ok(())
                 }
                 "approval.respond" => {
-                    approval_respond(&gw, &id);
+                    let state = me.state.upgrade().ok_or("front shut down")?;
+                    approval_respond(&state, &gw, &id, &ctx.user_id, &message).await;
                     Ok(())
                 }
                 "voice.set" => {
@@ -893,10 +901,15 @@ fn pending_snapshot(state: Weak<AppState>) -> PendingSnapshotProvider {
                 .pending_requests(&user)
                 .await
                 .map_err(|e| e.to_string())?;
+            let approvals: Vec<_> = state
+                .approvals
+                .pending(Some(&user))
+                .into_iter()
+                .map(|p| p.public(crate::approvals::Audience::Snapshot))
+                .collect();
             Ok(json!({
                 "requests": rows.iter().map(pending_request).collect::<Vec<_>>(),
-                // ponytail: no Rust root-agent approvals yet (see approval.respond).
-                "approvals": [],
+                "approvals": approvals,
             }))
         })
     })
@@ -970,7 +983,9 @@ fn maintain_docs(dispatcher: Weak<Dispatcher>) {
 /// what it opened on other installs closes (`remoteConnectionClosed`).
 impl Dispatcher {
     fn connection_closed(&self, gw: &Arc<Gateway>, ctx: &ConnectionContext) {
-        if let Some(visitor) = self.visitor.get() {
+        if let Some(state) = self.state.upgrade()
+            && let Some(visitor) = state.federation_visitor.get()
+        {
             visitor.connection_closed(&ctx.connection_id);
         }
         if let Some(session) = &ctx.voice_session_id {

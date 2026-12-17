@@ -828,8 +828,9 @@ async fn dark_pages_serve_embeds_and_viewer_reads() {
     let (st, html, _) = page(&app, "/a/board/embed", Some("alice"), false).await;
     assert_eq!(st, StatusCode::OK, "{html}");
     assert!(html.contains("window.x=1"), "{html}");
-    // An agent refresh run stays with Node (unreachable here).
-    let (st, _) = call(
+    // D14: an agent refresh run is Rust's; without an instruction Node's
+    // `refresh_unavailable` 400.
+    let (st, body) = call(
         &app,
         "POST",
         &format!("/api/artifacts/{id}/agent-refresh/run"),
@@ -838,7 +839,8 @@ async fn dark_pages_serve_embeds_and_viewer_reads() {
         None,
     )
     .await;
-    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "refresh_unavailable", "{body}");
 }
 
 /// A share link grants anonymous embeds, but neither a different artifact's
@@ -954,6 +956,53 @@ async fn page_share_tokens_isolate_artifacts_and_revoke_live_reads() {
             StatusCode::OK
         );
     }
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn artifact_tool_snapshot_preserves_data_and_respects_the_source_owner() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query("INSERT INTO tasks (user_id, title) VALUES ($1::uuid, 'Alice work'), ($2::uuid, 'Bob work')")
+        .bind(ALICE).bind(BOB).execute(&pool).await.unwrap();
+    let app = app(&pool, &["artifacts"]);
+    let artifact = create_board(&app, "native-tool-snapshot", false).await;
+    let path = format!("/api/artifacts/{artifact}");
+    let (status, source) = call(
+        &app,
+        "POST",
+        &format!("{path}/data-sources"),
+        "alice",
+        false,
+        Some(json!({
+            "name": "tasks", "kind": "tool",
+            "config": {"tool": "tasks__list_tasks", "params": {}}
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{source}");
+    let (status, refresh) = call(
+        &app,
+        "POST",
+        &format!("{path}/refresh"),
+        "alice",
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{refresh}");
+    assert_eq!(refresh["results"][0]["ok"], true, "{refresh}");
+    let payload: String = sqlx::query_scalar(
+        "SELECT payload_json::text FROM artifact_data_snapshots WHERE source_id = $1::uuid",
+    )
+    .bind(source["source"]["id"].as_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    let tasks = payload["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["title"], "Alice work");
     pool.close().await;
 }
 
@@ -1555,12 +1604,28 @@ async fn handed_over_agent_refresh_run_lands_like_node() {
     let state = AppState::new(None, &node_url.parse().unwrap(), None)
         .unwrap()
         .with_dark_groups(
-            ["artifacts", "a", "__artifacts__"]
+            ["artifacts", "a", "__artifacts__", "agents"]
                 .iter()
                 .map(|g| (*g).to_owned())
                 .collect(),
         )
-        .with_native(Native::new(pool.clone(), Env::default()));
+        // The same provider and search endpoints the Node reference gets.
+        .with_native(Native::new(
+            pool.clone(),
+            Env::from(
+                [
+                    ("OLLAMA_URL", fake.as_str()),
+                    ("LITELLM_URL", v1.as_str()),
+                    ("LITELLM_PROXY_URL", v1.as_str()),
+                    ("SEARXNG_URL", searx.as_str()),
+                    (
+                        "MASTER_KEY",
+                        "test-only-master-key-0123456789abcdef0123456789abcdef",
+                    ),
+                ]
+                .map(|(k, v)| (k.to_owned(), v.to_owned())),
+            ),
+        ));
     let app = router(Arc::new(state));
 
     let mut ids = Vec::new();

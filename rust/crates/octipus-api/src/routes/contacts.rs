@@ -3,25 +3,25 @@
 //! way [`super::cases`] serves cases: the owner plus the personal workspace
 //! rule; an admin's by-id reads skip the owner.
 //!
-//! Native-safe (consistency audit §2.2: contacts are DB-only CRUD). Node
-//! keeps every request acting in a space ([`node_scope`]: space roles and
-//! membership), an `attributes` key longer than 100 UTF-16 units (the
-//! `t.Record` key schema), escaped paths, bodies that are not plain JSON and
-//! repeated query keys.
+//! In a space (`spaceScope`) every member's rows of the space, none for a
+//! guest; a write needs the role's `write` and an open space
+//! (`assertSpaceCan`). Native-safe (consistency audit §2.2: contacts are
+//! DB-only CRUD). An `attributes` key of any length passes: `TypeBox`'s
+//! `t.Record` ignores the key schema's `maxLength`, as in Node.
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use octipus_models::js;
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
-use super::cases::{CASE_JSON, owner, repeated};
-use super::notes::{body_object, escapes_ok, rows, utf16_len};
-use super::persona::json_body;
+use super::cases::{CASE_JSON, owner};
+use super::notes::{body_object, rows, utf16_len};
+use super::spaces::{self, Membership};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
@@ -43,14 +43,7 @@ const CONTACT_JSON: &str = r#"json_build_object('id', k.id, 'userId', k.user_id,
     'createdAt', to_char(k.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt', to_char(k.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text"#;
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// A request acting in a space: Node's space scope owns it.
-pub(crate) fn node_scope(path: &str, principal: &Principal) -> bool {
-    path.strip_prefix("/api/contacts")
-        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-        && matches!(principal.workspace, Some(Workspace::Shared { .. }))
-}
+// ── body ─────────────────────────────────────────────────────────────────
 
 /// Requests whose body the route reads (`rest` follows `/api/contacts`).
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
@@ -61,47 +54,71 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     }
 }
 
-/// Whether Node answers this request (see the module comment).
-pub(crate) fn to_node(
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') || query.is_some_and(|q| !escapes_ok(q) || repeated(q)) {
-        return true;
-    }
-    if !reads_body(method, rest) {
-        return false;
-    }
-    let Some(Value::Object(b)) = json_body(headers, body) else {
-        return true;
-    };
-    b.get("attributes")
-        .and_then(Value::as_object)
-        .is_some_and(|a| a.keys().any(|k| utf16_len(k) > 100))
-}
-
 // ── scope ────────────────────────────────────────────────────────────────
 
+/// `$1` user, `$2` workspace, `$3` admin of the scope; `space`: the
+/// member's role and whether the space is archived.
 struct Scope<'a> {
     user: &'a str,
     ws: Option<&'a str>,
     admin: bool,
+    space: Option<(&'a str, bool)>,
 }
 
 fn scope(p: &Principal) -> Option<Scope<'_>> {
     let user = p.user.as_ref()?;
-    let ws = match &p.workspace {
-        Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id.as_str()),
-        None => None,
+    let (ws, space) = match &p.workspace {
+        Some(Workspace::Personal { id }) => (Some(id.as_str()), None),
+        Some(Workspace::Shared { id, role, archived }) => {
+            (Some(id.as_str()), Some((role.as_str(), *archived)))
+        }
+        None => (None, None),
     };
     Some(Scope {
         user: &user.id,
         ws,
         admin: user.is_admin,
+        space,
     })
+}
+
+impl Scope<'_> {
+    /// `scope.shared(t)` on alias `a` over `$1`..`$3`: the personal owner
+    /// rule, or the space's rows (none for a guest).
+    fn rows(&self, a: &str) -> String {
+        match self.space {
+            None => owner(a),
+            // `$1`/`$3` stay referenced (always true) so the binds line up.
+            Some((role, _)) => format!(
+                "{a}.workspace_id = $2::uuid AND ($3 OR $1::uuid IS NOT NULL){}",
+                if role == "guest" { " AND FALSE" } else { "" }
+            ),
+        }
+    }
+
+    /// `scope.can('write')` (`assertSpaceCan`): its `SpaceError` reply.
+    fn refuse_write(&self) -> Result<Option<Reply>, Failure> {
+        let Some((role, archived)) = self.space else {
+            return Ok(None);
+        };
+        let out = if archived {
+            spaces::refuse("archived", "This space is archived")
+        } else {
+            spaces::require_can(
+                Some(Membership {
+                    role: role.to_owned(),
+                    scope: None,
+                    remote: None,
+                }),
+                "write",
+            )
+            .map(|_| ())
+        };
+        match out {
+            Ok(()) => Ok(None),
+            Err(e) => spaces::done(Err(e)).map(Some),
+        }
+    }
 }
 
 macro_rules! scope_or_401 {
@@ -136,7 +153,7 @@ async fn find(db: &PgPool, s: &Scope<'_>, id: &str) -> Result<Option<Value>, Fai
     }
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {CONTACT_JSON} FROM contacts k WHERE k.id = $4::uuid AND {} LIMIT 1",
-        owner("k")
+        s.rows("k")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -328,7 +345,7 @@ pub(crate) async fn list(
            AND ($6::uuid IS NULL OR k.organization_id = $6::uuid)
            AND ($7::text IS NULL OR k.name ILIKE $7 OR k.email ILIKE $7 OR k.phone ILIKE $7)
          ORDER BY k.name LIMIT $8",
-        owner("k")
+        s.rows("k")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -365,6 +382,9 @@ pub(crate) async fn create(
     let name = js_trim(name);
     if name.is_empty() {
         return Ok(bad("name cannot be empty"));
+    }
+    if let Some(refusal) = s.refuse_write()? {
+        return Ok(refusal);
     }
     let db = state.db()?;
     let organization = organization.filter(|o| !o.is_empty());
@@ -410,7 +430,7 @@ pub(crate) async fn get(
          FROM case_links l JOIN cases c ON c.id = l.case_id
          WHERE l.entity_type = 'contact' AND l.entity_id = $4::uuid AND {}
          ORDER BY c.updated_at DESC LIMIT 200",
-        owner("c")
+        s.rows("c")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -447,6 +467,9 @@ pub(crate) async fn update(
     if !is_uuid(&id) {
         return Ok(not_found());
     }
+    if let Some(refusal) = s.refuse_write()? {
+        return Ok(refusal);
+    }
     let db = state.db()?;
     // `body.organizationId || null`.
     let organization = organization.map(|o| o.filter(|o| !o.is_empty()));
@@ -458,7 +481,7 @@ pub(crate) async fn update(
     if kind.is_some_and(|k| k != "organization") {
         let member: Option<i32> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT 1 FROM contacts k WHERE k.organization_id = $4::uuid AND {} LIMIT 1",
-            owner("k")
+            s.rows("k")
         )))
         .bind(s.user)
         .bind(s.ws)
@@ -484,7 +507,7 @@ pub(crate) async fn update(
            attributes = CASE WHEN $21 THEN $22::jsonb ELSE k.attributes END,
            updated_at = date_trunc('milliseconds', clock_timestamp())
          WHERE k.id = $4::uuid AND {} RETURNING {CONTACT_JSON}",
-        owner("k")
+        s.rows("k")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -527,10 +550,13 @@ pub(crate) async fn delete(
     if !is_uuid(&id) {
         return Ok(not_found());
     }
+    if let Some(refusal) = s.refuse_write()? {
+        return Ok(refusal);
+    }
     let mut tx = state.db()?.begin().await?;
     let deleted: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "DELETE FROM contacts k WHERE k.id = $4::uuid AND {} RETURNING k.id::text",
-        owner("k")
+        s.rows("k")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -602,40 +628,38 @@ mod tests {
     }
 
     #[test]
-    fn hands_spaces_escapes_and_long_attribute_keys_to_node() {
-        let mut h = HeaderMap::new();
-        h.insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json".parse().unwrap(),
-        );
-        assert!(to_node(&Method::GET, "/a%20b", None, &h, b""));
-        assert!(to_node(&Method::GET, "", Some("q=a&q=b"), &h, b""));
-        assert!(!to_node(&Method::GET, "", Some("q=a"), &h, b""));
-        assert!(to_node(&Method::POST, "", None, &h, b"not json"));
-        let long = format!(
-            r#"{{"name":"a","attributes":{{"{}":"v"}}}}"#,
-            "k".repeat(101)
-        );
-        assert!(to_node(&Method::POST, "", None, &h, long.as_bytes()));
-        assert!(!to_node(&Method::PATCH, "/x", None, &h, br#"{"name":"a"}"#));
+    fn attribute_keys_of_any_length_pass_like_typebox_record() {
+        // `t.Record(t.String({ maxLength: 100 }), …)`: TypeBox checks only
+        // the values (`patternProperties: { "^(.*)$": … }`).
+        let key = format!("{}x", "😀".repeat(50));
+        let b = obj(json!({ "attributes": { (key): "v" } }));
+        assert!(attributes_member(&b).unwrap().is_some());
     }
 
     #[test]
-    fn attribute_key_limit_counts_utf16_units_on_create_and_patch() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json".parse().unwrap(),
+    fn space_scope_reads_the_space_and_checks_the_role() {
+        let space = |role, archived| Scope {
+            user: "u",
+            ws: Some("s"),
+            admin: true,
+            space: Some((role, archived)),
+        };
+        assert_eq!(
+            space("editor", false).rows("k"),
+            "k.workspace_id = $2::uuid AND ($3 OR $1::uuid IS NOT NULL)"
         );
-        for (method, rest) in [(Method::POST, ""), (Method::PATCH, "/id")] {
-            for (suffix, proxy) in [("", false), ("x", true)] {
-                let key = format!("{}{suffix}", "😀".repeat(50));
-                let body = json!({"name":"A","attributes":{(key):"v"}}).to_string();
-                assert_eq!(
-                    to_node(&method, rest, None, &headers, body.as_bytes()),
-                    proxy
-                );
-            }
+        assert!(space("guest", false).rows("k").ends_with(" AND FALSE"));
+        assert!(space("editor", false).refuse_write().unwrap().is_none());
+        for (role, archived, status) in [("viewer", false, 403), ("editor", true, 409)] {
+            let r = space(role, archived).refuse_write().unwrap().unwrap();
+            let res = axum::response::IntoResponse::into_response(r);
+            assert_eq!(res.status().as_u16(), status, "{role}");
         }
+        let personal = Scope {
+            space: None,
+            ..space("editor", false)
+        };
+        assert!(personal.rows("k").contains("k.user_id = $1::uuid"));
+        assert!(personal.refuse_write().unwrap().is_none());
     }
 }

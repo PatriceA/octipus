@@ -22,6 +22,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::IntoResponse;
 use octipus_tools::egress_policy::{self, EgressPolicy};
 use octipus_tools::middleware::{Caller, DispatchError, dispatch};
 use octipus_tools::permissions::Rules;
@@ -31,75 +32,16 @@ use octipus_tools::{Filesystem, Shell, ShellConfig, ToolContext, ToolGroup, Work
 use serde_json::{Map, Value, json};
 
 use super::notes::body_object;
-use super::persona::json_body;
 use crate::AppState;
 use crate::pipeline::{Failure, Native, Principal, Reply, Workspace};
 
-/// The tool ids served natively.
-const GROUPS: [&str; 2] = ["filesystem", "shell"];
-
-/// The tool id of a native execute route (`rest` after `/api/tools`).
-fn native_group(method: &Method, rest: &str) -> Option<&'static str> {
-    if method != Method::POST {
-        return None;
-    }
-    GROUPS.into_iter().find(|g| {
-        rest.strip_prefix('/')
-            .and_then(|r| r.strip_prefix(g))
-            .and_then(|r| r.strip_prefix("/tools/"))
-            .and_then(|r| r.strip_suffix("/execute"))
-            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
-    })
-}
-
-/// Whether `rest` (after `/api/tools`) is a native execute route.
+/// The direct tool route reads its request body regardless of tool availability.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    native_group(method, rest).is_some()
-}
-
-/// Whether Node answers this `/api/tools…` request.
-pub(crate) async fn to_node(
-    native: &Native,
-    method: &Method,
-    rest: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    let Some(group) = native_group(method, rest) else {
+    if *method != Method::POST {
         return false;
-    };
-    let keyed = ["idempotency-key", "x-idempotency-key"].iter().any(|h| {
-        headers
-            .get(*h)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| !v.trim().is_empty())
-    });
-    if keyed || rest.contains('%') || json_body(headers, body).is_none() {
-        return true;
     }
-    let Some(settings) = native.settings().current().await else {
-        return true;
-    };
-    let listed = |key: &str| {
-        settings
-            .service
-            .get(key)
-            .is_some_and(|e| e.as_array().is_none_or(|a| !a.is_empty()))
-    };
-    // An active egress policy that does not parse would leave the native
-    // shell unconfined (see [`shell`]); Node answers it.
-    let unparsed_policy = || {
-        settings
-            .service
-            .get("security.egressPolicy")
-            .is_some_and(|p| {
-                super::settings_host::egress_policy_active(p)
-                    && serde_json::from_value::<EgressPolicy>(p.clone()).is_err()
-            })
-    };
-    listed("security.executionEnvironments")
-        || (group == "shell" && unparsed_policy())
-        || node_hooks(native, &settings.service).await
+    let parts: Vec<_> = rest.split('/').collect();
+    matches!(parts.as_slice(), ["", group, "tools", name, "execute"] if !group.is_empty() && !name.is_empty())
 }
 
 /// Whether Node may hold extension hooks on the tool dispatch: a trusted
@@ -240,69 +182,133 @@ fn now_base36() -> String {
     out.iter().rev().collect()
 }
 
-/// `POST /api/tools/filesystem/tools/:toolName/execute`.
+/// Direct execution for one authenticated tool call.
 pub(crate) async fn execute(
-    state: State<Arc<AppState>>,
-    principal: Extension<Principal>,
-    name: Path<String>,
-    bytes: Bytes,
-) -> Result<Reply, Failure> {
-    execute_group("filesystem", state, principal, name, bytes).await
-}
-
-/// `POST /api/tools/shell/tools/:toolName/execute`.
-pub(crate) async fn execute_shell(
-    state: State<Arc<AppState>>,
-    principal: Extension<Principal>,
-    name: Path<String>,
-    bytes: Bytes,
-) -> Result<Reply, Failure> {
-    execute_group("shell", state, principal, name, bytes).await
-}
-
-async fn execute_group(
-    id: &'static str,
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(name): Path<String>,
+    Path((id, name)): Path<(String, String)>,
+    headers: HeaderMap,
     bytes: Bytes,
-) -> Result<Reply, Failure> {
-    let body = body_object(&bytes)?;
-    let args: Map<String, Value> = match body.get("args") {
+) -> Result<axum::response::Response, Failure> {
+    let b = body_object(&bytes)?;
+    let args = match b.get("args") {
         None => Map::new(),
-        Some(Value::Object(a)) => a.clone(),
+        Some(Value::Object(args)) => args.clone(),
         Some(_) => return Err(Failure::Validation("body".into())),
     };
+    let Some(user) = principal.user.clone() else {
+        return Ok(Reply::status(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"Authentication required"}),
+        )
+        .into_response());
+    };
+    let db = state.db()?.clone();
+    let fingerprint = json!({"toolId":id,"toolName":name,"body":b});
+    super::sessions::idempotent::run(
+        &db,
+        &headers,
+        &user.id,
+        "tools.execute",
+        &fingerprint,
+        || {
+            let (state, principal, id, name, args) = (
+                state.clone(),
+                principal.clone(),
+                id.clone(),
+                name.clone(),
+                args.clone(),
+            );
+            async move { execute_group(&state, &principal, &id, &name, &args).await }
+        },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_lines)]
+async fn execute_group(
+    state: &Arc<AppState>,
+    principal: &Principal,
+    id: &str,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Reply, Failure> {
     let Some(user) = &principal.user else {
         return Ok(Reply::status(
             StatusCode::UNAUTHORIZED,
-            json!({ "error": "Authentication required" }),
+            json!({"error":"Authentication required"}),
         ));
     };
-    // `filesystem` and `shell` are the general agent's own tools: anyone may run them.
     let native = state
         .native
         .as_ref()
         .ok_or_else(|| Failure::internal("native route without a database"))?;
+    if !user.is_admin
+        && (id.starts_with("mcp")
+            || !super::roles::general_tool_ids(&native.db)
+                .await?
+                .iter()
+                .any(|g| g == id))
+    {
+        return Ok(Reply::status(
+            StatusCode::FORBIDDEN,
+            json!({"error":"Admin access required"}),
+        ));
+    }
     let settings = native
         .settings()
         .current()
         .await
         .ok_or_else(|| Failure::internal("settings unavailable"))?;
-    let group: Arc<dyn ToolGroup> = if id == "shell" {
-        Arc::new(shell(&settings.service, &native.db))
-    } else {
-        Arc::new(Filesystem::new(workspace_config(&settings.service)))
-    };
-    if !group.handlers().iter().any(|h| h.name == name) {
-        return Ok(Reply::ok(
-            json!({ "error": format!("Tool '{id}__{name}' not found") }),
+    let policy = settings.service.get("security.egressPolicy");
+    let policy_unreadable = policy.is_some_and(|p| {
+        super::settings_host::egress_policy_active(p)
+            && serde_json::from_value::<EgressPolicy>(p.clone()).is_err()
+    });
+    let environment_grants = settings
+        .service
+        .get("security.executionEnvironments")
+        .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()));
+    if policy_unreadable || environment_grants || node_hooks(native, &settings.service).await {
+        return Ok(Reply::status(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":"Direct tool policy unavailable"}),
         ));
     }
     let workspace_id = match &principal.workspace {
-        Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id.clone()),
-        None => None,
+        Some(Workspace::Personal { id }) => Some(id.clone()),
+        _ => None,
     };
+    let group: Option<Arc<dyn ToolGroup>> = match id {
+        "filesystem" => Some(Arc::new(Filesystem::new(workspace_config(
+            &settings.service,
+        )))),
+        "shell" => Some(Arc::new(shell(&settings.service, &native.db))),
+        _ => {
+            let turn = crate::turn_tools::Turn {
+                agent: crate::turn_tools::AgentRef::Fixed(format!("api-{}", now_base36())),
+                user_id: user.id.clone(),
+                session_id: String::new(),
+                workspace_id: workspace_id.clone(),
+                role: "general".into(),
+                root: false,
+                topic: Some("api".into()),
+                model_name: Some("api".into()),
+                funding: Some("own".into()),
+                trigger: "user".into(),
+            };
+            crate::turn_tools::direct_group(state, native, &settings, &turn, id)
+                .await
+                .map_err(Failure::internal)?
+        }
+    };
+    let not_found = || Reply::ok(json!({"error":format!("Tool '{id}__{name}' not found")}));
+    let Some(group) = group else {
+        return Ok(not_found());
+    };
+    if !group.handlers().iter().any(|h| h.name == name) {
+        return Ok(not_found());
+    }
     // `workspaceSegment`: the personal workspace's stored `files_dir`.
     let segment = match &principal.workspace {
         Some(Workspace::Personal { id }) => {
@@ -323,7 +329,7 @@ async fn execute_group(
         agent_id: format!("api-{}", now_base36()),
         user_id: user.id.clone(),
         session_id: String::new(),
-        workspace_id,
+        workspace_id: workspace_id.clone(),
         role: "general".into(),
         root: false,
         attended: Some(false),
@@ -345,10 +351,11 @@ async fn execute_group(
         role: "general".into(),
         project_path: None,
         workspace_segment: segment,
+        workspace_id,
         ..ToolContext::default()
     };
     let rules = Rules::from_setting(Some(&settings.permission_rules));
-    match dispatch(&native.db, &rules, &group, &name, &args, &caller, &ctx).await {
+    match dispatch(&native.db, &rules, &group, name, args, &caller, &ctx).await {
         Ok(result) => Ok(Reply::ok(json!({ "result": result }))),
         Err(err) => {
             let (status, code) = match err {
@@ -407,14 +414,13 @@ mod tests {
     #[test]
     fn only_the_native_execute_routes_read_their_body() {
         assert!(reads_body(&Method::POST, "/shell/tools/run/execute"));
-        assert!(!reads_body(&Method::POST, "/shellx/tools/run/execute"));
+        assert!(reads_body(&Method::POST, "/shellx/tools/run/execute"));
         assert!(!reads_body(&Method::POST, "/shell/tools//execute"));
         assert!(reads_body(
             &Method::POST,
             "/filesystem/tools/read_file/execute"
         ));
         for rest in [
-            "/nonexistent/tools/x/execute",
             "/filesystem/tools//execute",
             "/filesystem/tools/a/b/execute",
             "/filesystem",

@@ -35,6 +35,7 @@ pub mod imagegen;
 mod js_regex;
 pub mod knowledge;
 pub mod mail;
+pub mod mcp_client;
 pub mod microsoft365;
 pub mod middleware;
 pub mod monitor;
@@ -80,7 +81,7 @@ pub use google_workspace::GoogleWorkspace;
 pub use imagegen::ImageGen;
 pub use knowledge::{
     BatchEmbedding, FileIndexer, Knowledge, QueryEmbedding, RelevanceDecision, RepoList, Summarize,
-    VisibleRepo,
+    VisibleRepo, index_directory_at, index_file_at,
 };
 pub use mail::Mail;
 pub use microsoft365::Microsoft365;

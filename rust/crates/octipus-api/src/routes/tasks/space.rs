@@ -122,7 +122,7 @@ impl SpaceScope {
     /// `rows(t)` on alias `a` (`$2` is the space): the space's tasks, or a
     /// guest's — those raised from one of their rooms (`guestTaskFilter`).
     pub(super) fn rows(&self, a: &str) -> String {
-        let shared = format!("{a}.workspace_id = $2::uuid");
+        let shared = format!("{a}.workspace_id = $2::uuid AND $1::uuid IS NOT NULL");
         match &self.guest {
             None => shared,
             Some(g) if g.rooms.is_empty() => format!("{shared} AND FALSE"),
@@ -139,9 +139,9 @@ impl SpaceScope {
     /// `listRows()` on `task_lists` alias `a`: a guest reaches none.
     pub(super) fn lists(&self, a: &str) -> String {
         if self.guest.is_some() {
-            "FALSE".into()
+            "$1::uuid IS NOT NULL AND $2::uuid IS NOT NULL AND FALSE".into()
         } else {
-            format!("{a}.workspace_id = $2::uuid")
+            format!("{a}.workspace_id = $2::uuid AND $1::uuid IS NOT NULL")
         }
     }
 
@@ -425,14 +425,20 @@ mod tests {
 
     #[test]
     fn rows_reach_the_space_or_a_guests_rooms() {
-        assert_eq!(scope(None).rows("t"), "t.workspace_id = $2::uuid");
-        assert_eq!(scope(None).lists("l"), "l.workspace_id = $2::uuid");
+        assert_eq!(
+            scope(None).rows("t"),
+            "t.workspace_id = $2::uuid AND $1::uuid IS NOT NULL"
+        );
+        assert_eq!(
+            scope(None).lists("l"),
+            "l.workspace_id = $2::uuid AND $1::uuid IS NOT NULL"
+        );
         let none = scope(Some(Guest {
             rooms: vec![],
             folders: vec![],
         }));
         assert!(none.rows("b").ends_with("AND FALSE"));
-        assert_eq!(none.lists("l"), "FALSE");
+        assert!(none.lists("l").ends_with("AND FALSE"));
         let room = "22222222-2222-4222-8222-222222222222";
         let one = scope(Some(Guest {
             rooms: vec![room.into()],
@@ -440,7 +446,9 @@ mod tests {
         }));
         assert_eq!(
             one.rows("c"),
-            format!("c.workspace_id = $2::uuid AND (c.source_ref ->> 'sessionId') IN ('{room}')")
+            format!(
+                "c.workspace_id = $2::uuid AND $1::uuid IS NOT NULL AND (c.source_ref ->> 'sessionId') IN ('{room}')"
+            )
         );
         assert_eq!(one.folders(), Some(["a".to_owned()].as_slice()));
     }

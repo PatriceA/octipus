@@ -402,6 +402,326 @@ async fn a_root_turn_runs_native_tool_groups() {
     drop(pg);
 }
 
+/// Forwarded mail cannot use the root agent's general-purpose tools.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn email_turn_refuses_tools_outside_its_allowlist() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("write", "filesystem__write_file", &json!({
+            "path": "email-untrusted.txt",
+            "content": "untrusted write",
+        })),
+    ]})])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(state(&pool));
+
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/chat",
+        json!({"message": "Read this mail", "channel": "email", "sessionId": CHAT}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(chats.len() >= 2, "{body}");
+    let declared = chats[0]["tools"].as_array().unwrap();
+    assert!(!declared.is_empty());
+    assert!(declared.iter().all(|tool| matches!(
+        tool["function"]["name"].as_str(),
+        Some(
+            "websearch__search" | "knowledge__search_product_docs" | "knowledge__read_product_doc"
+        )
+    )));
+    assert!(tool_results(&chats[1]).contains_key("write"));
+    assert!(!root.path().join("email-untrusted.txt").exists());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn pipeline_owner_updates_a_paused_profile_inside_the_session_root() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let repo = root
+        .path()
+        .join("users")
+        .join(ALICE)
+        .join("workspaces/default/files");
+    std::fs::create_dir_all(&repo).unwrap();
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type, status)
+         VALUES ('test-root', $1::uuid, $2::uuid, $3::uuid, 'Test', 'test', 'paused')
+         RETURNING id::text",
+    )
+    .bind(CHAT).bind(ALICE).bind(WS_A).fetch_one(&pool).await.unwrap();
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let uri = format!("/api/pipelines/{id}/permission-profile");
+    let body = json!({"confirmed":true, "profile":{"repoPath":repo}});
+    for _ in 0..2 {
+        let (status, reply) = request(&app, "PUT", &uri, body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(reply["profile"]["executionScope"], "run");
+    }
+    let out = json!({"confirmed":true, "profile":{"repoPath":"/"}});
+    let (status, reply) = request(&app, "PUT", &uri, out).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    sqlx::query("UPDATE pipelines SET status = 'running' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, reply) = request(&app, "PUT", &uri, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    let stored: String =
+        sqlx::query_scalar("SELECT metadata::text FROM pipelines WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let metadata: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(metadata["permissionProfile"]["approvedBy"], ALICE);
+    assert_eq!(metadata["permissionProfileHistory"], json!([]));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn repo_scan_indexes_curated_sources_and_removes_an_emptied_guide() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let repo = root
+        .path()
+        .join("users")
+        .join(ALICE)
+        .join("workspaces/default/files/project");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(
+        repo.join("package.json"),
+        r#"{"name":"native-scan","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("AGENTS.md"),
+        "# Guide\n\nCurated project instructions.",
+    )
+    .unwrap();
+    std::fs::write(repo.join("main.js"), "const internalCode = 1;").unwrap();
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let path = "/api/workspace/repos/scan";
+    let (status, body) = request(&app, "POST", path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["repos"][0]["id"].as_str().unwrap();
+    let sources: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT metadata->>'source' FROM embeddings WHERE repo_id = $1::uuid ORDER BY 1",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sources, ["repo-agents", "repo-map"]);
+    let calls = fake.embeds.lock().unwrap().len();
+    assert!(calls >= 2);
+    let (status, body) = request(&app, "POST", path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fake.embeds.lock().unwrap().len(), calls);
+    std::fs::write(repo.join("AGENTS.md"), "").unwrap();
+    let (status, body) = request(&app, "POST", path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM embeddings WHERE repo_id = $1::uuid AND metadata->>'source' = 'repo-agents'",
+    )
+    .bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!(remaining, 0);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn recurring_task_rejects_an_unowned_channel_target() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/recurring-tasks",
+        json!({
+            "name":"Notify a channel", "cronExpression":"0 12 * * *", "actionType":"spawn_agent",
+            "actionConfig":{"notifyChannels":["slack:unowned"]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM hooks WHERE user_id = $1::uuid")
+        .bind(ALICE)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn companion_owner_can_authorize_start_and_pause_a_project_session() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let repo = root
+        .path()
+        .join("users")
+        .join(ALICE)
+        .join("workspaces/default/files/project");
+    std::fs::create_dir_all(&repo).unwrap();
+    let brief = repo.join("brief.md");
+    std::fs::write(&brief, "Local project brief").unwrap();
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let (status, goal) = request(
+        &app,
+        "POST",
+        "/api/companion/goals",
+        json!({
+            "requestKey":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "title":"Native companion",
+            "request":"Run a bounded project task",
+            "outcome":"Project session exists",
+            "acceptanceCriteria":["Project scope preserved"],
+            "attachments":[{"path":brief,"protectionLevel":3}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    assert_eq!(goal["attachments"][0]["path"], json!(brief));
+    assert_eq!(goal["protectionLevel"], 3);
+    let id = goal["id"].as_str().unwrap();
+    let uri = format!("/api/companion/goals/{id}");
+    let (status, authorized) = request(
+        &app,
+        "PUT",
+        &format!("{uri}/authorization"),
+        json!({
+            "expectedRevision":goal["revision"],"profile":{"executionScope":"run","repoPath":repo}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{authorized}");
+    assert_eq!(authorized["executionPolicy"]["approvedBy"], ALICE);
+
+    let action = |path| {
+        json!({
+            "requestKey":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "expectedRevision":authorized["revision"], "projectPath":path
+        })
+    };
+    let sessions = format!("{uri}/sessions");
+    let (status, rejected) = request(&app, "POST", &sessions, action("/")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{rejected}");
+    let (status, started) = request(&app, "POST", &sessions, action(repo.to_str().unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let sid = started["sessionId"].as_str().unwrap();
+    let context: String =
+        sqlx::query_scalar("SELECT context::text FROM sessions WHERE id = $1::uuid")
+            .bind(sid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&context).unwrap()["projectPath"],
+        json!(repo)
+    );
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type, status)
+         VALUES ('test-root', $1::uuid, $2::uuid, $3::uuid, 'Test', 'test', 'running')
+         RETURNING id::text",
+    )
+    .bind(sid).bind(ALICE).bind(WS_A).fetch_one(&pool).await.unwrap();
+    let (status, paused) = request(
+        &app,
+        "POST",
+        &format!("{uri}/control"),
+        json!({
+            "sessionId":sid, "state":"paused"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{paused}");
+    let stage: String =
+        sqlx::query_scalar("SELECT status::text FROM pipelines WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stage, "stopped");
+    let revision: i64 =
+        sqlx::query_scalar("SELECT revision::bigint FROM companion_goals WHERE id = $1::uuid")
+            .bind(goal["id"].as_str())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let evidence: String = sqlx::query_scalar(
+        "INSERT INTO verification_evidence (session_id, kind, passed)
+         VALUES ($1::uuid, 'pre_verify', true) RETURNING id::text",
+    )
+    .bind(sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let completion = json!({
+        "expectedRevision":revision,"state":"completed",
+        "evidence":[{"criterionIndex":0,"evidenceId":evidence,"summary":"Project scope verified"}],
+    });
+    let (status, blocked) = request(&app, "PATCH", &uri, completion.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert_eq!(blocked["error"], "An owned pipeline has not completed");
+    sqlx::query("UPDATE pipelines SET status = 'completed' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE companion_actions SET status = 'completed' WHERE session_id = $1::uuid")
+        .bind(sid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, completed) = request(&app, "PATCH", &uri, completion).await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["completionEvidence"][0]["evidenceId"], evidence);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Lazy lookup preserves the root role boundary even when middleware permits
 /// the group. A malformed native call must not prevent the next valid call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -564,6 +884,87 @@ fn turn() -> Turn {
         funding: Some("own".into()),
         trigger: "user".into(),
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn root_approval_waits_for_one_persisted_owner_response() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let app = router(Arc::clone(&state));
+    let tool = executor(&state, turn()).await.unwrap();
+    let future = tool(
+        "request_user_approval",
+        json!({
+            "summary":"Confirm a test choice","question":"Which option?","options":["A","B"]
+        }),
+    )
+    .expect("approval tool installed");
+    let answer = tokio::spawn(future);
+    let id = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (status, data) =
+                request(&app, "GET", "/api/chat/approvals/pending", Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{data}");
+            if let Some(id) = data["approvals"][0]["requestId"].as_str() {
+                assert_eq!(data["approvals"][0]["kind"], "gate");
+                assert_eq!(data["approvals"][0]["options"], json!(["A", "B"]));
+                break id.to_owned();
+            }
+            assert!(
+                !answer.is_finished(),
+                "approval stopped before reaching the pending endpoint"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (a, b) = tokio::join!(
+        request(
+            &app,
+            "POST",
+            "/api/chat/approve",
+            json!({"requestId":id,"approved":true,"response":"A"})
+        ),
+        request(
+            &app,
+            "POST",
+            "/api/chat/approve",
+            json!({"requestId":id,"approved":false,"response":"B"})
+        ),
+    );
+    assert_ne!(a.1["resolved"], b.1["resolved"]);
+    let answer = tokio::time::timeout(Duration::from_secs(5), answer)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let value: Value = serde_json::from_str(&answer).unwrap();
+    let row: (String, String, String) = sqlx::query_as(
+        "SELECT status, response, resolved_by::text FROM agent_approvals WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(value["requestId"], id);
+    assert_eq!(value["approved"], row.0 == "approved");
+    assert_eq!(value["response"], row.1);
+    assert_eq!(row.2, ALICE);
+    let notification: String = sqlx::query_scalar(
+        "SELECT body FROM notifications WHERE type = 'approval_required' AND metadata->>'requestId' = $1",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notification, "Confirm a test choice\n\nWhich option?");
+    let (_, pending) = request(&app, "GET", "/api/chat/approvals/pending", Value::Null).await;
+    assert_eq!(pending, json!({"approvals":[]}));
+    drop(pg);
 }
 
 /// Under an active `security.egressPolicy` the judged groups refuse a

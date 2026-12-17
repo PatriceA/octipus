@@ -6,10 +6,9 @@
 //! (src/core/knowledge/notes.ts), `edit-proposals.ts` and
 //! `live-documents.ts`.
 //!
-//! Node keeps ([`super::notes::node_scope`], [`to_node`]): every other
-//! request in a space, and these when the note, the written text, the
-//! revision or the proposal carries a to-do marker (`normalizeMarkers` and
-//! `reconcileNoteTasks` are not ported, 5d658c67).
+//! A write normalizes its to-do markers and reconciles the to-dos whose
+//! lines it ticked ([`note_lines::reconcile`]), as `writeSpaceBody`. Node
+//! keeps ([`super::notes::node_scope`]) every other request in a space.
 
 use std::sync::Arc;
 
@@ -41,6 +40,27 @@ pub(crate) struct Space {
     folders: Option<Vec<String>>,
 }
 
+impl Space {
+    /// `memberPrincipal(user, ws)`: the member acting in the space.
+    fn principal(&self) -> Principal {
+        Principal {
+            user: Some(crate::pipeline::User {
+                id: self.user.clone(),
+                username: String::new(),
+                is_admin: false,
+                scopes: Vec::new(),
+                credential: crate::pipeline::Credential::ApiToken,
+                actor_user_id: None,
+            }),
+            workspace: Some(Workspace::Shared {
+                id: self.ws.clone(),
+                role: self.role.clone(),
+                archived: self.archived,
+            }),
+        }
+    }
+}
+
 /// `n.slug` in the scope's folders, `$2` the folder list (null: everyone's).
 const IN_FOLDERS: &str = "($2::text[] IS NULL OR EXISTS (SELECT 1 FROM unnest($2::text[]) f
      WHERE n.slug = f OR starts_with(n.slug, f || '/')))";
@@ -54,65 +74,13 @@ pub(crate) fn serves(method: &axum::http::Method, rest: &str) -> bool {
         (&Method::GET, ["proposals"] | [_, "revisions"] | [_, "revisions", _])
         | (
             &Method::POST,
-            ["proposals", _, "accept" | "reject"] | [_, "revisions", _, "restore"] | [_, "merge"],
+            ["proposals", _, "accept" | "reject"]
+            | [_, "revisions", _, "restore"]
+            | [_, "merge" | "todos"],
         ) => true,
         (&Method::DELETE, [id]) => !id.is_empty() && *id != "proposals",
         _ => false,
     }
-}
-
-/// The content half of the hand-over: a to-do marker in what these routes
-/// would write, or in the note they would write over, is Node's.
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &axum::http::Method,
-    rest: &str,
-    json: Option<&Value>,
-) -> bool {
-    if *method != axum::http::Method::POST {
-        return false;
-    }
-    let parts: Vec<&str> = rest.split('/').skip(1).collect();
-    let marked = |s: Option<&str>| s.is_some_and(|t| t.contains(MARKER));
-    let sql = match parts.as_slice() {
-        [id, "merge"] => {
-            let body = json.and_then(Value::as_object);
-            if marked(body.and_then(|b| b.get("text")).and_then(Value::as_str))
-                || marked(body.and_then(|b| b.get("base")).and_then(Value::as_str))
-            {
-                return true;
-            }
-            (
-                "SELECT bool_or(position($2 in body) > 0) FROM notes WHERE id::text = $1",
-                *id,
-                None,
-            )
-        }
-        [id, "revisions", rid, "restore"] => (
-            "SELECT bool_or(position($2 in body) > 0) FROM (
-               SELECT body FROM notes WHERE id::text = $1
-               UNION ALL SELECT body FROM note_revisions WHERE id::text = $3) b",
-            *id,
-            Some(*rid),
-        ),
-        ["proposals", pid, "accept"] => (
-            "SELECT bool_or(position($2 in body) > 0) FROM (
-               SELECT body FROM note_edit_proposals WHERE id::text = $1
-               UNION ALL SELECT n.body FROM notes n JOIN note_edit_proposals p ON p.note_id = n.id
-               WHERE p.id::text = $1) b",
-            *pid,
-            None,
-        ),
-        _ => return false,
-    };
-    let marked: Result<Option<bool>, _> = sqlx::query_scalar(sql.0)
-        .bind(sql.1)
-        .bind(MARKER)
-        .bind(sql.2)
-        .fetch_one(db)
-        .await;
-    // Unknown: Node decides.
-    marked.map_or(true, |m| m.unwrap_or(false))
 }
 
 fn not_authenticated() -> Reply {
@@ -206,6 +174,105 @@ async fn live_note(
     Ok(Some(n))
 }
 
+/// List just the note metadata visible to a federated visitor.
+pub(crate) async fn federation_list(sp: &Sp<'_>, p: &Principal) -> Out<Value> {
+    let Some(s) = scope(sp, p).await? else {
+        return refuse("not_found", "Space not found");
+    };
+    access(&s, "read")?;
+    let result: Vec<spaces::Jsonb> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT json_build_object('id', n.id, 'title', n.title, 'slug', n.slug, 'updatedAt', {})::text
+         FROM notes n WHERE n.workspace_id = $1::uuid AND n.archived_at IS NULL AND {IN_FOLDERS}
+         ORDER BY n.pinned DESC, (n.note_kind = 'lesson' OR 'session-learning' = ANY(n.tags)),
+                  n.updated_at DESC, n.id DESC LIMIT 500",
+        iso("n.updated_at")
+    )))
+    .bind(s.ws)
+    .bind(s.folders)
+    .fetch_all(sp.db)
+    .await?;
+    Ok(json!({"notes": result.into_iter().map(|note| note.0).collect::<Vec<_>>()}))
+}
+
+/// Read the visitor's scoped note, with live text from the native document hub.
+pub(crate) async fn federation_read(
+    state: &AppState,
+    sp: &Sp<'_>,
+    p: &Principal,
+    id: &str,
+) -> Out<Value> {
+    let Some(s) = scope(sp, p).await? else {
+        return refuse("not_found", "Space not found");
+    };
+    access(&s, "read")?;
+    let value = match crate::collab_host::docs(state).await {
+        Some(docs) => live_note(sp.db, &docs, &s, id).await?,
+        None => note(sp.db, &s, id).await?,
+    };
+    let Some(n) = value else {
+        return refuse("not_found", "Note not found");
+    };
+    Ok(
+        json!({"id":n["id"],"title":n["title"],"slug":n["slug"],"body":n["body"],
+        "bodySha256":n["bodySha256"],"updatedAt":n["updatedAt"]}),
+    )
+}
+
+/// Keep one pending proposal for a note and its remote proposer.
+pub(crate) async fn federation_propose(
+    state: &AppState,
+    sp: &Sp<'_>,
+    p: &Principal,
+    (id, sha, body, title): (&str, &str, &str, Option<&str>),
+) -> Out<Value> {
+    let Some(s) = scope(sp, p).await? else {
+        return refuse("not_found", "Space not found");
+    };
+    access(&s, "run_agent_write")?;
+    if body.len() > max_bytes(sp) {
+        return refuse("too_large", "Note body exceeds the space note size limit");
+    }
+    let docs = crate::collab_host::docs(state).await;
+    let current = match &docs {
+        Some(docs) => live_note(sp.db, docs, &s, id).await?,
+        None => note(sp.db, &s, id).await?,
+    };
+    let Some(current) = current else {
+        return refuse("not_found", "Note not found");
+    };
+    let base = if current["bodySha256"] == sha {
+        current["body"].as_str().map(str::to_owned)
+    } else if let Some(docs) = &docs {
+        docs.base_text(id, sha).await
+    } else {
+        None
+    };
+    let Some(base) = base.filter(|base| octipus_rag::sha256_hex(base) == sha) else {
+        return refuse("stale", "The note changed since it was read: read it again");
+    };
+    let row: spaces::Jsonb = sqlx::query_scalar(AssertSqlSafe(format!(
+        "INSERT INTO note_edit_proposals (note_id, workspace_id, user_id, proposer_key, title, base_body, base_sha256, body)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8)
+         ON CONFLICT (note_id, (coalesce(session_id::text, proposer_key))) WHERE status = 'pending'
+         DO UPDATE SET title = EXCLUDED.title, base_body = EXCLUDED.base_body,
+           base_sha256 = EXCLUDED.base_sha256, body = EXCLUDED.body, updated_at = clock_timestamp()
+         RETURNING json_build_object('id', id, 'noteId', note_id, 'status', status, 'updatedAt', {})::text",
+        iso("updated_at")
+    )))
+    .bind(id)
+    .bind(&s.ws)
+    .bind(&s.user)
+    .bind(format!("remote:{}", s.user))
+    .bind(title)
+    .bind(base)
+    .bind(sha)
+    .bind(body)
+    .fetch_one(sp.db)
+    .await?;
+    proposals_changed(sp, &s.ws, id).await;
+    Ok(json!({"proposal":row.0}))
+}
+
 /// What a space body write did (`SpaceBodyWriteResult`).
 struct Written {
     changed: bool,
@@ -297,8 +364,38 @@ async fn write_body(
     title: Option<&str>,
     origin: &Origin,
 ) -> Result<Written, WriteError> {
+    // Every to-do marker names one line and one link (`writeSpaceBody`).
+    let normalized;
+    let mut next = next;
+    if next.contains(MARKER) {
+        normalized = note_lines::normalize_markers(
+            &normalize(next),
+            &note_lines::anchors_of(sp.db, id).await?,
+        );
+        next = &normalized;
+    }
+    // The text before this write: the to-dos of the lines it ticks follow.
+    // ponytail: read just before the locked write, not under the lock as
+    // Node's; a tick landing in between was reconciled by its own write
+    // and is skipped here as already done.
+    let before = live_note(sp.db, docs, s, id)
+        .await?
+        .map(|n| text(&n, "body").to_owned());
     let at = (sp.db, max_bytes(sp), false);
-    write_at(at, docs, s, id, base_sha, base_text, next, title, origin).await
+    let w = write_at(at, docs, s, id, base_sha, base_text, next, title, origin).await?;
+    if let Some(before) = before.filter(|_| w.changed)
+        && let Some(after) = live_note(sp.db, docs, s, id).await?
+    {
+        let member = s.principal();
+        let who = note_lines::Who {
+            user: &origin.user_id,
+            on_behalf_of: origin.on_behalf_of_user_id.as_deref(),
+        };
+        let at = note_lines::TaskScope::Space(&member);
+        let after = text(&after, "body");
+        note_lines::reconcile(Some(sp.state), sp.db, at, id, (&before, after), who).await;
+    }
+    Ok(w)
 }
 
 /// [`write_body`] over `(db, spaces.noteMaxBytes, tick)`; `tick`: a to-do's

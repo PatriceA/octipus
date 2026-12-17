@@ -13,6 +13,8 @@ use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use octipus_core::Secret;
+
 use crate::AppState;
 
 /// Liveness of the front plus reachability of the Node backend. Always 200:
@@ -29,25 +31,211 @@ pub(crate) async fn health(State(state): State<Arc<AppState>>) -> Json<serde_jso
     Json(serde_json::json!({ "status": "ok", "upstream": upstream }))
 }
 
-/// Prometheus exposition, gated exactly like Node's `/api/metrics`
-/// (src/api/routes/metrics.ts): 404 while `METRICS_TOKEN` is unset, otherwise
-/// the token is required as `Authorization: Bearer …` or `?token=…`.
+/// The front's `/metrics`: [`exposition`] behind the front's token
+/// (`OCTIPUS_FRONT_METRICS_TOKEN`, else `METRICS_TOKEN`).
 pub(crate) async fn metrics(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let Some(expected) = &state.metrics_token else {
-        return (
-            StatusCode::NOT_FOUND,
-            "metrics disabled (set METRICS_TOKEN to enable)",
-        )
-            .into_response();
-    };
-    if !presented_token(&headers, query.as_deref())
-        .is_some_and(|t| secure_compare(&t, expected.expose()))
-    {
-        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    let expected = state.metrics_token.as_ref().map(Secret::expose);
+    exposition(&state, expected, &headers, query.as_deref())
+}
+
+/// Node's `/api/metrics` (src/api/routes/metrics.ts): gated by the
+/// application's own `METRICS_TOKEN` (Node's `process.env.METRICS_TOKEN`),
+/// which a front-only token does not enable, and rendering Node's registry
+/// ([`app_exposition`]), not the front's.
+pub(crate) async fn api_metrics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let expected = state
+        .native
+        .as_ref()
+        .and_then(|n| n.settings().env().get("METRICS_TOKEN"))
+        .filter(|t| !t.is_empty())
+        .map(String::as_str);
+    if let Some(res) = gate(expected, &headers, query.as_deref()) {
+        return res;
+    }
+    // `withTimeout(probe, 2000)`: a failing or slow probe counts as down.
+    let (db, storage) = tokio::join!(
+        crate::routes::health::ping_state(&state),
+        crate::routes::health::ping_state(&state)
+    );
+    let body = app_exposition(
+        state.metrics.started.elapsed(),
+        u8::from(db.is_ok()),
+        u8::from(storage.is_ok()),
+    );
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(APP_METRICS_CONTENT_TYPE),
+        )],
+        body,
+    )
+        .into_response()
+}
+
+/// prom-client's `registry.contentType`.
+const APP_METRICS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+/// The domain families of src/core/telemetry.ts, in registration order:
+/// name, help, type.
+// ponytail: rendered without samples, as a fresh Node process renders them;
+// the Rust runtime records none of these yet. Record them where the agent
+// loop, tools, model clients and channels run when dashboards need values.
+const DOMAIN_FAMILIES: [(&str, &str, &str); 11] = [
+    (
+        "octipus_root_agent_runs_total",
+        "Orchestrated turns, by entry channel, resolved role, and outcome.",
+        "counter",
+    ),
+    (
+        "octipus_classifications_total",
+        "Message classifications, by resolved topic and method.",
+        "counter",
+    ),
+    (
+        "octipus_tool_executions_total",
+        "Tool executions, by tool and outcome.",
+        "counter",
+    ),
+    (
+        "octipus_tool_execution_duration_seconds",
+        "Tool execution wall-clock, by tool.",
+        "histogram",
+    ),
+    (
+        "octipus_llm_requests_total",
+        "LLM completion/stream requests, by provider, model, and outcome.",
+        "counter",
+    ),
+    (
+        "octipus_llm_request_duration_seconds",
+        "LLM request latency, by provider and model.",
+        "histogram",
+    ),
+    (
+        "octipus_llm_tokens_total",
+        "LLM tokens, by provider, model, and direction (prompt|completion). prompt includes cached tokens.",
+        "counter",
+    ),
+    (
+        "octipus_llm_cached_tokens_total",
+        "Cached prompt tokens (subset of prompt-direction llm_tokens), by provider and model.",
+        "counter",
+    ),
+    (
+        "octipus_prompt_cache_breaks_total",
+        "Requests whose cached prompt prefix was lost, by cause: model_changed, tools_changed, system_changed (the prefix changed) or unexplained_miss (unchanged prefix, read back far less than the previous request within the cache lifetime).",
+        "counter",
+    ),
+    (
+        "octipus_swarm_spawns_total",
+        "Child agent spawns, by child role, depth, and whether the parent supplied a plan (planned children route to the lane executorModel).",
+        "counter",
+    ),
+    (
+        "octipus_channel_messages_total",
+        "Channel messages, by channel and direction (inbound|outbound).",
+        "counter",
+    ),
+];
+
+/// `renderMetrics(dbUp, storageUp)`: prom-client's text exposition of Node's
+/// registry, byte for byte in layout (families joined by a blank line, one
+/// trailing newline).
+// ponytail: the `nodejs_heap_*` gauges stay for dashboards but read 0: this
+// process has no V8 heap. Resident memory is the process's own.
+pub(crate) fn app_exposition(uptime: std::time::Duration, db_up: u8, storage_up: u8) -> String {
+    #[allow(clippy::cast_precision_loss)] // milliseconds since start
+    let uptime = uptime.as_millis() as f64 / 1000.0;
+    let version = crate::routes::plugin_market::index::app_version()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    let gauges: [(&str, &str, String); 8] = [
+        (
+            "octipus_up",
+            "1 if the API process is serving.",
+            "octipus_up 1".into(),
+        ),
+        (
+            "octipus_build_info",
+            "Build information.",
+            format!("octipus_build_info{{version=\"{version}\"}} 1"),
+        ),
+        (
+            "octipus_process_uptime_seconds",
+            "Seconds since the process started.",
+            format!("octipus_process_uptime_seconds {uptime}"),
+        ),
+        (
+            "process_resident_memory_bytes",
+            "Resident set size in bytes.",
+            format!("process_resident_memory_bytes {}", resident_bytes()),
+        ),
+        (
+            "nodejs_heap_used_bytes",
+            "Heap memory used in bytes.",
+            "nodejs_heap_used_bytes 0".into(),
+        ),
+        (
+            "nodejs_heap_total_bytes",
+            "Heap memory total in bytes.",
+            "nodejs_heap_total_bytes 0".into(),
+        ),
+        (
+            "octipus_db_up",
+            "1 if the primary database is reachable.",
+            format!("octipus_db_up {db_up}"),
+        ),
+        (
+            "octipus_storage_up",
+            "1 if the storage provider (cache/queue/pub-sub) is reachable.",
+            format!("octipus_storage_up {storage_up}"),
+        ),
+    ];
+    let mut families: Vec<String> = gauges
+        .iter()
+        .map(|(name, help, sample)| format!("# HELP {name} {help}\n# TYPE {name} gauge\n{sample}"))
+        .collect();
+    families.extend(
+        DOMAIN_FAMILIES
+            .iter()
+            .map(|(name, help, kind)| format!("# HELP {name} {help}\n# TYPE {name} {kind}")),
+    );
+    format!("{}\n", families.join("\n\n"))
+}
+
+/// `process.memoryUsage().rss`: `VmRSS` of /proc/self/status; 0 where that
+/// is unreadable.
+fn resident_bytes() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("VmRSS:"))
+                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+        })
+        .map_or(0, |kb| kb * 1024)
+}
+
+/// Prometheus exposition, gated exactly like Node's `/api/metrics`
+/// (src/api/routes/metrics.ts): 404 while `expected` is unset, otherwise
+/// the token is required as `Authorization: Bearer …` or `?token=…`.
+fn exposition(
+    state: &AppState,
+    expected: Option<&str>,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Response {
+    if let Some(res) = gate(expected, headers, query) {
+        return res;
     }
     match state.metrics.render() {
         Ok(body) => (
@@ -63,6 +251,24 @@ pub(crate) async fn metrics(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+/// Node's token gate, `Some` refusal: 404 while `expected` is unset, 401 unless the token
+/// is presented as `Authorization: Bearer …` or `?token=…`.
+fn gate(expected: Option<&str>, headers: &HeaderMap, query: Option<&str>) -> Option<Response> {
+    let Some(expected) = expected else {
+        return Some(
+            (
+                StatusCode::NOT_FOUND,
+                "metrics disabled (set METRICS_TOKEN to enable)",
+            )
+                .into_response(),
+        );
+    };
+    if !presented_token(headers, query).is_some_and(|t| secure_compare(&t, expected)) {
+        return Some((StatusCode::UNAUTHORIZED, "unauthorized").into_response());
+    }
+    None
 }
 
 /// Node: the bearer header wins when it starts with `Bearer `, else `?token=`.
@@ -102,6 +308,21 @@ mod tests {
     use octipus_core::Secret;
     use tower::ServiceExt;
 
+    #[test]
+    fn app_exposition_keeps_probe_values_and_family_boundaries() {
+        let body = app_exposition(Duration::from_millis(1250), 0, 1);
+        let families: Vec<_> = body.trim_end_matches('\n').split("\n\n").collect();
+        assert_eq!(families.len(), 19);
+        assert!(families[2].ends_with("\noctipus_process_uptime_seconds 1.25"));
+        assert!(families[6].ends_with("\noctipus_db_up 0"));
+        assert!(families[7].ends_with("\noctipus_storage_up 1"));
+        assert!(
+            families[11].ends_with("\n# TYPE octipus_tool_execution_duration_seconds histogram")
+        );
+        assert_eq!(families[11].lines().count(), 2);
+        assert!(body.ends_with("# TYPE octipus_channel_messages_total counter\n"));
+    }
+
     fn app(token: Option<&str>, upstream: &str) -> Router {
         let state =
             AppState::new(token.map(Secret::new), &upstream.parse().unwrap(), None).unwrap();
@@ -127,6 +348,55 @@ mod tests {
     async fn dead_origin() -> String {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         format!("http://{}", l.local_addr().unwrap())
+    }
+
+    /// The layout of Node's `renderMetrics(1, 0)` (prom-client 15.1.3,
+    /// recorded from src/core/telemetry.ts): families in registration order,
+    /// one blank line between them, one trailing newline.
+    #[test]
+    fn app_exposition_has_node_families_in_order() {
+        let text = app_exposition(Duration::from_millis(12_345), 1, 0);
+        assert!(text.ends_with("counter\n") && !text.ends_with("\n\n"));
+        let families: Vec<&str> = text.trim_end().split("\n\n").collect();
+        let names: Vec<&str> = families
+            .iter()
+            .map(|f| f.lines().next().unwrap().split(' ').nth(2).unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "octipus_up",
+                "octipus_build_info",
+                "octipus_process_uptime_seconds",
+                "process_resident_memory_bytes",
+                "nodejs_heap_used_bytes",
+                "nodejs_heap_total_bytes",
+                "octipus_db_up",
+                "octipus_storage_up",
+                "octipus_root_agent_runs_total",
+                "octipus_classifications_total",
+                "octipus_tool_executions_total",
+                "octipus_tool_execution_duration_seconds",
+                "octipus_llm_requests_total",
+                "octipus_llm_request_duration_seconds",
+                "octipus_llm_tokens_total",
+                "octipus_llm_cached_tokens_total",
+                "octipus_prompt_cache_breaks_total",
+                "octipus_swarm_spawns_total",
+                "octipus_channel_messages_total",
+            ]
+        );
+        assert_eq!(
+            families[0],
+            "# HELP octipus_up 1 if the API process is serving.\n# TYPE octipus_up gauge\noctipus_up 1"
+        );
+        assert!(families[2].ends_with("\noctipus_process_uptime_seconds 12.345"));
+        assert!(families[6].ends_with("\noctipus_db_up 1"));
+        assert!(families[7].ends_with("\noctipus_storage_up 0"));
+        assert_eq!(
+            families[11],
+            "# HELP octipus_tool_execution_duration_seconds Tool execution wall-clock, by tool.\n# TYPE octipus_tool_execution_duration_seconds histogram"
+        );
     }
 
     #[tokio::test]

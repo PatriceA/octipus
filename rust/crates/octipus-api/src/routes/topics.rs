@@ -228,6 +228,26 @@ pub(crate) async fn see_none(db: &PgPool) -> Option<String> {
     }
 }
 
+/// `resolveMedia(need)` for `see`, `ocr`, `draw`, `hear` and `speak`:
+/// the serving row's name and its lane (`default` for the default-model
+/// fallback), `None` when nothing serves it.
+pub(crate) async fn media_row(
+    db: &PgPool,
+    need: &str,
+) -> Result<Option<(String, &'static str)>, Failure> {
+    let need = match need {
+        "see" => Need::See,
+        "ocr" => Need::Ocr,
+        "draw" => Need::Lane("image_generation", DRAW_NONE),
+        "hear" => Need::Lane("transcription", HEAR_NONE),
+        "speak" => Need::Lane("speech", SPEAK_NONE),
+        other => return Err(Failure::internal(format!("unknown media need {other}"))),
+    };
+    Ok(resolve_media(&ModelRegistry::new(db.clone()), need)
+        .await?
+        .ok())
+}
+
 /// The media capabilities (`see`, `ocr`, `draw`) whose resolver finds a
 /// model (`mediaResolver` in src/core/capabilities/gates.ts); a failed read
 /// is off.

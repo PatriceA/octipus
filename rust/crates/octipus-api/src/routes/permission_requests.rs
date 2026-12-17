@@ -20,18 +20,12 @@ use sqlx::PgPool;
 use super::notes::{body_object, utf16_len};
 use super::spaces::iso;
 use crate::AppState;
+use crate::approvals::{Audience, Decision, Responder, admin_visible};
 use crate::pipeline::guards::admin_denied;
-use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{ClientAddr, Failure, Principal, Reply};
 
 const NOT_FOUND: &str = "Permission request not found or already resolved";
-const APPROVAL_NOT_FOUND: &str = "Approval request not found or already resolved";
-
-/// `ORPHANED_APPROVAL_MESSAGE` and `TIMED_OUT_APPROVAL_MESSAGE`.
-const EXPIRED_APPROVALS: [&str; 2] = [
-    "This approval request has expired: the server restarted while it was waiting, so the agent that asked is no longer running. Ask again to rerun the step.",
-    "This approval request has expired: nobody answered in time, so the agent carried on without it.",
-];
+use crate::approvals::NOT_FOUND as APPROVAL_NOT_FOUND;
 
 fn error(status: StatusCode, message: &str) -> Reply {
     Reply::status(status, json!({ "error": message }))
@@ -233,48 +227,61 @@ pub(crate) async fn admin_resolve(
     })))
 }
 
-/// `GET /api/admin/approvals`: the live root-agent approvals.
-// ponytail: no Rust producer of root-agent approvals exists yet (the
-// gateway's `approval.respond` answers every id as unknown), so none is
-// waiting. Read them from the approval manager once `ask_user` is ported.
-pub(crate) async fn approvals(Extension(principal): Extension<Principal>) -> Reply {
-    denied(&principal).unwrap_or_else(|| Reply::ok(json!({ "approvals": [] })))
+/// `GET /api/admin/approvals`: live approvals the install administrator can answer.
+pub(crate) async fn approvals(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    if let Some(r) = denied(&principal) {
+        return Ok(r);
+    }
+    let db = state.db()?;
+    let mut visible = Vec::new();
+    for prompt in state.approvals.pending(None) {
+        if admin_visible(db, &prompt.session).await? {
+            visible.push(prompt.public(Audience::Admin));
+        }
+    }
+    Ok(Reply::ok(json!({"approvals":visible})))
 }
 
-/// `POST /api/admin/approvals/{id}/resolve`: with no waiter here, Node's
-/// `resolveWithoutWaiter(id, null)`: unknown → 404; a row that expired by a
-/// restart or a timeout → 409 with that reason; anything else → 409.
-// ponytail: a row still `pending` is left alone (as `chat.rs`
-// `expired_reason`): Node would expire it as orphaned and notify the
-// requester. Do that with the approval manager's port.
+/// `POST /api/admin/approvals/{id}/resolve`: resolve another user's request with an audit reason.
 pub(crate) async fn approval_resolve(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    addr: Option<Extension<ClientAddr>>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
-    boolean(&b, "approved")?;
-    reason(&b)?;
-    opt_string(&b, "response", 4000)?;
+    let approved = boolean(&b, "approved")?;
+    let reason = reason(&b)?;
+    let response = opt_string(&b, "response", 4000)?;
     if let Some(r) = denied(&principal) {
         return Ok(r);
     }
-    if !is_uuid(&id) {
-        return Ok(error(StatusCode::NOT_FOUND, APPROVAL_NOT_FOUND));
-    }
-    let row: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT status, response FROM agent_approvals WHERE id = $1::uuid")
-            .bind(&id)
-            .fetch_optional(state.db()?)
-            .await?;
-    let Some((status, response)) = row else {
-        return Ok(error(StatusCode::NOT_FOUND, APPROVAL_NOT_FOUND));
+    let Some(actor) = user_id(&principal) else {
+        return Ok(error(StatusCode::UNAUTHORIZED, "Not authenticated"));
     };
-    let message = response
-        .filter(|r| status == "expired" && EXPIRED_APPROVALS.contains(&r.as_str()))
-        .unwrap_or_else(|| APPROVAL_NOT_FOUND.to_owned());
-    Ok(error(StatusCode::CONFLICT, &message))
+    let ip = addr.as_ref().and_then(|a| a.0.0.as_deref());
+    let resolved = state
+        .approvals
+        .decide(
+            &state,
+            &id,
+            Responder::Admin { actor, reason, ip },
+            approved,
+            response,
+        )
+        .await?;
+    Ok(match resolved {
+        Decision::Resolved(prompt) => {
+            Reply::ok(json!({"resolved":true,"requesterUserId":prompt.user}))
+        }
+        Decision::Missing => error(StatusCode::NOT_FOUND, APPROVAL_NOT_FOUND),
+        Decision::Settled => error(StatusCode::CONFLICT, APPROVAL_NOT_FOUND),
+        Decision::Expired(msg) => error(StatusCode::CONFLICT, &msg),
+    })
 }
 
 #[cfg(test)]

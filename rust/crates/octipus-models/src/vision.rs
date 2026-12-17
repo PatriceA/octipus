@@ -106,6 +106,7 @@ pub fn default_base_url(provider: &str, env: impl Fn(&str) -> Option<String>) ->
         "deepseek" => "https://api.deepseek.com/v1".into(),
         "openrouter" => "https://openrouter.ai/api/v1".into(),
         "mistral" => "https://api.mistral.ai/v1".into(),
+        "voyage" => "https://api.voyageai.com/v1".into(),
         "zai" => set("ZAI_BASE_URL").unwrap_or_else(|| "https://api.z.ai/api/paas/v4".into()),
         "moonshot" => {
             set("MOONSHOT_BASE_URL").unwrap_or_else(|| "https://api.moonshot.ai/v1".into())

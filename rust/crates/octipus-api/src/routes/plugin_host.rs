@@ -10,7 +10,7 @@ mod authz;
 mod calendar;
 mod collector;
 mod connections;
-mod credential_connections;
+pub(crate) mod credential_connections;
 mod documents;
 mod handlers;
 mod mail;
@@ -36,6 +36,7 @@ use crate::pipeline::{Failure, Native};
 use crate::plugin_runtime::PluginRuntime;
 use crate::{AppState, NativeRoute};
 
+pub(crate) use model::check_spend;
 pub(crate) use store::store_write_limit;
 
 /// The prefix of a host API token.

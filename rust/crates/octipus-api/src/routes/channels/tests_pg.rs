@@ -1,0 +1,645 @@
+//! Channel delivery and Telegram inbound on a real Postgres (Docker, label
+//! `octipus-rust-test=1`, removed on drop) against a fake Bot API server;
+//! the Node upstream is `127.0.0.1:1`, so nothing reaches Node.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+#[path = "../../../tests/common/mod.rs"]
+#[allow(clippy::duplicate_mod)]
+mod common;
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::routing::post;
+use octipus_core::config::Env;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use super::delivery::{self, Flushed};
+use super::registry;
+use super::telegram::Telegram;
+use crate::AppState;
+use crate::pipeline::Native;
+
+const USER: &str = "22222222-2222-4222-8222-222222222222";
+
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
+#[tokio::test]
+async fn legacy_channel_bindings_require_a_single_verified_owner() {
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    let external = r#"legacy_"chat"#;
+    let bindings = json!([
+        { "channelType": "telegram", "channelUserId": external, "isVerified": true, "channelUserName": "owner" },
+        { "channelType": "telegram", "channelUserId": "unverified", "isVerified": false }
+    ]);
+    sqlx::query("UPDATE users SET channel_bindings = $2::jsonb WHERE id = $1::uuid")
+        .bind(USER)
+        .bind(json!(bindings.to_string()).to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO users (username, channel_bindings) VALUES ('other', $1::jsonb)")
+        .bind(bindings.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    let find = |external| super::inbound::find_user(&db, "telegram", external);
+    assert_eq!(find(external).await.unwrap(), None);
+    assert_eq!(find("unverified").await.unwrap(), None);
+    sqlx::query("UPDATE users SET channel_bindings = NULL WHERE username = 'other'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(find(external).await.unwrap().as_deref(), Some(USER));
+    sqlx::query("UPDATE users SET channel_bindings = $1::jsonb WHERE username = 'other'")
+        .bind(bindings.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(find(external).await.unwrap().as_deref(), Some(USER));
+    drop(pg);
+}
+
+/// A fake Bot API: chat 77 always fails, everything else succeeds.
+async fn fake_telegram() -> (String, Calls, tokio::task::JoinHandle<()>) {
+    async fn handler(
+        State(calls): State<Calls>,
+        Path((_bot, method)): Path<(String, String)>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        calls.lock().unwrap().push((method.clone(), body.clone()));
+        if body["chat_id"] == 77 {
+            return Json(
+                json!({ "ok": false, "error_code": 500, "description": "Internal Server Error" }),
+            );
+        }
+        Json(json!({ "ok": true, "result": { "message_id": 1000 + calls.lock().unwrap().len() } }))
+    }
+    let calls: Calls = Arc::default();
+    let app = axum::Router::new()
+        .route("/{bot}/{method}", post(handler))
+        .with_state(Arc::clone(&calls));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (url, calls, task)
+}
+
+async fn seed(db: &PgPool) {
+    sqlx::query("INSERT INTO users (id, username, email) VALUES ($1::uuid, 'u', 'u@example.test')")
+        .bind(USER)
+        .execute(db)
+        .await
+        .unwrap();
+    for chat in ["42", "77"] {
+        sqlx::query(
+            "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+             VALUES ($1::uuid, 'telegram', $2, now())",
+        )
+        .bind(USER)
+        .bind(chat)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn public_group_turn_uses_only_public_context_and_requires_current_link() {
+    use super::group::{Dispatch, GroupInbound, Member, run_turn};
+    use super::group_store::{Join, join, resolve_session};
+    use axum::response::IntoResponse as _;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    let (bot_api, sent, bot) = fake_telegram().await;
+    let requested = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&requested);
+    let provider = axum::Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let recorded = Arc::clone(&recorded);
+            async move {
+                let stream = body["stream"] == json!(true);
+                recorded.lock().unwrap().push(body);
+                if !stream {
+                    return Json(json!({"id":"group-test","object":"chat.completion",
+                        "model":"group-test","created":0,"choices":[{"index":0,
+                        "message":{"role":"assistant","content":"Public answer"},"finish_reason":"stop"}],
+                        "usage":{"prompt_tokens":12,"completion_tokens":2,"total_tokens":14}}))
+                    .into_response();
+                }
+                let first = json!({"id":"group-test","object":"chat.completion.chunk",
+                    "model":"group-test","created":0,"choices":[{"index":0,
+                    "delta":{"role":"assistant","content":"Public answer"},"finish_reason":null}]});
+                let last = json!({"id":"group-test","object":"chat.completion.chunk",
+                    "model":"group-test","created":0,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+                let usage = json!({"id":"group-test","object":"chat.completion.chunk",
+                    "model":"group-test","created":0,"choices":[],
+                    "usage":{"prompt_tokens":12,"completion_tokens":2,"total_tokens":14}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {first}\n\ndata: {last}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let serving = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
+         VALUES ('group-test', 'custom-openai', 'group-test', $1, $2::jsonb, true, true, true)",
+    )
+    .bind(endpoint)
+    .bind(
+        json!({"customProvider":{"auth":{"type":"none"},"pathOverride":"/chat/completions"},
+            "dataPolicy":{"hosting":"cloud"}})
+            .to_string(),
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["chat".into()])
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let _app = crate::router(Arc::clone(&state));
+    let channel: Arc<dyn super::registry::Channel> = Telegram::new(
+        "TOKEN".into(),
+        HashSet::default(),
+        Some(bot_api),
+        Arc::downgrade(&state),
+    );
+    let Join::Enrolled(group) = join(&db, "telegram", "-420042", None, USER).await.unwrap() else {
+        panic!("group was not enrolled");
+    };
+    let thread = super::MAIN_THREAD;
+    let session = resolve_session(&db, USER, &group, thread, None, false)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO messages (session_id, role, content) VALUES ($1::uuid, 'assistant', 'Private history sentinel')",
+    )
+    .bind(session)
+    .execute(&db)
+    .await
+    .unwrap();
+    let dispatch = Dispatch {
+        member: Member {
+            id: USER.to_owned(),
+            username: "u".into(),
+            is_active: true,
+            is_admin: false,
+        },
+        user_name: "Guest in channel".into(),
+        text: "Public question".into(),
+        thread: thread.to_owned(),
+        group,
+        context: "Public transcript sentinel".into(),
+        message: GroupInbound {
+            user: "42".into(),
+            channel: "-420042".into(),
+            message: "11".into(),
+            reply_thread: thread.to_owned(),
+            mentioned: true,
+            ..GroupInbound::default()
+        },
+        take: None,
+    };
+    run_turn(&state, &channel, dispatch.clone()).await;
+    {
+        let captured = requested.lock().unwrap();
+        let user_request = captured
+            .iter()
+            .find(|call| call["messages"].to_string().contains("Public question"))
+            .unwrap();
+        let messages = user_request["messages"].to_string();
+        assert!(
+            messages.contains("Public transcript sentinel"),
+            "{messages}"
+        );
+        assert!(!messages.contains("Private history sentinel"), "{messages}");
+        assert!(user_request.get("tools").is_none_or(|value| {
+            value.is_null() || value.as_array().is_some_and(Vec::is_empty)
+        }));
+    }
+    {
+        let sent = sent.lock().unwrap();
+        assert!(
+            sent.iter().any(|(method, body)| {
+                method == "sendMessage"
+                    && body["chat_id"] == -420_042
+                    && body["text"] == "Public answer"
+                    && body["reply_to_message_id"] == 11
+            }),
+            "{sent:?}"
+        );
+    }
+
+    let prior = requested.lock().unwrap().len();
+    sqlx::query("DELETE FROM channel_identities WHERE user_id = $1::uuid AND external_id = '42'")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    run_turn(&state, &channel, dispatch).await;
+    assert_eq!(requested.lock().unwrap().len(), prior);
+    serving.abort();
+    bot.abort();
+    drop(pg);
+}
+
+async fn queue(db: &PgPool, chat: &str, content: &str, attempts: i32, meta: Value) -> String {
+    sqlx::query_scalar(
+        "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, kind, meta, attempts, next_attempt_at)
+         VALUES ($1::uuid, 'telegram', $2, $3, 'test', $4::jsonb, $5, now() - interval '1 second')
+         RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(chat)
+    .bind(content)
+    .bind(meta.to_string())
+    .bind(attempts)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+async fn row(db: &PgPool, id: &str) -> (String, i32, Option<String>, bool, bool) {
+    sqlx::query_as(
+        "SELECT status, attempts, last_error, sent_at IS NOT NULL, next_attempt_at > now()
+           FROM channel_deliveries WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn deliveries_retry_drop_fail_and_send_through_the_adapter() {
+    let (pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    let (base, calls, server) = fake_telegram().await;
+    registry::register(Telegram::new(
+        "TOKEN".into(),
+        HashSet::default(),
+        Some(base),
+        std::sync::Weak::new(),
+    ));
+
+    let sent = queue(&db, "42", "hello there", 1, json!({})).await;
+    let foreign = queue(&db, "99", "not yours", 1, json!({})).await;
+    let orphan = queue(
+        &db,
+        "42",
+        "old process",
+        1,
+        json!({ "__process": "someone-else" }),
+    )
+    .await;
+    // A foreign process's row is only taken over once it is two hours old.
+    sqlx::query(
+        "UPDATE channel_deliveries SET created_at = now() - interval '3 hours' WHERE id = $1::uuid",
+    )
+    .bind(&orphan)
+    .execute(&db)
+    .await
+    .unwrap();
+    let fresh = queue(
+        &db,
+        "42",
+        "live process",
+        1,
+        json!({ "__process": "someone-else" }),
+    )
+    .await;
+    let local = queue(&db, "42", "this process", 1, delivery::process_meta()).await;
+    let retry = queue(&db, "77", "flaky", 1, json!({})).await;
+    let last = queue(&db, "77", "give up", 6, json!({})).await;
+
+    let out = delivery::flush(&db, true).await.unwrap();
+    assert_eq!(
+        out,
+        Flushed {
+            sent: 2,
+            retry: 1,
+            failed: 1,
+            dropped: 2
+        }
+    );
+
+    let (status, attempts, _, sent_at, _) = row(&db, &sent).await;
+    assert_eq!((status.as_str(), attempts, sent_at), ("sent", 2, true));
+    assert_eq!(row(&db, &local).await.0, "sent");
+    assert_eq!(row(&db, &fresh).await.0, "pending");
+    let (status, _, error, ..) = row(&db, &foreign).await;
+    assert_eq!(status, "dropped");
+    assert!(
+        error
+            .unwrap()
+            .starts_with("telegram:99 is not linked to you")
+    );
+    let (status, _, error, ..) = row(&db, &orphan).await;
+    assert_eq!(
+        (status.as_str(), error.as_deref()),
+        ("dropped", Some("queued by a process that has ended"))
+    );
+    let (status, attempts, error, _, later) = row(&db, &retry).await;
+    assert_eq!((status.as_str(), attempts, later), ("pending", 2, true));
+    assert!(error.unwrap().contains("Internal Server Error"));
+    let (status, attempts, ..) = row(&db, &last).await;
+    assert_eq!((status.as_str(), attempts), ("failed", 7));
+    let (title, body): (String, String) = sqlx::query_as(
+        "SELECT title, body FROM notifications WHERE user_id = $1::uuid AND type = 'channel_delivery_failed'",
+    )
+    .bind(USER)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(title, "A message to telegram could not be delivered");
+    assert!(
+        body.starts_with("Tried 7 times over 0 minutes. Last error: "),
+        "{body}"
+    );
+    assert!(body.ends_with("\n\ngive up"));
+
+    let texts: Vec<Value> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "sendMessage")
+        .map(|(_, b)| b.clone())
+        .collect();
+    assert!(texts.iter().any(|b| b["chat_id"] == 42
+        && b["text"] == "hello there"
+        && b["parse_mode"] == "Markdown"));
+    assert!(!texts.iter().any(|b| b["chat_id"] == 99));
+
+    // A row left `sending` by an earlier process goes back to `pending`.
+    sqlx::query("UPDATE channel_deliveries SET status = 'sending', updated_at = now() - interval '10 minutes' WHERE id = $1::uuid")
+        .bind(&retry)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(delivery::requeue_stale(&db).await.unwrap(), 1);
+    assert_eq!(row(&db, &retry).await.0, "pending");
+
+    registry::unregister("telegram");
+    server.abort();
+    drop(pg);
+}
+
+#[tokio::test]
+async fn telegram_direct_messages_link_and_welcome() {
+    let (pg, _url, db) = common::start_pg().await;
+    let (base, calls, server) = fake_telegram().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let t = Telegram::new(
+        "TOKEN".into(),
+        HashSet::default(),
+        Some(base),
+        Arc::downgrade(&state),
+    );
+    let msg = |text: &str| json!({ "message_id": 5, "chat": { "id": 500, "type": "private" }, "from": { "id": 500, "username": "neo" }, "text": text });
+
+    Arc::clone(&t).handle(msg("hi")).await;
+    Arc::clone(&t).handle(msg("/link")).await;
+    Arc::clone(&t)
+        .handle(
+            json!({ "chat": { "id": -1, "type": "group" }, "from": { "id": 500 }, "text": "x" }),
+        )
+        .await;
+
+    let sent: Vec<String> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == 500)
+        .map(|(_, b)| b["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0], super::inbound::WELCOME);
+    let (code, handle): (String, Option<String>) = sqlx::query_as(
+        "SELECT code, external_handle FROM channel_link_codes WHERE channel_type = 'telegram' AND external_id = '500'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(handle.as_deref(), Some("neo"));
+    assert_eq!(sent[1], super::inbound::link_reply(&code));
+    server.abort();
+    drop(pg);
+}
+
+/// `resolveTarget` for Teams: an owned identity goes to its stored 1:1
+/// conversations (read back from `kv_store`), someone else's 1:1 or a known
+/// group conversation is not allowed, an unseen one is unresolved.
+#[tokio::test]
+async fn teams_targets_resolve_through_stored_conversation_references() {
+    let (pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+         VALUES ($1::uuid, 'teams', 'aad-mine', now())",
+    )
+    .bind(USER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let personal = |user: &str, conv: &str| json!({ "user": { "id": "29:x", "aadObjectId": user }, "conversation": { "id": conv, "conversationType": "personal" } });
+    for (conv, reference) in [
+        ("a:mine", personal("aad-mine", "a:mine")),
+        ("a:theirs", personal("aad-theirs", "a:theirs")),
+        (
+            "19:group@thread.v2",
+            json!({ "conversation": { "id": "19:group@thread.v2", "conversationType": "groupChat" } }),
+        ),
+    ] {
+        sqlx::query("INSERT INTO kv_store (key, value) VALUES ($1, $2)")
+            .bind(format!("teams:convref:{conv}"))
+            .bind(reference.to_string())
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    let check = |id: &'static str| delivery::allowed(&db, USER, "teams", id);
+    assert_eq!(
+        check("aad-mine").await.unwrap(),
+        Ok(vec!["a:mine".to_owned()])
+    );
+    assert_eq!(
+        check("a:mine").await.unwrap(),
+        Ok(vec!["a:mine".to_owned()])
+    );
+    let reason = |r: Result<Vec<String>, (delivery::Reason, String)>| r.unwrap_err().0;
+    assert_eq!(
+        reason(check("a:theirs").await.unwrap()),
+        delivery::Reason::NotAllowed
+    );
+    assert_eq!(
+        reason(check("19:group@thread.v2").await.unwrap()),
+        delivery::Reason::NotAllowed
+    );
+    assert_eq!(
+        reason(check("a:unseen").await.unwrap()),
+        delivery::Reason::Unresolved
+    );
+    sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+         VALUES ($1::uuid, 'teams', 'aad-nochat', now())",
+    )
+    .bind(USER)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        reason(check("aad-nochat").await.unwrap()),
+        delivery::Reason::Unresolved
+    );
+    drop(pg);
+}
+
+/// Group enrolment from inside a Telegram group, end to end: `join`
+/// enrols and announces, a second `join` is a private refusal, a member
+/// takes over from a deactivated owner (mode back to `mention`), the
+/// supergroup move keeps the enrolment, and `leave` removes it — each step
+/// seen at once by the cached lookup.
+#[tokio::test]
+async fn telegram_group_enrolment_takeover_move_and_leave() {
+    use super::group_store;
+
+    const OTHER: &str = "33333333-3333-4333-8333-333333333333";
+    let (pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query(
+        "INSERT INTO users (id, username, email) VALUES ($1::uuid, 'bob', 'b@example.test')",
+    )
+    .bind(OTHER)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+         VALUES ($1::uuid, 'telegram', '43', now())",
+    )
+    .bind(OTHER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let (base, calls, server) = fake_telegram().await;
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let t = Telegram::new(
+        "TOKEN".into(),
+        HashSet::default(),
+        Some(base),
+        Arc::downgrade(&state),
+    );
+    t.set_me(9000, "octi_bot");
+    let say = |from: i64, chat: i64, id: i64, text: &str| {
+        json!({
+            "message_id": id, "chat": { "id": chat, "type": "supergroup", "title": "Crew" },
+            "from": { "id": from, "first_name": "M" }, "text": format!("@octi_bot {text}"),
+            "entities": [{ "type": "mention", "offset": 0, "length": 9 }]
+        })
+    };
+    let texts = |chat: i64| -> Vec<String> {
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == chat)
+            .map(|(_, b)| b["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let owner = || async {
+        group_store::find(&db, "telegram", "-1001")
+            .await
+            .unwrap()
+            .map(|g| (g.owner_user_id, g.mode, g.label))
+    };
+
+    Arc::clone(&t).handle(say(42, -1001, 1, "join")).await;
+    assert_eq!(
+        owner().await,
+        Some((USER.into(), "mention".into(), Some("Crew".into())))
+    );
+    assert!(texts(-1001)[0].starts_with("Octipus joined this channel; *u* enrolled it."));
+    Arc::clone(&t).handle(say(42, -1001, 2, "join")).await;
+    assert_eq!(texts(42), [super::group::ALREADY_YOURS]);
+    // Not addressed: silent.
+    Arc::clone(&t)
+        .handle(json!({ "message_id": 3, "chat": { "id": -1001, "type": "supergroup" }, "from": { "id": 42 }, "text": "hi all" }))
+        .await;
+    assert_eq!(texts(-1001).len(), 1);
+
+    // An active owner keeps it; a deactivated one is taken over.
+    Arc::clone(&t).handle(say(43, -1001, 4, "join")).await;
+    assert_eq!(texts(43), [super::group::Hints::taken("u")]);
+    sqlx::query("UPDATE group_channels SET mode = 'listen'")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1::uuid")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    Arc::clone(&t).handle(say(43, -1001, 5, "join")).await;
+    assert_eq!(
+        owner().await,
+        Some((OTHER.into(), "mention".into(), Some("Crew".into())))
+    );
+    assert!(texts(-1001)[1].starts_with("*bob* took over this channel from *u* (deactivated)."));
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE resource_type = 'group_channel' AND action = 'settings_changed'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(audits, 2);
+
+    // The supergroup move keeps the enrolment.
+    Arc::clone(&t)
+        .handle(json!({ "message_id": 6, "chat": { "id": -1001, "type": "group" }, "migrate_to_chat_id": -1002 }))
+        .await;
+    assert_eq!(owner().await, None);
+    let moved = group_store::find(&db, "telegram", "-1002")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved.owner_user_id, OTHER);
+
+    // `leave` by the owner removes it, announced in the chat.
+    Arc::clone(&t).handle(say(43, -1002, 7, "leave")).await;
+    assert!(
+        group_store::find(&db, "telegram", "-1002")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        texts(-1002),
+        ["Octipus left this channel. I'll stay quiet here until someone types `@octi_bot join`."]
+    );
+    server.abort();
+    drop(pg);
+}

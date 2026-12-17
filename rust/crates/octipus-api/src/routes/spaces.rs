@@ -4,11 +4,8 @@
 //! github-token.ts, the space part of src/security/spend-budgets.ts) and the
 //! role table of src/security/space-access.ts.
 //!
-//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `spaces`; listed in `native-routes.json` since the joint cutover (c9764a53). Requests that need
-//! Node's process stay with Node ([`to_node`]): archive and unarchive
-//! (`freezeSpace` turns live documents read-only through Node's document
-//! hub) and a purge that would run (Node removes the space's directories and
-//! replay buffers). The archive handlers stay for the cutover.
+//! Archive, restore and purge run with the Rust document hub, agent manager
+//! and storage. The remaining delegated requests are tracked by [`to_node`].
 //!
 //! Every function reads the actor's membership from the database and writes
 //! one audit row per change in the change's transaction, like Node. The
@@ -45,6 +42,20 @@ use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
+
+#[path = "space_purge.rs"]
+mod space_purge;
+
+pub(crate) async fn sweep_purged_files(state: &AppState) {
+    if let Err(Refusal::Fail(error)) = async {
+        let sp = Sp::new(state).await?;
+        space_purge::cleanup(&sp).await
+    }
+    .await
+    {
+        tracing::warn!(%error, "Purged space file sweep failed");
+    }
+}
 
 // ── errors ───────────────────────────────────────────────────────────────
 
@@ -399,8 +410,12 @@ impl<'a> Sp<'a> {
         })
     }
 
+    pub(crate) fn settings(&self) -> &crate::pipeline::settings::Settings {
+        &self.settings
+    }
+
     pub(crate) fn setting(&self, key: &str) -> Option<&Value> {
-        self.settings.service.get(key)
+        self.settings().service.get(key)
     }
 
     /// A numeric `spaces.*` setting.
@@ -1105,6 +1120,18 @@ pub(crate) async fn archive(
                 summary["warning"] = json!(warning);
             }
             if changed {
+                if let Some(manager) = crate::agent_host::live_manager(sp.state) {
+                    let _ = manager.stop_workspace(&id, None, None);
+                }
+                let approvals = sp
+                    .state
+                    .approvals
+                    .expire_scope(sp.state, None, Some(&id), "This space was archived.")
+                    .await
+                    .map_err(Refusal::Fail);
+                if let Some(warning) = follow_up("Expire space approvals", approvals) {
+                    summary["warning"] = json!(warning);
+                }
                 crate::collab_host::space_archived(sp.state, &id, true).await;
             }
             Ok(Reply::ok(summary))
@@ -1142,8 +1169,7 @@ pub(crate) async fn unarchive(
     )
 }
 
-/// `DELETE /api/spaces/{id}`: `purgeSpace`'s refusals. A purge that would
-/// run never gets here ([`to_node`] hands it to Node).
+/// `DELETE /api/spaces/{id}`: purge an archived space after its retention period.
 pub(crate) async fn purge(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -1162,14 +1188,14 @@ pub(crate) async fn purge(
                 membership(&mut tx, sp.hosts(), &actor, &id, read).await?,
                 "manage_space",
             )?;
-            let row: Option<(Option<f64>,)> = sqlx::query_as(
-                "SELECT extract(epoch FROM now() - archived_at)::float8 FROM workspaces
+            let row: Option<(String, Option<f64>)> = sqlx::query_as(
+                "SELECT id::text, extract(epoch FROM now() - archived_at)::float8 FROM workspaces
              WHERE id = $1::uuid AND kind = 'shared' FOR UPDATE",
             )
             .bind(&id)
             .fetch_optional(&mut *tx)
             .await?;
-            let Some((archived_for,)) = row else {
+            let Some((id, archived_for)) = row else {
                 return refuse("not_found", "Space not found");
             };
             let Some(seconds) = archived_for else {
@@ -1185,11 +1211,7 @@ pub(crate) async fn purge(
                     ),
                 );
             }
-            // ponytail: the purge itself is Node's until the cutover; to_node
-            // hands these requests over, this answers only a race past it.
-            Err(Refusal::Fail(Failure::internal(
-                "purge reached the dark route; Node owns it",
-            )))
+            Ok(Reply::ok(space_purge::run(&sp, tx, &actor, &id).await?))
         }
         .await,
     )
@@ -1548,65 +1570,153 @@ pub(crate) async fn remove_member(
     Extension(p): Extension<Principal>,
     Path((id, target)): Path<(String, String)>,
 ) -> Result<Reply, Failure> {
-    done(async {
-        let actor = actor(&p)?;
-        let sp = Sp::new(&state).await?;
-        let leaving = target == actor;
-        let mut tx = sp.db.begin().await?;
-        let previous = if leaving {
-            let read = Read { lock: Some("UPDATE"), any_account: false };
-            let Some(m) = membership(&mut tx, sp.hosts(), &actor, &id, read).await? else {
-                return refuse("not_found", "Space not found");
+    done(
+        async {
+            let actor = actor(&p)?;
+            let sp = Sp::new(&state).await?;
+            let leaving = target == actor;
+            let mut tx = sp.db.begin().await?;
+            let previous = if leaving {
+                let read = Read {
+                    lock: Some("UPDATE"),
+                    any_account: false,
+                };
+                let Some(m) = membership(&mut tx, sp.hosts(), &actor, &id, read).await? else {
+                    return refuse("not_found", "Space not found");
+                };
+                m.role
+            } else {
+                authorize(&mut tx, &sp, &actor, &id, "manage_members", true).await?;
+                let read = Read {
+                    lock: Some("UPDATE"),
+                    any_account: true,
+                };
+                let Some(t) = membership(&mut tx, sp.hosts(), &target, &id, read).await? else {
+                    return refuse("not_found", "Member not found");
+                };
+                t.role
             };
-            m.role
-        } else {
-            authorize(&mut tx, &sp, &actor, &id, "manage_members", true).await?;
-            let read = Read { lock: Some("UPDATE"), any_account: true };
-            let Some(t) = membership(&mut tx, sp.hosts(), &target, &id, read).await? else {
-                return refuse("not_found", "Member not found");
+            if previous == "owner" {
+                assert_not_last_owner(&mut tx, &id, &target).await?;
+            }
+            remove_membership_rows(&mut tx, &actor, &id, &target).await?;
+            let mut details = json!({ "previousValue": previous });
+            if leaving {
+                details["left"] = json!(true);
+            }
+            audit(
+                &mut tx,
+                &actor,
+                "space_member_removed",
+                &id,
+                Some(("space_member", &target)),
+                details,
+            )
+            .await?;
+            let sponsor_lost = clear_lost_sponsor(&mut tx, &actor, &id, &target, None).await?;
+            tx.commit().await?;
+            if !leaving {
+                tracing::info!(
+                    workspace_id = id,
+                    user_id = target,
+                    by = actor,
+                    "Space member removed"
+                );
+            }
+            let what = if leaving {
+                "Leaving a space"
+            } else {
+                "Space member removal"
             };
-            t.role
-        };
-        if previous == "owner" {
-            assert_not_last_owner(&mut tx, &id, &target).await?;
+            let mut warnings = after_membership_change(&sp, &id, &target, what).await;
+            if sponsor_lost {
+                warnings.extend(pause_sponsored(&id));
+            }
+            let mut body = json!({ "success": true });
+            if !warnings.is_empty() {
+                body["warning"] = json!(warnings.join("; "));
+            }
+            Ok(Reply::ok(body))
         }
-        sqlx::query("DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
-            .bind(&id)
-            .bind(&target)
-            .execute(&mut *tx)
-            .await?;
-        // `pluginStoreRepository.deleteUserInWorkspace`.
-        sqlx::query("DELETE FROM plugin_store WHERE user_id = $1::uuid AND workspace_id = $2::uuid")
-            .bind(&target)
-            .bind(&id)
-            .execute(&mut *tx)
-            .await?;
-        revoke_invites_by(&mut tx, &actor, &id, &target).await?;
-        let mut details = json!({ "previousValue": previous });
-        if leaving {
-            details["left"] = json!(true);
-        }
-        audit(&mut tx, &actor, "space_member_removed", &id, Some(("space_member", &target)), details).await?;
-        let sponsor_lost = clear_lost_sponsor(&mut tx, &actor, &id, &target, None).await?;
-        tx.commit().await?;
-        if !leaving {
-            tracing::info!(workspace_id = id, user_id = target, by = actor, "Space member removed");
-        }
-        let what = if leaving { "Leaving a space" } else { "Space member removal" };
-        let mut warnings = after_membership_change(&sp, &id, &target, what).await;
-        if sponsor_lost {
-            warnings.extend(pause_sponsored(&id));
-        }
-        let mut body = json!({ "success": true });
-        if !warnings.is_empty() {
-            body["warning"] = json!(warnings.join("; "));
-        }
-        Ok(Reply::ok(body))
-    }
-    .await)
+        .await,
+    )
 }
 
 // ── membership follow-ups (spaces/membership.ts) ─────────────────────────
+
+async fn remove_membership_rows(
+    tx: &mut PgConnection,
+    actor: &str,
+    id: &str,
+    target: &str,
+) -> Out<()> {
+    sqlx::query(
+        "DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(id)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM plugin_store WHERE user_id = $1::uuid AND workspace_id = $2::uuid")
+        .bind(target)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    revoke_invites_by(tx, actor, id, target).await?;
+    Ok(())
+}
+
+/// Remove a remote member after a verified peer leave or an administrator block.
+pub(crate) async fn remove_remote_member(
+    sp: &Sp<'_>,
+    blocked_by: Option<&str>,
+    instance: &str,
+    id: &str,
+    target: &str,
+    handle: &str,
+) -> Out<Vec<String>> {
+    let mut tx = sp.db.begin().await?;
+    let read = Read {
+        lock: Some("UPDATE"),
+        any_account: true,
+    };
+    let Some(member) = membership(&mut tx, sp.hosts(), target, id, read)
+        .await?
+        .filter(|m| m.remote.as_deref() == Some(instance))
+    else {
+        return refuse("not_found", "Space not found");
+    };
+    if member.role == "owner" {
+        assert_not_last_owner(&mut tx, id, target).await?;
+    }
+    remove_membership_rows(&mut tx, target, id, target).await?;
+    let mut details = json!({
+        "previousValue":member.role,"left":blocked_by.is_none(),"instanceId":instance,"memberHandle":handle,
+    });
+    let (actor, action) = if let Some(admin) = blocked_by {
+        details["instanceBlocked"] = json!(true);
+        details["blockedBy"] = json!(admin);
+        (admin, "space_member_removed")
+    } else {
+        (target, "space_left_remote")
+    };
+    audit(
+        &mut tx,
+        actor,
+        action,
+        id,
+        Some(("space_member", target)),
+        details,
+    )
+    .await?;
+    let sponsor_lost = clear_lost_sponsor(&mut tx, target, id, target, None).await?;
+    tx.commit().await?;
+    let mut warnings = after_membership_change(sp, id, target, "Leaving a space").await;
+    if sponsor_lost {
+        warnings.extend(pause_sponsored(id));
+    }
+    Ok(warnings)
+}
 
 /// `settleFollowUp`: a failed step is logged and reported, the change stands.
 fn follow_up(what: &str, result: Out<()>) -> Option<String> {
@@ -1654,16 +1764,34 @@ pub(crate) async fn sync_data_sources(sp: &Sp<'_>, ws: &str, user: &str) -> Out<
 /// `onMembershipChanged` / `onMembershipGranted`, the steps this process can
 /// take: queued jobs, data sources, file leases, the rooms' subscriptions and
 /// presence on the Rust gateway. Returns the warnings of failed steps.
-// ponytail: stopping the member's agents, expiring their approvals and
-// permission requests, live documents, group-channel bindings and other
-// installs act on Node's in-process state until the cutover (c9764a53).
+// ponytail: group-channel bindings and host revocation notices still need the native runtime.
 async fn after_membership_change(sp: &Sp<'_>, ws: &str, user: &str, what: &str) -> Vec<String> {
     let mut failed = vec![];
+    if sp
+        .state
+        .approvals
+        .expire_scope(
+            sp.state,
+            Some(user),
+            Some(ws),
+            "Your access to this space changed.",
+        )
+        .await
+        .is_err()
+    {
+        failed.push("expire approvals");
+    }
     if cancel_queued_jobs(sp.db, ws, Some(user)).await.is_err() {
         failed.push("cancel queued jobs");
     }
     if sync_data_sources(sp, ws, user).await.is_err() {
         failed.push("pause data sources");
+    }
+    if super::channels::group_store::end_bindings_of_former_owner(sp.db, ws, user)
+        .await
+        .is_err()
+    {
+        failed.push("group channels");
     }
     let leases = async {
         let m = membership_of(sp, user, ws).await?;
@@ -2345,7 +2473,7 @@ pub(crate) async fn create_invite(
         let base = sp.public_link_base();
         let url = (!base.is_empty()).then(|| format!("{base}/join/{token}"));
         let federated = match &url {
-            Some(url) if sp.hosts() => federated_invite_url(sp.db, url).await,
+            Some(url) if sp.hosts() => federated_invite_url(&state, url).await,
             _ => None,
         };
         Ok(Reply::status(
@@ -2360,19 +2488,14 @@ pub(crate) async fn create_invite(
 }
 
 /// `federatedInviteUrl`: the link with this install's id in the fragment.
-async fn federated_invite_url(db: &PgPool, url: &str) -> Option<String> {
-    let id: Option<String> =
-        sqlx::query_scalar("SELECT instance_id FROM federation_identity LIMIT 1")
-            .fetch_optional(db)
-            .await
-            .ok()
-            .flatten();
-    if id.is_none() {
-        tracing::error!(
-            "Invite created without its federation part: this install has no federation identity"
-        );
+async fn federated_invite_url(state: &Arc<AppState>, url: &str) -> Option<String> {
+    match crate::federation::instance_id(state).await {
+        Ok(id) => Some(format!("{url}#octipus={id}")),
+        Err(err) => {
+            tracing::error!(%err, "Invite created without a federation fingerprint");
+            None
+        }
     }
-    id.map(|id| format!("{url}#octipus={id}"))
 }
 
 /// `DELETE /api/spaces/{id}/invites/{inviteId}`: `revokeInvite`.
@@ -3222,19 +3345,9 @@ fn path_in_folders(rel: &str, folders: &[String]) -> bool {
 
 // ── hand-over ────────────────────────────────────────────────────────────
 
-/// Whether Node answers a `/api/spaces/**` or `/api/invites/**` request:
-/// a percent escape in the path (Node decodes the parameter), a body that is
-/// not plain JSON, archive and unarchive
-/// (its document hub, unless this front's owns the live documents), a purge
-/// that would run, and the rooms' requests [`super::rooms::to_node`] keeps
-/// with Node.
-pub(crate) async fn to_node(
-    native: &crate::pipeline::Native,
-    method: &Method,
-    rest: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
+/// The remaining handovers for path and body normalization, extension model
+/// funding and room queue actions.
+pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
     if rest.contains('%') {
         return true;
     }
@@ -3243,12 +3356,6 @@ pub(crate) async fn to_node(
         return true;
     }
     match (method, segments.as_slice()) {
-        // Archive and unarchive: `freezeSpace` turns live documents
-        // read-only through the document hub, Node's unless this front's.
-        // ponytail: with this front's hub, Node's running agents in the
-        // space are not stopped (`stopWorkspace`); they move here at c9764a53.
-        (&Method::POST, [_, "archive" | "unarchive"]) => native.space_notes.get().is_none(),
-        (&Method::DELETE, [id]) => purge_would_run(&native.db, id).await,
         // Extension models live in Node's memory (`getExtensionModel`).
         (&Method::PUT, [_, "funding"]) => super::settings::json_body(headers, body)
             .and_then(|b| b.get("sponsorModels").cloned())
@@ -3278,23 +3385,6 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
         ) => segments.first() != Some(&"invites"),
         _ => false,
     }
-}
-
-/// An archived space whose purge delay passed: Node purges it.
-async fn purge_would_run(db: &PgPool, id: &str) -> bool {
-    if !is_uuid(id) {
-        return false;
-    }
-    // A delay setting the front cannot read leaves the decision to Node.
-    let row: Result<Option<bool>, _> = sqlx::query_scalar(
-        "SELECT w.archived_at <= now() - make_interval(days => COALESCE(
-             (SELECT CASE WHEN value ~ '^[0-9]+$' THEN value::int END FROM settings WHERE key = 'spaces.purgeAfterArchiveDays'), 7))
-         FROM workspaces w WHERE w.id = $1::uuid AND w.kind = 'shared'",
-    )
-    .bind(id)
-    .fetch_optional(db)
-    .await;
-    !matches!(row, Ok(None | Some(false)))
 }
 
 #[cfg(test)]

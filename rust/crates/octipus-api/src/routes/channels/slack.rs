@@ -1,0 +1,330 @@
+//! The Slack adapter (src/channels/slack/index.ts): Socket Mode for direct
+//! messages and the `/link` command, `chat.postMessage` (one `mrkdwn`
+//! section) for sends.
+//!
+//! Not ported (row f3d28736): channel (group) messages and reactions,
+//! files in and out, and `sendPrivate`. A channel message is ignored.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message as Ws;
+
+use super::inbound::{self, Inbound};
+use super::registry::{Channel, Outbound};
+use crate::AppState;
+
+const WELCOME: &str =
+    "Welcome! Type `link` to get a link code, then enter it in the web UI to connect your account.";
+
+pub(crate) struct Slack {
+    bot_token: String,
+    app_token: String,
+    base: String,
+    connected: AtomicBool,
+    stopped: AtomicBool,
+    http: reqwest::Client,
+    state: Weak<AppState>,
+}
+
+/// `<@U123>` mentions removed, then trimmed.
+#[expect(clippy::expect_used, reason = "static pattern")]
+fn strip_mentions(text: &str) -> String {
+    static RE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)<@[A-Z0-9]+>").expect("static regex"));
+    RE.replace_all(text, "").trim().to_owned()
+}
+
+impl Slack {
+    pub(crate) fn new(
+        bot_token: String,
+        app_token: String,
+        base: Option<String>,
+        state: Weak<AppState>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            bot_token,
+            app_token,
+            base: base.unwrap_or_else(|| "https://slack.com/api".into()),
+            connected: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
+            state,
+        })
+    }
+
+    async fn api(&self, token: &str, method: &str, body: &Value) -> Result<Value, String> {
+        let v: Value = self
+            .http
+            .post(format!("{}/{method}", self.base))
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        if v.get("ok") == Some(&Value::Bool(true)) {
+            Ok(v)
+        } else {
+            Err(format!(
+                "An API error occurred: {}",
+                v.get("error").and_then(Value::as_str).unwrap_or("unknown")
+            ))
+        }
+    }
+
+    async fn user_name(&self, user: &str) -> String {
+        match self
+            .api(&self.bot_token, "users.info", &json!({ "user": user }))
+            .await
+        {
+            Ok(v) => ["/user/real_name", "/user/name"]
+                .iter()
+                .find_map(|p| {
+                    v.pointer(p)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or(user)
+                .to_owned(),
+            Err(_) => user.to_owned(),
+        }
+    }
+
+    /// `linkReplyText`.
+    async fn link_text(&self, user: &str) -> Result<String, String> {
+        let state = self.state.upgrade().ok_or("shutting down")?;
+        let db = state.db().map_err(|e| e.to_string())?;
+        if inbound::find_user(db, "slack", user)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Ok(inbound::ALREADY_LINKED.into());
+        }
+        let name = self.user_name(user).await;
+        let code = inbound::link_code(db, "slack", user, Some(&name)).await?;
+        Ok(format!(
+            "Your link code: *{code}*\nEnter it at Settings → Channels within 5 minutes."
+        ))
+    }
+
+    async fn say(&self, channel: &str, text: &str, thread: Option<&str>) {
+        let msg = Outbound {
+            content: text.into(),
+            thread_id: thread.map(str::to_owned),
+            reply_to: None,
+        };
+        if let Err(err) = self.send(channel, &msg).await {
+            tracing::warn!(%err, "Slack reply failed");
+        }
+    }
+
+    /// One `message` event of a direct chat (`app.message` + `handleMessage`).
+    async fn message(self: Arc<Self>, ev: Value) {
+        let s = |k: &str| ev.get(k).and_then(Value::as_str).map(str::to_owned);
+        if ev.get("bot_id").is_some() || s("subtype").as_deref() == Some("bot_message") {
+            return;
+        }
+        if s("channel_type").is_some_and(|t| t != "im") {
+            return;
+        }
+        let (Some(user), Some(channel)) = (s("user"), s("channel")) else {
+            return;
+        };
+        let thread = s("thread_ts");
+        let text = strip_mentions(&s("text").unwrap_or_default());
+        if text.eq_ignore_ascii_case("link") {
+            match self.link_text(&user).await {
+                Ok(t) => self.say(&channel, &t, thread.as_deref()).await,
+                Err(err) => tracing::error!(%err, "Slack link code failed"),
+            }
+            return;
+        }
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let Ok(db) = state.db() else {
+            return;
+        };
+        let linked = match inbound::find_user(db, "slack", &user).await {
+            Ok(u) => u,
+            Err(err) => {
+                tracing::error!(%err, "Slack user lookup failed");
+                return;
+            }
+        };
+        let Some(linked) = linked else {
+            tracing::info!(user, "New Slack user - needs linking");
+            self.say(&channel, WELCOME, thread.as_deref()).await;
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let me: Arc<dyn Channel> = self.clone();
+        inbound::route(
+            Arc::clone(&state),
+            me,
+            Inbound {
+                chat: channel,
+                user: linked,
+                text,
+                message_id: s("ts"),
+            },
+        )
+        .await;
+    }
+
+    /// One Socket Mode envelope: the ack to send, then the work.
+    fn envelope(self: &Arc<Self>, frame: &Value) -> Option<Value> {
+        let id = frame.get("envelope_id").and_then(Value::as_str)?.to_owned();
+        let payload = frame.get("payload").cloned().unwrap_or(Value::Null);
+        match frame.get("type").and_then(Value::as_str) {
+            Some("events_api") => {
+                if payload.pointer("/event/type").and_then(Value::as_str) == Some("message") {
+                    let me = Arc::clone(self);
+                    let ev = payload.get("event").cloned().unwrap_or(Value::Null);
+                    tokio::spawn(async move { me.message(ev).await });
+                }
+                Some(json!({ "envelope_id": id }))
+            }
+            Some("slash_commands")
+                if payload.get("command").and_then(Value::as_str) == Some("/link") =>
+            {
+                let me = Arc::clone(self);
+                let user = payload
+                    .get("user_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let url = payload
+                    .get("response_url")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                tokio::spawn(async move {
+                    let text = me.link_text(&user).await.unwrap_or_else(|e| e);
+                    if let Some(url) = url {
+                        let _ = me
+                            .http
+                            .post(url)
+                            .json(&json!({ "text": text, "response_type": "ephemeral" }))
+                            .send()
+                            .await;
+                    }
+                });
+                Some(json!({ "envelope_id": id }))
+            }
+            _ => Some(json!({ "envelope_id": id })),
+        }
+    }
+
+    /// The Socket Mode loop (`app.start()`), reconnecting until [`Channel::stop`].
+    pub(crate) async fn run(self: Arc<Self>) {
+        let mut backoff = Duration::from_secs(1);
+        while !self.stopped.load(Ordering::Acquire) {
+            let url = match self
+                .api(&self.app_token, "apps.connections.open", &json!({}))
+                .await
+            {
+                Ok(v) => v
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                Err(err) => {
+                    tracing::error!(%err, "Slack socket mode connection failed");
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(Duration::from_mins(1));
+                    continue;
+                }
+            };
+            let Ok((mut ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await else {
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_mins(1));
+                continue;
+            };
+            self.connected.store(true, Ordering::Release);
+            tracing::info!("Slack app started in socket mode");
+            backoff = Duration::from_secs(1);
+            while let Some(Ok(frame)) = ws.next().await {
+                if self.stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ws::Text(t) = frame else {
+                    continue;
+                };
+                let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else {
+                    continue;
+                };
+                if v.get("type").and_then(Value::as_str) == Some("disconnect") {
+                    break;
+                }
+                if let Some(ack) = self.envelope(&v)
+                    && ws.send(Ws::text(ack.to_string())).await.is_err()
+                {
+                    break;
+                }
+            }
+            self.connected.store(false, Ordering::Release);
+        }
+    }
+}
+
+#[async_trait]
+impl Channel for Slack {
+    fn kind(&self) -> &'static str {
+        "slack"
+    }
+    fn name(&self) -> &'static str {
+        "Slack"
+    }
+    fn connected(&self) -> bool {
+        self.connected.load(Ordering::Acquire)
+    }
+    async fn webhook(&self, _: &HeaderMap, _: Bytes) -> Response {
+        StatusCode::NOT_FOUND.into_response()
+    }
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
+        let mut body = json!({ "channel": channel_id, "text": msg.content });
+        if !msg.content.is_empty() {
+            body["blocks"] =
+                json!([{ "type": "section", "text": { "type": "mrkdwn", "text": msg.content } }]);
+        }
+        if let Some(t) = msg.thread_id.as_deref().filter(|t| !t.is_empty()) {
+            body["thread_ts"] = json!(t);
+        }
+        let v = self.api(&self.bot_token, "chat.postMessage", &body).await?;
+        Ok(v.get("ts")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mentions_are_stripped() {
+        assert_eq!(strip_mentions(" <@U12AB> link "), "link");
+        assert_eq!(strip_mentions("hi <@u9>there"), "hi there");
+    }
+}

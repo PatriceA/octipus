@@ -1,0 +1,122 @@
+//! The document worker on a real Postgres (Docker, label
+//! `octipus-rust-test=1`, removed on drop): no models configured, so the
+//! document lands in `other`, unsummarised, recorded for index catch-up.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../tests/common/mod.rs"]
+#[allow(clippy::duplicate_mod)]
+mod common;
+
+use std::sync::Arc;
+
+use octipus_core::config::Env;
+use sqlx::PgPool;
+
+use super::drain;
+use crate::AppState;
+use crate::pipeline::Native;
+
+const USER: &str = "33333333-3333-4333-8333-333333333333";
+
+async fn doc(db: &PgPool, path: &str, mime: &str, name: &str) -> (String, String) {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO documents (user_id, filename, original_name, mime_type, size, storage_path)
+         VALUES ($1, $2, $2, $3, 1, $4) RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(name)
+    .bind(mime)
+    .bind(path)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let job: String = sqlx::query_scalar(
+        "INSERT INTO background_jobs (kind, user_id, title, payload)
+         VALUES ('document', $1::uuid, $2, jsonb_build_object('documentId', $3::text)) RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(name)
+    .bind(&id)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    (id, job)
+}
+
+#[tokio::test]
+async fn jobs_finish_and_documents_are_filed_or_failed() {
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, email) VALUES ($1::uuid, 'd', 'd@example.test')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("uncategorized");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let file = inbox.join("note.txt");
+    std::fs::write(&file, "Quarterly figures and a few notes about the budget.").unwrap();
+    let (good, good_job) = doc(&db, file.to_str().unwrap(), "text/plain", "note.txt").await;
+    let missing = inbox.join("gone.txt");
+    let (bad, bad_job) = doc(&db, missing.to_str().unwrap(), "text/plain", "gone.txt").await;
+
+    drain(&state, &db).await.unwrap();
+
+    let (status, category, text, path): (String, Option<String>, Option<String>, String) = sqlx::query_as(
+        "SELECT status::text, category, ocr_text, storage_path FROM documents WHERE id = $1::uuid",
+    )
+    .bind(&good)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let filed = dir.path().join("other").join("note.txt");
+    assert_eq!(status, "completed");
+    assert_eq!(category.as_deref(), Some("other"));
+    assert!(text.unwrap().starts_with("Quarterly figures"));
+    assert_eq!(path, filed.to_str().unwrap());
+    assert!(filed.exists() && !file.exists());
+    let backlog: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM index_backlog WHERE kind = 'document' AND source_id = $1 AND purpose = 'document'",
+    )
+    .bind(&good)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(backlog, 1);
+
+    let job = |id: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+                "SELECT status, result_ref, error FROM background_jobs WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        job(good_job).await,
+        ("done".into(), Some(good.clone()), None)
+    );
+    let (status, _, error) = job(bad_job).await;
+    assert_eq!(status, "error");
+    assert!(
+        error.as_deref().unwrap_or_default().starts_with("Error: "),
+        "{error:?}"
+    );
+    let doc_status: String =
+        sqlx::query_scalar("SELECT status::text FROM documents WHERE id = $1::uuid")
+            .bind(&bad)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(doc_status, "failed");
+    drop(pg);
+}

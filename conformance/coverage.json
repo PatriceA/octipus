@@ -1,14 +1,8 @@
 {
  "http": {
   "total": 797,
-  "covered": 792,
-  "uncovered": [
-   "GET /api/health/browser-bridge",
-   "GET /api/health/features",
-   "GET /api/health/live",
-   "GET /api/health/ready",
-   "GET /api/health/storage"
-  ],
+  "covered": 797,
+  "uncovered": [],
   "coveredItems": [
    "DELETE /api/admin/group-channels/{id}",
    "DELETE /api/admin/notification-destinations/{id}",
@@ -203,10 +197,15 @@
    "GET /api/graph",
    "GET /api/graph/canvas",
    "GET /api/health",
+   "GET /api/health/browser-bridge",
    "GET /api/health/channels",
    "GET /api/health/database",
    "GET /api/health/detailed",
+   "GET /api/health/features",
+   "GET /api/health/live",
    "GET /api/health/models",
+   "GET /api/health/ready",
+   "GET /api/health/storage",
    "GET /api/health/time",
    "GET /api/heartbeat/me",
    "GET /api/hooks",
@@ -1062,7 +1061,7 @@
   },
   "health": {
    "total": 11,
-   "covered": 6
+   "covered": 11
   },
   "heartbeat": {
    "total": 2,

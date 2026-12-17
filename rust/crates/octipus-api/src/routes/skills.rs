@@ -6,12 +6,8 @@
 //! plain JSON exports (`toPortableSkill` in src/skills/markdown.ts) and the
 //! topic-assignment writes.
 //!
-//! Node keeps `POST /skills/reload-mounted` (it reloads Node's snapshot; the
-//! front reloads its own after Node's 200; behind the dark switch `skills`
-//! the front answers it, [`reload_mounted`]), the markdown exports, the
-//! exchange requests [`super::skill_exchange`] leaves to it and the proposal
-//! routes that call a model (approve, merge, consolidate). Create and edit are
-//! native: [`Principal::is_in_person_write`] decides the owner-edit lock.
+//! Mounted skill reload, portable exports, exchange and proposal actions are native.
+//! [`Principal::is_in_person_write`] decides the owner-edit lock.
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
@@ -20,13 +16,14 @@ use axum::http::StatusCode;
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method};
+use axum::extract::{RawQuery, State};
+use axum::http::{Method, header};
+use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use super::notes::{body_object, escapes_ok, rows, utf16_len};
+use super::DecodedParam;
+use super::notes::{body_object, rows, utf16_len};
 use super::notifications::query_map;
-use super::persona::json_body;
 use super::skill_registry::{Snapshot, is_external};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
@@ -48,12 +45,10 @@ const SKILL_JSON: &str = "json_build_object('name', s.name, 'category', s.catego
 pub(crate) const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
     OR s.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = $1::uuid))";
 
-/// Bodies the native handlers parse (skill create and edit, topic toggles,
-/// usage modes, topic assignments). A PATCH path no native route serves
-/// reaches Node with the buffered body.
+/// Bodies the native handlers parse.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     (method == Method::PATCH && rest.starts_with('/'))
-        || (method == Method::POST && is_approve(rest))
+        || (method == Method::POST && proposal_body(rest))
         || (method == Method::POST
             && matches!(
                 rest,
@@ -65,52 +60,10 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
             ))
 }
 
-/// Whether Node answers this request (see the module comment); decided
-/// before the pipeline. Escaped paths, query strings Node could read
-/// differently (bad escapes, repeated keys) and bodies that are not plain
-/// JSON go to Node as well.
-pub(crate) fn to_node(
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') {
-        return true;
-    }
-    if *method == Method::GET {
-        let Some(q) = query else { return false };
-        // skill-proposals.ts reads `include` only; another key is Node's.
-        if rest == "/proposals"
-            && serde_urlencoded::from_str::<Vec<(String, String)>>(q)
-                .unwrap_or_default()
-                .iter()
-                .any(|(k, _)| k != "include")
-        {
-            return true;
-        }
-        if !escapes_ok(q) {
-            return true;
-        }
-        let pairs = serde_urlencoded::from_str::<Vec<(String, String)>>(q).unwrap_or_default();
-        let mut seen = HashSet::new();
-        return pairs
-            .iter()
-            .any(|(k, v)| !seen.insert(k.as_str()) || (k == "format" && v == "markdown"));
-    }
-    // An approval without a body takes the proposal as it stands.
-    if *method == Method::POST && is_approve(rest) && body.is_empty() {
-        return false;
-    }
-    reads_body(method, rest) && json_body(headers, body).is_none()
-}
-
-/// `/proposals/{id}/approve`.
-fn is_approve(rest: &str) -> bool {
+fn proposal_body(rest: &str) -> bool {
     rest.strip_prefix("/proposals/")
-        .and_then(|r| r.strip_suffix("/approve"))
-        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+        .and_then(|path| path.split_once('/'))
+        .is_some_and(|(id, action)| !id.is_empty() && matches!(action, "approve" | "merge"))
 }
 
 /// `toPortableSkill`: optional members only when set.
@@ -189,12 +142,12 @@ async fn by_ids(
     }
 }
 
-/// `GET /api/skills/export?ids&format` (JSON; markdown is Node's).
+/// `GET /api/skills/export?ids&format`.
 pub(crate) async fn export(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     RawQuery(raw): RawQuery,
-) -> Result<Reply, Failure> {
+) -> Result<Response, Failure> {
     let q = query_map(raw.as_deref());
     let rows = match q.get("ids").filter(|v| !v.is_empty()) {
         Some(ids) => {
@@ -215,24 +168,120 @@ pub(crate) async fn export(
             None => skill_rows(&state, "s.is_system", false, None, None).await?,
         },
     };
+    if q.get("format").is_some_and(|format| format == "markdown") {
+        let documents: Vec<String> = rows.iter().map(skill_markdown).collect();
+        return Ok(markdown_download(
+            "skills-export.md",
+            documents.join("\n---\n\n"),
+        ));
+    }
     let skills: Vec<Value> = rows.iter().map(portable).collect();
-    Ok(Reply::ok(json!({ "skills": skills })))
+    Ok(Reply::ok(json!({ "skills": skills })).into_response())
 }
 
-/// `GET /api/skills/{id}/export?format` (JSON; markdown is Node's).
+/// `GET /api/skills/{id}/export?format`.
 pub(crate) async fn export_one(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
-) -> Result<Reply, Failure> {
+    DecodedParam(id): DecodedParam,
+    RawQuery(raw): RawQuery,
+) -> Result<Response, Failure> {
     let rows = by_ids(&state, &principal, &[id]).await?;
-    Ok(match rows.first() {
-        Some(row) => Reply::ok(portable(row)),
-        None => Reply::status(
-            axum::http::StatusCode::NOT_FOUND,
-            json!({ "error": "Skill not found" }),
-        ),
-    })
+    let Some(row) = rows.first() else {
+        return Ok(
+            Reply::status(StatusCode::NOT_FOUND, json!({ "error": "Skill not found" }))
+                .into_response(),
+        );
+    };
+    if query_map(raw.as_deref())
+        .get("format")
+        .is_some_and(|format| format == "markdown")
+    {
+        let name: String = row["name"]
+            .as_str()
+            .unwrap_or_default()
+            .encode_utf16()
+            .map(|code| {
+                u8::try_from(code).map_or('_', |byte| {
+                    if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') {
+                        char::from(byte)
+                    } else {
+                        '_'
+                    }
+                })
+            })
+            .collect();
+        return Ok(markdown_download(
+            &format!("{name}.md"),
+            skill_markdown(row),
+        ));
+    }
+    Ok(Reply::ok(portable(row)).into_response())
+}
+
+fn markdown_download(name: &str, content: String) -> Response {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/markdown; charset=utf-8".to_owned(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        content,
+    )
+        .into_response()
+}
+
+fn skill_markdown(skill: &Value) -> String {
+    let name = skill["name"].as_str().unwrap_or_default();
+    let category = skill["category"].as_str().unwrap_or("general");
+    let description = skill["description"].as_str().unwrap_or_default();
+    let mut document =
+        format!("---\nname: {name}\ncategory: {category}\ndescription: {description}\n---\n");
+    if let Some(content) = skill["content"]
+        .as_str()
+        .map(js_trim)
+        .filter(|content| !content.is_empty())
+    {
+        document.push('\n');
+        document.push_str(content);
+        document.push('\n');
+        return document;
+    }
+    for (field, heading) in [
+        ("principles", "Principles"),
+        ("bestPractices", "Best Practices"),
+        ("antiPatterns", "Anti-Patterns"),
+        ("frameworks", "Frameworks"),
+    ] {
+        let Some(items) = skill[field].as_array().filter(|items| !items.is_empty()) else {
+            continue;
+        };
+        document.push_str("\n## ");
+        document.push_str(heading);
+        document.push('\n');
+        if field == "frameworks" {
+            document.push_str(
+                &items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            document.push('\n');
+        } else {
+            for item in items.iter().filter_map(Value::as_str) {
+                document.push_str("- ");
+                document.push_str(item);
+                document.push('\n');
+            }
+        }
+    }
+    document
 }
 
 /// `t.Object({ isActive: t.Optional(t.Boolean()) })` / required for bulk.
@@ -274,7 +323,7 @@ pub(crate) async fn reload_mounted(
 pub(crate) async fn topic_update(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
@@ -301,7 +350,7 @@ pub(crate) async fn topic_update(
 pub(crate) async fn topic_bulk(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(skill_id): Path<String>,
+    DecodedParam(skill_id): DecodedParam,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
@@ -329,7 +378,7 @@ pub(crate) async fn topic_bulk(
 pub(crate) async fn topic_delete(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     admin_or_reply!(principal);
     let deleted: Option<i32> =
@@ -562,7 +611,7 @@ pub(crate) async fn list(
 pub(crate) async fn one(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     let snap = snapshot(&state).await?;
     let user = principal.user.as_ref().map(|u| u.id.as_str());
@@ -1062,7 +1111,7 @@ pub(crate) async fn create_skill(
 pub(crate) async fn update_skill(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
@@ -1158,7 +1207,7 @@ pub(crate) async fn update_skill(
 pub(crate) async fn delete_skill(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     let Some(user) = principal.user.as_ref() else {
         return Ok(not_authenticated());
@@ -1324,58 +1373,6 @@ pub(crate) async fn assign_topic(
 mod tests {
     use super::*;
 
-    fn json_headers() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(
-            axum::http::header::CONTENT_TYPE,
-            "application/json".parse().unwrap(),
-        );
-        h
-    }
-
-    #[test]
-    fn hands_markdown_repeated_keys_escapes_and_mounted_bulk_to_node() {
-        let h = json_headers();
-        let get = |rest: &str, q: Option<&str>| to_node(&Method::GET, rest, q, &h, b"");
-        assert!(!get("/export", None));
-        // The bundle export is native (skill_exchange); a repeated key is still Node's.
-        assert!(!get("/exchange/export", Some("ids=a")));
-        assert!(get("/exchange/export", Some("ids=a&ids=b")));
-        assert!(!get("/export", Some("format=json&ids=a,b")));
-        assert!(get("/export", Some("format=markdown")));
-        assert!(get("/x/export", Some("format=markdown")));
-        assert!(get("/export", Some("ids=a&ids=b")));
-        assert!(get("/export", Some("ids=%zz")));
-        assert!(get("/a%20b/export", None));
-        let patch = |rest: &str, body: &[u8]| to_node(&Method::PATCH, rest, None, &h, body);
-        assert!(!patch("/topics/x", b"{}"));
-        assert!(patch("/topics/x", b"not json"));
-        assert!(!patch("/topics/bulk/conf-skill", br#"{"isActive":true}"#));
-        assert!(!patch("/topics/bulk/external:a:b", br#"{"isActive":true}"#));
-        assert!(!get("/proposals", None));
-        assert!(!get("/proposals", Some("include=candidates")));
-        assert!(get("/proposals", Some("include=candidates&x=1")));
-        assert!(get("/proposals", Some("include=a&include=b")));
-        assert!(!get("/usage", Some("sessionId=x")));
-        assert!(patch("/usage", b"nope"));
-        assert!(to_node(&Method::POST, "/topics", None, &h, b"nope"));
-        assert!(!to_node(&Method::POST, "/topics", None, &h, b"{}"));
-        assert!(to_node(
-            &Method::PATCH,
-            "/topics/x",
-            None,
-            &HeaderMap::new(),
-            b"{}"
-        ));
-        assert!(!to_node(
-            &Method::DELETE,
-            "/topics/x",
-            None,
-            &HeaderMap::new(),
-            b""
-        ));
-    }
-
     #[test]
     fn portable_skill_drops_unset_members() {
         let row = json!({ "name": "N", "category": "c", "description": "d", "content": " \n",
@@ -1406,36 +1403,6 @@ mod tests {
         assert!(is_active(&obj(json!({ "isActive": "no" })), false).is_err());
         assert!(is_active(&obj(json!({})), true).is_err());
         assert!(is_active(&obj(json!({ "isActive": 1 })), true).is_err());
-    }
-
-    #[test]
-    fn export_query_handover_decodes_keys_and_values_before_matching() {
-        let headers = json_headers();
-        for query in [
-            "format=mark%64own",
-            "for%6Dat=markdown",
-            "ids=a&%69ds=b",
-            "x=one&x=two",
-            "ids=%",
-            "ids=%0",
-        ] {
-            assert!(
-                to_node(&Method::GET, "/export", Some(query), &headers, b""),
-                "{query}"
-            );
-        }
-        for query in [
-            "",
-            "ids=",
-            "ids=a%2Cb",
-            "format=Markdown",
-            "format=json&ids=a",
-        ] {
-            assert!(
-                !to_node(&Method::GET, "/export", Some(query), &headers, b""),
-                "{query}"
-            );
-        }
     }
 
     #[test]

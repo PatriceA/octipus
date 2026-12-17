@@ -332,72 +332,6 @@ impl Knowledge {
         Ok(fs)
     }
 
-    /// `FileIndexer.indexFile(agentKnowledgeOwner(context), path, 'document')`:
-    /// the chunks stored (0 for a blank file).
-    async fn index_one(
-        &self,
-        indexer: &FileIndexer,
-        owner: &octipus_rag::KnowledgeOwner,
-        path: &str,
-    ) -> Result<usize, String> {
-        if octipus_rag::is_code_file(path) {
-            return Err(octipus_rag::Error::CodeFileNotIndexable(path.to_owned()).to_string());
-        }
-        let content = match std::fs::read(path) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(format!("File not found: {path}"));
-            }
-            // Node's `readFile` messages: a glob also yields matching directories.
-            Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => {
-                return Err(format!(
-                    "EISDIR: illegal operation on a directory, read '{path}'"
-                ));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                return Err(format!("EACCES: permission denied, open '{path}'"));
-            }
-            Err(e) => return Err(e.to_string()),
-        };
-        if content.trim().is_empty() {
-            return Ok(0);
-        }
-        octipus_rag::delete_by_source(&self.db, owner, "document", path)
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut metadata = Map::new();
-        metadata.insert("filePath".into(), json!(path));
-        if let Some(language) = detect_language(path) {
-            metadata.insert("language".into(), json!(language));
-        }
-        let embed = Arc::clone(&indexer.embed);
-        let stored = octipus_rag::index_text(
-            &self.db,
-            &octipus_rag::IndexRequest {
-                owner,
-                purpose: "document",
-                source_id: path,
-                content: &content,
-                metadata: Some(&metadata),
-                document_id: None,
-                repo_id: None,
-            },
-            &indexer.model,
-            move |texts| embed(texts),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        let chunks = stored.ids.len();
-        if let Some(summarize) = indexer.summarize.clone() {
-            // Node starts the abstracts in the background and does not wait.
-            let db = self.db.clone();
-            tokio::spawn(async move {
-                octipus_rag::generate_abstracts(&db, &stored, |text| summarize(text)).await;
-            });
-        }
-        Ok(chunks)
-    }
-
     async fn index_file(
         &self,
         indexer: &FileIndexer,
@@ -411,8 +345,7 @@ impl Knowledge {
             return Ok(json!({ "indexed": false, "error": octipus_rag::CODE_NOT_INDEXED_MESSAGE }));
         }
         let owner = agent_owner(ctx)?;
-        let chunks = self
-            .index_one(indexer, &owner, &safe)
+        let chunks = index_file_at(&self.db, indexer, &owner, &safe)
             .await
             .map_err(ToolError::Failed)?;
         Ok(json!({ "indexed": true, "chunks": chunks, "path": safe }))
@@ -433,37 +366,7 @@ impl Knowledge {
         let path = js_string(args.get("path").unwrap_or(&Value::Null));
         let dir = outside_refusal(&fs, &path)?;
         let owner = agent_owner(ctx)?;
-        let (mut indexed_files, mut chunks, mut errors) = (0_usize, 0_usize, Vec::<String>::new());
-        for pattern in &patterns {
-            for file in glob_files(std::path::Path::new(&dir), pattern) {
-                // The per-file check closes the symlink-leaf gap (a link inside to a file outside).
-                if fs.resolve(&file).is_err() {
-                    tracing::warn!(
-                        path = file,
-                        dir,
-                        "Skipped indexing file that resolves outside the workspace"
-                    );
-                    errors.push(format!(
-                        "{file}: skipped — resolves outside the allowed workspace"
-                    ));
-                    continue;
-                }
-                if octipus_rag::is_code_file(&file) {
-                    continue;
-                }
-                match self.index_one(indexer, &owner, &file).await {
-                    Ok(n) => {
-                        indexed_files += 1;
-                        chunks += n;
-                    }
-                    Err(message) => {
-                        tracing::error!(path = file, %message, "Failed to index file");
-                        errors.push(format!("{file}: {message}"));
-                    }
-                }
-            }
-        }
-        Ok(json!({ "filesIndexed": indexed_files, "chunksStored": chunks, "errors": errors }))
+        Ok(index_directory_at(&self.db, indexer, &owner, &fs, &dir, &patterns).await)
     }
 
     /// `agentKnowledgeScope(context)`: the space's knowledge in a space (a
@@ -1031,6 +934,120 @@ fn resolve_repo(repos: &[VisibleRepo], reference: &str) -> Result<Option<String>
 }
 
 /// `resolveInWorkspace`.
+/// `FileIndexer.indexFile(owner, path, 'document')`: the chunks stored
+/// (0 for a blank file).
+///
+/// # Errors
+/// Node's message: a code file, a missing or unreadable file, a failed embedding.
+pub async fn index_file_at(
+    db: &PgPool,
+    indexer: &FileIndexer,
+    owner: &octipus_rag::KnowledgeOwner,
+    path: &str,
+) -> Result<usize, String> {
+    if octipus_rag::is_code_file(path) {
+        return Err(octipus_rag::Error::CodeFileNotIndexable(path.to_owned()).to_string());
+    }
+    let content = match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("File not found: {path}"));
+        }
+        // Node's `readFile` messages: a glob also yields matching directories.
+        Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => {
+            return Err(format!(
+                "EISDIR: illegal operation on a directory, read '{path}'"
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(format!("EACCES: permission denied, open '{path}'"));
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    if content.trim().is_empty() {
+        return Ok(0);
+    }
+    octipus_rag::delete_by_source(db, owner, "document", path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut metadata = Map::new();
+    metadata.insert("filePath".into(), json!(path));
+    if let Some(language) = detect_language(path) {
+        metadata.insert("language".into(), json!(language));
+    }
+    let embed = Arc::clone(&indexer.embed);
+    let stored = octipus_rag::index_text(
+        db,
+        &octipus_rag::IndexRequest {
+            owner,
+            purpose: "document",
+            source_id: path,
+            content: &content,
+            metadata: Some(&metadata),
+            document_id: None,
+            repo_id: None,
+        },
+        &indexer.model,
+        move |texts| embed(texts),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let chunks = stored.ids.len();
+    if let Some(summarize) = indexer.summarize.clone() {
+        // Node starts the abstracts in the background and does not wait.
+        let db = db.clone();
+        tokio::spawn(async move {
+            octipus_rag::generate_abstracts(&db, &stored, |text| summarize(text)).await;
+        });
+    }
+    Ok(chunks)
+}
+
+/// `FileIndexer.indexDirectory(owner, dir, patterns, { isAllowed })`: each
+/// file a pattern globs under `dir` that `fs` still reaches (a symlinked
+/// leaf pointing out is skipped) and is no code file, indexed as a
+/// document; `{ filesIndexed, chunksStored, errors }`.
+pub async fn index_directory_at(
+    db: &PgPool,
+    indexer: &FileIndexer,
+    owner: &octipus_rag::KnowledgeOwner,
+    fs: &WorkspaceFs,
+    dir: &str,
+    patterns: &[String],
+) -> Value {
+    let (mut indexed_files, mut chunks, mut errors) = (0_usize, 0_usize, Vec::<String>::new());
+    for pattern in patterns {
+        for file in glob_files(std::path::Path::new(dir), pattern) {
+            // The per-file check closes the symlink-leaf gap (a link inside to a file outside).
+            if fs.resolve(&file).is_err() {
+                tracing::warn!(
+                    path = file,
+                    dir,
+                    "Skipped indexing file that resolves outside the workspace"
+                );
+                errors.push(format!(
+                    "{file}: skipped — resolves outside the allowed workspace"
+                ));
+                continue;
+            }
+            if octipus_rag::is_code_file(&file) {
+                continue;
+            }
+            match index_file_at(db, indexer, owner, &file).await {
+                Ok(n) => {
+                    indexed_files += 1;
+                    chunks += n;
+                }
+                Err(message) => {
+                    tracing::error!(path = file, %message, "Failed to index file");
+                    errors.push(format!("{file}: {message}"));
+                }
+            }
+        }
+    }
+    json!({ "filesIndexed": indexed_files, "chunksStored": chunks, "errors": errors })
+}
+
 fn outside_refusal(fs: &WorkspaceFs, path: &str) -> Result<String, ToolError> {
     fs.resolve(path).map_err(|_| {
         ToolError::Failed(format!(

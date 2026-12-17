@@ -16,6 +16,7 @@
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
 mod agent_host;
+mod approvals;
 pub mod collab_host;
 pub mod cron;
 pub mod data_host;
@@ -41,6 +42,8 @@ pub mod task_queue;
 pub mod task_wakeups;
 #[doc(hidden)]
 pub mod turn_tools;
+pub use routes::evaluations::reports::runs::cli::main as eval_cli;
+pub use routes::logs::LogSink;
 /// The pipeline walker's environment autonomy, for its production effects.
 pub use routes::sessions::pipeline_autonomy;
 pub use routes::tasks::tool::Tasks;
@@ -48,7 +51,7 @@ mod web;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -118,6 +121,8 @@ pub struct Metrics {
     requests: IntCounterVec,
     duration: HistogramVec,
     upstream_errors: IntCounterVec,
+    /// Node's `PROCESS_START`, for `octipus_process_uptime_seconds`.
+    started: std::time::Instant,
 }
 
 impl Metrics {
@@ -153,6 +158,7 @@ impl Metrics {
             requests,
             duration,
             upstream_errors,
+            started: std::time::Instant::now(),
         })
     }
 
@@ -172,6 +178,8 @@ pub struct AppState {
     upstream: proxy::Upstream,
     web_dist: Option<PathBuf>,
     native: Option<pipeline::Native>,
+    /// The process environment, read where no [`pipeline::Native`] carries it.
+    env: octipus_core::config::Env,
     /// The cutover route groups this front serves
     /// ([`gateway::CUTOVER_GROUPS`] unless a test narrows them).
     dark_groups: Vec<String>,
@@ -179,8 +187,12 @@ pub struct AppState {
     gateway: std::sync::OnceLock<Arc<gateway::Gateway>>,
     /// The gateway's c2s handler, installed with the gateway.
     dispatcher: std::sync::OnceLock<Arc<gateway::handlers::Dispatcher>>,
+    /// Shared outbound peer links for REST and gateway requests.
+    federation_visitor: std::sync::OnceLock<Arc<federation::Visitor>>,
+    federation_host: Arc<federation::host_links::HostLinks>,
     /// The agent runtime of the dark `chat` and `agents` groups.
     agents: std::sync::OnceLock<Arc<agent_host::AgentHost>>,
+    approvals: approvals::Manager,
     bridge: Arc<gateway::BrowserBridge>,
     /// The embedded cluster's scratch database, where `csv_query` runs
     /// (never the application database).
@@ -206,13 +218,17 @@ impl AppState {
             upstream: proxy::Upstream::new(upstream)?,
             web_dist,
             native: None,
+            env: octipus_core::config::Env::new(),
             dark_groups: gateway::CUTOVER_GROUPS
                 .iter()
                 .map(|g| (*g).to_owned())
                 .collect(),
             gateway: std::sync::OnceLock::new(),
             dispatcher: std::sync::OnceLock::new(),
+            federation_visitor: std::sync::OnceLock::new(),
+            federation_host: Arc::default(),
             agents: std::sync::OnceLock::new(),
+            approvals: approvals::Manager::default(),
             bridge: Arc::default(),
             scratch_dsn: None,
             plugin_runtime: tokio::sync::OnceCell::new(),
@@ -260,6 +276,11 @@ impl AppState {
         self.dispatcher.get()
     }
 
+    pub(crate) fn federation_visitor(self: &Arc<Self>) -> &Arc<federation::Visitor> {
+        self.federation_visitor
+            .get_or_init(|| federation::Visitor::new(Arc::downgrade(self)))
+    }
+
     /// The browser extension bridge of `/ws/browser-bridge`.
     #[must_use]
     pub fn browser_bridge(&self) -> &Arc<gateway::BrowserBridge> {
@@ -276,6 +297,18 @@ impl AppState {
     pub fn with_native(mut self, native: pipeline::Native) -> Self {
         self.native = Some(native);
         self
+    }
+
+    /// The process environment (`CORS_ORIGINS`, `PUBLIC_URL`, ...) for a
+    /// front without a database.
+    #[must_use]
+    pub fn with_env(mut self, env: octipus_core::config::Env) -> Self {
+        self.env = env;
+        self
+    }
+
+    pub(crate) fn env(&self) -> &octipus_core::config::Env {
+        &self.env
     }
 
     /// The database of native routes (only reached behind the pipeline,
@@ -588,6 +621,10 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             delete(routes::tasks::unlink_note),
         ),
         (
+            route("GET", "/api/tasks/role-agents"),
+            get(routes::tasks::list_role_agents),
+        ),
+        (
             route("PUT", "/api/tasks/role-agents"),
             put(routes::tasks::role_agents),
         ),
@@ -629,6 +666,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let devices = Some("devices");
     let permissions = Some("permissions");
     let auth = Some("auth");
+    let calendar = Some("calendar");
     let spend_budgets = Some("spend-budgets");
     let protection = Some("protection");
     let graph = Some("graph");
@@ -639,9 +677,98 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let contacts = Some("contacts");
     let records = Some("records");
     let plugins = Some("plugins");
+    // The health ops served here (coverage sub-groups); `/detailed` and
+    // `/models` wait on the provider health checker.
+    let health = |path: &'static str| match path {
+        "/api/health" => Some("health:/api/health"),
+        "/api/health/live" => Some("health:/api/health/live"),
+        "/api/health/ready" => Some("health:/api/health/ready"),
+        "/api/health/database" => Some("health:/api/health/database"),
+        "/api/health/storage" => Some("health:/api/health/storage"),
+        "/api/health/time" => Some("health:/api/health/time"),
+        "/api/health/browser-bridge" => Some("health:/api/health/browser-bridge"),
+        "/api/health/channels" => Some("health:/api/health/channels"),
+        _ => Some("health:/api/health/features"),
+    };
     vec![
         (route("GET", "/health", None), get(native::health)),
+        (
+            route("GET", "/api/health", health("/api/health")),
+            get(routes::health::basic),
+        ),
+        // Elysia's `/health` prefix with route `/` also answers the trailing slash.
+        (
+            route("GET", "/api/health/", health("/api/health")),
+            get(routes::health::basic),
+        ),
+        (
+            route("GET", "/api/health/live", health("/api/health/live")),
+            get(routes::health::live),
+        ),
+        (
+            route("GET", "/api/health/ready", health("/api/health/ready")),
+            get(routes::health::ready),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/database",
+                health("/api/health/database"),
+            ),
+            get(routes::health::database),
+        ),
+        (
+            route("GET", "/api/health/storage", health("/api/health/storage")),
+            get(routes::health::storage),
+        ),
+        (
+            route("GET", "/api/health/time", health("/api/health/time")),
+            get(routes::health::time),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/browser-bridge",
+                health("/api/health/browser-bridge"),
+            ),
+            get(routes::health::browser_bridge),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/features",
+                health("/api/health/features"),
+            ),
+            get(routes::health::features),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/channels",
+                health("/api/health/channels"),
+            ),
+            get(routes::health::channels),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/channels/",
+                health("/api/health/channels"),
+            ),
+            get(routes::health::channels),
+        ),
         (route("GET", "/metrics", None), get(native::metrics)),
+        // Node's `/api/metrics` (and Elysia's trailing slash): the same token
+        // gate on the app's `METRICS_TOKEN`; the exposition is this process's
+        // registry, not prom-client's.
+        (
+            route("GET", "/api/metrics", Some("metrics")),
+            get(native::api_metrics),
+        ),
+        (
+            route("GET", "/api/metrics/", Some("metrics")),
+            get(native::api_metrics),
+        ),
         (
             route("GET", "/api/notifications", notifications),
             get(routes::notifications::list),
@@ -667,6 +794,18 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("DELETE", "/api/context-hooks/{id}", context_hooks),
             delete(routes::context_hooks::delete),
+        ),
+        (
+            route("GET", "/api/context-hooks/stats", context_hooks),
+            get(routes::context_hooks::statistics::get),
+        ),
+        (
+            route("POST", "/api/context-hooks/eval", context_hooks),
+            post(routes::context_hooks::evaluation::evaluate),
+        ),
+        (
+            route("POST", "/api/context-hooks/eval/sweep", context_hooks),
+            post(routes::context_hooks::evaluation::sweep),
         ),
         (
             route("GET", "/api/evaluations/conformance/runs", evaluations),
@@ -756,6 +895,18 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("DELETE", "/api/contacts/{id}", contacts),
             delete(routes::contacts::delete),
+        ),
+        (
+            route("POST", "/api/cases/{id}/follow-ups", cases),
+            post(routes::cases::follow_up),
+        ),
+        (
+            route("GET", "/api/forms/{token}", records),
+            get(routes::records::public_form),
+        ),
+        (
+            route("POST", "/api/forms/{token}", records),
+            post(routes::records::submit_form),
         ),
         (
             route("GET", "/api/record-types", records),
@@ -852,6 +1003,162 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/auth/oauth/{provider}/status", auth),
             get(routes::oauth_rest::status),
+        ),
+        (
+            route("GET", "/api/auth/oauth/{provider}/callback", auth),
+            get(routes::oauth_rest::callback),
+        ),
+        (
+            route("GET", "/api/auth/oauth/{provider}/accounts", auth),
+            get(routes::oauth_rest::accounts_list),
+        ),
+        (
+            route("POST", "/api/auth/oauth/{provider}/accounts/default", auth),
+            post(routes::oauth_rest::accounts_default),
+        ),
+        (
+            route("POST", "/api/auth/oauth/{provider}/disconnect", auth),
+            post(routes::oauth_rest::disconnect),
+        ),
+        (
+            route("GET", "/api/calendar/calendars", calendar),
+            get(routes::calendar::calendars),
+        ),
+        (
+            route("PUT", "/api/calendar/preferences", calendar),
+            put(routes::calendar::put_preferences),
+        ),
+        (
+            route("GET", "/api/calendar/events", calendar),
+            get(routes::calendar::events),
+        ),
+        (
+            route("POST", "/api/calendar/events", calendar),
+            post(routes::calendar::create),
+        ),
+        (
+            route("PATCH", "/api/calendar/events/{id}", calendar),
+            patch(routes::calendar::update),
+        ),
+        (
+            route("DELETE", "/api/calendar/events/{id}", calendar),
+            delete(routes::calendar::remove),
+        ),
+        (
+            route("GET", "/api/calendar/events/{id}/details", calendar),
+            get(routes::calendar::details),
+        ),
+        (
+            route("POST", "/api/calendar/freebusy", calendar),
+            post(routes::calendar::freebusy),
+        ),
+        (
+            route("POST", "/api/calendar/events/{id}/respond", calendar),
+            post(routes::calendar::respond),
+        ),
+        (
+            route("GET", "/api/digest/away", Some("digest")),
+            get(routes::digest::away),
+        ),
+        (
+            route("GET", "/api/heartbeat/me", Some("heartbeat")),
+            get(routes::heartbeat::get_me),
+        ),
+        (
+            route("PUT", "/api/heartbeat/me", Some("heartbeat")),
+            put(routes::heartbeat::put_me),
+        ),
+        (
+            route("GET", "/api/search", Some("search")),
+            get(routes::search::search),
+        ),
+        (
+            route("GET", "/api/backups", Some("backups")),
+            get(routes::backups::overview),
+        ),
+        (
+            route("POST", "/api/backups/run", Some("backups")),
+            post(routes::backups::run),
+        ),
+        (
+            route("POST", "/api/backups/{id}/verify", Some("backups")),
+            post(routes::backups::verify),
+        ),
+        (
+            route("GET", "/api/logs/recent", Some("logs")),
+            get(routes::logs::get_recent),
+        ),
+        (
+            route("GET", "/api/logs/stats", Some("logs")),
+            get(routes::logs::get_stats),
+        ),
+        (
+            route("GET", "/api/logs/stream", Some("logs")),
+            get(routes::logs::stream),
+        ),
+        (
+            route("GET", "/api/mcp/servers", Some("mcp")),
+            get(routes::mcp::list),
+        ),
+        (
+            route("POST", "/api/mcp/servers", Some("mcp")),
+            post(routes::mcp::add),
+        ),
+        (
+            route("DELETE", "/api/mcp/servers/{id}", Some("mcp")),
+            delete(routes::mcp::delete),
+        ),
+        (
+            route("GET", "/api/mcp/servers/{id}/config", Some("mcp")),
+            get(routes::mcp::get_config),
+        ),
+        (
+            route("PUT", "/api/mcp/servers/{id}/config", Some("mcp")),
+            put(routes::mcp::put_config),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/connect", Some("mcp")),
+            post(routes::mcp::connect),
+        ),
+        (
+            route("PUT", "/api/mcp/servers/{id}/description", Some("mcp")),
+            put(routes::mcp::put_description),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/disconnect", Some("mcp")),
+            post(routes::mcp::disconnect),
+        ),
+        (
+            route("PUT", "/api/mcp/servers/{id}/exposure", Some("mcp")),
+            put(routes::mcp::put_exposure),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/toggle", Some("mcp")),
+            post(routes::mcp::toggle),
+        ),
+        (
+            route("GET", "/api/mcp/servers/{id}/tools", Some("mcp")),
+            get(routes::mcp::server_tools),
+        ),
+        (
+            route(
+                "PUT",
+                "/api/mcp/servers/{id}/tools/{tool}/exposure",
+                Some("mcp"),
+            ),
+            put(routes::mcp::put_tool_exposure),
+        ),
+        (
+            route("GET", "/api/mcp/tools", Some("mcp")),
+            get(routes::mcp::tools),
+        ),
+        (
+            route("GET", "/api/mcp/circuit", Some("mcp")),
+            get(routes::mcp::circuit),
+        ),
+        (
+            route("POST", "/api/mcp/circuit/{serverId}/reset", Some("mcp")),
+            post(routes::mcp::circuit_reset),
         ),
         (
             route("POST", "/api/auth/passkey/register/options", auth),
@@ -960,6 +1267,11 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("PUT", "/api/devices/push-token", devices),
             put(routes::devices::put_push_token),
+        ),
+        // Node's `/:sessionId` route takes `DELETE /api/devices/push-token`.
+        (
+            route("DELETE", "/api/devices/push-token", devices),
+            delete(routes::devices::revoke_push_token_path),
         ),
         (
             route("DELETE", "/api/devices/push-token/{token}", devices),
@@ -1283,6 +1595,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::notes_write::restore),
         ),
         (
+            route("POST", "/api/notes/{id}/todos", notes),
+            post(routes::tasks::todos_from_note),
+        ),
+        (
             route("GET", "/api/notes/{id}/suggestions", notes),
             get(routes::notes_write::suggestions),
         ),
@@ -1388,6 +1704,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::skill_proposals::approve_route),
         ),
         (
+            route("POST", "/api/skills/proposals/{id}/merge", skills),
+            post(routes::skill_proposals::merge_route),
+        ),
+        (
+            route("POST", "/api/skills/proposals/consolidate", skills),
+            post(routes::skill_proposals::consolidate_route),
+        ),
+        (
             route("POST", "/api/skills/proposals/{id}/reject", skills),
             post(routes::skill_proposals::reject_route),
         ),
@@ -1476,12 +1800,24 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::knowledge::search),
         ),
         (
+            route("POST", "/api/knowledge/index", knowledge),
+            post(routes::knowledge::index),
+        ),
+        (
             route("GET", "/api/knowledge/cleanup-history", knowledge),
             get(routes::knowledge::cleanup_history),
         ),
         (
+            route("POST", "/api/knowledge/cleanup", knowledge),
+            post(routes::knowledge::cleanup),
+        ),
+        (
             route("GET", "/api/knowledge/{id}", knowledge),
             get(routes::knowledge::read),
+        ),
+        (
+            route("DELETE", "/api/knowledge/{id}", knowledge),
+            delete(routes::knowledge::delete_entry),
         ),
         (
             route("GET", "/api/admin/audit", audit),
@@ -1505,12 +1841,24 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::vault::rotate),
         ),
         (
-            route("POST", "/api/tools/filesystem/tools/{name}/execute", tools),
-            post(routes::tools::execute),
+            route("PUT", "/api/vault/{id}/login", vault),
+            put(routes::vault::save_login_route),
         ),
         (
-            route("POST", "/api/tools/shell/tools/{name}/execute", tools),
-            post(routes::tools::execute_shell),
+            route("PUT", "/api/vault/{id}/api-connection", vault),
+            put(routes::vault::api_connection),
+        ),
+        (
+            route("POST", "/api/vault/{id}/api-certificate", vault),
+            post(routes::vault::api_certificate),
+        ),
+        (
+            route(
+                "POST",
+                "/api/tools/{toolId}/tools/{toolName}/execute",
+                tools,
+            ),
+            post(routes::tools::execute),
         ),
         (
             route("GET", "/api/memory", memory),
@@ -1551,6 +1899,27 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     .chain(routes::plugin_market::mount())
     .chain(routes::plugin_pages::mount())
     .chain(routes::plugin_host::mount())
+    .chain(routes::modules::mount())
+    .chain(routes::capabilities::mount())
+    .chain(routes::local_engine::mount())
+    .chain(routes::onboarding::mount())
+    .chain(routes::models::mount())
+    .chain(routes::health_checker::mount())
+    .chain(routes::channels::mount())
+    .chain(routes::documents::mount())
+    .chain(routes::scan_folders::mount())
+    .chain(routes::media::mount())
+    .chain(routes::mail::mount())
+    .chain(routes::email::mount())
+    .chain(routes::code_index::mount())
+    .chain(routes::evaluations::reports::mount())
+    .chain(routes::evaluations::jobs::mount())
+    .chain(routes::openai_compat::mount())
+    .chain(routes::recurring_tasks::hooks::mount())
+    .chain(routes::recurring_tasks::hooks::webhooks::mount())
+    .chain(routes::recurring_tasks::hook_history::mount())
+    .chain(federation::admin::mount())
+    .chain(federation::remote_spaces::mount())
     .collect()
 }
 
@@ -1658,7 +2027,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     {
         let _ = native.space_notes.set(());
     }
-    let mut dark = Router::new();
+    let mut dark = Router::new().route("/federation", get(federation::link::host_socket::socket));
     if dark_gateway {
         dark = dark.route("/gateway", get(gateway::gateway_socket));
     }
@@ -1676,11 +2045,16 @@ pub fn router(state: Arc<AppState>) -> Router {
                 (state.clone(), true),
                 pipeline::node_pipeline,
             ))
-            .head(proxy_fallback);
+            .layer(node_body_limit());
+        let handler = if path.starts_with("/a/") || path.starts_with("/__artifacts__/a/") {
+            handler
+        } else {
+            handler.head(proxy_fallback)
+        };
         dark = dark.route(path, handler);
     }
-    // Node's answer for a method or path no plugin route takes: its request
-    // pipeline (preflight, guards), then `404 {"error":"Not found"}`.
+    // Run unmatched native requests through the request pipeline, including
+    // preflight and guards, before returning the same 404 as Node.
     let miss = axum::routing::any(|| async {
         pipeline::json_response(
             axum::http::StatusCode::NOT_FOUND,
@@ -1713,21 +2087,28 @@ pub fn router(state: Arc<AppState>) -> Router {
                 Some("plugins" | "plugin-packages" | "plugin-host")
             );
             let handler = if is_backend_path(route.path) {
-                handler.route_layer(middleware::from_fn_with_state(
-                    (state.clone(), !plugin),
-                    pipeline::node_pipeline,
-                ))
+                handler
+                    .route_layer(middleware::from_fn_with_state(
+                        (state.clone(), !plugin),
+                        pipeline::node_pipeline,
+                    ))
+                    .layer(node_body_limit())
             } else {
                 handler
             };
             // Axum implicitly serves HEAD through GET handlers. Keep ownership
             // explicit: undeclared HEAD belongs to Node like every other method,
-            // except on plugin paths, where Hono's GET-for-HEAD stays native.
-            let handler = if route.method == "GET" && !plugin && !head_paths.contains(&route.path) {
-                handler.head(proxy_fallback)
-            } else {
-                handler
-            };
+            // except on plugin, health and metrics paths, where Hono's
+            // GET-for-HEAD stays native (D14).
+            let head_native = plugin
+                || route.path == "/octipus-artifact-client.js"
+                || route.group.is_some_and(routes::health::head_native);
+            let handler =
+                if route.method == "GET" && !head_native && !head_paths.contains(&route.path) {
+                    handler.head(proxy_fallback)
+                } else {
+                    handler
+                };
             // The contract's catch-all `{*}` (Elysia's `/*`) is axum's `{*rest}`.
             r.route(&route.path.replace("{*}", "{*rest}"), handler)
         })
@@ -1735,24 +2116,85 @@ pub fn router(state: Arc<AppState>) -> Router {
         .fallback({
             let miss = miss.clone();
             move |state: State<Arc<AppState>>, req: Request| async move {
-                if is_plugin_path(req.uri().path()) {
-                    return plugin_miss(miss, req).await;
+                if is_plugin_path(req.uri().path()) || is_api_preflight(&req) {
+                    return native_miss(miss, req).await;
                 }
                 fallback(state, req).await
             }
         })
-        // A native path still proxies its undeclared methods: Node owns them.
-        // Plugin paths have no Node behind them (D14).
+        // Keep method misses on registered health, metrics and plugin paths,
+        // and every `/api` or `/v1` preflight, in Rust (D14).
         .method_not_allowed_fallback(
             move |state: State<Arc<AppState>>, req: Request| async move {
-                if is_plugin_path(req.uri().path()) {
-                    return plugin_miss(miss, req).await;
+                let path = req.uri().path();
+                if is_plugin_path(path) || routes::health::node_free(path) || is_api_preflight(&req)
+                {
+                    return native_miss(miss, req).await;
                 }
-                proxy_fallback(state, req).await
+                match pipeline::fallback_host(&state, req).await {
+                    Ok(req) => proxy_fallback(state, req).await,
+                    Err(res) => res,
+                }
             },
         )
         .layer(middleware::from_fn_with_state(state.clone(), track))
         .with_state(state)
+}
+
+/// Boot work of the native groups that Node starts in `src/index.ts`:
+/// connect the configured MCP servers (`startConnectAll`, not awaited).
+pub fn start_background(state: &Arc<AppState>) {
+    if state.native.is_some() {
+        let _ = state.federation_visitor();
+        let startup = Arc::clone(state);
+        tokio::spawn(async move {
+            if let Ok(db) = startup.db()
+                && let Err(err) = startup.approvals.expire_previous(db).await
+            {
+                tracing::warn!(%err, "Could not expire approvals from the previous Rust process");
+            }
+        });
+        tokio::spawn(routes::mcp::start(Arc::clone(state)));
+        tokio::spawn(routes::documents_worker::start(Arc::clone(state)));
+        tokio::spawn(routes::channels::start(Arc::clone(state)));
+    }
+}
+
+/// Shutdown counterpart of [`start_background`] (`disconnectAll`).
+pub async fn stop_background() {
+    routes::local_engine::stop().await;
+    if !routes::recurring_tasks::hooks::webhooks::shutdown(Duration::from_secs(1)).await {
+        tracing::warn!("Background webhook runs still in flight at shutdown");
+    }
+    routes::channels::stop();
+    routes::mcp::stop().await;
+}
+
+/// The module sweeps of Node's `startModuleSweeps` for the cron owner's
+/// tick: scan folders, mail sync, mail indexes and snoozes. Each failure is
+/// logged and does not stop the others.
+pub async fn sweep_modules(state: &Arc<AppState>) {
+    if let Err(err) = routes::scan_folders::sweep_due(state).await {
+        tracing::warn!(error = %err, "scan-folder sweep failed");
+    }
+    if let Err(err) = routes::mail::sync::sync_due(state).await {
+        tracing::warn!(error = %err, "mail sync sweep failed");
+    }
+    if let Err(err) = routes::email::sync_due_mail_indexes(state).await {
+        tracing::warn!(error = %err, "mail index sweep failed");
+    }
+    if let Err(err) = routes::email::wake_due_snoozes(state).await {
+        tracing::warn!(error = %err, "snooze sweep failed");
+    }
+    if let Err(err) = routes::email::auto_triage_tick(state).await {
+        tracing::warn!(error = %err, "automatic triage sweep failed");
+    }
+    routes::channels::email::tick(state).await;
+}
+
+/// Retry storage cleanup for spaces whose owner-authorized purge committed.
+pub async fn sweep_purged_space_files(state: &AppState) {
+    routes::spaces::sweep_purged_files(state).await;
 }
 
 /// Stop the resident speech workers (faster-whisper, Kokoro) at shutdown.
@@ -1977,6 +2419,7 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/api/artifacts/{id}/refresh", "artifacts"),
     ("GET", "/api/artifacts/{id}/agent-refresh", "artifacts"),
     ("PUT", "/api/artifacts/{id}/agent-refresh", "artifacts"),
+    ("POST", "/api/artifacts/{id}/agent-refresh/run", "artifacts"),
     ("GET", "/api/artifacts/{id}/share-links", "artifacts"),
     ("POST", "/api/artifacts/{id}/share-links", "artifacts"),
     (
@@ -2272,6 +2715,12 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
     dark_api
 }
 
+/// Node reads any body up to its string limit, and so does `hand_over`;
+/// a handler's `Bytes` extractor must not refuse one above axum's 2 MiB.
+fn node_body_limit() -> axum::extract::DefaultBodyLimit {
+    axum::extract::DefaultBodyLimit::max(routes::voice::NODE_BODY_LIMIT)
+}
+
 /// The plugin route groups' prefixes: none of their requests reaches Node.
 const PLUGIN_PREFIXES: &[&str] = &[
     "/api/plugins",
@@ -2288,8 +2737,19 @@ fn is_plugin_path(path: &str) -> bool {
     })
 }
 
-/// A plugin path no plugin route takes for this method: answered natively.
-async fn plugin_miss(miss: MethodRouter, req: Request) -> Response {
+/// A CORS preflight on an `/api` or `/v1` path: Node's cors hook answers it
+/// before any route matches, so it never reaches Node (D14). Root artifact
+/// pages (`/a/...`) keep Node's subdomain rule.
+fn is_api_preflight(req: &Request) -> bool {
+    let path = req.uri().path();
+    req.method() == Method::OPTIONS
+        && (path == "/api"
+            || path == "/v1"
+            || path.starts_with("/api/")
+            || path.starts_with("/v1/"))
+}
+
+async fn native_miss(miss: MethodRouter, req: Request) -> Response {
     match tower::ServiceExt::oneshot(miss, req).await {
         Ok(res) => res,
         Err(never) => match never {},
@@ -2298,6 +2758,10 @@ async fn plugin_miss(miss: MethodRouter, req: Request) -> Response {
 
 /// Not a native route: the built web app if it has the file, else Node.
 async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let req = match pipeline::fallback_host(&state, req).await {
+        Ok(req) => req,
+        Err(res) => return res,
+    };
     if let Some(dir) = &state.web_dist
         && web::eligible(&req)
         && let Some(mut res) = web::serve(dir, &req).await
@@ -2313,55 +2777,12 @@ async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response 
 pub(crate) async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let write = (!matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS))
         .then(|| req.uri().path().to_owned());
-    let health = req.method() == Method::GET && req.uri().path() == "/api/health/detailed";
     let mut res = proxy::forward(Arc::clone(&state), req).await;
-    if health && let Some(manager) = agent_host::live_manager(&state) {
-        res = with_live_agent_counts(res, &manager).await;
-    }
     if let (Some(path), Some(native)) = (write, &state.native) {
         native.after_node_write(&path, res.status()).await;
     }
     res.extensions_mut().insert(RouteKind::Proxied);
     res
-}
-
-/// Node's `/api/health/detailed` counts the agents of its own manager, but
-/// since the gateway cutover agents run in this process: the admin answer's
-/// `agents` is replaced with this process's (`gateway.getStatus().agents`).
-// ponytail: overlay on Node's answer; the rest of the route (provider and
-// CLI probes) moves with the health group.
-async fn with_live_agent_counts(
-    res: Response,
-    manager: &octipus_agent::agent_manager::AgentManager,
-) -> Response {
-    let (mut parts, body) = res.into_parts();
-    let plain = parts.status.is_success()
-        && !parts
-            .headers
-            .contains_key(axum::http::header::CONTENT_ENCODING);
-    let Ok(bytes) = axum::body::to_bytes(body, 4 << 20).await else {
-        return Response::from_parts(parts, axum::body::Body::empty());
-    };
-    let patched = plain
-        .then(|| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .flatten()
-        .filter(|v| v.get("agents").is_some_and(serde_json::Value::is_object))
-        .and_then(|mut v| {
-            let agents = manager.list();
-            let running = agents
-                .iter()
-                .filter(|a| a.status == octipus_agent::agent_manager::AgentStatus::Running)
-                .count();
-            v["agents"] = serde_json::json!({"total": agents.len(), "running": running});
-            serde_json::to_vec(&v).ok()
-        });
-    match patched {
-        Some(body) => {
-            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
-            Response::from_parts(parts, axum::body::Body::from(body))
-        }
-        None => Response::from_parts(parts, axum::body::Body::from(bytes)),
-    }
 }
 
 /// Counts every response by route kind and status; handlers tag non-native
@@ -2456,17 +2877,12 @@ mod tests {
         // socket fan-out's `*`).
         let bus = state.gateway().unwrap().hub().bus().stats();
         assert_eq!(bus.active_subscriptions, 4);
-        // Node's, so not in the registry: agent refresh runs
-        // (`artifacts::to_node` hands every one over).
-        let proxied = [("POST", "/api/artifacts/{id}/agent-refresh/run")];
         let mut mounted: Vec<(String, String)> = vec![];
         for (path, handler) in dark_api_routes(&state) {
             let debug = format!("{handler:?}");
             for method in ["get", "delete", "patch", "post", "put"] {
                 let upper = method.to_uppercase();
-                if !debug.contains(&format!("{method}: None"))
-                    && !proxied.contains(&(upper.as_str(), path))
-                {
+                if !debug.contains(&format!("{method}: None")) {
                     mounted.push((upper, path.to_owned()));
                 }
             }

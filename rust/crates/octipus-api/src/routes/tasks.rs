@@ -12,28 +12,22 @@
 //!
 //! The writes are dark ([`write`], [`upsert`]): served only when
 //! the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `tasks` (joint cutover c9764a53), in a
-//! space too ([`space`]). Node keeps the reads in a space and the writes
-//! there that touch a note ([`node_scope`]), `?due=today`
-//! (Node answers 500 there, a recorded Node bug awaiting its upstream
-//! decision), `GET /role-agents`, and the hand-overs of [`to_node`] (among
-//! them turning on the agent of a role that is not built in: plugins add
-//! roles to Node's in-process registry).
+//! space too ([`space`]). `?due=today` filters on the end of the server's
+//! day (Node's fix 997690c7). Reads use the same space scope as writes.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
-use axum::http::{Method, StatusCode};
+use axum::extract::{RawQuery, State};
+use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 // Every dynamic SQL string below interpolates only constants of this module.
 use sqlx::{AssertSqlSafe, PgPool};
 
-use octipus_agent::prompt::BUILTIN_ROLES;
-
-use super::knowledge::embedding_on;
-use super::notes::{body_object, escapes_ok, opt_str, rows, utf16_len};
+use super::DecodedParam;
+use super::notes::{body_object, opt_str, rows, utf16_len};
 use super::notifications::{js_parse_int, query_map};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
@@ -88,7 +82,7 @@ macro_rules! task_fields {
 pub mod tool;
 
 /// A raw `tasks` row.
-const ROW_JSON: &str = concat!(
+pub(super) const ROW_JSON: &str = concat!(
     "json_build_object(",
     task_fields!("t.sort_order"),
     ")::text"
@@ -130,97 +124,6 @@ const ACTIVE_LIST_MAX: i64 = 5000;
 /// `ACTIVE_TASK_STATUSES`.
 const ACTIVE: [&str; 2] = ["open", "in_progress"];
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// Whether Node answers this `/api/tasks…` request (`rest` follows the
-/// prefix, `body` is the buffered body of a POST/PUT/PATCH); decided before
-/// the pipeline. Escaped paths (Node decodes the id), query strings Node's
-/// parser might read differently, repeated query keys (Node's schema sees an
-/// array), and the reads named in the module comment go to Node. Of the dark
-/// writes ([`write`], [`upsert`]): an escaped path; turning on the agent of
-/// a role that is not built in (plugins add roles to Node's registry at run
-/// time); and, while an embedding model is configured, a status change of a
-/// to-do made from a note line (its tick saves the note, whose re-index
-/// needs that model; [`note_lines`]).
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    body: &[u8],
-) -> bool {
-    if method == Method::GET {
-        return read_to_node(method, rest, query);
-    }
-    if rest.contains('%') {
-        return true;
-    }
-    let json = || serde_json::from_slice::<Value>(body).ok();
-    if method == Method::PUT && rest == "/role-agents" {
-        return json().is_some_and(|b| {
-            b.get("enabled") == Some(&Value::Bool(true))
-                && b.get("role")
-                    .and_then(Value::as_str)
-                    .is_some_and(|r| !BUILTIN_ROLES.contains(&r))
-        });
-    }
-    let id = rest.strip_prefix('/').filter(|r| !r.contains('/'));
-    method == Method::PATCH
-        && id.is_some_and(|i| i != "lists")
-        && json().is_some_and(|b| b.get("status").is_some())
-        && line_todo(db, id.unwrap_or_default()).await
-        && embedding_on(db).await.unwrap_or(true)
-}
-
-/// The reads of [`to_node`].
-fn read_to_node(method: &Method, rest: &str, query: Option<&str>) -> bool {
-    if method != Method::GET {
-        return false;
-    }
-    if rest.contains('%') || rest == "/role-agents" {
-        return true;
-    }
-    let Some(q) = query else { return false };
-    if !escapes_ok(q) {
-        return true;
-    }
-    let pairs = serde_urlencoded::from_str::<Vec<(String, String)>>(q).unwrap_or_default();
-    let mut seen = HashSet::new();
-    pairs
-        .iter()
-        .any(|(k, v)| !seen.insert(k.as_str()) || (rest.is_empty() && k == "due" && v == "today"))
-}
-
-/// Whether to-do `id` was made from a note line (an anchored link; by id
-/// alone: the scope is checked after the hand-over); a failed read is
-/// Node's to answer.
-async fn line_todo(db: &PgPool, id: &str) -> bool {
-    if !is_uuid(id) {
-        return false;
-    }
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM task_note_links WHERE task_id = $1::uuid AND anchor IS NOT NULL)",
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await
-    .unwrap_or(true)
-}
-
-/// A task request acting in a space that Node answers: a read (the
-/// quick-add parse is one). The writes are [`space`]'s; those that touch a
-/// space note Node owns call Node's notes API as the caller.
-pub(crate) fn node_scope(method: &Method, path: &str, principal: &Principal) -> bool {
-    let Some(rest) = path
-        .strip_prefix("/api/tasks")
-        .filter(|r| r.is_empty() || r.starts_with('/'))
-    else {
-        return false;
-    };
-    matches!(principal.workspace, Some(Workspace::Shared { .. }))
-        && (*method == Method::GET || rest == "/parse")
-}
-
 // ── helpers ──────────────────────────────────────────────────────────────
 
 /// The personal scope `(user id, workspace id, admin)`, or the route's 401.
@@ -247,13 +150,66 @@ macro_rules! scope_or_reply {
     };
 }
 
+/// Prepare dates and publish the normal task event for case follow-ups.
+pub(crate) struct FollowUpTask<'a> {
+    state: &'a AppState,
+    space: Option<SpaceScope>,
+    principal: (&'a str, Option<&'a str>, bool),
+    zone: Option<&'a str>,
+}
+
+impl<'a> FollowUpTask<'a> {
+    pub(crate) async fn new(
+        state: &'a AppState,
+        principal: &'a Principal,
+        zone: Option<&'a str>,
+    ) -> Result<Self, Failure> {
+        let scoped = scope(principal).map_err(|_| Failure::internal("Follow-up without a user"))?;
+        Ok(Self {
+            state,
+            space: SpaceScope::of(state, principal).await?,
+            principal: scoped,
+            zone,
+        })
+    }
+
+    fn task_scope(&self) -> Result<tool::Scope<'_>, Failure> {
+        write::by_id(self.state, self.principal, self.space.as_ref(), self.zone)
+    }
+
+    pub(crate) async fn date(
+        &self,
+        value: &str,
+        field: &str,
+    ) -> Result<Result<Value, String>, Failure> {
+        Ok(self
+            .task_scope()?
+            .task_date(value, field)
+            .await
+            .map_err(tool::Fail::message))
+    }
+
+    pub(crate) async fn publish(&self, row: &Value) -> Result<(), Failure> {
+        self.task_scope()?.after_write(row, None).await;
+        Ok(())
+    }
+}
+
+mod role_agents;
+pub(crate) use role_agents::list_role_agents;
+
+#[cfg(test)]
+mod n1f_pg_tests;
 pub(crate) mod note_lines;
+#[cfg(test)]
+mod note_reconcile_pg_tests;
 pub(crate) mod space;
 mod upsert;
 mod write;
 pub(crate) use upsert::{create, link_note, role_agents, unlink_note, update};
 pub(crate) use write::{
     checkout, comment, create_list, delete, delete_list, move_to_list, release, rename_list,
+    todos_from_note,
 };
 
 fn not_found() -> Reply {
@@ -312,6 +268,9 @@ struct Filter {
     category: Option<String>,
     assignee_kind: Option<String>,
     assignee_ref: Option<String>,
+    /// `?due=today`: due by the end of the server's day (`setHours(23, 59,
+    /// 59, 999)`; the backend runs in UTC).
+    due_before: Option<String>,
 }
 
 impl Filter {
@@ -328,6 +287,11 @@ impl Filter {
             category,
             assignee_kind: q.get("assigneeKind").filter(|s| !s.is_empty()).cloned(),
             assignee_ref: q.get("assigneeRef").filter(|s| !s.is_empty()).cloned(),
+            due_before: (q.get("due").map(String::as_str) == Some("today")).then(|| {
+                chrono::Utc::now()
+                    .format("%Y-%m-%dT23:59:59.999Z")
+                    .to_string()
+            }),
         }
     }
 }
@@ -365,6 +329,7 @@ async fn list_own(
          WHERE {rows} AND {FILTERS}
            AND ($10::date IS NULL OR EXISTS (SELECT 1 FROM task_user_state d
                 WHERE d.task_id = t.id AND d.user_id = $1::uuid AND d.my_day_on = $10::date))
+           AND ($11::timestamptz IS NULL OR t.due_at <= $11::timestamptz)
          ORDER BY CASE t.status WHEN 'in_progress' THEN 0 WHEN 'open' THEN 1 WHEN 'done' THEN 2 WHEN 'archived' THEN 3 ELSE 4 END,
            CASE WHEN t.status NOT IN ('open', 'in_progress') THEN coalesce(t.completed_at, t.updated_at) END DESC NULLS LAST,
            t.priority DESC, t.due_at ASC, t.created_at DESC
@@ -380,6 +345,7 @@ async fn list_own(
     .bind(limit)
     .bind(offset)
     .bind(my_day)
+    .bind(&f.due_before)
     .fetch_all(db)
     .await?;
     viewed(texts, lease)
@@ -391,9 +357,13 @@ async fn count_own(
     (user, ws): (&str, Option<&str>),
     f: &Filter,
     status: &str,
+    space_rows: Option<&str>,
 ) -> Result<i64, Failure> {
+    let personal = format!("t.user_id = $1::uuid AND {IN_WORKSPACE}");
+    let rows = space_rows.unwrap_or(&personal);
     Ok(sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT count(*) FROM tasks t WHERE t.user_id = $1::uuid AND {IN_WORKSPACE} AND {FILTERS}"
+        "SELECT count(*) FROM tasks t WHERE {rows} AND {FILTERS}
+           AND ($8::timestamptz IS NULL OR t.due_at <= $8::timestamptz)"
     )))
     .bind(user)
     .bind(ws)
@@ -402,6 +372,7 @@ async fn count_own(
     .bind(&f.category)
     .bind(&f.assignee_kind)
     .bind(&f.assignee_ref)
+    .bind(&f.due_before)
     .fetch_one(db)
     .await?)
 }
@@ -541,9 +512,12 @@ pub(crate) async fn list(
     check_list_query(&q)?;
     let (user, ws, _) = scope_or_reply!(principal);
     let db = state.db()?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let space_rows = space.as_ref().map(|space| space.rows("t"));
+    let space_rows = space_rows.as_deref();
     note_zone(db, user, q.get("tz").map(String::as_str)).await;
     if q.contains_key("view") {
-        return next_view(db, (user, ws), &q).await;
+        return next_view(db, (user, ws), &q, space.as_ref(), space_rows).await;
     }
     let f = Filter::of(&q);
     let mut out = Map::new();
@@ -558,10 +532,10 @@ pub(crate) async fn list(
             None,
             (as_i64(limit), as_i64(offset)),
             true,
-            None,
+            space_rows,
         )
         .await?;
-        let total = count_own(db, (user, ws), &f, status).await?;
+        let total = count_own(db, (user, ws), &f, status, space_rows).await?;
         #[allow(clippy::cast_precision_loss)]
         let more = offset + (rows.len() as f64) < total as f64;
         let page = json!({ "total": total, "offset": offset, "limit": limit, "hasMore": more });
@@ -577,7 +551,7 @@ pub(crate) async fn list(
             None,
             (ACTIVE_LIST_MAX, 0),
             true,
-            None,
+            space_rows,
         )
         .await?;
         let done = if done_limit > 0.0 {
@@ -589,13 +563,13 @@ pub(crate) async fn list(
                 None,
                 (as_i64(done_limit), as_i64(done_offset)),
                 true,
-                None,
+                space_rows,
             )
             .await?
         } else {
             vec![]
         };
-        let total = count_own(db, (user, ws), &f, "done").await?;
+        let total = count_own(db, (user, ws), &f, "done", space_rows).await?;
         #[allow(clippy::cast_precision_loss)]
         let more = done_offset + (done.len() as f64) < total as f64;
         rows.extend(done);
@@ -604,7 +578,7 @@ pub(crate) async fn list(
         (rows, ("done", summary))
     };
     let now = server_now(db).await?;
-    with_linked_notes(db, None, (user, ws), &mut tasks).await?;
+    with_linked_notes(db, space.as_ref(), (user, ws), &mut tasks).await?;
     out.insert("serverNow".into(), Value::String(now));
     out.insert("tasks".into(), Value::Array(tasks));
     out.insert(tail.0.into(), tail.1);
@@ -656,6 +630,8 @@ async fn next_view(
     db: &PgPool,
     scope: (&str, Option<&str>),
     q: &HashMap<String, String>,
+    space: Option<&SpaceScope>,
+    space_rows: Option<&str>,
 ) -> Result<Reply, Failure> {
     let limit = q
         .get("limit")
@@ -666,7 +642,7 @@ async fn next_view(
     let timezone = resolve_tz(db, scope.0, q.get("tz").map(String::as_str)).await?;
     let zone = Zone { db, tz: &timezone };
     let now = chrono::Utc::now().timestamp_millis();
-    let (rows, ranked, _) = next_actions(db, scope, zone, now, true, None).await?;
+    let (rows, ranked, _) = next_actions(db, scope, zone, now, true, space_rows).await?;
     let category = q.get("category").map(|c| js_trim(c));
     let wanted = |t: &Value| {
         let own = t.get("category").and_then(Value::as_str);
@@ -695,7 +671,7 @@ async fn next_view(
         })
         .collect();
     let server_now = server_now(db).await?;
-    with_linked_notes(db, None, scope, &mut tasks).await?;
+    with_linked_notes(db, space, scope, &mut tasks).await?;
     Ok(Reply::ok(octipus_models::js::normalize(json!({
         "timezone": timezone, "serverNow": server_now, "tasks": tasks,
     }))))
@@ -717,11 +693,15 @@ pub(crate) async fn my_day(
     }
     let (user, ws, _) = scope_or_reply!(principal);
     let db = state.db()?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let space_rows = space.as_ref().map(|space| space.rows("t"));
+    let space_rows = space_rows.as_deref();
     note_zone(db, user, tz).await;
     let timezone = resolve_tz(db, user, tz).await?;
     let zone = Zone { db, tz: &timezone };
     let now = chrono::Utc::now().timestamp_millis();
-    let (active, ranked, today) = next_actions(db, (user, ws), zone, now, false, None).await?;
+    let (active, ranked, today) =
+        next_actions(db, (user, ws), zone, now, false, space_rows).await?;
     let date = today.date.format("%Y-%m-%d").to_string();
     let mut picked = list_own(
         db,
@@ -731,7 +711,7 @@ pub(crate) async fn my_day(
         Some(&date),
         (500, 0),
         false,
-        None,
+        space_rows,
     )
     .await?;
     let str_of = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -772,7 +752,7 @@ pub(crate) async fn my_day(
         }
     }
     suggestions.truncate(12);
-    with_linked_notes(db, None, (user, ws), &mut picked).await?;
+    with_linked_notes(db, space.as_ref(), (user, ws), &mut picked).await?;
     Ok(Reply::ok(octipus_models::js::normalize(json!({
         "timezone": timezone, "date": date, "tasks": picked, "suggestions": suggestions,
     }))))
@@ -798,7 +778,8 @@ pub(crate) async fn parse(
     let db = state.db()?;
     note_zone(db, user, tz).await;
     let timezone = resolve_tz(db, user, tz).await?;
-    let mut parsed = quick_parse(db, None, (user, ws), text, &timezone).await?;
+    let space = SpaceScope::of(&state, &principal).await?;
+    let mut parsed = quick_parse(db, space.as_ref(), (user, ws), text, &timezone).await?;
     if let Value::Object(m) = &mut parsed {
         m.insert("timezone".into(), Value::String(timezone.clone()));
     }
@@ -856,26 +837,34 @@ async fn due_at(zone: Zone<'_>, due: &Value) -> Result<Value, Failure> {
 
 // ── GET /api/tasks/{id}, /api/tasks/{id}/comments ────────────────────────
 
-/// `findById` in the personal scope: an admin's by-id reach drops the owner,
-/// never the workspace rule. The owner's id rides along.
+/// `findById` with the caller's scoped task state and the task's owner. An
+/// admin's wider by-id reach applies only to personal tasks.
 async fn find(
     db: &PgPool,
     (user, ws, admin): (&str, Option<&str>, bool),
     id: &str,
+    space: Option<&SpaceScope>,
 ) -> Result<Option<(Value, String)>, Failure> {
     if !is_uuid(id) {
         return Ok(None);
     }
-    let row: Option<Found> = sqlx::query_as(AssertSqlSafe(format!(
+    let rows = space.map_or_else(
+        || format!("($4 OR t.user_id = $1::uuid) AND {IN_WORKSPACE}"),
+        |space| space.rows("t"),
+    );
+    let query = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {VIEW_JSON}, {STATE_COLUMNS}, NULL::text, t.user_id::text FROM tasks t {STATE}
-         WHERE t.id = $3::uuid AND ($4 OR t.user_id = $1::uuid) AND {IN_WORKSPACE} LIMIT 1"
+         WHERE t.id = $3::uuid AND {rows} LIMIT 1"
     )))
     .bind(user)
     .bind(ws)
-    .bind(id)
-    .bind(admin)
-    .fetch_optional(db)
-    .await?;
+    .bind(id);
+    let query = if space.is_none() {
+        query.bind(admin)
+    } else {
+        query
+    };
+    let row: Option<Found> = query.fetch_optional(db).await?;
     row.map(|(json, important, my_day, lease, owner)| {
         let row = viewed(vec![(json, important, my_day, lease)], false)?.pop();
         Ok((row.unwrap_or(Value::Null), owner))
@@ -887,15 +876,16 @@ async fn find(
 pub(crate) async fn one(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     let (user, ws, admin) = scope_or_reply!(principal);
     let db = state.db()?;
-    let Some((task, _)) = find(db, (user, ws, admin), &id).await? else {
+    let space = SpaceScope::of(&state, &principal).await?;
+    let Some((task, _)) = find(db, (user, ws, admin), &id, space.as_ref()).await? else {
         return Ok(not_found());
     };
     let mut one = [task];
-    with_linked_notes(db, None, (user, ws), &mut one).await?;
+    with_linked_notes(db, space.as_ref(), (user, ws), &mut one).await?;
     let [task] = one;
     Ok(Reply::ok(task))
 }
@@ -904,12 +894,13 @@ pub(crate) async fn one(
 pub(crate) async fn comments(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     const LIMIT: usize = 200;
     let (user, ws, admin) = scope_or_reply!(principal);
     let db = state.db()?;
-    let Some((task, owner)) = find(db, (user, ws, admin), &id).await? else {
+    let space = SpaceScope::of(&state, &principal).await?;
+    let Some((task, owner)) = find(db, (user, ws, admin), &id, space.as_ref()).await? else {
         return Ok(not_found());
     };
     let texts: Vec<String> = sqlx::query_scalar(concat!(
@@ -941,7 +932,8 @@ pub(crate) async fn lists(
     Extension(principal): Extension<Principal>,
 ) -> Result<Reply, Failure> {
     let (user, ws, _) = scope_or_reply!(principal);
-    let lists: Vec<Value> = list_rows(state.db()?, None, (user, ws))
+    let space = SpaceScope::of(&state, &principal).await?;
+    let lists: Vec<Value> = list_rows(state.db()?, space.as_ref(), (user, ws))
         .await?
         .into_iter()
         .map(|(name, open)| json!({ "name": name, "open": open }))
@@ -1078,35 +1070,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_due_today_role_agents_and_odd_queries_go_to_node() {
-        let get = Method::GET;
-        for (rest, q) in [
-            ("/role-agents", None),
-            ("", Some("due=today")),
-            ("", Some("status=open&status=done")),
-            ("/my-day", Some("tz=UTC&tz=Europe/Berlin")),
-            ("/%61bc", None),
-            ("", Some("category=%zz")),
-        ] {
-            assert!(read_to_node(&get, rest, q), "{rest}?{q:?}");
-        }
-        for (rest, q) in [
-            ("", None),
-            ("", Some("tz=")),
-            ("", Some("tz=UTC")),
-            ("", Some("view=next")),
-            ("", Some("view=bogus")),
-            ("", Some("view=next&category=Work&limit=3&tz=Europe/Berlin")),
-            ("/my-day", None),
-            ("/my-day", Some("tz=UTC")),
-            ("", Some("due=tomorrow")),
-            ("", Some("status=open&limit=2")),
-            ("/lists", None),
-            ("/3f3f3f3f-3f3f-4f3f-8f3f-3f3f3f3f3f3f", Some("tz=UTC")),
-        ] {
-            assert!(!read_to_node(&get, rest, q), "{rest}?{q:?}");
-        }
-        assert!(!read_to_node(&Method::POST, "/my-day", None));
+    fn query_values_match_url_search_params() {
+        let q = query_map(Some(
+            "status=invalid&status=done&category=%zz&assigneeRef=%FF",
+        ));
+        assert!(check_list_query(&q).is_ok());
+        assert_eq!(q["status"], "done");
+        assert_eq!(q["category"], "%zz");
+        assert_eq!(q["assigneeRef"], "�");
     }
 
     #[test]

@@ -134,7 +134,9 @@ pub struct Config {
     pub security: SecurityConfig,
     pub api: ApiConfig,
     pub log: LogConfig,
-    /// `METRICS_TOKEN`; `/metrics` is disabled (404) when unset.
+    /// The front's `/metrics` token: `OCTIPUS_FRONT_METRICS_TOKEN`, else
+    /// `METRICS_TOKEN`; `/metrics` is disabled (404) when both are unset.
+    /// `/api/metrics` reads `METRICS_TOKEN` alone, as Node's does.
     pub metrics_token: Option<Secret>,
     /// `OCTIPUS_UPSTREAM_URL`: origin of the Node backend. Validated when set;
     /// only the server needs it ([`Config::require_upstream`]).
@@ -347,7 +349,9 @@ impl Config {
             }
         });
 
-        let metrics_token = r.secret("METRICS_TOKEN", 0);
+        let metrics_token = r
+            .secret("OCTIPUS_FRONT_METRICS_TOKEN", 0)
+            .or_else(|| r.secret("METRICS_TOKEN", 0));
         let upstream_url = r.upstream_url();
         if required.contains(&Requirement::Upstream) && r.get(UPSTREAM_VAR).is_none() {
             r.fail(
@@ -686,6 +690,24 @@ mod tests {
         );
         let c = Config::from_env(&env(&[UPSTREAM, ("LOG_FORMAT", "anything")])).unwrap();
         assert_eq!(c.log.format, Some(LogFormat::Json));
+    }
+
+    #[test]
+    fn front_metrics_token_wins_over_metrics_token() {
+        let both = [
+            UPSTREAM,
+            ("METRICS_TOKEN", "app-token"),
+            ("OCTIPUS_FRONT_METRICS_TOKEN", "front-token"),
+        ];
+        let c = Config::from_env(&env(&both)).unwrap();
+        assert_eq!(c.metrics_token.unwrap().expose(), "front-token");
+        let c = Config::from_env(&env(&[
+            UPSTREAM,
+            ("METRICS_TOKEN", "app-token"),
+            ("OCTIPUS_FRONT_METRICS_TOKEN", ""),
+        ]))
+        .unwrap();
+        assert_eq!(c.metrics_token.unwrap().expose(), "app-token");
     }
 
     #[test]

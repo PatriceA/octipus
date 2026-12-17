@@ -101,13 +101,11 @@ async fn native_leases_conflict_renew_expire_and_publish_to_subscribers() {
         let response = w.call_json("POST", &uri, &alice, &invalid).await;
         assert!(response.0.is_client_error(), "{invalid}: {}", response.1);
     }
-    // The global has_nul hand-over precedes every native handler. With no
-    // Node listening, its observable result is the proxy's 502 response.
+    // A NUL stays native (67921d0e): the handler refuses it, no lease is written.
     let nul = w
         .call_json("POST", &uri, &alice, &json!({"path": "bad\u{0000}path"}))
         .await;
-    assert_eq!(nul.0, StatusCode::BAD_GATEWAY);
-    assert_eq!(nul.1, json!({"error": "upstream unavailable"}));
+    assert!(nul.0.is_client_error(), "{}", nul.1);
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM file_leases")
         .fetch_one(&pool)
         .await

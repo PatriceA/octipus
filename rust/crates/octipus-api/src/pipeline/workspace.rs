@@ -15,16 +15,12 @@ pub(crate) enum Resolved {
     Use(Option<Workspace>),
     /// A space the caller is not a member of: 404 on `/api` and `/v1`.
     Denied,
-    /// The user has no default workspace yet. Node creates it (and records
-    /// its file root in process memory), so the request goes to Node.
-    NoDefault,
 }
 
 /// One resolution step (`WorkspaceResolution`).
 enum Step {
     Use(Workspace),
     Denied,
-    NoDefault,
 }
 
 /// `SPACE_ROUTES`.
@@ -181,11 +177,10 @@ pub(crate) async fn resolve(
         Step::Use(ws @ Workspace::Shared { .. }) => {
             route_workspace(db, user_id, ws, method, path, query).await?
         }
-        other => other,
+        other @ Step::Use(_) => other,
     };
     Ok(match step {
         Step::Use(ws) => Resolved::Use(Some(ws)),
-        Step::NoDefault => Resolved::NoDefault,
         Step::Denied => Resolved::Denied,
     })
 }
@@ -200,7 +195,7 @@ pub(crate) async fn workspace_named(
 ) -> Result<Option<Workspace>, sqlx::Error> {
     Ok(match resolve_header(db, user_id, id).await? {
         Step::Use(ws) => Some(ws),
-        Step::NoDefault | Step::Denied => None,
+        Step::Denied => None,
     })
 }
 
@@ -262,15 +257,78 @@ async fn resolve_header(
     })
 }
 
-/// `defaultWorkspaceResolution`, read-only: a missing default is Node's to create.
+/// `defaultWorkspaceResolution` → `ensureDefaultWorkspace`: the user's
+/// default workspace, promoting their `default`-slug workspace or creating
+/// one (files under `default` unless another of theirs holds it) when none
+/// is marked. The partial unique index on `(user_id) WHERE is_default` makes a
+/// concurrent request's insert lose; the re-read then finds the winner.
 async fn default_workspace(db: &PgPool, user_id: &str) -> Result<Step, sqlx::Error> {
-    let id: Option<String> = sqlx::query_scalar(
-        "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND is_default = true LIMIT 1",
+    if let Some(id) = find_default(db, user_id).await? {
+        return Ok(Step::Use(Workspace::Personal { id }));
+    }
+    let by_slug: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = 'default' LIMIT 1",
     )
     .bind(user_id)
     .fetch_optional(db)
     .await?;
-    Ok(id.map_or(Step::NoDefault, |id| Step::Use(Workspace::Personal { id })))
+    let made: Option<String> = match by_slug {
+        Some(id) => {
+            sqlx::query_scalar(
+                "UPDATE workspaces SET is_default = true, updated_at = now()
+                 WHERE id = $1::uuid AND NOT EXISTS
+                   (SELECT 1 FROM workspaces d WHERE d.user_id = $2::uuid AND d.is_default)
+                 RETURNING id::text",
+            )
+            .bind(id)
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?
+        }
+        None => {
+            sqlx::query_scalar(
+                "WITH n AS (SELECT gen_random_uuid() AS id)
+                 INSERT INTO workspaces (id, user_id, slug, name, is_default, files_dir)
+                 SELECT n.id, $1::uuid, 'default', 'Default', true,
+                        CASE WHEN EXISTS (SELECT 1 FROM workspaces
+                                          WHERE user_id = $1::uuid AND files_dir = 'default')
+                             THEN n.id::text ELSE 'default' END
+                 FROM n
+                 ON CONFLICT DO NOTHING
+                 RETURNING id::text",
+            )
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?
+        }
+    };
+    let id = match made {
+        Some(id) => id,
+        None => find_default(db, user_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?,
+    };
+    Ok(Step::Use(Workspace::Personal { id }))
+}
+
+/// Default personal workspace for a verified channel identity without HTTP context.
+pub(crate) async fn ensure_personal_default(
+    db: &PgPool,
+    user: &str,
+) -> Result<String, sqlx::Error> {
+    match default_workspace(db, user).await? {
+        Step::Use(Workspace::Personal { id }) => Ok(id),
+        _ => Err(sqlx::Error::Protocol("No default workspace".into())),
+    }
+}
+
+async fn find_default(db: &PgPool, user_id: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND is_default = true LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
 }
 
 /// `routeWorkspace`: a space reaches only space routes, or a read/stop of a

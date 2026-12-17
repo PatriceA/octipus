@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "host_socket.rs"]
+pub(crate) mod host_socket;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use futures_util::{SinkExt, StreamExt};
@@ -20,6 +23,7 @@ use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use ring::agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, X25519};
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{self, Ed25519KeyPair, KeyPair};
+use ring::{digest, hmac};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
@@ -75,7 +79,7 @@ pub(crate) struct LinkError {
 }
 
 impl LinkError {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.to_owned(),
             message: message.into(),
@@ -150,6 +154,23 @@ impl Identity {
             public_spki_b64: B64.encode(&spki),
             key,
         })
+    }
+
+    pub(super) fn generate_pem() -> Result<octipus_core::config::Secret, String> {
+        // PKCS#8 PrivateKeyInfo containing the Ed25519 seed (RFC 8410).
+        let mut der = [0u8; 48];
+        der[..16].copy_from_slice(&[
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ]);
+        SystemRandom::new()
+            .fill(&mut der[16..])
+            .map_err(|_| "federation identity generation failed")?;
+        let body = B64.encode(der);
+        der.fill(0);
+        Ok(octipus_core::config::Secret::new(format!(
+            "-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----"
+        )))
     }
 
     pub(crate) fn sign(&self, bytes: &[u8]) -> Vec<u8> {
@@ -419,7 +440,7 @@ async fn dial_peer(
     expected: &str,
     identity: &Identity,
     opts: &DialOptions,
-) -> Result<(Socket, Sealer, Sealer), LinkError> {
+) -> Result<(Socket, Sealer, Sealer, String), LinkError> {
     let (url, addr) = vet(raw_url, &opts.lan).await?;
     let attempt = async {
         let tcp = tokio::net::TcpStream::connect(addr).await.map_err(|e| {
@@ -447,7 +468,7 @@ async fn dial_peer(
                     )
                 })?;
         match handshake(&mut ws, expected, identity).await {
-            Ok((recv, send)) => Ok((ws, recv, send)),
+            Ok((recv, send, public_key)) => Ok((ws, recv, send, public_key)),
             // The host closed the handshake: its code is its refusal.
             Err(Hs::Closed(code, reason)) => Err(LinkError::dial(
                 format!("Host closed the handshake: {code} {reason}"),
@@ -516,7 +537,7 @@ async fn handshake(
     ws: &mut Socket,
     expected: &str,
     identity: &Identity,
-) -> Result<(Sealer, Sealer), Hs> {
+) -> Result<(Sealer, Sealer, String), Hs> {
     let fail = |m: &str| Err(Hs::Fail(CLOSE_AUTH, m.to_owned()));
     let rng_fail = |_| Hs::Fail(CLOSE_AUTH, "rng".to_owned());
     let hello = next_plain(ws).await?;
@@ -597,7 +618,7 @@ async fn handshake(
     let (h2v, v2h) = derive_keys(eph, &host_eph, &h).map_err(|e| Hs::Fail(CLOSE_AUTH, e))?;
     let recv = Sealer::new(&h2v, "host").map_err(|e| Hs::Fail(CLOSE_AUTH, e))?;
     let send = Sealer::new(&v2h, "visitor").map_err(|e| Hs::Fail(CLOSE_AUTH, e))?;
-    Ok((recv, send))
+    Ok((recv, send, host_key))
 }
 
 /// A plain pre-`welcome` frame `{ v: 1, type, body }`.
@@ -648,6 +669,7 @@ type OnClose = Box<dyn FnOnce(usize, u16, String) + Send>;
 
 /// One open sealed link to a host.
 pub(crate) struct Link {
+    peer_public_key: String,
     out: mpsc::UnboundedSender<Out>,
     /// Bytes queued and not yet taken by the writer, bounded by `cap`.
     queued: AtomicUsize,
@@ -830,10 +852,12 @@ fn run_link(
     opts: &DialOptions,
     on_event: Arc<dyn Fn(LinkEvent) + Send + Sync>,
     on_close: OnClose,
+    peer_public_key: String,
 ) -> Arc<Link> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
     let max = opts.max_frame_bytes;
     let link = Arc::new(Link {
+        peer_public_key,
         out: tx,
         queued: AtomicUsize::new(0),
         cap: send_queue_cap(max),
@@ -1103,6 +1127,63 @@ impl Pool {
         as_: &str,
         conn: &str,
     ) -> Result<Value, LinkError> {
+        self.request_link(host, url)
+            .await?
+            .request(kind, body, Some(as_), Some(conn), REQUEST_TIMEOUT)
+            .await
+    }
+
+    pub(crate) async fn request_without_connection(
+        &self,
+        host: &str,
+        url: &str,
+        kind: &str,
+        body: Value,
+        as_: &str,
+    ) -> Result<Value, LinkError> {
+        self.request_link(host, url)
+            .await?
+            .request(kind, body, Some(as_), None, REQUEST_TIMEOUT)
+            .await
+    }
+
+    pub(super) async fn instance_identity(&self) -> Result<Arc<Identity>, String> {
+        self.host.identity().await
+    }
+
+    pub(super) async fn join_space(
+        &self,
+        host: &str,
+        url: &str,
+        token: &str,
+        user: &str,
+        username: &str,
+    ) -> Result<(Value, String), LinkError> {
+        let identity = self
+            .host
+            .identity()
+            .await
+            .map_err(|err| LinkError::new("internal", err))?;
+        let seed = identity.sign(b"octipus/federation/member-ref/v1");
+        let digest = digest::digest(&digest::SHA256, &seed);
+        let key = hmac::Key::new(hmac::HMAC_SHA256, digest.as_ref());
+        let signed = hmac::sign(&key, format!("{host}\n{user}").as_bytes());
+        let reference = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signed.as_ref());
+        let name = String::from_utf16_lossy(&username.encode_utf16().take(40).collect::<Vec<_>>());
+        let link = self.request_link(host, url).await?;
+        let answer = link
+            .request(
+                "space.join",
+                json!({"token":token,"user":{"ref":reference,"name":name}}),
+                None,
+                None,
+                REQUEST_TIMEOUT,
+            )
+            .await?;
+        Ok((answer, link.peer_public_key.clone()))
+    }
+
+    async fn request_link(&self, host: &str, url: &str) -> Result<Arc<Link>, LinkError> {
         self.entry_url(host, url);
         {
             let mut entries = lock(&self.entries);
@@ -1112,9 +1193,7 @@ impl Pool {
             }
         }
         let candidate = (!url.is_empty()).then_some(url);
-        let link = self.connect(host, candidate).await?;
-        link.request(kind, body, Some(as_), Some(conn), REQUEST_TIMEOUT)
-            .await
+        self.connect(host, candidate).await
     }
 
     /// `retain`: keep the link up, redialling with backoff, until released.
@@ -1229,7 +1308,7 @@ impl Pool {
             .await
             .map_err(|e| LinkError::new("internal", e))?;
         let opts = self.host.options().await;
-        let (ws, recv, send) = match dial_peer(url, host, &identity, &opts).await {
+        let (ws, recv, send, peer_public_key) = match dial_peer(url, host, &identity, &opts).await {
             Ok(x) => x,
             Err(err) => {
                 let good = lock(&self.entries)
@@ -1259,7 +1338,7 @@ impl Pool {
                 pool.link_closed(&closed_host, addr, code, &reason);
             }
         });
-        let link = run_link(ws, send, recv, &opts, on_event, on_close);
+        let link = run_link(ws, send, recv, &opts, on_event, on_close, peer_public_key);
         if generation != self.generation.load(Ordering::SeqCst) || !self.host.visits().await {
             link.close(CLOSE_NORMAL, "no longer wanted");
             return Err(LinkError::new(
@@ -1577,6 +1656,7 @@ mod tests {
             Box::new(move |_, code, reason| {
                 let _ = close_tx.send((code, reason));
             }),
+            String::new(),
         );
         (link, close_rx, frames, peer_rx)
     }

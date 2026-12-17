@@ -305,11 +305,6 @@ pub(crate) async fn to_node(
         (Method::POST, []) => starts_run(db, json.as_ref()).await,
         (Method::POST, [id, "resume"]) => resumes_run(db, id, json.as_ref(), body.is_empty()).await,
         (Method::POST, [id, "stop"]) => is_live(db, id).await,
-        (Method::PUT, [_, "permission-profile"]) => Ok(json
-            .as_ref()
-            .and_then(Value::as_object)
-            .and_then(|b| profile_body(b).ok())
-            .is_some_and(|(profile, _)| profile_valid(profile))),
         _ => Ok(false),
     };
     decided.unwrap_or_else(|err| {
@@ -501,7 +496,7 @@ fn profile_body(b: &Map<String, Value>) -> Out<(&Value, bool)> {
 
 /// `proposedPipelinePermissionProfileSchema.safeParse(profile).success`
 /// (src/shared/pipeline-permissions.ts, strict).
-fn profile_valid(v: &Value) -> bool {
+pub(crate) fn profile_valid(v: &Value) -> bool {
     static HOST: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[a-z0-9.-]+$").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
     });
@@ -826,8 +821,8 @@ pub(crate) async fn resume(
     )
 }
 
-/// `PUT /api/pipelines/{id}/permission-profile`: the refusals before the
-/// session's file system is consulted (then Node's, [`to_node`]).
+/// `PUT /api/pipelines/{id}/permission-profile`: save the owner's approved
+/// repository scope without resuming the run.
 pub(crate) async fn permission_profile(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -839,17 +834,134 @@ pub(crate) async fn permission_profile(
             let b = object(&bytes, &["profile", "confirmed"])?;
             let (profile, _) = profile_body(&b)?;
             let w = who(&p)?;
-            let pipeline = find(db(&state)?, &w, &id).await?;
-            if pipeline.is_none_or(|p| str_of(&p, "userId") != w.id) {
+            let db = db(&state)?;
+            let Some(pipeline) = find(db, &w, &id)
+                .await?
+                .filter(|pipeline| str_of(pipeline, "userId") == w.id)
+            else {
                 return refused(StatusCode::NOT_FOUND, "Pipeline not found");
-            }
+            };
             if !profile_valid(profile) {
                 return refused(StatusCode::BAD_REQUEST, "Invalid run permission profile");
             }
-            Err(walker_is_nodes())
+            save_profile(&state, &p, &w, &pipeline, profile).await
         }
         .await,
     )
+}
+
+async fn save_profile(
+    state: &AppState,
+    principal: &Principal,
+    who: &Who,
+    pipeline: &Value,
+    proposed: &Value,
+) -> Out<Reply> {
+    let sp = Sp::new(state).await?;
+    let workspace = pipeline["workspaceId"].as_str();
+    let session_id = str_of(pipeline, "sessionId");
+    let Some(session) = super::sessions::find_any(sp.db, session_id)
+        .await?
+        .filter(|session| {
+            session.user_id() == who.id
+                && session.kind() != Some("room")
+                && session.workspace_id() == workspace
+        })
+    else {
+        return refused(StatusCode::NOT_FOUND, "Pipeline session not found");
+    };
+    if super::sessions::is_shared_workspace(sp.db, workspace).await? {
+        return refused(
+            StatusCode::FORBIDDEN,
+            "Run-wide personal shell approval is unavailable in shared workspaces",
+        );
+    }
+    let profile = complete_profile(proposed);
+    assert_no_credential_templates([], Some(&profile)).map_err(fail)?;
+    let extra = super::tools::workspace_config(&sp.settings().service).additional_paths;
+    let repositories = std::iter::once(&profile["repoPath"])
+        .chain(profile["repoPaths"].as_array().into_iter().flatten());
+    let within_scope =
+        match super::sessions::files::session_fs(state, principal, &session, &extra).await {
+            Ok(fs) => repositories
+                .filter_map(Value::as_str)
+                .all(|repo| fs.resolve(repo).is_ok()),
+            Err(_) => false,
+        };
+    if !within_scope {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "A repository is outside the accessible workspace directories",
+        );
+    }
+    let mut tx = sp.db.begin().await?;
+    let id = str_of(pipeline, "id");
+    let metadata: Option<String> = sqlx::query_scalar(
+        "SELECT coalesce(p.metadata, '{}'::jsonb)::text
+         FROM pipelines p JOIN sessions s ON s.id = p.session_id
+         WHERE p.id = $1::uuid AND p.user_id = $2::uuid AND p.session_id = $3::uuid
+           AND p.workspace_id IS NOT DISTINCT FROM $4::uuid
+           AND p.status IN ('paused', 'stopped', 'failed')
+           AND s.user_id = $2::uuid AND s.workspace_id IS NOT DISTINCT FROM p.workspace_id
+           AND s.kind <> 'room'
+           AND coalesce(nullif(s.context, 'null'::jsonb), '{}'::jsonb) = $5::jsonb
+         FOR UPDATE OF p FOR SHARE OF s",
+    )
+    .bind(id)
+    .bind(&who.id)
+    .bind(session_id)
+    .bind(workspace)
+    .bind(session.context().to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(metadata) = metadata else {
+        return refused(
+            StatusCode::CONFLICT,
+            "Pause or stop the pipeline before changing its permissions",
+        );
+    };
+    let mut metadata = parse(&metadata)?;
+    let previous = &metadata["permissionProfile"];
+    if previous["approvedBy"] != who.id || previous["profile"] != profile {
+        let mut history = metadata["permissionProfileHistory"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if !previous.is_null() {
+            history.push(previous.clone());
+        }
+        history.drain(..history.len().saturating_sub(50));
+        metadata["permissionProfileHistory"] = json!(history);
+        metadata["permissionProfile"] = json!({
+            "profile": profile, "repoPath": profile["repoPath"], "approvedBy": who.id,
+            "approvedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "source": "owner_permission_settings",
+        });
+        sqlx::query(
+            "UPDATE pipelines SET metadata = $2::jsonb, updated_at = now() WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .bind(metadata.to_string())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Reply::ok(json!({ "saved": true, "profile": profile })))
+}
+
+pub(crate) fn complete_profile(proposed: &Value) -> Value {
+    let mut profile = json!({
+        "executionScope": "run", "repoPaths": [], "allowTimedOutCommands": false,
+        "commands": [], "publicHosts": [], "packageManagers": [], "dockerProjects": [],
+        "hostServices": false, "rememberDecisions": true, "overnight": false,
+        "autoApproveGates": true, "allowCheckpointReplay": false,
+    });
+    if let Some(fields) = proposed.as_object() {
+        for (key, value) in fields {
+            profile[key] = value.clone();
+        }
+    }
+    profile
 }
 
 /// `POST /api/pipelines/{id}/stop`: a run no walker holds is stopped here

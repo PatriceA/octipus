@@ -109,9 +109,6 @@ impl GatewayBackend for Stub {
     fn client_ip<'a>(&'a self, _: &'a HeaderMap, peer: Option<IpAddr>) -> BoxFut<'a, String> {
         Box::pin(async move { peer.map_or_else(|| "unknown".to_owned(), |p| p.to_string()) })
     }
-    fn hand_to_node(&self) -> BoxFut<'_, bool> {
-        Box::pin(async { false })
-    }
     fn master_key(&self) -> Option<String> {
         self.master_key.clone()
     }

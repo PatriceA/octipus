@@ -139,6 +139,12 @@ async fn every_backend_prefix_wins_over_files_and_spa_but_near_matches_do_not() 
         for suffix in ["", "/", "/collision.js", "/extensionless"] {
             let path = format!("/{prefix}{suffix}");
             let (status, _, body) = fetch(front.addr, &path).await;
+            // D14: the gateway and federation sockets are Rust's own routes.
+            if suffix.is_empty() && matches!(prefix, "gateway" | "federation") {
+                assert_ne!(body, b"STATIC", "{path}");
+                assert_ne!(body, b"SPA", "{path}");
+                continue;
+            }
             assert_eq!(status, StatusCode::OK, "{path}");
             assert_eq!(body, b"UPSTREAM", "{path}");
         }

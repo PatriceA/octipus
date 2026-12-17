@@ -6,11 +6,10 @@
 //! workspace header changes nothing). No Node cache or queue sees these rows
 //! (consistency audit: NATIVE-SAFE).
 //!
-//! Node answers what ends in its own database or parsing errors: a non-uuid
-//! id (uuid input error, 500), a `limit` that `parseInt` makes `NaN`, and
-//! the shared query hand-overs ([`shape_to_node`]).
+//! A non-uuid id ends in a Postgres error, Node's 500 `Internal server
+//! error`; a `limit` that `parseInt` makes `NaN` drops the `LIMIT` (Drizzle
+//! omits a limit that is not `>= 0`).
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -20,10 +19,9 @@ use serde_json::{Value, json};
 // Every dynamic SQL string below interpolates only the constants of this module.
 use sqlx::{AssertSqlSafe, PgPool};
 
-use super::notes::{escapes_ok, rows};
+use super::notes::rows;
 use super::notifications::{js_parse_int, query_map};
 use crate::AppState;
-use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
 
 /// `notInSharedWorkspace(m.workspace_id)`.
@@ -59,37 +57,9 @@ const ROW_JSON: &str = r#"json_build_object(
 /// `walk back … Bounded at 64 to defend against a corrupt cycle`.
 const CHAIN_DEPTH: usize = 64;
 
-/// The query hand-overs shared by the history groups (memory, runs,
-/// trajectories): an escaped path, a bad query escape and a repeated key
-/// (Elysia turns it into an array) are Node's.
-pub(crate) fn shape_to_node(rest: &str, query: Option<&str>) -> bool {
-    if rest.contains('%') {
-        return true;
-    }
-    let Some(q) = query else { return false };
-    if !escapes_ok(q) {
-        return true;
-    }
-    let pairs = serde_urlencoded::from_str::<Vec<(String, String)>>(q).unwrap_or_default();
-    let mut seen = HashSet::new();
-    pairs.iter().any(|(k, _)| !seen.insert(k.as_str()))
-}
-
 /// `parseInt(query.limit ?? '100', 10)`; `None` is `NaN`.
 fn raw_limit(q: &std::collections::HashMap<String, String>) -> Option<f64> {
     js_parse_int(q.get("limit").map_or("100", String::as_str))
-}
-
-/// Whether Node answers this request (see the module comment).
-pub(crate) fn to_node(rest: &str, query: Option<&str>) -> bool {
-    if shape_to_node(rest, query) {
-        return true;
-    }
-    match rest.trim_start_matches('/').split('/').next() {
-        Some("") => raw_limit(&query_map(query)).is_none(),
-        Some(id) => !is_uuid(id),
-        None => false,
-    }
 }
 
 fn user_id(principal: &Principal) -> Option<&str> {
@@ -123,12 +93,9 @@ pub(crate) async fn list(
     let q = query_map(raw.as_deref());
     let include_history = q.get("includeHistory").is_some_and(|v| v == "true");
     let fact_type = q.get("factType").filter(|f| !f.is_empty());
-    // `NaN` limits are Node's (`to_node`).
-    let limit = raw_limit(&q)
-        .ok_or_else(|| Failure::internal("memory limit is NaN"))?
-        .clamp(1.0, 500.0);
+    // `NaN`: no `LIMIT` (NULL); else clamped, so the cast is exact.
     #[allow(clippy::cast_possible_truncation)]
-    let limit = limit as i64;
+    let limit = raw_limit(&q).map(|l| l.clamp(1.0, 500.0) as i64);
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {LIST_JSON} FROM memories m
          WHERE m.user_id = $1::uuid AND ($2 OR m.superseded_by IS NULL)
@@ -237,24 +204,6 @@ pub(crate) async fn chain(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hand_overs() {
-        // Non-uuid ids and NaN limits end in Node's own errors.
-        assert!(to_node("/nope", None));
-        assert!(to_node("/nope/chain", None));
-        assert!(to_node("", Some("limit=abc")));
-        assert!(to_node("", Some("limit=")));
-        assert!(to_node("", Some("limit=1&limit=2")));
-        assert!(to_node("", Some("factType=%zz")));
-        assert!(!to_node("", None));
-        assert!(!to_node("", Some("limit=-5&factType=x")));
-        assert!(!to_node(
-            "/3b3b3b3b-3b3b-4b3b-8b3b-3b3b3b3b3b03/chain",
-            None
-        ));
-        assert!(!to_node("/3B3B3B3B-3B3B-4B3B-8B3B-3B3B3B3B3B03", None));
-    }
 
     #[test]
     fn limit_follows_parse_int_and_clamps() {
