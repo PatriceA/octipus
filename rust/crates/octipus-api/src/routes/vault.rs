@@ -4,34 +4,27 @@
 //! Ciphertext through [`octipus_security::vault::VaultKeys`], byte-compatible
 //! with Node's, so either backend reads what the other wrote.
 //!
-//! Native-safe (consistency audit §4, vault): the only Node cache a vault
-//! write reaches is the telephony provider (`resetTelephonyIfNeeded`), so
-//! every request on one of the ten `TELEPHONY_SECRET_NAMES` is Node's until
-//! the telephony port (4d). Node also keeps: Login writes (`credentialType:
-//! login`, `PUT /{id}/login`), API connections and certificate inspection
-//! (`PUT /{id}/api-connection`, `POST /{id}/api-certificate`; never routed
-//! here), an `expiresAt` (JavaScript date parsing), a credential or workspace
-//! id Postgres would refuse (Node's 500), a list that carries an API
-//! connection or runs beside an operator connection file
-//! (`readConnectionProfiles`), and the usual escaped paths, odd query strings
-//! and non-JSON bodies.
+//! Every request is answered here (D14): Logins (`credentialType: login`,
+//! `PUT /{id}/login`), API connections and certificate inspection
+//! ([`super::vault_connection`]), an `expiresAt` as JavaScript's `new Date`
+//! reads it, and a telephony secret's change, which re-probes the `voice`
+//! capability as Node's `resetTelephonyProvider` does.
 
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use octipus_models::js;
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow, VaultKeys};
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
-use super::notes::{body_object, escapes_ok, opt_str, rows, utf16_len};
+use super::notes::{body_object, opt_str, rows, utf16_len};
 use super::notifications::{js_parse_int, query_map};
-use super::persona::json_body;
+use super::voice;
 use crate::AppState;
-use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Native, Principal, Reply};
 
 /// Secret names whose change resets Node's telephony provider (vault.ts:12-16).
@@ -79,127 +72,12 @@ pub(crate) const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
 // ── hand-over ────────────────────────────────────────────────────────────
 
 /// Requests whose body the route reads (`rest` follows `/api/vault`).
-pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
-    match *method {
-        Method::POST => rest.is_empty() || rest.ends_with("/rotate"),
-        Method::PATCH => true,
-        _ => false,
-    }
-}
-
-/// The credential id of `/{id}` or `/{id}/rotate`.
-fn id_of(rest: &str) -> Option<&str> {
-    let r = rest.strip_prefix('/')?;
-    Some(r.strip_suffix("/rotate").unwrap_or(r))
+pub(crate) fn reads_body(method: &Method, _rest: &str) -> bool {
+    matches!(*method, Method::POST | Method::PATCH | Method::PUT)
 }
 
 fn telephony(name: &str) -> bool {
     TELEPHONY_SECRET_NAMES.contains(&name)
-}
-
-/// Whether Node answers this request (see the module comment); decided
-/// before the pipeline, on the request's shape only.
-pub(crate) fn to_node(
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') || query.is_some_and(|q| !escapes_ok(q)) {
-        return true;
-    }
-    if rest.is_empty() && *method == Method::GET {
-        let Some(q) = query else { return false };
-        let pairs: Vec<(String, String)> = serde_urlencoded::from_str(q).unwrap_or_default();
-        let mut keys: Vec<&str> = pairs.iter().map(|(k, _)| k.as_str()).collect();
-        keys.sort_unstable();
-        let repeated = keys.windows(2).any(|w| w[0] == w[1]);
-        return repeated
-            || pairs
-                .iter()
-                .any(|(k, v)| k == "workspaceId" && !v.is_empty() && !is_uuid(v));
-    }
-    if !rest.is_empty() && !id_of(rest).is_some_and(is_uuid) {
-        return true;
-    }
-    if !reads_body(method, rest) {
-        return false;
-    }
-    let Some(b) = json_body(headers, body) else {
-        return true;
-    };
-    let Value::Object(b) = b else { return false };
-    let s = |k: &str| b.get(k).and_then(Value::as_str);
-    let expiry = s("expiresAt").is_some_and(|e| !e.is_empty());
-    if !rest.is_empty() {
-        return expiry;
-    }
-    expiry
-        || s("credentialType") == Some("login")
-        || s("name").is_some_and(telephony)
-        || (s("scope") == Some("workspace") && s("workspaceId").is_some_and(|w| !is_uuid(w)))
-}
-
-/// After authentication: requests whose answer depends on what only Node
-/// holds — a list beside API connections, a write to a telephony secret.
-/// Anonymous requests stay here for the API guard's 401.
-pub(crate) async fn node_scope(
-    native: &Native,
-    method: &Method,
-    path: &str,
-    principal: &Principal,
-) -> bool {
-    let Some(rest) = path.strip_prefix("/api/vault") else {
-        return false;
-    };
-    let Some(user) = &principal.user else {
-        return false;
-    };
-    let db = &native.db;
-    if rest.is_empty() && *method == Method::GET {
-        if connections_file_present(native).await {
-            return true;
-        }
-        return sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM vault WHERE is_active AND metadata ? 'apiConnection'
-               AND (user_id = $1 OR ($2 AND user_id = 'system')))",
-        )
-        .bind(&user.id)
-        .bind(user.is_admin)
-        .fetch_one(db)
-        .await
-        .unwrap_or(true);
-    }
-    let Some(id) = id_of(rest).filter(|id| is_uuid(id)) else {
-        return false;
-    };
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM vault WHERE id = $1::uuid AND name = ANY($2::text[]))",
-    )
-    .bind(id)
-    .bind(TELEPHONY_SECRET_NAMES.as_slice())
-    .fetch_one(db)
-    .await
-    .unwrap_or(true)
-}
-
-/// `readConnectionProfiles` reads `OCTIPUS_CONNECTIONS_FILE` or
-/// `~/.octipus/credential-connections.json`; anything but "no such file"
-/// (incl. an unknown home) leaves the list to Node.
-async fn connections_file_present(native: &Native) -> bool {
-    let env = native.settings().env();
-    let path = match env
-        .get("OCTIPUS_CONNECTIONS_FILE")
-        .filter(|p| !p.is_empty())
-    {
-        Some(p) => std::path::PathBuf::from(p),
-        None => match env.get("HOME").filter(|h| !h.is_empty()) {
-            Some(h) => std::path::Path::new(h).join(".octipus/credential-connections.json"),
-            None => return true,
-        },
-    };
-    !matches!(tokio::fs::symlink_metadata(&path).await, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -324,6 +202,40 @@ pub(crate) async fn audit(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// `value ? new Date(value) : undefined` as the instant Drizzle writes:
+/// see [`Expiry`].
+fn expires_at(value: Option<&str>) -> Expiry {
+    match value.filter(|v| !v.is_empty()) {
+        None => Expiry::Unset,
+        Some(v) => js::date::parse(v)
+            .and_then(js::date::iso_string)
+            .map_or(Expiry::Invalid, Expiry::At),
+    }
+}
+
+/// An `expiresAt` to write.
+#[derive(Clone, Default)]
+pub(crate) enum Expiry {
+    /// None given.
+    #[default]
+    Unset,
+    /// `toISOString()` of the date.
+    At(String),
+    /// An Invalid Date: Drizzle throws when it writes one (Node's 500).
+    Invalid,
+}
+
+impl Expiry {
+    /// The instant to bind, `Err` for an Invalid Date.
+    fn bind(&self) -> Result<Option<String>, Failure> {
+        match self {
+            Self::Unset => Ok(None),
+            Self::At(at) => Ok(Some(at.clone())),
+            Self::Invalid => Err(Failure::internal("RangeError: Invalid time value")),
+        }
+    }
 }
 
 /// `isReservedSystemCredential(id)`.
@@ -640,8 +552,10 @@ pub(crate) async fn update_row(
     ct: Sealed,
     description: Option<&str>,
     lists: [Option<Vec<String>>; 3],
+    expires: Expiry,
 ) -> Result<Option<Value>, Failure> {
     let [tags, tools, agents] = lists;
+    let expires = expires.bind()?;
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "UPDATE vault AS v SET
            encrypted_value = coalesce($4, v.encrypted_value),
@@ -652,6 +566,7 @@ pub(crate) async fn update_row(
            tags = coalesce($9::text[], v.tags),
            allowed_skills = coalesce($10::text[], v.allowed_skills),
            allowed_agents = coalesce($11::text[], v.allowed_agents),
+           expires_at = coalesce($12::timestamptz, v.expires_at),
            updated_at = {NOW_MS}
          WHERE v.id = $1::uuid AND v.user_id = $2 AND v.scope = $3::vault_scope
          RETURNING {ROW_JSON}"
@@ -667,6 +582,7 @@ pub(crate) async fn update_row(
     .bind(tags)
     .bind(tools)
     .bind(agents)
+    .bind(expires)
     .fetch_optional(db)
     .await?;
     let Some(text) = text else { return Ok(None) };
@@ -683,6 +599,533 @@ async fn type_of(db: &PgPool, user: &str, id: &str) -> Result<Option<String>, Fa
     .bind(user)
     .fetch_optional(db)
     .await?)
+}
+
+// ── Logins (vault.saveLogin) ─────────────────────────────────────────────
+
+/// `VaultLoginError` (and the 503 of any other failure).
+#[derive(Debug)]
+pub(crate) enum LoginError {
+    Invalid,
+    NotFound,
+    Duplicate,
+    Failed(String),
+}
+
+impl From<sqlx::Error> for LoginError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Failed(e.to_string())
+    }
+}
+
+impl From<Failure> for LoginError {
+    fn from(e: Failure) -> Self {
+        Self::Failed(e.to_string())
+    }
+}
+
+impl LoginError {
+    /// The routes' answer; `not_found` is 404 only where an id was given.
+    fn reply(&self) -> Reply {
+        let (status, error) = match self {
+            Self::Invalid => (
+                StatusCode::BAD_REQUEST,
+                "Enter a valid username, password and domain",
+            ),
+            Self::NotFound => (StatusCode::NOT_FOUND, "Login entry not found"),
+            Self::Duplicate => (
+                StatusCode::CONFLICT,
+                "A vault entry with this name already exists in this scope",
+            ),
+            Self::Failed(err) => {
+                tracing::warn!(err, "Login settings could not be saved");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Could not save Login settings",
+                )
+            }
+        };
+        Reply::status(status, json!({ "error": error }))
+    }
+}
+
+/// `loginDomainSchema`: a domain or HTTP(S) origin, as its origin.
+pub(crate) fn login_domain(input: &str) -> Option<String> {
+    let input = js::trim(input);
+    if !(1..=2048).contains(&utf16_len(input)) {
+        return None;
+    }
+    let text = if input.contains("://") {
+        input.to_owned()
+    } else {
+        format!("https://{input}")
+    };
+    let url = url::Url::parse(&text).ok()?;
+    let ok = matches!(url.scheme(), "https" | "http")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none_or(str::is_empty)
+        && url.fragment().is_none_or(str::is_empty)
+        && !url.host_str().unwrap_or_default().contains('*');
+    ok.then(|| url.origin().ascii_serialization())
+}
+
+/// `parseLoginRecord`: `(username, password)` of a stored Login.
+fn login_record(plain: &str) -> Option<(String, String)> {
+    let v: Value = serde_json::from_str(plain).ok()?;
+    let o = v.as_object()?;
+    let s = |k: &str| o.get(k).and_then(Value::as_str);
+    let known = [
+        "version",
+        "origin",
+        "username",
+        "password",
+        "allowInsecureHttp",
+    ];
+    let origin = s("origin")?;
+    let insecure = match o.get("allowInsecureHttp") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return None,
+    };
+    let (user, pass) = (s("username")?, s("password")?);
+    (o.get("version") == Some(&json!(1))
+        && o.keys().all(|k| known.contains(&k.as_str()))
+        && login_domain(origin).is_some()
+        && (1..=2000).contains(&utf16_len(user))
+        && (1..=20000).contains(&utf16_len(pass))
+        && (insecure || !login_domain(origin).is_some_and(|o| o.starts_with("http:"))))
+    .then(|| (user.to_owned(), pass.to_owned()))
+}
+
+/// What a Login write sets beside the bundle (`saveLogin`'s options).
+#[derive(Default)]
+pub(crate) struct LoginOptions<'a> {
+    pub(crate) id: Option<&'a str>,
+    pub(crate) scope: Option<&'a str>,
+    pub(crate) workspace: Option<&'a str>,
+    pub(crate) description: Option<&'a str>,
+    pub(crate) tags: Option<Vec<String>>,
+    pub(crate) tools: Option<Vec<String>>,
+    pub(crate) agents: Option<Vec<String>>,
+    /// An ISO instant (`toISOString`) for `expires_at`.
+    pub(crate) expires: Expiry,
+}
+
+/// The Login fields of a write: `name` (new only), `username`, `password`,
+/// `domain`, `allowInsecureHttp`.
+pub(crate) struct LoginInput<'a> {
+    pub(crate) name: Option<&'a str>,
+    pub(crate) username: Option<&'a str>,
+    pub(crate) password: Option<&'a str>,
+    pub(crate) domain: &'a str,
+    pub(crate) insecure: Option<bool>,
+}
+
+/// `vault.saveLogin(user, input, options)`: the saved row (no ciphertext).
+#[allow(clippy::too_many_lines)] // one Node method, its checks in order
+pub(crate) async fn save_login(
+    native: &Native,
+    user: &str,
+    input: &LoginInput<'_>,
+    o: LoginOptions<'_>,
+) -> Result<Value, LoginError> {
+    type Old = (
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i32,
+        Option<String>,
+    );
+    if infer_scope(user) == "system" {
+        return Err(LoginError::Invalid);
+    }
+    let origin = login_domain(input.domain).ok_or(LoginError::Invalid)?;
+    let db = &native.db;
+    let keys = native.vault_keys().await?;
+    let mut tx = db.begin().await?;
+    let trimmed = input.name.map(js::trim);
+    let lock = match o.id {
+        Some(id) => format!("vault-login:{user}:{id}"),
+        None => format!(
+            "vault-login:{user}:{}:{}:{}",
+            o.scope.unwrap_or("user"),
+            if o.scope == Some("workspace") {
+                o.workspace.unwrap_or_default()
+            } else {
+                ""
+            },
+            trimmed.unwrap_or_default()
+        ),
+    };
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(lock)
+        .execute(&mut *tx)
+        .await?;
+    let old: Option<Old> = match o.id {
+        Some(id) => {
+            sqlx::query_as(
+                "SELECT id::text, scope::text, workspace_id::text, name, credential_type::text,
+                        encrypted_value, encryption_iv, encryption_auth_tag, key_version, metadata::text
+                   FROM vault
+                  WHERE id = $1::uuid AND user_id = $2 AND is_active
+                    AND (scope = 'user' OR ($3::uuid IS NOT NULL AND scope = 'workspace' AND workspace_id = $3::uuid))
+                  LIMIT 1 FOR UPDATE",
+            )
+            .bind(id)
+            .bind(user)
+            .bind(o.workspace)
+            .fetch_optional(&mut *tx)
+            .await?
+        }
+        None => None,
+    };
+    if o.id.is_some() && old.as_ref().is_none_or(|r| r.4 != "login") {
+        return Err(LoginError::NotFound);
+    }
+    let scope = old
+        .as_ref()
+        .map_or(o.scope.unwrap_or("user"), |r| r.1.as_str())
+        .to_owned();
+    let workspace = match &old {
+        Some(r) => r.2.clone(),
+        None if scope == "workspace" => o.workspace.map(str::to_owned),
+        None => None,
+    };
+    if scope == "workspace" && workspace.is_none() {
+        return Err(LoginError::Invalid);
+    }
+    let name = match &old {
+        Some(r) => r.3.clone(),
+        None => trimmed
+            .filter(|n| !n.is_empty())
+            .ok_or(LoginError::Invalid)?
+            .to_owned(),
+    };
+    if name == RESERVED {
+        return Err(LoginError::Failed("reserved secret name".into()));
+    }
+    if old.is_none() {
+        let duplicate: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM vault WHERE user_id = $1 AND name = $2 AND scope = $3::vault_scope
+               AND ($3 <> 'workspace' OR workspace_id = $4::uuid) AND is_active LIMIT 1",
+        )
+        .bind(user)
+        .bind(&name)
+        .bind(&scope)
+        .bind(&workspace)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if duplicate.is_some() {
+            return Err(LoginError::Duplicate);
+        }
+    }
+    let key_row = VaultKeyRow {
+        scope: &scope,
+        user_id: user,
+        workspace_id: workspace.as_deref(),
+    };
+    let previous = match &old {
+        Some(r) => {
+            let ct = VaultCiphertext {
+                encrypted_value: r.5.clone(),
+                encryption_iv: r.6.clone(),
+                encryption_auth_tag: r.7.clone(),
+                key_version: r.8,
+            };
+            let plain = keys
+                .decrypt_row(key_row, &ct)
+                .map_err(|e| LoginError::Failed(e.to_string()))?;
+            login_record(&plain.plaintext)
+        }
+        None => None,
+    };
+    let username = input
+        .username
+        .map(str::to_owned)
+        .or_else(|| previous.as_ref().map(|p| p.0.clone()));
+    let password = input
+        .password
+        .map(str::to_owned)
+        .or_else(|| previous.as_ref().map(|p| p.1.clone()));
+    let insecure = input.insecure.unwrap_or(false);
+    let (Some(username), Some(password)) = (username, password) else {
+        return Err(LoginError::Invalid);
+    };
+    if !(1..=2000).contains(&utf16_len(&username))
+        || !(1..=20000).contains(&utf16_len(&password))
+        || (origin.starts_with("http:") && !insecure)
+    {
+        return Err(LoginError::Invalid);
+    }
+    let bundle = json!({
+        "version": 1, "origin": origin, "username": username, "password": password,
+        "allowInsecureHttp": insecure,
+    })
+    .to_string();
+    let ct = sealed(&keys, key_row, &bundle, false)?;
+    let mut metadata = old
+        .as_ref()
+        .and_then(|r| r.9.as_deref())
+        .and_then(|m| serde_json::from_str::<Map<String, Value>>(m).ok())
+        .unwrap_or_default();
+    let old_origin = metadata.get("login").and_then(|l| l.get("origin")).cloned();
+    metadata.insert(
+        "login".into(),
+        json!({ "origin": origin, "allowInsecureHttp": insecure }),
+    );
+    if old_origin != Some(Value::from(origin.clone())) {
+        metadata.remove("apiConnection");
+        metadata.remove("apiConnectionNetwork");
+    }
+    let metadata = Value::Object(metadata).to_string();
+    if matches!(o.expires, Expiry::Invalid) && old.is_none() {
+        // Drizzle's `toISOString()` of an Invalid Date throws on insert.
+        return Err(LoginError::Failed("RangeError: Invalid time value".into()));
+    }
+    let text: String = if let Some(r) = &old {
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "UPDATE vault AS v SET encrypted_value = $3, encryption_iv = $4, encryption_auth_tag = $5,
+               key_version = $6, metadata = $7::jsonb, updated_at = {NOW_MS},
+               description = CASE WHEN $8 THEN $9 ELSE v.description END,
+               tags = coalesce($10::text[], v.tags)
+             WHERE v.id = $1::uuid AND v.user_id = $2 AND v.scope = $11::vault_scope
+             RETURNING {ROW_JSON}"
+        )))
+        .bind(&r.0)
+        .bind(user)
+        .bind(&ct.encrypted_value)
+        .bind(&ct.encryption_iv)
+        .bind(&ct.encryption_auth_tag)
+        .bind(ct.key_version)
+        .bind(&metadata)
+        .bind(o.description.is_some())
+        .bind(o.description)
+        .bind(&o.tags)
+        .bind(&r.1)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "INSERT INTO vault AS v (user_id, scope, workspace_id, name, credential_type, encrypted_value,
+               encryption_iv, encryption_auth_tag, key_version, description, tags, allowed_skills,
+               allowed_agents, metadata, expires_at, updated_at)
+             VALUES ($1, $2::vault_scope, $3::uuid, $4, 'login', $5, $6, $7, $8, $9, coalesce($10::text[], '{{}}'),
+               $11, $12, $13::jsonb, $14::timestamptz, {NOW_MS})
+             RETURNING {ROW_JSON}"
+        )))
+        .bind(user)
+        .bind(&scope)
+        .bind(&workspace)
+        .bind(&name)
+        .bind(&ct.encrypted_value)
+        .bind(&ct.encryption_iv)
+        .bind(&ct.encryption_auth_tag)
+        .bind(ct.key_version)
+        .bind(o.description)
+        .bind(&o.tags)
+        .bind(o.tools.clone().unwrap_or_default())
+        .bind(o.agents.clone().unwrap_or_default())
+        .bind(&metadata)
+        .bind(o.expires.bind().unwrap_or_default())
+        .fetch_one(&mut *tx)
+        .await?
+    };
+    tx.commit().await?;
+    let row = one_row(text)?;
+    let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
+    audit(
+        db,
+        user,
+        if o.id.is_some() { "credential_updated" } else { "credential_created" },
+        id,
+        Some(json!({ "name": row["name"], "credentialType": "login", "scope": row["scope"], "origin": origin })),
+    )
+    .await?;
+    Ok(row)
+}
+
+/// `params: { id: uuid }` and `query: { workspaceId?: uuid }` of the
+/// connection routes (`connectionParams`, `connectionQuery`).
+fn connection_route(id: &str, raw: Option<&str>) -> Result<Option<String>, Failure> {
+    let uuid = |s: &str| {
+        s.len() == 36
+            && s.bytes().enumerate().all(|(i, c)| {
+                if [8, 13, 18, 23].contains(&i) {
+                    c == b'-'
+                } else {
+                    c.is_ascii_hexdigit()
+                }
+            })
+    };
+    if !uuid(id) {
+        return Err(Failure::Validation("params".into()));
+    }
+    let q = query_map(raw);
+    match q.get("workspaceId") {
+        Some(w) if !uuid(w) => Err(Failure::Validation("query".into())),
+        w => Ok(w.cloned()),
+    }
+}
+
+/// `PUT /api/vault/{id}/login?workspaceId` `{ domain, username?, password?, allowInsecureHttp? }`.
+pub(crate) async fn save_login_route(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let workspace = connection_route(&id, raw.as_deref())?;
+    let b = body_object(&bytes)?;
+    let Some(domain) = opt_len(&b, "domain", 1, 2048)? else {
+        return Err(invalid());
+    };
+    let username = opt_len(&b, "username", 1, 2000)?;
+    let password = opt_len(&b, "password", 1, 20000)?;
+    let insecure = opt_bool(&b, "allowInsecureHttp")?;
+    let (user, _) = caller_or_reply!(principal);
+    let input = LoginInput {
+        name: None,
+        username,
+        password,
+        domain,
+        insecure,
+    };
+    let options = LoginOptions {
+        id: Some(&id),
+        workspace: workspace.as_deref(),
+        ..LoginOptions::default()
+    };
+    Ok(
+        match save_login(native(&state)?, user, &input, options).await {
+            Ok(row) => Reply::ok(row),
+            Err(e) => e.reply(),
+        },
+    )
+}
+
+/// `PUT /api/vault/{id}/api-connection?workspaceId`: the owner approves one
+/// destination and its methods (`null` removes it); never an agent tool.
+pub(crate) async fn api_connection(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let workspace = connection_route(&id, raw.as_deref())?;
+    // `t.Unknown()`: any body, `undefined` included.
+    let body: Option<Value> = serde_json::from_slice(&bytes).ok().map(js::normalize);
+    let (user, admin) = caller_or_reply!(principal);
+    let config = match &body {
+        Some(Value::Null) => None,
+        other => match super::vault_connection::parse(other.as_ref().unwrap_or(&Value::Null)) {
+            Ok(c) if other.is_some() => Some(c),
+            Ok(_) => None,
+            Err(message) => {
+                return Ok(Reply::status(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": format!("Invalid API connection settings: {message}") }),
+                ));
+            }
+        },
+    };
+    let native = native(&state)?;
+    match super::vault_connection::save(
+        native,
+        user,
+        &id,
+        workspace.as_deref(),
+        config.as_ref(),
+        admin,
+    )
+    .await
+    {
+        Ok(()) => Ok(Reply::ok(json!({ "connection": config }))),
+        Err(e) => {
+            if let super::vault_connection::SaveError::Unavailable(err) = &e {
+                tracing::warn!(err, "API connection settings could not be saved");
+            }
+            let (status, error) = e.answer();
+            Ok(Reply::status(status, json!({ "error": error })))
+        }
+    }
+}
+
+/// `POST /api/vault/{id}/api-certificate?workspaceId` `{ origin }`: the
+/// server's certificate, for the owner to pin.
+pub(crate) async fn api_certificate(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let workspace = connection_route(&id, raw.as_deref())?;
+    let b = body_object(&bytes)?;
+    let Some(origin) = opt_len(&b, "origin", 1, 2048)? else {
+        return Err(invalid());
+    };
+    let (user, admin) = caller_or_reply!(principal);
+    let db = state.db()?;
+    let owned: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT metadata::text FROM vault WHERE id = $1::uuid AND user_id = $2 AND is_active
+           AND (scope = 'user' OR ($3::uuid IS NOT NULL AND scope = 'workspace' AND workspace_id = $3::uuid))
+         LIMIT 1",
+    )
+    .bind(&id)
+    .bind(user)
+    .bind(&workspace)
+    .fetch_optional(db)
+    .await?;
+    let Some((metadata,)) = owned else {
+        return Ok(Reply::status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Secret not found in this workspace" }),
+        ));
+    };
+    let probe = json!({ "id": "inspection", "origin": origin, "pathPrefix": "/",
+        "auth": { "type": "bearer" }, "methods": ["GET"], "allowInsecureHttp": false });
+    if super::vault_connection::parse(&probe).is_err() || !origin.starts_with("https:") {
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Use an HTTPS origin without a path or credentials" }),
+        ));
+    }
+    let metadata: Value = metadata
+        .and_then(|m| serde_json::from_str(&m).ok())
+        .unwrap_or(Value::Null);
+    let approved_internal = metadata.get("apiConnectionNetwork").and_then(Value::as_str)
+        == Some("operator")
+        && metadata
+            .get("apiConnection")
+            .and_then(|p| super::vault_connection::parse(p).ok())
+            .is_some_and(|p| p.get("origin").and_then(Value::as_str) == Some(origin));
+    Ok(
+        match super::vault_connection::inspect_certificate(origin, !admin && !approved_internal)
+            .await
+        {
+            Ok(certificate) => Reply::ok(json!({ "certificate": certificate })),
+            Err(super::vault_connection::InspectError::NotPublic) => Reply::status(
+                StatusCode::FORBIDDEN,
+                json!({ "error": "This connection only permits public destinations. An administrator must approve access to an internal server." }),
+            ),
+            Err(super::vault_connection::InspectError::Failed(err)) => {
+                tracing::debug!(err, "certificate inspection failed");
+                Reply::status(
+                    StatusCode::BAD_GATEWAY,
+                    json!({ "error": "Could not inspect the server certificate. Check the HTTPS address and service availability." }),
+                )
+            }
+        },
+    )
 }
 
 // ── routes ───────────────────────────────────────────────────────────────
@@ -715,13 +1158,45 @@ pub(crate) async fn list(
         .await?;
         texts.extend(system);
     }
+    let profiles = super::plugin_host::credential_connections::operator_profiles(native(&state)?)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::warn!("API connection configuration unavailable while listing vault metadata");
+            Vec::new()
+        });
     let credentials: Vec<Value> = rows(&texts)?
         .into_iter()
         .filter(|r| r.get("name").and_then(Value::as_str) != Some(RESERVED))
         .map(|mut r| {
-            // No operator profiles and no stored connection (`node_scope`).
+            let field = |k: &str| r.get(k).and_then(Value::as_str);
+            let workspace = (field("scope") == Some("workspace"))
+                .then(|| field("workspaceId"))
+                .flatten();
+            let mut connections: Vec<Value> = profiles
+                .iter()
+                .filter(|p| {
+                    p.user_id == user
+                        && field("userId") == Some(user)
+                        && Some(p.credential.as_str()) == field("name")
+                        && p.workspace_id.as_deref() == workspace
+                })
+                .filter_map(|p| {
+                    let h = p.http.as_ref()?;
+                    Some(
+                        json!({ "id": p.id, "origin": h.origin, "pathPrefix": h.path_prefix,
+                        "methods": h.methods, "managedBy": "operator" }),
+                    )
+                })
+                .collect();
+            if let Some(Value::Object(stored)) = r.pointer("/metadata/apiConnection")
+                && super::vault_connection::parse(&Value::Object(stored.clone())).is_ok()
+            {
+                let mut c = stored.clone();
+                c.insert("managedBy".into(), "vault".into());
+                connections.push(Value::Object(c));
+            }
             if let Value::Object(m) = &mut r {
-                m.insert("apiConnections".into(), json!([]));
+                m.insert("apiConnections".into(), Value::Array(connections));
             }
             r
         })
@@ -746,7 +1221,7 @@ pub(crate) async fn create(
     let username = opt_len(&b, "username", 1, 2000)?;
     let password = opt_len(&b, "password", 1, 20000)?;
     let domain = opt_len(&b, "domain", 1, 2048)?;
-    opt_bool(&b, "allowInsecureHttp")?;
+    let insecure = opt_bool(&b, "allowInsecureHttp")?;
     let Some(kind) = opt_literal(&b, "credentialType", &CREDENTIAL_TYPES)? else {
         return Err(invalid());
     };
@@ -754,7 +1229,8 @@ pub(crate) async fn create(
     let tags = opt_strings(&b, "tags")?;
     let tools = opt_strings(&b, "allowedTools")?;
     let agents = opt_strings(&b, "allowedAgents")?;
-    opt_str(&b, "expiresAt")?;
+    // `body.expiresAt ? new Date(body.expiresAt) : undefined`.
+    let expires = expires_at(opt_str(&b, "expiresAt")?);
     let system_level = opt_bool(&b, "systemLevel")?.unwrap_or(false);
     let scope = opt_literal(&b, "scope", &["system", "user", "workspace"])?;
     let workspace = opt_str(&b, "workspaceId")?;
@@ -779,6 +1255,39 @@ pub(crate) async fn create(
     } else {
         None
     };
+    if kind == "login" {
+        if scope == "system" || system_level {
+            return Ok(Reply::status(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Logins belong to a user or workspace" }),
+            ));
+        }
+        let input = LoginInput {
+            name: Some(name),
+            username,
+            password,
+            domain: domain.unwrap_or_default(),
+            insecure,
+        };
+        let options = LoginOptions {
+            scope: Some(scope),
+            workspace,
+            description,
+            tags,
+            tools,
+            agents,
+            expires,
+            ..LoginOptions::default()
+        };
+        return Ok(
+            match save_login(native(&state)?, user, &input, options).await {
+                Ok(row) => Reply::ok(row),
+                // No id here: a missing row cannot happen; any other code is 400.
+                Err(LoginError::NotFound) => LoginError::Invalid.reply(),
+                Err(e) => e.reply(),
+            },
+        );
+    }
     let Some(value) = value else {
         return Ok(Reply::status(
             StatusCode::BAD_REQUEST,
@@ -847,9 +1356,13 @@ pub(crate) async fn create(
                 Some(ct),
                 description,
                 [tags.clone(), None, None],
+                Expiry::Unset,
             )
             .await?
             {
+                if telephony(name) {
+                    voice::reset_telephony(Arc::clone(&state));
+                }
                 return Ok(Reply::ok(updated));
             }
         }
@@ -867,8 +1380,12 @@ pub(crate) async fn create(
         kind,
         description,
         [tags, tools, agents],
+        expires,
     )
     .await?;
+    if stored.is_some() && telephony(name) {
+        voice::reset_telephony(Arc::clone(&state));
+    }
     Ok(stored.map_or_else(login_conflict, Reply::ok))
 }
 
@@ -892,6 +1409,7 @@ pub(crate) async fn store(
     kind: &str,
     description: Option<&str>,
     lists: [Option<Vec<String>>; 3],
+    expires: Expiry,
 ) -> Result<Option<Value>, Failure> {
     let Owner {
         user: owner,
@@ -927,10 +1445,13 @@ pub(crate) async fn store(
     if duplicate.as_deref() == Some("login") {
         return Ok(None);
     }
+    let expires = expires.bind()?.unwrap_or_default();
     let text: String = sqlx::query_scalar(AssertSqlSafe(format!(
         "INSERT INTO vault AS v (user_id, scope, workspace_id, name, credential_type, encrypted_value,
-           encryption_iv, encryption_auth_tag, key_version, description, tags, allowed_skills, allowed_agents, metadata)
-         VALUES ($1, $2::vault_scope, $3::uuid, $4, $5::credential_type, $6, $7, $8, $9, $10, $11, $12, $13, '{{}}'::jsonb)
+           encryption_iv, encryption_auth_tag, key_version, description, tags, allowed_skills, allowed_agents, metadata,
+           expires_at)
+         VALUES ($1, $2::vault_scope, $3::uuid, $4, $5::credential_type, $6, $7, $8, $9, $10, $11, $12, $13, '{{}}'::jsonb,
+           nullif($14, '')::timestamptz)
          RETURNING {ROW_JSON}"
     )))
     .bind(owner)
@@ -946,6 +1467,7 @@ pub(crate) async fn store(
     .bind(tags.unwrap_or_default())
     .bind(tools.unwrap_or_default())
     .bind(agents.unwrap_or_default())
+    .bind(expires)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -976,7 +1498,7 @@ pub(crate) async fn update(
     let tags = opt_strings(&b, "tags")?;
     let tools = opt_strings(&b, "allowedTools")?;
     let agents = opt_strings(&b, "allowedAgents")?;
-    opt_str(&b, "expiresAt")?;
+    let expires = expires_at(opt_str(&b, "expiresAt")?);
     let (user, _) = caller_or_reply!(principal);
     let native = native(&state)?;
     let db = &native.db;
@@ -1008,8 +1530,27 @@ pub(crate) async fn update(
         None => None,
     };
     Ok(
-        match update_row(db, user, &id, ct, description, [tags, tools, agents]).await? {
-            Some(row) => Reply::ok(row),
+        match update_row(
+            db,
+            user,
+            &id,
+            ct,
+            description,
+            [tags, tools, agents],
+            expires,
+        )
+        .await?
+        {
+            Some(row) => {
+                if row
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(telephony)
+                {
+                    voice::reset_telephony(Arc::clone(&state));
+                }
+                Reply::ok(row)
+            }
             None => not_found(),
         },
     )
@@ -1071,6 +1612,18 @@ pub(crate) async fn rotate(
             json!({ "error": RESERVED_ERROR }),
         ));
     }
+    // `credentialName(user, id)`: the caller's row, else (admin) a system row.
+    let secret_name: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM vault WHERE id = $1::uuid AND is_active
+           AND ((user_id = $2 AND scope = $3::vault_scope) OR ($4 AND user_id = 'system' AND scope = 'system'))
+         ORDER BY (user_id = $2) DESC LIMIT 1",
+    )
+    .bind(&id)
+    .bind(user)
+    .bind(infer_scope(user))
+    .bind(admin)
+    .fetch_optional(db)
+    .await?;
     let keys = native.vault_keys().await?;
     let owners: &[&str] = if admin { &[user, "system"] } else { &[user] };
     for (i, owner) in owners.iter().enumerate() {
@@ -1105,6 +1658,9 @@ pub(crate) async fn rotate(
         .await?
         .rows_affected();
         if hit > 0 {
+            if secret_name.as_deref().is_some_and(telephony) {
+                voice::reset_telephony(Arc::clone(&state));
+            }
             return Ok(Reply::ok(json!({ "success": true })));
         }
     }
@@ -1118,135 +1674,40 @@ pub(crate) async fn rotate(
 mod tests {
     use super::*;
 
-    fn json_headers() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert("content-type", "application/json".parse().unwrap());
-        h
-    }
-
-    const ID: &str = "2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d";
-
     #[test]
-    fn shapes_node_keeps() {
-        let h = json_headers();
-        let post = |body: &str| to_node(&Method::POST, "", None, &h, body.as_bytes());
-        assert!(!post(
-            r#"{"name":"a","value":"v","credentialType":"api_key"}"#
-        ));
-        assert!(post(r#"{"name":"a","credentialType":"login"}"#));
-        assert!(post(
-            r#"{"name":"twilio_auth_token","value":"v","credentialType":"api_key"}"#
-        ));
-        assert!(post(
-            r#"{"name":"a","value":"v","credentialType":"api_key","expiresAt":"2099"}"#
-        ));
-        assert!(!post(
-            r#"{"name":"a","value":"v","credentialType":"api_key","expiresAt":""}"#
-        ));
-        assert!(post(
-            r#"{"name":"a","value":"v","credentialType":"api_key","scope":"workspace","workspaceId":"x"}"#
-        ));
-        assert!(post(
-            r#"{"name":"a","value":"v","credentialType":"api_key","scope":"workspace","workspaceId":""}"#
-        ));
-        assert!(!post(
-            r#"{"name":"a","value":"v","credentialType":"api_key","workspaceId":"x"}"#
-        ));
-        // Not JSON: Node's parser; JSON that is no object: the schema's 422 here.
-        assert!(to_node(
-            &Method::POST,
-            "",
-            None,
-            &HeaderMap::new(),
-            b"name=a"
-        ));
-        assert!(!post("[]"));
-
-        let get = |q: Option<&str>| to_node(&Method::GET, "", q, &h, b"");
-        assert!(!get(None));
-        assert!(!get(Some("workspaceId=")));
-        assert!(!get(Some(&format!("workspaceId={ID}&foo=1"))));
-        assert!(get(Some("workspaceId=nope")));
-        assert!(get(Some("a=1&a=2")));
-        assert!(get(Some("workspaceId=%zz")));
-
-        let rest = format!("/{ID}");
-        assert!(!to_node(&Method::DELETE, &rest, None, &h, b""));
-        assert!(to_node(&Method::DELETE, "/nope", None, &h, b""));
-        assert!(to_node(&Method::DELETE, "/%41", None, &h, b""));
-        assert!(!to_node(
-            &Method::PATCH,
-            &rest,
-            None,
-            &h,
-            br#"{"description":"x"}"#
-        ));
-        assert!(to_node(
-            &Method::PATCH,
-            &rest,
-            None,
-            &h,
-            br#"{"expiresAt":"2099"}"#
-        ));
-        assert!(to_node(&Method::PATCH, "/nope", None, &h, b"{}"));
-        let rotate = format!("/{ID}/rotate");
-        assert!(!to_node(
-            &Method::POST,
-            &rotate,
-            None,
-            &h,
-            br#"{"value":"x"}"#
-        ));
-        assert!(to_node(
-            &Method::POST,
-            "/nope/rotate",
-            None,
-            &h,
-            br#"{"value":"x"}"#
-        ));
-        assert!(to_node(
-            &Method::POST,
-            &rotate,
-            None,
-            &HeaderMap::new(),
-            b"value=x"
-        ));
-    }
-
-    #[test]
-    fn ids_and_bodies() {
-        assert_eq!(id_of("/abc/rotate"), Some("abc"));
-        assert_eq!(id_of("/abc"), Some("abc"));
-        assert_eq!(id_of(""), None);
-        assert!(reads_body(&Method::POST, ""));
-        assert!(reads_body(&Method::POST, "/x/rotate"));
-        assert!(reads_body(&Method::PATCH, "/x"));
-        assert!(!reads_body(&Method::DELETE, "/x"));
-        assert!(!reads_body(&Method::GET, ""));
-    }
-
-    #[test]
-    fn every_telephony_name_delegates_but_similar_names_stay_native() {
-        let h = json_headers();
+    fn telephony_names_are_exact() {
         for name in TELEPHONY_SECRET_NAMES {
-            let body = json!({"name": name, "value": "test-only", "credentialType": "api_key"});
-            assert!(
-                to_node(&Method::POST, "", None, &h, body.to_string().as_bytes()),
-                "{name}"
-            );
-            for similar in [
-                format!("{name}_backup"),
-                format!(" {name}"),
-                name.to_uppercase(),
-            ] {
-                let body =
-                    json!({"name": similar, "value": "test-only", "credentialType": "api_key"});
-                assert!(
-                    !to_node(&Method::POST, "", None, &h, body.to_string().as_bytes()),
-                    "{similar}"
-                );
-            }
+            assert!(telephony(name));
+            assert!(!telephony(&format!("{name}_backup")));
+            assert!(!telephony(&name.to_uppercase()));
         }
+    }
+
+    #[test]
+    fn login_domains_are_origins() {
+        assert_eq!(
+            login_domain(" example.com ").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            login_domain("http://a.test:8080/").as_deref(),
+            Some("http://a.test:8080")
+        );
+        assert_eq!(login_domain("https://a.test/x"), None);
+        assert_eq!(login_domain("https://u:p@a.test"), None);
+        assert_eq!(login_domain("*.a.test"), None);
+        assert_eq!(login_domain("ftp://a.test"), None);
+        assert_eq!(login_domain(""), None);
+        assert!(
+            login_record(
+                r#"{"version":1,"origin":"https://a.test","username":"u","password":"p"}"#
+            )
+            .is_some()
+        );
+        assert!(
+            login_record(r#"{"version":1,"origin":"http://a.test","username":"u","password":"p"}"#)
+                .is_none()
+        );
     }
 
     #[test]

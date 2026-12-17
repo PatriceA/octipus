@@ -977,6 +977,63 @@ async fn telephony_provider(
     })
 }
 
+/// `resetTelephonyProvider()` after a telephony secret changed: Rust keeps
+/// no provider cache, so what is left is the `voice` capability re-probe
+/// (`getCapabilityService().reprobe('voice')`), in the background as in Node.
+pub(crate) fn reset_telephony(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        if let Err(err) = reprobe_voice(&state).await {
+            tracing::error!(%err, "voice capability re-probe failed after telephony reset");
+        }
+    });
+}
+
+/// `reprobe('voice')`: the voice tool's `checkAvailability`, upserted.
+async fn reprobe_voice(state: &AppState) -> Result<(), Failure> {
+    let c = ctx(state).await?;
+    let (available, degraded, reason) = match telephony_provider(state, &c, None).await {
+        Ok(None) => (
+            false,
+            false,
+            Some("No telephony provider configured (voice.telephonyProvider)".to_owned()),
+        ),
+        Ok(Some(provider)) => {
+            let health = provider.health().await;
+            if health.get("healthy").and_then(Value::as_bool) == Some(true) {
+                (true, false, None)
+            } else {
+                (
+                    false,
+                    true,
+                    health
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                )
+            }
+        }
+        Err(err) => (
+            false,
+            false,
+            Some(format!("Telephony is not available: {err}")),
+        ),
+    };
+    sqlx::query(
+        "INSERT INTO capabilities (tool_id, available, degraded, reason, version, path, installer_kind, checked_at)
+         VALUES ('voice', $1, $2, $3, NULL, NULL, 'manual', date_trunc('milliseconds', clock_timestamp()))
+         ON CONFLICT (tool_id) DO UPDATE SET available = $1, degraded = $2, reason = $3, version = NULL,
+           path = NULL, checked_at = date_trunc('milliseconds', clock_timestamp()),
+           updated_at = date_trunc('milliseconds', clock_timestamp())",
+    )
+    .bind(available)
+    .bind(degraded)
+    .bind(reason)
+    .execute(state.db()?)
+    .await?;
+    tracing::info!(tool_id = "voice", available, "capability re-probed");
+    Ok(())
+}
+
 /// `GET /api/voice/telephony/health`.
 pub(crate) async fn telephony_health(
     State(state): State<Arc<AppState>>,

@@ -50,6 +50,8 @@ html5ever = "0.40"
 markup5ever_rcdom = "=0.40.1"
 # The pinned-certificate verifier of the host API's connection reads (connection-tls.ts).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 # The realtime transcription sockets of the live speech engines (wss).

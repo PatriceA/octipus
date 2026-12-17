@@ -10,7 +10,7 @@ mod authz;
 mod calendar;
 mod collector;
 mod connections;
-mod credential_connections;
+pub(crate) mod credential_connections;
 mod documents;
 mod handlers;
 mod mail;

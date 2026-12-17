@@ -1136,6 +1136,21 @@
       "group": "vault"
     },
     {
+      "method": "PUT",
+      "path": "/api/vault/{id}/login",
+      "group": "vault"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/vault/{id}/api-connection",
+      "group": "vault"
+    },
+    {
+      "method": "POST",
+      "path": "/api/vault/{id}/api-certificate",
+      "group": "vault"
+    },
+    {
       "method": "POST",
       "path": "/api/tools/filesystem/tools/{name}/execute",
       "group": "tools:/api/tools/{toolId}/tools/{toolName}/execute"

@@ -123,8 +123,8 @@ fn d_root() -> String {
 /// A profile's `http` (`connectionProfileSchema.http`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Http {
-    pub(super) origin: String,
+pub(crate) struct Http {
+    pub(crate) origin: String,
     auth: Auth,
     #[serde(default)]
     headers: Option<Map<String, Value>>,
@@ -135,8 +135,8 @@ pub(super) struct Http {
     #[serde(default = "d_operator")]
     network_policy: String,
     #[serde(default = "d_root")]
-    pub(super) path_prefix: String,
-    methods: Vec<String>,
+    pub(crate) path_prefix: String,
+    pub(crate) methods: Vec<String>,
     // Read only by the schema (`deny_unknown_fields`); the git and MCP
     // uses of a profile are not wired here.
     #[serde(default)]
@@ -153,13 +153,13 @@ pub(super) struct Http {
 /// `ConnectionProfile`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Profile {
-    pub(super) id: String,
-    user_id: String,
-    workspace_id: Option<String>,
-    credential: String,
+pub(crate) struct Profile {
+    pub(crate) id: String,
+    pub(crate) user_id: String,
+    pub(crate) workspace_id: Option<String>,
+    pub(crate) credential: String,
     #[serde(default)]
-    pub(super) http: Option<Http>,
+    pub(crate) http: Option<Http>,
     #[serde(default)]
     stdio: Vec<Value>,
 }
@@ -422,6 +422,28 @@ fn http_ok(h: &mut Http, vault: bool) -> bool {
             }))
 }
 
+/// The operator file's path: `OCTIPUS_CONNECTIONS_FILE`, else
+/// `~/.octipus/credential-connections.json`.
+fn profiles_path(native: &Native) -> std::path::PathBuf {
+    let env = native.settings().env();
+    match env
+        .get("OCTIPUS_CONNECTIONS_FILE")
+        .filter(|p| !p.is_empty())
+    {
+        Some(p) => std::path::PathBuf::from(p),
+        None => std::path::PathBuf::from(env.get("HOME").cloned().unwrap_or_default())
+            .join(".octipus/credential-connections.json"),
+    }
+}
+
+/// `readConnectionProfiles()`: every operator profile; `Err` is Node's throw.
+pub(crate) async fn operator_profiles(native: &Native) -> Result<Vec<Profile>, String> {
+    let path = profiles_path(native);
+    tokio::task::spawn_blocking(move || file_profiles(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// `readConnectionProfiles`: the operator file (owner-only, no group/other
 /// write, no credential templates); a missing file is none.
 fn file_profiles(path: &std::path::Path) -> Result<Vec<Profile>, String> {
@@ -494,18 +516,8 @@ pub(super) async fn available(
     user: &str,
     workspace: Option<&str>,
 ) -> Result<Vec<Profile>, Failure> {
-    let env = native.settings().env();
-    let path = match env
-        .get("OCTIPUS_CONNECTIONS_FILE")
-        .filter(|p| !p.is_empty())
-    {
-        Some(p) => std::path::PathBuf::from(p),
-        None => std::path::PathBuf::from(env.get("HOME").cloned().unwrap_or_default())
-            .join(".octipus/credential-connections.json"),
-    };
-    let mut out: Vec<Profile> = tokio::task::spawn_blocking(move || file_profiles(&path))
+    let mut out: Vec<Profile> = operator_profiles(native)
         .await
-        .map_err(|e| Failure::internal(e.to_string()))?
         .map_err(Failure::internal)?
         .into_iter()
         .filter(|p| can_use(p, user, workspace))

@@ -60,8 +60,6 @@ const SECRET_TAGS: [&str; 2] = ["system", "settings-ui"];
 pub(crate) const ADMIN_REQUIRED: &str = "Admin access required";
 /// `CACHE_TTL` of `SettingsService`.
 const CACHE_TTL_SECS: i64 = 60;
-/// Largest body the front reads to decide; a larger one is Node's.
-const BODY_LIMIT: usize = 1 << 20;
 
 // ── hand-over ────────────────────────────────────────────────────────────
 
@@ -218,15 +216,6 @@ pub(crate) fn json_body(headers: &HeaderMap, body: &[u8]) -> Option<Value> {
         return None;
     }
     serde_json::from_slice(body).ok().map(js::normalize)
-}
-
-/// Content length the front may buffer to decide, `None` when it may not.
-pub(crate) fn bufferable(headers: &HeaderMap) -> Option<usize> {
-    headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|n| *n <= BODY_LIMIT)
 }
 
 // ── reads ────────────────────────────────────────────────────────────────
@@ -561,6 +550,7 @@ impl Ctx<'_> {
                 ct,
                 Some(description),
                 [tags(), None, None],
+                vault::Expiry::Unset,
             )
             .await?;
             return Ok(Ok(()));
@@ -579,6 +569,7 @@ impl Ctx<'_> {
             "api_key",
             Some(description),
             [tags(), None, None],
+            vault::Expiry::Unset,
         )
         .await?;
         Ok(stored
@@ -1090,21 +1081,5 @@ mod qa_tests {
             artifact_host_refusal(&json!("a.test"), "b.test", "not a url"),
             None
         );
-    }
-
-    #[test]
-    fn settings_body_buffer_limit_is_inclusive() {
-        let mut headers = HeaderMap::new();
-        assert_eq!(bufferable(&headers), None);
-        for (text, expected) in [
-            ("0", Some(0)),
-            ("1048576", Some(BODY_LIMIT)),
-            ("1048577", None),
-            ("-1", None),
-            ("invalid", None),
-        ] {
-            headers.insert(header::CONTENT_LENGTH, text.parse().unwrap());
-            assert_eq!(bufferable(&headers), expected, "{text}");
-        }
     }
 }

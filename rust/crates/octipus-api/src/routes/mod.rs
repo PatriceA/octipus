@@ -23,6 +23,7 @@ pub(crate) mod gateway_routes;
 pub(crate) mod graph;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
+pub(crate) mod node_body;
 pub(crate) mod notes;
 pub(crate) mod notes_space;
 pub(crate) mod notes_write;
@@ -61,6 +62,7 @@ pub(crate) mod tools;
 pub(crate) mod topics;
 pub(crate) mod trajectories;
 pub(crate) mod vault;
+pub(crate) mod vault_connection;
 pub(crate) mod verification;
 pub(crate) mod voice;
 pub(crate) mod workspace;
@@ -68,7 +70,7 @@ pub(crate) mod workspaces;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
-use axum::http::{Method, Uri};
+use axum::http::Method;
 
 use crate::pipeline::Native;
 
@@ -255,128 +257,118 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::Artifacts => artifacts::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
-        let Some(limit) = settings::bufferable(&parts.headers) else {
-            return Err(Request::from_parts(parts, body));
-        };
-        match to_bytes(body, limit).await {
-            Ok(b) => (b, None),
-            // The client's body broke off; Node sees the same.
-            Err(_) => return Err(Request::from_parts(parts, Body::empty())),
-        }
+        // Node reads any body up to its string limit, with or without a
+        // length; one it cannot read (too long, broken off) is `undefined`.
+        let raw = to_bytes(body, voice::NODE_BODY_LIMIT)
+            .await
+            .unwrap_or_default();
+        (
+            node_body::canonical(&parts.method, &mut parts.headers, raw),
+            None,
+        )
     } else {
         (Bytes::new(), Some(body))
     };
-    let node = has_nul(&parts.uri, &bytes)
-        || match group {
-            Group::Notifications => false,
-            Group::Settings => settings::to_node(&parts.method, &rest, &parts.headers, &bytes),
-            Group::Persona => persona::to_node(&parts.method, &rest, &parts.headers, &bytes),
-            Group::Notes => {
-                notes::to_node(
-                    &native.db,
-                    &parts.method,
-                    &rest,
-                    parts.uri.query(),
-                    &parts.headers,
-                    &bytes,
-                )
-                .await
-            }
-            Group::Tasks => {
-                tasks::to_node(&native.db, &parts.method, &rest, parts.uri.query(), &bytes).await
-            }
-            Group::RecurringTasks => {
-                recurring_tasks::to_node(
-                    &native.db,
-                    &parts.method,
-                    &rest,
-                    parts.uri.query(),
-                    &parts.headers,
-                    &bytes,
-                )
-                .await
-            }
-            Group::Skills => {
-                skills::to_node(
-                    &parts.method,
-                    &rest,
-                    parts.uri.query(),
-                    &parts.headers,
-                    &bytes,
-                ) || skill_exchange::to_node(native, &parts.method, &rest, &bytes).await
-            }
-            Group::Knowledge => {
-                knowledge::to_node(
-                    &native.db,
-                    &parts.method,
-                    &rest,
-                    parts.uri.query(),
-                    &parts.headers,
-                    &bytes,
-                )
-                .await
-            }
-            Group::Audit => audit::to_node(&native.db, &rest, parts.uri.query()).await,
-            Group::Vault => vault::to_node(
+    let node = match group {
+        // Native throughout (D14); Vault stays a group for its body.
+        Group::Notifications | Group::Vault => false,
+        Group::Settings => settings::to_node(&parts.method, &rest, &parts.headers, &bytes),
+        Group::Persona => persona::to_node(&parts.method, &rest, &parts.headers, &bytes),
+        Group::Notes => {
+            notes::to_node(
+                &native.db,
                 &parts.method,
                 &rest,
                 parts.uri.query(),
                 &parts.headers,
                 &bytes,
-            ),
-            Group::Tools => {
-                tools::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
-            }
-            Group::Memory => memory::to_node(&rest, parts.uri.query()),
-            Group::Verification => verification::to_node(&rest),
-            Group::Graph => graph::to_node(parts.uri.query()),
-            Group::Devices => devices::to_node(&parts.method, &rest, &parts.headers, &bytes),
-            Group::Evaluations => evaluations::to_node(&parts.method, &rest, parts.uri.query()),
-            Group::Records => records::to_node(
+            )
+            .await
+        }
+        Group::Tasks => {
+            tasks::to_node(&native.db, &parts.method, &rest, parts.uri.query(), &bytes).await
+        }
+        Group::RecurringTasks => {
+            recurring_tasks::to_node(
+                &native.db,
                 &parts.method,
                 &rest,
                 parts.uri.query(),
                 &parts.headers,
                 &bytes,
-            ),
-            Group::Contacts => contacts::to_node(
+            )
+            .await
+        }
+        Group::Skills => {
+            skills::to_node(
                 &parts.method,
                 &rest,
                 parts.uri.query(),
                 &parts.headers,
                 &bytes,
-            ),
-            Group::Cases => {
-                cases::to_node(
-                    &native.db,
-                    &parts.method,
-                    &rest,
-                    parts.uri.query(),
-                    &parts.headers,
-                    &bytes,
-                )
-                .await
-            }
-            Group::ContextHooks => {
-                context_hooks::to_node(&parts.method, &rest, &parts.headers, &bytes)
-            }
-            Group::Runs => runs::to_node(&rest, parts.uri.query()),
-            Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
-            Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
-            Group::Workspace => {
-                workspace::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
-            }
-            Group::Companion => {
-                companion::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
-            }
-            Group::Spaces => {
-                spaces::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
-            }
-            Group::Pipelines => {
-                pipelines::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
-            }
-            Group::Artifacts => artifacts::to_node(native, &parts.method, &rest, &bytes).await,
-        };
+            ) || skill_exchange::to_node(native, &parts.method, &rest, &bytes).await
+        }
+        Group::Knowledge => {
+            knowledge::to_node(
+                &native.db,
+                &parts.method,
+                &rest,
+                parts.uri.query(),
+                &parts.headers,
+                &bytes,
+            )
+            .await
+        }
+        Group::Audit => audit::to_node(&native.db, &rest, parts.uri.query()).await,
+        Group::Tools => tools::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await,
+        Group::Memory => memory::to_node(&rest, parts.uri.query()),
+        Group::Verification => verification::to_node(&rest),
+        Group::Graph => graph::to_node(parts.uri.query()),
+        Group::Devices => devices::to_node(&parts.method, &rest, &parts.headers, &bytes),
+        Group::Evaluations => evaluations::to_node(&parts.method, &rest, parts.uri.query()),
+        Group::Records => records::to_node(
+            &parts.method,
+            &rest,
+            parts.uri.query(),
+            &parts.headers,
+            &bytes,
+        ),
+        Group::Contacts => contacts::to_node(
+            &parts.method,
+            &rest,
+            parts.uri.query(),
+            &parts.headers,
+            &bytes,
+        ),
+        Group::Cases => {
+            cases::to_node(
+                &native.db,
+                &parts.method,
+                &rest,
+                parts.uri.query(),
+                &parts.headers,
+                &bytes,
+            )
+            .await
+        }
+        Group::ContextHooks => context_hooks::to_node(&parts.method, &rest, &parts.headers, &bytes),
+        Group::Runs => runs::to_node(&rest, parts.uri.query()),
+        Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
+        Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
+        Group::Workspace => {
+            workspace::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+        }
+        Group::Companion => {
+            companion::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+        }
+        Group::Spaces => {
+            spaces::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
+        }
+        Group::Pipelines => {
+            pipelines::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
+        }
+        Group::Artifacts => artifacts::to_node(native, &parts.method, &rest, &bytes).await,
+    };
     // A space task write calls Node's notes as its caller while Node owns
     // the space's notes (`tasks::space`).
     if matches!(group, Group::Tasks) {
@@ -392,24 +384,13 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     if node { Err(req) } else { Ok(req) }
 }
 
-/// A NUL the request would hand to the database: `%00` in the path or query,
-/// or a NUL in a buffered body (a raw byte or the JSON escape `\u0000`).
-/// The database rejects NUL in text and jsonb, and the error body Node answers
-/// with (often its SQL text) is Node's own, so Node answers these requests.
-// ponytail: a literal `\\u0000` (escaped backslash) hands over too; harmless,
-// Node answers it the same way.
-fn has_nul(uri: &Uri, body: &[u8]) -> bool {
-    let raw = uri.path_and_query().map_or("", |pq| pq.as_str());
-    raw.contains("%00") || body.contains(&0) || body.windows(6).any(|w| w == b"\\u0000")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{hand_over, has_nul};
+    use super::hand_over;
     use crate::pipeline::Native;
     use axum::body::{Body, to_bytes};
     use axum::extract::Request;
-    use axum::http::{Method, Uri, header};
+    use axum::http::{Method, header};
     use octipus_core::config::Env;
     use sqlx::postgres::PgPoolOptions;
 
@@ -430,176 +411,63 @@ mod tests {
         );
     }
 
-    #[test]
-    fn nul_in_path_query_or_body() {
-        let uri = |s: &str| s.parse::<Uri>().unwrap();
-        assert!(has_nul(&uri("/api/notes/%00"), b""));
-        assert!(has_nul(&uri("/api/notes?q=a%00b"), b""));
-        assert!(has_nul(&uri("/api/tasks"), br#"{"title":"a\u0000"}"#));
-        assert!(has_nul(&uri("/api/tasks"), b"{\"title\":\"a\0\"}"));
-        assert!(!has_nul(&uri("/api/notes?q=%20"), br#"{"title":"\u0001"}"#));
-    }
-
-    #[test]
-    fn nul_boundaries_and_literal_escapes() {
-        let uri: Uri = "/api/tasks".parse().unwrap();
+    /// D14: a NUL is the database's to refuse, as in Node; no hand-over.
+    #[tokio::test]
+    async fn nul_bodies_stay_native() {
+        let native = native();
         for body in [
-            b"\0".as_slice(),
-            b"\0abc",
-            b"abc\0",
-            br"\u0000",
-            br"abc\u0000",
-            br"\\u0000",
+            br#"{"title":"a\u0000b"}"#.as_slice(),
+            b"{\"title\":\"a\0b\"}",
         ] {
-            assert!(has_nul(&uri, body), "{body:?}");
-        }
-        for body in [
-            b"".as_slice(),
-            b"u0000",
-            br"\u000",
-            br"\u0001",
-            br"\u0010",
-            b"%00",
-        ] {
-            assert!(!has_nul(&uri, body), "{body:?}");
-        }
-        for path in [
-            "/api/tasks?%00=value",
-            "/api/tasks?x=%00&x=ok",
-            "/api/tasks?x=ok&x=%00",
-            "/api/tasks?%00",
-        ] {
-            assert!(has_nul(&path.parse().unwrap(), b""), "{path}");
-        }
-        for path in [
-            "/api/tasks?x=%2500",
-            "/api/tasks?x=%0",
-            "/api/tasks?x=%01",
-            "/api/tasks?x=000",
-        ] {
-            assert!(!has_nul(&path.parse().unwrap(), b""), "{path}");
-        }
-    }
-
-    #[tokio::test]
-    async fn every_native_group_delegates_nul_queries_before_sql() {
-        let native = native();
-        for path in [
-            "/api/notifications",
-            "/api/settings",
-            "/api/persona",
-            "/api/notes",
-            "/api/tasks",
-            "/api/recurring-tasks",
-            "/api/skills",
-            "/api/knowledge",
-            "/api/admin/audit",
-            "/api/vault",
-            "/api/tools",
-        ] {
-            for suffix in ["?value=a%00b", "?%00=value", "/%00"] {
-                let uri = format!("{path}{suffix}");
-                let req = Request::builder()
-                    .uri(&uri)
-                    .header("x-test-marker", "unchanged")
-                    .body(Body::from("unread body"))
-                    .unwrap();
-                let req = hand_over(&native, req).await.expect_err(&uri);
-                assert_eq!(req.uri().to_string(), uri);
-                assert_eq!(req.headers()["x-test-marker"], "unchanged");
-                assert_body(req, b"unread body").await;
-            }
-        }
-        native.db.close().await;
-    }
-
-    #[tokio::test]
-    async fn buffered_nul_bodies_reach_proxy_byte_for_byte() {
-        let native = native();
-        for (method, path) in [
-            (Method::PUT, "/api/settings/logging.level"),
-            (Method::PATCH, "/api/persona"),
-            (Method::POST, "/api/notes"),
-            (Method::POST, "/api/tasks"),
-            (Method::PUT, "/api/tasks/id"),
-            (Method::PATCH, "/api/tasks/id"),
-            (Method::POST, "/api/recurring-tasks"),
-            (Method::PATCH, "/api/skills/usage"),
-            (Method::POST, "/api/knowledge/search"),
-            (Method::POST, "/api/vault"),
-        ] {
-            for body in [
-                br#"{"title":"a\u0000b"}"#.as_slice(),
-                b"{\"title\":\"a\0b\"}",
-                br#"{"\u0000":"key"}"#,
-            ] {
-                let req = Request::builder()
-                    .method(method.clone())
-                    .uri(path)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header(header::CONTENT_LENGTH, body.len())
-                    .body(Body::from(body))
-                    .unwrap();
-                let req = hand_over(&native, req).await.expect_err(path);
-                assert_eq!(req.method(), method);
-                assert_eq!(
-                    req.headers()[header::CONTENT_LENGTH],
-                    body.len().to_string()
-                );
-                assert_body(req, body).await;
-            }
-        }
-        native.db.close().await;
-    }
-
-    #[tokio::test]
-    async fn clean_tasks_remain_native_with_body_intact() {
-        let native = native();
-        for method in [Method::POST, Method::PUT, Method::PATCH] {
-            let body = br#"{"title":"normal \u0001 text"}"#;
             let req = Request::builder()
-                .method(method)
+                .method(Method::POST)
                 .uri("/api/tasks")
+                .header(header::CONTENT_TYPE, "application/json")
                 .header(header::CONTENT_LENGTH, body.len())
-                .body(Body::from(body.as_slice()))
+                .body(Body::from(body))
                 .unwrap();
-            assert_body(hand_over(&native, req).await.unwrap(), body).await;
+            assert!(hand_over(&native, req).await.is_ok());
         }
         native.db.close().await;
     }
 
+    /// A body without a length (chunked) or with a wrong one is buffered here.
     #[tokio::test]
-    async fn task_buffer_limit_and_unknown_lengths_preserve_proxy_body() {
-        const LIMIT: usize = 1 << 20;
+    async fn bodies_without_length_are_buffered_natively() {
         let native = native();
         for length in [
             None,
             Some("invalid".to_owned()),
-            Some((LIMIT + 1).to_string()),
+            Some((2 << 20).to_string()),
         ] {
-            let body = br#"{"title":"a\u0000b"}"#;
+            let body = br#"{"title":"t"}"#;
             let mut req = Request::builder().method(Method::POST).uri("/api/tasks");
             if let Some(length) = length {
                 req = req.header(header::CONTENT_LENGTH, length);
             }
-            assert_body(
-                hand_over(&native, req.body(Body::from(body.as_slice())).unwrap())
-                    .await
-                    .unwrap_err(),
-                body,
-            )
-            .await;
+            let req = hand_over(&native, req.body(Body::from(body.as_slice())).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(req.headers()[header::CONTENT_TYPE], "application/json");
+            assert_body(req, body).await;
         }
-        // Largest bufferable body, with the NUL escape ending at its last byte.
-        let mut body = vec![b' '; LIMIT - 6];
-        body.extend_from_slice(br"\u0000");
+        native.db.close().await;
+    }
+
+    #[tokio::test]
+    async fn urlencoded_bodies_reach_handlers_as_node_parses_them() {
+        let native = native();
         let req = Request::builder()
             .method(Method::POST)
             .uri("/api/tasks")
-            .header(header::CONTENT_LENGTH, body.len())
-            .body(Body::from(body.clone()))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("title=a+b"))
             .unwrap();
-        assert_body(hand_over(&native, req).await.unwrap_err(), &body).await;
+        assert_body(
+            hand_over(&native, req).await.unwrap(),
+            br#"{"title":"a b"}"#,
+        )
+        .await;
         native.db.close().await;
     }
 
@@ -613,23 +481,5 @@ mod tests {
             .unwrap();
         assert_body(hand_over(&native, req).await.unwrap(), b"\0").await;
         native.db.close().await;
-    }
-
-    #[test]
-    fn benchmark_nul_scan_without_timing_threshold() {
-        let uri: Uri = "/api/tasks?status=open".parse().unwrap();
-        let mut body = vec![b'x'; 1 << 20];
-        body.extend_from_slice(br"\u0000");
-        let started = std::time::Instant::now();
-        for _ in 0..100 {
-            assert!(has_nul(
-                std::hint::black_box(&uri),
-                std::hint::black_box(&body)
-            ));
-        }
-        eprintln!(
-            "100 NUL scans of 1 MiB: {:?} (observational)",
-            started.elapsed()
-        );
     }
 }

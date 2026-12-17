@@ -484,7 +484,6 @@ async fn before(
         || crate::routes::contacts::node_scope(&facts.path, principal)
         || crate::routes::records::node_scope(&facts.path, principal)
         || crate::routes::workspace::node_scope(&facts.path, principal)
-        || crate::routes::vault::node_scope(native, &facts.method, &facts.path, principal).await
     {
         return Ok(Flow::Delegate(req));
     }

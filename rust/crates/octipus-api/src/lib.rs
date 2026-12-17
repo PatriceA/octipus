@@ -1505,6 +1505,18 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::vault::rotate),
         ),
         (
+            route("PUT", "/api/vault/{id}/login", vault),
+            put(routes::vault::save_login_route),
+        ),
+        (
+            route("PUT", "/api/vault/{id}/api-connection", vault),
+            put(routes::vault::api_connection),
+        ),
+        (
+            route("POST", "/api/vault/{id}/api-certificate", vault),
+            post(routes::vault::api_certificate),
+        ),
+        (
             route("POST", "/api/tools/filesystem/tools/{name}/execute", tools),
             post(routes::tools::execute),
         ),
