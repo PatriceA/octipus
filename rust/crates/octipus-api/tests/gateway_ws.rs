@@ -315,15 +315,15 @@ async fn refuses_a_resource_with_the_node_recorded_frame() {
 }
 
 #[tokio::test]
-async fn without_the_dark_switch_the_sockets_stay_with_node() {
+async fn disabled_test_sockets_return_native_unavailable() {
     let off = front(&[], baseline_stub(), 262_144).await;
     for path in ["/gateway", "/ws/browser-bridge"] {
         let err = tokio_tungstenite::connect_async(format!("ws://{}{path}", off.addr))
             .await
             .unwrap_err();
-        // The proxy answers for the absent Node backend: no upgrade.
+        // The native fallback is unavailable in this database-free fixture.
         assert!(
-            matches!(err, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == 502),
+            matches!(err, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == 503),
             "{path}: {err:?}"
         );
     }
@@ -485,7 +485,7 @@ async fn dark_switch_enables_only_the_named_socket_group() {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == 502),
+            matches!(err, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == 503),
             "{enabled} must not enable {disabled}: {err:?}"
         );
     }

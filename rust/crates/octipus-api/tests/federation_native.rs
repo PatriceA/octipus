@@ -286,15 +286,15 @@ async fn native_peer_join_subscribe_post_and_leave() {
 }
 
 async fn assert_identity_access(db: &PgPool) {
-    let (id, accesses, accessed): (String, String, bool) = sqlx::query_as(
+    let (id, count, timestamp_set): (String, String, bool) = sqlx::query_as(
         "SELECT id::text, access_count, last_accessed_at IS NOT NULL
          FROM vault WHERE user_id = 'system' AND name = 'federation.identity'",
     )
     .fetch_one(db)
     .await
     .unwrap();
-    assert_eq!(accesses, "1");
-    assert!(accessed);
+    assert_eq!(count, "1");
+    assert!(timestamp_set);
 
     let actions: Vec<(String, String)> = sqlx::query_as(
         "SELECT action::text, details::text FROM audit_log
