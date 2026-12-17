@@ -160,6 +160,27 @@ describe('native coverage boundaries', () => {
     assert.match(gate([], { method: 'GET', path: '/api/files/{*}', group: null })[0], /is a wildcard/);
   });
 
+  it('accepts a literal/parameter split that a static-first router resolves like Node, only when both sides are mounted', () => {
+    // POST /api/hooks/{id}/test (hooks) and POST /api/hooks/incoming/{hookId} (webhooks) share
+    // POST /api/hooks/incoming/test; Elysia and matchit both give it to the literal `incoming` route.
+    const api = { paths: {
+      '/api/hooks/{id}/test': { post: { tags: ['hooks'] } },
+      '/api/hooks/incoming/{hookId}': { post: { tags: ['webhooks'] } },
+    } };
+    const obs = observed();
+    for (const op of ['POST /api/hooks/{id}/test', 'POST /api/hooks/incoming/{hookId}']) obs.covers.add(op);
+    const cov = computeCoverage(api, ws, mcp, obs);
+    const hooks = { method: 'POST', path: '/api/hooks/{id}/test', group: 'hooks' };
+    const incoming = { method: 'POST', path: '/api/hooks/incoming/{hookId}', group: 'webhooks' };
+    assert.deepEqual(nativeGateFailures(api, mcp, cov, { groups: ['hooks', 'webhooks'], routes: [hooks, incoming] }), []);
+    // Without the literal route mounted, the parameter route would take /api/hooks/incoming/test.
+    assert.deepEqual(nativeGateFailures(api, mcp, cov, { groups: ['hooks'], routes: [hooks] }), [
+      'hooks: native route POST /api/hooks/{id}/test captures contract operation POST /api/hooks/incoming/{hookId} outside this tag (contract tags: webhooks)',
+    ]);
+    // A literal route that is not itself an operation of its tag still captures.
+    assert.match(nativeGateFailures(api, mcp, cov, { groups: ['hooks', 'webhooks'], routes: [hooks, { ...incoming, group: 'other' }] }).join('\n'), /captures contract operation POST \/api\/hooks\/\{id\}\/test/);
+  });
+
   it('rejects broad null-group parameter routes against the real contract', () => {
     const real = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), '../../../contract/openapi.json'), 'utf8'));
     const cov = computeCoverage(real, ws, mcp, observed());

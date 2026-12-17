@@ -173,6 +173,25 @@ const shapesOverlap = (a: string, b: string): boolean => {
   return true;
 };
 
+/**
+ * Whether a static-first router (Elysia in Node, matchit in Rust) sends every request both
+ * shapes match to the operation they were written for: at the first differing segment one
+ * side is a literal and the other a parameter, so the literal side wins the shared requests.
+ * `routeIsOp` tells whether the route is itself a contract operation of its own tag and
+ * `opMounted` whether the captured operation has its own native route.
+ */
+const staticFirstSplit = (route: string, op: string, routeIsOp: boolean, opMounted: boolean): boolean => {
+  const x = route.split(' ', 2)[1].split('/');
+  const y = op.split(' ', 2)[1].split('/');
+  if (x.length !== y.length || x.includes('{*}') || y.includes('{*}')) return false;
+  const i = x.findIndex((seg, k) => seg !== y[k]);
+  if (i < 0) return false;
+  // Literal op segment: the op's own route takes the shared requests, if it is mounted.
+  if (x[i] === '{}' && y[i] !== '{}') return opMounted;
+  // Literal route segment: Node's router gives the shared requests to this route's operation too.
+  return x[i] !== '{}' && y[i] === '{}' && routeIsOp;
+};
+
 export interface NativeRegistry { groups: string[]; routes: Array<{ method: string; path: string; group: string | null }> }
 
 /** `<tag>:<path>` → `[tag, path]`; `null` for a whole tag, `ws` or an `mcp:` group. */
@@ -226,6 +245,7 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
     failures.push(...missing.map((m) => `${g}: uncovered ${m}`));
   }
   const listed = new Set(reg.groups);
+  const mounted = new Set(reg.routes.map((r) => opShape(`${r.method.toUpperCase()} ${r.path}`)));
   for (const r of reg.routes) {
     const op = `${r.method.toUpperCase()} ${r.path}`;
     const shape = opShape(op);
@@ -239,6 +259,7 @@ export function nativeGateFailures(openapi: Json, mcp: unknown, cov: Coverage, r
     const sub = r.group === null ? null : subGroup(r.group);
     for (const [s, tags] of hits) {
       if (r.group !== null && tags.includes(r.group)) continue;
+      if (s !== shape && staticFirstSplit(shape, s, r.group !== null && (opTags.get(shape) ?? []).includes(r.group), mounted.has(s))) continue;
       if (sub && tags.includes(sub[0]) && under(opName.get(s) ?? '', sub[1])) continue;
       const what = s === shape ? 'is not an operation of this tag' : `captures contract operation ${opName.get(s)} outside this tag`;
       failures.push(`${g}: native route ${op} ${what} (contract tags: ${tags.join(', ')})`);
