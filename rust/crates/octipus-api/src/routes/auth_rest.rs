@@ -58,6 +58,19 @@ fn user_id(p: &Principal) -> Option<&str> {
     p.user.as_ref().map(|u| u.id.as_str())
 }
 
+fn refuse_impersonated_preference(principal: &Principal) -> Option<Reply> {
+    principal
+        .user
+        .as_ref()
+        .filter(|user| user.actor_user_id.is_some())
+        .map(|_| {
+            error(
+                StatusCode::FORBIDDEN,
+                "Not available while acting as another user.",
+            )
+        })
+}
+
 fn user_agent(headers: &HeaderMap) -> Option<String> {
     headers
         .get(header::USER_AGENT)
@@ -110,13 +123,12 @@ async fn audit(
 
 // ── me, registration, ws-ticket, logout ──────────────────────────────────
 
-/// `GET /api/auth/me`. An impersonating request never reaches a native
-/// route (the pipeline hands it to Node), so `actor*` are null here.
+/// `GET /api/auth/me`: the effective user and, when impersonating, the actor.
 pub(crate) async fn me(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
 ) -> Result<Reply, Failure> {
-    let Some(user) = user_id(&principal) else {
+    let Some(user) = principal.user.as_ref() else {
         return Ok(unauthenticated("Not authenticated"));
     };
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -124,11 +136,13 @@ pub(crate) async fn me(
              'isAdmin', u.is_admin, 'installModels', u.is_admin OR u.install_models,
              'totpEnabled', u.totp_enabled, 'preferences', u.preferences,
              'channelBindings', COALESCE(NULLIF(u.channel_bindings, 'null'::jsonb), '[]'::jsonb),
-             'createdAt', {}, 'actorUserId', NULL, 'actorUsername', NULL)::text
-         FROM users u WHERE u.id = $1::uuid",
+             'createdAt', {}, 'actorUserId', $2::uuid, 'actorUsername', actor.username)::text
+         FROM users u LEFT JOIN users actor ON actor.id = $2::uuid
+         WHERE u.id = $1::uuid",
         iso("u.created_at")
     )))
-    .bind(user)
+    .bind(&user.id)
+    .bind(user.actor_user_id.as_deref())
     .fetch_optional(state.db()?)
     .await?;
     Ok(Reply::ok(
@@ -287,6 +301,9 @@ pub(crate) async fn distill_nudge(
     let Some(user) = user_id(&principal) else {
         return Ok(unauthenticated("Not authenticated"));
     };
+    if let Some(reply) = refuse_impersonated_preference(&principal) {
+        return Ok(reply);
+    }
     let db = state.db()?;
     let Some(stored) = set_flag(db, user, "distillNudge", on).await? else {
         return Ok(error(StatusCode::NOT_FOUND, "Account not found"));
@@ -313,6 +330,9 @@ pub(crate) async fn timezone(
     let Some(user) = user_id(&principal) else {
         return Ok(unauthenticated("Authentication required"));
     };
+    if let Some(reply) = refuse_impersonated_preference(&principal) {
+        return Ok(reply);
+    }
     let db = state.db()?;
     if !is_valid_tz(db, tz).await? {
         return Ok(error(
