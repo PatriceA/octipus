@@ -109,12 +109,6 @@ pub(crate) fn probe_wait(method: &Method, path: &str) -> Option<Duration> {
     }
 }
 
-/// Route groups whose GET routes also answer HEAD natively (Hono's
-/// GET-for-HEAD), never through Node (D14).
-pub(crate) fn head_native(group: &str) -> bool {
-    group == "metrics" || group.starts_with("health:")
-}
-
 /// Paths of the health and metrics groups: no request on them reaches Node,
 /// whatever state the front is in (D14).
 pub(crate) fn node_free(path: &str) -> bool {

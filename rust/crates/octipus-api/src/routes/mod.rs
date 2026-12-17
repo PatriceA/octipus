@@ -138,8 +138,6 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for DecodedParam {
     }
 }
 
-use crate::pipeline::Native;
-
 /// The route groups that keep some requests with Node.
 #[derive(Clone, Copy)]
 enum Group {
@@ -177,15 +175,15 @@ enum Group {
     Artifacts,
 }
 
-/// Requests of a native route that stay with Node: `Err` hands the request
-/// (body intact) to the proxy before the pipeline runs.
-// One prefix and one decision per route group.
+/// Reads the body of the route groups that parse it before the pipeline runs,
+/// canonicalised like Node's body parser; every request stays native (D14).
+// One prefix per route group.
 #[allow(clippy::too_many_lines)]
-pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, Request> {
+pub(crate) async fn read_group_body(req: Request) -> Request {
     let path = req.uri().path();
     // The hosted pages (dark, 3j-3b-6c): never a body.
     if path.starts_with("/a/") || path.starts_with("/__artifacts__/a/") {
-        return Ok(req);
+        return req;
     }
     let (group, rest) = if let Some(rest) = path.strip_prefix("/api/notifications") {
         (Group::Notifications, rest.to_owned())
@@ -292,7 +290,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     } else if let Some(rest) = path.strip_prefix("/api/verification/") {
         (Group::Verification, format!("/{rest}"))
     } else {
-        return Ok(req);
+        return req;
     };
     let (mut parts, body) = req.into_parts();
     let reads_body = match group {
@@ -341,84 +339,17 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     } else {
         (Bytes::new(), Some(body))
     };
-    let node = match group {
-        // Native throughout (D14); these stay groups for their bodies.
-        Group::Notifications
-        | Group::Vault
-        | Group::Settings
-        | Group::Persona
-        | Group::Audit
-        | Group::Memory
-        | Group::Verification
-        | Group::Graph
-        | Group::Devices
-        | Group::Runs
-        | Group::Trajectories
-        | Group::Workspaces
-        | Group::Workspace
-        | Group::Contacts
-        | Group::ContextHooks
-        | Group::RecurringTasks
-        | Group::RemoteSpaces
-        | Group::Records
-        | Group::Cases
-        | Group::Artifacts
-        | Group::Skills
-        | Group::Knowledge
-        | Group::Evaluations
-        | Group::Tools
-        | Group::Tasks => false,
-        Group::Notes => {
-            notes::to_node(
-                &native.db,
-                &parts.method,
-                &rest,
-                parts.uri.query(),
-                &parts.headers,
-                &bytes,
-            )
-            .await
-        }
-        Group::Companion => companion::to_node(&parts.method, &rest, &parts.headers, &bytes),
-        Group::Spaces => spaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
-        Group::Pipelines => {
-            pipelines::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
-        }
-    };
-    // A space task write calls Node's notes as its caller while Node owns
-    // the space's notes (`tasks::space`).
-    if matches!(group, Group::Tasks) {
-        let peer = parts
-            .extensions
-            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-            .map(|axum::extract::ConnectInfo(a)| a.ip());
-        let caller = crate::proxy::Caller::of(&parts.headers, peer);
-        parts.extensions.insert(caller);
-    }
     let body = unread.unwrap_or_else(|| Body::from(bytes));
     let req = Request::from_parts(parts, body);
-    if node { Err(req) } else { Ok(req) }
+    req
 }
 
 #[cfg(test)]
 mod tests {
-    use super::hand_over;
-    use crate::pipeline::Native;
+    use super::read_group_body;
     use axum::body::{Body, to_bytes};
     use axum::extract::Request;
     use axum::http::{Method, header};
-    use octipus_core::config::Env;
-    use sqlx::postgres::PgPoolOptions;
-
-    fn native() -> Native {
-        // No connection is opened: these decisions must precede all SQL.
-        Native::new(
-            PgPoolOptions::new()
-                .connect_lazy("postgresql://localhost:1/nul_guard_test")
-                .unwrap(),
-            Env::default(),
-        )
-    }
 
     async fn assert_body(req: Request, expected: &[u8]) {
         assert_eq!(
@@ -430,7 +361,6 @@ mod tests {
     /// D14: a NUL is the database's to refuse, as in Node; no hand-over.
     #[tokio::test]
     async fn nul_bodies_stay_native() {
-        let native = native();
         for body in [
             br#"{"title":"a\u0000b"}"#.as_slice(),
             b"{\"title\":\"a\0b\"}",
@@ -442,15 +372,13 @@ mod tests {
                 .header(header::CONTENT_LENGTH, body.len())
                 .body(Body::from(body))
                 .unwrap();
-            assert!(hand_over(&native, req).await.is_ok());
+            read_group_body(req).await;
         }
-        native.db.close().await;
     }
 
     /// A body without a length (chunked) or with a wrong one is buffered here.
     #[tokio::test]
     async fn bodies_without_length_are_buffered_natively() {
-        let native = native();
         for length in [
             None,
             Some("invalid".to_owned()),
@@ -461,41 +389,30 @@ mod tests {
             if let Some(length) = length {
                 req = req.header(header::CONTENT_LENGTH, length);
             }
-            let req = hand_over(&native, req.body(Body::from(body.as_slice())).unwrap())
-                .await
-                .unwrap();
+            let req = read_group_body(req.body(Body::from(body.as_slice())).unwrap()).await;
             assert_eq!(req.headers()[header::CONTENT_TYPE], "application/json");
             assert_body(req, body).await;
         }
-        native.db.close().await;
     }
 
     #[tokio::test]
     async fn urlencoded_bodies_reach_handlers_as_node_parses_them() {
-        let native = native();
         let req = Request::builder()
             .method(Method::POST)
             .uri("/api/tasks")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Body::from("title=a+b"))
             .unwrap();
-        assert_body(
-            hand_over(&native, req).await.unwrap(),
-            br#"{"title":"a b"}"#,
-        )
-        .await;
-        native.db.close().await;
+        assert_body(read_group_body(req).await, br#"{"title":"a b"}"#).await;
     }
 
     #[tokio::test]
     async fn unrelated_routes_keep_their_body() {
-        let native = native();
         let req = Request::builder()
             .method(Method::POST)
             .uri("/unrelated?x=%00")
             .body(Body::from(b"\0".as_slice()))
             .unwrap();
-        assert_body(hand_over(&native, req).await.unwrap(), b"\0").await;
-        native.db.close().await;
+        assert_body(read_group_body(req).await, b"\0").await;
     }
 }

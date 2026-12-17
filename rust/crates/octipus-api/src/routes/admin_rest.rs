@@ -247,8 +247,8 @@ fn quota_json() -> String {
 /// The front's per-user rate-limit cap cache (`QuotaManager`'s `quotaCache`).
 async fn forget_quota(state: &AppState, path: &str) {
     if let Some(native) = state.native.as_ref() {
-        // `after_node_write` drops the cached caps on any quota path.
-        native.after_node_write(path, StatusCode::OK).await;
+        // `after_write` drops the cached caps on any quota path.
+        native.after_write(path, StatusCode::OK).await;
     }
 }
 

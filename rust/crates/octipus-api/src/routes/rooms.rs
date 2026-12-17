@@ -1,13 +1,11 @@
-//! Rooms and space memory, dark (3j-3b-4): the `rooms`-tagged routes of
+//! Rooms and space memory: the `rooms`-tagged routes of
 //! src/api/routes/rooms.ts over src/core/rooms/{access,service,listen,
 //! events,presence,membership,notifications}.ts and src/core/spaces/memory.ts.
 //!
-//! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `rooms`. A post that
-//! may start the agent, carries a view answer or a mention, and the room
-//! commands that act on Node's room queue go to Node ([`to_node`]): the queue
-//! and the agents are Node's until the cutover (c9764a53). Every other post is
-//! stored here and fanned out through the Rust gateway (`room.message`) and
-//! the `notifications` table, as Node's `fanOutMessage` does.
+//! Every post is stored here and fanned out through the Rust gateway
+//! (`room.message`) and the `notifications` table, as Node's `fanOutMessage`
+//! does. An addressed post (the toggle, `@octipus`, a view answer) is queued
+//! for the room's agent and room commands act on that queue ([`queue`]).
 
 // Ports of Node functions keep their shape (long handlers, row tuples) and
 // JS's exact `===` number compares.
@@ -28,7 +26,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::StatusCode;
 use octipus_models::js;
 use octipus_security::crypto::js_trim;
 use serde_json::{Map, Value, json};
@@ -43,6 +41,9 @@ use crate::AppState;
 use crate::gateway::{BoxFut, ConnectionContext, Gateway, MessageHandler};
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
+
+#[path = "rooms_queue.rs"]
+mod queue;
 
 /// The title of the room every new space starts with.
 pub(crate) const DEFAULT_ROOM_TITLE: &str = "General";
@@ -614,9 +615,6 @@ const HELP: &str = "Room commands:
   /compact       summarize the room's older messages for Octipus (room creator, space owner)
 Ask Octipus with the \"Ask Octipus\" toggle or by writing @octipus.";
 
-/// The room commands that read or change Node's room queue or session.
-const QUEUE_COMMANDS: [&str; 5] = ["status", "cancel", "stop", "clear", "compact"];
-
 /// The command name of a `/…` post, lowercased (`runRoomCommand`).
 fn command_name(content: &str) -> String {
     let head = js_trim(content).split(js::js_space).next().unwrap_or("");
@@ -639,7 +637,8 @@ fn run_room_command(content: &str) -> String {
 }
 
 /// `POST /api/spaces/{id}/rooms/{roomId}/messages`: a command answered to the
-/// poster, or a post nobody asked the agent in (`postRoomMessage`).
+/// poster, or a post, queued for the agent when it asks Octipus
+/// (`postAndQueue`).
 pub(crate) async fn post(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -650,39 +649,125 @@ pub(crate) async fn post(
         async {
             let b = object(&bytes, &["content", "addressed", "clientId", "inlineUi"])?;
             let raw = string(&b, "content", (1, 100_000), true)?.unwrap_or_default();
-            boolean(&b, "addressed")?;
+            let addressed = boolean(&b, "addressed")?;
             let client_id = string(&b, "clientId", (1, 64), false)?.map(str::to_owned);
+            let inline = b.get("inlineUi").map(inline_ui_action).transpose()?;
             let actor = actor(&p)?;
-            let sp = Sp::new(&state).await?;
             let content = js_trim(raw);
+            // WS6: a post that asks the agent needs `api:chat`, as on /api/chat.
+            let frame = json!({ "type": "room.post", "content": content,
+                "addressed": addressed, "inlineUi": b.get("inlineUi") });
+            let scopes = p.user.as_ref().map(|u| u.scopes.as_slice()).unwrap_or_default();
+            if let Some(error) = crate::gateway::handlers::frame_scope_error(scopes, &frame) {
+                return Ok(Reply::status(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": error, "code": "missing_scope" }),
+                ));
+            }
+            let sp = Sp::new(&state).await?;
             if content.starts_with('/') {
                 require_room(&sp, &actor, &id, &room_id).await?;
-                return Ok(Reply::ok(
-                    json!({ "commandResult": run_room_command(content) }),
+                let answer = queue::command(&state, &sp, &room_id, &actor, content).await?;
+                return Ok(Reply::ok(json!({ "commandResult": answer })));
+            }
+            if inline.is_some() && p.user.as_ref().is_some_and(|u| u.actor_user_id.is_some()) {
+                return Ok(Reply::status(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": "Interactive answers do not answer while acting as another user." }),
                 ));
             }
             let access = require_room(&sp, &actor, &id, &room_id).await?;
-            let (message_id, message) =
-                store_post(&sp, &access, &actor, content, client_id.as_deref()).await?;
-            let mut body = json!({ "messageId": message_id, "message": message });
-            if let Some(cid) = client_id {
-                body["clientId"] = json!(cid);
-            }
+            let body = post_and_queue(
+                &state,
+                &sp,
+                &access,
+                &actor,
+                content,
+                client_id.as_deref(),
+                addressed == Some(true),
+                inline.as_ref(),
+            )
+            .await?;
             Ok(Reply::status(StatusCode::CREATED, body))
         }
         .await,
     )
 }
 
-/// `postRoomMessage` of a post nobody asked the agent in, after the access
-/// read: stored, read position moved, fanned out. `(message id, view)`.
+/// `inlineUi` of a post: `{ action: { blockId, name, componentId, context,
+/// data? } }`, strict; the action, or 422.
+fn inline_ui_action(v: &Value) -> Out<Value> {
+    let bad = || Refusal::Fail(Failure::Validation("body".into()));
+    let outer = v.as_object().filter(|o| o.len() == 1).ok_or_else(bad)?;
+    let a = outer
+        .get("action")
+        .and_then(Value::as_object)
+        .ok_or_else(bad)?;
+    let text = |k: &str| {
+        a.get(k)
+            .and_then(Value::as_str)
+            .is_some_and(|s| (1..=64).contains(&js::utf16_len(s)))
+    };
+    let ok = a
+        .keys()
+        .all(|k| ["blockId", "name", "componentId", "context", "data"].contains(&k.as_str()))
+        && a.get("blockId")
+            .and_then(Value::as_str)
+            .is_some_and(|s| uuid::Uuid::try_parse(s).is_ok() && s.len() == 36)
+        && text("name")
+        && text("componentId")
+        && a.get("context").is_some_and(Value::is_object)
+        && a.get("data").is_none_or(Value::is_object);
+    if ok {
+        Ok(Value::Object(a.clone()))
+    } else {
+        Err(bad())
+    }
+}
+
+/// `postAndQueue` after the access read: the stored post, queued when it
+/// asks Octipus. `{ messageId, message, clientId?, queuedPosition? | notQueued? }`.
+#[allow(clippy::too_many_arguments)] // `postAndQueue`'s input, flattened
+async fn post_and_queue(
+    state: &Arc<AppState>,
+    sp: &Sp<'_>,
+    access: &Access,
+    actor: &str,
+    content: &str,
+    client_id: Option<&str>,
+    addressed: bool,
+    inline: Option<&Value>,
+) -> Out<Value> {
+    let (message_id, message, addressed) =
+        store_post(sp, access, actor, content, client_id, addressed, inline).await?;
+    let mut body = json!({ "messageId": message_id, "message": message });
+    if let Some(cid) = client_id {
+        body["clientId"] = json!(cid);
+    }
+    if addressed {
+        match queue::handle_room_message(state, sp, &access.room.id, actor, &message_id).await? {
+            Ok(position) => body["queuedPosition"] = json!(position),
+            Err(why) => body["notQueued"] = json!(why),
+        }
+    }
+    Ok(body)
+}
+
+/// `postRoomMessage` after the access read: stored, read position moved,
+/// fanned out. `(message id, view, addressed)`.
+// ponytail: the member's companion identity on an addressed post and
+// `mentionsOwnCompanion` are not read; the view answer is checked for its
+// block (kind `view`) but not against the view's actions
+// (`validateViewAction`), and its state is not recorded on the block.
 async fn store_post(
     sp: &Sp<'_>,
     access: &Access,
     actor: &str,
     content: &str,
     client_id: Option<&str>,
-) -> Out<(String, Value)> {
+    addressed: bool,
+    inline: Option<&Value>,
+) -> Out<(String, Value, bool)> {
     if !can(Some(&access.role), "comment") {
         return refuse(
             "forbidden_role",
@@ -693,12 +778,21 @@ async fn store_post(
     if content.is_empty() {
         return refuse("invalid_input", "A post needs text");
     }
+    let answer = match inline {
+        Some(action) => Some(inline_ui_answer(sp, &access.room.id, action).await?),
+        None => None,
+    };
+    let addressed =
+        addressed || answer.is_some() || crate::gateway::handlers::mentions_octipus(content);
     let room_id = &access.room.id;
     let mut metadata = Map::new();
     if let Some(cid) = client_id {
         metadata.insert("clientId".into(), json!(cid));
     }
-    metadata.insert("addressed".into(), json!(false));
+    if let Some(answer) = answer {
+        metadata.insert("inlineUiAction".into(), answer);
+    }
+    metadata.insert("addressed".into(), json!(addressed));
     let mut c = sp.db.acquire().await?;
     let row: MessageRow = sqlx::query_as(AssertSqlSafe(format!(
         "INSERT INTO messages AS m (session_id, role, content, author_user_id, metadata, created_at)
@@ -726,7 +820,41 @@ async fn store_post(
         .next()
         .unwrap_or(Value::Null);
     fan_out(sp, &mut c, &access.room, actor, &message).await;
-    Ok((message_id, message))
+    Ok((message_id, message, addressed))
+}
+
+/// `roomInlineUiAnswer`: the stored block the answer names, or the post's
+/// refusal. The record `{ blockId, name, context }`.
+async fn inline_ui_answer(sp: &Sp<'_>, room: &str, action: &Value) -> Out<Value> {
+    let block = action["blockId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase();
+    let row: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT id::text, kind, view IS NOT NULL FROM inline_ui_blocks WHERE id = $1::uuid AND session_id = $2::uuid LIMIT 1",
+    )
+    .bind(&block)
+    .bind(room)
+    .fetch_optional(sp.db)
+    .await?;
+    let refused = |why: String| {
+        refuse(
+            "invalid_input",
+            format!("The interactive answer was not sent: {why}"),
+        )
+    };
+    match row {
+        None => refused(format!(
+            "there is no interactive answer {} in this conversation",
+            action["blockId"].as_str().unwrap_or_default()
+        )),
+        Some((id, kind, has_view)) if kind != "view" || !has_view => refused(format!(
+            "interactive answer {id} has no buttons that answer"
+        )),
+        Some((id, ..)) => {
+            Ok(json!({ "blockId": id, "name": action["name"], "context": action["context"] }))
+        }
+    }
 }
 
 /// `fanOutMessage` + `notifyRoomMessage` of a member's plain post (no
@@ -1987,7 +2115,13 @@ fn frame_error(code: &str, message: &str) -> Value {
 }
 
 /// `runFrame`: a `SpaceError` becomes its code, anything else `ROOM_ERROR`.
-async fn run_frame(state: &AppState, gw: &Gateway, id: &str, ctx: &ConnectionContext, m: &Value) {
+async fn run_frame(
+    state: &Arc<AppState>,
+    gw: &Gateway,
+    id: &str,
+    ctx: &ConnectionContext,
+    m: &Value,
+) {
     let out = async {
         let sp = Sp::new(state).await?;
         let field = |k: &str| m[k].as_str().unwrap_or_default().to_owned();
@@ -1998,10 +2132,12 @@ async fn run_frame(state: &AppState, gw: &Gateway, id: &str, ctx: &ConnectionCon
                 room_subscribe(&sp, gw, id, ctx, &field("roomId"), after).await
             }
             "room.unsubscribe" => room_unsubscribe(&sp, gw, id, &field("roomId")).await,
-            "room.post" => room_post(&sp, gw, id, ctx, m).await,
+            "room.post" => room_post(state, &sp, gw, id, ctx, m).await,
             "room.read" => room_read(&sp, ctx, &field("roomId"), &field("messageId")).await,
             "room.typing" => room_typing(&sp, gw, id, ctx, &field("roomId")).await,
-            "room.cancel_queued" => room_cancel_queued(&sp, gw, id, ctx, &field("roomId")).await,
+            "room.cancel_queued" => {
+                room_cancel_queued(&sp, gw, id, ctx, &field("roomId"), &field("messageId")).await
+            }
             _ => Ok(()),
         }
     }
@@ -2153,23 +2289,10 @@ async fn room_unsubscribe(sp: &Sp<'_>, gw: &Gateway, id: &str, room: &str) -> Ou
     publish_room_presence(sp, room).await
 }
 
-/// The parts of a post Node's agent, queue or federation handle until the
-/// cutover: a post to the agent (addressed, a view answer, `@`, a view
-/// marker), a queue command, and a post of another install's member.
-fn post_needs_node(ctx: &ConnectionContext, m: &Value, content: &str) -> bool {
-    if ctx.client_type == "peer" {
-        return true;
-    }
-    if content.starts_with('/') {
-        return QUEUE_COMMANDS.contains(&command_name(content).as_str());
-    }
-    m["addressed"] == Value::Bool(true)
-        || m.get("inlineUi").is_some()
-        || crate::gateway::handlers::mentions_octipus(content)
-        || content.contains("octi-ui")
-}
-
+/// `roomPost`: a command answered to the poster, or a post (queued for the
+/// agent when it asks Octipus), answered with `room.posted`.
 async fn room_post(
+    state: &Arc<AppState>,
     sp: &Sp<'_>,
     gw: &Gateway,
     id: &str,
@@ -2179,40 +2302,57 @@ async fn room_post(
     let room = m["roomId"].as_str().unwrap_or_default();
     let content = js_trim(m["content"].as_str().unwrap_or_default());
     let client_id = m["clientId"].as_str();
-    if post_needs_node(ctx, m, content) {
-        // ponytail: dark only. Node's agent queue and federation guard own
-        // these until the cutover (c9764a53); the HTTP route hands them to
-        // Node, a socket frame cannot be handed over.
+    if ctx.client_type == "peer" {
+        // ponytail: a post of another install's member (`remoteRoomPost`:
+        // input guard, hourly caps, agent label) is federation's; refused
+        // until that port lands.
         return refuse(
             "unavailable",
-            "This post needs the agent queue, which this server does not run yet",
+            "Posts from another install are not accepted by this server yet",
         );
+    }
+    if content.starts_with('/') {
+        let answer = queue::command(state, sp, room, &ctx.user_id, content).await?;
+        if answer == "Room not found." {
+            gw.send_to_connection(id, &frame_error("NOT_FOUND", "Room not found"));
+            return Ok(());
+        }
+        // Node's key order: `{ type, roomId, messageId, clientId?, commandResult }`.
+        let mut posted = json!({ "type": "room.posted", "roomId": room, "messageId": "" });
+        if let Some(cid) = client_id {
+            posted["clientId"] = json!(cid);
+        }
+        posted["commandResult"] = json!(answer);
+        gw.send_to_connection(id, &posted);
+        return Ok(());
     }
     let mut c = sp.db.acquire().await?;
     let access = room_access(&mut c, sp.hosts(), &ctx.user_id, room).await?;
     drop(c);
     let Some(access) = access else {
-        if content.starts_with('/') {
-            gw.send_to_connection(id, &frame_error("NOT_FOUND", "Room not found"));
-            return Ok(());
-        }
         return refuse("not_found", "Room not found");
     };
-    // Node's key order: `{ type, roomId, messageId, clientId?, commandResult? }`.
-    let command = content.starts_with('/');
-    let message_id = if command {
-        String::new()
-    } else {
-        store_post(sp, &access, &ctx.user_id, content, client_id)
-            .await?
-            .0
-    };
-    let mut posted = json!({ "type": "room.posted", "roomId": room, "messageId": message_id });
-    if let Some(cid) = client_id {
-        posted["clientId"] = json!(cid);
-    }
-    if command {
-        posted["commandResult"] = json!(run_room_command(content));
+    let inline = m
+        .get("inlineUi")
+        .filter(|v| !v.is_null())
+        .map(|v| v["action"].clone());
+    let body = post_and_queue(
+        state,
+        sp,
+        &access,
+        &ctx.user_id,
+        content,
+        client_id,
+        m["addressed"] == Value::Bool(true),
+        inline.as_ref(),
+    )
+    .await?;
+    let mut posted =
+        json!({ "type": "room.posted", "roomId": room, "messageId": body["messageId"] });
+    for key in ["clientId", "queuedPosition", "notQueued"] {
+        if let Some(v) = body.get(key) {
+            posted[key] = v.clone();
+        }
     }
     gw.send_to_connection(id, &posted);
     Ok(())
@@ -2289,34 +2429,39 @@ async fn room_typing(
     Ok(())
 }
 
-/// `room.cancel_queued`: Rust holds no queued turn until the cutover, so
-/// every request a member may see is "not waiting".
+/// `room.cancel_queued`: your own request; an editor+ may cancel anyone's.
 async fn room_cancel_queued(
     sp: &Sp<'_>,
     gw: &Gateway,
     id: &str,
     ctx: &ConnectionContext,
     room: &str,
+    message: &str,
 ) -> Out<()> {
     let mut c = sp.db.acquire().await?;
-    if room_access(&mut c, sp.hosts(), &ctx.user_id, room)
-        .await?
-        .is_none()
-    {
+    let Some(access) = room_access(&mut c, sp.hosts(), &ctx.user_id, room).await? else {
         gw.send_to_connection(id, &frame_error("NOT_FOUND", "Room not found"));
         return Ok(());
+    };
+    if !queue::cancel_queued(
+        sp.state,
+        room,
+        message,
+        &ctx.user_id,
+        can(Some(&access.role), "write"),
+    ) {
+        gw.send_to_connection(
+            id,
+            &frame_error(
+                "NOT_QUEUED",
+                "That request is not waiting (it already started, finished, or is not yours)",
+            ),
+        );
     }
-    gw.send_to_connection(
-        id,
-        &frame_error(
-            "NOT_QUEUED",
-            "That request is not waiting (it already started, finished, or is not yours)",
-        ),
-    );
     Ok(())
 }
 
-// ── hand-over ────────────────────────────────────────────────────────────
+// ── time zones ───────────────────────────────────────────────────────────
 
 pub(crate) async fn known_time_zone(db: &PgPool, zone: &str) -> Result<bool, sqlx::Error> {
     if let Some(offset) = zone.strip_prefix(['+', '-']) {
@@ -2345,59 +2490,9 @@ pub(crate) async fn known_time_zone(db: &PgPool, zone: &str) -> Result<bool, sql
         .await
 }
 
-/// Whether a rooms post needs the agent queue or a queue command.
-pub(crate) fn to_node(
-    method: &Method,
-    segments: &[&str],
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    let Some(Value::Object(b)) = super::settings::json_body(headers, body) else {
-        return false;
-    };
-    match (method, segments) {
-        (&Method::POST, [_, "rooms", _, "messages"]) => {
-            let content = b.get("content").and_then(Value::as_str).unwrap_or("");
-            let trimmed = js_trim(content);
-            if trimmed.starts_with('/') {
-                return QUEUE_COMMANDS.contains(&command_name(trimmed).as_str());
-            }
-            b.get("addressed") == Some(&Value::Bool(true))
-                || b.contains_key("inlineUi")
-                || crate::gateway::handlers::mentions_octipus(content)
-                || content.contains("octi-ui")
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn queue_handover_matches_whole_command_and_route() {
-        let headers = json_headers();
-        let path = ["space", "rooms", "room", "messages"];
-        for command in ["status", "cancel", "stop", "clear", "compact"] {
-            let body = json!({"content": format!("\u{feff}/{} queue", command.to_uppercase())})
-                .to_string();
-            assert!(to_node(&Method::POST, &path, &headers, body.as_bytes()));
-            let body = json!({"content": format!("/{command}x")}).to_string();
-            assert!(!to_node(&Method::POST, &path, &headers, body.as_bytes()));
-        }
-        for bytes in [b"null".as_slice(), b"[]", b"{", b"{}"] {
-            assert!(!to_node(&Method::POST, &path, &headers, bytes));
-        }
-        let body = br#"{"content":"@octipus"}"#;
-        assert!(!to_node(&Method::GET, &path, &headers, body));
-        assert!(!to_node(
-            &Method::POST,
-            &["space", "rooms", "room", "members"],
-            &headers,
-            body
-        ));
-    }
 
     #[test]
     fn message_metadata_rejects_bad_shapes_and_preserves_valid_actions() {
@@ -2433,39 +2528,6 @@ mod tests {
         });
         assert_eq!(view(valid.clone())["metadata"], valid);
         assert_eq!(view(Value::Null)["metadata"], json!({}));
-    }
-
-    fn json_headers() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert(
-            axum::http::header::CONTENT_TYPE,
-            axum::http::HeaderValue::from_static("application/json"),
-        );
-        h
-    }
-
-    #[test]
-    fn posts_that_may_reach_the_agent_go_to_node() {
-        let h = json_headers();
-        let seg = ["s", "rooms", "r", "messages"];
-        let node = |body: &str| to_node(&Method::POST, &seg, &h, body.as_bytes());
-        assert!(!node(r#"{"content":"hello"}"#));
-        assert!(!node(r#"{"content":" /help"}"#));
-        assert!(!node(r#"{"content":"/model x"}"#));
-        assert!(node(r#"{"content":"/stop queue"}"#));
-        assert!(node(r#"{"content":"/Status"}"#));
-        assert!(node(r#"{"content":"hi @octipus"}"#));
-        assert!(node(r#"{"content":"hi","addressed":true}"#));
-        assert!(!node(r#"{"content":"hi","addressed":false}"#));
-        assert!(node(r#"{"content":"hi","inlineUi":{}}"#));
-        let mode = ["s", "rooms", "r", "mode"];
-        assert!(!to_node(
-            &Method::PUT,
-            &mode,
-            &h,
-            br#"{"timezone":"Europe/Berlin"}"#
-        ));
-        assert!(!to_node(&Method::PUT, &mode, &h, br#"{"timezone":"UTC"}"#));
     }
 
     #[test]
@@ -2515,7 +2577,8 @@ mod tests {
             "/compact",
         ] {
             assert!(
-                QUEUE_COMMANDS.contains(&command_name(content).as_str()),
+                ["status", "cancel", "stop", "clear", "compact"]
+                    .contains(&command_name(content).as_str()),
                 "{content:?}"
             );
         }
@@ -2530,7 +2593,8 @@ mod tests {
             "/stop\u{85}queue",
         ] {
             assert!(
-                !QUEUE_COMMANDS.contains(&command_name(content).as_str()),
+                !["status", "cancel", "stop", "clear", "compact"]
+                    .contains(&command_name(content).as_str()),
                 "{content:?}"
             );
         }

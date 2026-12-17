@@ -8,7 +8,7 @@
 //! Like Node, the snapshot is taken once (here on first use, Node at boot)
 //! and taken again only when `POST /api/skills/reload-mounted` succeeds. That
 //! route stays with Node, which reloads its own snapshot; the front reloads
-//! its copy after Node's 200 (`Native::after_node_write`), so both processes
+//! its copy after Node's 200 (`Native::after_write`), so both processes
 //! serve the same files. Behind the dark switch (`skills`) the front answers
 //! the route itself and only its own snapshot is taken again.
 

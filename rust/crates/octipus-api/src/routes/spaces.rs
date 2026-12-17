@@ -5,7 +5,8 @@
 //! role table of src/security/space-access.ts.
 //!
 //! Archive, restore and purge run with the Rust document hub, agent manager
-//! and storage. The remaining delegated requests are tracked by [`to_node`].
+//! and storage. Every request is answered here; the room queue and agent
+//! turns are in `rooms`.
 //!
 //! Every function reads the actor's membership from the database and writes
 //! one audit row per change in the change's transaction, like Node. The
@@ -32,7 +33,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use octipus_models::js;
 use octipus_security::crypto::{generate_token, js_trim, sha256_hex};
 use octipus_security::vault::VaultKeyRow;
@@ -1963,6 +1964,14 @@ pub(crate) async fn funding(
 /// `assertOwnModels`: each name an enabled API model row of `user`'s own.
 async fn assert_own_models(db: &PgPool, user: &str, names: &[String]) -> Out<()> {
     for name in names {
+        // `getModel` answers an `ext/` name from the extension rows, which
+        // have no owner: never one of the member's own.
+        if octipus_models::registry::is_extension_model_name(name) {
+            return refuse(
+                "invalid_input",
+                format!("\"{name}\" is not one of your own models"),
+            );
+        }
         let row: Option<(Option<String>, bool, String)> = sqlx::query_as(
             "SELECT owner_user_id::text, is_enabled, provider FROM model_config WHERE name = $1 AND is_enabled LIMIT 1",
         )
@@ -3343,31 +3352,7 @@ fn path_in_folders(rel: &str, folders: &[String]) -> bool {
         .any(|f| path == *f || path.starts_with(&format!("{f}/")))
 }
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// The remaining handovers for path and body normalization, extension model
-/// funding and room queue actions.
-pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    if rest.contains('%') {
-        return true;
-    }
-    let segments: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
-    if reads_body(method, rest) && super::settings::json_body(headers, body).is_none() {
-        return true;
-    }
-    match (method, segments.as_slice()) {
-        // Extension models live in Node's memory (`getExtensionModel`).
-        (&Method::PUT, [_, "funding"]) => super::settings::json_body(headers, body)
-            .and_then(|b| b.get("sponsorModels").cloned())
-            .and_then(|m| m.as_array().cloned())
-            .is_some_and(|m| {
-                m.iter()
-                    .any(|n| n.as_str().is_some_and(|n| js_trim(n).starts_with("ext/")))
-            }),
-        (_, [_, "rooms", ..]) => super::rooms::to_node(method, &segments, headers, body),
-        _ => false,
-    }
-}
+// ── request bodies ───────────────────────────────────────────────────────
 
 /// Whether the route takes a JSON body (`rest` follows `/api/spaces`;
 /// invites come as `/invites/…`).

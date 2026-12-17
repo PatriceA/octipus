@@ -658,8 +658,8 @@ async fn related_similarity(state: &AppState) -> f64 {
 }
 
 /// `GET /api/skills/proposals`: the open proposals (candidates too with
-/// `include=candidates`) and the candidate count. Any other query key goes
-/// to Node (`skills::to_node`).
+/// `include=candidates`) and the candidate count. Any other `include` value
+/// is a 422.
 pub(crate) async fn list_route(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,

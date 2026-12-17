@@ -349,8 +349,7 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         group: Some(group),
     };
     vec![
-        // A request in a space is Node's (`notes::node_scope`) unless the
-        // live document hub is this front's (`gateway` dark too).
+        // Space-scoped note writes go through the native live document hub.
         (
             in_group("POST", "/api/notes/{id}/merge", "notes"),
             post(routes::notes_space::handlers::merge),
@@ -2042,15 +2041,10 @@ pub fn router(state: Arc<AppState>) -> Router {
     for (path, handler) in dark_api_routes(&state) {
         let handler = handler
             .route_layer(middleware::from_fn_with_state(
-                (state.clone(), true),
+                state.clone(),
                 pipeline::node_pipeline,
             ))
             .layer(node_body_limit());
-        let handler = if path.starts_with("/a/") || path.starts_with("/__artifacts__/a/") {
-            handler
-        } else {
-            handler.head(proxy_fallback)
-        };
         dark = dark.route(path, handler);
     }
     // Run unmatched native requests through the request pipeline, including
@@ -2062,7 +2056,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
     })
     .layer(middleware::from_fn_with_state(
-        (state.clone(), false),
+        state.clone(),
         pipeline::node_pipeline,
     ))
     .with_state::<()>(Arc::clone(&state));
@@ -2072,43 +2066,22 @@ pub fn router(state: Arc<AppState>) -> Router {
             .into_iter()
             .filter(|(route, _)| route.group.is_some_and(|g| state.is_dark(g))),
     );
-    let head_paths: Vec<_> = routes
-        .iter()
-        .filter(|(route, _)| route.method == "HEAD")
-        .map(|(route, _)| route.path)
-        .collect();
     routes
         .into_iter()
         .fold(Router::new(), |r, (route, handler)| {
-            // Contract routes run behind Node's request pipeline. Layered
-            // before the HEAD fallback below, which must reach Node untouched.
-            let plugin = matches!(
-                route.group,
-                Some("plugins" | "plugin-packages" | "plugin-host")
-            );
+            // Contract routes run behind Node's request pipeline.
             let handler = if is_backend_path(route.path) {
                 handler
                     .route_layer(middleware::from_fn_with_state(
-                        (state.clone(), !plugin),
+                        state.clone(),
                         pipeline::node_pipeline,
                     ))
                     .layer(node_body_limit())
             } else {
                 handler
             };
-            // Axum implicitly serves HEAD through GET handlers. Keep ownership
-            // explicit: undeclared HEAD belongs to Node like every other method,
-            // except on plugin, health and metrics paths, where Hono's
-            // GET-for-HEAD stays native (D14).
-            let head_native = plugin
-                || route.path == "/octipus-artifact-client.js"
-                || route.group.is_some_and(routes::health::head_native);
-            let handler =
-                if route.method == "GET" && !head_native && !head_paths.contains(&route.path) {
-                    handler.head(proxy_fallback)
-                } else {
-                    handler
-                };
+            // Axum serves HEAD through the GET handler, like Hono's
+            // GET-for-HEAD in Node (D14: no HEAD is handed over).
             // The contract's catch-all `{*}` (Elysia's `/*`) is axum's `{*rest}`.
             r.route(&route.path.replace("{*}", "{*rest}"), handler)
         })
@@ -2119,7 +2092,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 if is_plugin_path(req.uri().path()) || is_api_preflight(&req) {
                     return native_miss(miss, req).await;
                 }
-                fallback(state, req).await
+                fallback(state, miss, req).await
             }
         })
         // Keep method misses on registered health, metrics and plugin paths,
@@ -2132,7 +2105,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                     return native_miss(miss, req).await;
                 }
                 match pipeline::fallback_host(&state, req).await {
-                    Ok(req) => proxy_fallback(state, req).await,
+                    Ok(req) => native_miss(miss, req).await,
                     Err(res) => res,
                 }
             },
@@ -2756,8 +2729,13 @@ async fn native_miss(miss: MethodRouter, req: Request) -> Response {
     }
 }
 
-/// Not a native route: the built web app if it has the file, else Node.
-async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
+/// Not a native route: the built web app if it has the file, else Node's
+/// `{"error":"Not found"}` 404 through the request pipeline (D14).
+async fn fallback(
+    State(state): State<Arc<AppState>>,
+    miss: MethodRouter,
+    req: Request,
+) -> Response {
     let req = match pipeline::fallback_host(&state, req).await {
         Ok(req) => req,
         Err(res) => return res,
@@ -2769,20 +2747,7 @@ async fn fallback(State(state): State<Arc<AppState>>, req: Request) -> Response 
         res.extensions_mut().insert(RouteKind::Static);
         return res;
     }
-    proxy_fallback(State(state), req).await
-}
-
-/// An undeclared method on a native path always belongs to Node, even when
-/// static web serving would otherwise accept the request (notably HEAD).
-pub(crate) async fn proxy_fallback(State(state): State<Arc<AppState>>, req: Request) -> Response {
-    let write = (!matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS))
-        .then(|| req.uri().path().to_owned());
-    let mut res = proxy::forward(Arc::clone(&state), req).await;
-    if let (Some(path), Some(native)) = (write, &state.native) {
-        native.after_node_write(&path, res.status()).await;
-    }
-    res.extensions_mut().insert(RouteKind::Proxied);
-    res
+    native_miss(miss, req).await
 }
 
 /// Counts every response by route kind and status; handlers tag non-native
