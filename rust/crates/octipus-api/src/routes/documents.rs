@@ -214,18 +214,15 @@ pub(super) async fn documents_root(state: &AppState) -> PathBuf {
     let path = match configured.as_ref().and_then(Value::as_str) {
         Some("") => PathBuf::from("./workspace/documents"),
         Some(path) => PathBuf::from(path),
-        None => match env.get("DOCUMENTS_PATH").filter(|path| !path.is_empty()) {
-            Some(path) => PathBuf::from(path),
-            None => env
-                .get("HOME")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
-                .or_else(std::env::home_dir)
-                .map_or_else(
-                    || PathBuf::from("./workspace/documents"),
-                    |home| home.join(".octipus/workspace/documents"),
-                ),
-        },
+        None => env
+            .get("HOME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .or_else(std::env::home_dir)
+            .map_or_else(
+                || PathBuf::from("./workspace/documents"),
+                |home| home.join(".octipus/workspace/documents"),
+            ),
     };
     std::path::absolute(&path).unwrap_or(path)
 }
@@ -843,28 +840,22 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn documents_use_the_node_default_home_and_environment_override() {
+    async fn documents_use_the_node_service_default_home() {
         let home = tempfile::tempdir().unwrap();
         let home_path = home.path().to_str().unwrap();
         let origin = "http://127.0.0.1:1".parse().unwrap();
+        let legacy = home.path().join("legacy-override");
         let state =
             AppState::new(None, &origin, None)
                 .unwrap()
-                .with_env(octipus_core::config::Env::from([(
-                    "HOME".into(),
-                    home_path.into(),
-                )]));
+                .with_env(octipus_core::config::Env::from([
+                    ("HOME".into(), home_path.into()),
+                    ("DOCUMENTS_PATH".into(), legacy.to_str().unwrap().into()),
+                ]));
         assert_eq!(
             documents_root(&state).await,
             home.path().join(".octipus/workspace/documents")
         );
-
-        let documents = home.path().join("custom");
-        let state = state.with_env(octipus_core::config::Env::from([(
-            "DOCUMENTS_PATH".into(),
-            documents.to_str().unwrap().into(),
-        )]));
-        assert_eq!(documents_root(&state).await, documents);
     }
 
     #[test]

@@ -594,7 +594,7 @@ impl Ctx<'_> {
             return Err(Failure::Internal(message));
         }
         written?;
-        self.publish(key, &text, &value, &old, user_id).await
+        self.publish(key, &text, &value, &old, Some(user_id)).await
     }
 
     /// The shared cache key, then `settings:changed` (both `set` and `update`).
@@ -604,10 +604,13 @@ impl Ctx<'_> {
         text: &str,
         value: &Value,
         old: &Value,
-        user_id: &str,
+        user_id: Option<&str>,
     ) -> Result<(), Failure> {
         kv::set(self.db, &format!("settings:{key}"), text, CACHE_TTL_SECS).await?;
-        let event = json!({ "key": key, "value": value, "oldValue": old, "updatedBy": user_id });
+        let mut event = json!({ "key": key, "value": value, "oldValue": old });
+        if let Some(user_id) = user_id {
+            event["updatedBy"] = Value::from(user_id);
+        }
         pubsub::publish(self.db, "settings:changed", &event).await?;
         Ok(())
     }
@@ -649,16 +652,17 @@ impl Ctx<'_> {
             }
         };
         let text = serialize(&value);
+        let actor = (!user_id.is_empty()).then_some(user_id);
         sqlx::query(
             "UPDATE settings SET value = $1, updated_by = $2, updated_at = now() WHERE key = $3",
         )
         .bind(&text)
-        .bind(user_id)
+        .bind(actor)
         .bind(key)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.publish(key, &text, &value, &old, user_id).await?;
+        self.publish(key, &text, &value, &old, actor).await?;
         Ok(Ok(value))
     }
 

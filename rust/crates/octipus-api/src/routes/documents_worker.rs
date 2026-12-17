@@ -1237,14 +1237,24 @@ async fn complete(
         .log_usage_with_cost(
             &octipus_models::registry::UsageCall {
                 user_id: user,
-                model_name: &row.name,
+                model_name: &row.model_id,
                 input_tokens: u.input_tokens,
                 output_tokens: u.output_tokens,
                 provider: Some(&row.provider),
-                lookup_by_model_id: false,
+                lookup_by_model_id: true,
             },
             octipus_models::UsageOptions {
                 request_type: Some("chat".into()),
+                metadata: json!({
+                    "provider": row.provider,
+                    "actualModel": done.model,
+                    "requestId": done.request_id,
+                    "reasoningTokens": u.reasoning_tokens,
+                    "incomplete": false,
+                    "unattributed": false,
+                })
+                .as_object()
+                .cloned(),
                 cached_input_tokens: u.cache_read_tokens,
                 cache_creation_tokens: Some(u.cache_creation_tokens),
                 reported_cost: u.reported_cost.map(|c| json!(c)),

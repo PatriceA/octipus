@@ -120,3 +120,75 @@ async fn jobs_finish_and_documents_are_filed_or_failed() {
     assert_eq!(doc_status, "failed");
     drop(pg);
 }
+
+#[tokio::test]
+async fn document_completion_records_model_id_and_provider_metadata() {
+    use axum::{Json, Router, routing::post};
+    use octipus_models::registry::ModelRegistry;
+    use serde_json::{Value, json};
+
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, email) VALUES ($1::uuid, 'd', 'd@example.test')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint)
+         VALUES ('document alias', 'custom-openai', 'document-model', $1)",
+    )
+    .bind(endpoint)
+    .execute(&db)
+    .await
+    .unwrap();
+    let row = ModelRegistry::new(db.clone())
+        .get_all_models()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.model_id == "document-model")
+        .unwrap();
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            Json(json!({
+                "id": "document-call",
+                "model": "actual-document-model",
+                "choices": [{"message": {"role": "assistant", "content": "other"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let completed =
+        super::complete(&state, &row, "Classify", "fixture".into(), 0.1, 20, USER).await;
+    server.abort();
+    assert_eq!(completed.unwrap(), "other");
+
+    let (model, metadata): (String, String) =
+        sqlx::query_as("SELECT model_name, metadata::text FROM cost_log WHERE user_id = $1::uuid")
+            .bind(USER)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let metadata: Value = serde_json::from_str(&metadata).unwrap();
+    assert_eq!(model, "document-model");
+    for (key, value) in [
+        ("provider", json!("custom-openai")),
+        ("actualModel", json!("actual-document-model")),
+        ("requestId", json!("document-call")),
+        ("reasoningTokens", json!(0)),
+        ("incomplete", json!(false)),
+        ("unattributed", json!(false)),
+    ] {
+        assert_eq!(metadata[key], value, "{key}");
+    }
+    drop(pg);
+}
