@@ -5,11 +5,13 @@
 
 mod common;
 
+use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
@@ -159,6 +161,82 @@ async fn vault_answers_without_node() {
         // A 503 is native too: without a vault key Node also answers "Could not save Login settings".
         eprintln!("{method} {path}: {status} {body}");
     }
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn vault_persists_streamed_form_and_rejects_an_interrupted_write() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let home = tempfile::tempdir().unwrap();
+    let env: Env = [
+        ("MASTER_KEY".into(), uuid::Uuid::new_v4().to_string()),
+        ("HOME".into(), home.path().to_str().unwrap().to_owned()),
+    ]
+    .into_iter()
+    .collect();
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env)),
+    ));
+
+    // Unknown length, above the old 1 MiB cutoff, with an encoded character
+    // split across chunks and the final form field replacing its first value.
+    let form = Body::from_stream(futures_util::stream::iter([
+        Ok::<_, io::Error>(Bytes::from_static(b"name=old&name=streamed%")),
+        Ok(Bytes::from_static(
+            b"2Bform&credentialType=api_key&value=fixture&expiresAt=2026-12-05T10%3A20%2B0200&padding=",
+        )),
+        Ok(Bytes::from(vec![b'x'; 1024 * 1024])),
+    ]));
+    let started = Instant::now();
+    let (status, created) = call(
+        &app,
+        "POST",
+        "/api/vault",
+        "application/x-www-form-urlencoded",
+        form,
+    )
+    .await;
+    eprintln!(
+        "1 MiB streamed vault form write: {:?} (observational)",
+        started.elapsed()
+    );
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["name"], "streamed+form");
+    assert_eq!(created["credentialType"], "api_key");
+    assert_eq!(created["expiresAt"], "2026-12-05T08:20:00.000Z");
+    assert!(created.get("value").is_none());
+    let id = created["id"].as_str().unwrap();
+
+    let interrupted = Body::from_stream(futures_util::stream::iter([
+        Ok(Bytes::from_static(
+            br#"{"name":"interrupted","credentialType":"api_key","value":"fixture"}"#,
+        )),
+        Err(io::Error::other("fixture stream interrupted")),
+    ]));
+    let (status, _) = call(&app, "POST", "/api/vault", "application/json", interrupted).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, rejected) = call(
+        &app,
+        "PATCH",
+        &format!("/api/vault/{id}"),
+        "application/json",
+        Body::from(r#"{"expiresAt":"2026-12-05T24:00:00.0001Z"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected}");
+
+    let (status, listed) = call(&app, "GET", "/api/vault", "application/json", Body::empty()).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let credentials = listed["credentials"].as_array().unwrap();
+    assert_eq!(credentials.len(), 1);
+    assert_eq!(credentials[0]["id"], id);
+    assert_eq!(credentials[0]["name"], "streamed+form");
+    assert_eq!(credentials[0]["expiresAt"], created["expiresAt"]);
     pool.close().await;
     drop(pg);
 }

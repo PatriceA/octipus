@@ -89,7 +89,7 @@ fn iso(s: &str) -> Option<f64> {
     if r.is_empty() {
         return utc_ms(year, month, day, 0, 0, 0, 0);
     }
-    let x = r.strip_prefix('T')?;
+    let x = r.strip_prefix(['T', 't'])?;
     let (h, x) = digits(x, 2)?;
     let (mi, mut x) = digits(x.strip_prefix(':')?, 2)?;
     let (mut sec, mut ms) = (0, 0);
@@ -101,17 +101,20 @@ fn iso(s: &str) -> Option<f64> {
                 return None;
             }
             let frac = &y[..n];
+            if h == 24 && frac.bytes().any(|b| b != b'0') {
+                return None;
+            }
             ms = format!("{frac:0<3}")[..3].parse().ok()?;
             x = &y[n..];
         }
     }
-    if h > 24 || mi > 59 || sec > 59 || (h == 24 && (mi | sec | ms) != 0) {
+    if h > 24 || mi > 59 || sec > 59 || (h == 24 && (mi | sec) != 0) {
         return None;
     }
     let wall = utc_ms(year, month, day, h, mi, sec, ms)?;
     match x {
         "" => local_ms(wall),
-        "Z" => Some(wall),
+        "Z" | "z" => Some(wall),
         _ => {
             let sign = match x.as_bytes()[0] {
                 b'+' => 1.0,
@@ -119,7 +122,7 @@ fn iso(s: &str) -> Option<f64> {
                 _ => return None,
             };
             let (oh, y) = digits(&x[1..], 2)?;
-            let (om, y) = digits(y.strip_prefix(':')?, 2)?;
+            let (om, y) = digits(y.strip_prefix(':').unwrap_or(y), 2)?;
             if !y.is_empty() || oh > 23 || om > 59 {
                 return None;
             }
@@ -232,7 +235,7 @@ fn legacy(s: &str) -> Option<f64> {
                     _ => None,
                 } {
                     tz = Some(off * 60);
-                } else if w == "t" || !seen_number {
+                } else if !seen_number {
                     // A weekday or other word before the date: ignored.
                 } else {
                     return None;
@@ -296,7 +299,7 @@ fn legacy(s: &str) -> Option<f64> {
         }
         h = h % 12 + if p { 12 } else { 0 };
     }
-    if h > 24 || mi > 59 || sec > 59 {
+    if h > 24 || mi > 59 || sec > 59 || (h == 24 && (mi | sec | ms) != 0) {
         return None;
     }
     let wall = utc_ms(y, mo, d, h, mi, sec, ms)?;
@@ -340,6 +343,21 @@ mod tests {
         assert_eq!(at("2026-12-05T24:00:00Z"), "2026-12-06T00:00:00.000Z");
         assert_eq!(at("garbage"), "Invalid");
         assert_eq!(at(""), "Invalid");
+    }
+
+    #[test]
+    fn iso_midnight_requires_zero_time_components() {
+        assert_eq!(at("2026-12-05t24:00:00.0000z"), "2026-12-06T00:00:00.000Z");
+        assert_eq!(at("2026-12-05T24:00:00.0001Z"), "Invalid");
+        assert_eq!(at("2026-12-05T24:01Z"), "Invalid");
+    }
+
+    #[test]
+    fn iso_offsets_allow_both_spellings_and_validate_the_range() {
+        assert_eq!(at("2026-12-05T10:20+0200"), "2026-12-05T08:20:00.000Z");
+        assert_eq!(at("2026-12-05T10:20+2400"), "Invalid");
+        assert_eq!(at("2026-12-05T10:20+02"), "Invalid");
+        assert_eq!(at("2026-12-5T10:20Z"), "Invalid");
     }
 
     #[test]
