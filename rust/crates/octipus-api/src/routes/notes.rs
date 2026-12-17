@@ -8,18 +8,19 @@
 //! merge, revision restore and proposal accept/reject, which in the personal
 //! scope are the same 404 as the other space-only routes.
 //!
-//! Node keeps (consistency audit, rust-port-consistency.md §4): every request
-//! acting in a space ([`node_scope`]: the live Yjs `DocHub` serves space
-//! notes) and the requests [`to_node`] lists. The to-dos route is
-//! [`super::tasks::todos_from_note`].
+//! In a space every route reads and writes the space's notes ([`Area`]:
+//! every member's, a guest's folders only); the writes that touch a note's
+//! text go through the live document hub ([`super::notes_space`]). The
+//! to-dos route is [`super::tasks::todos_from_note`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use axum::Extension;
 use axum::body::Bytes;
+use axum::extract::Path;
 use axum::extract::{RawQuery, State};
-use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::http::{Method, StatusCode};
 use octipus_models::js;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -27,7 +28,6 @@ use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
 use super::notifications::{js_parse_int, query_map};
-use super::persona::json_body;
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
@@ -93,87 +93,61 @@ pub(crate) fn one_id(rest: &str) -> Option<&str> {
     (at > 0).then(|| &tail[at..])
 }
 
-/// Whether Node answers this `/api/notes…` request; decided before the
-/// pipeline: [`shape_to_node`]. Content (to-do markers, credential
-/// templates, capture days) is answered natively.
-#[allow(clippy::unused_async)] // signature fixed by the shared dispatch
-pub(crate) async fn to_node(
-    _db: &PgPool,
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    shape_to_node(method, rest, query, headers, body)
+// ── scope ────────────────────────────────────────────────────────────────
+
+/// The request's note scope (`noteRepos(principal).noteScope`): `$1` the
+/// user, `$2` the workspace, and the rule over `n` that reaches its notes.
+pub(crate) struct Area {
+    pub(crate) user: String,
+    pub(crate) ws: Option<String>,
+    /// The space the request acts in; None for the personal scope.
+    pub(crate) space: Option<super::notes_space::Space>,
 }
 
-/// Percent escapes in the path (Node decodes the id), a query string whose
-/// escapes Node's parser might read differently, and bodies that are not
-/// plain JSON go to Node.
-pub(crate) fn shape_to_node(
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    rest.contains('%')
-        || query.is_some_and(|q| !escapes_ok(q))
-        || (reads_body(method, rest) && json_body(headers, body).is_none())
-}
-
-/// Every `%` starts a two-digit hex escape and the escapes decode to UTF-8.
-pub(crate) fn escapes_ok(q: &str) -> bool {
-    let b = q.as_bytes();
-    let mut i = 0;
-    while let Some(off) = b[i..].iter().position(|&c| c == b'%') {
-        let at = i + off;
-        if !(b.get(at + 1).is_some_and(u8::is_ascii_hexdigit)
-            && b.get(at + 2).is_some_and(u8::is_ascii_hexdigit))
-        {
-            return false;
-        }
-        i = at + 3;
+impl Area {
+    /// The scope of `p`, or the route's own 401.
+    pub(crate) async fn of(
+        state: &AppState,
+        p: &Principal,
+    ) -> Result<Result<Self, Reply>, Failure> {
+        let (user, ws) = match personal(p) {
+            Ok((user, ws)) => (user.to_owned(), ws.map(str::to_owned)),
+            Err(reply) => return Ok(Err(reply)),
+        };
+        let space = super::notes_space::of(state, p).await?;
+        Ok(Ok(Self { user, ws, space }))
     }
-    serde_urlencoded::from_str::<Vec<(String, String)>>(q).is_ok() && form_decodes_utf8(q)
-}
 
-/// `form_urlencoded` decodes invalid UTF-8 lossily; Node's decoder does not.
-fn form_decodes_utf8(q: &str) -> bool {
-    let b = q.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && let Some(hex) = q.get(i + 1..i + 3)
-            && let Ok(v) = u8::from_str_radix(hex, 16)
-        {
-            out.push(v);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
+    /// `owner(scope)` + `inWorkspace` over `n` (`$1`, `$2`).
+    pub(crate) fn rule(&self) -> String {
+        self.space
+            .as_ref()
+            .map_or_else(|| PERSONAL.to_owned(), super::notes_space::Space::rule)
     }
-    String::from_utf8(out).is_ok()
+
+    /// [`Self::rule`] for a slug lookup (`getBySlug`).
+    pub(crate) fn slug_rule(&self) -> String {
+        self.space
+            .as_ref()
+            .map_or_else(|| PERSONAL_SLUG.to_owned(), super::notes_space::Space::rule)
+    }
+
+    /// `assertNoteAccess(scope, action)`: the `SpaceError` reply of a space
+    /// role that may not `action`; the personal scope may do everything.
+    pub(crate) fn refused(&self, action: &str) -> Option<Reply> {
+        self.space.as_ref().and_then(|s| s.refused(action))
+    }
 }
 
-/// A request acting in a space: Node's live documents own space notes
-/// (`withLive`, the `DocHub` merge), so every such request is Node's, but
-/// those [`super::notes_space`] serves once this front's hub owns them.
-pub(crate) fn node_scope(
-    native: &crate::pipeline::Native,
-    method: &Method,
-    path: &str,
-    principal: &Principal,
-) -> bool {
-    path.strip_prefix("/api/notes")
-        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-        && matches!(principal.workspace, Some(Workspace::Shared { .. }))
-        && !(native.space_notes.get().is_some()
-            && super::notes_space::serves(method, &path["/api/notes".len()..]))
+macro_rules! area_or_reply {
+    ($state:expr, $p:expr) => {
+        match Area::of(&$state, &$p).await? {
+            Ok(a) => a,
+            Err(reply) => return Ok(reply),
+        }
+    };
 }
+pub(crate) use area_or_reply;
 
 // ── helpers ──────────────────────────────────────────────────────────────
 
@@ -190,15 +164,6 @@ pub(crate) fn personal(p: &Principal) -> Result<(&str, Option<&str>), Reply> {
         None => None,
     };
     Ok((&user.id, ws))
-}
-
-macro_rules! scope_or_reply {
-    ($p:expr) => {
-        match personal(&$p) {
-            Ok(s) => s,
-            Err(reply) => return Ok(reply),
-        }
-    };
 }
 
 pub(crate) fn rows(texts: &[String]) -> Result<Vec<Value>, Failure> {
@@ -242,7 +207,7 @@ pub(crate) fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-/// The body as an object (JSON checked by [`to_node`]); else the route schema's 422.
+/// The body as an object (Node's parsed body); else the route schema's 422.
 pub(crate) fn body_object(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
     match serde_json::from_slice(bytes).map(js::normalize) {
         Ok(Value::Object(m)) => Ok(m),
@@ -288,7 +253,8 @@ pub(crate) async fn list(
     {
         return Err(Failure::Validation("query".into()));
     }
-    let (user, ws) = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let rule = area.rule();
     // `Math.min(500, Math.max(1, parseInt(limit ?? '100', 10)))`; NaN reads every row.
     let limit =
         js_parse_int(q.get("limit").map_or("100", String::as_str)).map(|n| n.clamp(1.0, 500.0));
@@ -314,14 +280,14 @@ pub(crate) async fn list(
     }
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {ROW_JSON} FROM notes n
-         WHERE {PERSONAL} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
+         WHERE {rule} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
            AND {archived} AND {matches}
          ORDER BY {order}n.pinned DESC, (n.note_kind = 'lesson' OR 'session-learning' = ANY(n.tags)) ASC,
            n.updated_at DESC, n.id DESC
          LIMIT $6 OFFSET 0"
     )))
-    .bind(user)
-    .bind(ws)
+    .bind(&area.user)
+    .bind(&area.ws)
     .bind(q.get("kind").filter(|s| !s.is_empty()))
     .bind(q.get("tag").filter(|s| !s.is_empty()))
     .bind(&words)
@@ -367,7 +333,8 @@ pub(crate) async fn query(
         Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
         Some(_) => return Err(Failure::Validation("body".into())),
     };
-    let (user, ws) = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let rule = area.rule();
     let limit = limit.clamp(1.0, 1000.0);
     // Drizzle binds the JavaScript number; Postgres refuses a fraction as bigint.
     if limit.fract() != 0.0 {
@@ -390,13 +357,13 @@ pub(crate) async fn query(
     let limit = limit as i64;
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {ROW_JSON} FROM notes n
-         WHERE {PERSONAL} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
+         WHERE {rule} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
            AND ($5::text IS NULL OR n.frontmatter @> $5::jsonb) AND n.archived_at IS NULL
          ORDER BY {col} {dir}
          LIMIT $6"
     )))
-    .bind(user)
-    .bind(ws)
+    .bind(&area.user)
+    .bind(&area.ws)
     .bind(kind.filter(|s| !s.is_empty()))
     .bind(tag.filter(|s| !s.is_empty()))
     .bind(fm)
@@ -415,15 +382,16 @@ pub(crate) async fn index(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
 ) -> Result<Reply, Failure> {
-    let (user, ws) = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let rule = area.rule();
     let found: Vec<(String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT json_build_object('id', n.id, 'title', n.title, 'slug', n.slug, 'noteKind', n.note_kind)::text,
                 (n.frontmatter -> 'movedFrom')::text
-         FROM notes n WHERE {PERSONAL} AND n.archived_at IS NULL
+         FROM notes n WHERE {rule} AND n.archived_at IS NULL
          ORDER BY n.title LIMIT 2000"
     )))
-    .bind(user)
-    .bind(ws)
+    .bind(&area.user)
+    .bind(&area.ws)
     .fetch_all(state.db()?)
     .await?;
     let mut notes = Vec::with_capacity(found.len());
@@ -455,14 +423,15 @@ pub(crate) async fn tags(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
 ) -> Result<Reply, Failure> {
-    let (user, ws) = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let rule = area.rule();
     let counts: Vec<(String, i64)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT t, count(*) FROM notes n, unnest(n.tags) t
-         WHERE {PERSONAL} AND n.archived_at IS NULL
+         WHERE {rule} AND n.archived_at IS NULL
          GROUP BY t ORDER BY count(*) DESC, t COLLATE \"und-x-icu\""
     )))
-    .bind(user)
-    .bind(ws)
+    .bind(&area.user)
+    .bind(&area.ws)
     .fetch_all(state.db()?)
     .await?;
     let tags: Vec<Value> = counts
@@ -512,8 +481,18 @@ pub(crate) async fn by_slug(
     ws: Option<&str>,
     slug: &str,
 ) -> Result<Option<Value>, Failure> {
+    by_slug_in(db, PERSONAL_SLUG, (user, ws), slug).await
+}
+
+/// [`by_slug`] under `rule` ([`Area::slug_rule`]).
+pub(crate) async fn by_slug_in(
+    db: &PgPool,
+    rule: &str,
+    (user, ws): (&str, Option<&str>),
+    slug: &str,
+) -> Result<Option<Value>, Failure> {
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ROW_JSON} FROM notes n WHERE {PERSONAL_SLUG} AND n.slug = $3
+        "SELECT {ROW_JSON} FROM notes n WHERE {rule} AND n.slug = $3
          ORDER BY n.workspace_id IS NULL LIMIT 1"
     )))
     .bind(user)
@@ -535,14 +514,20 @@ pub(crate) async fn daily(
     let Some(day) = q.get("date").filter(|d| day_shape(d)) else {
         return Err(Failure::Validation("query".into()));
     };
-    let (user, ws) = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
     if !day_exists(day) {
         return Ok(Reply::status(
             StatusCode::BAD_REQUEST,
             json!({ "error": format!("Invalid date for daily note: {day}") }),
         ));
     }
-    let note = by_slug(state.db()?, user, ws, &format!("daily/{day}")).await?;
+    let db = state.db()?;
+    let at = (area.user.as_str(), area.ws.as_deref());
+    let mut note = by_slug_in(db, &area.slug_rule(), at, &format!("daily/{day}")).await?;
+    // A space note open in an editor reads as its live text.
+    if let (Some(n), true) = (note.as_mut(), area.space.is_some()) {
+        super::notes_space::with_live(&state, n).await;
+    }
     Ok(Reply::ok(json!({
         "note": note,
         "template": format!("# {day}\n\n## Notes\n\n## Tasks\n"),
@@ -596,27 +581,27 @@ pub(crate) fn merge(principal: &Principal, bytes: &Bytes) -> Result<Reply, Failu
 pub(crate) async fn pin(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    uri: Uri,
+    Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
     let Some(Value::Bool(pinned)) = b.get("pinned") else {
         return Err(Failure::Validation("body".into()));
     };
-    let (user, ws) = scope_or_reply!(principal);
-    let id = uri
-        .path()
-        .strip_prefix("/api/notes/")
-        .and_then(|r| r.strip_suffix("/pin"))
-        .unwrap_or_default();
+    let area = area_or_reply!(state, principal);
+    // `SpaceNoteRepo.setPinned` checks the role before it writes.
+    if let Some(refused) = area.refused("write") {
+        return Ok(refused);
+    }
+    let rule = area.rule();
     // A malformed id fails the uuid cast in Postgres, as in Node (500).
     let updated: Option<(String, bool)> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE notes n SET pinned = $4, updated_at = date_trunc('milliseconds', clock_timestamp())
-         WHERE n.id = $3::uuid AND {PERSONAL} RETURNING n.id::text, n.pinned"
+         WHERE n.id = $3::uuid AND {rule} RETURNING n.id::text, n.pinned"
     )))
-    .bind(user)
-    .bind(ws)
-    .bind(id)
+    .bind(&area.user)
+    .bind(&area.ws)
+    .bind(&id)
     .bind(*pinned)
     .fetch_optional(state.db()?)
     .await?;
@@ -865,113 +850,16 @@ mod tests {
     }
 
     #[test]
-    fn query_escapes() {
-        assert!(escapes_ok("q=100%25&limit=2"));
-        assert!(!escapes_ok("q=%ZZ"));
-        assert!(!escapes_ok("q=%FF"));
-        assert!(escapes_ok("q=%C3%BC"));
-    }
-    #[test]
-    fn notes_handover_preserves_parser_boundaries() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "content-type",
-            "application/json; charset=utf-8".parse().unwrap(),
-        );
-        for (method, path, body) in [
-            (Method::POST, "/query", br#"{"limit":1}"#.as_slice()),
-            (Method::PATCH, "/id/pin", br#"{"pinned":true}"#.as_slice()),
-        ] {
-            assert!(!shape_to_node(
-                &method,
-                path,
-                Some("q=%F0%9F%98%80"),
-                &headers,
-                body
-            ));
-            assert!(shape_to_node(&method, path, None, &HeaderMap::new(), body));
-            assert!(shape_to_node(&method, path, None, &headers, b"{"));
-            // Valid JSON with wrong shape belongs to native schema validation.
-            assert!(!shape_to_node(&method, path, None, &headers, b"null"));
-        }
-        for query in ["q=%", "q=%1", "q=%GG", "q=%C3", "q=%ED%A0%80", "q=%C0%AF"] {
-            assert!(
-                shape_to_node(&Method::GET, "", Some(query), &headers, b""),
-                "{query}"
-            );
-        }
-        for query in ["q=%00", "q=%25", "q=%C3%BC", "q=a+b&q=c", "q=%F0%9F%98%80"] {
-            assert!(
-                !shape_to_node(&Method::GET, "", Some(query), &headers, b""),
-                "{query}"
-            );
-        }
-        assert!(shape_to_node(
-            &Method::GET,
-            "/a%2Fb/revisions",
-            None,
-            &headers,
-            b""
-        ));
+    fn body_reading_routes() {
         assert!(!reads_body(&Method::GET, "/query"));
         assert!(reads_body(&Method::POST, "/capture"));
         assert!(reads_body(&Method::POST, "/id/move"));
+        assert!(reads_body(&Method::POST, "/id/merge"));
         assert!(!reads_body(&Method::POST, "/id/restore"));
         assert!(!reads_body(&Method::POST, "/id/a/move"));
         assert!(!reads_body(&Method::PATCH, "/id"));
-    }
-
-    #[test]
-    fn dark_note_parser_boundaries_keep_node_error_ownership() {
-        let mut headers = HeaderMap::new();
-        headers.insert("content-type", "application/json".parse().unwrap());
-        let merge = "/id/merge";
-        for malformed in [b"".as_slice(), b"{", b"[", b"undefined"] {
-            assert!(shape_to_node(
-                &Method::POST,
-                merge,
-                None,
-                &headers,
-                malformed
-            ));
-        }
-        for valid_json in [b"null".as_slice(), b"[]", b"{}", b"false"] {
-            assert!(!shape_to_node(
-                &Method::POST,
-                merge,
-                None,
-                &headers,
-                valid_json
-            ));
-        }
-        for path in [
-            "/id/revisions/revision/restore",
-            "/proposals/id/accept",
-            "/proposals/id/reject",
-        ] {
-            // No body schema: malformed or absent JSON must not change ownership.
-            assert!(!reads_body(&Method::POST, path), "{path}");
-            assert!(
-                !shape_to_node(&Method::POST, path, None, &headers, b"{"),
-                "{path}"
-            );
-        }
-        assert!(!reads_body(&Method::GET, merge));
+        assert!(!reads_body(&Method::GET, "/id/merge"));
         assert!(!reads_body(&Method::POST, "/id/merge/extra"));
-        assert!(shape_to_node(
-            &Method::POST,
-            "/id%2Fother/merge",
-            None,
-            &headers,
-            b"{}"
-        ));
-        assert!(shape_to_node(
-            &Method::POST,
-            merge,
-            Some("q=%FF"),
-            &headers,
-            b"{}"
-        ));
     }
 
     #[test]

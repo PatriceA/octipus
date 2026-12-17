@@ -16,11 +16,11 @@
 //! ([`super::space`]: every member's tasks, a guest's of their rooms,
 //! `can()` per role, a member as the only assignee, `afterSpaceTaskWrite`)
 //! when the group is built [`Tasks::with_state`]; the role is read fresh
-//! from the membership. Without the state a space turn is Node's.
+//! from the membership. A group built without the state fails a space turn
+//! (a wiring bug: every serving group has it).
 //!
 //! In a space `todos_from_note` reads and marks the note through this
-//! front's live document hub (a suggest-mode space only links it); while
-//! the hub is Node's, Node answers it.
+//! front's live document hub (a suggest-mode space only links it).
 //!
 //! Not ported (docs/handoffs/770527e1.md): the in-process close listeners
 //! (`notifyTaskClosed`), and
@@ -67,8 +67,10 @@ const ID: &str = "tasks";
 const QUERY_FAILED: &str = "Task query failed.";
 const NO_USER: &str =
     "Agent context has no userId: a tool reading user data needs the user it works for";
-const IN_SPACE: &str = "The tasks tool is not ported for a shared space yet; Node answers it";
-const SPACE_NOTES: &str = "todos_from_note in a space reads and marks the note through the live document hub, which is Node's here; Node answers it";
+const IN_SPACE: &str =
+    "The tasks tool was built without the app state, so it cannot act in a shared space";
+const SPACE_NOTES: &str =
+    "todos_from_note in a space needs the live document hub, which this server is not running";
 /// `makeTodosFromNote`'s reason when the note takes changes as proposals.
 const PROPOSALS: &str = "the note takes changes as proposals here";
 /// `TASK_CHECKOUT_TTL_MS` in seconds.
@@ -604,7 +606,7 @@ impl Tasks {
         };
         let space = match (space_id, &self.state) {
             (None, _) => None,
-            (Some(_), None) => return Err(ToolError::NotExecuted(IN_SPACE.into())),
+            (Some(_), None) => return Err(ToolError::Failed(IN_SPACE.into())),
             (Some(id), Some(state)) => Some(self.space_scope(state, &ctx.user_id, id).await?),
         };
         let gateway = self.state.as_ref().and_then(|st| st.gateway());
@@ -638,7 +640,7 @@ impl Tasks {
                 // `notesAreProposals` (suggest mode) is read before the call, as Node's.
                 let proposals = match s.space {
                     Some(sp) if sp.lines().is_none() => {
-                        return Err(ToolError::NotExecuted(SPACE_NOTES.into()));
+                        return Err(ToolError::Failed(SPACE_NOTES.into()));
                     }
                     Some(sp) => notes_are_proposals(&self.db, &sp.id)
                         .await

@@ -9,12 +9,12 @@
 //! (`pending_checked`), Node's own fallback, made when the note is next
 //! opened (`healNoteLines`).
 //!
-//! The save re-indexes the note natively (deferred, as Node's). A space to-do's line is written through this
-//! front's live document hub ([`LineWriter`]); while the hub is Node's the
-//! PATCH goes to Node ([`super::node_scope`]).
+//! The save re-indexes the note natively (deferred, as Node's). A space
+//! to-do's line is written through this front's live document hub
+//! ([`LineWriter`]); without one the tick is owed.
 //!
-//! Also here: [`heal`] (`healNoteLines`, the owed ticks made on a native
-//! `GET /notes/{id}`) and [`from_note`] (`makeTodosFromNote`, the
+//! Also here: [`heal`] and [`heal_space`] (`healNoteLines`, the owed ticks
+//! made on `GET /notes/{id}`) and [`from_note`] (`makeTodosFromNote`, the
 //! `todos_from_note` tool).
 
 use std::collections::HashSet;
@@ -496,7 +496,7 @@ pub(super) enum Lines<'a> {
     /// A personal to-do: its owner's notes.
     Personal,
     /// A space to-do: the space's notes, through this front's hub; None
-    /// while the hub is Node's (the tick is owed, made when the note is next
+    /// without a live document hub (the tick is owed, made when the note is next
     /// opened or refreshed).
     Space(Option<&'a LineWriter>),
 }
@@ -694,6 +694,62 @@ pub(crate) async fn heal(db: &PgPool, scope: Scope<'_>, note_id: &str) {
         };
         if let Err(err) = made {
             tracing::warn!(%err, note_id, task_id = task, "An owed note line tick is still owed");
+        }
+    }
+}
+
+/// [`heal`] in a space: the owed ticks written through the live document
+/// hub as the reader (`writeNoteBody(scope, note, …, { mirror: true })`).
+/// Never fails the read; a reader whose scope misses the note leaves the
+/// debt alone (as [`heal`]).
+pub(crate) async fn heal_space(db: &PgPool, lines: &LineWriter, note_id: &str) {
+    if note_id.len() != 36 || !note_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return;
+    }
+    let owed: Vec<(String, String, bool)> = match sqlx::query_as(
+        "SELECT task_id::text, anchor, pending_checked FROM task_note_links
+          WHERE note_id = $1::uuid AND anchor IS NOT NULL AND pending_checked IS NOT NULL",
+    )
+    .bind(note_id)
+    .fetch_all(db)
+    .await
+    {
+        Ok(owed) => owed,
+        Err(err) => {
+            tracing::warn!(%err, note_id, "The owed ticks of a note were not made");
+            return;
+        }
+    };
+    if owed.is_empty() {
+        return;
+    }
+    match lines.read(db, note_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(?err, note_id, "The owed ticks of a note were not made");
+            return;
+        }
+    }
+    for (task, anchor, checked) in owed {
+        let made = match lines
+            .write(db, note_id, |body| {
+                set_anchored_checked(body, &anchor, checked)
+            })
+            .await
+        {
+            Ok(_) => set_pending(db, &task, note_id, None)
+                .await
+                .map_err(Failure::from),
+            Err(err) => Err(err),
+        };
+        if let Err(err) = made {
+            tracing::warn!(
+                ?err,
+                note_id,
+                task_id = task,
+                "An owed note line tick is still owed"
+            );
         }
     }
 }

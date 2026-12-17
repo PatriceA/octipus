@@ -281,8 +281,8 @@ impl Dispatcher {
             voice: Mutex::default(),
             voice_tail: Mutex::default(),
             docs: tokio::sync::OnceCell::new(),
-            // One switch for both halves: the hub and the space note
-            // writes that publish to it (`lib.rs` sets `space_notes`).
+            // The live document hub behind space notes; on whenever both
+            // groups are (all of them by default, D14).
             docs_enabled: state.is_dark("gateway") && state.is_dark("notes"),
             gateway: OnceLock::new(),
             doc_tails: Mutex::default(),

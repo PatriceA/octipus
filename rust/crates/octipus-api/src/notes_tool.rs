@@ -8,12 +8,12 @@
 //! because that service does; it implements `octipus_tools::ToolGroup` like
 //! every other group.
 //!
+//! A write whose body carries to-do markers saves like the route's: the
+//! markers normalized and the to-dos of the lines it ticks reconciled.
+//!
 //! Not served by Rust yet, refused as `ToolNotExecutedError` before anything
 //! is written (each waits for the dependency named in its refusal):
 //! - every call in a shared space (Yjs `DocHub`, edit proposals: 4e + 3j);
-//! - a write whose old or new body carries a to-do marker (`^todo-`: the
-//!   note's to-dos follow its ticks, a task write, 3j);
-//! - `capture_note` with a date other than `YYYY-MM-DD` or RFC 3339;
 //! - `write_meeting_note`,
 //!   `import_calendar_meetings` (meetings ingest, calendar providers),
 //!   `export_canvas` (knowledge-graph traversal, 3e-5d) and `sync_vault`
@@ -34,9 +34,9 @@ use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::pipeline::Failure;
 use crate::routes::knowledge::embedding_on;
-use crate::routes::notes::{PERSONAL, ROW_JSON, day_exists, day_shape, rows};
+use crate::routes::notes::{PERSONAL, ROW_JSON, rows};
 use crate::routes::notes_write::{
-    Captured, K_PERSONAL, MARKER, Refused, SaveInput, Scope, archive, capture_line, linked_tasks,
+    Captured, K_PERSONAL, Refused, SaveInput, Scope, archive, capture_line, linked_tasks,
     note_by_id, resolve_slug, save, text, today,
 };
 
@@ -468,38 +468,16 @@ fn agent_of(ctx: &ToolContext) -> Option<&str> {
     (!ctx.role.is_empty() && !ctx.root).then_some(ctx.agent_id.as_str())
 }
 
-/// `normalizeDay` for the shapes Rust reads: `YYYY-MM-DD` (the day must
-/// exist) and RFC 3339 (its UTC day). Node also reads every other string
-/// `new Date` parses.
+/// `normalizeDay`: the route's reading ([`notes_write::normalize_day`]),
+/// its refusal thrown.
 fn normalize_day(day: &str) -> Result<String, ToolError> {
-    if day_shape(day) {
-        if day_exists(day) {
-            return Ok(day.to_owned());
-        }
-        return Err(ToolError::Failed(format!(
-            "Invalid date for daily note: {day}"
-        )));
-    }
-    chrono::DateTime::parse_from_rfc3339(day)
-        .map(|d| d.with_timezone(&chrono::Utc).format("%Y-%m-%d").to_string())
-        .map_err(|_| {
-            not_ported(
-                "capture_note with a date other than YYYY-MM-DD or RFC 3339",
-                "a port of `new Date` parsing",
-            )
-        })
+    crate::routes::notes_write::normalize_day(Some(day))
+        .ok_or_else(|| ToolError::Failed(format!("Invalid date for daily note: {day}")))
 }
 
 /// `ToolPolicyRefusalError` from `assertNoCredentialTemplates` in `save`.
 fn credentials_refused() -> ToolError {
     ToolError::NotExecuted(CREDENTIAL_REFUSAL.into())
-}
-
-fn markers_refused() -> ToolError {
-    not_ported(
-        "a note write whose body carries to-do markers (^todo-)",
-        "the to-do reconciliation of item 3j",
-    )
 }
 
 // ── handlers ─────────────────────────────────────────────────────────────
@@ -589,9 +567,6 @@ impl Notes {
             Some(Value::Array(items)) => items.iter().map(js_string).collect(),
             _ => vec![],
         };
-        if body.is_some_and(|b| b.contains(MARKER)) {
-            return Err(markers_refused());
-        }
         let s = Scope {
             user,
             ws: ctx.workspace_id.as_deref(),
@@ -607,7 +582,6 @@ impl Notes {
                 note_kind: note_kind.as_deref(),
                 tags,
                 created_by_agent_id: agent_of(ctx),
-                refuse_markers: true,
                 ..SaveInput::default()
             },
         )
@@ -627,13 +601,12 @@ impl Notes {
                 "links": { "added": saved.links.0, "removed": saved.links.1 },
             })),
             Ok(Err(Refused::NotFound)) => Err(not_found()),
-            Ok(Err(Refused::Markers)) => Err(markers_refused()),
             Ok(Err(Refused::Credentials)) => Err(credentials_refused()),
             Ok(Err(Refused::Duplicate)) => Err(ToolError::Failed(
                 "A note with this slug already exists".into(),
             )),
-            // Neither `createOnly` nor `ifSha256` is asked for here.
-            Ok(Err(Refused::Exists { .. } | Refused::Stale(_))) => {
+            // Neither `createOnly`, `ifSha256` nor `refuse_markers` is asked for here.
+            Ok(Err(Refused::Exists { .. } | Refused::Stale(_) | Refused::Markers)) => {
                 Err(ToolError::Failed(QUERY_FAILED.into()))
             }
             Err(e) if bad_uuid(&e) => Err(not_found()),
@@ -751,9 +724,6 @@ impl Notes {
     ) -> Result<Value, ToolError> {
         let user = user(ctx)?;
         let line = args.get("text").map(js_string).unwrap_or_default();
-        if line.contains(MARKER) {
-            return Err(markers_refused());
-        }
         let day = match truthy_text(args, "date") {
             Some(day) => normalize_day(&day)?,
             None => today(),
@@ -762,7 +732,7 @@ impl Notes {
             user,
             ws: ctx.workspace_id.as_deref(),
         };
-        match capture_line(&self.db, s, &day, &line, true)
+        match capture_line(&self.db, s, &day, &line, false)
             .await
             .map_err(|e| failed(&e))?
         {
@@ -772,7 +742,6 @@ impl Notes {
             Captured::Archived { slug, .. } => Err(ToolError::Failed(format!(
                 "The note at {slug} is archived: restore it, or start a fresh one"
             ))),
-            Captured::Refused(Refused::Markers) => Err(markers_refused()),
             Captured::Refused(Refused::Credentials) => Err(credentials_refused()),
             Captured::Refused(_) => Err(ToolError::Failed(format!(
                 "Daily note daily/{day} could not take the capture"
@@ -995,7 +964,7 @@ mod tests {
         );
         assert!(matches!(
             normalize_day("Dec 2, 2026"),
-            Err(ToolError::NotExecuted(_))
+            Err(ToolError::Failed(_))
         ));
     }
 

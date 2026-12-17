@@ -340,8 +340,7 @@ pub(crate) async fn read_group_body(req: Request) -> Request {
         (Bytes::new(), Some(body))
     };
     let body = unread.unwrap_or_else(|| Body::from(bytes));
-    let req = Request::from_parts(parts, body);
-    req
+    Request::from_parts(parts, body)
 }
 
 #[cfg(test)]

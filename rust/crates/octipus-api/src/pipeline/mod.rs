@@ -59,10 +59,6 @@ pub struct Native {
     vault: tokio::sync::OnceCell<Arc<VaultKeys>>,
     /// The mounted-skill snapshot and usage ticks (Node's skill registry).
     skills: crate::routes::skill_registry::Registry,
-    /// Set when this front's live document hub owns space notes (`notes`
-    /// and `gateway` dark): their revisions, merge, proposals and deletes
-    /// are served here.
-    pub(crate) space_notes: std::sync::OnceLock<()>,
 }
 
 impl Native {
@@ -80,7 +76,6 @@ impl Native {
             quotas: QuotaCache::default(),
             vault: tokio::sync::OnceCell::new(),
             skills: crate::routes::skill_registry::Registry::default(),
-            space_notes: std::sync::OnceLock::new(),
         }
     }
 
