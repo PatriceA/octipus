@@ -36,6 +36,7 @@ mod js_regex;
 pub mod knowledge;
 pub mod mail;
 pub mod mcp_client;
+pub mod messaging;
 pub mod microsoft365;
 pub mod middleware;
 pub mod monitor;
@@ -84,6 +85,7 @@ pub use knowledge::{
     VisibleRepo, index_directory_at, index_file_at,
 };
 pub use mail::Mail;
+pub use messaging::Messaging;
 pub use microsoft365::Microsoft365;
 pub use monitor::Monitor;
 pub use plan::Plan;
