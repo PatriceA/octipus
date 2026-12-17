@@ -525,6 +525,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[tokio::test]
+    #[allow(clippy::expect_used, clippy::unwrap_used)]
+    async fn session_cleanup_without_native_state_is_a_noop() {
+        let state = crate::AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .expect("local test state");
+        assert!(matches!(
+            cleanup_sessions(&state, Utc::now()).await,
+            Ok((0, 0))
+        ));
+    }
+
     #[test]
     fn owner_switch_is_explicit() {
         assert_eq!(CronOwner::parse(None), Ok(CronOwner::Node));

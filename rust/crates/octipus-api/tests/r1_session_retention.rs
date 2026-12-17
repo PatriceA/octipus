@@ -121,6 +121,10 @@ async fn session_cleanup_archives_and_deletes_like_node() {
     assert_eq!(status(&pool, &web_idle).await.as_deref(), Some("completed"));
     assert_eq!(status(&pool, &web_pinned).await.as_deref(), Some("active"));
 
+    let newly_stale = session(&pool, "telegram", 20, false).await;
+    cron::state_tick(&st).await;
+    assert!(status(&pool, &newly_stale).await.is_some());
+
     // retentionDays = 0: never delete (a fresh state loads the setting).
     exec(&pool, "INSERT INTO settings (key, value, value_type, category) VALUES ('sessions.retentionDays', '0', 'number', 'sessions')").await;
     let old = session(&pool, "telegram", 400, false).await;
@@ -129,4 +133,56 @@ async fn session_cleanup_archives_and_deletes_like_node() {
         .unwrap();
     assert_eq!(deleted, 0);
     assert!(status(&pool, &old).await.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_cleanup_honors_strict_cutoffs_and_batches_oldest_first() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    exec(
+        &pool,
+        &format!("INSERT INTO users (id, username) VALUES ('{USER}', 'ret')"),
+    )
+    .await;
+    let st = state(&pool);
+    let now = chrono::DateTime::parse_from_rfc3339("2026-01-15T12:00:00Z")
+        .unwrap()
+        .to_utc();
+
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (user_id, channel_type, channel_id, updated_at) VALUES
+              ('{USER}', 'webchat', 'archive-at', '2026-01-08 12:00:00+00'),
+              ('{USER}', 'webchat', 'archive-before', '2026-01-08 11:59:59.999+00'),
+              ('{USER}', 'telegram', 'delete-at', '2026-01-01 12:00:00+00'),
+              ('{USER}', 'telegram', 'delete-before', '2026-01-01 11:59:59.999+00');
+             INSERT INTO sessions (user_id, channel_type, channel_id, updated_at)
+             SELECT '{USER}', 'telegram', 'older-' || n, '2025-12-01 12:00:00+00'::timestamptz
+             FROM generate_series(1, 500) AS n"
+        ),
+    )
+    .await;
+
+    let started = std::time::Instant::now();
+    assert_eq!(cron::cleanup_sessions(&st, now).await.unwrap(), (1, 500));
+    eprintln!("500-session retention batch: {:?}", started.elapsed());
+    let remaining: Vec<(String, String)> =
+        sqlx::query_as("SELECT channel_id, status::text FROM sessions ORDER BY channel_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        remaining
+            .iter()
+            .map(|(channel, status)| (channel.as_str(), status.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("archive-at", "active"),
+            ("archive-before", "completed"),
+            ("delete-at", "active"),
+            ("delete-before", "active"),
+        ]
+    );
+    assert_eq!(cron::cleanup_sessions(&st, now).await.unwrap(), (0, 1));
+    assert_eq!(cron::cleanup_sessions(&st, now).await.unwrap(), (0, 0));
 }
