@@ -279,17 +279,34 @@ async fn chunk_d_routes_stay_native() {
         stored.starts_with(docs.path().to_str().unwrap()),
         "{stored}"
     );
-    let (st, _, body) = c
-        .send(
-            c.http
-                .get(format!("{}/api/documents/{id}/raw?download=1", c.base))
-                .bearer_auth("alice"),
+    for (query, disposition) in [
+        ("", "inline"),
+        ("?download=1", "attachment"),
+        ("?download=0", "inline"),
+    ] {
+        let response = c
+            .http
+            .get(format!("{}/api/documents/{id}/raw{query}", c.base))
+            .bearer_auth("alice")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{query}");
+        assert_eq!(response.headers()["content-type"], "text/plain");
+        assert_eq!(
+            response.headers()["content-disposition"],
+            format!("{disposition}; filename=\"note.txt\"; filename*=UTF-8''note.txt")
+        );
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"hello world");
+    }
+    let (st, _) = c
+        .call(
+            "GET",
+            "/api/documents/00000000-0000-4000-8000-000000000000/raw",
+            None,
         )
         .await;
-    assert_eq!(
-        (st, body.as_slice()),
-        (StatusCode::OK, b"hello world".as_slice())
-    );
+    assert_eq!(st, StatusCode::NOT_FOUND);
     let (st, v) = c
         .call("POST", &format!("/api/documents/{id}/cancel"), None)
         .await;

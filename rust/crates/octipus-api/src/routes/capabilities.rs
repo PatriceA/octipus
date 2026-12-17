@@ -524,4 +524,27 @@ mod tests {
         let sibling = place(install.path());
         assert_eq!(mcp_executable(Some(&exe), path), Some(sibling));
     }
+
+    #[test]
+    fn mcp_capability_skips_non_executable_files_and_directories() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let install = tempfile::tempdir().unwrap();
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let path = std::env::join_paths([first.path(), second.path()]).unwrap();
+        let path = path.to_str().unwrap();
+        let exe = install.path().join("octipus");
+        let sibling = install.path().join("octipus-mcp");
+        std::fs::write(&sibling, b"").unwrap();
+        std::fs::set_permissions(&sibling, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::create_dir(first.path().join("octipus-mcp")).unwrap();
+        assert_eq!(mcp_executable(Some(&exe), path), None);
+
+        let executable = second.path().join("octipus-mcp");
+        std::fs::write(&executable, b"").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(mcp_executable(Some(&exe), path), Some(executable.clone()));
+        assert_eq!(mcp_executable(None, path), Some(executable));
+    }
 }
