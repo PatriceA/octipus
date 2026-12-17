@@ -870,6 +870,74 @@ struct Ctx<'a> {
     max: u64,
 }
 
+/// How long a content claim may stay without its document before a later
+/// sweep takes it over (a run that crashed between claim and ingestion).
+const PENDING_STALE_MINUTES: i32 = 15;
+
+/// A content key's claim: this run's to file (new, or a stale pending one
+/// taken over), filed before (a document recorded), or pending elsewhere.
+#[derive(Debug, PartialEq)]
+enum ContentClaim {
+    Mine(String),
+    Done,
+    Pending,
+}
+
+/// Claim `key` in the folder. A row without its document is pending: only a
+/// row with one counts as filed, so a crash between claim and ingestion no
+/// longer reads as "filed before" and unlinks a never-ingested source.
+// Deviation from Node (sweep.ts:163), which treats any existing row as filed.
+async fn claim_content(
+    db: &PgPool,
+    folder: &str,
+    key: &str,
+    name: &str,
+) -> Result<ContentClaim, sqlx::Error> {
+    let row: Option<String> = sqlx::query_scalar(
+        "INSERT INTO scan_folder_files (folder_id, key, name) VALUES ($1::uuid, $2, $3)
+         ON CONFLICT DO NOTHING RETURNING id::text",
+    )
+    .bind(folder)
+    .bind(key)
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    if let Some(row) = row {
+        return Ok(ContentClaim::Mine(row));
+    }
+    let stale: Option<String> = sqlx::query_scalar(
+        "UPDATE scan_folder_files SET filed_at = now(), name = $3
+          WHERE folder_id = $1::uuid AND key = $2 AND document_id IS NULL
+            AND filed_at < now() - make_interval(mins => $4)
+         RETURNING id::text",
+    )
+    .bind(folder)
+    .bind(key)
+    .bind(name)
+    .bind(PENDING_STALE_MINUTES)
+    .fetch_optional(db)
+    .await?;
+    if let Some(row) = stale {
+        tracing::warn!(
+            folder_id = folder,
+            "scan folder: taking over a stale pending claim"
+        );
+        return Ok(ContentClaim::Mine(row));
+    }
+    let done: Option<bool> = sqlx::query_scalar(
+        "SELECT document_id IS NOT NULL FROM scan_folder_files WHERE folder_id = $1::uuid AND key = $2",
+    )
+    .bind(folder)
+    .bind(key)
+    .fetch_optional(db)
+    .await?;
+    Ok(if done == Some(true) {
+        ContentClaim::Done
+    } else {
+        ContentClaim::Pending
+    })
+}
+
 /// One settled file: read, claimed by its content, ingested, removed.
 /// `Ok(true)`: filed now; `Ok(false)`: filed before.
 async fn file_one(
@@ -880,16 +948,21 @@ async fn file_one(
 ) -> Result<bool, String> {
     let (bytes, dev, ino) = read_regular(path, c.max)?;
     let key = format!("sha256:{:x}", Sha256::digest(&bytes));
-    claim.row = sqlx::query_scalar::<_, String>(
-        "INSERT INTO scan_folder_files (folder_id, key, name) VALUES ($1::uuid, $2, $3)
-         ON CONFLICT DO NOTHING RETURNING id::text",
+    match claim_content(
+        c.db,
+        &c.folder.id,
+        &key,
+        &name[..js::utf16_to_byte(name, 255)],
     )
-    .bind(&c.folder.id)
-    .bind(&key)
-    .bind(&name[..js::utf16_to_byte(name, 255)])
-    .fetch_optional(c.db)
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?
+    {
+        ContentClaim::Mine(row) => claim.row = Some(row),
+        ContentClaim::Done => {}
+        // Another run is filing it, or crashed less than
+        // `PENDING_STALE_MINUTES` ago: the source stays until it is filed.
+        ContentClaim::Pending => return Ok(false),
+    }
     let mut filed = false;
     if let Some(row) = &claim.row {
         let input = IngestInput {
@@ -922,7 +995,8 @@ async fn file_one(
         }
         filed = true;
     }
-    // Filed now or before: remove it if it still is the file read.
+    // Filed now or before (its document recorded): remove it if it still is
+    // the file read.
     if let Ok(now) = std::fs::symlink_metadata(path)
         && now.is_file()
         && now.dev() == dev

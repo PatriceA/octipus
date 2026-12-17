@@ -10,7 +10,10 @@
 //!   pdfjs' table reconstruction (pdf-layout.ts) is not ported, and no PDF
 //!   crate passes `cargo deny` today (lopdf RUSTSEC-2026-0187 /
 //!   ttf-parser RUSTSEC-2026-0192).
-//! - Legacy `.doc` (word-extractor) is refused like `.ppt`.
+//! - Legacy `.doc` is read natively ([`legacy_doc`], word-extractor's
+//!   algorithm); `.ppt` is refused as in Node.
+//! - docx/pptx parts are read with bounded expansion ([`ZIP_ENTRY_MAX`],
+//!   [`ZIP_TOTAL_MAX`]): a zip bomb fails the document instead of the process.
 //! - `docx` becomes plain paragraphs with `#` headings and `-` list items
 //!   rather than mammoth's full markdown.
 //! - Categorising uses the LLM classifier only (the `documents.categorize`
@@ -37,6 +40,8 @@ use tokio::sync::Notify;
 use crate::AppState;
 use crate::agent_host::KeyedProvider;
 use crate::install_host::InstallHost;
+
+mod legacy_doc;
 
 const RETRY_AFTER_ERROR: Duration = Duration::from_secs(15);
 const PDF_MAX_PAGES: u32 = 50;
@@ -539,18 +544,13 @@ async fn extract_structured(path: &FsPath, filename: &str, mime: &str) -> Result
                 .into(),
         );
     }
-    if ext == ".doc" {
-        return Err(
-            "Legacy .doc binary format is not supported. Convert the file to .docx and re-upload."
-                .to_owned()
-                .into(),
-        );
-    }
     let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
     let display = path.display().to_string();
     let mime = mime.to_owned();
     tokio::task::spawn_blocking(move || {
-        if ext == ".docx" || mime.contains("wordprocessing") {
+        if ext == ".doc" {
+            legacy_doc::doc_text(&bytes, &display)
+        } else if ext == ".docx" || mime.contains("wordprocessing") {
             docx_text(&bytes)
                 .and_then(|t| non_empty(&t, &format!("mammoth produced no text for {display}")))
         } else if ext == ".xlsx"
@@ -593,12 +593,44 @@ fn non_empty(t: &str, err: &str) -> Result<String, String> {
     }
 }
 
-fn zip_entry(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str) -> Option<String> {
+/// The most one docx/pptx part may expand to.
+const ZIP_ENTRY_MAX: u64 = 32 << 20;
+/// The most all parts read from one docx/pptx may expand to together.
+const ZIP_TOTAL_MAX: u64 = 128 << 20;
+
+/// One part of an Office zip, read within the per-part cap and what is left
+/// of the document's `budget`. `Ok(None)`: no such part (or not text);
+/// `Err`: the part expands beyond a cap.
+fn zip_entry(
+    zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
+    name: &str,
+    budget: &mut u64,
+) -> Result<Option<String>, String> {
     use std::io::Read;
-    let mut f = zip.by_name(name).ok()?;
-    let mut s = String::new();
-    f.read_to_string(&mut s).ok()?;
-    Some(s)
+    let Ok(f) = zip.by_name(name) else {
+        return Ok(None);
+    };
+    let limit = ZIP_ENTRY_MAX.min(*budget);
+    let too_big = || {
+        format!(
+            "{name} expands beyond the {} MB extraction limit",
+            limit >> 20
+        )
+    };
+    if f.size() > limit {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    // The declared size can lie: read one byte past the limit to find out.
+    if f.take(limit + 1).read_to_end(&mut bytes).is_err() {
+        return Ok(None);
+    }
+    let read = bytes.len() as u64;
+    if read > limit {
+        return Err(too_big());
+    }
+    *budget -= read;
+    Ok(String::from_utf8(bytes).ok())
 }
 
 /// The paragraphs of a `WordprocessingML` or `DrawingML` part: `(style, text)`.
@@ -688,7 +720,9 @@ fn paragraphs(xml: &str, para: &[u8], text: &[u8]) -> Vec<(Option<String>, Strin
 // reproduced; extend `paragraphs` when a consumer needs it.
 fn docx_text(bytes: &[u8]) -> Result<String, String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let xml = zip_entry(&mut zip, "word/document.xml").ok_or("word/document.xml is missing")?;
+    let mut budget = ZIP_TOTAL_MAX;
+    let xml = zip_entry(&mut zip, "word/document.xml", &mut budget)?
+        .ok_or("word/document.xml is missing")?;
     let mut lines = Vec::new();
     for (style, text) in paragraphs(&xml, b"w:p", b"w:t") {
         let text = text.trim();
@@ -731,23 +765,28 @@ fn pptx_text(bytes: &[u8]) -> Result<String, String> {
         .filter_map(|n| number(n, "ppt/slides/slide").map(|i| (i, n.clone())))
         .collect();
     slides.sort_by_key(|(i, _)| *i);
-    let notes: std::collections::HashMap<usize, String> = names
+    let mut budget = ZIP_TOTAL_MAX;
+    let mut notes = std::collections::HashMap::new();
+    for (i, name) in names
         .iter()
         .filter_map(|n| number(n, "ppt/notesSlides/notesSlide").map(|i| (i, n.clone())))
-        .filter_map(|(i, name)| {
-            let xml = zip_entry(&mut zip, &name)?;
-            let texts: Vec<String> = paragraphs(&xml, b"a:p", b"a:t")
-                .into_iter()
-                .map(|(_, t)| t.trim().to_owned())
-                .filter(|t| !t.is_empty() && !t.bytes().all(|b| b.is_ascii_digit()))
-                .collect();
-            (!texts.is_empty()).then(|| (i, texts.join(" ")))
-        })
-        .collect();
+    {
+        let Some(xml) = zip_entry(&mut zip, &name, &mut budget)? else {
+            continue;
+        };
+        let texts: Vec<String> = paragraphs(&xml, b"a:p", b"a:t")
+            .into_iter()
+            .map(|(_, t)| t.trim().to_owned())
+            .filter(|t| !t.is_empty() && !t.bytes().all(|b| b.is_ascii_digit()))
+            .collect();
+        if !texts.is_empty() {
+            notes.insert(i, texts.join(" "));
+        }
+    }
     let mut sections = Vec::new();
     for (idx, (_, name)) in slides.iter().enumerate() {
         let n = idx + 1;
-        let xml = zip_entry(&mut zip, name).unwrap_or_default();
+        let xml = zip_entry(&mut zip, name, &mut budget)?.unwrap_or_default();
         sections.push(format!("## Slide {n}"));
         sections.push(String::new());
         let body: Vec<String> = paragraphs(&xml, b"a:p", b"a:t")
@@ -1398,6 +1437,48 @@ mod tests {
             z.finish().unwrap();
         }
         buf.into_inner()
+    }
+
+    #[test]
+    fn office_parts_expand_within_bounds() {
+        // A part that inflates past the per-part cap fails the document.
+        let bomb = format!("<w:document>{}</w:document>", " ".repeat((32 << 20) + 1));
+        let err = docx_text(&zip_of(&[("word/document.xml", &bomb)])).unwrap_err();
+        assert!(err.contains("extraction limit"), "{err}");
+        // The total budget is shared by every part one document reads.
+        let bytes = zip_of(&[("a.xml", "0123456789"), ("b.xml", "0123456789")]);
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_slice())).unwrap();
+        let mut budget = 15;
+        assert_eq!(
+            zip_entry(&mut zip, "a.xml", &mut budget)
+                .unwrap()
+                .as_deref(),
+            Some("0123456789")
+        );
+        assert_eq!(budget, 5);
+        assert!(zip_entry(&mut zip, "b.xml", &mut budget).is_err());
+        assert_eq!(zip_entry(&mut zip, "missing.xml", &mut budget), Ok(None));
+    }
+
+    #[tokio::test]
+    async fn legacy_doc_reads_body_footnotes_and_endnotes_like_word_extractor() {
+        // Fixture: tests/fixtures/r1_review_legacy.fodt saved as "MS Word 97" by
+        // LibreOffice; the expected text is word-extractor 1.0's, as
+        // `extractDocLegacy` joins it (recorded once with node).
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let expected: String = serde_json::from_str(
+            &std::fs::read_to_string(fixtures.join("r1_review_legacy.doc.json")).unwrap(),
+        )
+        .unwrap();
+        let path = fixtures.join("r1_review_legacy.doc");
+        let text = extract_structured(&path, "r1_review_legacy.doc", "application/msword")
+            .await
+            .map_err(|f| f.message)
+            .unwrap();
+        assert_eq!(text, expected);
+        assert!(text.contains("Footnote: audited") && text.contains("Endnote: covenant"));
+        // Not an OLE file, and an OLE file too short to say anything.
+        assert!(legacy_doc::doc_text(b"plain text", "x.doc").is_err());
     }
 
     #[test]

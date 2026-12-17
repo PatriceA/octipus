@@ -338,6 +338,8 @@ async fn serve_on(
     let mut cron_pool = None;
     // Native route groups need the database; without one, everything is proxied.
     if let Some(url) = &url {
+        // Backups dump the database boot connected to (review B1).
+        octipus_api::cron::set_application_dsn(url.clone());
         let pool = octipus_db::connect(url, &config.database).await?;
         if cron_owner == CronOwner::Rust {
             check_cron(&pool).await?;

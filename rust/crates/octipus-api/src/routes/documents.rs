@@ -393,13 +393,15 @@ fn multipart(headers: &HeaderMap, body: &[u8]) -> Option<Vec<Part>> {
         let head_end = find(body, b"\r\n\r\n", head_start)?;
         let head = String::from_utf8_lossy(&body[head_start..head_end]).into_owned();
         let next = find(body, &[b"\r\n".as_slice(), &delim].concat(), head_end + 4)?;
-        let attr = |key: &str| {
-            head.split(['\r', '\n', ';']).find_map(|h| {
-                h.trim()
-                    .strip_prefix(&format!("{key}=\""))
-                    .map(|v| v.trim_end_matches('"').to_owned())
-            })
-        };
+        // The last Content-Disposition line wins, as undici resets on each.
+        let mut disposition = None;
+        for line in head.split("\r\n") {
+            if let Some((k, v)) = line.split_once(':')
+                && k.trim().eq_ignore_ascii_case("content-disposition")
+            {
+                disposition = Some(form_data_params(v)?);
+            }
+        }
         let ctype = head
             .lines()
             .find_map(|l| {
@@ -409,16 +411,131 @@ fn multipart(headers: &HeaderMap, body: &[u8]) -> Option<Vec<Part>> {
                     .then(|| v.trim().to_owned())
             })
             .unwrap_or_default();
-        if let Some(name) = attr("name") {
-            parts.push((
-                name,
-                attr("filename"),
-                ctype,
-                body[head_end + 4..next].to_vec(),
-            ));
-        }
+        // undici: a part without a named form-data disposition fails the form.
+        let (name, filename) = disposition?;
+        parts.push((name, filename, ctype, body[head_end + 4..next].to_vec()));
         at = next + 2 + delim.len();
     }
+}
+
+/// RFC 7230 `tchar`.
+fn is_token(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c)
+}
+
+/// A `Content-Disposition: form-data; ...` value as undici's
+/// `parseMultipartFormDataHeaders` reads it: `(name, filename)`, quoted,
+/// token or RFC 5987 (`filename*=utf-8''...`, preferred) parameters, in any
+/// order; `None` where undici fails the whole form.
+fn form_data_params(value: &str) -> Option<(String, Option<String>)> {
+    let b = value.trim_start_matches([' ', '\t']).as_bytes();
+    let mut i = 0;
+    let take = |i: &mut usize, keep: &dyn Fn(u8) -> bool| {
+        let from = *i;
+        while *i < b.len() && keep(b[*i]) {
+            *i += 1;
+        }
+        &b[from..*i]
+    };
+    if !take(&mut i, &is_token).eq_ignore_ascii_case(b"form-data") {
+        return None;
+    }
+    let (mut name, mut filename, mut extended) = (None, None, false);
+    while i < b.len() {
+        // `parseContentDispositionAttribute`.
+        if b[i] == b';' {
+            i += 1;
+        }
+        take(&mut i, &|c| c == b' ' || c == b'\t');
+        let attr = take(&mut i, &|c| is_token(c) && c != b'=' && c != b'*').to_ascii_lowercase();
+        if attr.is_empty() {
+            break;
+        }
+        let star = b.get(i) == Some(&b'*');
+        if star {
+            i += 1;
+        }
+        if b.get(i) != Some(&b'=') {
+            break;
+        }
+        i += 1;
+        take(&mut i, &|c| c == b' ' || c == b'\t');
+        let value = if star {
+            let raw =
+                String::from_utf8_lossy(take(&mut i, &|c| c != b' ' && c != b';')).into_owned();
+            let (charset, rest) = raw.split_once('\'')?;
+            let (_, encoded) = rest.split_once('\'')?;
+            if !charset.eq_ignore_ascii_case("utf-8") {
+                return None;
+            }
+            uri_component(encoded)?
+        } else if b.get(i) == Some(&b'"') {
+            i += 1;
+            let raw = String::from_utf8_lossy(take(&mut i, &|c| c != b'"')).into_owned();
+            if b.get(i) != Some(&b'"') {
+                return None;
+            }
+            i += 1;
+            percent_marks(&raw)
+        } else {
+            String::from_utf8_lossy(take(&mut i, &|c| is_token(c) && c != b';')).into_owned()
+        };
+        match attr.as_slice() {
+            b"name" => name = Some(value),
+            b"filename" if star => {
+                filename = Some(value);
+                extended = true;
+            }
+            b"filename" if !extended => filename = Some(value),
+            _ => {}
+        }
+    }
+    // After the parameters the header line must end (undici: "expected CRLF").
+    if i < b.len() {
+        return None;
+    }
+    Some((name?, filename))
+}
+
+/// `decodeURIComponent`; `None` where it throws (a bad escape, not UTF-8).
+fn uri_component(encoded: &str) -> Option<String> {
+    let (b, mut out, mut i) = (encoded.as_bytes(), Vec::with_capacity(encoded.len()), 0);
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = b
+                .get(i + 1..i + 3)
+                .filter(|h| h.iter().all(u8::is_ascii_hexdigit))?;
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// undici's `%0A`, `%0D` (any case) and `%22` in a quoted parameter.
+fn percent_marks(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let code = rest.get(at + 1..at + 3);
+        match code.map(str::to_ascii_uppercase).as_deref() {
+            Some("0A") => out.push('\n'),
+            Some("0D") => out.push('\r'),
+            _ if code == Some("22") => out.push('"'),
+            _ => {
+                out.push('%');
+                rest = &rest[at + 1..];
+                continue;
+            }
+        }
+        rest = &rest[at + 3..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `POST /api/documents/upload`: `files` (one or more), `protectionLevel`
@@ -721,6 +838,50 @@ mod tests {
         assert_eq!(clean_name("a/b\\c\u{1}\u{2}d.txt"), "a_b_c_d.txt");
         assert_eq!(clean_name(""), "upload");
         assert_eq!(js::utf16_len(&clean_name(&"x".repeat(300))), 255);
+    }
+
+    #[test]
+    fn disposition_params_follow_undici() {
+        // Each pinned against node 26's `Request.formData()` (undici).
+        let p = |v: &str| form_data_params(v);
+        let named = |n: &str, f: &str| Some((n.to_owned(), Some(f.to_owned())));
+        assert_eq!(
+            p(r#"form-data; name="files"; filename="a;b.txt""#),
+            named("files", "a;b.txt")
+        );
+        assert_eq!(
+            p(r#"form-data; filename="x;name=evil.txt"; name="files""#),
+            named("files", "x;name=evil.txt")
+        );
+        assert_eq!(
+            p(r#"form-data; name="files"; filename="r%22q.txt""#),
+            named("files", "r\"q.txt")
+        );
+        assert_eq!(
+            p(r#"form-data; name="fi;les"; filename="n.txt""#),
+            named("fi;les", "n.txt")
+        );
+        assert_eq!(
+            p("form-data; name=files; filename=plain.txt"),
+            named("files", "plain.txt")
+        );
+        assert_eq!(
+            p(r#"form-data; name="files"; filename*=UTF-8''%C3%A4.txt; filename="fallback.txt""#),
+            named("files", "\u{e4}.txt")
+        );
+        assert_eq!(
+            p(r#"form-data; name="files"; filename="a\\b.txt""#),
+            named("files", r"a\\b.txt")
+        );
+        assert_eq!(p(r#"form-data; name="f""#), Some(("f".to_owned(), None)));
+        // undici fails the whole form on these.
+        assert_eq!(
+            p(r#"form-data; name="files"; filename="say \"hi\".txt""#),
+            None
+        );
+        assert_eq!(p(r#"form-data; filename="x.txt""#), None);
+        assert_eq!(p(r#"attachment; name="f""#), None);
+        assert_eq!(p("form-data; name=\"f\"; filename*=UTF-8''%zz"), None);
     }
 
     #[test]

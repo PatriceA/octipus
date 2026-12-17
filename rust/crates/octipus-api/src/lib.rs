@@ -2020,12 +2020,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         }
         let _ = state.agents.set(host);
     }
-    if dark_gateway
-        && state.is_dark("notes")
-        && let Some(native) = state.native.as_ref()
-    {
-        let _ = native.space_notes.set(());
-    }
     let mut dark = Router::new().route("/federation", get(federation::link::host_socket::socket));
     if dark_gateway {
         dark = dark.route("/gateway", get(gateway::gateway_socket));
@@ -2163,6 +2157,8 @@ pub async fn sweep_modules(state: &Arc<AppState>) {
         tracing::warn!(error = %err, "automatic triage sweep failed");
     }
     routes::channels::email::tick(state).await;
+    // Node's `maybeRunScheduledBackup` (review M1).
+    cron::state_tick(state).await;
 }
 
 /// Retry storage cleanup for spaces whose owner-authorized purge committed.

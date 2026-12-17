@@ -238,9 +238,23 @@ pub const SWEEPS_NOT_RUN: &[&str] = &[
     "log and media cache prune",
     "heartbeats",
     "plugin schedules, update check and revocations",
-    "scheduled backup",
     "channel and room listen ticks",
 ];
+
+pub use crate::routes::backups::set_application_dsn;
+
+/// The parts of `processCronTick` that read the install's live settings, so
+/// they need the front's state rather than [`run_loop`]'s pool: once per
+/// tick from the process that owns the cron topic. Today the daily backup
+/// (`maybeRunScheduledBackup`, src/core/cron-runner.ts:689), not awaited,
+/// as Node; it guards against a second run itself.
+pub async fn state_tick(state: &crate::AppState) {
+    match crate::routes::backups::maybe_run_scheduled(state, Utc::now()).await {
+        Ok(true) => tracing::info!("Scheduled backup started"),
+        Ok(false) => {}
+        Err(err) => tracing::error!(%err, "Scheduled backup check failed"),
+    }
+}
 
 /// Node's `tasks:queue` task types without a Rust handler
 /// ([`crate::task_queue`]): with Node's workers off they wait in the queue.
