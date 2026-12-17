@@ -188,6 +188,40 @@ async fn health_answers_without_node() {
     drop(pg);
 }
 
+/// `/api/health/channels` answers from Rust with Node unreachable: 401
+/// signed out, 403 for a member, the channel adapters for an admin.
+#[tokio::test]
+async fn channel_health_answers_without_node() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed_session(&pool, ADMIN, ADMIN_TOKEN, true).await;
+    seed_session(&pool, MEMBER, MEMBER_TOKEN, false).await;
+    let app = health_app(pool.clone());
+    let path = "/api/health/channels";
+
+    assert_eq!(
+        get(&app, path, None).await,
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "Authentication required"})
+        )
+    );
+    assert_eq!(
+        get(&app, path, Some(MEMBER_TOKEN)).await,
+        (
+            StatusCode::FORBIDDEN,
+            json!({"error": "Admin access required"})
+        )
+    );
+    assert_eq!(
+        get(&app, path, Some(ADMIN_TOKEN)).await,
+        (
+            StatusCode::OK,
+            json!({"channels": [{"type": "webchat", "name": "Web Chat", "connected": true}]})
+        )
+    );
+    drop(pg);
+}
+
 #[tokio::test]
 #[ignore = "readiness latency benchmark; run explicitly"]
 async fn readiness_benchmark() {

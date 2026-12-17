@@ -1,6 +1,6 @@
 //! The `health` tag (src/api/routes/health.ts): the public probes (`/`,
 //! `/live`, `/ready`, `/database`, `/storage`), the signed-in `/time` and
-//! `/browser-bridge`, and the admin `/features`.
+//! `/browser-bridge`, and the admin `/features` and `/channels`.
 //!
 //! The storage provider of this backend is its Postgres database in both
 //! storage modes (the embedded cluster is Postgres too), so `/storage` pings
@@ -324,6 +324,14 @@ async fn feature_row(
     }
     row.insert("model".into(), json!(model));
     Ok(row)
+}
+
+/// `GET /api/health/channels`: the registered channel adapters (admin).
+pub(crate) async fn channels(Extension(principal): Extension<Principal>) -> Reply {
+    if let Some((status, body)) = admin_denied(&principal) {
+        return Reply::status(status, body);
+    }
+    Reply::ok(json!({ "channels": crate::routes::gateway_routes::channel_rows() }))
 }
 
 /// `GET /api/health/features`.

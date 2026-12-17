@@ -18,6 +18,7 @@
     "graph",
     "health:/api/health",
     "health:/api/health/browser-bridge",
+    "health:/api/health/channels",
     "health:/api/health/database",
     "health:/api/health/features",
     "health:/api/health/live",
@@ -112,6 +113,11 @@
       "method": "GET",
       "path": "/api/health/features",
       "group": "health:/api/health/features"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health/channels",
+      "group": "health:/api/health/channels"
     },
     {
       "method": "GET",

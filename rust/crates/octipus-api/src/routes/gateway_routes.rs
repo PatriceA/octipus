@@ -107,15 +107,20 @@ pub(crate) async fn event_stats(
     Ok(Reply::ok(events(gateway(&state)?)))
 }
 
-/// `GET /api/gateway/adapters`: the registered channel adapters.
+/// The registered channel adapters as `{ type, name, connected }` rows:
+/// Node's `umi.getAllChannels()`, shared by `/api/gateway/adapters` and
+/// `/api/health/channels`.
 // ponytail: only the always-registered web chat; the messaging adapters
 // (telegram, slack, …) join when the channels group goes native (4a-2,
 // f3d28736), which owns the Rust channel registry.
+pub(crate) fn channel_rows() -> Value {
+    json!([{ "type": "webchat", "name": "Web Chat", "connected": true }])
+}
+
+/// `GET /api/gateway/adapters`: the registered channel adapters.
 pub(crate) async fn adapters(Extension(p): Extension<Principal>) -> Result<Reply, Failure> {
     if let Some(r) = denied(&p) {
         return Ok(r);
     }
-    Ok(Reply::ok(json!({
-        "adapters": [{ "type": "webchat", "name": "Web Chat", "connected": true }],
-    })))
+    Ok(Reply::ok(json!({ "adapters": channel_rows() })))
 }

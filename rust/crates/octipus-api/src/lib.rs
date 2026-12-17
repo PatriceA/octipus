@@ -639,8 +639,8 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let contacts = Some("contacts");
     let records = Some("records");
     let plugins = Some("plugins");
-    // The health ops served here (coverage sub-groups); `/detailed`, `/models`
-    // and `/channels` wait on the provider health checker and channel registry.
+    // The health ops served here (coverage sub-groups); `/detailed` and
+    // `/models` wait on the provider health checker.
     let health = |path: &'static str| match path {
         "/api/health" => Some("health:/api/health"),
         "/api/health/live" => Some("health:/api/health/live"),
@@ -649,6 +649,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         "/api/health/storage" => Some("health:/api/health/storage"),
         "/api/health/time" => Some("health:/api/health/time"),
         "/api/health/browser-bridge" => Some("health:/api/health/browser-bridge"),
+        "/api/health/channels" => Some("health:/api/health/channels"),
         _ => Some("health:/api/health/features"),
     };
     vec![
@@ -701,6 +702,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
                 health("/api/health/features"),
             ),
             get(routes::health::features),
+        ),
+        (
+            route(
+                "GET",
+                "/api/health/channels",
+                health("/api/health/channels"),
+            ),
+            get(routes::health::channels),
         ),
         (route("GET", "/metrics", None), get(native::metrics)),
         (
