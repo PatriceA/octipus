@@ -517,3 +517,57 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 **Rust requirement.** `octipus plugin keygen` removes the `.key` it just wrote when the `.pub` cannot be written, so "No key was written" is true. Implemented in `rust/crates/octipus-plugins/src/signing.rs` (`keygen`).
 
 **Regression test.** `rust/bin/octipus/tests/plugin_signing_cli.rs`: with `<prefix>.pub` present, `keygen <prefix>` exits 1 and `<prefix>.key` does not exist.
+
+## 48. A stage cannot set `dependsOn` when it splits an item, so the split does not hold the parent back
+
+**Symptom.** When a stage splits an oversized item into follow-up items through the stage-side item update, it cannot give the parent (or a later gate) a `dependsOn` on the new items. The parent then closes or the gate starts while the split-off work is still pending. Seen twice in pipeline `1b1a42d5` during the gateway cutover items; the coordinator had to stop the run and set the dependencies with the direct-only `update_pipeline_items`.
+
+**Root cause.** The stage-facing plan update tool accepts title, detail and acceptance but not `dependsOn`; only the coordinator's direct tool can set it, and only while the item is not active.
+
+**Rust requirement.** The stage-facing item update accepts `dependsOn` for items it creates and for items that must wait for them, validated against cycles. Adding an item as a split of the active item records the dependency automatically.
+
+**Regression test.** A stage splits the active item into A and B. The parent cannot reach Summary and a gate that names the parent cannot start until A and B are merged.
+
+## 49. `resumeLanes` reports lanes as resumed but blocked lanes stay blocked
+
+**Symptom.** `update_pipeline_items` with `resumeLanes` returned the lane ids in `resumedLanes`, but the lanes (for example `c3cfbba2` in Testing, and the P3r lane `2318598d`, which waited on a decision the user had already answered at 06:50 on 16 Dec) stayed blocked. The P3r work had to be saved to `backup/lane-2318598d` (`e7521357`), the item skipped and its scope re-added under a new id.
+
+**Root cause.** Not confirmed. The resume path reports success for any listed lane without checking whether the lane's block (pending decision, recovery record) was actually cleared, and an answered decision does not clear the lane block.
+
+**Rust requirement.** `resumeLanes` only reports a lane as resumed after its block is cleared and its next stage is scheduled; otherwise it returns the lane with the reason it is still blocked. Answering a lane's pending decision unblocks that lane.
+
+**Regression test.** A lane blocked on a decision: answer the decision, then `resumeLanes`; the lane's next stage starts and the response lists it. A lane blocked on an unresolved recovery: `resumeLanes` lists it as not resumed with that reason.
+
+## 50. A resumed item restarts at its saved stage, so a rewritten scope runs in the wrong stage and skips Testing and Code Review
+
+**Symptom.** On 17 Dec 2026 at 07:50 UTC the coordinator stopped pipeline `1b1a42d5`, rewrote the detail of N1 (`67921d0e`) to "fan out subagents and finish all remaining groups", and resumed. N1 resumed in Address Review, its saved stage, and did about 67k lines of new implementation work there (commits `9e3a0168`..`f5795656`). That code went straight to QA Validation without its own Testing or Code Review stage. QA failed, retries ran out, and the user accepted the item with "Continue Anyway", so unreviewed code was merged (`4f79e293`).
+
+**Root cause.** `resume_pipeline` replays the active item from its checkpointed stage. A detail or acceptance change made while stopped does not reset the item to Implementation, and nothing marks commits made in Address Review as unreviewed.
+
+**Rust requirement.** When an item's detail or acceptance changes while it is stopped, resume offers (and by default applies) a restart at Implementation. Independently, if Address Review or any later stage adds commits beyond a size threshold, Testing and Code Review run again on those commits before QA.
+
+**Regression test.** Stop a run with an item in Address Review, change its detail, resume: the item restarts in Implementation. Separately, an Address Review stage that commits more than the threshold is followed by Testing and Code Review, not QA.
+
+## 51. The QA escalation prompt is not visible in the mobile app
+
+**Symptom.** On 17 Dec 2026 at about 16:01 UTC N1 (`67921d0e`) exhausted its QA retries and the run went to awaiting approval (`escalateQaFailure`, `src/core/agent/pipeline-manager.ts` around line 4787, options "Continue Anyway" / "Abort Pipeline"). The owner was on the mobile app and did not see the prompt; the run waited until the owner reached it another way.
+
+**Rust requirement.** Pipeline escalations are delivered to every surface the owner uses, including the mobile app and its push notifications, with both options actionable there.
+
+**Regression test.** A run that escalates a QA failure produces an owner notification and a pending decision that the mobile client's decision endpoint lists and can answer.
+
+## 52. An agent's question dialog is not shown in the mobile app
+
+**Symptom.** On 17 Dec 2026 at about 07:45 UTC an agent session asked the owner a multiple-choice question (the ask-user question tool). The owner, on the mobile app, saw no dialog; the agent waited on an answer the owner could not give.
+
+**Rust requirement.** Agent questions are rendered on every client, including mobile, or fall back to plain chat text with numbered options that the agent accepts as the answer.
+
+**Regression test.** An agent question raised in a session is listed by the endpoint the mobile client polls, and a plain-text reply "1" in the chat resolves it.
+
+## 53. Pipeline status clips stage outputs at about 200 characters with no way to read the full text
+
+**Symptom.** `get_pipeline_status` returns stage `output`, item `result` and block reasons cut at about 200 characters ("… [clipped]"). The full QA result of N1 at `f5795656` (which differential differences, which hand-overs remain) could not be read through the tool, only from the lane's files.
+
+**Rust requirement.** The status tool keeps the short form but offers a way to fetch the full text of one stage output or item result by id (a parameter or a separate tool), paged if long.
+
+**Regression test.** A stage output of 20 kB: status shows the clipped form, and the full-text fetch returns all of it unchanged.
