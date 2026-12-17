@@ -20,11 +20,10 @@
 //! Every boot schema `set` checks is reproduced ([`Def::set_error`],
 //! [`crate::host_schema::boot_schema`]), and so are `artifacts.host`
 //! ([`artifact_host_refusal`]) and a relative `workspace.rootPath`
-//! (`path.resolve` against this process's working directory). Node keeps
-//! only bodies that are not plain JSON of the route's shape, percent-escaped
-//! parameters and what [`super::settings_host::to_node`] keeps. Resets are
-//! native: every default passes its schema or gets the refusal Rust
-//! reproduces.
+//! (`path.resolve` against this process's working directory). Bodies arrive
+//! as the JSON of Node's `parseBody` value (`node_body`) and are checked
+//! against the route schema (422). Resets are native: every default passes
+//! its schema or gets the refusal Rust reproduces.
 
 use std::sync::Arc;
 
@@ -60,54 +59,6 @@ const SECRET_TAGS: [&str; 2] = ["system", "settings-ui"];
 pub(crate) const ADMIN_REQUIRED: &str = "Admin access required";
 /// `CACHE_TTL` of `SettingsService`.
 const CACHE_TTL_SECS: i64 = 60;
-
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// Whether Node answers this `/api/settings…` request. `rest` is the path
-/// after `/api/settings`. Decided before the pipeline, so no counter moves.
-pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    let Some(reg) = registry() else { return true };
-    let segments: Vec<&str> = rest.strip_prefix('/').unwrap_or(rest).split('/').collect();
-    // Percent escapes: Node decodes the parameter; keep one decoder.
-    if rest.contains('%') {
-        return true;
-    }
-    match (method.as_str(), segments.as_slice()) {
-        (
-            _,
-            [
-                "execution-environments"
-                | "companion-maintenance"
-                | "cli-tools"
-                | "cli-tools-kubeconfig",
-                ..,
-            ],
-        ) => super::settings_host::to_node(method, &segments, headers, body),
-        ("PUT", ["batch"]) => match json_body(headers, body) {
-            Some(Value::Object(b)) => match b.get("settings") {
-                Some(Value::Object(s)) => s.iter().any(|(k, v)| node_writes(reg, k, v)),
-                _ => true,
-            },
-            _ => true,
-        },
-        ("PUT", [key]) => match json_body(headers, body) {
-            Some(Value::Object(b)) => b.get("value").is_none_or(|v| node_writes(reg, key, v)),
-            _ => true,
-        },
-        _ => false,
-    }
-}
-
-/// Writing `value` to `key` needs Node: a boot-schema check Rust does not
-/// run for this value (none is left; kept so a new registry key with an
-/// unported schema goes to Node). Keys the route refuses before writing
-/// never get that far.
-fn node_writes(reg: &Registry, key: &str, value: &Value) -> bool {
-    match key {
-        ENVIRONMENTS_SETTING | MODULES_SETTING | ARTIFACT_HOST => false,
-        _ => reg.def(key).is_some_and(|d| d.set_error(value).is_err()),
-    }
-}
 
 /// `HOST_HEADER_RE` (src/core/artifacts/settings.ts).
 static HOST_HEADER: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
@@ -146,24 +97,26 @@ pub(crate) fn matches_artifact_host(
     public_url: &str,
     host: Option<&str>,
 ) -> bool {
+    artifact_host_name(configured, public_url)
+        .is_some_and(|artifact| host.and_then(normalize_host).as_ref() == Some(&artifact))
+}
+
+pub(crate) fn artifact_host_name(configured: &str, public_url: &str) -> Option<String> {
     let configured = crate::host_schema::js_trim(configured);
     let origin = if configured.contains("://") {
         configured.to_owned()
     } else {
         format!("https://{configured}")
     };
-    let Ok(url) = url::Url::parse(&origin) else {
-        return false;
-    };
+    let url = url::Url::parse(&origin).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
-        return false;
+        return None;
     }
     let normalized = |raw| url_host(raw).and_then(|host| normalize_host(&host));
-    let Some(artifact) = normalized(url.as_str()) else {
-        return false;
-    };
-    normalized(crate::host_schema::js_trim(public_url)).is_some_and(|app| app != artifact)
-        && host.and_then(normalize_host).as_ref() == Some(&artifact)
+    let artifact = normalized(url.as_str())?;
+    normalized(crate::host_schema::js_trim(public_url))
+        .is_some_and(|app| app != artifact)
+        .then_some(artifact)
 }
 
 /// `artifactHostSettingRefusal(value, requestHost)`: why `value` cannot be
@@ -207,7 +160,7 @@ fn artifact_host_refusal(value: &Value, request_host: &str, public_url: &str) ->
     })
 }
 
-/// Whether the front reads the body to decide ([`to_node`]).
+/// Whether the front buffers the body as Node's `parseBody` value.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     *method == Method::PUT
         || (*method == Method::POST
@@ -762,7 +715,7 @@ fn serialize(value: &Value) -> String {
     }
 }
 
-/// The parsed body (shape checked by [`to_node`]).
+/// The body as an object (`t.Object`/`t.Record`), else the route schema's 422.
 pub(crate) fn body(bytes: &Bytes) -> Result<Map<String, Value>, Failure> {
     match serde_json::from_slice(bytes).map(js::normalize) {
         Ok(Value::Object(m)) => Ok(m),
@@ -812,6 +765,10 @@ pub(crate) async fn put_one(
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let mut b = body(&bytes)?;
+    // `t.Object({ value: t.Unknown() })`: the key must be present.
+    if !b.contains_key("value") {
+        return Err(Failure::Validation("body".into()));
+    }
     let user = match admin_id(&p) {
         Ok(u) => u,
         Err(reply) => return Ok(reply),
@@ -958,6 +915,15 @@ pub(crate) async fn setup_complete(
 #[cfg(test)]
 mod qa_tests {
     use super::*;
+
+    /// A write whose boot schema Rust would not check (`Ctx::set`'s
+    /// internal error); the routes refuse these three keys before `set`.
+    fn node_writes(reg: &Registry, key: &str, value: &Value) -> bool {
+        match key {
+            ENVIRONMENTS_SETTING | MODULES_SETTING | ARTIFACT_HOST => false,
+            _ => reg.def(key).is_some_and(|d| d.set_error(value).is_err()),
+        }
+    }
 
     /// Every value of every boot-schema key is checked natively now,
     /// IPv6 zones in address lists included.

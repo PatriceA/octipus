@@ -357,37 +357,15 @@ pub(crate) async fn node_pipeline(
         // database ones as unhealthy); the rest of the health and metrics
         // groups refuse rather than reach Node (D14).
         let (method, path) = (req.method(), req.uri().path());
+        let settings = Settings::resolve(&[], state.env());
+        if blocked_artifact_request(state.env(), &settings, &req) {
+            return json_response(StatusCode::NOT_FOUND, &json!({"error":"Not found"}));
+        }
         if crate::routes::health::probe_wait(method, path).is_some() {
             return next.run(req).await;
         }
         let allow_proxy = allow_proxy && !crate::routes::health::node_free(path);
         return delegate(state, req, allow_proxy).await;
-    };
-    // A route group keeps some requests with Node; decided before any step.
-    let req = match crate::routes::hand_over(native, req).await {
-        Ok(req) => req,
-        Err(req) => {
-            if !allow_proxy {
-                return delegate(state, req, allow_proxy).await;
-            }
-            let handed = if state.is_dark("artifacts") {
-                crate::routes::artifacts::before_handed_update(
-                    &native.db,
-                    req.method(),
-                    req.uri().path(),
-                )
-                .await
-            } else {
-                None
-            };
-            let res = crate::proxy_fallback(State(state.clone()), req).await;
-            if let Some(handed) = handed
-                && res.status().is_success()
-            {
-                crate::routes::artifacts::after_handed_update(&state, &native.db, handed).await;
-            }
-            return res;
-        }
     };
     let started = Instant::now();
     let facts = Facts::from_request(&req);
@@ -431,20 +409,26 @@ pub(crate) async fn node_pipeline(
         let allow_proxy = allow_proxy && !crate::routes::health::node_free(&facts.path);
         return delegate(state, req, allow_proxy).await;
     };
-    // The artifact host is configured: its routing rules are Node's. The
-    // health group and public probes only need the host gate (Node's
-    // `onBeforeHandle`).
-    if !settings.artifacts_host.is_empty() {
-        if allow_proxy && probe.is_none() && !crate::routes::health::node_free(&facts.path) {
-            return delegate(state, req, allow_proxy).await;
-        }
-        if on_artifact_host(native.settings.env(), &settings, &req) {
-            return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
-        }
+    let artifact = on_artifact_host(native.settings.env(), &settings, &req);
+    if blocked_artifact_request(native.settings.env(), &settings, &req) {
+        return json_response(StatusCode::NOT_FOUND, &json!({"error":"Not found"}));
     }
+    let mut req = req;
+    let facts = if artifact {
+        req.headers_mut().remove(header::AUTHORIZATION);
+        req.headers_mut().remove(header::COOKIE);
+        Facts::from_request(&req)
+    } else {
+        facts
+    };
+    // A route group keeps some requests with Node; decided before any step.
+    let req = match crate::routes::hand_over(native, req).await {
+        Ok(req) => req,
+        Err(req) => return delegate(state, req, allow_proxy).await,
+    };
     let mut principal = Principal::ANONYMOUS;
     let mut extra: Vec<(HeaderName, String)> = vec![];
-    let res = if guards::is_non_canonical_path(&facts.path) {
+    let mut res = if guards::is_non_canonical_path(&facts.path) {
         refusal((
             StatusCode::BAD_REQUEST,
             json!({ "error": "Bad request path", "code": "non_canonical_path" }),
@@ -466,6 +450,9 @@ pub(crate) async fn node_pipeline(
             Err(failure) => failure.into_response(),
         }
     };
+    if artifact {
+        res.headers_mut().remove(header::SET_COOKIE);
+    }
     after(native, &settings, &facts, principal, extra, started, res)
 }
 
@@ -475,16 +462,74 @@ pub(crate) fn on_artifact_host(env: &Env, settings: &Settings, req: &Request) ->
     if settings.artifacts_host.is_empty() {
         return false;
     }
-    let host = request_host(req);
-    let public_url = settings
+    crate::routes::settings::matches_artifact_host(
+        &settings.artifacts_host,
+        public_url(env, settings),
+        request_host(req),
+    )
+}
+
+fn public_url<'a>(env: &'a Env, settings: &'a Settings) -> &'a str {
+    settings
         .service
         .get("oauth.publicUrl")
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned)
-        .or_else(|| env.get("PUBLIC_URL").cloned())
-        .unwrap_or_default();
-    crate::routes::settings::matches_artifact_host(&settings.artifacts_host, &public_url, host)
+        .or_else(|| env.get("PUBLIC_URL").map(String::as_str))
+        .unwrap_or_default()
+}
+
+fn root_artifact_page(path: &str) -> bool {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let Some(rest) = path.strip_prefix("/a/") else {
+        return false;
+    };
+    let parts: Vec<_> = rest.split('/').collect();
+    match parts.as_slice() {
+        [slug] | [slug, "embed"] => !slug.is_empty(),
+        [slug, "export" | "data", value] => !slug.is_empty() && !value.is_empty(),
+        _ => false,
+    }
+}
+
+fn blocked_artifact_request(env: &Env, settings: &Settings, req: &Request) -> bool {
+    let path = req.uri().path();
+    if on_artifact_host(env, settings, req) {
+        !matches!(*req.method(), Method::GET | Method::HEAD)
+            || (path != "/octipus-artifact-client.js" && !root_artifact_page(path))
+    } else {
+        root_artifact_page(path)
+            && crate::routes::settings::artifact_host_name(
+                &settings.artifacts_host,
+                public_url(env, settings),
+            )
+            .is_some()
+    }
+}
+
+/// Apply artifact-origin restrictions before serving unmatched paths.
+pub(crate) async fn fallback_host(state: &AppState, req: Request) -> Result<Request, Response> {
+    let (env, current) = match &state.native {
+        Some(native) => (
+            native.settings.env(),
+            tokio::time::timeout(
+                crate::routes::health::PROBE_TIMEOUT,
+                native.settings.current(),
+            )
+            .await
+            .ok()
+            .flatten(),
+        ),
+        None => (state.env(), None),
+    };
+    let settings = current.unwrap_or_else(|| Arc::new(Settings::resolve(&[], env)));
+    if blocked_artifact_request(env, &settings, &req) {
+        return Err(json_response(
+            StatusCode::NOT_FOUND,
+            &json!({"error":"Not found"}),
+        ));
+    }
+    Ok(req)
 }
 
 /// The request is addressed to the host of the environment's `PUBLIC_URL`,
@@ -540,7 +585,7 @@ async fn preflight(state: &AppState, req: Request) -> Response {
             StatusCode::BAD_REQUEST,
             json!({ "error": "Bad request path", "code": "non_canonical_path" }),
         ))
-    } else if on_artifact_host(env, &settings, &req) {
+    } else if blocked_artifact_request(env, &settings, &req) {
         json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}))
     } else {
         let requested = client_ip::header(&facts.headers, "access-control-request-headers");
@@ -584,10 +629,7 @@ async fn before(
         #[allow(clippy::cast_possible_truncation)] // milliseconds of a configured age
         index_ttl_secs: (settings.session_max_age_ms.max(settings.mobile_session_max_age_ms) / 1000.0) as i64,
     };
-    match auth::derive(&native.db, &facts.headers, &cfg).await? {
-        auth::Derived::Impersonating => return Ok(Flow::Delegate(req)),
-        auth::Derived::Principal(p) => *principal = p,
-    }
+    *principal = auth::derive(&native.db, &facts.headers, &cfg).await?;
     let mut unresolved = false;
     let mut denied = false;
     if let Some(user) = &principal.user {
@@ -609,15 +651,7 @@ async fn before(
             }
         }
     }
-    // A route group whose requests in this workspace Node still owns.
-    if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal)
-        || crate::routes::tasks::node_scope(&facts.method, &facts.path, principal)
-        || crate::routes::knowledge::node_scope(&facts.path, principal)
-        || crate::routes::cases::node_scope(&facts.path, principal)
-        || crate::routes::contacts::node_scope(&facts.path, principal)
-        || crate::routes::records::node_scope(&facts.path, principal)
-        || crate::routes::workspace::node_scope(&facts.path, principal)
-    {
+    if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal) {
         return Ok(Flow::Delegate(req));
     }
     if let Some(off) = guards::module_off(&facts.path, &settings.modules_enabled) {
@@ -632,7 +666,14 @@ async fn before(
     if let Some(limited) = rate_limit(native, settings, facts, principal, extra).await? {
         return Ok(Flow::Respond(refusal(limited)));
     }
-    if let Some(refused) = guards::auth_guard(&facts.method, &facts.path, principal) {
+    // The configured Teams adapter authenticates Bot Framework requests
+    // with its own issuer, audience, signature, and service URL checks.
+    let teams_callback = facts.method == Method::POST
+        && facts.path == "/api/channels/teams/webhook"
+        && crate::routes::channels::accepts_teams_callback(&facts.headers);
+    if !teams_callback
+        && let Some(refused) = guards::auth_guard(&facts.method, &facts.path, principal)
+    {
         return Ok(Flow::Respond(refusal(refused)));
     }
     if denied && (facts.path.starts_with("/api/") || facts.path.starts_with("/v1/")) {

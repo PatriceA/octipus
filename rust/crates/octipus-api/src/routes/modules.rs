@@ -34,13 +34,13 @@ pub(crate) const MODULES_SETTING: &str = "modules.enabled";
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ModuleDef {
     pub id: String,
-    title: String,
-    description: String,
-    profiles: Vec<String>,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) profiles: Vec<String>,
     depends_on: Vec<String>,
     routes: Vec<String>,
     pages: Vec<String>,
-    tools: Vec<String>,
+    pub(crate) tools: Vec<String>,
     jobs: Vec<String>,
 }
 

@@ -7,12 +7,7 @@
 //! Node's dispatcher and observation loop find queued actions and goal
 //! events by polling the tables (src/core/companion/dispatcher.ts,
 //! observation.ts), so rows written here reach them. What stays with Node
-//! ([`to_node`]): settings that enable Companion or name a model
-//! (`resolveModel`), a timezone this side cannot vouch for, goals with
-//! attachments and sessions with a project path (`WorkspaceFS.resolve`), an
-//! execution profile (`pipelinePermissionProfileSchema`), completion evidence
-//! (`validateCompletion`) and a pause (it stops Node's in-process session and
-//! pipelines).
+//! ([`to_node`]): settings that enable Companion or name the supervisor model.
 
 // One handler per repository method, kept in Node's order; `p`/`s`/`g`/`b`
 // follow the repository's own names (principal, scope, goal, body).
@@ -29,7 +24,7 @@ use octipus_models::js;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 
 use crate::AppState;
 use crate::host_schema::{self as z, Field, Issue, Parsed, S};
@@ -57,13 +52,7 @@ pub(crate) fn reads_body(method: &Method, _rest: &str) -> bool {
 
 /// Whether Node answers (see module docs); also a percent escape in the path
 /// and a body that is not plain JSON.
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &Method,
-    rest: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
+pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
     if rest.contains('%') {
         return true;
     }
@@ -83,41 +72,10 @@ pub(crate) async fn to_node(
                 .and_then(Value::as_str)
                 .is_some_and(|m| !js::trim(m).is_empty());
             let enabled = s.and_then(|s| s.get("enabled")) == Some(&Value::Bool(true));
-            let zone = match s.and_then(|s| s.get("timezone")) {
-                Some(Value::String(tz)) => !known_zone(db, tz).await.unwrap_or(false),
-                _ => false,
-            };
-            named || enabled || zone
+            named || enabled
         }
-        ("POST", ["goals"]) => json
-            .get("attachments")
-            .and_then(Value::as_array)
-            .is_some_and(|a| !a.is_empty()),
-        ("PATCH", ["goals", _]) => json.get("evidence").is_some(),
-        ("PUT", ["goals", _, "authorization"]) => json.get("profile").is_some_and(|p| !p.is_null()),
-        ("POST", ["goals", _, "sessions"]) => json.get("projectPath").is_some(),
-        ("POST", ["goals", _, "control"]) => json.get("state") == Some(&json!("paused")),
         _ => false,
     }
-}
-
-static ZONE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new("^(UTC|[A-Z][A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$").ok());
-
-/// A timezone both Postgres and ICU know under this exact name.
-// ponytail: an exact IANA name only; aliases, other casings and offsets go to
-// Node's `Intl.DateTimeFormat` check. Add a tz database when Node is gone.
-async fn known_zone(db: &PgPool, tz: &str) -> Result<bool, sqlx::Error> {
-    if !ZONE.as_ref().is_some_and(|r| r.is_match(tz))
-        || tz.starts_with("posix/")
-        || tz.starts_with("right/")
-    {
-        return Ok(false);
-    }
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
-        .bind(tz)
-        .fetch_one(db)
-        .await
 }
 
 // ── errors ───────────────────────────────────────────────────────────────
@@ -370,6 +328,24 @@ fn settings_schema(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
     .result()
 }
 
+fn attachment_schema(v: Option<&Value>) -> Parsed {
+    z::object(
+        v,
+        &[
+            (
+                "path",
+                Field::Required(|v| z::string(v, &[S::Min(1), S::Max(2000)])),
+            ),
+            ("version", Field::Optional(|v| z::string(v, &[S::Max(256)]))),
+            (
+                "protectionLevel",
+                Field::Optional(|v| z::int(v, Some(1.0), Some(4.0))),
+            ),
+        ],
+        |_| vec![],
+    )
+}
+
 /// `createCompanionGoalSchema`.
 fn create_schema(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
     z::object(
@@ -379,17 +355,7 @@ fn create_schema(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
             (
                 "attachments",
                 Field::Default(
-                    // ponytail: a goal with attachments is Node's (`to_node`),
-                    // so only `[]` and non-arrays reach this parse.
-                    |v| {
-                        z::array(
-                            v,
-                            None,
-                            Some(20),
-                            |e| Parsed::ok(e.cloned().unwrap_or(Value::Null)),
-                            z::no_refine,
-                        )
-                    },
+                    |v| z::array(v, None, Some(20), attachment_schema, z::no_refine),
                     || json!([]),
                 ),
             ),
@@ -851,6 +817,10 @@ pub(crate) async fn put_settings(
         let s = scope(&p, true)?;
         let data = settings_schema(Some(&input)).map_err(|i| zod(&i))?;
         no_templates(&data)?;
+        let db = state.db().map_err(|error| internal(&error.to_string()))?;
+        if !super::rooms::known_time_zone(db, st(&data, "timezone")).await? {
+            return Err(fail("conflict", "Choose a valid timezone"));
+        }
         let enabled = data.get("enabled") == Some(&Value::Bool(true));
         let model = st(&data, "modelName").to_owned();
         let autonomy = st(&data, "autonomy").to_owned();
@@ -991,7 +961,7 @@ pub(crate) async fn create_goal(
     let b = body(&bytes)?;
     done(async {
         let s = scope(&p, true)?;
-        let data = create_schema(Some(&b)).map_err(|i| zod(&i))?;
+        let mut data = create_schema(Some(&b)).map_err(|i| zod(&i))?;
         let at = now_iso();
         let mut texts = vec![data["request"].clone(), data["outcome"].clone()];
         texts.extend(
@@ -1004,6 +974,8 @@ pub(crate) async fn create_goal(
             .into_iter()
             .map(|text| json!({ "text": text, "origin": "form", "at": at }))
             .collect();
+        no_templates(&data)?;
+        let attachment_source = resolve_goal_attachments(&state, &p, &s, &mut data).await?;
         no_templates(&data)?;
         let mut tx = begin(&state, &s).await?;
         let created: Option<String> = sqlx::query_scalar(
@@ -1060,7 +1032,8 @@ pub(crate) async fn create_goal(
             tx.commit().await?;
             return Ok(goal);
         };
-        let mut level = 1;
+        let mut level = data["attachments"].as_array().into_iter().flatten()
+            .filter_map(|file| file["protectionLevel"].as_i64()).max().unwrap_or(1);
         if let Some(task) = data["taskId"].as_str() {
             let found: Option<i32> = sqlx::query_scalar(
                 "SELECT 1 FROM tasks WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid FOR SHARE",
@@ -1084,6 +1057,12 @@ pub(crate) async fn create_goal(
         let mut labels = vec![];
         for sid in sources {
             let source = session(&mut tx, &s, sid).await?;
+            if let Some((attachment_session, context)) = &attachment_source
+                && sid == attachment_session
+                && source.get("context").filter(|value| !value.is_null()).unwrap_or(&json!({})) != context
+            {
+                return Err(fail("conflict", "Attachment source changed while saving the goal"));
+            }
             if Some(sid) == plan
                 && !source
                     .get("metadata")
@@ -1117,6 +1096,75 @@ pub(crate) async fn create_goal(
     .await)
 }
 
+async fn resolve_goal_attachments(
+    state: &AppState,
+    principal: &Principal,
+    scope: &Scope,
+    data: &mut Value,
+) -> R<Option<(String, Value)>> {
+    let source_id = data["sourceSessionId"].as_str().map(str::to_owned);
+    let Some(files) = data["attachments"]
+        .as_array_mut()
+        .filter(|files| !files.is_empty())
+    else {
+        return Ok(None);
+    };
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| internal("missing native database"))?;
+    let (fs, snapshot) = if let Some(id) = source_id {
+        let source = super::sessions::find_any(&native.db, &id)
+            .await
+            .map_err(|error| internal(&error.to_string()))?
+            .filter(|s| {
+                s.user_id() == scope.user
+                    && s.workspace_id() == Some(&scope.ws)
+                    && s.kind() == Some("chat")
+                    && s.group_channel_id().is_none()
+            })
+            .ok_or_else(|| fail("not_found", "Attachment source is unavailable"))?;
+        let fs = super::sessions::files::session_fs(state, principal, &source, &[])
+            .await
+            .map_err(|_| {
+                fail(
+                    "scope_unavailable",
+                    "Attachment source is outside approved workspace directories",
+                )
+            })?;
+        (fs, Some((id, source.context())))
+    } else {
+        let paths = super::workspace::config_paths(native)
+            .await
+            .map_err(|error| internal(&error.to_string()))?;
+        let root = crate::repo_graph::personal_files_root(
+            &native.db,
+            &paths,
+            &scope.user,
+            Some(&scope.ws),
+        )
+        .await
+        .map_err(|error| internal(&error.to_string()))?;
+        (
+            octipus_tools::workspace_fs::WorkspaceFs::with_root(&root, &[]),
+            None,
+        )
+    };
+    for file in files {
+        let path = file["path"]
+            .as_str()
+            .and_then(|path| fs.resolve(path).ok())
+            .ok_or_else(|| {
+                fail(
+                    "scope_unavailable",
+                    "Attachment is outside approved workspace directories",
+                )
+            })?;
+        file["path"] = json!(path);
+    }
+    Ok(snapshot)
+}
+
 /// `GET /companion/goals/{id}`: the goal and its links.
 pub(crate) async fn read_goal(
     State(state): State<Arc<AppState>>,
@@ -1144,7 +1192,7 @@ pub(crate) async fn read_goal(
     )
 }
 
-/// `PATCH /companion/goals/{id}` (`update` without completion evidence).
+/// `PATCH /companion/goals/{id}`: update a goal and verify completion evidence.
 pub(crate) async fn update_goal(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -1211,6 +1259,10 @@ pub(crate) async fn update_goal(
         {
             return Err(fail("conflict", "Goal state transition is not allowed"));
         }
+        let evidence = data.get("evidence").and_then(Value::as_array);
+        if let Some(evidence) = evidence {
+            validate_completion(&mut tx, &s, &g, evidence).await?;
+        }
         let deps = data.get("dependencies").and_then(Value::as_array).map(|d| {
             let mut seen = HashSet::new();
             Value::Array(d.iter().filter(|x| seen.insert(x.to_string())).cloned().collect())
@@ -1220,6 +1272,8 @@ pub(crate) async fn update_goal(
             "UPDATE companion_goals g SET state = coalesce($4, g.state), priority = coalesce($5, g.priority),
                dependencies = coalesce($6::jsonb, g.dependencies),
                token_budget = CASE WHEN $7 THEN $8 ELSE g.token_budget END,
+               completion_evidence = coalesce($9::jsonb, g.completion_evidence),
+               completed_at = CASE WHEN $9::jsonb IS NULL THEN g.completed_at ELSE now() END,
                revision = g.revision + 1, updated_at = now()
              WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid
              RETURNING to_jsonb(g)::text",
@@ -1232,6 +1286,7 @@ pub(crate) async fn update_goal(
         .bind(deps)
         .bind(data.get("tokenBudget").is_some())
         .bind(data.get("tokenBudget").and_then(Value::as_i64))
+        .bind(data.get("evidence").map(Value::to_string))
         .fetch_one(&mut *tx)
         .await?;
         let updated = row(&t)?;
@@ -1255,6 +1310,79 @@ pub(crate) async fn update_goal(
         Ok(updated)
     }
     .await)
+}
+
+async fn validate_completion(
+    tx: &mut Tx<'_>,
+    scope: &Scope,
+    goal: &Value,
+    evidence: &[Value],
+) -> R<()> {
+    let criteria = goal["acceptanceCriteria"].as_array().map_or(0, Vec::len);
+    let indices: HashSet<u64> = evidence
+        .iter()
+        .filter_map(|item| item["criterionIndex"].as_u64())
+        .collect();
+    if indices.len() != evidence.len()
+        || indices.len() != criteria
+        || indices.iter().any(|index| *index >= criteria as u64)
+    {
+        return Err(fail(
+            "invalid_evidence",
+            "Every acceptance criterion requires its own evidence reference",
+        ));
+    }
+    let id = st(goal, "id");
+    let referenced: Vec<&str> = evidence.iter().map(|item| st(item, "evidenceId")).collect();
+    let valid: HashSet<String> = sqlx::query_scalar(
+        "SELECT DISTINCT e.id::text FROM verification_evidence e
+         JOIN sessions s ON s.id = e.session_id
+         JOIN companion_session_links l ON l.session_id = s.id AND l.goal_id = $1::uuid
+           AND l.active AND (l.pipeline_id IS NULL OR l.pipeline_id = e.pipeline_id)
+         WHERE s.user_id = $2::uuid AND s.workspace_id = $3::uuid AND s.kind = 'chat'
+           AND s.group_channel_id IS NULL AND e.id::text = ANY($4::text[]) AND e.passed
+           AND (e.pipeline_id IS NULL OR e.node_id IS NOT NULL
+             OR e.kind NOT IN ('qa_verdict', 'audit_coverage', 'side_effect')
+             OR length(e.detail->>'checkScope') > 0)
+           AND NOT EXISTS (
+             SELECT 1 FROM verification_evidence newer WHERE newer.session_id = e.session_id
+               AND newer.pipeline_id IS NOT DISTINCT FROM e.pipeline_id AND newer.kind = e.kind
+               AND newer.stage IS NOT DISTINCT FROM e.stage AND newer.node_id IS NOT DISTINCT FROM e.node_id
+               AND newer.detail->>'checkScope' IS NOT DISTINCT FROM e.detail->>'checkScope'
+               AND newer.detail->>'command' IS NOT DISTINCT FROM e.detail->>'command'
+               AND (newer.created_at > e.created_at OR (newer.created_at = e.created_at AND NOT newer.passed))
+           )",
+    )
+    .bind(id).bind(&scope.user).bind(&scope.ws).bind(&referenced)
+    .fetch_all(&mut **tx).await?.into_iter().collect();
+    if referenced
+        .iter()
+        .any(|reference| !valid.contains(*reference))
+    {
+        return Err(fail(
+            "invalid_evidence",
+            "Completion evidence must be current, pass and belong to a linked execution",
+        ));
+    }
+    let conflict: Option<String> = sqlx::query_scalar(
+        "SELECT CASE WHEN EXISTS (
+           SELECT 1 FROM companion_session_links l JOIN pipelines p ON p.session_id = l.session_id
+             AND (l.pipeline_id IS NULL OR l.pipeline_id = p.id)
+           WHERE l.goal_id = $1::uuid AND l.active AND l.ownership = 'owner' AND p.status <> 'completed'
+         ) THEN 'An owned pipeline has not completed' WHEN EXISTS (
+           SELECT 1 FROM companion_actions WHERE goal_id = $1::uuid AND status IN ('queued', 'running', 'unknown')
+         ) THEN 'An owned session action is still pending or has an unknown outcome' WHEN EXISTS (
+           SELECT 1 FROM agents a JOIN companion_session_links l ON l.session_id = a.session_id
+           WHERE l.goal_id = $1::uuid AND l.active AND l.ownership = 'owner'
+             AND a.user_id::text = $2 AND a.workspace_id = $3::uuid AND a.status = 'running'
+         ) THEN 'An owned session still has running work' END",
+    )
+    .bind(id).bind(&scope.user).bind(&scope.ws)
+    .fetch_one(&mut **tx).await?;
+    if let Some(conflict) = conflict {
+        return Err(fail("conflict", &conflict));
+    }
+    Ok(())
 }
 
 /// `canTransitionCompanionGoal`.
@@ -1447,17 +1575,22 @@ pub(crate) async fn authorize(
     check_id(&id)?;
     let b = body(&bytes)?;
     let expected = revision(&b, "expectedRevision")?;
-    member(&b, "profile")?;
+    let profile = member(&b, "profile")?;
     done(
         async {
             let s = scope(&p, true)?;
+            let policy = if profile.is_null() {
+                None
+            } else {
+                Some(execution_policy(&state, &s, profile).await?)
+            };
             let mut tx = begin(&state, &s).await?;
             let g = goal(&mut tx, &s, &id, true).await?;
             if terminal(&g) || int_of(&g, "revision") != expected {
                 return Err(fail("conflict", "Goal changed or has ended"));
             }
             let t: String = sqlx::query_scalar(
-            "UPDATE companion_goals g SET execution_policy = NULL, revision = $4, updated_at = now()
+            "UPDATE companion_goals g SET execution_policy = $5::jsonb, revision = $4, updated_at = now()
              WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid
              RETURNING to_jsonb(g)::text",
         )
@@ -1465,6 +1598,7 @@ pub(crate) async fn authorize(
         .bind(&s.user)
         .bind(&s.ws)
         .bind(expected + 1)
+        .bind(policy.map(|policy| policy.to_string()))
         .fetch_one(&mut *tx)
         .await?;
             tx.commit().await?;
@@ -1472,6 +1606,46 @@ pub(crate) async fn authorize(
         }
         .await,
     )
+}
+
+async fn execution_policy(state: &AppState, scope: &Scope, profile: &Value) -> R<Value> {
+    if !super::pipelines::profile_valid(profile) {
+        return Err(fail("invalid_input", "Invalid run permission profile"));
+    }
+    if profile["executionScope"] != "run" {
+        return Err(fail(
+            "conflict",
+            "Companion delegation uses repository run scope",
+        ));
+    }
+    no_templates(profile)?;
+    let fs = owner_files(state, scope).await?;
+    let resolve = |path: &Value| {
+        path.as_str()
+            .and_then(|path| fs.resolve(path).ok())
+            .map(Value::String)
+            .ok_or_else(|| {
+                fail(
+                    "scope_unavailable",
+                    "Repository is outside approved workspace directories",
+                )
+            })
+    };
+    let mut profile = super::pipelines::complete_profile(profile);
+    profile["repoPath"] = resolve(&profile["repoPath"])?;
+    let repos: R<Vec<Value>> = profile["repoPaths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(resolve)
+        .collect();
+    profile["repoPaths"] = json!(repos?);
+    no_templates(&profile)?;
+    Ok(json!({
+        "profile": profile,
+        "approvedBy": scope.user,
+        "approvedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    }))
 }
 
 /// `POST /companion/goals/{id}/incident-decision` (`reopenIncident`): the
@@ -1796,9 +1970,8 @@ pub(crate) async fn inspect_session(
     .await)
 }
 
-/// `POST /companion/goals/{id}/sessions` (`startSession` by the owner, no
-/// project path): a new pinned chat owned by the goal and its queued
-/// `start_session` action, which Node's dispatcher picks up.
+/// `POST /companion/goals/{id}/sessions`: a new pinned chat and its queued
+/// `start_session` action.
 pub(crate) async fn start_session(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -1811,6 +1984,16 @@ pub(crate) async fn start_session(
         let s = scope(&p, true)?;
         let data = start_schema(Some(&b)).map_err(|i| zod(&i))?;
         no_templates(&data)?;
+        let project_path = match data.get("projectPath").and_then(Value::as_str) {
+            Some(path) => {
+                let fs = owner_files(&state, &s).await?;
+                let resolved = fs.resolve(path).map_err(|_| {
+                    fail("scope_unavailable", "Project directory is outside approved workspace directories")
+                })?;
+                Some(Value::String(resolved))
+            }
+            None => None,
+        };
         let mut tx = begin(&state, &s).await?;
         goal(&mut tx, &s, &id, true).await?;
         let g = protect(&mut tx, &s, &id).await?;
@@ -1835,8 +2018,7 @@ pub(crate) async fn start_session(
                 .and_then(|c| serde_json::from_str(&c).ok())
                 .unwrap_or(Value::Null);
             if st(&action, "kind") != "start_session"
-                // `context.projectPath !== undefined`: a stored `null` differs too.
-                || context.get("projectPath").is_some()
+                || context.get("projectPath") != project_path.as_ref()
                 || context.get("companionMaintenance").is_some_and(js::truthy)
             {
                 return Err(fail(
@@ -1862,7 +2044,11 @@ pub(crate) async fn start_session(
         }
         let labels = merged(&labels).to_string();
         let gid = st(&g, "id");
-        let context = json!({ "companion": { "goalId": gid, "sourceFiles": g["attachments"] } });
+        let mut context = json!({ "companion": { "goalId": gid, "sourceFiles": g["attachments"] } });
+        if let Some(project_path) = project_path {
+            context["projectPath"] = project_path;
+            context["devMode"] = json!(true);
+        }
         let sid: String = sqlx::query_scalar(
             "INSERT INTO sessions (user_id, workspace_id, title, channel_type, channel_id, pinned,
                protection_level, flow_label, context)
@@ -1916,6 +2102,35 @@ pub(crate) async fn start_session(
         row(&t)
     }
     .await)
+}
+
+async fn owner_files(
+    state: &AppState,
+    scope: &Scope,
+) -> R<octipus_tools::workspace_fs::WorkspaceFs> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| internal("missing native database"))?;
+    let paths = super::workspace::config_paths(native)
+        .await
+        .map_err(|error| internal(&error.to_string()))?;
+    let root =
+        crate::repo_graph::personal_files_root(&native.db, &paths, &scope.user, Some(&scope.ws))
+            .await
+            .map_err(|error| internal(&error.to_string()))?;
+    let mut additional = paths.additional;
+    additional.push("/tmp/assistant-".into());
+    additional.push(
+        std::env::temp_dir()
+            .join("assistant-")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    Ok(octipus_tools::workspace_fs::WorkspaceFs::with_root(
+        &root,
+        &additional,
+    ))
 }
 
 /// `POST /companion/goals/{id}/messages` (`queueMessage` by the owner): a
@@ -2167,8 +2382,7 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// `POST /companion/goals/{id}/control` with `state: 'active'` (resume); a
-/// pause is Node's (see module docs).
+/// `POST /companion/goals/{id}/control`: resume or stop an owned session.
 pub(crate) async fn control(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -2212,21 +2426,57 @@ pub(crate) async fn control(
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        if to == "paused" {
+            pause_owned_session(&state, &s, &session_id).await?;
+        }
         Ok(json!({ "sessionId": session_id, "state": to }))
     }
     .await)
+}
+
+async fn pause_owned_session(state: &AppState, scope: &Scope, session: &str) -> R<()> {
+    let db = state.db().map_err(|error| internal(&error.to_string()))?;
+    if let Some(manager) = crate::agent_host::live_manager(state) {
+        let _ = manager.stop_session(session, Some(&scope.user));
+    }
+    let runs: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM pipelines WHERE session_id = $1::uuid
+           AND user_id = $2::uuid AND workspace_id = $3::uuid
+           AND status IN ('running', 'awaiting_approval')",
+    )
+    .bind(session)
+    .bind(&scope.user)
+    .bind(&scope.ws)
+    .fetch_all(db)
+    .await?;
+    let actor = octipus_agent::pipeline_walk::StopActor {
+        user_id: scope.user.clone(),
+        event: "companion_pause".into(),
+    };
+    for run in runs {
+        octipus_agent::pipeline_walk::stop_pipeline(db, &run, Some(&actor), || {})
+            .await
+            .map_err(|error| internal(&error.to_string()))?;
+    }
+    state
+        .approvals
+        .expire_session(
+            state,
+            &scope.user,
+            session,
+            "The owner paused this session.",
+        )
+        .await
+        .map_err(|error| internal(&error.to_string()))?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn handover_keeps_node_owned_side_effects_and_native_empty_values() {
-        // No connection is opened: these cases must decide before database I/O.
-        let db = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgres://localhost/unused")
-            .unwrap();
+    #[test]
+    fn handover_keeps_node_owned_side_effects_and_native_empty_values() {
         let mut headers = HeaderMap::new();
         headers.insert("content-type", "application/json".parse().unwrap());
         let cases = [
@@ -2258,20 +2508,20 @@ mod tests {
                 Method::PUT,
                 "/settings",
                 json!({"settings":{"timezone":"utc"}}),
-                true,
+                false,
             ),
             (
                 Method::PUT,
                 "/settings",
                 json!({"settings":{"timezone":"+01:00"}}),
-                true,
+                false,
             ),
             (Method::POST, "/goals", json!({"attachments":[]}), false),
-            (Method::POST, "/goals", json!({"attachments":[{}]}), true),
+            (Method::POST, "/goals", json!({"attachments":[{}]}), false),
             (Method::POST, "/goals", json!({"attachments":null}), false),
             (Method::PATCH, "/goals/id", json!({"priority":1}), false),
-            (Method::PATCH, "/goals/id", json!({"evidence":null}), true),
-            (Method::PATCH, "/goals/id", json!({"evidence":[]}), true),
+            (Method::PATCH, "/goals/id", json!({"evidence":null}), false),
+            (Method::PATCH, "/goals/id", json!({"evidence":[]}), false),
             (
                 Method::PUT,
                 "/goals/id/authorization",
@@ -2282,26 +2532,26 @@ mod tests {
                 Method::PUT,
                 "/goals/id/authorization",
                 json!({"profile":{}}),
-                true,
+                false,
             ),
             (Method::POST, "/goals/id/sessions", json!({}), false),
             (
                 Method::POST,
                 "/goals/id/sessions",
                 json!({"projectPath":null}),
-                true,
+                false,
             ),
             (
                 Method::POST,
                 "/goals/id/sessions",
                 json!({"projectPath":""}),
-                true,
+                false,
             ),
             (
                 Method::POST,
                 "/goals/id/control",
                 json!({"state":"paused"}),
-                true,
+                false,
             ),
             (
                 Method::POST,
@@ -2318,16 +2568,15 @@ mod tests {
         ];
         for (method, rest, body, expected) in cases {
             assert_eq!(
-                to_node(&db, &method, rest, &headers, body.to_string().as_bytes()).await,
+                to_node(&method, rest, &headers, body.to_string().as_bytes()),
                 expected,
                 "{method} {rest}: {body}"
             );
         }
-        assert!(to_node(&db, &Method::GET, "/goals/%61", &headers, b"").await);
-        assert!(!to_node(&db, &Method::GET, "/goals/id", &headers, b"not json").await);
-        assert!(to_node(&db, &Method::POST, "/goals", &HeaderMap::new(), b"{}").await);
-        assert!(to_node(&db, &Method::POST, "/goals", &headers, b"{").await);
-        db.close().await;
+        assert!(to_node(&Method::GET, "/goals/%61", &headers, b""));
+        assert!(!to_node(&Method::GET, "/goals/id", &headers, b"not json"));
+        assert!(to_node(&Method::POST, "/goals", &HeaderMap::new(), b"{}"));
+        assert!(to_node(&Method::POST, "/goals", &headers, b"{"));
     }
 
     #[test]

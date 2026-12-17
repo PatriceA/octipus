@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::{Gateway, Outbound, USER_CHANGED_CLOSE_CODE};
-use crate::{AppState, RouteKind, proxy_fallback};
+use crate::{AppState, RouteKind};
 
 /// The query parameter `name` of `uri`'s query, URL-decoded.
 fn query_param(query: Option<&str>, name: &str) -> Option<String> {
@@ -24,22 +24,30 @@ fn query_param(query: Option<&str>, name: &str) -> Option<String> {
         .find_map(|(k, v)| (k == name).then_some(v))
 }
 
-/// Take the upgrade out of `req`, or give the request back.
-async fn upgrade(
-    state: &Arc<AppState>,
-    req: Request,
-) -> Result<(WebSocketUpgrade, axum::http::request::Parts, Arc<Gateway>), Request> {
-    let Some(gw) = state.gateway.get().cloned() else {
-        return Err(req);
+fn missing_socket() -> Response {
+    crate::pipeline::json_response(
+        axum::http::StatusCode::NOT_FOUND,
+        &json!({"error":"Not found"}),
+    )
+}
+
+async fn socket_host(state: &AppState, req: Request) -> (Option<bool>, Request) {
+    let Some(native) = state.native.as_ref() else {
+        let config = crate::pipeline::settings::Settings::resolve(&[], state.env());
+        let artifact = crate::pipeline::on_artifact_host(state.env(), &config, &req);
+        return (Some(artifact), req);
     };
-    if gw.backend.hand_to_node().await {
-        return Err(req);
-    }
-    let (mut parts, body) = req.into_parts();
-    match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-        Ok(up) => Ok((up, parts, gw)),
-        Err(_) => Err(Request::from_parts(parts, body)),
-    }
+    let settings = tokio::time::timeout(
+        crate::routes::health::PROBE_TIMEOUT,
+        native.settings().current(),
+    )
+    .await
+    .ok()
+    .flatten();
+    let artifact = settings
+        .as_ref()
+        .map(|settings| crate::pipeline::on_artifact_host(native.settings().env(), settings, &req));
+    (artifact, req)
 }
 
 /// Writes what the gateway sends; returns after a close went out or the
@@ -72,9 +80,19 @@ async fn write(
 
 /// `GET /gateway`.
 pub(crate) async fn gateway_socket(State(state): State<Arc<AppState>>, req: Request) -> Response {
-    let (up, parts, gw) = match upgrade(&state, req).await {
-        Ok(v) => v,
-        Err(req) => return proxy_fallback(State(state), req).await,
+    let Some(gw) = state.gateway.get().cloned() else {
+        return missing_socket();
+    };
+    let (artifact_viewer_only, req) = socket_host(&state, req).await;
+    let (mut parts, _) = req.into_parts();
+    let Ok(up) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
+        return missing_socket();
+    };
+    let Some(artifact_viewer_only) = artifact_viewer_only else {
+        return crate::pipeline::json_response(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"error":"Request context unavailable"}),
+        );
     };
     let peer = parts
         .extensions
@@ -86,17 +104,22 @@ pub(crate) async fn gateway_socket(State(state): State<Arc<AppState>>, req: Requ
         Some(max) => up.max_message_size(max).max_frame_size(max),
         None => up,
     };
-    let mut res = up.on_upgrade(move |socket| run_gateway(gw, socket, ip, workspace));
+    let mut res =
+        up.on_upgrade(move |socket| run_gateway(gw, socket, ip, workspace, artifact_viewer_only));
     res.extensions_mut().insert(RouteKind::Native);
     res
 }
 
-async fn run_gateway(gw: Arc<Gateway>, socket: WebSocket, ip: String, workspace: Option<String>) {
+async fn run_gateway(
+    gw: Arc<Gateway>,
+    socket: WebSocket,
+    ip: String,
+    workspace: Option<String>,
+    artifact_viewer_only: bool,
+) {
     let (mut sink, mut stream) = socket.split();
     let (tx, rx) = unbounded_channel();
-    // ponytail: the artifact host is Node's (`hand_to_node`), so a socket
-    // here is never artifact-viewer-only.
-    let Some(id) = gw.open(tx.clone(), &ip, workspace, false) else {
+    let Some(id) = gw.open(tx.clone(), &ip, workspace, artifact_viewer_only) else {
         let _ = sink
             .send(Message::Close(Some(CloseFrame {
                 code: 4003,
@@ -160,7 +183,7 @@ static BRIDGE_SOCKETS: AtomicU64 = AtomicU64::new(1);
 /// missing settings snapshot hands it to Node.
 pub(crate) async fn bridge_socket(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let Some(gw) = state.gateway.get().cloned() else {
-        return proxy_fallback(State(state), req).await;
+        return missing_socket();
     };
     if let Some(native) = state.native.as_ref() {
         let settings = tokio::time::timeout(
@@ -185,9 +208,9 @@ pub(crate) async fn bridge_socket(State(state): State<Arc<AppState>>, req: Reque
             );
         }
     }
-    let (mut parts, body) = req.into_parts();
+    let (mut parts, _) = req.into_parts();
     let Ok(up) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
-        return proxy_fallback(State(state), Request::from_parts(parts, body)).await;
+        return missing_socket();
     };
     let token = query_param(parts.uri.query(), "token");
     let bridge = Arc::clone(&state.bridge);

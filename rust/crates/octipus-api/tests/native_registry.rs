@@ -167,11 +167,22 @@ async fn registered_routes_handle_missing_settings_snapshot() {
             && r.group
                 .is_some_and(|group| group.starts_with("health:") || group == "metrics")
             && octipus_api::pipeline::guards::is_public_path(r.path);
-        let want = if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
+        let socket = matches!(
+            r.path,
+            "/gateway"
+                | "/ws/browser-bridge"
+                | "/federation"
+                | "/voice"
+                | "/voice/media/{provider}"
+        );
+        let want = if socket {
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{r:?}");
+            None
+        } else if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
             assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
             None
         } else if public_probe {
-            let status = if r.path == "/api/health/ready" {
+            let status = if r.path.trim_end_matches('/') == "/api/health/ready" {
                 StatusCode::SERVICE_UNAVAILABLE
             } else if r.group == Some("metrics") {
                 // No snapshot and no `PUBLIC_URL` to verify the host against:
@@ -262,7 +273,16 @@ async fn undeclared_method_on_native_path_is_proxied() {
             // Every `/api` or `/v1` preflight is native, mounted or not (D14).
             let preflight =
                 method == "OPTIONS" && (r.path.starts_with("/api/") || r.path.starts_with("/v1/"));
-            let expected = if plugin || health_or_metrics || preflight {
+            let socket_head = method == "HEAD"
+                && matches!(
+                    r.path,
+                    "/gateway"
+                        | "/ws/browser-bridge"
+                        | "/federation"
+                        | "/voice"
+                        | "/voice/media/{provider}"
+                );
+            let expected = if plugin || health_or_metrics || preflight || socket_head {
                 None // no `Proxied`/`Static` mark: answered by a native route
             } else {
                 Some(&RouteKind::Proxied)

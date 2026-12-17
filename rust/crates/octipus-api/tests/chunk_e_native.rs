@@ -41,7 +41,10 @@ async fn node_stub(hits: Arc<AtomicUsize>) -> String {
 async fn serve(pool: &PgPool, upstream: &str) -> String {
     let state = AppState::new(None, &upstream.parse().unwrap(), None)
         .unwrap()
-        .with_native(Native::new(pool.clone(), Env::new()));
+        .with_native(Native::new(
+            pool.clone(),
+            Env::from([("MODULES_ENABLED".to_owned(), "recall".to_owned())]),
+        ));
     let app = router(Arc::new(state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -225,5 +228,103 @@ async fn chunk_e_routes_stay_native() {
     search_backups_and_logs(&base).await;
 
     assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
+
+    let offline = serve(&pool, "http://127.0.0.1:1").await;
+    search_backups_and_logs(&offline).await;
+    let (status, digest) = call(&offline, "GET", "/api/digest/away", None).await;
+    assert_eq!(status, StatusCode::OK, "{digest}");
+    assert_eq!(digest["tasks"][0]["title"], "From mail");
+    let (status, heartbeat) = call(&offline, "GET", "/api/heartbeat/me", None).await;
+    assert_eq!(status, StatusCode::OK, "{heartbeat}");
+    assert_eq!(heartbeat["enabled"], true);
+    context_hook_measurements(&pool, &offline).await;
+    remote_space_permissions(&offline).await;
     drop(pg);
+}
+
+#[allow(clippy::similar_names)]
+async fn context_hook_measurements(pool: &PgPool, offline: &str) {
+    sqlx::query(
+        "INSERT INTO context_turns (user_id, session_id, event, hooks, knowledge_tool_calls,
+          used_items, outcome, finished_at)
+         VALUES ($1::uuid, 's', 'turn_start', $2::jsonb, 1, 1, 'success', now()),
+                ($1::uuid, 's', 'turn_start', '[]', NULL, NULL, 'cancelled', now())",
+    )
+    .bind(ALICE)
+    .bind(
+        json!([{
+            "hook": "Knowledge recall", "id": "builtin:knowledge-recall", "kind": "recall",
+            "status": "injected", "latencyMs": 17, "tokens": 31,
+            "items": [{"title": "Notes", "score": 0.6, "qualifiedBy": ["similarity"]}],
+        }])
+        .to_string(),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let (status, stats) = call(offline, "GET", "/api/context-hooks/stats?days=500", None).await;
+    assert_eq!(status, StatusCode::OK, "{stats}");
+    assert_eq!(stats["days"], 90);
+    assert_eq!(stats["unanswered"], 1);
+    assert_eq!(stats["used"], json!({ "n": 1, "of": 1 }));
+    assert_eq!(stats["searchedAfterInjection"], json!({ "n": 1, "of": 1 }));
+    assert_eq!(stats["byEvent"][0]["turns"], 1);
+    assert_eq!(stats["byHook"][0]["avgTopScore"], 0.6);
+    for path in ["/api/context-hooks/eval", "/api/context-hooks/eval/sweep"] {
+        let (status, response) = call(
+            offline,
+            "POST",
+            path,
+            Some(json!({"cases": [{"question": "Recall the meeting"}]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {response}");
+        assert_eq!(response["capability"], "embedding");
+        let (status, _) = call(offline, "POST", path, Some(json!({"cases": []}))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+    }
+}
+
+async fn remote_space_permissions(offline: &str) {
+    let foreign = "/api/remote-spaces/22222222-2222-4222-8222-222222222222";
+    for path in [
+        format!("{foreign}/tasks?status=open"),
+        format!("{foreign}/notes/33333333-3333-4333-8333-333333333333"),
+        format!("{foreign}/files/nested/readme.txt"),
+    ] {
+        let (status, body) = call(offline, "GET", &path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+        assert_eq!(body["code"], "not_found");
+    }
+    let body = Some(json!({"title":"Unowned space"}));
+    let (status, response) = call(offline, "POST", &format!("{foreign}/tasks"), body).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    assert_eq!(response["code"], "not_found");
+
+    let link = format!(
+        "https://peer.example/install/join/{}#octipus=abcdefghijklmnopqrstuvwxyz",
+        "a".repeat(64)
+    );
+    let (status, preview) = call(
+        offline,
+        "POST",
+        "/api/remote-spaces/join",
+        Some(json!({"link":link})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["visiting"], false);
+    assert_eq!(
+        preview["preview"]["hostUrl"],
+        "wss://peer.example/install/federation"
+    );
+    let (status, refusal) = call(
+        offline,
+        "POST",
+        "/api/remote-spaces/join",
+        Some(json!({"link":link,"confirm":true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refusal}");
+    assert_eq!(refusal["code"], "federation_off");
 }

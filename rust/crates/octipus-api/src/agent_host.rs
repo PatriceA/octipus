@@ -70,7 +70,7 @@ pub(crate) struct AgentSettings {
     lite_max_iterations: usize,
     pub(crate) max_iterations: usize,
     pub(crate) context_window: usize,
-    token_budget: u64,
+    pub(crate) token_budget: u64,
     root: String,
     pub(crate) modules_on: Vec<String>,
 }
@@ -461,6 +461,7 @@ fn attached_block(fs: &octipus_tools::workspace_fs::WorkspaceFs, f: &Value) -> S
 // ponytail: no session override (`/model`, Node's memory), no warm-model
 // keep, no reasoner/no-tools swap (`validateRootModel`); add them with the
 // gateway cutover (c9764a53) that owns `/model`.
+#[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)] // the turn's plan, as the factory reads it
 async fn root_setup(
     state: Arc<AppState>,
@@ -471,6 +472,9 @@ async fn root_setup(
     lane: &'static str,
     files: Vec<Value>,
     message: String,
+    remote: Option<crate::federation::remote_spaces::agent::RoomRef>,
+    email: bool,
+    group: bool,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
@@ -498,37 +502,69 @@ async fn root_setup(
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
         local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?
     };
+    if email {
+        if row.provider == "cli" {
+            return Err("A turn that came in by email needs an API or local model".into());
+        }
+        octipus_tools::flow_guard::observe(&db, &session_id, "email-channel", "inbound", None)
+            .await;
+    }
+    if group && row.provider == "cli" {
+        return Err("A public group turn needs an API or local model".into());
+    }
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
     let client = KeyedProvider::new(&state, row.clone());
     let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
-    let extra_context = attached_files_context(&root, &files);
-    let caller = crate::swarm_host::Caller {
-        state: Arc::downgrade(&state),
-        db: db.clone(),
-        user_id: user.clone(),
-        session_id: session_id.clone(),
-        workspace_id: workspace.clone(),
-        parent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
-        original_request: message,
+    let extra_context = if let Some(room) = &remote {
+        crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
+    } else {
+        attached_files_context(&root, &files)
     };
-    let executor = tools(
-        &state,
-        crate::turn_tools::Turn {
-            agent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
+    let executor = if group {
+        None
+    } else if let Some(room) = remote {
+        Some(crate::federation::remote_spaces::agent::executor(
+            state.clone(),
+            user,
+            session_id,
+            room,
+        ))
+    } else {
+        let caller = crate::swarm_host::Caller {
+            state: Arc::downgrade(&state),
+            db: db.clone(),
             user_id: user.clone(),
             session_id: session_id.clone(),
             workspace_id: workspace.clone(),
-            role: "general".into(),
-            root: true,
-            topic: Some(lane.into()),
-            model_name: Some(row.name.clone()),
-            funding: Some("own".into()),
-            trigger: "user".into(),
-        },
-    )
-    .await;
-    let executor = Some(crate::swarm_host::executor(executor, caller));
+            parent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
+            original_request: message,
+        };
+        let executor = crate::turn_tools::executor_with_mode(
+            &state,
+            crate::turn_tools::Turn {
+                agent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
+                user_id: user,
+                session_id,
+                workspace_id: workspace,
+                role: "general".into(),
+                root: true,
+                topic: Some(lane.into()),
+                model_name: Some(row.name.clone()),
+                funding: Some("own".into()),
+                trigger: "user".into(),
+            },
+            email,
+        )
+        .await
+        .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))
+        .ok();
+        Some(if email {
+            executor.unwrap_or_else(|| Arc::new(|_, _| None))
+        } else {
+            crate::swarm_host::executor(executor, caller)
+        })
+    };
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -933,13 +969,41 @@ impl AgentHost {
             let (state, db) = (weak.upgrade(), pool.clone());
             let user = plan.user_id.to_owned();
             let session_id = plan.session.id.clone();
-            let files = plan.attached_files.to_vec();
+            let remote = crate::federation::remote_spaces::agent::reference(&plan.session.context);
+            let email = plan.channel == Some("email");
+            let group = plan.group_context.is_some();
+            let files = if !email && !group && matches!(remote, Ok(None)) {
+                plan.attached_files.to_vec()
+            } else {
+                Vec::new()
+            };
             let workspace = plan.session.workspace_id.clone();
             let lane = select_lane(plan.message, plan.classification);
             let message = plan.message.to_owned();
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
-                root_setup(state, db, user, session_id, workspace, lane, files, message).await
+                root_setup(
+                    state, db, user, session_id, workspace, lane, files, message, remote?, email,
+                    group,
+                )
+                .await
+            })
+        })
+        .with_additional_tools(|plan| {
+            let remote = plan
+                .session
+                .context
+                .get("remoteRoom")
+                .is_some_and(|r| !r.is_null());
+            let user = plan.user_id.to_owned();
+            let session = plan.session.id.clone();
+            let workspace = plan.session.workspace_id.clone();
+            Box::pin(async move {
+                if remote {
+                    crate::federation::remote_spaces::agent::specs()
+                } else {
+                    crate::turn_tools::mcp_specs(user, session, workspace).await
+                }
             })
         });
         Arc::new(Self {
@@ -991,13 +1055,14 @@ impl AgentHost {
     ///
     /// # Errors
     /// The concurrency cap, or a provider that cannot be built.
+    #[allow(clippy::too_many_lines)]
     pub(crate) async fn spawn_worker(&self, spec: WorkerSpec) -> Result<Arc<AgentHandle>, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
         let s = AgentSettings::read(&state).await;
         let client = KeyedProvider::new(&state, spec.row.clone());
         let caps = capabilities(&state, &self.db).await;
         let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
-        let specs: Vec<_> = worker_global_tools(&caps)
+        let mut specs: Vec<_> = worker_global_tools(&caps)
             .iter()
             .map(octipus_agent::service::compose::CatalogTool::spec)
             .collect();
@@ -1045,6 +1110,14 @@ impl AgentHost {
             },
         )
         .await;
+        specs.extend(
+            crate::turn_tools::mcp_specs(
+                spec.user_id.clone(),
+                spec.session_id.clone(),
+                spec.workspace_id.clone(),
+            )
+            .await,
+        );
         let tools = executed_tools(&specs, executor.as_ref());
         let usage = UsageContext {
             user_id: spec.user_id,

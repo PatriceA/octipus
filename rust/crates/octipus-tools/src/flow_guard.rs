@@ -231,6 +231,7 @@ pub fn classify(tool_id: &str, action: &str, args: Option<&Map<String, Value>>) 
             }
             Contract { taints, egress: W }
         }
+        "email-channel" => contract(&["suspicious"], None),
         "email-processor" => contract(&["private", "suspicious"], None),
         "mail" => match action {
             "read" => contract(&["private", "suspicious"], None),

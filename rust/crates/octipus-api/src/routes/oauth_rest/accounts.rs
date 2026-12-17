@@ -693,12 +693,16 @@ impl Accounts {
             for e in &doomed {
                 if provider == "google"
                     && let Ok(Some(token)) = get_by_id(&self.db, &self.keys, user, &e.id).await
-                {
-                    let url = format!("{}?token={token}", self.ep.google_revoke);
-                    if let Err(err) = self.http.post(url).timeout(TIMEOUT).send().await {
-                        tracing::warn!(user, provider, err = %err, "OAuth: could not revoke the token with the provider; deleting it locally");
+                    && let Err(err) = self
+                        .http
+                        .post(&self.ep.google_revoke)
+                        .query(&[("token", token)])
+                        .timeout(TIMEOUT)
+                        .send()
+                        .await
+                    {
+                        tracing::warn!(user, provider, err = %err.without_url(), "OAuth: could not revoke the token with the provider; deleting it locally");
                     }
-                }
                 deactivate(&self.db, user, &e.id).await?;
             }
             let rest: Vec<Entry> = all.iter().filter(|e| !gone(e)).cloned().collect();
@@ -775,21 +779,9 @@ pub(crate) fn accounts_changed(user: &str, provider: &str) {
     crate::routes::calendar::forget(user, provider);
 }
 
-/// `forgetMailIndex(user, provider)`: best effort, the index sweep retries.
-pub(crate) async fn forget_mail_index(db: &PgPool, user: &str, provider: &str) {
-    for table in ["email_index", "email_index_state"] {
-        if let Err(err) = sqlx::query(AssertSqlSafe(format!(
-            "DELETE FROM {table} WHERE user_id::text = $1 AND provider = $2"
-        )))
-        .bind(user)
-        .bind(provider)
-        .execute(db)
-        .await
-        {
-            tracing::warn!(user, provider, %err, "Mail index not deleted; the next index sweep deletes it");
-            return;
-        }
-    }
+/// `forgetMailIndex(user, provider)`: clear stored rows and the index open cooldown.
+async fn forget_mail_index(db: &PgPool, user: &str, provider: &str) {
+    crate::routes::email::forget_mail_index(db, user, Some(provider)).await;
 }
 
 /// `moveDefaultData` + `moveDefaultAccountData`, in one transaction.

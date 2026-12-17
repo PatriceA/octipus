@@ -2,6 +2,9 @@
 //! src/core/onboarding/state.ts: the caller's saved progress in
 //! `users.preferences.onboarding` and the standing-instructions note.
 
+#[path = "onboarding_state.rs"]
+pub(super) mod summary;
+
 use std::sync::Arc;
 
 use axum::Extension;
@@ -53,6 +56,8 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         group: Some("onboarding"),
     };
     vec![
+        (r("GET", "/api/onboarding"), get(summary::read)),
+        (r("GET", "/api/onboarding/"), get(summary::read)),
         (r("GET", "/api/onboarding/progress"), get(progress)),
         (r("PUT", "/api/onboarding/progress"), put(write_progress)),
         (

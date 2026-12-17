@@ -6,8 +6,8 @@
 //! `set` ([`Ctx::update`], [`Ctx::store`]).
 //!
 //! The two probes that run programs in a runtime (`checkEnvironmentReadiness`
-//! and the maintenance write probe) are in [`probe`]. Node keeps
-//! ([`to_node`]) only bodies that are not plain JSON of the route's shape.
+//! and the maintenance write probe) are in [`probe`]. Bodies are checked
+//! against the route schemas (`TypeBox`: extra members allowed), else 422.
 
 use std::collections::HashSet;
 use std::io;
@@ -18,11 +18,11 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::StatusCode;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::settings::{ADMIN_REQUIRED, Ctx, body, ctx, json_body};
+use super::settings::{ADMIN_REQUIRED, Ctx, body, ctx};
 
 #[path = "settings_probe.rs"]
 pub(crate) mod probe;
@@ -41,47 +41,11 @@ const COMPANION_REFUSED: &str = "Choose valid existing directories and runtime o
 const COMPANION_UNAVAILABLE: &str =
     "Maintenance runtime is unavailable; check saved scope and host prerequisites";
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// Whether Node answers this request (`segments`: the path after
-/// `/api/settings`, split). Anything that is not one of the twelve routes
-/// with a body of its shape goes to Node.
-pub(crate) fn to_node(
-    method: &Method,
-    segments: &[&str],
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    let object = || matches!(json_body(headers, body), Some(Value::Object(_)));
-    let path_body = |nullable: bool| match json_body(headers, body) {
-        Some(Value::Object(b)) => {
-            b.len() == 1
-                && match b.get("path") {
-                    Some(Value::String(_)) => true,
-                    Some(Value::Null) => nullable,
-                    _ => false,
-                }
-        }
-        _ => false,
-    };
-    match (method.as_str(), segments) {
-        ("GET", ["execution-environments" | "companion-maintenance" | "cli-tools"])
-        | ("DELETE", ["execution-environments" | "cli-tools", _])
-        | ("POST", ["companion-maintenance", "test"]) => false,
-        ("PUT", ["execution-environments", _] | ["companion-maintenance"]) => !object(),
-        ("PUT", ["cli-tools-kubeconfig"]) => !path_body(true),
-        ("PUT", ["cli-tools", _]) => !path_body(false),
-        ("POST", ["execution-environments", _, "test"]) => !matches!(
-            json_body(headers, body),
-            Some(Value::Object(b)) if b.iter().all(|(k, v)| {
-                k == "command" && v.as_str().is_some_and(|c| c.encode_utf16().count() <= 4000)
-            })
-        ),
-        _ => true,
-    }
-}
-
 // ── guards ───────────────────────────────────────────────────────────────
+
+fn invalid() -> Failure {
+    Failure::Validation("body".into())
+}
 
 fn forbidden() -> Reply {
     Reply::status(StatusCode::FORBIDDEN, json!({ "error": ADMIN_REQUIRED }))
@@ -588,6 +552,13 @@ pub(crate) async fn test_environment(
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let mut input = body(&bytes)?;
+    // `{ command: t.Optional(t.String({ maxLength: 4000 })) }`.
+    if input
+        .get("command")
+        .is_some_and(|c| c.as_str().is_none_or(|c| c.encode_utf16().count() > 4000))
+    {
+        return Err(invalid());
+    }
     let Some(user) = admin(&p, Some(SCOPE_ADMIN)) else {
         return Ok(forbidden());
     };
@@ -787,6 +758,10 @@ pub(crate) async fn put_kubeconfig(
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body(&bytes)?;
+    // `{ path: t.Union([t.String(), t.Null()]) }`.
+    if !matches!(b.get("path"), Some(Value::String(_) | Value::Null)) {
+        return Err(invalid());
+    }
     let Some(user) = admin(&p, None) else {
         return Ok(forbidden());
     };
@@ -859,10 +834,13 @@ pub(crate) async fn put_cli_tool(
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body(&bytes)?;
+    // `{ path: t.String() }`.
+    let Some(path) = b.get("path").and_then(Value::as_str) else {
+        return Err(invalid());
+    };
     let Some(user) = admin(&p, None) else {
         return Ok(forbidden());
     };
-    let path = b.get("path").and_then(Value::as_str).unwrap_or_default();
     let (tool_name, path, resolved) = match inspect_cli_runtime(path) {
         Ok(t) => t,
         Err(e) => return Ok(bad_request(e)),

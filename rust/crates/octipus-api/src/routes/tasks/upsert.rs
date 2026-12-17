@@ -24,12 +24,9 @@
 //! In a space the note links are the space's (`sameScope`), after the
 //! role's `can('write')`.
 //!
-//! Node keeps ([`super::to_node`]): turning on the agent of a role that is
-//! not built in (plugin roles live in Node's registry), a status change of
-//! a to-do made from a note line while an embedding model is configured
-//! ([`super::note_lines`]); and in a space ([`super::node_scope`]) a link
-//! that makes a new note (a space note save), and the status of a note
-//! line's to-do while the space's live notes are Node's.
+//! Node keeps in a space ([`super::node_scope`]) a link that makes a new
+//! note (a space note save), and the status of a note line's to-do while
+//! the space's live notes are Node's.
 
 use std::sync::Arc;
 
@@ -38,7 +35,6 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::Utc;
-use octipus_agent::prompt::BUILTIN_ROLES;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -970,8 +966,8 @@ fn scoped(user: &crate::pipeline::User, required: &str) -> bool {
 /// (`ensureRoleHeartbeatHook`), off disables every hook of the role
 /// (`disableRoleHeartbeatHook`). Node reloads its hook cache after an on;
 /// a heartbeat hook is read fresh from its table when the tick fires, so a
-/// row written here runs the same. A role that is not built in is Node's
-/// ([`super::to_node`]).
+/// row written here runs the same. A role must be in the role registry
+/// (`ROLE_CONFIGS`: built in, or an operator role that loaded).
 pub(crate) async fn role_agents(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -1009,12 +1005,6 @@ pub(crate) async fn role_agents(
         }
         return Ok(Reply::ok(json!({ "role": role, "enabled": false })));
     }
-    if !BUILTIN_ROLES.contains(&role) {
-        // The hand-over sends every other role to Node; nothing reaches here.
-        return Err(Failure::internal(
-            "a role that is not built in reached the front",
-        ));
-    }
     // `Some(None)`: the agent works its tasks itself; `None`: left as it is.
     let template = match template_ref {
         None => None,
@@ -1030,6 +1020,14 @@ pub(crate) async fn role_agents(
         },
     };
     let turned_on = async {
+        // `ROLE_CONFIGS`: the built-in roles and the operator roles loaded.
+        let known = super::super::roles::registry(db)
+            .await?
+            .into_iter()
+            .any(|e| e.loaded() && e.role == role);
+        if !known {
+            return Err(Failure::internal(format!("Unknown role \"{role}\"")));
+        }
         let hook = ensure_role_hook(db, &user.id, role).await?;
         if let Some(t) = &template {
             set_role_template(db, &user.id, role, t.as_deref()).await?;

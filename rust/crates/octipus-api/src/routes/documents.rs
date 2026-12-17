@@ -5,9 +5,8 @@
 //! (src/core/documents/queue.ts): enqueue, drop and the queue's status.
 //!
 //! The processor that drains the queue (OCR, office formats, categorising,
-//! summary, indexing: src/core/documents/processor.ts) is not in this
-//! module; queued rows wait in `background_jobs` for it, as they do across a
-//! Node restart.
+//! summary, indexing: src/core/documents/processor.ts) is
+//! [`super::documents_worker`]; an enqueue wakes it.
 
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
@@ -175,15 +174,18 @@ pub(crate) async fn drop_queued(db: &PgPool, document_id: &str) -> Result<bool, 
     Ok(n > 0)
 }
 
-/// `DocumentQueue.getStatus()`: the depth across every process; nothing
-/// runs a document in this process.
+/// `DocumentQueue.getStatus()`: the depth across every process and this
+/// process's worker ([`super::documents_worker`]).
 async fn queue_status(db: &PgPool) -> Result<Value, Failure> {
     let queued: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM background_jobs WHERE kind = 'document' AND status = 'queued'",
     )
     .fetch_one(db)
     .await?;
-    Ok(json!({ "queueLength": queued, "isProcessing": false }))
+    Ok(match super::documents_worker::current() {
+        Some(id) => json!({ "queueLength": queued, "isProcessing": true, "currentDocumentId": id }),
+        None => json!({ "queueLength": queued, "isProcessing": false }),
+    })
 }
 
 // ── settings and paths ───────────────────────────────────────────────────
@@ -349,6 +351,7 @@ pub(crate) async fn ingest(
             json!({ "id": id, "filename": original, "status": "failed", "error": reason }),
         ));
     }
+    super::documents_worker::kick();
     tracing::info!(document_id = id, "Document enqueued");
     Ok(Ok(
         json!({ "id": id, "filename": original, "status": "queued" }),

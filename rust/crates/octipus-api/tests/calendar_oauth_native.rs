@@ -13,7 +13,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
-use octipus_api::{AppState, router};
+use octipus_api::{AppState, native_route_table, router};
 use octipus_core::config::Env;
 use octipus_security::tokens::session_cache_key;
 use serde_json::{Value, json};
@@ -21,6 +21,41 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 
 const USER: &str = "44444444-4444-4444-8444-444444444444";
+
+#[test]
+fn email_mail_calendar_and_oauth_mounts_match_contract() {
+    let contract: Value =
+        serde_json::from_str(include_str!("../../../../contract/openapi.json")).unwrap();
+    let group = |path: &str| {
+        [
+            ("/api/email/", "email"),
+            ("/api/mail/", "mail"),
+            ("/api/calendar/", "calendar"),
+            ("/api/auth/oauth/", "auth"),
+        ]
+        .into_iter()
+        .find_map(|(prefix, tag)| path.starts_with(prefix).then_some(tag))
+    };
+    let mut expected = Vec::new();
+    for (path, operations) in contract["paths"].as_object().unwrap() {
+        let Some(tag) = group(path) else { continue };
+        for (method, operation) in operations.as_object().unwrap() {
+            if operation.get("operationId").is_some() {
+                assert_eq!(operation["tags"], json!([tag]), "{method} {path}");
+                expected.push((method.to_ascii_uppercase(), path.as_str(), Some(tag)));
+            }
+        }
+    }
+    let mut mounted: Vec<_> = native_route_table()
+        .into_iter()
+        .filter(|r| group(r.path).is_some())
+        .map(|r| (r.method.to_owned(), r.path, r.group))
+        .collect();
+    expected.sort_unstable();
+    mounted.sort_unstable();
+    assert_eq!(expected.len(), 73);
+    assert_eq!(mounted, expected);
+}
 
 async fn seed(pool: &PgPool) {
     sqlx::query("INSERT INTO users (id, username, is_admin, preferences) VALUES ($1::uuid, 'cal-qa', false, $2::jsonb)")
@@ -51,6 +86,19 @@ async fn seed(pool: &PgPool) {
         .execute(pool)
         .await
         .unwrap();
+    sqlx::query("INSERT INTO users (id, username) VALUES ('49494949-4949-4949-8949-494949494949', 'cal-other')")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO email_index_state (user_id, provider)
+         VALUES ($1::uuid, 'microsoft'), ($1::uuid, 'google'),
+                ('49494949-4949-4949-8949-494949494949', 'microsoft')",
+    )
+    .bind(USER)
+    .execute(pool)
+    .await
+    .unwrap();
     // Two Microsoft accounts with stored addresses: no token is decrypted on these paths.
     for (name, account, default, age) in [
         ("oauth_microsoft", "a@x.org", true, "2 days"),
@@ -179,6 +227,18 @@ async fn calendar_and_oauth_accounts_answer_without_node() {
         b["accounts"][0],
         json!({ "account": "b@x.org", "isDefault": true })
     );
+    let index_states: Vec<(bool, String)> = sqlx::query_as(
+        "SELECT user_id = $1::uuid, provider FROM email_index_state ORDER BY provider",
+    )
+    .bind(USER)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        index_states,
+        [(true, "google".into()), (false, "microsoft".into())]
+    );
+
     // The default's data moved: triage keys swapped, calendar choices rekeyed.
     let keys: Vec<(String, String)> =
         sqlx::query_as("SELECT message_id, provider FROM email_triage_labels ORDER BY message_id")
@@ -193,8 +253,9 @@ async fn calendar_and_oauth_accounts_answer_without_node() {
         ]
     );
     let visible: String = sqlx::query_scalar::<_, String>(
-        "SELECT (preferences -> 'calendar' -> 'visible')::text FROM users",
+        "SELECT (preferences -> 'calendar' -> 'visible')::text FROM users WHERE id = $1::uuid",
     )
+    .bind(USER)
     .fetch_one(&pool)
     .await
     .unwrap();

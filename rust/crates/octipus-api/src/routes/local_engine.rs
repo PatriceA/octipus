@@ -135,6 +135,22 @@ impl EngineRows for PgEngineRows {
 type Engine = (Arc<LocalEngine>, Arc<Installer<PgEngineRows>>);
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
+static SUPERVISOR: OnceLock<Arc<LocalEngine>> = OnceLock::new();
+
+/// One process shared by embedding requests, health checks and the installer.
+pub(crate) fn supervisor() -> Result<&'static Arc<LocalEngine>, Failure> {
+    if let Some(engine) = SUPERVISOR.get() {
+        return Ok(engine);
+    }
+    let paths = EnginePaths::from_env().map_err(Failure::internal)?;
+    Ok(SUPERVISOR.get_or_init(|| LocalEngine::new(paths, Some(Duration::from_mins(30)))))
+}
+
+pub(crate) async fn stop() {
+    if let Some(engine) = SUPERVISOR.get() {
+        engine.stop().await;
+    }
+}
 
 /// The process's engine supervisor and install job (Node's module state).
 // ponytail: `localEngine.idleStopMinutes` read as its default 30; read the
@@ -143,8 +159,7 @@ pub(crate) fn engine(db: &PgPool) -> Result<&'static Engine, Failure> {
     if let Some(e) = ENGINE.get() {
         return Ok(e);
     }
-    let paths = EnginePaths::from_env().map_err(Failure::internal)?;
-    let engine = LocalEngine::new(paths, Some(Duration::from_mins(30)));
+    let engine = Arc::clone(supervisor()?);
     let installer = Installer::new(
         Arc::clone(&engine),
         Arc::new(PgEngineRows::new(db.clone())),

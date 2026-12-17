@@ -762,7 +762,7 @@ async fn seed_daily_briefing(db: &PgPool, user: &str) -> Result<(), Failure> {
 }
 
 /// `dailyBriefingPrompt()`.
-fn daily_briefing_prompt() -> String {
+pub(crate) fn daily_briefing_prompt() -> String {
     [
         "Prepare my daily briefing for today. Use only what tools actually return; skip any section whose integration is not connected, and say so in one line instead of inventing content.",
         "",

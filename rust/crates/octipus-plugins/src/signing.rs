@@ -578,6 +578,13 @@ pub fn verify_content_hash(content_hash: &str, sig: &SignatureFile, public_key: 
     verify_raw(public_key, &package_message(content_hash), sig)
 }
 
+/// Verify an Ed25519 signature over a skill bundle's canonical content hash.
+#[must_use]
+pub fn verify_skill_bundle(content_hash: &str, sig: &SignatureFile, public_key: &[u8; 32]) -> bool {
+    let message = format!("octipus-skill-bundle-signature/v1\n{content_hash}");
+    verify_raw(public_key, message.as_bytes(), sig)
+}
+
 /// Whether `sig` is a valid registry index signature over `index_bytes` by `public_key`.
 #[must_use]
 pub fn verify_registry_index(

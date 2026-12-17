@@ -1620,6 +1620,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hashify"
+version = "0.2.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd1246c0e5493286aeb2dde35b1f4eb9c4ce00e628641210a5e553fc001a1f26"
+dependencies = [
+ "indexmap",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "hashlink"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2350,6 +2362,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mail-parser"
+version = "0.11.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ec00bda90c6e645a54506c630c2820cd6b1890cfd2b0a169b50f74b2b8c7c86"
+dependencies = [
+ "encoding_rs",
+ "hashify",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2700,6 +2722,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "calamine",
  "chrono",
  "futures-util",
  "hmac 0.12.1",
@@ -2708,6 +2731,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "ipnet",
+ "mail-parser",
  "markup5ever_rcdom",
  "octipus-agent",
  "octipus-artifacts",
@@ -2722,6 +2746,7 @@ dependencies = [
  "octipus-security",
  "octipus-tools",
  "prometheus",
+ "quick-xml 0.41.0",
  "regex",
  "regress",
  "reqwest 0.12.28",
@@ -2740,14 +2765,17 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite 0.28.0",
+ "tokio-util",
  "tower",
  "tower-http",
  "tracing",
+ "unicode-normalization",
  "url",
  "uuid",
  "webpki-roots",
  "whoami",
  "yaml-rust2",
+ "zip",
 ]
 
 [[package]]

@@ -86,21 +86,60 @@ async fn call(
 
 #[tokio::test]
 async fn chunk_b_groups_answer_without_node() {
-    // DELETE /api/local-engine removes files under OCTIPUS_MODELS_DIR: only
-    // with a throwaway directory named by the runner.
-    let models_dir = std::env::var_os("OCTIPUS_MODELS_DIR").map(std::path::PathBuf::from);
+    // The local-engine routes resolve their directory from this process's
+    // environment. Set it in an isolated child so the runtime only sees a
+    // directory owned by this test, even when the parent has a configured engine.
+    const CHILD: &str = "OCTIPUS_N1_B_LOCAL_ENGINE_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let engine_dir = tempfile::tempdir().unwrap();
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "chunk_b_groups_answer_without_node",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("OCTIPUS_MODELS_DIR", engine_dir.path())
+            .kill_on_drop(true)
+            .status()
+            .await
+            .unwrap();
+        engine_dir.close().unwrap();
+        assert!(status.success(), "isolated models test exited {status}");
+        return;
+    }
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool, ADMIN, "chunkb-admin", true).await;
     seed(&pool, MEMBER, "chunkb-member", false).await;
     let app = router(Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
-            .with_native(Native::new(pool.clone(), Env::default())),
+            .with_native(Native::new(
+                pool.clone(),
+                [("OLLAMA_URL".to_owned(), "http://127.0.0.1:1".to_owned())].into(),
+            )),
     ));
     let g = |p: &'static str, t| {
         let app = app.clone();
         async move { call(&app, Method::GET, p, t, None).await }
     };
+
+    let (s, member_setup) = g("/api/onboarding", M).await;
+    assert_eq!(s, StatusCode::OK, "{member_setup}");
+    assert_eq!(member_setup["models"]["names"], json!([]));
+    assert_eq!(member_setup["models"]["byTopic"], json!({}));
+    assert_eq!(member_setup["cliTools"], json!([]));
+    assert_eq!(member_setup["workspaceRoot"], Value::Null);
+    assert!(member_setup.get("localEmbedding").is_none());
+    assert_eq!(member_setup["workspaces"].as_array().unwrap().len(), 1);
+    let (s, admin_setup) = g("/api/onboarding/", A).await;
+    assert_eq!(s, StatusCode::OK, "{admin_setup}");
+    assert_eq!(admin_setup["isAdmin"], true);
+    assert_eq!(admin_setup["cliTools"].as_array().unwrap().len(), 8);
+    assert_ne!(
+        admin_setup["workspaces"][0]["id"],
+        member_setup["workspaces"][0]["id"]
+    );
 
     // ── modules ──
     let (s, b) = g("/api/modules", M).await;
@@ -268,20 +307,16 @@ async fn chunk_b_groups_answer_without_node() {
             .iter()
             .any(|m| m["default"] == json!(true))
     );
-    if models_dir.is_some() {
-        sqlx::query("INSERT INTO model_config (name, provider, model_id) VALUES ('local x', 'local-engine', 'x')")
-            .execute(&pool).await.unwrap();
-        let (s, b) = call(&app, Method::DELETE, "/api/local-engine", A, None).await;
-        assert_eq!(
-            (s, b),
-            (
-                StatusCode::OK,
-                json!({"ok": true, "removedRows": ["local x"]})
-            )
-        );
-    } else {
-        eprintln!("OCTIPUS_MODELS_DIR unset: DELETE /api/local-engine not exercised");
-    }
+    sqlx::query("INSERT INTO model_config (name, provider, model_id) VALUES ('local x', 'local-engine', 'x')")
+        .execute(&pool).await.unwrap();
+    let (s, b) = call(&app, Method::DELETE, "/api/local-engine", A, None).await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::OK,
+            json!({"ok": true, "removedRows": ["local x"]})
+        )
+    );
     let (s, b) = call(
         &app,
         Method::POST,
@@ -381,8 +416,587 @@ async fn chunk_b_groups_answer_without_node() {
     assert_eq!(s, StatusCode::OK, "{b}");
     assert!(b["providers"].is_array());
 
+    for path in ["/api/health/detailed/", "/api/health/models/"] {
+        assert_eq!(g(path, None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(
+            call(&app, Method::HEAD, path, A, None).await.0,
+            StatusCode::OK,
+            "{path}"
+        );
+    }
+    let (s, b) = g("/api/health/detailed/", M).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["status"], "ok");
+    assert!(b.get("health").is_none());
+    assert_eq!(g("/api/health/models/", M).await.0, StatusCode::FORBIDDEN);
+    assert!(g("/api/health/models/", A).await.1["providers"].is_array());
+    for path in ["/api/health/live/", "/api/health/ready/"] {
+        assert_eq!(g(path, None).await.0, StatusCode::OK, "{path}");
+    }
+    for path in [
+        "/api/health/database/",
+        "/api/health/storage/",
+        "/api/health/time/",
+        "/api/health/browser-bridge/",
+    ] {
+        assert_eq!(g(path, None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(g(path, M).await.0, StatusCode::OK, "{path}");
+    }
+    assert_eq!(g("/api/health/features/", M).await.0, StatusCode::FORBIDDEN);
+
     drop(pg);
-    if let Some(d) = models_dir {
-        let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn group_b_contract_operations_have_native_mounts() {
+    let contract: Value =
+        serde_json::from_str(include_str!("../../../../contract/openapi.json")).unwrap();
+    let routes = octipus_api::native_route_table();
+    let mut scoped = 0;
+    for (path, operations) in contract["paths"].as_object().unwrap() {
+        for (method, op) in operations.as_object().unwrap() {
+            let group = op["tags"].get(0).and_then(Value::as_str);
+            if !matches!(
+                group,
+                Some("models" | "capabilities" | "local-engine" | "modules" | "onboarding")
+            ) && !matches!(path.as_str(), "/api/health/detailed" | "/api/health/models")
+            {
+                continue;
+            }
+            scoped += 1;
+            assert!(
+                routes
+                    .iter()
+                    .any(|r| r.method.eq_ignore_ascii_case(method) && r.path == path),
+                "{method} {path}"
+            );
+        }
+    }
+    assert_eq!(scoped, 52);
+}
+
+/// N1 wave 2 (b2): the rest of `models`, `/api/me/models` and `/v1/models`,
+/// still with the Node reference unreachable.
+#[tokio::test]
+async fn chunk_b2_models_answer_without_node() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool, ADMIN, "chunkb-admin", true).await;
+    seed(&pool, MEMBER, "chunkb-member", false).await;
+    let env: Env = [(
+        "MASTER_KEY".to_owned(),
+        "test-only-master-key-0123456789abcdef".to_owned(),
+    )]
+    .into();
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env)),
+    ));
+    let g = |p: String, t| {
+        let app = app.clone();
+        async move { call(&app, Method::GET, &p, t, None).await }
+    };
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata) VALUES
+           ('m2', 'gemini', 'gemini-2.5-pro', 'https://x.example', '{\"capabilities\":{\"embeddings\":true}}'),
+           ('off', 'openai', 'gpt-x', NULL, '{}')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE model_config SET is_enabled = false WHERE name = 'off'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // ── list / one / v1 ──
+    let (s, b) = g("/api/models".into(), M).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let m2 = b["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "m2")
+        .unwrap()
+        .clone();
+    assert!(m2.get("endpoint").is_none(), "{m2}");
+    assert_eq!(m2["providerControls"]["cachedContent"], true);
+    let (s, b) = g("/api/models".into(), A).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["models"].as_array().unwrap().len(), 2, "{b}");
+    assert_eq!(b["models"][0]["endpoint"], "https://x.example", "{b}");
+    let (s, b) = g("/api/models/m2".into(), M).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(b.get("endpoint").is_none());
+    assert_eq!(b["capabilities"]["embeddings"], true, "{b}");
+    assert_eq!(b["capabilities"]["systemRole"], false);
+    let (_, b) = g("/api/models/m2".into(), A).await;
+    assert_eq!(b["endpoint"], "https://x.example");
+    assert!(b["createdAt"].as_str().unwrap().ends_with('Z'), "{b}");
+    assert_eq!(
+        g("/api/models/off".into(), M).await.1,
+        json!({"error": "Model not found"})
+    );
+    assert_eq!(g("/api/models/off".into(), A).await.1["isEnabled"], false);
+    let (s, b) = g("/v1/models".into(), M).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let ids: Vec<&str> = b["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["octipus/agent", "m2"]);
+    let (s, b) = g("/v1/models".into(), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "{b}");
+
+    // ── CLI quota ──
+    assert_eq!(
+        g("/api/models/cli/quota".into(), M).await.0,
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("INSERT INTO kv_store (key, value) VALUES ('quota:claude-code', '{\"exhausted\":true,\"exhaustedAt\":\"x\",\"resetsAt\":\"2026-12-17T10:00:00.000Z\"}')")
+        .execute(&pool).await.unwrap();
+    let (s, b) = g("/api/models/cli/quota".into(), A).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["quotas"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        b["quotas"][0],
+        json!({"provider":"claude-code","hasQuota":false,"exhausted":true,"resetsAt":"2026-12-17T10:00:00.000Z"})
+    );
+    assert_eq!(
+        b["quotas"][1],
+        json!({"provider":"antigravity","hasQuota":true,"exhausted":false})
+    );
+    let (_, b) = g("/api/models/cli/quota/codex-cli/history?days=2".into(), A).await;
+    assert_eq!(b["provider"], "codex-cli");
+    assert_eq!(b["history"].as_array().unwrap().len(), 2, "{b}");
+    assert_eq!(b["history"][0]["requestCount"], 0);
+    let (_, b) = g("/api/models/cli/quota/codex-cli/history?days=x".into(), A).await;
+    assert_eq!(b["history"], json!([]));
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/models/cli/quota/claude-code/clear",
+        A,
+        None,
+    )
+    .await;
+    assert_eq!((s, b), (StatusCode::OK, json!({"success": true})));
+    let (_, b) = g("/api/models/cli/quota".into(), A).await;
+    assert_eq!(b["quotas"][0]["hasQuota"], true);
+
+    // ── catalog, install job, billing ──
+    let (s, b) = call(
+        &app,
+        Method::PUT,
+        "/api/models/providers/openai/catalog",
+        A,
+        Some(json!({"models": [{"id": "gpt-x"}]})),
+    )
+    .await;
+    assert_eq!((s, b), (StatusCode::OK, json!({"success": true})));
+    let stored: String =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'models.catalog.openai'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(stored.contains("gpt-x"), "{stored}");
+    assert_eq!(
+        g("/api/models/install/nope".into(), M).await,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error": "Install job not found"})
+        )
+    );
+    assert_eq!(
+        g(
+            "/api/models/billing/report?provider=openai&start=a&end=b".into(),
+            M
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        g(
+            "/api/models/billing/report?provider=openai&start=a&end=b".into(),
+            A
+        )
+        .await,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Choose a valid billing interval of at most 31 days."})
+        )
+    );
+    if std::env::var_os("OPENAI_ADMIN_KEY").is_none() {
+        assert_eq!(
+            g(
+                "/api/models/billing/report?provider=openai&start=2026-12-01&end=2026-12-02".into(),
+                A
+            )
+            .await,
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Configure OPENAI_ADMIN_KEY or the openai_admin_key system vault entry to read organization billing."})
+            )
+        );
+    }
+
+    let input = json!({"name":"lane-write", "provider":"openai", "modelId":"gpt-4o-mini", "maxTokens":1024, "topics":["everyday"]});
+    assert_eq!(
+        call(&app, Method::POST, "/api/models", M, Some(input.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (s, b) = call(&app, Method::POST, "/api/models", A, Some(input.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["defaultMaxTokens"], 1024);
+    assert_eq!(b["topics"], json!([]));
+    let (s, b) = call(&app, Method::POST, "/api/models", A, Some(input)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert_eq!(
+        b["error"],
+        "A model with name \"lane-write\" already exists"
+    );
+    let (s, b) = call(
+        &app,
+        Method::PATCH,
+        "/api/models/lane-write",
+        A,
+        Some(json!({"isEnabled": false, "supportsVision": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["isEnabled"], false);
+    assert_eq!(b["capabilities"]["media"], false);
+    let (s, b) = call(
+        &app,
+        Method::PATCH,
+        "/api/models/lane-write",
+        A,
+        Some(json!({"maxTokens":512})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert_eq!(b["error"], "defaultMaxTokens must not exceed maxTokens.");
+
+    // ── provider listings (nothing configured, no network needed) ──
+    assert_eq!(
+        g("/api/models/providers/ollama/models".into(), M).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/models/custom/discover-models",
+        A,
+        Some(json!({"provider": "custom-openai"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::OK,
+            json!({"configured": false, "error": "Endpoint URL is required", "models": []})
+        )
+    );
+    let (_, b) = call(
+        &app,
+        Method::POST,
+        "/api/models/custom/discover-models",
+        A,
+        Some(json!({"endpoint": "https://x.example/", "apiKeyRef": "nope"})),
+    )
+    .await;
+    assert_eq!(b["configured"], false, "{b}");
+    assert!(
+        b["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Could not resolve API key (apiKeyRef='nope')")
+    );
+    let (_, b) = call(
+        &app,
+        Method::POST,
+        "/api/models/custom/discover-models",
+        A,
+        Some(json!({"endpoint": "http://127.0.0.1:1"})),
+    )
+    .await;
+    assert!(
+        b["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Failed to reach endpoint: "),
+        "{b}"
+    );
+    if std::env::var_os("OPENROUTER_API_KEY").is_none() {
+        let (_, b) = g("/api/models/providers/openrouter/search?q=x".into(), A).await;
+        assert_eq!(b["configured"], false, "{b}");
+    }
+
+    // ── /api/me/models ──
+    assert_eq!(
+        g("/api/me/models".into(), None).await,
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "Authentication required"})
+        )
+    );
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/me/models",
+        M,
+        Some(json!({"slug": "Bad", "provider": "openai", "modelId": "gpt-4o", "key": "k", "x": 1})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": "slug: slug must be 1–40 characters of a-z, 0-9 and -; body: Unrecognized key: \"x\""})
+        )
+    );
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/me/models",
+        M,
+        Some(json!({"slug": "mine", "provider": "openai", "modelId": "gpt-4o", "key": "sk-1", "topics": ["coding"], "label": "Mine"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let name = format!("u/{MEMBER}/mine");
+    assert_eq!(
+        b["model"],
+        json!({"name": name, "slug": "mine", "provider": "openai", "modelId": "gpt-4o",
+               "label": "Mine", "endpoint": null, "isEnabled": true, "hasKey": true,
+               "contextWindow": 128_000, "maxTokens": 16_384, "topics": ["build"]})
+    );
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/me/models",
+        M,
+        Some(json!({"slug": "mine", "provider": "openai", "modelId": "gpt-4o", "key": "sk-1"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "You already have a model named \"mine\""})
+        )
+    );
+    let admin_path = format!("/api/models/u%2F{MEMBER}%2Fmine");
+    let (s, b) = call(
+        &app,
+        Method::PATCH,
+        &admin_path,
+        A,
+        Some(json!({"isEnabled": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+    assert_eq!(
+        b["error"],
+        "This is a personal model; only its owner manages it (Settings → My models)"
+    );
+    assert_eq!(g(admin_path, A).await.1, json!({"error":"Model not found"}));
+    let (s, b) = call(
+        &app,
+        Method::PATCH,
+        "/api/me/models/mine",
+        M,
+        Some(json!({"label": "", "maxTokens": 4096, "key": "sk-2"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["model"]["label"], Value::Null);
+    assert_eq!(b["model"]["maxTokens"], 4096);
+    let keys: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM vault WHERE name = $1 AND is_active AND user_id = $2",
+    )
+    .bind(format!("model-key:{name}"))
+    .bind(MEMBER)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(keys, 1);
+    let (_, b) = g("/api/me/models".into(), M).await;
+    assert_eq!(b["models"].as_array().unwrap().len(), 1, "{b}");
+    assert_eq!(
+        b["topics"],
+        json!(["build", "everyday", "verify", "research"])
+    );
+    assert_eq!(
+        call(&app, Method::DELETE, "/api/me/models/mine", A, None).await,
+        (StatusCode::NOT_FOUND, json!({"error": "Model not found"}))
+    );
+    assert_eq!(
+        call(&app, Method::DELETE, "/api/me/models/mine", M, None).await,
+        (StatusCode::OK, json!({"deleted": true}))
+    );
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'personal_model_changed'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 3);
+
+    drop(pg);
+}
+
+#[tokio::test]
+async fn model_install_and_probes_use_rust_and_scope_jobs() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool, ADMIN, "chunkb-admin", true).await;
+    seed(&pool, MEMBER, "chunkb-member", false).await;
+
+    let provider = Router::new()
+        .route(
+            "/api/tags",
+            axum::routing::get(|| async {
+                axum::Json(json!({"models":[{"name":"qwen3.5:0.8b"}]}))
+            }),
+        )
+        .route(
+            "/api/show",
+            axum::routing::post(|| async {
+                axum::Json(json!({"capabilities":["completion","tools"]}))
+            }),
+        )
+        .route(
+            "/api/chat",
+            axum::routing::post(|| async { axum::Json(json!({"message":{"content":"ok"}})) }),
+        )
+        .route(
+            "/api/pull",
+            axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+                assert_eq!(body["name"], "qwen3.5:0.8b");
+                assert_eq!(body["stream"], true);
+                "{\"status\":\"pulling\",\"total\":10,\"completed\":5}\n{\"status\":\"success\"}\n"
+            }),
+        );
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(socket, provider).await.unwrap() });
+    let _stop = test_support::AbortOnDrop(server.abort_handle());
+    let env = [
+        ("OLLAMA_URL".to_owned(), url),
+        ("LITELLM_URL".to_owned(), "http://127.0.0.1:1".to_owned()),
+    ]
+    .into();
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env)),
+    ));
+
+    let install = "/api/models/install";
+    let body = json!({"id":"qwen3.5:0.8b","bindTopics":["chat"]});
+    let (status, _) = call(&app, Method::POST, install, M, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, reply) = call(&app, Method::POST, install, A, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let job = format!("{install}/{}", reply["jobId"].as_str().unwrap());
+    assert_eq!(
+        call(&app, Method::GET, &job, M, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let (s, snapshot) = call(&app, Method::GET, &job, A, None).await;
+            assert_eq!(s, StatusCode::OK, "{snapshot}");
+            if !matches!(snapshot["status"].as_str(), Some("pulling" | "registering")) {
+                break snapshot;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("install job timed out");
+    assert_eq!(finished["status"], "done", "{finished}");
+    assert_eq!(finished["percent"], 100);
+    let default: bool =
+        sqlx::query_scalar("SELECT is_default FROM model_config WHERE name = 'qwen3.5:0.8b'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(default);
+
+    let (status, reply) = call(
+        &app,
+        Method::GET,
+        "/api/models/providers/ollama/available",
+        A,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["models"][0]["id"], "qwen3.5:0.8b", "{reply}");
+    assert_eq!(reply["models"][0]["supportsTools"], true);
+    let (_, reply) = call(
+        &app,
+        Method::GET,
+        "/api/models/providers/ollama/known",
+        A,
+        None,
+    )
+    .await;
+    assert_eq!(reply, json!({"models":["qwen3.5:0.8b"]}));
+
+    let (status, reply) = call(
+        &app,
+        Method::POST,
+        "/api/models/test",
+        A,
+        Some(json!({"provider":"ollama","modelId":"qwen3.5:0.8b"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(
+        reply,
+        json!({"success":true,"message":"Model responded: \"ok\""})
+    );
+
+    let (status, reply) = call(
+        &app,
+        Method::POST,
+        "/api/models/missing/check-capabilities",
+        A,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{reply}");
+    assert_eq!(
+        call(&app, Method::POST, "/api/models/recommend", M, None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&app, Method::GET, "/api/models/cli/status", M, None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    drop(pg);
+}
+
+mod test_support {
+    pub(super) struct AbortOnDrop(pub(super) tokio::task::AbortHandle);
+
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
     }
 }

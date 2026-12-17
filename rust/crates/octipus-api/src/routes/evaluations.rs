@@ -2,23 +2,28 @@
 //! conformance and eval runs (`evaluationRepository`), and the fixed lists of
 //! datasets and evaluators.
 //!
-//! Node keeps `GET /status` and both `run` POSTs: they read and fill the
-//! in-process job map (`activeJobs`) that the background runs report to
-//! (consistency audit re-check, item 4f-5). Node also answers a run id that
+//! `GET /status` and both `run` POSTs, with the in-process job map, are in
+//! [`jobs`] (mounted by [`jobs::mount`]). Node still answers a run id that
 //! is not a uuid (its Postgres error) and a `limit` that is not plain digits
 //! (`parseInt` to `NaN` or a negative limit reaches the database).
+
+#[path = "eval_reports.rs"]
+pub(crate) mod reports;
+
+#[path = "evaluation_jobs.rs"]
+pub(crate) mod jobs;
 
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::extract::{Path, RawQuery, State};
-use axum::http::{Method, StatusCode};
+use axum::extract::{RawQuery, State};
+use axum::http::StatusCode;
 use octipus_models::js;
 use serde_json::{Map, Value, json};
 
+use super::DecodedParam;
 use super::notes::rows;
 use crate::AppState;
-use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
 
 /// `STANDARD_DATASETS` (src/models/evaluation/datasets.ts): name, items.
@@ -67,45 +72,16 @@ const EVALUATORS: [(&str, &str); 8] = [
 
 const TS: &str = "to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')";
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// Whether Node answers this request (`rest` follows `/api/evaluations`).
-pub(crate) fn to_node(method: &Method, rest: &str, query: Option<&str>) -> bool {
-    if rest.contains('%') || *method != Method::GET || rest == "/status" {
-        return true;
-    }
-    if let Some(id) = rest
-        .strip_prefix("/eval/runs/")
-        .or_else(|| rest.strip_prefix("/conformance/runs/"))
-    {
-        return !is_uuid(id);
-    }
-    if rest == "/eval/runs" || rest == "/conformance/runs" {
-        return !plain_limit(query);
-    }
-    false
-}
-
-/// A query of at most one `limit` of 1–9 plain digits and nothing else.
-fn plain_limit(query: Option<&str>) -> bool {
-    let Some(q) = query.filter(|q| !q.is_empty()) else {
-        return true;
-    };
-    let Ok(pairs) = serde_urlencoded::from_str::<Vec<(String, String)>>(q) else {
-        return false;
-    };
-    pairs.len() == 1
-        && pairs[0].0 == "limit"
-        && (1..=9).contains(&pairs[0].1.len())
-        && pairs[0].1.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// `query.limit ? parseInt(query.limit, 10) : 20` (digits checked by [`to_node`]).
-fn limit(raw: Option<&str>) -> i64 {
-    super::notifications::query_map(raw)
+/// Drizzle omits LIMIT when parseInt returns NaN or a negative number.
+fn limit(raw: Option<&str>) -> Option<String> {
+    let query = super::notifications::query_map(raw);
+    let limit = query
         .get("limit")
-        .and_then(|l| l.parse().ok())
-        .unwrap_or(20)
+        .filter(|text| !text.is_empty())
+        .map_or(20.0, |text| {
+            super::notifications::js_parse_int(text).unwrap_or(f64::NAN)
+        });
+    (limit >= 0.0).then(|| octipus_models::js::number_to_string(limit))
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -160,7 +136,7 @@ pub(crate) async fn conformance_runs(
         return Ok(unauthenticated());
     };
     let texts: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {} FROM conformance_runs WHERE user_id = $1::uuid ORDER BY created_at DESC LIMIT $2",
+        "SELECT {} FROM conformance_runs WHERE user_id = $1::uuid ORDER BY created_at DESC LIMIT $2::text::bigint",
         conformance_json()
     )))
     .bind(&user.id)
@@ -183,7 +159,7 @@ pub(crate) async fn conformance_runs(
 pub(crate) async fn conformance_run(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     let Some(user) = user(&principal) else {
         return Ok(unauthenticated());
@@ -209,7 +185,7 @@ pub(crate) async fn eval_runs(
         return Ok(unauthenticated());
     };
     let texts: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {} FROM eval_runs WHERE user_id = $1::uuid ORDER BY created_at DESC LIMIT $2",
+        "SELECT {} FROM eval_runs WHERE user_id = $1::uuid ORDER BY created_at DESC LIMIT $2::text::bigint",
         eval_json()
     )))
     .bind(&user.id)
@@ -233,7 +209,7 @@ pub(crate) async fn eval_runs(
 pub(crate) async fn eval_run(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     let Some(user) = user(&principal) else {
         return Ok(unauthenticated());
@@ -350,8 +326,7 @@ fn aggregate(runs: &[Value]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{aggregate, plain_limit, to_node};
-    use axum::http::Method;
+    use super::{aggregate, limit};
     use serde_json::json;
 
     #[test]
@@ -368,18 +343,10 @@ mod tests {
     }
 
     #[test]
-    fn job_map_routes_and_odd_inputs_stay_with_node() {
-        assert!(to_node(&Method::GET, "/status", None));
-        assert!(to_node(&Method::POST, "/eval/run", None));
-        assert!(to_node(&Method::GET, "/eval/runs/nope", None));
-        assert!(!to_node(
-            &Method::GET,
-            "/eval/runs/00000000-0000-0000-0000-000000000000",
-            None
-        ));
-        assert!(plain_limit(Some("limit=5")));
-        assert!(!plain_limit(Some("limit=-1")));
-        assert!(!plain_limit(Some("limit=5&limit=6")));
-        assert!(!plain_limit(Some("x=1")));
+    fn limit_uses_the_last_query_value_and_decimal_prefix() {
+        assert_eq!(limit(None).as_deref(), Some("20"));
+        assert_eq!(limit(Some("limit=5&limit=6.5")).as_deref(), Some("6"));
+        assert_eq!(limit(Some("limit=-1")), None);
+        assert_eq!(limit(Some("limit=unknown")), None);
     }
 }

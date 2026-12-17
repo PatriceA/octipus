@@ -124,7 +124,7 @@ type BudgetRow = (
 /// owner told; one past `warn_ratio` warns once per period.
 // ponytail: spend is summed fresh per call where Node reuses a 30 s cache.
 #[allow(clippy::too_many_lines)] // checkSpend: pause, warn and their notices
-async fn check_spend(
+pub(crate) async fn check_spend(
     db: &PgPool,
     user: &str,
     workspace: Option<&str>,

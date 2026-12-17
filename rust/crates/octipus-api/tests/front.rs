@@ -96,7 +96,7 @@ fn upstream(fake: Fake) -> Router {
         .route("/api/cookies", get(cookies))
         .route("/ws/echo", any(ws_echo))
         .route(
-            "/federation",
+            "/ws/refuse",
             any(|| async { (StatusCode::FORBIDDEN, "not hosting") }),
         )
         .fallback(echo)
@@ -477,7 +477,7 @@ async fn refused_upgrade_answer_is_relayed_as_is() {
     let err = within(
         "refused handshake",
         Box::pin(tokio_tungstenite::connect_async(format!(
-            "ws://{addr}/federation"
+            "ws://{addr}/ws/refuse"
         ))),
     )
     .await
@@ -549,11 +549,14 @@ async fn web_dist_files_and_spa_routes_are_served_but_backend_prefixes_win() {
         ("GET", "/assets/missing.js"),
         ("POST", "/login"),
         ("GET", "/api/no-such-group"),
-        ("GET", "/gateway"),
     ] {
         let res = fetch(addr, method, path).await;
         assert!(proxied(&res), "{method} {path}: {res}");
     }
+    // D14: the gateway socket is Rust's; without a gateway it is a native 404.
+    let res = fetch(addr, "GET", "/gateway").await;
+    assert!(res.starts_with("HTTP/1.1 404"), "{res}");
+    assert_eq!(body_of(&res), r#"{"error":"Not found"}"#);
 
     let metrics = raw(
         addr,
@@ -565,7 +568,7 @@ async fn web_dist_files_and_spa_routes_are_served_but_backend_prefixes_win() {
         "{metrics}"
     );
     assert!(
-        metrics.contains(r#"http_requests_total{route_kind="proxied",status="200"} 4"#),
+        metrics.contains(r#"http_requests_total{route_kind="proxied",status="200"} 3"#),
         "{metrics}"
     );
 }

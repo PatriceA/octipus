@@ -86,6 +86,55 @@ pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
         .ok_or_else(|| "the embedding provider returned no vector".to_owned())
 }
 
+/// `getFileIndexer()` on the bound `embedding` row, embedding for `user`
+/// in `ws` (usage is billed there). Abstracts as [`index_source`] makes
+/// them: only with a non-CLI `background` row, short chunks only.
+///
+/// # Errors
+/// No install state or embedding row ([`NO_EMBEDDING_MODEL`]).
+pub(crate) async fn file_indexer(
+    user: &str,
+    ws: Option<&str>,
+) -> Result<octipus_tools::FileIndexer, String> {
+    let (host, row) = bound().await?;
+    let model = EmbeddingModel {
+        model_id: row.model_id.clone(),
+        document_prefix: prefix(&row, "document"),
+        query_prefix: prefix(&row, "query"),
+    };
+    let abstracts = host
+        .topic_row("background")
+        .await
+        .is_some_and(|r| r.provider != "cli");
+    let ctx = context(&row, user, ws);
+    let (doc, model_id) = (model.document_prefix.clone(), row.model_id.clone());
+    let embedder: Arc<octipus_tools::BatchEmbedding> = Arc::new(move |texts: Vec<String>| {
+        let (host, ctx, model_id) = (host.clone(), ctx.clone(), model_id.clone());
+        let texts: Vec<String> = texts.iter().map(|t| format!("{doc}{t}")).collect();
+        Box::pin(async move {
+            match embed(&host, &texts, Some(&model_id), &ctx).await {
+                Ok(v) => v.into_iter().map(Ok).collect(),
+                Err(e) => texts.iter().map(|_| Err(e.clone())).collect(),
+            }
+        })
+    });
+    // ponytail: same ceiling as `index_source` — no native summarizer, so a
+    // long chunk keeps no abstract. Wire the background completion here too.
+    let summarize: Option<Arc<octipus_tools::Summarize>> = abstracts.then(|| {
+        Arc::new(|_: String| {
+            Box::pin(async { Err::<String, String>("no native summarizer".into()) })
+                as std::pin::Pin<
+                    Box<dyn std::future::Future<Output = Result<String, String>> + Send>,
+                >
+        }) as Arc<octipus_tools::Summarize>
+    });
+    Ok(octipus_tools::FileIndexer {
+        model,
+        embed: embedder,
+        summarize,
+    })
+}
+
 /// `indexChunks` after its `deleteChunks`: the note's non-empty body
 /// chunked and embedded under `purpose`, with `{ title }` on every chunk.
 /// The caller has removed the earlier chunks.
@@ -132,8 +181,24 @@ pub(crate) async fn index_source(
     metadata: &Map<String, Value>,
     document_id: Option<&str>,
 ) -> Result<(), String> {
+    index_request(
+        db,
+        IndexRequest {
+            owner,
+            purpose,
+            source_id,
+            content,
+            metadata: Some(metadata),
+            document_id,
+            repo_id: None,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Result<(), String> {
     let (host, row) = bound().await?;
-    let (user, ws) = match owner {
+    let (user, ws) = match request.owner {
         KnowledgeOwner::User {
             owner_user_id,
             workspace_id,
@@ -151,28 +216,16 @@ pub(crate) async fn index_source(
         model.document_prefix.clone(),
         row.model_id.clone(),
     );
-    let stored = octipus_rag::index_text(
-        db,
-        &IndexRequest {
-            owner,
-            purpose,
-            source_id,
-            content,
-            metadata: Some(metadata),
-            document_id,
-            repo_id: None,
-        },
-        &model,
-        move |texts: Vec<String>| async move {
+    let stored =
+        octipus_rag::index_text(db, &request, &model, move |texts: Vec<String>| async move {
             let texts: Vec<String> = texts.iter().map(|t| format!("{doc}{t}")).collect();
             match embed(&embedder, &texts, Some(&model_id), &ctx).await {
                 Ok(v) => v.into_iter().map(Ok).collect(),
                 Err(e) => texts.iter().map(|_| Err(e.clone())).collect(),
             }
-        },
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     // `generateAbstracts`, opt-in by a non-CLI `background` row; Node does not wait.
     if host
         .topic_row("background")

@@ -10,8 +10,8 @@
 //!
 //! Node keeps (consistency audit, rust-port-consistency.md §4): every request
 //! acting in a space ([`node_scope`]: the live Yjs `DocHub` serves space
-//! notes), the to-dos route (task writes publish `tasks.changed`, 3j), and
-//! the requests [`to_node`] lists.
+//! notes) and the requests [`to_node`] lists. The to-dos route is
+//! [`super::tasks::todos_from_note`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -94,26 +94,18 @@ pub(crate) fn one_id(rest: &str) -> Option<&str> {
 }
 
 /// Whether Node answers this `/api/notes…` request; decided before the
-/// pipeline: [`shape_to_node`], then the content rules of
-/// [`super::notes_write::to_node`].
+/// pipeline: [`shape_to_node`]. Content (to-do markers, credential
+/// templates, capture days) is answered natively.
+#[allow(clippy::unused_async)] // signature fixed by the shared dispatch
 pub(crate) async fn to_node(
-    db: &PgPool,
+    _db: &PgPool,
     method: &Method,
     rest: &str,
     query: Option<&str>,
     headers: &HeaderMap,
     body: &[u8],
 ) -> bool {
-    if shape_to_node(method, rest, query, headers, body) {
-        return true;
-    }
-    let json = if reads_body(method, rest) {
-        json_body(headers, body)
-    } else {
-        None
-    };
-    super::notes_write::to_node(db, method, rest, json.as_ref()).await
-        || super::notes_space::to_node(db, method, rest, json.as_ref()).await
+    shape_to_node(method, rest, query, headers, body)
 }
 
 /// Percent escapes in the path (Node decodes the id), a query string whose

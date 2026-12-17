@@ -8,9 +8,9 @@
 //! room or a session in a shared workspace; otherwise 404. Reads only, no Node
 //! cache (consistency audit: NATIVE-SAFE).
 //!
-//! Node answers a `limit` that is not a plain integer (Elysia's number
-//! coercion refuses some, the database the fractions) and the shared query
-//! hand-overs.
+//! `limit` is a `TypeBox` `t.Number()` query field ([`query_number`]); a
+//! positive fraction or one past `bigint` reaches Postgres, which refuses it,
+//! and the route answers 500 with Drizzle's `Failed query` text.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,7 +23,6 @@ use serde_json::{Map, Value, json};
 // Every dynamic SQL string below interpolates only the constants of this module.
 use sqlx::{AssertSqlSafe, PgPool};
 
-use super::memory::shape_to_node;
 use super::notes::rows;
 use super::notifications::query_map;
 use crate::AppState;
@@ -49,20 +48,44 @@ const TRACE_EVENT_CAP: i64 = 5000;
 const SPACE_PRINCIPAL: &str =
     "Personal repositories reached with a space principal; use contentRepos(principal)";
 
-/// A plain decimal integer (what both Elysia's coercion and the database take as is).
-fn plain_int(v: &str) -> Option<i64> {
-    let digits = v.strip_prefix('-').unwrap_or(v);
-    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| v.parse().ok())
-        .flatten()
+/// `TypeBox` `Value.Convert` then `Check` of a `t.Number()` query field
+/// (`IsStringNumeric` takes `parseFloat`); `None` is the 422.
+fn query_number(v: &str) -> Option<f64> {
+    let t = js::trim(v);
+    let n = match js::string_to_number(v) {
+        Some(_) if t.is_empty() => None,
+        // `parseFloat` stops at the radix letter.
+        Some(_) if matches!(t.get(..2), Some("0x" | "0X" | "0o" | "0O" | "0b" | "0B")) => Some(0.0),
+        n => n,
+    };
+    n.or_else(|| match v.to_lowercase().as_str() {
+        "true" => Some(1.0),
+        "false" => Some(0.0),
+        _ => None,
+    })
+    .filter(|n| n.is_finite())
 }
 
-/// Whether Node answers this request (see the module comment).
-pub(crate) fn to_node(rest: &str, query: Option<&str>) -> bool {
-    shape_to_node(rest, query)
-        || query_map(query)
-            .get("limit")
-            .is_some_and(|l| plain_int(l).is_none())
+/// The `Failed query` message of `readRunEvents` with a positive `limit`
+/// Postgres refuses (a fraction or past `bigint`); `None` when it runs.
+fn failed_events(run: &str, subject: Option<&str>, limit: f64) -> Option<String> {
+    #[allow(clippy::cast_precision_loss)]
+    let refused = limit > 0.0 && (limit.fract() != 0.0 || limit >= i64::MAX as f64);
+    if !refused {
+        return None;
+    }
+    let (filter, params) = match subject {
+        Some(s) => (
+            "(\"run_events\".\"run_id\" = $1 and \"run_events\".\"subject\" = $2)",
+            format!("{run},{s}"),
+        ),
+        None => ("\"run_events\".\"run_id\" = $1", run.to_owned()),
+    };
+    let n = if subject.is_some() { 3 } else { 2 };
+    Some(format!(
+        "Failed query: select \"seq\", \"run_id\", \"subject\", \"subject_id\", \"parent_subject_id\", \"event\", \"payload\", \"created_at\" from \"run_events\" where {filter} order by \"run_events\".\"seq\" desc limit ${n}\nparams: {params},{}",
+        js::number_to_string(limit)
+    ))
 }
 
 /// `ScopedSessionRepo.findById` reduced to existence. `Err` is the reply of a
@@ -164,9 +187,8 @@ pub(crate) async fn events(
     if subject.is_some_and(|s| !SUBJECTS.contains(&s)) {
         return Err(Failure::Validation("query".into()));
     }
-    // Non-integer limits are Node's (`to_node`).
     let limit = match q.get("limit") {
-        Some(l) => Some(plain_int(l).ok_or_else(|| Failure::internal("run log limit"))?),
+        Some(l) => Some(query_number(l).ok_or_else(|| Failure::Validation("query".into()))?),
         None => None,
     };
     if !principal.is_authenticated() {
@@ -178,6 +200,15 @@ pub(crate) async fn events(
         Ok(false) => return Ok(session_not_found()),
         Ok(true) => {}
     }
+    if let Some(error) = limit.and_then(|l| failed_events(&session_id, subject, l)) {
+        return Ok(Reply::status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": error }),
+        ));
+    }
+    // Integral and inside `bigint` here; `readRunEvents` ignores the rest.
+    #[allow(clippy::cast_possible_truncation)]
+    let limit = limit.filter(|l| *l > 0.0).map(|l| l as i64);
     let texts: Vec<String> = read_events(db, &session_id, subject, limit)
         .await?
         .into_iter()
@@ -502,13 +533,33 @@ mod tests {
     }
 
     #[test]
-    fn hand_overs() {
-        assert!(to_node("/x/events", Some("limit=abc")));
-        assert!(to_node("/x/events", Some("limit=1.5")));
-        assert!(to_node("/x/events", Some("limit=")));
-        assert!(to_node("/x/events", Some("subject=tool&subject=tool")));
-        assert!(!to_node("/x/events", Some("limit=-3&subject=bogus")));
-        assert!(!to_node("/x/trace", None));
+    fn limit_is_typebox_number_and_postgres_bigint() {
+        for (raw, want) in [
+            ("5", Some(5.0)),
+            (" 1.5 ", Some(1.5)),
+            ("1e3", Some(1000.0)),
+            ("0x10", Some(0.0)),
+            ("TRUE", Some(1.0)),
+            ("false", Some(0.0)),
+            ("", None),
+            ("abc", None),
+            ("Infinity", None),
+            ("1e400", None),
+        ] {
+            assert_eq!(query_number(raw), want, "{raw}");
+        }
+        assert_eq!(failed_events("r", None, 3.0), None);
+        assert_eq!(failed_events("r", None, -1.5), None);
+        // The recorded Node answer (conformance 43-history-native).
+        assert_eq!(
+            failed_events("r", None, 1.5).unwrap(),
+            "Failed query: select \"seq\", \"run_id\", \"subject\", \"subject_id\", \"parent_subject_id\", \"event\", \"payload\", \"created_at\" from \"run_events\" where \"run_events\".\"run_id\" = $1 order by \"run_events\".\"seq\" desc limit $2\nparams: r,1.5"
+        );
+        assert!(
+            failed_events("r", Some("tool"), 1e21).unwrap().ends_with(
+                "$2) order by \"run_events\".\"seq\" desc limit $3\nparams: r,tool,1e+21"
+            )
+        );
     }
 
     /// The seeded run of the `history-native` scenario, Node's answer.

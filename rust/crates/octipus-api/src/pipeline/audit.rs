@@ -60,7 +60,7 @@ pub(crate) struct Entry {
     pub user_agent: Option<String>,
 }
 
-/// `writeApiAudit`'s details object (no impersonation: those requests are Node's).
+/// `writeApiAudit`'s base details object.
 #[must_use]
 pub(crate) fn details(e: &Entry) -> Value {
     json!({
@@ -76,15 +76,30 @@ pub(crate) fn details(e: &Entry) -> Value {
 pub(crate) fn record(db: &PgPool, e: Entry) {
     let db = db.clone();
     tokio::spawn(async move {
+        let user = e.principal.user.as_ref();
         let result = sqlx::query(
-            "INSERT INTO audit_log (user_id, action, resource_type, ip_address, user_agent, details)
-             VALUES ($1, 'api_request', $2, $3::inet, $4, $5::jsonb)",
+            "WITH request AS (
+                SELECT $5::jsonb || CASE WHEN $6::text IS NULL THEN '{}'::jsonb
+                    ELSE jsonb_build_object('impersonate', jsonb_build_object(
+                        'actorUserId', $6::text,
+                        'actorUsername', (SELECT username FROM users WHERE id = $6::uuid),
+                        'targetUserId', $1::text,
+                        'targetUsername', $7::text)) END AS details
+             )
+             INSERT INTO audit_log (user_id, action, resource_type, ip_address, user_agent, details)
+             SELECT $1, 'api_request'::audit_action, $2, $3::inet, $4, details FROM request
+             UNION ALL
+             SELECT $6, 'api_request'::audit_action, $2, $3::inet, $4,
+                    details || '{\"mirroredFromTarget\":true}'::jsonb
+             FROM request WHERE $6 IS NOT NULL AND $6 <> $1",
         )
-        .bind(e.principal.user.as_ref().map(|u| u.id.clone()))
+        .bind(user.map(|u| u.id.as_str()))
         .bind(resource_type(&e.path))
-        .bind(e.ip.clone())
-        .bind(e.user_agent.clone())
+        .bind(e.ip.as_deref())
+        .bind(e.user_agent.as_deref())
         .bind(details(&e).to_string())
+        .bind(user.and_then(|u| u.actor_user_id.as_deref()))
+        .bind(user.map(|u| u.username.as_str()))
         .execute(&db)
         .await;
         if let Err(err) = result {

@@ -1,7 +1,24 @@
-//! Part of the `models` tag (src/api/routes/models.ts over
+//! The `models` tag (src/api/routes/models.ts over
 //! src/services/model-service.ts): presets and endpoint discovery, system
-//! health, usage stats, delete and set-default. The other operations of the
-//! tag are not in this module yet (see the N1 handoff).
+//! health, usage stats, delete and set-default here; the rest in the
+//! `models_*` submodules, all mounted by [`mount`].
+
+#[path = "models_admin.rs"]
+pub(crate) mod admin;
+#[path = "models_cli.rs"]
+mod cli;
+#[path = "models_hwfit.rs"]
+mod hwfit;
+#[path = "models_me.rs"]
+mod me;
+#[path = "models_probe.rs"]
+mod probe;
+#[path = "models_discovery.rs"]
+mod provider_discovery;
+#[path = "models_providers.rs"]
+mod providers;
+#[path = "models_write.rs"]
+mod write;
 
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -10,7 +27,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
-use axum::routing::{MethodRouter, delete, get, post};
+use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use octipus_models::js;
 use octipus_models::registry::{ModelRegistry, is_extension_model_name};
 use serde_json::{Value, json};
@@ -33,12 +50,12 @@ static PRESETS: LazyLock<Value> = LazyLock::new(|| {
     })
 });
 
-fn denied(p: &Principal) -> Option<Reply> {
+pub(crate) fn denied(p: &Principal) -> Option<Reply> {
     admin_denied(p).map(|(s, b)| Reply::status(s, b))
 }
 
 /// Node's `if (!user) return { error: 'Not authenticated' }` (status 200).
-fn signed_out(p: &Principal) -> Option<Reply> {
+pub(crate) fn signed_out(p: &Principal) -> Option<Reply> {
     p.user
         .is_none()
         .then(|| Reply::ok(json!({ "error": "Not authenticated" })))
@@ -54,6 +71,11 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     vec![
         (r("GET", "/api/models/presets"), get(presets)),
         (r("POST", "/api/models/discover"), post(discover)),
+        (r("POST", "/api/models/test"), post(probe::connection)),
+        (
+            r("POST", "/api/models/{name}/check-capabilities"),
+            post(probe::capabilities),
+        ),
         (r("GET", "/api/models/health"), get(health)),
         (r("GET", "/api/models/usage"), get(usage)),
         (r("GET", "/api/models/usage/daily"), get(usage_daily)),
@@ -64,6 +86,64 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (r("DELETE", "/api/models/{name}"), delete(remove)),
         (r("POST", "/api/models/{name}/default"), post(set_default)),
+        (r("GET", "/api/models"), get(admin::list)),
+        (r("POST", "/api/models"), post(write::register)),
+        (r("PATCH", "/api/models/{name}"), patch(write::update)),
+        (r("GET", "/api/models/{name}"), get(admin::get_one)),
+        (r("GET", "/v1/models"), get(admin::v1_models)),
+        (r("GET", "/api/models/cli/quota"), get(admin::cli_quota)),
+        (r("GET", "/api/models/cli/status"), get(cli::status)),
+        (r("POST", "/api/models/install"), post(hwfit::install)),
+        (r("POST", "/api/models/recommend"), post(hwfit::recommend)),
+        (
+            r("GET", "/api/models/cli/quota/{provider}/history"),
+            get(admin::cli_quota_history),
+        ),
+        (
+            r("POST", "/api/models/cli/quota/{provider}/clear"),
+            post(admin::cli_quota_clear),
+        ),
+        (
+            r("PUT", "/api/models/providers/{provider}/catalog"),
+            put(admin::put_catalog),
+        ),
+        (
+            r("GET", "/api/models/install/{jobId}"),
+            get(admin::install_job),
+        ),
+        (r("GET", "/api/models/billing/report"), get(admin::billing)),
+        (
+            r("GET", "/api/models/providers/{provider}/known"),
+            get(provider_discovery::known),
+        ),
+        (
+            r("GET", "/api/models/providers/{provider}/available"),
+            get(provider_discovery::available),
+        ),
+        (
+            r("GET", "/api/models/providers/ollama/models"),
+            get(providers::ollama),
+        ),
+        (
+            r("GET", "/api/models/providers/deepseek/models"),
+            get(providers::deepseek),
+        ),
+        (
+            r("GET", "/api/models/providers/litellm/models"),
+            get(providers::litellm),
+        ),
+        (
+            r("GET", "/api/models/providers/openrouter/search"),
+            get(providers::openrouter_search),
+        ),
+        (
+            r("POST", "/api/models/custom/discover-models"),
+            post(providers::custom_discover),
+        ),
+        (r("GET", "/api/me/models"), get(me::list)),
+        (r("POST", "/api/me/models"), post(me::post)),
+        (r("PATCH", "/api/me/models/{slug}"), patch(me::patch)),
+        (r("DELETE", "/api/me/models/{slug}"), delete(me::delete)),
     ]
 }
 
@@ -150,7 +230,7 @@ pub(crate) async fn health(
 }
 
 /// The first value of `key` in the query string, decoded.
-fn query_value(query: Option<&str>, key: &str) -> Option<String> {
+pub(crate) fn query_value(query: Option<&str>, key: &str) -> Option<String> {
     url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .find(|(k, _)| k == key)
         .map(|(_, v)| v.into_owned())

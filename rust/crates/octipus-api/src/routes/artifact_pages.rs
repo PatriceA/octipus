@@ -8,9 +8,9 @@
 //! Everything is answered here: authorization, viewer tokens and their
 //! revocations, the data bus with its transforms and the widgets
 //! ([`octipus_artifacts::pipeline`]), exports, the inlined bundle, rate
-//! limits and view recording. Only a percent-escaped slug goes to Node
-//! ([`to_node`]). The `artifact:viewed` lifecycle event is not emitted:
-//! Node's bus has no listener.
+//! limits and view recording. A percent-escaped slug is decoded by the
+//! path extractor, as Hono decodes the parameter. The `artifact:viewed`
+//! lifecycle event is not emitted: Node's bus has no listener.
 
 use std::collections::HashMap;
 use std::path::Path as FsPath;
@@ -80,17 +80,6 @@ pub(crate) fn routes(prefix: &str) -> Vec<(&'static str, MethodRouter<Arc<AppSta
             get(data),
         ),
     ]
-}
-
-/// Whether a page request needs Node: a slug that is not plain
-/// (percent-escaped), which Node decodes.
-// ponytail: async with the pool to keep the caller's shape (routes/mod.rs).
-#[allow(clippy::unused_async)]
-pub(crate) async fn to_node(_db: &PgPool, path: &str) -> bool {
-    let rest = path.strip_prefix("/__artifacts__").unwrap_or(path);
-    rest.strip_prefix("/a/")
-        .and_then(|r| r.split('/').next())
-        .is_some_and(|slug| slug.contains('%'))
 }
 
 // ── responses ────────────────────────────────────────────────────────────

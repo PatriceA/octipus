@@ -22,9 +22,7 @@
 //! front's live document hub (a suggest-mode space only links it); while
 //! the hub is Node's, Node answers it.
 //!
-//! Not ported (docs/handoffs/770527e1.md): personal `todos_from_note` while
-//! an embedding model is configured
-//! (the note's re-index is Node's), the in-process close listeners
+//! Not ported (docs/handoffs/770527e1.md): the in-process close listeners
 //! (`notifyTaskClosed`), and
 //! the in-memory session protection level and flow label
 //! (`observeTaskProvenance`; the stored ones are read).
@@ -53,7 +51,6 @@ use super::{
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, js_trim};
 use crate::reminders::{self, Orphan, Repeat};
-use crate::routes::knowledge::embedding_on;
 use crate::routes::notes::{js_ws, rows};
 use crate::routes::notes_write::{self, text};
 use crate::task_wakeups::{self, Cause, WakeTask};
@@ -74,7 +71,6 @@ const IN_SPACE: &str = "The tasks tool is not ported for a shared space yet; Nod
 const SPACE_NOTES: &str = "todos_from_note in a space reads and marks the note through the live document hub, which is Node's here; Node answers it";
 /// `makeTodosFromNote`'s reason when the note takes changes as proposals.
 const PROPOSALS: &str = "the note takes changes as proposals here";
-const FROM_NOTE: &str = "todos_from_note writes the note, whose re-index needs the configured embedding model; Node answers it";
 /// `TASK_CHECKOUT_TTL_MS` in seconds.
 const LEASE_SECONDS: i64 = 1800;
 /// `RETRACT_WINDOW_MS`.
@@ -82,7 +78,7 @@ const RETRACT_WINDOW_MS: i64 = 600_000;
 /// Node's `new Date()` for `updatedAt`: the client clock, in milliseconds.
 pub(super) const NOW_MS: &str = "date_trunc('milliseconds', clock_timestamp())";
 
-const PERMISSIONS: &[Permission] = &[
+pub(super) const PERMISSIONS: &[Permission] = &[
     Permission {
         action: "read",
         description: "List the user's own tasks",
@@ -638,13 +634,6 @@ impl Tasks {
             "complete_task" => complete_task(&s, args, ctx).await.map_err(thrown),
             "checkout_task" => checkout_task(&s, args, ctx).await.map_err(thrown),
             "add_task_comment" => add_task_comment(&s, args, ctx).await.map_err(thrown),
-            // Unknown capability state: Node decides. A space note's write
-            // does not re-index it (the hub's refresh does).
-            "todos_from_note"
-                if s.space.is_none() && embedding_on(&self.db).await.unwrap_or(true) =>
-            {
-                Err(ToolError::NotExecuted(FROM_NOTE.into()))
-            }
             "todos_from_note" => {
                 // `notesAreProposals` (suggest mode) is read before the call, as Node's.
                 let proposals = match s.space {
@@ -742,6 +731,48 @@ impl HostTasks {
             ..ListFilter::default()
         };
         host_out(self.scope().list_raw(&filter, 200).await)
+    }
+
+    /// Read one federated task and a bounded thread from the same space row scope.
+    pub(crate) async fn federation_read(&self, id: &str) -> HostOut<Option<Value>> {
+        let task = match host_out(self.scope().find(id).await)? {
+            Ok(Some(task)) => task,
+            Ok(None) => return Ok(Ok(None)),
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let mut comments: Vec<crate::routes::spaces::Jsonb> = sqlx::query_scalar(
+            "SELECT json_build_object('id', c.id, 'taskId', c.task_id, 'userId', c.user_id,
+               'authorKind', c.author_kind, 'authorRef', c.author_ref, 'body', c.body,
+               'createdAt', to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text
+             FROM task_comments c WHERE c.task_id = $1::uuid
+             ORDER BY c.created_at DESC, c.id DESC LIMIT 201",
+        )
+        .bind(id)
+        .fetch_all(&self.db)
+        .await?;
+        let truncated = comments.len() > 200;
+        comments.truncate(200);
+        comments.reverse();
+        Ok(Ok(Some(
+            json!({"task":task,"comments":comments.into_iter().map(|r| r.0).collect::<Vec<_>>(),
+            "truncated":truncated}),
+        )))
+    }
+
+    /// Create a visitor's task and attribute the audit to that visitor.
+    pub(crate) async fn federation_create(&self, data: Map<String, Value>) -> HostOut<Value> {
+        let result = self.create(data).await?;
+        if let Ok(task) = &result {
+            super::write::audit(
+                &self.db,
+                &self.user,
+                task,
+                "create",
+                &["title", "notes", "priority", "status", "source"],
+            )
+            .await;
+        }
+        Ok(result)
     }
 
     /// `create(data)`: the row, stamped with the caller and workspace.
@@ -2888,54 +2919,16 @@ async fn todos_from_note(
         Some(s.source_ref(&ctx.session_id).await?)
     };
     let note_id = args.get("noteId").map(js_string).unwrap_or_default();
-    let scope = notes_write::Scope {
-        user: s.user,
-        ws: s.ws,
-    };
-    // `repos.can('write')`, then `getById(repos.noteScope)`.
-    s.can("write")?;
-    let found = match s.space.and_then(SpaceScope::lines) {
-        Some(hub) => hub.read(s.db, &note_id).await?,
-        None => notes_write::note_by_id(s.db, scope, &note_id).await?,
-    };
-    let Some(note) = found else {
+    let Some((tasks, reason)) = make_from_note(
+        s,
+        &note_id,
+        wanted.as_ref(),
+        ("agent", source_ref),
+        !proposals,
+    )
+    .await?
+    else {
         return Ok(json!({ "error": "Note not found" }));
-    };
-    let note_id = text(&note, "id");
-    let known = note_lines::anchors_of(s.db, note_id).await?;
-    let lines = note_lines::candidates(text(&note, "body"), &known, wanted.as_ref());
-    let mut tasks = vec![];
-    let mut made = vec![];
-    for line in &lines {
-        let title = note_lines::title_from_line(&line.text)?;
-        if title.is_empty() {
-            continue;
-        }
-        let mut data = Map::new();
-        data.insert("title".into(), title.into());
-        let (status, done) = if line.checked {
-            ("done", json!(now_iso()))
-        } else {
-            ("open", Value::Null)
-        };
-        data.insert("status".into(), status.into());
-        data.insert("completedAt".into(), done);
-        data.insert("source".into(), "agent".into());
-        if let Some(r) = &source_ref {
-            data.insert("sourceRef".into(), r.clone());
-        }
-        tasks.push(s.create(data).await?);
-        made.push((line.line, note_lines::new_anchor()));
-    }
-    let reason = if tasks.is_empty() {
-        None
-    } else if proposals {
-        for task in &tasks {
-            put_link(s, str_of(task, "id"), note_id, None).await?;
-        }
-        Some(PROPOSALS.to_owned())
-    } else {
-        mark_lines(s, scope, note_id, &known, &tasks, &made, &lines).await?
     };
     let change = ["title".to_owned(), "status".to_owned()];
     for task in &tasks {
@@ -2960,7 +2953,70 @@ async fn todos_from_note(
     Ok(out)
 }
 
-/// The links and marks of the to-dos [`todos_from_note`] made (`made`:
+/// `makeTodosFromNote(repos, noteId, { lines, markLines, source, sourceRef })`
+/// in `s`: the to-dos made of the note's task lines (`wanted`, else every
+/// unticked one) and why the lines were not marked, if they were not.
+/// `None`: the note is not in the scope (`NoteLinkError` `not_found`).
+pub(super) async fn make_from_note(
+    s: &Scope<'_>,
+    note_id: &str,
+    wanted: Option<&HashSet<i64>>,
+    (source, source_ref): (&str, Option<Value>),
+    mark: bool,
+) -> R<Option<(Vec<Value>, Option<String>)>> {
+    let scope = notes_write::Scope {
+        user: s.user,
+        ws: s.ws,
+    };
+    // `repos.can('write')`, then `getById(repos.noteScope)`.
+    s.can("write")?;
+    let found = match s.space.and_then(SpaceScope::lines) {
+        Some(hub) => hub.read(s.db, note_id).await?,
+        None => notes_write::note_by_id(s.db, scope, note_id).await?,
+    };
+    let Some(note) = found else {
+        return Ok(None);
+    };
+    let note_id = text(&note, "id");
+    let known = note_lines::anchors_of(s.db, note_id).await?;
+    let lines = note_lines::candidates(text(&note, "body"), &known, wanted);
+    let mut tasks = vec![];
+    let mut made = vec![];
+    for line in &lines {
+        let title = note_lines::title_from_line(&line.text)?;
+        if title.is_empty() {
+            continue;
+        }
+        let mut data = Map::new();
+        data.insert("title".into(), title.into());
+        let (status, done) = if line.checked {
+            ("done", json!(now_iso()))
+        } else {
+            ("open", Value::Null)
+        };
+        data.insert("status".into(), status.into());
+        data.insert("completedAt".into(), done);
+        data.insert("source".into(), source.into());
+        if let Some(r) = &source_ref {
+            data.insert("sourceRef".into(), r.clone());
+        }
+        tasks.push(s.create(data).await?);
+        made.push((line.line, note_lines::new_anchor()));
+    }
+    let reason = if tasks.is_empty() {
+        None
+    } else if mark {
+        mark_lines(s, scope, note_id, &known, &tasks, &made, &lines).await?
+    } else {
+        for task in &tasks {
+            put_link(s, str_of(task, "id"), note_id, None).await?;
+        }
+        Some(PROPOSALS.to_owned())
+    };
+    Ok(Some((tasks, reason)))
+}
+
+/// The links and marks of the to-dos [`make_from_note`] made (`made`:
 /// each one's line and anchor): why the lines were not marked, if they
 /// were not (the links are then attachments).
 async fn mark_lines(

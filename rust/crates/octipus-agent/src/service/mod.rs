@@ -33,8 +33,8 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 
 pub use compose::{
-    ComposeInput, ComposedRoot, ComposingFactory, RootModel, ToolExecutor, TurnSetup, compose_root,
-    default_persona_block, executed_tools,
+    ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
+    compose_root, default_persona_block, executed_tools,
 };
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
@@ -179,6 +179,10 @@ pub struct TurnPlan<'a> {
     pub last_status: Arc<Mutex<Option<String>>>,
     /// The message's attached files ([`MessageOptions::attached_files`]).
     pub attached_files: &'a [Value],
+    /// The transport that delivered the message.
+    pub channel: Option<&'a str>,
+    /// A shared channel's transcript, already bounded and fenced by its adapter.
+    pub group_context: Option<&'a str>,
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -358,6 +362,8 @@ pub struct MessageOptions {
     /// The workspace files attached to the message (`AttachedFileRef[]`:
     /// `path`, optional `version` and `protectionLevel`).
     pub attached_files: Vec<Value>,
+    /// A public group turn reads only the supplied shared context.
+    pub group_context: Option<String>,
 }
 
 /// `SteerAttempt`.
@@ -792,6 +798,7 @@ impl<F: RootAgentFactory> AgentService<F> {
 
         // `handleCommand` (never by mail: a command changes the account).
         if opts.channel.as_deref() != Some("email")
+            && opts.group_context.is_none()
             && let Some(reply) = commands::answer(message)
         {
             for (role, content) in [("user", message), ("assistant", reply.as_str())] {
@@ -808,10 +815,14 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
 
         let mut classification = classify_message(message);
-        let output_mode = opts
-            .forced_output_mode
-            .or(classification.output_mode)
-            .unwrap_or("inline");
+        let output_mode =
+            if opts.channel.as_deref() == Some("email") || opts.group_context.is_some() {
+                "inline"
+            } else {
+                opts.forced_output_mode
+                    .or(classification.output_mode)
+                    .unwrap_or("inline")
+            };
         classification.output_mode = Some(output_mode);
 
         let started = Instant::now();
@@ -836,6 +847,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                 spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
                 last_status: Arc::clone(&last_status),
                 attached_files: &opts.attached_files,
+                channel: opts.channel.as_deref(),
+                group_context: opts.group_context.as_deref(),
             })
             .await
             .map_err(fail)?;
@@ -878,12 +891,17 @@ impl<F: RootAgentFactory> AgentService<F> {
             spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
         };
         let channel = opts.channel.as_deref().unwrap_or("api");
+        let trigger = if opts.group_context.is_some() {
+            "room"
+        } else {
+            "user"
+        };
         let extras = TurnExtras {
             model_name: built.model_name.clone(),
             run_id: Some(format!("run_{}", uuid::Uuid::new_v4())),
             origin: Some(resolve_agent_origin(
                 None,
-                "user",
+                trigger,
                 Some(channel),
                 &AmbientOrigin::default(),
             )),
@@ -902,16 +920,16 @@ impl<F: RootAgentFactory> AgentService<F> {
         // The worker stores the turn's user row once it runs, with what its
         // request carried before the message (`addUserMessage`).
         // `loadHistory`: the session's transcript before this message.
-        let loaded = match &self.compactor {
-            Some(c) => c.loaded_conversation(sid).await.map_err(fail)?,
-            None => crate::session_compaction::Loaded::default(),
+        let loaded = match (&self.compactor, &opts.group_context) {
+            (Some(c), None) => c.loaded_conversation(sid).await.map_err(fail)?,
+            _ => crate::session_compaction::Loaded::default(),
         };
         let history: Vec<_> = loaded
             .messages
             .iter()
             .map(crate::session_compaction::native_message)
             .collect();
-        let mut user_meta = json!({"trigger": "user"});
+        let mut user_meta = json!({"trigger": trigger});
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
             if !c.prompt_context().is_empty() {
@@ -1012,7 +1030,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             .and_then(|s| s.metadata.get("showSources"))
             .and_then(Value::as_bool)
             != Some(false);
-        if show_sources {
+        if show_sources && opts.group_context.is_none() {
             answer = append_sources(&answer, &sources);
         }
         let stored = store
@@ -1034,7 +1052,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         if let Some(c) = built
             .composed
             .as_ref()
-            .filter(|_| ran.outcome == TurnOutcome::Success)
+            .filter(|_| ran.outcome == TurnOutcome::Success && opts.group_context.is_none())
         {
             let at = |t: chrono::DateTime<chrono::Utc>| {
                 t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -1088,7 +1106,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             tracing::error!(%err, "message count update failed");
         }
         // Between turns, not awaited: the answer does not wait on a summary.
-        if let Some(compactor) = &self.compactor {
+        if opts.group_context.is_none()
+            && let Some(compactor) = &self.compactor
+        {
             let (compactor, sid) = (Arc::clone(compactor), sid.to_owned());
             tokio::spawn(async move {
                 if let Err(err) = compactor
@@ -1419,6 +1439,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             spoken: send.spoken,
             reservation,
             attached_files: Vec::new(),
+            group_context: None,
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {

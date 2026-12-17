@@ -212,6 +212,16 @@ async fn apply_deactivation(
     );
     settle(
         user_id,
+        "expire approvals",
+        state
+            .approvals
+            .expire_scope(state, Some(user_id), None, "Account deactivated")
+            .await
+            .is_ok(),
+        &mut failed,
+    );
+    settle(
+        user_id,
         "end impersonations",
         end_for_target(db, user_id).await.is_ok(),
         &mut failed,

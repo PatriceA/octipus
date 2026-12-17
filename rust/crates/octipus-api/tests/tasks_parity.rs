@@ -926,15 +926,11 @@ async fn unported_paths_refuse_before_acting() {
     let db = PgPool::connect_lazy("postgres://localhost/unused").unwrap();
     db.close().await;
     let group: Arc<dyn ToolGroup> = Arc::new(Tasks::new(db));
-    // Capability state unknown (the database is gone): Node decides.
+    // D14: a personal todos_from_note is Rust's even with an embedding
+    // model; the gone database is a plain query failure, not a hand-over.
     let from_note = op("todos_from_note", json!({ "noteId": N1 }));
     let answer = run_one(Arc::clone(&group), &from_note, context(&from_note["ctx"])).await;
-    assert!(
-        answer["error"]
-            .as_str()
-            .is_some_and(|e| e.starts_with("todos_from_note writes the note")),
-        "{answer}"
-    );
+    assert_eq!(answer, json!({ "error": "Task query failed." }));
     let list = op("list_tasks", json!({}));
     let mut ctx = context(&list["ctx"]);
     ctx.in_space = true;

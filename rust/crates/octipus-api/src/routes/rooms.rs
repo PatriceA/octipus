@@ -32,7 +32,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use octipus_models::js;
 use octipus_security::crypto::js_trim;
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, PgConnection};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 
 use super::spaces::{
     Out, Read, Refusal, Sp, actor, audit, boolean, can, done, guests_in_rooms, is_archived, iso,
@@ -742,10 +742,11 @@ async fn fan_out(sp: &Sp<'_>, c: &mut PgConnection, room: &Room, author: &str, m
     }
     publish_room_event(sp, &room.id, "room.message", payload);
     let notified = async {
-        let members: Vec<(String, String)> = sqlx::query_as(
-            "SELECT u.id::text, u.kind FROM workspace_members wm JOIN users u ON u.id = wm.user_id
+        let members: Vec<(String, String, String, bool)> = sqlx::query_as(
+            "SELECT u.id::text, u.kind, lower(u.username), coalesce(rr.muted, false)
+             FROM workspace_members wm JOIN users u ON u.id = wm.user_id
              LEFT JOIN room_reads rr ON rr.session_id = $2::uuid AND rr.user_id = u.id
-             WHERE wm.workspace_id = $1::uuid AND u.is_active AND coalesce(rr.muted, false) = false",
+             WHERE wm.workspace_id = $1::uuid AND u.is_active",
         )
         .bind(&room.workspace_id)
         .bind(&room.id)
@@ -763,30 +764,100 @@ async fn fan_out(sp: &Sp<'_>, c: &mut PgConnection, room: &Room, author: &str, m
         let meta =
             json!({ "spaceId": room.workspace_id, "roomId": room.id, "messageId": message["id"] })
                 .to_string();
-        for (user, kind) in members {
-            if user == author || kind == "remote" {
+        let (names, handles) = mentions(text);
+        for (user, kind, name, muted) in members {
+            let remote = kind == "remote";
+            if user == author || (remote && !handles.contains(&name)) || (!remote && muted) {
                 continue;
             }
             if access_to_room(c, sp.hosts(), &user, room).await?.is_none() {
                 continue;
             }
-            sqlx::query(
-                "INSERT INTO notifications (user_id, workspace_id, type, title, body, metadata)
-                 VALUES ($1::uuid, $2::uuid, 'room_message', $3, $4, $5::jsonb) ON CONFLICT DO NOTHING",
-            )
-            .bind(&user)
-            .bind(&room.workspace_id)
-            .bind(&title)
-            .bind(&body)
-            .bind(&meta)
-            .execute(&mut *c)
-            .await?;
+            if remote {
+                if let Some(gw) = sp.gateway() {
+                    let event = octipus_agent::hub::NewEvent::new(
+                        "room.mention",
+                        "rooms",
+                        Some(&user),
+                        Some(&room.id),
+                        json!({"roomId":room.id,"spaceId":room.workspace_id,
+                            "messageId":message["id"], "roomTitle":room.title, "poster":author_name,
+                            "excerpt":body, "createdAt":message["createdAt"]}),
+                    );
+                    gw.hub().publish_event(event);
+                }
+                continue;
+            }
+            notification(c, room, &user, "room_message", &title, &body, &meta).await?;
+            if names.contains(&name) {
+                let title = format!("{author_name} mentioned you in {}", room.title);
+                notification(c, room, &user, "room_mention", &title, &body, &meta).await?;
+            }
         }
         Out::Ok(())
     };
     if notified.await.is_err() {
         tracing::error!(room_id = room.id, "Room message notifications failed");
     }
+}
+
+async fn notification(
+    c: &mut PgConnection,
+    room: &Room,
+    user: &str,
+    kind: &str,
+    title: &str,
+    body: &str,
+    meta: &str,
+) -> Out<()> {
+    sqlx::query(
+        "INSERT INTO notifications (user_id, workspace_id, type, title, body, metadata)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb) ON CONFLICT DO NOTHING",
+    )
+    .bind(user)
+    .bind(&room.workspace_id)
+    .bind(kind)
+    .bind(title)
+    .bind(body)
+    .bind(meta)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+fn mentions(
+    content: &str,
+) -> (
+    std::collections::HashSet<String>,
+    std::collections::HashSet<String>,
+) {
+    static LOCAL: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:^|[^A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_.-]{0,63})").ok()
+    });
+    static REMOTE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:^|[^A-Za-z0-9_@])@(~[A-Za-z0-9][A-Za-z0-9_.-]{0,63}@[A-Za-z2-7]{8})")
+            .ok()
+    });
+    let local = LOCAL
+        .iter()
+        .flat_map(|re| re.captures_iter(content))
+        .filter_map(|m| m.get(1))
+        .map(|m| m.as_str().trim_end_matches(['.', '-']).to_ascii_lowercase())
+        .filter(|name| name != "octipus")
+        .collect();
+    let remote = REMOTE
+        .iter()
+        .flat_map(|re| re.captures_iter(content))
+        .filter_map(|m| m.get(1))
+        .filter(|m| {
+            content
+                .as_bytes()
+                .get(m.end())
+                .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(*b, b'_' | b'@'))
+        })
+        .map(|m| m.as_str().to_ascii_lowercase())
+        .collect();
+    (local, remote)
 }
 
 async fn set_read_position(c: &mut PgConnection, room: &str, user: &str, message: &str) -> Out<()> {
@@ -995,8 +1066,7 @@ fn integer(
     }
 }
 
-/// `PUT /api/spaces/{id}/rooms/{roomId}/mode`: `setRoomMode`. A time zone
-/// other than `UTC` goes to Node ([`to_node`]), which knows the zone names.
+/// `PUT /api/spaces/{id}/rooms/{roomId}/mode`: `setRoomMode`.
 pub(crate) async fn set_mode(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -1034,10 +1104,10 @@ pub(crate) async fn set_mode(
                 return refuse("archived", "This space is archived");
             }
             drop(c);
-            if tz.is_some_and(|t| t != "UTC") {
-                return Err(Refusal::Fail(Failure::internal(
-                    "a named time zone reached the dark route; Node owns it",
-                )));
+            if let Some(tz) = tz
+                && !known_time_zone(sp.db, tz).await?
+            {
+                return refuse("invalid_input", format!("Unknown time zone: {tz}"));
             }
             let before = read_mode(&sp, &room_id).await?;
             let mut tx = sp.db.begin().await?;
@@ -2095,7 +2165,7 @@ fn post_needs_node(ctx: &ConnectionContext, m: &Value, content: &str) -> bool {
     }
     m["addressed"] == Value::Bool(true)
         || m.get("inlineUi").is_some()
-        || content.contains('@')
+        || crate::gateway::handlers::mentions_octipus(content)
         || content.contains("octi-ui")
 }
 
@@ -2248,9 +2318,34 @@ async fn room_cancel_queued(
 
 // ── hand-over ────────────────────────────────────────────────────────────
 
-/// Whether Node answers a rooms request (`segments` after `/api/spaces/`):
-/// a post that may reach the agent (addressed, a view answer, `@`, a view
-/// marker), a queue command, and a named time zone.
+pub(crate) async fn known_time_zone(db: &PgPool, zone: &str) -> Result<bool, sqlx::Error> {
+    if let Some(offset) = zone.strip_prefix(['+', '-']) {
+        let digits = offset.replace(':', "");
+        let compact = offset.len() == digits.len();
+        let shape = (compact && matches!(digits.len(), 2 | 4))
+            || (offset.len() == 5 && offset.as_bytes().get(2) == Some(&b':') && digits.len() == 4);
+        return Ok(shape
+            && digits.bytes().all(|c| c.is_ascii_digit())
+            && digits[..2].parse::<u8>().is_ok_and(|hours| hours < 24)
+            && (digits.len() == 2 || digits[2..].parse::<u8>().is_ok_and(|minutes| minutes < 60)));
+    }
+    let lower = zone.to_ascii_lowercase();
+    if matches!(lower.as_str(), "localtime" | "posixrules")
+        || lower.starts_with("posix/")
+        || lower.starts_with("right/")
+    {
+        return Ok(false);
+    }
+    if matches!(lower.as_str(), "est" | "cst" | "mst" | "pst" | "hst") {
+        return Ok(true);
+    }
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE lower(name) = $1)")
+        .bind(lower)
+        .fetch_one(db)
+        .await
+}
+
+/// Whether a rooms post needs the agent queue or a queue command.
 pub(crate) fn to_node(
     method: &Method,
     segments: &[&str],
@@ -2269,13 +2364,9 @@ pub(crate) fn to_node(
             }
             b.get("addressed") == Some(&Value::Bool(true))
                 || b.contains_key("inlineUi")
-                || content.contains('@')
+                || crate::gateway::handlers::mentions_octipus(content)
                 || content.contains("octi-ui")
         }
-        (&Method::PUT, [_, "rooms", _, "mode"]) => b
-            .get("timezone")
-            .and_then(Value::as_str)
-            .is_some_and(|t| t != "UTC"),
         _ => false,
     }
 }
@@ -2368,7 +2459,7 @@ mod tests {
         assert!(!node(r#"{"content":"hi","addressed":false}"#));
         assert!(node(r#"{"content":"hi","inlineUi":{}}"#));
         let mode = ["s", "rooms", "r", "mode"];
-        assert!(to_node(
+        assert!(!to_node(
             &Method::PUT,
             &mode,
             &h,

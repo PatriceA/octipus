@@ -9,9 +9,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use super::DecodedParam;
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -22,6 +23,11 @@ use super::skill_registry::is_external;
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
+
+mod consolidate;
+mod merge;
+pub(crate) use consolidate::consolidate_route;
+pub(crate) use merge::merge_route;
 
 /// 90 days: how long a rejected proposal stays suppressed.
 const REJECT_SUPPRESSION_DAYS: i64 = 90;
@@ -726,7 +732,7 @@ pub(crate) async fn bulk_reject_route(
 pub(crate) async fn approve_route(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = if bytes.is_empty() {
@@ -766,7 +772,7 @@ pub(crate) async fn approve_route(
 pub(crate) async fn reject_route(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     let (rejected, until) = reject_open(state.db()?, &[id], owner_filter(&principal)).await?;
     Ok(if rejected.is_empty() {
@@ -787,7 +793,7 @@ pub(crate) async fn reject_route(
 pub(crate) async fn surface_route(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     let not_found = || {
         Reply::status(

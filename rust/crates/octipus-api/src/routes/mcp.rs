@@ -98,10 +98,24 @@ impl Storage for Store {
     }
 }
 
-/// Boot: `mcpBridge.startConnectAll()` (src/index.ts), not awaited by the caller.
-pub(crate) async fn start(state: Arc<AppState>) {
-    bridge().connect_all(&Store(state)).await;
-    tracing::info!("MCP servers connected");
+/// Register the bridge deadline before the caller spawns package startup.
+pub(crate) fn start(state: Arc<AppState>) -> impl std::future::Future<Output = ()> {
+    // `credentialConnection` servers open only through the operator bindings.
+    if bridge()
+        .set_trusted_connector(super::plugin_host::credential_connections::mcp::connector(
+            Arc::clone(&state),
+        ))
+        .is_err()
+    {
+        tracing::warn!("MCP trusted connector was already installed");
+    }
+    bridge().start_connect_all(Arc::new(Store(Arc::clone(&state))));
+    async move {
+        // Package startup uses the registry's manifest, sandbox and egress checks.
+        if let Err(err) = state.plugins().await {
+            tracing::warn!(%err, "MCP plugin package registry could not start");
+        }
+    }
 }
 
 /// Shutdown: `mcpBridge.disconnectAll()`.

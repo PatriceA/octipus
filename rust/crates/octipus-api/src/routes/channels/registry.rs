@@ -18,6 +18,23 @@ use serde_json::{Value, json};
 /// `CHANNEL_MODULES` of src/channels/discovery.ts: the registration order.
 const DISCOVERY_ORDER: [&str; 6] = ["email", "slack", "teams", "telegram", "webchat", "whatsapp"];
 
+/// What an adapter sends (`ChannelResponse`, text only).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Outbound {
+    pub(crate) content: String,
+    pub(crate) thread_id: Option<String>,
+    pub(crate) reply_to: Option<String>,
+}
+
+impl Outbound {
+    pub(crate) fn text(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            ..Self::default()
+        }
+    }
+}
+
 /// One registered adapter (`BaseChannel`).
 #[async_trait]
 pub(crate) trait Channel: Send + Sync {
@@ -34,6 +51,14 @@ pub(crate) trait Channel: Send + Sync {
     }
     /// `POST /api/channels/<kind>/webhook`: the adapter's whole answer.
     async fn webhook(&self, headers: &HeaderMap, body: Bytes) -> Response;
+    /// `send(channelId, response)`: the platform's id of the last message.
+    async fn send(&self, _channel_id: &str, _msg: &Outbound) -> Result<String, String> {
+        Err(format!("{} cannot send messages", self.name()))
+    }
+    /// `sendTyping(channelId)`; failures are ignored, as in Node.
+    async fn typing(&self, _channel_id: &str) {}
+    /// `disconnect()`.
+    fn stop(&self) {}
 }
 
 /// The always-registered web chat: it only bridges this process's gateway.
@@ -66,9 +91,6 @@ fn rank(kind: &str) -> usize {
 }
 
 /// `umi.register(channel)`: replaces an adapter of the same type.
-// ponytail: no adapter registers yet (row f3d28736 owns them); the
-// webhooks and channel rows already read through here.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn register(channel: Arc<dyn Channel>) {
     let mut all = CHANNELS
         .write()
@@ -78,13 +100,15 @@ pub(crate) fn register(channel: Arc<dyn Channel>) {
     all.sort_by_key(|c| rank(c.kind()));
 }
 
-/// `umi.unregister(type)`.
-#[cfg(test)]
-fn unregister(kind: &str) {
-    CHANNELS
+/// `umi.unregister(type)`: the adapter is stopped.
+pub(crate) fn unregister(kind: &str) {
+    let mut all = CHANNELS
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .retain(|c| c.kind() != kind);
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for c in all.iter().filter(|c| c.kind() == kind) {
+        c.stop();
+    }
+    all.retain(|c| c.kind() != kind);
 }
 
 /// `umi.getChannel(type)`.
@@ -113,8 +137,10 @@ pub(crate) fn rows() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::{Credential, Principal, User};
+    use axum::Extension;
 
-    struct Fake(&'static str);
+    struct Fake(&'static str, bool);
 
     #[async_trait]
     impl Channel for Fake {
@@ -125,33 +151,61 @@ mod tests {
             "Fake"
         }
         fn connected(&self) -> bool {
-            false
+            self.1
         }
         async fn webhook(&self, _: &HeaderMap, _: Bytes) -> Response {
             StatusCode::OK.into_response()
         }
     }
 
-    #[test]
-    fn registry_keeps_discovery_order_and_replaces_by_type() {
+    #[tokio::test]
+    async fn registry_keeps_discovery_order_and_reports_live_channel_health() {
+        let channel_rows = |rows: &Value| {
+            rows.as_array()
+                .expect("channel rows")
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row["type"].as_str(),
+                        Some("email" | "webchat" | "registry-test-last")
+                    )
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            rows(),
-            json!([{ "type": "webchat", "name": "Web Chat", "connected": true }])
+            channel_rows(&rows()),
+            vec![json!({ "type": "webchat", "name": "Web Chat", "connected": true })]
         );
-        register(Arc::new(Fake("whatsapp")));
-        register(Arc::new(Fake("email")));
-        register(Arc::new(Fake("email")));
-        let kinds: Vec<String> = rows()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["type"].as_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(kinds, ["email", "webchat", "whatsapp"]);
-        assert!(get("whatsapp").is_some());
-        unregister("whatsapp");
+        register(Arc::new(Fake("registry-test-last", false)));
+        register(Arc::new(Fake("email", false)));
+        register(Arc::new(Fake("email", true)));
+        let principal = Principal {
+            user: Some(User {
+                id: "admin".into(),
+                username: "admin".into(),
+                is_admin: true,
+                scopes: vec![],
+                credential: Credential::Session { user_agent: None },
+                actor_user_id: None,
+            }),
+            workspace: None,
+        };
+        let health = crate::routes::health::channels(Extension(principal.clone())).await;
+        let gateway = crate::routes::gateway_routes::adapters(Extension(principal))
+            .await
+            .expect("gateway adapters");
+        let expected = vec![
+            json!({ "type": "email", "name": "Fake", "connected": true }),
+            json!({ "type": "webchat", "name": "Web Chat", "connected": true }),
+            json!({ "type": "registry-test-last", "name": "Fake", "connected": false }),
+        ];
+        assert_eq!(channel_rows(&health.body()["channels"]), expected);
+        assert_eq!(channel_rows(&gateway.body()["adapters"]), expected);
+        assert!(get("registry-test-last").is_some());
+        unregister("registry-test-last");
         unregister("email");
-        assert!(get("whatsapp").is_none());
-        assert_eq!(rows().as_array().unwrap().len(), 1);
+        assert!(get("registry-test-last").is_none());
+        assert_eq!(channel_rows(&rows()).len(), 1);
     }
 }

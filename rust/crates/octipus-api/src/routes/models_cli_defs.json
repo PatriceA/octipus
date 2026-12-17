@@ -1,0 +1,170 @@
+[
+  {
+    "name": "Claude Code",
+    "modelProvider": "anthropic",
+    "quotaProvider": "claude-code",
+    "modelFlag": "--model",
+    "adapter": "Claude Code",
+    "modelPatterns": [
+      "cli/claude",
+      "cli/claude-code"
+    ],
+    "billingInfo": {
+      "vendor": "Anthropic",
+      "planNote": "Claude Pro / Max / Team / Enterprise, or Console (API) auth",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://www.anthropic.com/pricing",
+      "modelsDocUrl": "https://docs.anthropic.com/en/docs/about-claude/models/overview",
+      "modelFlagDocUrl": "https://code.claude.com/docs/en/cli-reference",
+      "warning": "Subscription vs. metered-API spillover is vendor-controlled and changes. Consult your Anthropic account for what counts toward your plan."
+    }
+  },
+  {
+    "name": "Antigravity",
+    "modelProvider": "google",
+    "quotaProvider": "antigravity",
+    "modelFlag": "--model",
+    "adapter": "Antigravity",
+    "modelPatterns": [
+      "cli/antigravity",
+      "cli/agy",
+      "cli/gemini",
+      "cli/gemini-cli"
+    ],
+    "billingInfo": {
+      "vendor": "Google",
+      "planNote": "Google account via `agy` (antigravity) auth in ~/.gemini — same backend as Gemini CLI",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://ai.google.dev/pricing",
+      "modelsDocUrl": "https://ai.google.dev/gemini-api/docs/models",
+      "modelFlagDocUrl": "https://antigravity.google/docs/cli",
+      "warning": "Uses the existing Antigravity login and its own model catalog. Managed runs use only Octipus tools; native tools, plugins and agent spawning are excluded. Vendor credits and model availability apply."
+    },
+    "models": []
+  },
+  {
+    "name": "Codex CLI",
+    "modelProvider": "openai",
+    "quotaProvider": "codex-cli",
+    "modelFlag": "-m",
+    "adapter": "Codex CLI",
+    "modelPatterns": [
+      "cli/codex",
+      "cli/codex-cli"
+    ],
+    "billingInfo": {
+      "vendor": "OpenAI",
+      "planNote": "ChatGPT Plus / Pro / Business / Edu / Enterprise (subscription), or OPENAI_API_KEY (usage-based)",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://openai.com/api/pricing/",
+      "modelsDocUrl": "https://platform.openai.com/docs/models",
+      "modelFlagDocUrl": "https://developers.openai.com/codex/cli/features",
+      "warning": "Plan entitlements (incl. Fast mode) are vendor-controlled. ChatGPT-account auth and API-key auth bill differently."
+    }
+  },
+  {
+    "name": "Mistral Vibe",
+    "modelProvider": "mistral",
+    "quotaProvider": "mistral-vibe",
+    "modelFlag": "",
+    "adapter": "Mistral Vibe",
+    "modelPatterns": [
+      "cli/vibe",
+      "cli/mistral-vibe"
+    ],
+    "billingInfo": {
+      "vendor": "Mistral AI",
+      "planNote": "Le Chat Pro / Team (account login via console.mistral.ai — covers Vibe CLI usage), or a metered MISTRAL_API_KEY",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://mistral.ai/pricing",
+      "modelsDocUrl": "https://docs.mistral.ai/getting-started/models/models_overview/",
+      "modelFlagDocUrl": "https://docs.mistral.ai/",
+      "warning": "vibe manages its own auth and model selection in ~/.vibe: log in to a Mistral account (subscription, browser auth) or set an API key via `vibe --setup`. Octipus stores no credential for it; subscription vs. metered split is vendor-controlled."
+    }
+  },
+  {
+    "name": "Muse Code",
+    "modelProvider": "meta",
+    "quotaProvider": "muse-code",
+    "modelFlag": "--model",
+    "adapter": "Muse Code",
+    "modelPatterns": [
+      "cli/muse"
+    ],
+    "billingInfo": {
+      "vendor": "Meta",
+      "planNote": "Muse Code subscription via `muse login` (Meta account), or a metered META_API_KEY, which takes priority over the login",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://accountscenter.meta.com/muse_code/",
+      "modelsDocUrl": "https://dev.meta.ai",
+      "modelFlagDocUrl": "https://dev.meta.ai",
+      "warning": "muse keeps one login per OS account in ~/.config/muse: on a multi-user install every user's runs use that login. Octipus passes META_API_KEY only when \"Pass server API keys\" is on; subscription allowance vs. metered API is vendor-controlled."
+    },
+    "models": []
+  },
+  {
+    "name": "Claude Code (z.ai GLM)",
+    "modelProvider": "zai",
+    "quotaProvider": "zai-cli",
+    "adapter": "Claude Code",
+    "modelFlag": "ANTHROPIC_MODEL (env)",
+    "modelPatterns": [
+      "cli/glm",
+      "cli/glm-code",
+      "cli/zai"
+    ],
+    "billingInfo": {
+      "vendor": "z.ai (Zhipu)",
+      "planNote": "GLM Coding Plan or pay-per-token API key",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://z.ai/model-api",
+      "modelsDocUrl": "https://docs.z.ai/guides/llm/glm-4.6",
+      "modelFlagDocUrl": "https://docs.z.ai/scenario-example/develop-tools/claude",
+      "warning": "Runs the Claude Code binary against z.ai’s Anthropic-compatible endpoint. Requires the `claude` CLI installed and a z.ai key (ZAI_API_KEY / zai_api_key). Pick the GLM model via ZAI_CLI_MODEL."
+    },
+    "models": []
+  },
+  {
+    "name": "Claude Code (Moonshot Kimi)",
+    "modelProvider": "moonshot",
+    "quotaProvider": "moonshot-cli",
+    "adapter": "Claude Code",
+    "modelFlag": "ANTHROPIC_MODEL (env)",
+    "modelPatterns": [
+      "cli/kimi",
+      "cli/kimi-code",
+      "cli/moonshot"
+    ],
+    "billingInfo": {
+      "vendor": "Moonshot (Kimi)",
+      "planNote": "Kimi Code plan or pay-per-token Moonshot API key",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://platform.moonshot.ai/",
+      "modelsDocUrl": "https://platform.kimi.ai/docs/models",
+      "modelFlagDocUrl": "https://platform.kimi.ai/docs/api/overview",
+      "warning": "Runs the Claude Code binary against Moonshot’s Anthropic-compatible endpoint. Requires the `claude` CLI installed and a Kimi Code key (KIMI_API_KEY / kimi_api_key; legacy Moonshot key bindings remain accepted). Choose an account model in Models. Explicit MOONSHOT_ANTHROPIC_BASE_URL overrides are preserved. Note: Moonshot rescales temperature (×0.6)."
+    },
+    "models": []
+  },
+  {
+    "name": "Grok Build",
+    "modelProvider": "grok",
+    "quotaProvider": "grok-build",
+    "modelFlag": "--model",
+    "adapter": "Grok Build",
+    "modelPatterns": [
+      "cli/grok-build",
+      "cli/grok"
+    ],
+    "billingInfo": {
+      "vendor": "xAI",
+      "planNote": "Existing Grok Build login, or an explicitly enabled XAI_API_KEY",
+      "billingMode": "mixed",
+      "pricingDocUrl": "https://x.ai/grok",
+      "modelsDocUrl": "https://docs.x.ai/build/cli/reference",
+      "modelFlagDocUrl": "https://docs.x.ai/build/cli/headless-scripting",
+      "warning": "Run grok login as the Octipus OS account. Managed runs use Octipus tools, not vendor-native tools or workstation MCP servers. Agent use only; billing and model availability are controlled by xAI."
+    },
+    "models": []
+  }
+]

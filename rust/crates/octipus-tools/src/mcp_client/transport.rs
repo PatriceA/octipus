@@ -2,7 +2,9 @@
 //! the legacy SSE pair. Each reports what Node's handlers receive as an
 //! [`Event`] on one channel.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures_util::future::BoxFuture;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
@@ -45,7 +47,39 @@ const MINIMAL_ENV: [&str; 17] = [
     "ProgramData",
 ];
 
+/// A session opened inside the host's credential or package runtime boundary.
+/// Implementations deliver already-redacted events and revalidate the session's
+/// binding and the caller's access without returning credential material.
+pub trait BoundSession: Send + Sync {
+    /// Revalidate all credential and binding policies for this caller.
+    fn check_access<'a>(
+        &'a self,
+        context: &'a crate::ToolContext,
+    ) -> BoxFuture<'a, Result<(), String>>;
+    /// Send a JSON-RPC message through the bound session.
+    ///
+    /// # Errors
+    /// The session can no longer accept messages.
+    fn send(&self, message: String) -> Result<(), String>;
+    /// Stop the client, release its runtime resources and send `Event::Close`.
+    fn close(&self, grace: Duration) -> BoxFuture<'_, ()>;
+}
+
+/// Opens a session using operator bindings or a verified package manifest.
+/// The bridge passes configuration and receives an opaque session only.
+pub trait TrustedConnector: Send + Sync {
+    /// Establish a session without disclosing any authentication material.
+    /// On cancellation, tear down any partial launch before returning.
+    fn open<'a>(
+        &'a self,
+        server: &'a Server,
+        events: Events,
+        cancellation: CancellationToken,
+    ) -> BoxFuture<'a, Result<Arc<dyn BoundSession>, String>>;
+}
+
 pub enum Transport {
+    Bound(Arc<dyn BoundSession>),
     Stdio(Stdio),
     Http(Http),
     Sse(Sse),
@@ -116,6 +150,12 @@ impl Transport {
     /// # Errors
     /// A child that cannot start or a config this port refuses.
     pub fn start(server: &Server, events: Events) -> Result<Self, String> {
+        if server.contains_key("credentialConnection")
+            || server.get("plugin").is_some_and(octipus_models::js::truthy)
+            || server.get("sandbox").is_some_and(|s| !s.is_null())
+        {
+            return Err("MCP server requires a trusted connector".into());
+        }
         let headers = string_map(server.get("headers"));
         match (
             str_of(server, "transport"),
@@ -131,6 +171,7 @@ impl Transport {
                 client: client()?,
                 cancel: CancellationToken::new(),
                 events,
+                session: Arc::default(),
             })),
             _ => Ok(Self::Stdio(Stdio::start(server, events)?)),
         }
@@ -142,6 +183,7 @@ impl Transport {
     /// `Transport not connected` once a stdio child was closed.
     pub fn send(&self, message: String) -> Result<(), String> {
         match self {
+            Self::Bound(t) => t.send(message),
             Self::Stdio(t) => t.send(message),
             Self::Http(t) => {
                 t.send(message);
@@ -157,6 +199,7 @@ impl Transport {
     /// `closeAndWait` where the transport runs a process, else `close`.
     pub async fn close_and_wait(&self, grace: Duration) {
         match self {
+            Self::Bound(t) => t.close(grace).await,
             Self::Stdio(t) => t.close_and_wait(grace).await,
             Self::Http(t) => t.close(),
             Self::Sse(t) => {
@@ -340,12 +383,57 @@ impl Stdio {
 
 // ── Streamable HTTP ──────────────────────────────────────────────────────
 
+const SESSION_ID: &str = "mcp-session-id";
+
+/// Session headers negotiated with one streamable HTTP MCP endpoint.
+#[derive(Default)]
+pub struct StreamableSession {
+    id: Mutex<Option<String>>,
+}
+
+impl StreamableSession {
+    /// Add the negotiated session ID to a request. Discard operator-supplied
+    /// session headers so they cannot override the endpoint's response.
+    pub fn headers(&self, headers: &mut Vec<(String, String)>) {
+        headers.retain(|(name, _)| !name.eq_ignore_ascii_case(SESSION_ID));
+        if let Some(id) = self
+            .id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            headers.push((SESSION_ID.into(), id.clone()));
+        }
+    }
+
+    /// Observe only the initialization response. Subsequent tool results
+    /// cannot change which session the client uses.
+    pub fn initialize(&self, is_initialize: bool, response: &reqwest::Response) {
+        if is_initialize && response.status().is_success() {
+            let id = response
+                .headers()
+                .get(SESSION_ID)
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            *self.id.lock().unwrap_or_else(PoisonError::into_inner) = id;
+        }
+    }
+}
+
+/// Whether a serialized JSON-RPC request initializes a transport session.
+#[must_use]
+pub fn initializes_session(message: &str) -> bool {
+    serde_json::from_str::<Value>(message).is_ok_and(|value| value["method"] == "initialize")
+}
+
 pub struct Http {
     url: String,
     headers: Vec<(String, String)>,
     client: reqwest::Client,
     cancel: CancellationToken,
     events: Events,
+    session: Arc<StreamableSession>,
 }
 
 impl Http {
@@ -359,9 +447,11 @@ impl Http {
             self.cancel.clone(),
             self.events.clone(),
         );
-        let extra = self.headers.clone();
+        let mut extra = self.headers.clone();
+        self.session.headers(&mut extra);
+        let session = Arc::clone(&self.session);
         tokio::spawn(async move {
-            let post = Self::post(&url, &client, &extra, message, &events);
+            let post = Self::post(&url, &client, &extra, message, &events, &session);
             tokio::select! {
                 () = cancel.cancelled() => {}
                 outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
@@ -375,6 +465,7 @@ impl Http {
         extra: &[(String, String)],
         message: String,
         events: &Events,
+        session: &StreamableSession,
     ) -> Result<(), String> {
         let failed = |m: &str| format!("MCP POST to {url} failed: {m}");
         let map = header_map(
@@ -385,6 +476,7 @@ impl Http {
             ],
         )
         .map_err(|e| failed(&e))?;
+        let initializes = initializes_session(&message);
         let response = client
             .post(url)
             .headers(map)
@@ -392,54 +484,68 @@ impl Http {
             .send()
             .await
             .map_err(|_| failed(FETCH_FAILED))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            let text = if body.is_empty() {
-                status.canonical_reason().unwrap_or_default().to_owned()
-            } else {
-                body
-            };
-            return Err(format!(
-                "MCP POST to {url} failed ({}): {text}",
-                status.as_u16()
-            ));
-        }
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-        let data = |line: &str| {
-            if let Some(d) = line
-                .strip_prefix("data: ")
-                .map(str::trim)
-                .filter(|d| !d.is_empty())
-            {
-                let _ = events.send(Event::Message(d.to_owned()));
-            }
-        };
-        if content_type.contains("text/event-stream") {
-            match lines(response, data).await {
-                Ok(rest) => data(String::from_utf8_lossy(&rest).as_ref()),
-                Err(e) => {
-                    let _ = events.send(Event::Error(e.to_string()));
-                }
-            }
-        } else {
-            let text = response.text().await.map_err(|e| e.to_string())?;
-            if !text.trim().is_empty() {
-                let _ = events.send(Event::Message(text));
-            }
-        }
-        Ok(())
+        session.initialize(initializes, &response);
+        deliver_post(url, response, events).await
     }
 
     fn close(&self) {
         self.cancel.cancel();
         let _ = self.events.send(Event::Close);
     }
+}
+
+/// A Streamable HTTP POST answer as `send` reports it: the error for a
+/// non-2xx status, else each SSE `data:` line or the JSON body.
+///
+/// # Errors
+/// A non-2xx status or an unreadable body.
+pub async fn deliver_post(
+    url: &str,
+    response: reqwest::Response,
+    events: &Events,
+) -> Result<(), String> {
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let text = if body.is_empty() {
+            status.canonical_reason().unwrap_or_default().to_owned()
+        } else {
+            body
+        };
+        return Err(format!(
+            "MCP POST to {url} failed ({}): {text}",
+            status.as_u16()
+        ));
+    }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let data = |line: &str| {
+        if let Some(d) = line
+            .strip_prefix("data: ")
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
+            let _ = events.send(Event::Message(d.to_owned()));
+        }
+    };
+    if content_type.contains("text/event-stream") {
+        match lines(response, data).await {
+            Ok(rest) => data(String::from_utf8_lossy(&rest).as_ref()),
+            Err(e) => {
+                let _ = events.send(Event::Error(e.to_string()));
+            }
+        }
+    } else {
+        let text = response.text().await.map_err(|e| e.to_string())?;
+        if !text.trim().is_empty() {
+            let _ = events.send(Event::Message(text));
+        }
+    }
+    Ok(())
 }
 
 // ── SSE ──────────────────────────────────────────────────────────────────
@@ -482,23 +588,7 @@ impl Sse {
                     .send()
                     .await
                     .map_err(|_| FETCH_FAILED.to_owned())?;
-                let status = response.status();
-                if !status.is_success() {
-                    return Err(format!(
-                        "SSE connection failed: {} {}",
-                        status.as_u16(),
-                        status.canonical_reason().unwrap_or_default()
-                    ));
-                }
-                lines(response, |line| {
-                    if let Some(d) = line.strip_prefix("data: ").filter(|d| !d.trim().is_empty()) {
-                        let _ = events.send(Event::Message(d.to_owned()));
-                    }
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-                let _ = events.send(Event::Close);
-                Ok::<(), String>(())
+                deliver_sse(response, &events).await
             };
             tokio::select! {
                 () = cancel.cancelled() => {}
@@ -537,4 +627,28 @@ impl Sse {
             }
         });
     }
+}
+
+/// An SSE stream's `data:` lines until it ends, then `Close`.
+///
+/// # Errors
+/// A non-2xx status or a broken stream.
+pub async fn deliver_sse(response: reqwest::Response, events: &Events) -> Result<(), String> {
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!(
+            "SSE connection failed: {} {}",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or_default()
+        ));
+    }
+    lines(response, |line| {
+        if let Some(d) = line.strip_prefix("data: ").filter(|d| !d.trim().is_empty()) {
+            let _ = events.send(Event::Message(d.to_owned()));
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let _ = events.send(Event::Close);
+    Ok(())
 }

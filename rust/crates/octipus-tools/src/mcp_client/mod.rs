@@ -4,11 +4,12 @@
 //! the `MCP_SERVERS_CONFIG` file).
 //!
 //! Storage goes through [`Storage`], which the API crate implements on its
-//! settings service. Plugin package servers (`plugin-` ids, sandboxed) and
-//! credential connections are refused here, loudly.
+//! settings service. Credential-bound sessions are opened by the host connector.
+//! Package starts remain owned by the plugin registry.
 
 pub mod breaker;
 pub mod config;
+pub mod dispatch;
 pub mod rpc;
 pub mod transport;
 
@@ -19,13 +20,15 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use octipus_models::js;
 use serde_json::{Map, Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use self::breaker::Breaker;
 use self::config::{ConfigError, Server, resolve_tool_exposure};
 use self::rpc::{PROTOCOL_VERSION, Rpc};
-use self::transport::{Event, Transport};
+use self::transport::{Event, Transport, TrustedConnector};
 
 /// `PLUGIN_SERVER_PREFIX`.
 pub const PLUGIN_SERVER_PREFIX: &str = "plugin-";
@@ -36,6 +39,7 @@ const RECONNECT_BASE_MS: u64 = 1_000;
 const RECONNECT_MAX_MS: u64 = 30_000;
 /// `EXIT_GRACE_MS`.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+const INITIAL_CONNECT_WAIT: Duration = Duration::from_secs(15);
 
 /// Where the server configs live (`getConfig().mcp` and `SettingsService`).
 pub trait Storage: Send + Sync {
@@ -117,6 +121,24 @@ impl Connection {
         if error.is_some() {
             c.error = error;
         }
+    }
+
+    async fn check_access(
+        &self,
+        context: Option<&crate::ToolContext>,
+    ) -> Result<(), crate::ToolError> {
+        if let Transport::Bound(session) = &self.transport {
+            let caller = context.ok_or_else(|| {
+                crate::ToolError::NotExecuted(
+                    "MCP credential connection requires an authenticated agent call".into(),
+                )
+            })?;
+            session
+                .check_access(caller)
+                .await
+                .map_err(crate::ToolError::NotExecuted)?;
+        }
+        Ok(())
     }
 
     fn status(&self) -> Status {
@@ -218,6 +240,9 @@ pub struct Bridge {
     mutation: tokio::sync::Mutex<()>,
     /// One connect, restart or close per server at a time (`connecting`/`retiring`).
     server_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    initial: Mutex<Option<(Instant, watch::Receiver<()>)>>,
+    shutdown: CancellationToken,
+    connector: OnceLock<Arc<dyn TrustedConnector>>,
 }
 
 /// `getMCPBridge()`.
@@ -233,6 +258,17 @@ pub fn circuit_breaker() -> &'static Breaker {
 }
 
 impl Bridge {
+    /// Install the host-owned connector before starting the bridge.
+    ///
+    /// # Errors
+    /// Returns the supplied connector if one is already installed.
+    pub fn set_trusted_connector(
+        &self,
+        connector: Arc<dyn TrustedConnector>,
+    ) -> Result<(), Arc<dyn TrustedConnector>> {
+        self.connector.set(connector)
+    }
+
     fn inner(&self) -> MutexGuard<'_, Inner> {
         lock(&self.inner)
     }
@@ -716,14 +752,11 @@ impl Bridge {
         id: &str,
         server: Server,
     ) -> Result<Arc<Connection>, String> {
+        if self.shutdown.is_cancelled() {
+            return Err("MCP bridge is shutting down".into());
+        }
         if server.get("plugin").is_some_and(js::truthy) {
             return Err("Plugin package servers are started by the plugin service".into());
-        }
-        if server.get("credentialConnection").is_some_and(js::truthy) {
-            // ponytail: credential-connection transports (src/mcp/credential-transport.ts) need the vault resolver; refused until ported.
-            return Err(
-                "MCP credential connection transports are not available in this build".into(),
-            );
         }
         let transport_name = server
             .get("transport")
@@ -741,7 +774,19 @@ impl Bridge {
             inner.clear_timer(id);
         }
         let (etx, erx) = mpsc::unbounded_channel();
-        let transport = Transport::start(&server, etx).inspect_err(|err| {
+        let transport = if server.contains_key("credentialConnection") {
+            let connector = self
+                .connector
+                .get()
+                .ok_or("MCP credential connection requires a trusted connector")?;
+            connector
+                .open(&server, etx, self.shutdown.child_token())
+                .await
+                .map(Transport::Bound)
+        } else {
+            Transport::start(&server, etx)
+        }
+        .inspect_err(|err| {
             tracing::error!(server_id = id, err, "Failed to connect to MCP server");
         })?;
         let (rpc, inbound) = Rpc::new();
@@ -763,7 +808,12 @@ impl Bridge {
             }),
         });
         tokio::spawn(Arc::clone(self).pump(Arc::clone(&conn), erx));
-        match initialize(&conn, timeout).await {
+        let initialized = tokio::select! {
+            biased;
+            () = self.shutdown.cancelled() => Err("MCP bridge is shutting down".into()),
+            result = initialize(&conn, timeout) => result,
+        };
+        match initialized {
             Ok(()) => {
                 {
                     let mut inner = self.inner();
@@ -838,6 +888,9 @@ impl Bridge {
         let mut inner = self.inner();
         inner.clear_timer(&id);
         let attempts = inner.attempts.get(&id).copied().unwrap_or(0);
+        if self.shutdown.is_cancelled() || inner.intentional.contains(&id) {
+            return;
+        }
         if attempts >= MAX_RECONNECT_ATTEMPTS {
             tracing::warn!(
                 server_id = id,
@@ -893,6 +946,16 @@ impl Bridge {
     ) -> Result<Arc<Connection>, String> {
         let gate = self.server_lock(id);
         let _g = gate.lock().await;
+        if self.inner().intentional.contains(id) {
+            return Err(format!("MCP server {id} was disconnected while restarting"));
+        }
+        // Another caller may have finished reconnecting while we waited.
+        if let Some(conn) = self
+            .connection(id)
+            .filter(|c| c.status() == Status::Connected)
+        {
+            return Ok(conn);
+        }
         self.retire(id).await;
         if self.inner().intentional.contains(id) {
             return Err(format!("MCP server {id} was disconnected while restarting"));
@@ -923,10 +986,16 @@ impl Bridge {
             return;
         };
         // ponytail: Node also sends `shutdown` to a dead connection and waits out its 30 s timeout; skipped here.
-        if conn.status() == Status::Connected
-            && let Err(err) = conn.request("shutdown", None).await
-        {
-            tracing::error!(err, "background task failed in bridge");
+        if conn.status() == Status::Connected {
+            let shutdown = conn.request("shutdown", None);
+            let result = if self.shutdown.is_cancelled() {
+                tokio::time::timeout(EXIT_GRACE, shutdown).await.ok()
+            } else {
+                Some(shutdown.await)
+            };
+            if let Some(Err(err)) = result {
+                tracing::error!(err, "background task failed in bridge");
+            }
         }
         self.retire(id).await;
         tracing::info!(server_id = id, "MCP server disconnected");
@@ -964,7 +1033,11 @@ impl Bridge {
 
     /// `connectAll`: load, then connect every enabled server in parallel.
     pub async fn connect_all(self: &Arc<Self>, store: &dyn Storage) {
-        match store.auto_start().await {
+        let enabled = tokio::select! {
+            () = self.shutdown.cancelled() => return,
+            enabled = store.auto_start() => enabled,
+        };
+        match enabled {
             Ok(true) => {}
             Ok(false) => return,
             Err(err) => {
@@ -972,7 +1045,11 @@ impl Bridge {
                 return;
             }
         }
-        if let Err(err) = self.load_config(store).await {
+        let loaded = tokio::select! {
+            () = self.shutdown.cancelled() => return,
+            loaded = self.load_config(store) => loaded,
+        };
+        if let Err(err) = loaded {
             tracing::error!(err, "MCP connectAll failed");
             return;
         }
@@ -1002,58 +1079,116 @@ impl Bridge {
         }
     }
 
-    /// `disconnectAll` (shutdown), in parallel.
+    /// Schedule boot discovery with a shared deadline for consumers.
+    pub fn start_connect_all(self: &Arc<Self>, store: Arc<dyn Storage>) {
+        let mut initial = lock(&self.initial);
+        if initial.is_some() || self.shutdown.is_cancelled() {
+            return;
+        }
+        let (done, pending) = watch::channel(());
+        *initial = Some((Instant::now() + INITIAL_CONNECT_WAIT, pending));
+        let bridge = Arc::clone(self);
+        tokio::spawn(async move {
+            bridge.connect_all(&*store).await;
+            drop(done);
+        });
+    }
+
+    /// Wait for initial discovery until the single boot deadline expires.
+    pub async fn when_initially_connected(&self) {
+        let initial = lock(&self.initial).clone();
+        if let Some((deadline, mut pending)) = initial
+            && deadline > Instant::now()
+        {
+            let settled = tokio::select! {
+                () = self.shutdown.cancelled() => true,
+                result = tokio::time::timeout_at(deadline, pending.changed()) => result.is_ok(),
+            };
+            if !settled {
+                tracing::warn!("MCP servers still connecting after the initial deadline");
+            }
+        }
+    }
+
+    /// `disconnectAll` (shutdown), in parallel, including in-flight starts.
     pub async fn disconnect_all(&self) {
-        let ids: Vec<String> = {
+        self.shutdown.cancel();
+        let ids: Vec<String> = lock(&self.server_locks).keys().cloned().collect();
+        {
             let mut inner = self.inner();
             let pending: Vec<String> = inner.timers.keys().cloned().collect();
             for id in pending {
                 inner.intentional.insert(id.clone());
                 inner.clear_timer(&id);
             }
-            inner.connections.iter().map(|(k, _)| k.clone()).collect()
-        };
+        }
         futures_util::future::join_all(ids.iter().map(|id| self.disconnect(id))).await;
+        let initial = lock(&self.initial).clone();
+        if let Some((_, mut pending)) = initial {
+            let _ = pending.changed().await;
+        }
     }
 
-    /// `callTool` without the agent-side checks (credential connections,
-    /// `authorizeMcpDispatch`, plugin `_meta`), which belong to the caller.
+    /// Operator-side tool call. Credential-bound calls require agent dispatch.
     ///
     /// # Errors
-    /// A hidden tool, a server that is down or whose circuit is open, or
-    /// the server's error.
+    /// The request was refused or failed.
     pub async fn call_tool(
         self: &Arc<Self>,
         id: &str,
         tool: &str,
         args: Value,
     ) -> Result<Value, String> {
-        let breaker = circuit_breaker();
-        let config = self
-            .connection(id)
-            .map(|c| c.server())
-            .or_else(|| self.inner().config(id).and_then(Value::as_object).cloned())
-            .unwrap_or_default();
-        if resolve_tool_exposure(&config, tool) == "hidden" {
-            return Err(format!(
-                "MCP tool '{tool}' on server '{id}' is hidden by the server's exposure setting."
+        self.call_tool_checked(id, tool, args, None)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn call_tool_checked(
+        self: &Arc<Self>,
+        id: &str,
+        tool: &str,
+        args: Value,
+        context: Option<&crate::ToolContext>,
+    ) -> Result<Value, crate::ToolError> {
+        use crate::ToolError;
+
+        if crate::middleware::credential_template(&args) {
+            return Err(ToolError::NotExecuted(
+                crate::middleware::CREDENTIAL_REFUSAL.into(),
             ));
         }
+        let hidden = || {
+            ToolError::NotExecuted(format!(
+                "MCP tool '{tool}' on server '{id}' is hidden by the server's exposure setting."
+            ))
+        };
+        if resolve_tool_exposure(&self.config_of(id), tool) == "hidden" {
+            return Err(hidden());
+        }
+        self.check_access(id, context).await?;
         self.ensure_connected(id).await;
+        let breaker = circuit_breaker();
         if !breaker.can_call(id) {
             let st = breaker.state(id);
-            return Err(format!(
+            return Err(ToolError::NotExecuted(format!(
                 "MCP server circuit open: {id} (cooldown {}ms remaining)",
                 st["cooldownRemainingMs"]
-            ));
+            )));
         }
         let Some(conn) = self
             .connection(id)
             .filter(|c| c.status() == Status::Connected)
         else {
             breaker.record_failure(id);
-            return Err(format!("MCP server not connected: {id}"));
+            return Err(ToolError::NotExecuted(format!(
+                "MCP server not connected: {id}"
+            )));
         };
+        self.check_current(&conn, context).await?;
+        if resolve_tool_exposure(&conn.server(), tool) == "hidden" {
+            return Err(hidden());
+        }
         match conn
             .request(
                 "tools/call",
@@ -1067,9 +1202,45 @@ impl Bridge {
             }
             Err(err) => {
                 breaker.record_failure(id);
-                Err(err)
+                Err(ToolError::Failed(err))
             }
         }
+    }
+
+    async fn check_access(
+        &self,
+        id: &str,
+        context: Option<&crate::ToolContext>,
+    ) -> Result<(), crate::ToolError> {
+        if let Some(conn) = self.connection(id) {
+            return conn.check_access(context).await;
+        }
+        if self.config_of(id).contains_key("credentialConnection") {
+            return Err(crate::ToolError::NotExecuted(
+                "MCP credential connection is unavailable; connect it through the operator first"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn check_current(
+        &self,
+        conn: &Arc<Connection>,
+        context: Option<&crate::ToolContext>,
+    ) -> Result<(), crate::ToolError> {
+        conn.check_access(context).await?;
+        if self.shutdown.is_cancelled()
+            || conn.status() != Status::Connected
+            || self
+                .connection(&conn.id)
+                .is_none_or(|current| !Arc::ptr_eq(&current, conn))
+        {
+            return Err(crate::ToolError::NotExecuted(
+                "MCP connection changed before dispatch".into(),
+            ));
+        }
+        Ok(())
     }
 }
 

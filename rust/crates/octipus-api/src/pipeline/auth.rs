@@ -33,8 +33,7 @@ pub struct User {
     pub scopes: Vec<String>,
     /// How the request authenticated.
     pub credential: Credential,
-    /// `actorUserId`: the admin acting as this user. Always `None` here: the
-    /// derive hands an impersonating request to Node ([`Derived::Impersonating`]).
+    /// `actorUserId`: the admin acting as this user.
     pub actor_user_id: Option<String>,
 }
 
@@ -115,14 +114,6 @@ impl Principal {
     }
 }
 
-/// Outcome of the auth derive.
-pub(crate) enum Derived {
-    Principal(Principal),
-    /// An admin acting as another user: Node owns impersonation until its
-    /// route group is native, so the request goes to Node unchanged.
-    Impersonating,
-}
-
 /// Session and token store parameters.
 pub(crate) struct SessionConfig {
     /// TTL of `user-sessions:<id>` (`indexTtlSec`).
@@ -154,34 +145,31 @@ pub(crate) async fn derive(
     db: &PgPool,
     headers: &HeaderMap,
     cfg: &SessionConfig,
-) -> Result<Derived, Failure> {
+) -> Result<Principal, Failure> {
     let Some(token) = presented_token(headers) else {
-        return Ok(Derived::Principal(Principal::ANONYMOUS));
+        return Ok(Principal::ANONYMOUS);
     };
     let session = validate_session(db, &token, cfg).await?;
-    if session.is_none()
-        && looks_like_api_token(&token)
-        && let Some(user) = validate_api_token(db, &token).await?
-    {
-        return Ok(Derived::Principal(Principal {
-            user: Some(user),
-            workspace: None,
-        }));
-    }
-    let Some(user) = session else {
-        return Ok(Derived::Principal(Principal::ANONYMOUS));
-    };
-    if user.is_admin {
-        match impersonation_active(db, &token).await {
-            Ok(true) => return Ok(Derived::Impersonating),
-            Ok(false) => {}
-            Err(err) => tracing::warn!(%err, "Impersonation lookup failed; proceeding as admin"),
+    let user = match session {
+        Some(mut user) => {
+            if user.is_admin {
+                match impersonation_target(db, &token, &user).await {
+                    Ok(Some(target)) => user = target,
+                    Ok(None) => {}
+                    Err(err) => {
+                        tracing::warn!(%err, "Impersonation lookup failed; proceeding as admin");
+                    }
+                }
+            }
+            Some(user)
         }
-    }
-    Ok(Derived::Principal(Principal {
-        user: Some(user),
+        None if looks_like_api_token(&token) => validate_api_token(db, &token).await?,
+        None => None,
+    };
+    Ok(Principal {
+        user,
         workspace: None,
-    }))
+    })
 }
 
 fn now_ms() -> i64 {
@@ -351,15 +339,91 @@ pub(crate) async fn validate_api_token(db: &PgPool, token: &str) -> Result<Optio
     }))
 }
 
-/// `ImpersonationManager.findActive` found a row.
-async fn impersonation_active(db: &PgPool, token: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM impersonation_sessions
-         WHERE actor_session_hash = $1 AND ended_at IS NULL AND expires_at > now())",
+/// Resolve a live impersonation into the target's identity for this request.
+async fn impersonation_target(
+    db: &PgPool,
+    token: &str,
+    actor: &User,
+) -> Result<Option<User>, Failure> {
+    let row: Option<(String, String, Option<String>, Option<bool>)> = sqlx::query_as(
+        "SELECT s.id::text, s.target_user_id::text, u.username, u.is_admin
+         FROM impersonation_sessions s
+         LEFT JOIN users u ON u.id = s.target_user_id AND u.is_active AND u.kind = 'local'
+         WHERE s.actor_session_hash = $1 AND s.actor_user_id = $2::uuid
+           AND s.ended_at IS NULL AND s.expires_at > now()
+         LIMIT 1",
     )
     .bind(sha256_hex(token.as_bytes()))
-    .fetch_one(db)
-    .await
+    .bind(&actor.id)
+    .fetch_optional(db)
+    .await?;
+    match row {
+        Some((_, id, Some(username), Some(is_admin))) => Ok(Some(User {
+            id,
+            username,
+            is_admin,
+            scopes: Vec::new(),
+            credential: actor.credential.clone(),
+            actor_user_id: Some(actor.id.clone()),
+        })),
+        Some((id, ..)) => {
+            finish_impersonation(db, token, "target_inactive", Some(&id)).await?;
+            Ok(None)
+        }
+        None => Ok(None),
+    }
+}
+
+/// End the token's impersonation and audit both identities in one transaction.
+pub(crate) async fn stop_impersonation(
+    db: &PgPool,
+    token: &str,
+) -> Result<Option<String>, Failure> {
+    finish_impersonation(db, token, "explicit", None).await
+}
+
+async fn finish_impersonation(
+    db: &PgPool,
+    token: &str,
+    reason: &str,
+    active_id: Option<&str>,
+) -> Result<Option<String>, Failure> {
+    let mut tx = db.begin().await?;
+    let stopped: Option<(String, String, String)> = sqlx::query_as(
+        "UPDATE impersonation_sessions SET ended_at = now(), ended_reason = $2
+         WHERE actor_session_hash = $1 AND ended_at IS NULL
+           AND ($3::uuid IS NULL OR id = $3::uuid)
+         RETURNING id::text, actor_user_id::text, target_user_id::text",
+    )
+    .bind(sha256_hex(token.as_bytes()))
+    .bind(reason)
+    .bind(active_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, actor, target)) = stopped else {
+        return Ok(None);
+    };
+    sqlx::query(
+        "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
+         VALUES ($1, 'logout', 'impersonation_session', $3, jsonb_build_object(
+                    'impersonate', true, 'targetUserId', $2::text, 'endedReason', $4::text)),
+                ($2, 'logout', 'impersonation_session', $3, jsonb_build_object(
+                    'impersonate', true, 'actorUserId', $1::text, 'endedReason', $4::text))",
+    )
+    .bind(&actor)
+    .bind(&target)
+    .bind(&id)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    tracing::info!(
+        actor_user_id = actor,
+        target_user_id = target,
+        reason,
+        "Admin impersonation stopped"
+    );
+    Ok(Some(id))
 }
 
 #[cfg(test)]

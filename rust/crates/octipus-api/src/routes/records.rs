@@ -1,37 +1,39 @@
 //! `/api/record-types` and `/api/records` (src/api/routes/records.ts) over
 //! `RecordTypeRepo`, `RecordRepo` and `FormLinkRepo`
 //! (src/db/repositories/records.ts) with the field checks of
-//! src/core/records/fields.ts, in the personal scope (no admin by-id
-//! bypass: a record's type must be of the record's scope).
+//! src/core/records/fields.ts, through `contentRepos(principal)`
+//! ([`Scope`]): personally the owner's rows, in a space the space's
+//! (members read, a role with `write` writes while the space is open, a
+//! guest reaches none). No admin by-id bypass: a record's type must be of
+//! the record's scope.
 //!
-//! Native-safe (consistency audit): no Node cache reads these tables. Node
-//! keeps:
-//! - every request acting in a space ([`node_scope`]);
-//! - the public forms `/api/forms/{token}` (not routed here: a submission
-//!   resolves the writer principal, a deactivated creator or a lost space
-//!   role kills the link);
-//! - a form link with an `expiresAt` (parsed with JavaScript's `new Date`);
-//! - record data that is an array, escaped paths, bodies that are not plain
-//!   JSON and repeated query keys.
+//! Native-safe (consistency audit): no Node cache reads these tables. Path
+//! parameters are decoded as Hono decodes them ([`NodePath`]); repeated
+//! query keys keep the last value (`Object.fromEntries(url.searchParams)`);
+//! a body is read as Node's `parseBody` reads it ([`node_object`]); one
+//! that is no object, or record data that is an array, is the route
+//! schema's 422 (`t.Record` refuses arrays).
 
 use std::sync::{Arc, LazyLock};
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use octipus_models::js;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-use super::cases::{CASE_JSON, owner};
-use super::notes::{body_object, escapes_ok, rows, utf16_len};
-use super::persona::json_body;
+use super::cases::{CASE_JSON, Scope, node_object, scope, write_or_refuse};
+use super::notes::{body_object, rows, utf16_len};
 use crate::AppState;
 use crate::host_schema::{self, Field, Parsed, S};
 use crate::pipeline::workspace::is_uuid;
-use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
+use crate::pipeline::{Failure, Principal, Reply, js_trim};
+
+mod forms;
+pub(crate) use forms::{public_form, submit_form};
 
 const FIELD_TYPES: [&str; 10] = [
     "text", "textarea", "number", "money", "date", "boolean", "select", "email", "phone", "url",
@@ -88,15 +90,7 @@ fn link_json(a: &str) -> String {
     )
 }
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
-/// A request acting in a space: Node's space scope owns it.
-pub(crate) fn node_scope(path: &str, principal: &Principal) -> bool {
-    ["/api/record-types", "/api/records"].iter().any(|p| {
-        path.strip_prefix(p)
-            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-    }) && matches!(principal.workspace, Some(Workspace::Shared { .. }))
-}
+// ── request ──────────────────────────────────────────────────────────────
 
 /// Requests whose body the route reads; `rest` keeps its prefix
 /// (`/record-types…` or `/records…`).
@@ -108,27 +102,67 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     ) && !(segs.len() == 3 && segs[2] != "form-links")
 }
 
-/// Whether Node answers this request (see the module comment).
-pub(crate) fn to_node(
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') || query.is_some_and(|q| !escapes_ok(q) || super::cases::repeated(q)) {
-        return true;
+/// A route's path parameters, decoded as Hono decodes them
+/// (`tryDecodeURIComponent` of the raw segment): a run of escapes that is
+/// not UTF-8 stays as written, where axum's `Path` would answer 400.
+// ponytail: the parameters are the segments at 3, 5, … (`/api/<group>/{a}/<lit>/{b}`),
+// the shape of every records route; read `MatchedPath` (axum feature
+// `matched-path`) when another shape needs this.
+pub(crate) struct NodePath(pub Vec<String>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for NodePath {
+    type Rejection = Failure;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Failure> {
+        Ok(Self(
+            parts
+                .uri
+                .path()
+                .split('/')
+                .skip(3)
+                .step_by(2)
+                .map(hono_decode)
+                .collect(),
+        ))
     }
-    if !reads_body(method, rest) {
-        return false;
+}
+
+/// Hono's `tryDecode(str, decodeURIComponent)`: the whole string if it
+/// decodes, else each run of `%XX` that decodes on its own.
+pub(crate) fn hono_decode(raw: &str) -> String {
+    fn hex(b: &[u8], at: usize) -> Option<u8> {
+        let h = std::str::from_utf8(b.get(at + 1..at + 3)?).ok()?;
+        u8::from_str_radix(h, 16).ok()
     }
-    let Some(Value::Object(b)) = json_body(headers, body) else {
-        return true;
-    };
-    b.get("expiresAt")
-        .and_then(Value::as_str)
-        .is_some_and(|e| !e.is_empty())
-        || b.get("data").is_some_and(Value::is_array)
+    let b = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        let mut run = Vec::new();
+        while b.get(i) == Some(&b'%') {
+            let Some(v) = hex(b, i) else { break };
+            run.push(v);
+            i += 3;
+        }
+        if run.is_empty() {
+            let next = b[i + 1..]
+                .iter()
+                .position(|&c| c == b'%')
+                .map_or(b.len(), |n| i + 1 + n);
+            out.push_str(&raw[i..next]);
+            i = next;
+        } else {
+            match String::from_utf8(run) {
+                Ok(text) => out.push_str(&text),
+                Err(_) => out.push_str(&raw[start..i]),
+            }
+        }
+    }
+    out
 }
 
 // ── field definitions (`fieldListSchema`) ─────────────────────────────────
@@ -386,20 +420,6 @@ fn record_title(fields: &[Value], data: &Value, title_field: Option<&str>) -> Op
 
 // ── scope, replies ───────────────────────────────────────────────────────
 
-struct Scope<'a> {
-    user: &'a str,
-    ws: Option<&'a str>,
-}
-
-fn scope(p: &Principal) -> Option<Scope<'_>> {
-    let user = p.user.as_ref()?;
-    let ws = match &p.workspace {
-        Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id.as_str()),
-        None => None,
-    };
-    Some(Scope { user: &user.id, ws })
-}
-
 macro_rules! scope_or_401 {
     ($p:expr) => {
         match scope(&$p) {
@@ -505,7 +525,7 @@ async fn find_type(db: &PgPool, s: &Scope<'_>, id_or_key: &str) -> Result<Option
     let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {}::text FROM record_types t WHERE {by} AND {} LIMIT 1",
         type_json("t"),
-        owner("t")
+        s.rows("t")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -526,7 +546,7 @@ async fn find_type_by_id(db: &PgPool, s: &Scope<'_>, id: &str) -> Result<Option<
 async fn key_taken(db: &PgPool, s: &Scope<'_>, key: &str) -> Result<bool, Failure> {
     let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT t.id::text FROM record_types t WHERE t.key = $4 AND {} LIMIT 1",
-        owner("t")
+        s.rows("t")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -614,7 +634,7 @@ pub(crate) async fn list_types(
     let texts: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {}::text FROM record_types t WHERE {} ORDER BY t.name LIMIT 500",
         type_json("t"),
-        owner("t")
+        s.rows("t")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -625,8 +645,12 @@ pub(crate) async fn list_types(
 }
 
 /// The route schema of a type write (`create`: every required member).
-fn type_body(bytes: &Bytes, create: bool) -> Result<Map<String, Value>, Failure> {
-    let b = body_object(bytes)?;
+fn type_body(
+    headers: &HeaderMap,
+    bytes: &Bytes,
+    create: bool,
+) -> Result<Map<String, Value>, Failure> {
+    let b = node_object(headers, bytes)?;
     match b.get("key") {
         None if !create => {}
         Some(Value::String(k)) if utf16_len(k) <= 50 => {}
@@ -652,10 +676,12 @@ fn type_body(bytes: &Bytes, create: bool) -> Result<Map<String, Value>, Failure>
 pub(crate) async fn create_type(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let b = type_body(&bytes, true)?;
+    let b = type_body(&headers, &bytes, true)?;
     let s = scope_or_401!(principal);
+    write_or_refuse!(s);
     let shape = match shape(&b, None) {
         Ok(sh) => sh,
         Err(list) => return Ok(problems(&list)),
@@ -693,8 +719,9 @@ pub(crate) async fn create_type(
 pub(crate) async fn get_type(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
 ) -> Result<Reply, Failure> {
+    let id = params.into_iter().next().unwrap_or_default();
     let s = scope_or_401!(principal);
     Ok(match find_type(state.db()?, &s, &id).await? {
         Some(t) => Reply::ok(t),
@@ -706,11 +733,14 @@ pub(crate) async fn get_type(
 pub(crate) async fn update_type(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let b = type_body(&bytes, false)?;
+    let id = params.into_iter().next().unwrap_or_default();
+    let b = type_body(&headers, &bytes, false)?;
     let s = scope_or_401!(principal);
+    write_or_refuse!(s);
     let db = state.db()?;
     let Some(current) = find_type_by_id(db, &s, &id).await? else {
         return Ok(not_found("Record type not found"));
@@ -731,7 +761,7 @@ pub(crate) async fn update_type(
                default_protection_level = $9::smallint,
                description = CASE WHEN $10 THEN $11 ELSE t.description END, updated_at = now()
              WHERE t.id = $4::uuid AND {} RETURNING {}::text",
-            owner("t"),
+            s.rows("t"),
             type_json("t")
         )))
         .bind(s.user)
@@ -758,9 +788,11 @@ pub(crate) async fn update_type(
 pub(crate) async fn delete_type(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
 ) -> Result<Reply, Failure> {
+    let id = params.into_iter().next().unwrap_or_default();
     let s = scope_or_401!(principal);
+    write_or_refuse!(s);
     let db = state.db()?;
     let Some(current) = find_type_by_id(db, &s, &id).await? else {
         return Ok(not_found("Record type not found"));
@@ -778,7 +810,7 @@ pub(crate) async fn delete_type(
     let gone = write_or_reply!(
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM record_types t WHERE t.id = $4::uuid AND {}",
-            owner("t")
+            s.rows("t")
         )))
         .bind(s.user)
         .bind(s.ws)
@@ -801,8 +833,9 @@ pub(crate) async fn delete_type(
 pub(crate) async fn list_links(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
 ) -> Result<Reply, Failure> {
+    let id = params.into_iter().next().unwrap_or_default();
     let s = scope_or_401!(principal);
     let db = state.db()?;
     if find_type_by_id(db, &s, &id).await?.is_none() {
@@ -818,20 +851,23 @@ pub(crate) async fn list_links(
     Ok(Reply::ok(Value::Array(rows(&texts)?)))
 }
 
-/// `POST /api/record-types/{id}/form-links` (without `expiresAt`, see [`to_node`]).
+/// `POST /api/record-types/{id}/form-links`; `expiresAt` goes through
+/// `new Date` ([`js::date::parse`]).
 pub(crate) async fn create_link(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let b = body_object(&bytes)?;
+    let id = params.into_iter().next().unwrap_or_default();
+    let b = node_object(&headers, &bytes)?;
     let Some(Value::String(title)) = opt(&b, "title", 1, 200, false)? else {
         return Err(invalid());
     };
     let intro = opt(&b, "intro", 0, 5_000, false)?;
     let case_kind = opt(&b, "caseKind", 0, 100, false)?;
-    opt(&b, "expiresAt", 0, usize::MAX, false)?;
+    let expires = opt(&b, "expiresAt", 0, usize::MAX, false)?;
     let max = match b.get("maxSubmissions") {
         None => None,
         Some(v) => match v.as_f64() {
@@ -848,6 +884,14 @@ pub(crate) async fn create_link(
     if title.is_empty() {
         return Ok(problems(&["title cannot be empty".into()]));
     }
+    let expires_ms = match expires.as_ref().and_then(Value::as_str) {
+        Some(e) if !e.is_empty() => match js::date::parse(e) {
+            Some(ms) => Some(ms),
+            None => return Ok(problems(&[format!("Invalid expiresAt \"{e}\"")])),
+        },
+        _ => None,
+    };
+    write_or_refuse!(s);
     let db = state.db()?;
     if find_type_by_id(db, &s, &id).await?.is_none() {
         return Ok(not_found("Record type not found"));
@@ -865,7 +909,7 @@ pub(crate) async fn create_link(
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "INSERT INTO form_links AS f (record_type_id, token_hash, created_by_user_id, title, intro,
                case_kind, expires_at, max_submissions)
-             VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, NULL, $7) RETURNING {}::text",
+             VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, to_timestamp($8::float8 / 1000), $7) RETURNING {}::text",
             link_json("f")
         )))
         .bind(&id)
@@ -875,6 +919,7 @@ pub(crate) async fn create_link(
         .bind(intro.as_ref().and_then(Value::as_str))
         .bind(case_kind)
         .bind(max)
+        .bind(expires_ms)
         .fetch_one(db)
         .await
     );
@@ -894,9 +939,15 @@ pub(crate) async fn create_link(
 pub(crate) async fn revoke_link(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path((id, link_id)): Path<(String, String)>,
+    NodePath(params): NodePath,
 ) -> Result<Reply, Failure> {
+    let mut params = params.into_iter();
+    let (id, link_id) = (
+        params.next().unwrap_or_default(),
+        params.next().unwrap_or_default(),
+    );
     let s = scope_or_401!(principal);
+    write_or_refuse!(s);
     let db = state.db()?;
     let missing = || Ok(not_found("Form link not found"));
     if !is_uuid(&link_id) || find_type_by_id(db, &s, &id).await?.is_none() {
@@ -928,7 +979,7 @@ async fn find_record(db: &PgPool, s: &Scope<'_>, id: &str) -> Result<Option<Valu
     let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {}::text FROM records r WHERE r.id = $4::uuid AND {} LIMIT 1",
         record_json("r"),
-        owner("r")
+        s.rows("r")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -989,7 +1040,7 @@ pub(crate) async fn list_records(
            AND ($5::text IS NULL OR r.title ILIKE $5)
          ORDER BY r.updated_at DESC LIMIT $6",
         record_json("r"),
-        owner("r")
+        s.rows("r")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -1018,15 +1069,17 @@ fn type_fields(t: &Value) -> Vec<Value> {
 pub(crate) async fn create_record(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let b = body_object(&bytes)?;
+    let b = node_object(&headers, &bytes)?;
     let Some(Value::String(type_ref)) = opt(&b, "type", 1, 100, false)? else {
         return Err(invalid());
     };
     let data = data_member(&b)?;
     let level = opt_level(&b, "protectionLevel")?;
     let s = scope_or_401!(principal);
+    write_or_refuse!(s);
     let db = state.db()?;
     let Some(t) = find_type(db, &s, &type_ref).await? else {
         return Ok(problems(&[format!("Record type not found: {type_ref}")]));
@@ -1062,8 +1115,9 @@ pub(crate) async fn create_record(
 pub(crate) async fn get_record(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
 ) -> Result<Reply, Failure> {
+    let id = params.into_iter().next().unwrap_or_default();
     let s = scope_or_401!(principal);
     let db = state.db()?;
     let Some(mut record) = find_record(db, &s, &id).await? else {
@@ -1075,7 +1129,7 @@ pub(crate) async fn get_record(
          FROM case_links l JOIN cases c ON c.id = l.case_id
          WHERE l.entity_type = 'record' AND l.entity_id = $4::uuid AND {}
          ORDER BY c.updated_at DESC LIMIT 200",
-        owner("c")
+        s.rows("c")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -1100,12 +1154,15 @@ pub(crate) async fn get_record(
 pub(crate) async fn update_record(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let b = body_object(&bytes)?;
+    let id = params.into_iter().next().unwrap_or_default();
+    let b = node_object(&headers, &bytes)?;
     let data = data_member(&b)?;
     let s = scope_or_401!(principal);
+    write_or_refuse!(s);
     let db = state.db()?;
     let Some(current) = find_record(db, &s, &id).await? else {
         return Ok(not_found("Record not found"));
@@ -1137,7 +1194,7 @@ pub(crate) async fn update_record(
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "UPDATE records r SET data = $5::jsonb, title = $6, updated_at = now()
              WHERE r.id = $4::uuid AND {} RETURNING {}::text",
-            owner("r"),
+            s.rows("r"),
             record_json("r")
         )))
         .bind(s.user)
@@ -1159,16 +1216,18 @@ pub(crate) async fn update_record(
 pub(crate) async fn delete_record(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    Path(id): Path<String>,
+    NodePath(params): NodePath,
 ) -> Result<Reply, Failure> {
+    let id = params.into_iter().next().unwrap_or_default();
     let s = scope_or_401!(principal);
     if !is_uuid(&id) {
         return Ok(not_found("Record not found"));
     }
+    write_or_refuse!(s);
     let mut tx = state.db()?.begin().await?;
     let gone = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM records r WHERE r.id = $4::uuid AND {}",
-        owner("r")
+        s.rows("r")
     )))
     .bind(s.user)
     .bind(s.ws)
@@ -1190,8 +1249,47 @@ pub(crate) async fn delete_record(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_fields, real_date, record_title, validate_data};
+    use super::{NodePath, hono_decode, parse_fields, real_date, record_title, validate_data};
     use serde_json::json;
+
+    #[test]
+    fn path_params_decode_as_hono() {
+        for (raw, want) in [
+            ("plain", "plain"),
+            ("a%2Fb%20c", "a/b c"),
+            ("%C3%A9t%C3%A9", "été"),
+            // `%25` decodes once (Hono preserves it in the path).
+            ("%2541", "%41"),
+            // A run that is not UTF-8 stays as written; other runs decode.
+            ("%41%FF", "%41%FF"),
+            ("%41x%FF", "Ax%FF"),
+            ("é%zz%41", "é%zzA"),
+            ("%", "%"),
+        ] {
+            assert_eq!(hono_decode(raw), want, "{raw}");
+        }
+    }
+
+    #[tokio::test]
+    async fn node_path_keeps_undecodable_params() {
+        use axum::{Router, body::Body, http::Request, routing::get};
+        use tower::ServiceExt;
+        let app = Router::new().route(
+            "/api/record-types/{id}/form-links/{linkId}",
+            get(|NodePath(p): NodePath| async move { p.join("|") }),
+        );
+        let res = app
+            .oneshot(
+                Request::get("/api/record-types/%FFx/form-links/a%2Fb")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"%FFx|a/b");
+    }
 
     #[test]
     fn field_lists_report_zod_messages() {

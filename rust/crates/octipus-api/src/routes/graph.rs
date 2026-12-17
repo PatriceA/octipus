@@ -6,9 +6,8 @@
 //!
 //! Reads only, no Node cache (consistency audit: NATIVE-SAFE). Node's queries
 //! have no `ORDER BY`; these run the same statements, so rows come back in the
-//! same heap order. Handed to Node (`to_node`): a repeated query key (Elysia
-//! makes it an array, a 422) and an `entryId` that is not a canonical uuid
-//! (Postgres answers it with an error Node passes on).
+//! same heap order. An `entryId` that is not a uuid fails in Postgres, as in
+//! Node (500).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -28,16 +27,6 @@ const PERSONAL: &str = "(workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspace
 
 /// The traversal's node cap (`maxNodes`, default 200).
 const MAX_NODES: usize = 200;
-
-/// Whether Node answers this request (see the module comment).
-pub(crate) fn to_node(raw: Option<&str>) -> bool {
-    let pairs = serde_urlencoded::from_str::<Vec<(String, String)>>(raw.unwrap_or_default())
-        .unwrap_or_default();
-    let mut seen = HashSet::new();
-    pairs
-        .iter()
-        .any(|(k, v)| !seen.insert(k.clone()) || (k == "entryId" && !is_uuid(v)))
-}
 
 /// `Math.min(5, Math.max(1, Number.isFinite(parsed) ? parsed : fallback))`.
 fn hops(raw: Option<&String>, fallback: f64) -> usize {
@@ -388,18 +377,7 @@ fn js_round(v: f64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{hops, js_round, to_node};
-
-    #[test]
-    fn hands_over_repeated_keys_and_non_uuid_ids() {
-        assert!(!to_node(None));
-        assert!(!to_node(Some(
-            "entryType=note&entryId=6e6e6e6e-6e6e-4e6e-8e6e-6e6e6e6e6e6e"
-        )));
-        assert!(to_node(Some("entryType=note&entryId=x")));
-        assert!(to_node(Some("hops=1&hops=2")));
-        assert!(to_node(Some("entryId=")));
-    }
+    use super::{hops, js_round};
 
     #[test]
     fn hops_clamp_like_node() {

@@ -60,29 +60,46 @@ pub(crate) async fn http_reachable(url: &str, timeout: Duration) -> Result<Strin
     }
 }
 
+fn native_mcp() -> Option<PathBuf> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let sibling = std::env::current_exe().ok().and_then(|exe| {
+        let exe = exe
+            .parent()?
+            .join(format!("octipus-mcp{}", std::env::consts::EXE_SUFFIX));
+        super::health_checker::resolve_executable(exe.to_str()?, &path)
+    });
+    sibling.or_else(|| super::health_checker::resolve_executable("octipus-mcp", &path))
+}
+
 /// `STATIC_PROBES[id]`.
-async fn static_probe(id: &str) -> Probe {
+async fn static_probe(native: &Native, id: &str) -> Probe {
     if id == "mcp" {
-        let built = std::env::current_dir()
-            .unwrap_or_default()
-            .join("mcp-server/dist/index.js");
-        return if built.exists() {
-            Probe {
+        return match native_mcp() {
+            Some(path) => Probe {
                 available: true,
-                path: Some(built.to_string_lossy().into_owned()),
+                path: Some(path.to_string_lossy().into_owned()),
                 ..Probe::default()
-            }
-        } else {
-            Probe {
-                reason: Some("mcp-server not built. Run `octi capabilities install mcp`.".into()),
+            },
+            None => Probe {
+                reason: Some(
+                    "The native octipus-mcp executable is missing from this installation.".into(),
+                ),
                 ..Probe::default()
-            }
+            },
         };
     }
-    match http_reachable("http://localhost:11434/api/tags", Duration::from_secs(2)).await {
+    let snapshot = native.settings().current().await;
+    let base = snapshot
+        .as_ref()
+        .and_then(|s| s.service.get("ollama.url"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("http://localhost:11434");
+    let endpoint = format!("{}/api/tags", base.trim_end_matches('/'));
+    match http_reachable(&endpoint, Duration::from_secs(2)).await {
         Ok(_) => Probe {
             available: true,
-            path: Some("http://localhost:11434".into()),
+            path: Some(base.to_owned()),
             ..Probe::default()
         },
         Err(detail) => Probe {
@@ -95,7 +112,7 @@ async fn static_probe(id: &str) -> Probe {
 /// A registered tool's `checkAvailability`, or a static probe.
 async fn probe(native: &Native, id: &str) -> Probe {
     if STATIC.contains(&id) {
-        return static_probe(id).await;
+        return static_probe(native, id).await;
     }
     match tool(id) {
         Some(t) => {
@@ -201,9 +218,19 @@ async fn run_installer(id: &str) -> Map<String, Value> {
             false,
             "Chromium install is manual on this server: install Chromium or Google Chrome with your system package manager, then probe again.",
         ),
+        "mcp" => match native_mcp() {
+            Some(path) => result(
+                true,
+                format!("Native MCP server installed at {}.", path.display()),
+            ),
+            None => result(
+                false,
+                "Install the native octipus-mcp executable from this Octipus release.",
+            ),
+        },
         _ => result(
             false,
-            "The MCP server ships with this build (octipus-mcp); nothing to install.",
+            format!("No installer registered for \"{id}\". See docs."),
         ),
     }
 }

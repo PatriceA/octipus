@@ -312,10 +312,16 @@ pub(crate) async fn get_by_name_scoped(
     read_entry(db, keys, owner, row).await
 }
 
-/// `vault.getByNameAuthorized({ userId, workspaceId, toolId, agentId }, name)`
-/// for a user (not `system`): the row of the user's scope or, with a
-/// workspace, of that workspace (workspace first); `None` unless its
-/// allowed tools and agents admit the caller. Read as [`get_by_name`] reads.
+/// Who is consuming a named vault entry.
+pub(crate) enum AgentAccess<'a> {
+    Agent(&'a str),
+    /// Only after validating an exact operator-specified MCP binding. The
+    /// calling agent is checked separately before dispatch.
+    TrustedMcpTransport,
+}
+
+/// `vault.getByNameAuthorized`: select, authorize and decrypt the same row.
+/// A workspace entry overrides a personal entry of the same name.
 pub(crate) async fn get_by_name_authorized(
     db: &PgPool,
     keys: &VaultKeys,
@@ -323,7 +329,7 @@ pub(crate) async fn get_by_name_authorized(
     workspace_id: Option<&str>,
     name: &str,
     tool_id: &str,
-    agent_id: &str,
+    actor: AgentAccess<'_>,
 ) -> Result<Option<String>, Failure> {
     // One read, like Node: the row authorized is the row decrypted.
     let row = stored(
@@ -340,7 +346,13 @@ pub(crate) async fn get_by_name_authorized(
         list.as_ref()
             .is_none_or(|l| l.is_empty() || l.iter().any(|x| x == who))
     };
-    let row = row.filter(|r| admits(&r.allowed.0, tool_id) && admits(&r.allowed.1, agent_id));
+    let row = row.filter(|r| {
+        admits(&r.allowed.0, tool_id)
+            && match actor {
+                AgentAccess::Agent(agent_id) => admits(&r.allowed.1, agent_id),
+                AgentAccess::TrustedMcpTransport => tool_id == "mcp",
+            }
+    });
     read_entry(db, keys, owner, row).await
 }
 

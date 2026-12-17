@@ -4,7 +4,18 @@
 //! (src/api/routes/teams-webhook.ts, whatsapp-webhook.ts) over the
 //! [`registry`].
 
+pub(crate) mod delivery;
+pub(crate) mod email;
+pub(crate) mod group;
+pub(crate) mod group_store;
+pub(crate) mod inbound;
 pub(crate) mod registry;
+pub(crate) mod slack;
+pub(crate) mod teams;
+pub(crate) mod telegram;
+#[cfg(test)]
+mod tests_pg;
+pub(crate) mod whatsapp;
 
 use std::sync::Arc;
 
@@ -30,6 +41,181 @@ const MODES: [&str; 3] = ["mention", "listen", "proactive"];
 const MAIN_THREAD: &str = "main";
 /// `BIND_ACKNOWLEDGEMENT`.
 const BIND_ACKNOWLEDGEMENT: &str = "Everyone in this channel can read what the room shows: every post and every answer of the space's agent in the room is posted in the channel's thread.";
+
+/// `externalChannelsEnabled()`: `OCTIPUS_CHANNELS=off` keeps the outside
+/// adapters and the delivery retry loop out of this process.
+fn external_enabled(env: &octipus_core::config::Env) -> bool {
+    env.get("OCTIPUS_CHANNELS")
+        .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off"))
+}
+
+/// A channel setting: the system vault entry, the environment variable,
+/// then the stored setting (`settings-registry.ts`).
+async fn credential(state: &AppState, key: &str, env: &str, vault: Option<&str>) -> Option<String> {
+    let native = state.native.as_ref()?;
+    if let Some(name) = vault
+        && let Ok(keys) = native.vault_keys().await
+        && let Ok(Some(v)) = super::vault::get_by_name(&native.db, &keys, "system", name).await
+        && !v.is_empty()
+    {
+        return Some(v);
+    }
+    if let Some(v) = state.env().get(env).filter(|v| !v.is_empty()) {
+        return Some(v.clone());
+    }
+    let snap = native.settings().current().await?;
+    match snap.service.get(key)? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Array(a) => Some(
+            a.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        _ => None,
+    }
+}
+
+/// Boot (`initializeChannels` + `startDeliveryQueue`, src/index.ts): the
+/// configured outside adapters register and connect, and the
+/// `channel_deliveries` retry loop runs.
+pub(crate) async fn start(state: Arc<AppState>) {
+    let Ok(db) = state.db().cloned() else {
+        return;
+    };
+    if !external_enabled(state.env()) {
+        tracing::warn!(
+            "OCTIPUS_CHANNELS=off: outside chat adapters (Telegram, Slack, Teams, WhatsApp, email) are not started in this process"
+        );
+        return;
+    }
+    email::start(&state).await;
+    let weak = Arc::downgrade(&state);
+    let mut started = Vec::new();
+    if let Some(token) = credential(
+        &state,
+        "telegram.botToken",
+        "TELEGRAM_BOT_TOKEN",
+        Some("telegram_bot_token"),
+    )
+    .await
+    {
+        let allowed = credential(
+            &state,
+            "telegram.allowedUsers",
+            "TELEGRAM_ALLOWED_USERS",
+            None,
+        )
+        .await
+        .map(|s| {
+            s.split(',')
+                .map(|u| u.trim().to_owned())
+                .filter(|u| !u.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+        let t = telegram::Telegram::new(token, allowed, None, weak.clone());
+        registry::register(t.clone());
+        tokio::spawn(t.poll());
+        started.push("telegram");
+    }
+    if let Some(bot) = credential(
+        &state,
+        "slack.botToken",
+        "SLACK_BOT_TOKEN",
+        Some("slack_bot_token"),
+    )
+    .await
+    {
+        if let Some(app) = credential(
+            &state,
+            "slack.appToken",
+            "SLACK_APP_TOKEN",
+            Some("slack_app_token"),
+        )
+        .await
+        {
+            let s = slack::Slack::new(bot, app, None, weak.clone());
+            registry::register(s.clone());
+            tokio::spawn(s.run());
+            started.push("slack");
+        } else {
+            tracing::warn!("Slack tokens not configured");
+        }
+    }
+    if start_whatsapp(&state, weak.clone()).await {
+        started.push("whatsapp");
+    }
+    if start_teams(&state, &db, weak.clone()).await {
+        started.push("teams");
+    }
+    tracing::info!(registered = ?started, "Channels initialized");
+    tokio::spawn(delivery::run(db));
+}
+
+/// The `WhatsApp` adapter, registered when its access token and phone number
+/// id are set.
+async fn start_whatsapp(state: &AppState, weak: std::sync::Weak<AppState>) -> bool {
+    if let Some(token) = credential(
+        state,
+        "whatsapp.accessToken",
+        "WHATSAPP_ACCESS_TOKEN",
+        Some("whatsapp_access_token"),
+    )
+    .await
+    {
+        if let Some(phone) = credential(
+            state,
+            "whatsapp.phoneNumberId",
+            "WHATSAPP_PHONE_NUMBER_ID",
+            None,
+        )
+        .await
+        {
+            let verify =
+                credential(state, "whatsapp.verifyToken", "WHATSAPP_VERIFY_TOKEN", None).await;
+            let secret = credential(
+                state,
+                "whatsapp.appSecret",
+                "WHATSAPP_APP_SECRET",
+                Some("whatsapp_app_secret"),
+            )
+            .await;
+            registry::register(whatsapp::WhatsApp::new(
+                token, phone, verify, secret, None, weak,
+            ));
+            return true;
+        }
+        tracing::warn!("WhatsApp access token or phone number ID not configured");
+    }
+    false
+}
+
+/// The Teams adapter, registered when `teams.appId` is set (`isEnabled`);
+/// without an app password it stays registered but not connected.
+async fn start_teams(state: &AppState, db: &PgPool, weak: std::sync::Weak<AppState>) -> bool {
+    let Some(app_id) = credential(state, "teams.appId", "TEAMS_APP_ID", None).await else {
+        return false;
+    };
+    let password = credential(
+        state,
+        "teams.appPassword",
+        "TEAMS_APP_PASSWORD",
+        Some("teams_app_password"),
+    )
+    .await;
+    let tenant = credential(state, "teams.tenantId", "TEAMS_TENANT_ID", None).await;
+    teams::ensure_loaded(db).await;
+    registry::register(teams::Teams::new(app_id, password, tenant, None, weak));
+    true
+}
+
+/// Shutdown: every outside adapter disconnects.
+pub(crate) fn stop() {
+    for kind in delivery::EXTERNAL {
+        registry::unregister(kind);
+    }
+}
 
 /// The `channels` tag's routes, for the native table.
 pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
@@ -273,6 +459,7 @@ pub(crate) async fn update(
     let Some(group) = one(row)? else {
         return Ok(not_found());
     };
+    invalidate_value(&group, false);
     group_audit(
         db,
         user,
@@ -281,6 +468,16 @@ pub(crate) async fn update(
     )
     .await;
     Ok(Reply::ok(json!({ "groupChannel": group })))
+}
+
+/// A REST write changed the row: the runtime lookup (and, for a bridge
+/// change, its threads) is read again.
+fn invalidate_value(group: &Value, threads: bool) {
+    let s = |k: &str| group[k].as_str().unwrap_or_default();
+    group_store::invalidate(s("channelType"), s("channelId"));
+    if threads {
+        group_store::forget_threads(s("id"));
+    }
 }
 
 /// `unbindInTx`: the thread → room rows go, the channel leaves the space,
@@ -332,47 +529,11 @@ pub(crate) async fn remove(
         Ok(u) => u,
         Err(r) => return Ok(r),
     };
-    let db = state.db()?;
-    let mut tx = db.begin().await?;
-    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {} FROM group_channels g WHERE g.id = $1::uuid AND g.owner_user_id = $2::uuid
-         FOR UPDATE LIMIT 1",
-        group_json()
-    )))
-    .bind(&id)
-    .bind(user)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(group) = one(row)? else {
-        return Ok(not_found());
-    };
-    match unbind_in_tx(&mut tx, &group, user, "channel_removed").await {
-        Ok(()) => {}
-        Err(Refusal::Fail(f)) => return Err(f),
-        Err(_) => return Err(Failure::internal("group channel unbind refused")),
+    // Owner only here, even for an admin (the admin page has its own route).
+    match group_store::remove(state.db()?, &id, user, false).await? {
+        Some(_) => {}
+        None => return Ok(not_found()),
     }
-    sqlx::query("DELETE FROM group_channels WHERE id = $1::uuid")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    // The budget names the enrolment, not a foreign key.
-    if let Err(err) = sqlx::query(
-        "DELETE FROM spend_budgets WHERE scope_kind = 'group_channel' AND scope_ref = $1",
-    )
-    .bind(&id)
-    .execute(db)
-    .await
-    {
-        tracing::error!(%err, group_channel_id = id, "Could not delete the removed channel's spend budget");
-    }
-    group_audit(
-        db,
-        user,
-        &group,
-        json!({ "deleted": true, "byAdmin": false }),
-    )
-    .await;
     Ok(Reply::ok(json!({ "deleted": true })))
 }
 
@@ -516,6 +677,7 @@ async fn bind_in(
     )
     .await?;
     tx.commit().await?;
+    invalidate_value(&group, true);
     Ok(Reply::ok(json!({ "groupChannel": one(updated)? })))
 }
 
@@ -598,6 +760,7 @@ async fn unbind_in(sp: &spaces::Sp<'_>, user: &str, id: &str) -> Result<Reply, R
     }
     unbind_in_tx(&mut tx, &group, user, "unbound").await?;
     tx.commit().await?;
+    invalidate_value(&group, true);
     // `{ ...group, workspaceId: null }`: the row as read, unbound.
     group["workspaceId"] = Value::Null;
     Ok(Reply::ok(json!({ "groupChannel": group })))
@@ -615,6 +778,20 @@ fn text(status: u16, body: impl Into<String>) -> Response {
         )
             .into_response(),
     )
+}
+
+/// Whether the configured adapter should authenticate this Bot Framework call.
+pub(crate) fn accepts_teams_callback(headers: &HeaderMap) -> bool {
+    registry::get("teams").is_some()
+        && headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .is_some_and(|jwt| {
+                let mut parts = jwt.split('.');
+                (0..3).all(|_| parts.next().is_some_and(|part| !part.is_empty()))
+                    && parts.next().is_none()
+            })
 }
 
 /// `POST /api/channels/teams/webhook`.

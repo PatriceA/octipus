@@ -7,15 +7,10 @@
 //! embedding model (its earlier chunks dropped, the note recorded for the
 //! catch-up, `src/core/rag/index-backlog.ts`).
 //!
-//! Node keeps ([`to_node`]): all of them except archive, restore, move and
-//! delete while an embedding model is configured (Rust has no embedding
-//! client: the index, the ghost-link guess and suggestions need one); a
-//! save or capture that touches to-do markers (`^todo-`: a tick reconciles
-//! the note's to-dos, a task write that publishes `tasks.changed` through
-//! Node's gateway, 3j); `GET /notes/{id}` of a note owed to-do ticks while
-//! an embedding model is configured (the heal's save re-indexes the note;
-//! without one the heal is native, [`note_lines::heal`]); writes carrying a
-//! credential template (Node's policy refusal).
+//! A save normalizes its to-do markers and reconciles the to-dos whose
+//! lines it ticked ([`note_lines::reconcile`]); a write carrying a
+//! credential template is Node's policy refusal (500); a capture day is
+//! read as `normalizeDay` reads it ([`normalize_day`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +20,7 @@ use std::time::Duration;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use octipus_rag::{sha256_hex, slugify};
 use regress::Regex;
 use serde_json::{Map, Value, json};
@@ -85,56 +80,8 @@ pub(crate) fn text<'a>(note: &'a Value, key: &str) -> &'a str {
     note.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-// ── hand-over ────────────────────────────────────────────────────────────
-
 /// `linkScope` of a member's space scope on `knowledge_links` (`k`): `$1` space.
 const K_SPACE: &str = "k.workspace_id = $1::uuid";
-
-/// The content half of [`super::notes::to_node`] (`json`: the body, when the
-/// route reads one and it is JSON).
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &Method,
-    rest: &str,
-    json: Option<&Value>,
-) -> bool {
-    if *method == Method::POST
-        && matches!(rest, "" | "/capture")
-        && let Some(body) = json
-    {
-        if carries_template(body) {
-            return true;
-        }
-        let field = if rest.is_empty() { "body" } else { "text" };
-        if body
-            .get(field)
-            .and_then(Value::as_str)
-            .is_some_and(|t| t.contains(MARKER))
-        {
-            return true;
-        }
-        if rest == "/capture" {
-            // A day Node would parse as a date (`new Date(day)`) is Node's.
-            let day = match body.get("date") {
-                None => Some(today()),
-                Some(Value::String(d)) if day_shape(d) => Some(d.clone()),
-                Some(Value::String(_)) => return true,
-                Some(_) => None,
-            };
-            // ponytail: any user's daily note of that day with a marker sends the
-            // capture to Node (normalizeMarkers is not ported); check the
-            // owner's note after auth if that over-delegates noticeably.
-            if let Some(day) = day
-                && daily_marked(db, &day).await.unwrap_or(true)
-            {
-                return true;
-            }
-        }
-    }
-    // Index on write, suggestions and the owed-tick heal embed natively
-    // ([`crate::note_embed`], C5 transfer 29c7ff8e).
-    false
-}
 
 /// `assertNoCredentialTemplates`: a `{{secret:` or `${vault.` in any
 /// string or key.
@@ -150,14 +97,21 @@ pub(crate) fn carries_template(value: &Value) -> bool {
     }
 }
 
-async fn daily_marked(db: &PgPool, day: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM notes WHERE slug = $1 AND strpos(body, $2) > 0)",
-    )
-    .bind(format!("daily/{day}"))
-    .bind(MARKER)
-    .fetch_one(db)
-    .await
+/// `normalizeDay(day ?? today)`: a `YYYY-MM-DD` day must exist; anything
+/// else is read as `new Date(day)` and taken as its UTC day. `None`: the
+/// route's `Invalid date for daily note`.
+// ponytail: `new Date` here reads the ISO forms clients send
+// ([`super::spaces::parse_js_date`]); V8's free forms ("Dec 5 2026") are
+// refused. Port its legacy parser if a client is seen sending one.
+pub(crate) fn normalize_day(day: Option<&str>) -> Option<String> {
+    let Some(day) = day else { return Some(today()) };
+    if day_shape(day) {
+        return day_exists(day).then(|| day.to_owned());
+    }
+    let ms = super::spaces::parse_js_date(day)?;
+    #[allow(clippy::cast_possible_truncation)]
+    let at = chrono::DateTime::from_timestamp_millis(ms as i64)?;
+    Some(at.format("%Y-%m-%d").to_string())
 }
 
 pub(crate) fn today() -> String {
@@ -718,13 +672,10 @@ impl Drop for Turn {
 /// `scheduleReindex`: re-index the note once it has been quiet for
 /// [`INDEX_DEBOUNCE`], from its row as it is then. In-process, as Node's.
 ///
-/// Node's own timer cannot be cancelled from here, nor this one from Node: a
-/// body rewritten meanwhile by Node (a to-do promotion, `POST
-/// /notes/{id}/todos`, still proxied) re-armed Node's timer, which then owns
-/// the re-index. This one stands down, as Node's single timer would have
-/// been replaced; otherwise the catch-up order of the note's backlog row
-/// differed from Node's (item df06c7a4). A write that leaves the body as it
-/// was (pin, move) does not re-arm Node's timer and does not stop this one.
+/// A later body write re-arms the timer (one per note, as Node's); the
+/// earlier one stands down, so the catch-up order of the note's backlog row
+/// stays Node's (item df06c7a4). A write that leaves the body as it was
+/// (pin, move) does not re-arm it.
 fn schedule_reindex(db: &PgPool, note: &Value) {
     let turn = Turn::take();
     let generation = turn.0;
@@ -790,7 +741,7 @@ fn cancel_reindex(id: &str) {
 
 // ── NoteService.save ─────────────────────────────────────────────────────
 
-/// A personal `SaveNoteInput` (no to-do markers: [`to_node`]). `id` and
+/// A personal `SaveNoteInput`. `id` and
 /// `slug` are `None` when absent or empty (JavaScript truthiness).
 #[derive(Default)]
 pub(crate) struct SaveInput<'a> {
@@ -808,8 +759,19 @@ pub(crate) struct SaveInput<'a> {
     /// `createdByAgentId`: stamped on a new note and on the edges written.
     pub(crate) created_by_agent_id: Option<&'a str>,
     /// Refuse ([`Refused::Markers`]) a save whose old or new body carries a
-    /// to-do marker: Node reconciles the note's to-dos then (a task write, 3j).
+    /// to-do marker (the agent tool's own choice).
     pub(crate) refuse_markers: bool,
+}
+
+/// How the to-dos of the lines a save ticks follow (`reconcileNoteTasks`).
+#[derive(Default, Clone, Copy)]
+pub(crate) struct TaskSync<'a> {
+    /// `skipTaskSync`: a to-do's own tick reaching its line, no reconcile back.
+    pub(crate) skip: bool,
+    /// `actor`: who the reconciled to-dos are audited to (`None`: the owner).
+    pub(crate) actor: Option<note_lines::Who<'a>>,
+    /// Where their `tasks.changed` go (`None`: nobody listens).
+    pub(crate) state: Option<&'a AppState>,
 }
 
 /// A save that wrote nothing.
@@ -856,12 +818,22 @@ impl Saved {
 }
 
 /// `NoteService.save` in a personal scope.
-// One pipeline, kept in Node's order.
-#[allow(clippy::too_many_lines)]
 pub(crate) async fn save(
     db: &PgPool,
     s: Scope<'_>,
     input: SaveInput<'_>,
+) -> Result<Result<Saved, Refused>, Failure> {
+    save_with(db, s, input, TaskSync::default()).await
+}
+
+/// [`save`] with how the to-dos its ticks reconcile follow.
+// One pipeline, kept in Node's order.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn save_with(
+    db: &PgPool,
+    s: Scope<'_>,
+    input: SaveInput<'_>,
+    sync: TaskSync<'_>,
 ) -> Result<Result<Saved, Refused>, Failure> {
     let hit = |t: &str| carries_template(&Value::String(t.to_owned()));
     if hit(input.title)
@@ -880,8 +852,9 @@ pub(crate) async fn save(
         m.remove("movedFrom");
         m
     });
-    let body = input.body.unwrap_or_default();
-    let sha = sha256_hex(body);
+    let normalized: String;
+    let mut body = input.body.unwrap_or_default();
+    let mut sha = sha256_hex(body);
     let desired = match (input.slug, input.id) {
         (Some(slug), _) => Some(slugify(slug)),
         (None, Some(_)) => None,
@@ -919,6 +892,24 @@ pub(crate) async fn save(
     {
         return Ok(Err(Refused::Markers));
     }
+    // Every to-do marker names one line and one link (`normalizeMarkers`).
+    if input.body.is_some() && body.contains(MARKER) {
+        let known = match &existing {
+            Some(e) => note_lines::anchors_of(db, text(e, "id")).await?,
+            None => HashSet::new(),
+        };
+        let next = note_lines::normalize_markers(body, &known);
+        if next != body {
+            normalized = next;
+            body = &normalized;
+            sha = sha256_hex(body);
+        }
+    }
+    // The text before this write, for the to-dos its ticks reconcile.
+    let before = existing
+        .as_ref()
+        .filter(|_| !sync.skip)
+        .map(|e| text(e, "body").to_owned());
     let (links, parsed_tags) = parse_links(p, strip_frontmatter(p, body));
     let tags = input.tags;
     let mut unique: Vec<String> = vec![];
@@ -929,7 +920,7 @@ pub(crate) async fn save(
     }
     let tags = unique;
 
-    let (note, created) = if let Some(e) = existing {
+    let (mut note, created) = if let Some(e) = existing {
         let id = text(&e, "id");
         let unchanged = text(&e, "bodySha256") == sha;
         let kind = input.note_kind.unwrap_or(text(&e, "noteKind"));
@@ -1023,6 +1014,22 @@ pub(crate) async fn save(
         }
     };
 
+    // A ticked or unticked line made a to-do: the to-do follows (never
+    // fails the save); answer with the note as it is now.
+    if let Some(before) = before.filter(|b| b != body) {
+        let id = text(&note, "id").to_owned();
+        let who = sync.actor.unwrap_or(note_lines::Who {
+            user: s.user,
+            on_behalf_of: None,
+        });
+        let at = note_lines::TaskScope::Personal { owner: s.user };
+        note_lines::reconcile(sync.state, db, at, &id, (&before, body), who).await;
+        if let Some(now) = note_by_id(db, s, &id).await?
+            && text(&now, "bodySha256") != text(&note, "bodySha256")
+        {
+            note = now;
+        }
+    }
     let counts = relink(db, s, &note, &links, &tags, input.created_by_agent_id).await?;
     if input.defer_index {
         schedule_reindex(db, &note);
@@ -1254,6 +1261,17 @@ fn opt_bool(b: &Map<String, Value>, key: &str) -> Result<Option<bool>, Failure> 
     }
 }
 
+/// An admin acting as the user: the to-dos a save ticks are audited to
+/// them, for the user (`principal.actorUserId`).
+fn acting_for(p: &Principal) -> Option<note_lines::Who<'_>> {
+    let user = p.user.as_ref()?;
+    let actor = user.actor_user_id.as_deref().filter(|a| *a != user.id)?;
+    Some(note_lines::Who {
+        user: actor,
+        on_behalf_of: Some(&user.id),
+    })
+}
+
 /// `POST /api/notes`: create or update a personal note.
 pub(crate) async fn save_route(
     State(state): State<Arc<AppState>>,
@@ -1285,7 +1303,7 @@ pub(crate) async fn save_route(
     let if_sha = opt_sha(&b, "ifSha256")?;
     let create_only = opt_bool(&b, "createOnly")?.unwrap_or(false);
     let s = scope_or_reply!(principal);
-    let saved = save(
+    let saved = save_with(
         state.db()?,
         s,
         SaveInput {
@@ -1301,6 +1319,11 @@ pub(crate) async fn save_route(
             // An editor saves on every pause: embed once the note is quiet.
             defer_index: true,
             ..SaveInput::default()
+        },
+        TaskSync {
+            skip: false,
+            actor: acting_for(&principal),
+            state: Some(&state),
         },
     )
     .await?;
@@ -1334,11 +1357,9 @@ pub(crate) async fn capture(
     let date = opt_str(&b, "date")?;
     let s = scope_or_reply!(principal);
     let db = state.db()?;
-    // A date of another shape went to Node ([`to_node`]).
-    let day = date.map_or_else(today, str::to_owned);
-    if !day_shape(&day) || !day_exists(&day) {
-        return Ok(invalid_date(&day));
-    }
+    let Some(day) = normalize_day(date) else {
+        return Ok(invalid_date(date.unwrap_or_default()));
+    };
     match capture_line(db, s, &day, line, false).await? {
         Captured::Note(note) => Ok(Reply::ok(json!({
             "id": text(&note, "id"),
@@ -1892,6 +1913,27 @@ pub(crate) async fn suggestions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_day_follows_node() {
+        assert_eq!(
+            super::normalize_day(Some("2028-02-29")).as_deref(),
+            Some("2028-02-29")
+        );
+        assert_eq!(super::normalize_day(Some("2026-02-29")), None);
+        assert_eq!(
+            super::normalize_day(Some("2026-03-04T23:30:00-05:00")).as_deref(),
+            Some("2026-03-05")
+        );
+        assert_eq!(
+            super::normalize_day(Some("2026-03-04T10:00")).as_deref(),
+            Some("2026-03-04")
+        );
+        for bad in ["", "nope"] {
+            assert_eq!(super::normalize_day(Some(bad)), None, "{bad}");
+        }
+        assert_eq!(super::normalize_day(None), Some(super::today()));
+    }
 
     #[test]
     fn deferred_turns_release_cancelled_slots_and_runtime_shutdown() {

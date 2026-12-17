@@ -311,6 +311,17 @@ async fn default_workspace(db: &PgPool, user_id: &str) -> Result<Step, sqlx::Err
     Ok(Step::Use(Workspace::Personal { id }))
 }
 
+/// Default personal workspace for a verified channel identity without HTTP context.
+pub(crate) async fn ensure_personal_default(
+    db: &PgPool,
+    user: &str,
+) -> Result<String, sqlx::Error> {
+    match default_workspace(db, user).await? {
+        Step::Use(Workspace::Personal { id }) => Ok(id),
+        _ => Err(sqlx::Error::Protocol("No default workspace".into())),
+    }
+}
+
 async fn find_default(db: &PgPool, user_id: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND is_default = true LIMIT 1",

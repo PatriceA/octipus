@@ -11,11 +11,8 @@
 //! refresh fetches `http`, `rss` and `toolbox` sources here, each hop judged
 //! by the operator's egress policy as Node's `fetchGuarded` does.
 //!
-//! Still Node's ([`to_node`]): a refresh with a `tool` or `mcp` source, or a
-//! toolbox source running an agent tool or MCP tool (the agent tool registry
-//! and the MCP bridge), and starting an agent refresh run
-//! (`startAgentRefresh` past its first check). The lifecycle bus is not
-//! emitted (Node in-process listeners only).
+//! Native tool and MCP sources use the source owner's unattended tool context
+//! and persist the structured response.
 //!
 //! The hosted pages (`/a`, `/__artifacts__`) are 3j-3b-6c.
 
@@ -62,6 +59,8 @@ const MAX_INSTRUCTION_CHARS: usize = 4000;
 const MIN_INTERVAL: f64 = 60.0;
 const MAX_INTERVAL: f64 = 7.0 * 24.0 * 60.0;
 /// `AGENT_REFRESH_TASK`.
+mod agent_refresh;
+
 const AGENT_REFRESH_TASK: &str = "artifact:agent-refresh";
 /// `REFRESH_CLAIM_STALE_MS`, in seconds (`MAX_REFRESH_RUNTIME_MS` + 5 min).
 const CLAIM_STALE_SECONDS: i64 = 15 * 60;
@@ -359,98 +358,6 @@ fn record<'b>(b: &'b Map<String, Value>, key: &str) -> Out<Option<&'b Value>> {
 #[allow(clippy::unnecessary_wraps)] // the `Out` every handler body returns
 fn ok(body: Value) -> Out<Reply> {
     Ok(Reply::ok(body))
-}
-
-// ── hand-over to Node ────────────────────────────────────────────────────
-
-/// Whether the hand-over reads the body: never (a template's script is
-/// bundled here).
-pub(crate) fn reads_body(_method: &axum::http::Method, _rest: &str) -> bool {
-    false
-}
-
-/// Requests Node answers: an agent refresh run (the research worker), and a
-/// refresh of an artifact with a source that runs an agent tool or an MCP
-/// server's tool (a `tool`/`mcp` source, or the toolbox collectors
-/// `art_collect_octipus_tool`/`art_collect_mcp`): the tool registry and the
-/// MCP bridge are Node's.
-pub(crate) async fn to_node(
-    native: &crate::pipeline::Native,
-    method: &axum::http::Method,
-    rest: &str,
-    _body: &[u8],
-) -> bool {
-    if *method != axum::http::Method::POST {
-        return false;
-    }
-    if rest.ends_with("/agent-refresh/run") {
-        return true;
-    }
-    let Some(id) = rest
-        .strip_prefix('/')
-        .and_then(|r| r.strip_suffix("/refresh"))
-    else {
-        return false;
-    };
-    if !is_uuid(id) {
-        return false;
-    }
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM artifact_data_sources
-           WHERE artifact_id = $1::uuid AND (kind::text IN ('tool', 'mcp')
-             OR (kind::text = 'toolbox' AND tool_id IN ('art_collect_octipus_tool', 'art_collect_mcp'))))",
-    )
-    .bind(id)
-    .fetch_one(&native.db)
-    .await
-    .unwrap_or_else(|err| {
-        tracing::error!(%err, artifact_id = id, "Artifact refresh hand-over check failed; Node answers");
-        true
-    })
-}
-
-/// A `PUT /api/artifacts/{id}` handed to Node: the artifact id and its
-/// visibility and deletion state before Node answers. Node's
-/// `revokeArtifactViewers` only moves Node's in-process cutoffs, while the
-/// dark pages and gateway check Rust's, so [`after_handed_update`] applies
-/// the same revocation here.
-pub(crate) async fn before_handed_update(
-    db: &PgPool,
-    method: &axum::http::Method,
-    path: &str,
-) -> Option<(String, Option<(String, bool)>)> {
-    let id = path.strip_prefix("/api/artifacts/")?;
-    if *method != axum::http::Method::PUT || !is_uuid(id) {
-        return None;
-    }
-    let before = visibility_state(db, id).await;
-    Some((id.to_owned(), before))
-}
-
-async fn visibility_state(db: &PgPool, id: &str) -> Option<(String, bool)> {
-    sqlx::query_as(
-        "SELECT visibility::text, deleted_at IS NOT NULL FROM artifacts WHERE id = $1::uuid",
-    )
-    .bind(id)
-    .fetch_optional(db)
-    .await
-    .unwrap_or_else(|err| {
-        tracing::error!(%err, artifact_id = id, "Artifact visibility read failed");
-        None
-    })
-}
-
-/// After Node answered a handed-over update with success: revoke viewers
-/// when the visibility changed (or the read failed: refusing is safe).
-pub(crate) async fn after_handed_update(
-    state: &AppState,
-    db: &PgPool,
-    (id, before): (String, Option<(String, bool)>),
-) {
-    let after = visibility_state(db, &id).await;
-    if before.is_none() || after.is_none() || before != after {
-        revoke_viewers(state, &id, "Artifact visibility changed");
-    }
 }
 
 /// The routes of cutover group `artifacts`, behind the pipeline.
@@ -1077,7 +984,7 @@ fn dispatch_refusal(kind: &str, tool_id: Option<&str>, id: &str, cfg: &Value) ->
 /// `refreshSource`: one source's refresh result.
 #[allow(clippy::too_many_lines)] // Node's checks in order, then the dispatch
 async fn refresh_source(
-    state: &AppState,
+    state: &Arc<AppState>,
     db: &PgPool,
     judge: Option<&PolicyJudge>,
     source_id: &str,
@@ -1134,8 +1041,15 @@ async fn refresh_source(
         }
     }
     let cfg = parse(&config)?;
-    let refused = if space.is_some() && matches!(kind.as_str(), "tool" | "mcp") {
-        space_source_refusal(&kind, true)
+    let runtime_source = match (kind.as_str(), tool_id.as_deref()) {
+        ("tool", _) | ("toolbox", Some("art_collect_octipus_tool")) => Some("tool"),
+        ("mcp", _) | ("toolbox", Some("art_collect_mcp")) => Some("mcp"),
+        _ => None,
+    };
+    let refused = if let Some(runtime_kind) = runtime_source
+        && space.is_some()
+    {
+        space_source_refusal(runtime_kind, true)
     } else {
         dispatch_refusal(&kind, tool_id.as_deref(), source_id, &cfg)
     };
@@ -1151,20 +1065,21 @@ async fn refresh_source(
         (Some(e), _) => Err(e),
         (None, "http") => fetch_http(&cfg, &check).await,
         (None, "rss") => fetch_rss(&cfg, &check).await,
+        (None, "tool" | "mcp") => fetch_tool(state, &principal, &kind, &cfg).await,
         (None, "toolbox") => {
             let tool_id = tool_id.as_deref().unwrap_or_default();
             match collectors::dispatch(tool_id, &cfg, &check).await {
                 Ok(Collected::Payload(p)) => Ok(p),
-                // ponytail: an agent or MCP tool is Node's (`to_node`); only a
-                // source added after that check reaches this.
-                Ok(Collected::NeedsAgentRuntime) => Err(format!(
-                    "{tool_id} sources are not refreshed by this server yet"
-                )),
+                Ok(Collected::NeedsAgentRuntime) => {
+                    if let Some(kind) = runtime_source {
+                        fetch_tool(state, &principal, kind, &cfg).await
+                    } else {
+                        Err(format!("Unknown runtime collector: {tool_id}"))
+                    }
+                }
                 Err(e) => Err(e),
             }
         }
-        // ponytail: tool/mcp refreshes are Node's (`to_node`); only a source
-        // added after that check reaches this.
         (None, _) => Err(format!(
             "{kind} sources are not refreshed by this server yet"
         )),
@@ -1192,6 +1107,28 @@ async fn refresh_source(
         &json!({ "artifactId": artifact_id, "sourceName": name, "error": error }),
     );
     Ok(json!({ "ok": false, "error": error }))
+}
+
+async fn fetch_tool(
+    state: &Arc<AppState>,
+    owner: &str,
+    kind: &str,
+    cfg: &Value,
+) -> Result<Value, String> {
+    let name = cfg["tool"].as_str().filter(|name| !name.is_empty());
+    let server = cfg["server"].as_str().filter(|server| !server.is_empty());
+    let (name, server) = match (kind, name, server) {
+        ("tool", Some(name), _) => (name, None),
+        ("mcp", Some(name), Some(server)) => (name, Some(server)),
+        ("mcp", _, _) => return Err("mcp source: missing server/tool".into()),
+        _ => return Err("tool source: missing config.tool".into()),
+    };
+    let args = cfg
+        .get("params")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    crate::turn_tools::artifact_value(state, owner, None, server, name, args).await
 }
 
 /// `createSnapshot` + `updateSourceStatus(ok)` + `artifact.data_updated`,
@@ -1651,23 +1588,34 @@ pub(crate) async fn run_agent_refresh(
                     "only the artifact's owner can refresh it with an agent",
                 ));
             }
-            let has_row: Option<i32> = sqlx::query_scalar(
-                "SELECT 1 FROM artifact_agent_refresh WHERE artifact_id = $1::uuid",
-            )
-            .bind(&a.id)
-            .fetch_optional(s.db())
-            .await?;
-            // ponytail: past this check Node claims the run and starts the
-            // owner's agent; the runner lands with 3j-3b-6c, until then the
-            // route refuses with the same code.
-            let error = if has_row.is_none() {
-                "This artifact has no refresh instruction"
-            } else {
-                "Agent refresh runs are not available on this server yet"
-            };
-            Err(bad_request(
-                json!({ "error": error, "code": "refresh_unavailable" }),
-            ))
+            let refused = |error: &str, code: &str| json!({ "error": error, "code": code });
+            match agent_refresh::start(&state, &a).await? {
+                agent_refresh::Start::Started => Ok(Reply::status(
+                    StatusCode::ACCEPTED,
+                    json!({ "status": "started" }),
+                )),
+                agent_refresh::Start::Unavailable(error) => {
+                    Err(bad_request(refused(error, "refresh_unavailable")))
+                }
+                agent_refresh::Start::Busy => Err(Refusal::Reply(Reply::status(
+                    StatusCode::CONFLICT,
+                    refused(
+                        "A refresh of this artifact is already running",
+                        "refresh_in_flight",
+                    ),
+                ))),
+                agent_refresh::Start::Capacity => Err(Refusal::Reply(Reply::status(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    refused(
+                        "Too many agent refreshes are running; try again shortly",
+                        "refresh_capacity",
+                    ),
+                ))),
+                agent_refresh::Start::Refused(error) => Err(Refusal::Reply(Reply::status(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    refused(&error, "refresh_refused"),
+                ))),
+            }
         }
         .await,
     )

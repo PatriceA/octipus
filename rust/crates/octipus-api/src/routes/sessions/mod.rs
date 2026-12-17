@@ -27,7 +27,7 @@
     clippy::if_not_else
 )]
 
-mod answers;
+pub(crate) mod answers;
 pub(crate) mod files;
 
 pub(crate) use files::changes_command;
@@ -116,6 +116,12 @@ impl Session {
     }
     pub(crate) fn workspace_id(&self) -> Option<&str> {
         self.str("workspaceId")
+    }
+    pub(crate) fn kind(&self) -> Option<&str> {
+        self.str("kind")
+    }
+    pub(crate) fn group_channel_id(&self) -> Option<&str> {
+        self.str("groupChannelId")
     }
     /// `session.context ?? {}`.
     pub(crate) fn context(&self) -> Value {
@@ -801,7 +807,7 @@ pub(crate) async fn delete(
         async {
             user_of(&p)?;
             let db = state.db()?;
-            find_scoped(db, &p, &id).await?.ok_or_else(not_found)?;
+            let session = find_scoped(db, &p, &id).await?.ok_or_else(not_found)?;
             assert_open(&p)?;
             // Manual cleanup first, like Node (its failure is only logged).
             let cleanup = async {
@@ -827,9 +833,10 @@ pub(crate) async fn delete(
                 > 0;
             if deleted {
                 sessions_removed(&state, std::slice::from_ref(&id));
+                if let (Some(group), Some(thread)) = (session.str("groupChannelId"), session.str("threadId")) {
+                    super::channels::group_store::forget_thread(group, thread);
+                }
             }
-            // ponytail: Node's `forgetGroupThread` drops an in-process group
-            // thread cache; group channels run in Node until c9764a53.
             Ok(Reply::ok(json!({ "deleted": deleted })))
         }
         .await,

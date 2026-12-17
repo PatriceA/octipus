@@ -14,12 +14,15 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::pipeline::{Failure, Native};
 use crate::routes::vault;
+
+pub(crate) mod mcp;
 
 /// `connectionAuthSchema`.
 #[derive(Debug, Clone, Deserialize)]
@@ -137,17 +140,17 @@ pub(crate) struct Http {
     #[serde(default = "d_root")]
     pub(crate) path_prefix: String,
     pub(crate) methods: Vec<String>,
-    // Read only by the schema (`deny_unknown_fields`); the git and MCP
-    // uses of a profile are not wired here.
+    // Read only by the schema (`deny_unknown_fields`); the git use of a
+    // profile is not wired here.
     #[serde(default)]
     #[allow(dead_code)]
     git: bool,
     #[serde(default)]
     #[allow(dead_code)]
     repository_roots: Vec<String>,
+    /// The MCP servers whose HTTP transport this profile authenticates.
     #[serde(default)]
-    #[allow(dead_code)]
-    mcp_servers: Vec<String>,
+    pub(crate) mcp_servers: Vec<String>,
 }
 
 /// `ConnectionProfile`.
@@ -161,7 +164,21 @@ pub(crate) struct Profile {
     #[serde(default)]
     pub(crate) http: Option<Http>,
     #[serde(default)]
-    stdio: Vec<Value>,
+    pub(crate) stdio: Vec<StdioBinding>,
+}
+
+/// A profile's `stdio` entry: the one local MCP server, exactly as
+/// configured, that receives the credential in `envName`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StdioBinding {
+    pub(crate) server_id: String,
+    pub(crate) command: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) env_name: String,
+    pub(crate) cwd: String,
+    #[serde(default)]
+    pub(crate) env: std::collections::BTreeMap<String, String>,
 }
 
 /// An RFC 7230 token: `!#$%&'*+.^_|~`, the backtick, digits, letters and `-`.
@@ -479,7 +496,16 @@ fn file_profiles(path: &std::path::Path) -> Result<Vec<Profile>, String> {
         return Err(invalid());
     }
     for p in &mut list {
-        let stdio_ok = p.stdio.iter().all(Value::is_object);
+        // `envName: /^[A-Za-z_][A-Za-z0-9_]*$/`.
+        let stdio_ok = p.stdio.iter().all(|b| {
+            b.env_name
+                .bytes()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+                && b.env_name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        });
         if !id_ok(&p.id)
             || p.user_id.is_empty()
             || p.credential.is_empty()
@@ -1053,19 +1079,150 @@ async fn read_bounded(mut res: reqwest::Response, max: usize) -> Result<String, 
     Ok(String::from_utf8_lossy(&all).into_owned())
 }
 
-/// `authenticatedFetch(p, caller, path, { method: 'GET' })` then the
-/// `pluginConnectionGet` read: `{ status, ok, body }` with every credential
-/// variant masked. Any error is the caller's `connection_failed`.
-#[allow(clippy::too_many_lines)] // authenticatedFetch: every auth type and refusal
-pub(super) async fn get(
-    native: &Native,
+/// Who a connection request is made for: the caller's identity for
+/// `principalCanUse`, and the vault tool and agent its ACL is judged for.
+#[derive(Debug, Clone)]
+pub(crate) struct Caller {
+    pub(crate) user: String,
+    pub(crate) workspace: Option<String>,
+    pub(crate) tool: &'static str,
+    pub(crate) agent: String,
+    pub(crate) trusted_mcp_transport: bool,
+}
+
+/// The vault reads a connection needs (`getByNameAuthorized`,
+/// `getLoginAuthorized`), in the profile's scope. Plaintext never leaves the
+/// trusted runtime that calls these.
+pub(crate) trait Secrets: Send + Sync {
+    /// The active entry `name`, if the tool and agent ACL admit `c`.
+    fn secret<'a>(
+        &'a self,
+        p: &'a Profile,
+        c: &'a Caller,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>>;
+    /// The profile's Login record bound to `origin`.
+    fn login<'a>(
+        &'a self,
+        p: &'a Profile,
+        c: &'a Caller,
+        origin: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>>;
+}
+
+impl Secrets for Native {
+    fn secret<'a>(
+        &'a self,
+        p: &'a Profile,
+        c: &'a Caller,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            let keys = self.vault_keys().await.map_err(|e| e.to_string())?;
+            vault::get_by_name_authorized(
+                &self.db,
+                &keys,
+                &c.user,
+                p.workspace_id.as_deref(),
+                name,
+                c.tool,
+                if c.trusted_mcp_transport {
+                    vault::AgentAccess::TrustedMcpTransport
+                } else {
+                    vault::AgentAccess::Agent(&c.agent)
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    fn login<'a>(
+        &'a self,
+        p: &'a Profile,
+        c: &'a Caller,
+        origin: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            let keys = self.vault_keys().await.map_err(|e| e.to_string())?;
+            vault::get_login_authorized(
+                &self.db,
+                &keys,
+                &c.user,
+                p.workspace_id.as_deref(),
+                &p.credential,
+                origin,
+                c.tool,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
+    }
+}
+
+/// `resolveConnectionCredential` for `name` (the profile's own entry or a
+/// companion one).
+pub(crate) async fn resolve(
+    vault: &dyn Secrets,
     p: &Profile,
-    user: &str,
-    workspace: Option<&str>,
+    c: &Caller,
+    name: &str,
+) -> Result<String, String> {
+    if !can_use(p, &c.user, c.workspace.as_deref()) {
+        return Err("Connection access denied".into());
+    }
+    vault.secret(p, c, name).await?.ok_or_else(|| {
+        "Connection credential unavailable, expired or denied by vault policy".to_owned()
+    })
+}
+
+/// The companion entries an HTTP profile's authentication also reads.
+fn companions(h: &Http) -> Vec<String> {
+    match &h.auth {
+        Auth::HeaderTemplate { template, .. } => template_references(template).unwrap_or_default(),
+        Auth::Basic {
+            username_credential: Some(c),
+            ..
+        } => vec![c.clone()],
+        _ => vec![],
+    }
+}
+
+/// An authenticated response with every credential variant used for it.
+pub(crate) struct Authed {
+    pub(crate) response: reqwest::Response,
+    /// Mask these from anything derived from the response.
+    pub(crate) secrets: Vec<String>,
+    /// `credentialVersion`: changes when a resolved credential rotates.
+    pub(crate) version: String,
+}
+
+/// Request headers only the connection sets.
+const CONTROLLED: [&str; 8] = [
+    "host",
+    "authorization",
+    "cookie",
+    "proxy-authorization",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+];
+
+/// `authenticatedFetch(p, caller, path, { method, headers, body }, tool)`:
+/// one request bound to the profile's origin, path prefix, methods, network
+/// and TLS policy. Never follows a redirect.
+#[allow(clippy::too_many_lines)] // authenticatedFetch: every auth type and refusal
+pub(crate) async fn authenticated(
+    vault: &dyn Secrets,
+    p: &Profile,
+    c: &Caller,
     path: &str,
-) -> Result<Value, String> {
-    const TOOL: &str = "connections";
-    if !can_use(p, user, workspace) {
+    method: &str,
+    extra: Vec<(String, String)>,
+    body: Option<Vec<u8>>,
+) -> Result<Authed, String> {
+    if !can_use(p, &c.user, c.workspace.as_deref()) {
         return Err("Connection access denied".into());
     }
     let h = p.http.as_ref().ok_or("Connection does not support HTTP")?;
@@ -1097,18 +1254,12 @@ pub(super) async fn get(
             }
         }
     }
-    if !h.methods.iter().any(|m| m == "GET") {
+    if !h.methods.iter().any(|m| m == method) {
         return Err("HTTP method is not allowed by this connection".into());
     }
-    let held_keys = native.vault_keys().await.map_err(|e| e.to_string())?;
-    let keys = &*held_keys;
-    let db = &native.db;
-    let ws = p.workspace_id.as_deref();
     let login = if matches!(h.auth, Auth::Login {} | Auth::LoginToken(_)) {
         let origin = url.origin().ascii_serialization();
-        let raw = vault::get_login_authorized(db, keys, user, ws, &p.credential, &origin, TOOL)
-            .await
-            .map_err(|e| e.to_string())?;
+        let raw = vault.login(p, c, &origin).await?;
         let record = raw
             .and_then(|r| serde_json::from_str::<Value>(&r).ok())
             .filter(|r| r.get("origin").and_then(Value::as_str) == Some(origin.as_str()));
@@ -1126,14 +1277,6 @@ pub(super) async fn get(
     } else {
         None
     };
-    let resolve = |name: String| async move {
-        vault::get_by_name_authorized(db, keys, user, ws, &name, TOOL, "")
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                "Connection credential unavailable, expired or denied by vault policy".to_owned()
-            })
-    };
     let template = match &h.auth {
         Auth::HeaderTemplate { name, template } => Some((name, template)),
         _ => None,
@@ -1149,17 +1292,17 @@ pub(super) async fn get(
     }
     let secret = match &login {
         Some((_, pw)) => pw.clone(),
-        None => resolve(p.credential.clone()).await?,
+        None => resolve(vault, p, c, &p.credential).await?,
     };
     let username = match (&login, &h.auth) {
         (Some((u, _)), _) => Some(u.clone()),
         (
             None,
             Auth::Basic {
-                username_credential: Some(c),
+                username_credential: Some(n),
                 ..
             },
-        ) => Some(resolve(c.clone()).await?),
+        ) => Some(resolve(vault, p, c, n).await?),
         _ => None,
     };
     if token_auth.is_none() && login.as_ref().is_some_and(|(u, _)| u.contains(':')) {
@@ -1170,7 +1313,7 @@ pub(super) async fn get(
         let v = if *name == p.credential {
             secret.clone()
         } else {
-            resolve(name.clone()).await?
+            resolve(vault, p, c, name).await?
         };
         values.insert(name.clone(), v);
     }
@@ -1219,12 +1362,26 @@ pub(super) async fn get(
     if unprintable(&auth_value) {
         return Err("Invalid connection authentication".into());
     }
-    let mut headers: Vec<(String, String)> = vec![];
+    if extra.iter().any(|(n, _)| {
+        CONTROLLED
+            .iter()
+            .chain(std::iter::once(&auth_name.as_str()))
+            .any(|k| n.eq_ignore_ascii_case(k))
+    }) {
+        return Err("Authentication and routing headers are controlled by the connection".into());
+    }
+    let mut headers = extra;
     for (name, value) in h.headers.iter().flatten() {
-        if name.eq_ignore_ascii_case(&auth_name) {
+        let value = value.as_str().unwrap_or_default();
+        if name.eq_ignore_ascii_case(&auth_name)
+            || headers
+                .iter()
+                .any(|(n, v)| n.eq_ignore_ascii_case(name) && v != value.trim())
+        {
             return Err("Configured public headers cannot be overridden".into());
         }
-        headers.push((name.clone(), value.as_str().unwrap_or_default().to_owned()));
+        headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+        headers.push((name.clone(), value.to_owned()));
     }
     let sender = Sender { http: h };
     let mut token_secrets: Vec<String> = vec![];
@@ -1235,7 +1392,8 @@ pub(super) async fn get(
                 h.origin,
                 p.credential,
                 p.workspace_id,
-                TOOL,
+                c.tool,
+                c.agent,
                 secret,
                 username
             ])
@@ -1261,26 +1419,22 @@ pub(super) async fn get(
         }
     }
     headers.push((auth_name, auth_value.clone()));
-    let res = sender
-        .send(url.as_str(), "GET", headers, None, false)
+    let response = sender
+        .send(url.as_str(), method, headers, body, false)
         .await
         .map_err(|_| "Authenticated connection request failed (network, TLS, cancellation or timeout); credentials withheld".to_owned())?;
-    let status = res.status().as_u16();
-    if let (Some(key), 401) = (&token_key, status) {
+    if let (Some(key), 401) = (&token_key, response.status().as_u16()) {
         invalidate(key);
     }
-    let json_body = res
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|c| c.contains("application/json"));
-    let text = read_bounded(res, 1024 * 1024).await?;
-    let body = if json_body {
-        serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
-    } else {
-        Value::String(text)
-    };
-    let mut secrets = vec![secret.clone()];
+    let version = super::super::plugin_host::sha256_hex(
+        &json!([
+            secret,
+            username,
+            references.iter().map(|n| &values[n]).collect::<Vec<_>>()
+        ])
+        .to_string(),
+    );
+    let mut secrets = vec![secret];
     secrets.extend(username);
     secrets.push(auth_value.clone());
     secrets.push(
@@ -1292,6 +1446,45 @@ pub(super) async fn get(
     secrets.extend(values.into_values());
     secrets.extend(composite);
     secrets.extend(token_secrets);
+    Ok(Authed {
+        response,
+        secrets,
+        version,
+    })
+}
+
+/// `authenticatedFetch(p, caller, path, { method: 'GET' })` then the
+/// `pluginConnectionGet` read: `{ status, ok, body }` with every credential
+/// variant masked. Any error is the caller's `connection_failed`.
+pub(super) async fn get(
+    native: &Native,
+    p: &Profile,
+    user: &str,
+    workspace: Option<&str>,
+    path: &str,
+) -> Result<Value, String> {
+    let caller = Caller {
+        user: user.to_owned(),
+        workspace: workspace.map(str::to_owned),
+        tool: "connections",
+        agent: String::new(),
+        trusted_mcp_transport: false,
+    };
+    let Authed {
+        response, secrets, ..
+    } = authenticated(native, p, &caller, path, "GET", vec![], None).await?;
+    let status = response.status().as_u16();
+    let json_body = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|c| c.contains("application/json"));
+    let text = read_bounded(response, 1024 * 1024).await?;
+    let body = if json_body {
+        serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))
+    } else {
+        Value::String(text)
+    };
     let out = json!({ "status": status, "ok": (200..300).contains(&status), "body": body });
     Ok(octipus_tools::credential_redaction::redact_credential_data(
         &out, &secrets,

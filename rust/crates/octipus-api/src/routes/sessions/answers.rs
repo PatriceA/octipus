@@ -202,7 +202,11 @@ fn answer_not_found() -> Refusal {
 }
 
 /// `inlineUiRepository.getInSession(id, sessionId)`, as the GET shapes it.
-async fn block_in(db: &sqlx::PgPool, block: &str, session: &str) -> Result<Option<Value>, Failure> {
+pub(crate) async fn block_in(
+    db: &sqlx::PgPool,
+    block: &str,
+    session: &str,
+) -> Result<Option<Value>, Failure> {
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT json_build_object('id', id, 'sessionId', session_id, 'title', title, 'kind', kind,
            'view', view, 'state', state, 'heightHint', height_hint, 'css', css, 'html', html, 'js', js,

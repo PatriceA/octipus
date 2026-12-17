@@ -1,6 +1,6 @@
 //! Embeddings: `LiteLLMClient.embed` (src/models/litellm-client.ts) and the
 //! `embed` of the direct providers it routes to (`openai`, `gemini`,
-//! `mistral`, `zai`, `ollama`), or the `LiteLLM` proxy (`embedViaProxy`).
+//! `mistral`, `zai`, `ollama`, `voyage`, local engine), or the `LiteLLM` proxy.
 //!
 //! The model is the caller's, else the row bound to the `embedding` topic;
 //! its provider is the row's (`ProviderRouter.resolveProvider`). No fallback:
@@ -15,8 +15,7 @@
 //! Deviations (recorded in the item handoff): a model with no row, or a row
 //! whose provider the router does not register, is resolved in Node by the
 //! name heuristic of `ProviderRouter.getProvider`; that heuristic is not
-//! ported, so it is refused here. `voyage` and `local-engine` (embed-capable
-//! in Node) are refused as not ported.
+//! ported, so it is refused here.
 
 use std::future::Future;
 use std::time::Duration;
@@ -139,6 +138,13 @@ pub trait EmbedHost: Send + Sync {
     /// `config.litellm`; `None` when no proxy URL is configured (the router
     /// then has no `litellm` provider).
     fn litellm(&self) -> Option<LiteLlmProxy>;
+    /// The install's local embedding supervisor, when hosted in this process.
+    ///
+    /// # Errors
+    /// The host has no supervisor or cannot resolve its data directory.
+    fn local_engine(&self) -> Result<std::sync::Arc<crate::local_engine::LocalEngine>, String> {
+        Err("No local embedding supervisor is configured".into())
+    }
     /// `recordProviderUsage` (its failures are only logged in Node).
     fn record_usage(&self, usage: EmbedUsage) -> impl Future<Output = ()> + Send;
 }
@@ -206,6 +212,33 @@ pub async fn embed<H: EmbedHost>(
         record(host, ctx, &row, &model, &provider, &response).await;
         return vectors_by_index(&response["data"], texts.len(), &model);
     }
+    if provider == "local-engine" {
+        return embed_local(host, &row, texts, &model, ctx).await;
+    }
+    if provider == "voyage" {
+        let key = embedding_key(host, "VOYAGE_API_KEY", "voyage_api_key").await
+            .ok_or("Voyage API key not configured. Set VOYAGE_API_KEY env var or add voyage_api_key in Secrets.")?;
+        let base = host
+            .base_url(&provider)
+            .ok_or("Voyage base URL not configured")?;
+        let backend = sdk(&base, key, Duration::from_secs(30), 2);
+        let response = request_body(
+            &backend,
+            json!({"model":model,"input":texts,"input_type":"document"}),
+        )
+        .await?;
+        let data = response
+            .get("data")
+            .filter(|data| data.is_array())
+            .ok_or("Voyage returned no embeddings data")?;
+        let tokens = response["usage"]["total_tokens"]
+            .as_u64()
+            .unwrap_or_default();
+        let usage =
+            json!({"usage":{"prompt_tokens":tokens,"completion_tokens":0,"total_tokens":tokens}});
+        record(host, ctx, &row, &model, &provider, &usage).await;
+        return in_list_order(data);
+    }
     if !EMBED_CAPABLE.contains(&provider.as_str()) {
         return Err(format!(
             "Provider '{provider}' bound to model '{model}' does not implement embeddings. \
@@ -240,8 +273,7 @@ async fn direct<H: EmbedHost>(host: &H, row: &ModelRow) -> Result<ImageBackend, 
         "gemini" => ("gemini_api_key", "GEMINI_API_KEY", "Gemini"),
         "mistral" => ("mistral_api_key", "MISTRAL_API_KEY", "Mistral"),
         "zai" => ("zai_api_key", "ZAI_API_KEY", "z.ai"),
-        // ponytail: voyage (own wire) and local-engine (spawns llama-server)
-        // are not ported; port them when an install binds one.
+        // Voyage has a different request protocol.
         other => {
             return Err(format!(
                 "Embeddings through provider '{other}' are not ported to the Rust backend yet"
@@ -249,18 +281,79 @@ async fn direct<H: EmbedHost>(host: &H, row: &ModelRow) -> Result<ImageBackend, 
         }
     };
     // `getApiKey`: the env var first, then the vault (the row's key is not used).
-    let key = match host.env(env).filter(|k| !k.is_empty()) {
-        Some(k) => k,
-        None => host
-            .secret(vault)
-            .await
-            .filter(|k| !k.is_empty())
-            .ok_or_else(|| {
-                format!("{label} API key not available. Set {env} or store it in the vault.")
-            })?,
-    };
+    let key = embedding_key(host, env, vault).await.ok_or_else(|| {
+        format!("{label} API key not available. Set {env} or store it in the vault.")
+    })?;
     let base = host.base_url(provider).unwrap_or_default();
     Ok(sdk(&base, key, Duration::from_mins(2), 2))
+}
+
+async fn embedding_key<H: EmbedHost>(host: &H, env: &str, vault: &str) -> Option<String> {
+    match host.env(env).filter(|value| !value.is_empty()) {
+        Some(key) => Some(key),
+        None => host.secret(vault).await.filter(|value| !value.is_empty()),
+    }
+}
+
+async fn embed_local<H: EmbedHost>(
+    host: &H,
+    row: &ModelRow,
+    texts: &[String],
+    model: &str,
+    ctx: &EmbedContext,
+) -> Result<Vec<Vec<f64>>, String> {
+    let response = local_request(&host.local_engine()?, texts, model).await?;
+    let mut data = response["data"].as_array().cloned().unwrap_or_default();
+    data.sort_by_key(|row| row["index"].as_i64().unwrap_or_default());
+    if data.len() != texts.len() {
+        return Err(format!(
+            "The local embedding engine returned {} vectors for {} texts.",
+            data.len(),
+            texts.len()
+        ));
+    }
+    let tokens = response["usage"]["prompt_tokens"]
+        .as_u64()
+        .or_else(|| response["usage"]["total_tokens"].as_u64())
+        .unwrap_or_default();
+    let usage = json!({"usage":{"prompt_tokens":tokens,"completion_tokens":0,"total_tokens":tokens,"cost":0}});
+    record(host, ctx, row, model, "local-engine", &usage).await;
+    in_list_order(&Value::Array(data))
+}
+
+async fn local_request(
+    engine: &std::sync::Arc<crate::local_engine::LocalEngine>,
+    texts: &[String],
+    model: &str,
+) -> Result<Value, String> {
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_mins(2))
+        .build()
+        .map_err(|error| error.to_string())?;
+    engine
+        .use_engine(model, |running| async move {
+            let response = http
+                .post(format!("http://127.0.0.1:{}/v1/embeddings", running.port))
+                .bearer_auth(running.api_key)
+                .json(&json!({"input":texts,"model":model}))
+                .send()
+                .await
+                .map_err(|error| error.to_string())?;
+            let status = response.status();
+            if !status.is_success() {
+                let body = response.text().await.map_err(|error| error.to_string())?;
+                let detail =
+                    String::from_utf16_lossy(&body.encode_utf16().take(300).collect::<Vec<_>>());
+                return Err(format!(
+                    "The local embedding engine answered HTTP {}: {detail}",
+                    status.as_u16()
+                ));
+            }
+            response.json().await.map_err(|error| error.to_string())
+        })
+        .await
 }
 
 fn sdk(base_url: &str, key: String, timeout: Duration, max_retries: u32) -> ImageBackend {
@@ -278,12 +371,20 @@ fn sdk(base_url: &str, key: String, timeout: Duration, max_retries: u32) -> Imag
 
 /// `client.embeddings.create({ model, input, encoding_format: 'float' })`.
 async fn request(backend: &ImageBackend, texts: &[String], model: &str) -> Result<Value, String> {
+    request_body(
+        backend,
+        json!({ "model": model, "input": texts, "encoding_format": "float" }),
+    )
+    .await
+}
+
+async fn request_body(backend: &ImageBackend, payload: Value) -> Result<Value, String> {
     let http = reqwest::Client::builder()
         .timeout(backend.timeout)
         .redirect(crate::client::same_origin_redirects())
         .build()
         .map_err(|e| e.to_string())?;
-    let body = json!({ "model": model, "input": texts, "encoding_format": "float" }).to_string();
+    let body = payload.to_string();
     let auth = format!(
         "Bearer {}",
         backend.install_key.as_deref().unwrap_or_default()

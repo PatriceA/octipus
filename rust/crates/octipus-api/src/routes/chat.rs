@@ -5,6 +5,8 @@
 //! here asks for one before the gateway cutover, c9764a53), so nothing is
 //! pending; an answer to an already expired request gets its reason.
 
+use crate::approvals::{Decision, NOT_FOUND, Responder};
+
 use std::sync::Arc;
 
 use axum::Extension;
@@ -195,6 +197,7 @@ async fn chat_turn(
                 spoken: body.spoken,
                 reservation: None,
                 attached_files: body.file_refs.clone(),
+                group_context: None,
             },
         )
         .await;
@@ -275,42 +278,6 @@ async fn create_session(
     .await?)
 }
 
-/// `ORPHANED_APPROVAL_MESSAGE` / `TIMED_OUT_APPROVAL_MESSAGE`
-/// (src/core/agent/approval-manager.ts).
-const EXPIRED_APPROVALS: [&str; 2] = [
-    "This approval request has expired: the server restarted while it was waiting, so the agent that asked is no longer running. Ask again to rerun the step.",
-    "This approval request has expired: nobody answered in time, so the agent carried on without it.",
-];
-
-/// `resolveWithoutWaiter` for a row that has already expired: the caller's
-/// own `agent_approvals` row whose recorded reason is a restart or a
-/// timeout answers with that reason; anything else is not found.
-// ponytail: a still-pending row is left alone. Its waiter is Node's while
-// this group runs dark, and expiring it here would cut a live turn; the
-// in-process ApprovalManager (requests, waits, boot-id expiry) comes with
-// its producers (ask_user, pipeline and companion approvals) at the gateway
-// cutover, c9764a53.
-async fn expired_reason(
-    db: &PgPool,
-    request_id: &str,
-    user: &str,
-) -> Result<Option<String>, Failure> {
-    if !crate::pipeline::workspace::is_uuid(request_id) {
-        return Ok(None);
-    }
-    let reason: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT response FROM agent_approvals
-         WHERE id = $1::uuid AND user_id::text = $2 AND status = 'expired'",
-    )
-    .bind(request_id)
-    .bind(user)
-    .fetch_optional(db)
-    .await?;
-    Ok(reason
-        .flatten()
-        .filter(|r| EXPIRED_APPROVALS.contains(&r.as_str())))
-}
-
 /// `POST /api/chat/approve`.
 pub(crate) async fn approve(
     State(state): State<Arc<AppState>>,
@@ -334,23 +301,41 @@ pub(crate) async fn approve(
         .get("requestId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if let Some(reason) = expired_reason(state.db()?, request_id, &user.id).await? {
-        return Ok(Reply::ok(json!({ "error": reason })));
-    }
-    Ok(Reply::ok(
-        json!({ "error": "Approval request not found or already resolved" }),
-    ))
+    let answer = state
+        .approvals
+        .decide(
+            &state,
+            request_id,
+            Responder::Owner(&user.id),
+            b.get("approved") == Some(&Value::Bool(true)),
+            b.get("response").and_then(Value::as_str),
+        )
+        .await?;
+    Ok(Reply::ok(match answer {
+        Decision::Resolved(_) => json!({"resolved":true}),
+        Decision::Expired(reason) => json!({"error":reason}),
+        Decision::Missing | Decision::Settled => json!({"error":NOT_FOUND}),
+    }))
 }
 
 /// `GET /api/chat/approvals/pending`.
-pub(crate) async fn pending(Extension(p): Extension<Principal>) -> Result<Reply, Failure> {
-    if p.user.is_none() {
+pub(crate) async fn pending(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let Some(user) = &p.user else {
         return Ok(Reply::ok(json!({ "error": "Not authenticated" })));
-    }
+    };
     if !has_chat_scope(&p) {
         return Ok(scope_missing());
     }
-    Ok(Reply::ok(json!({ "approvals": [] })))
+    let approvals: Vec<_> = state
+        .approvals
+        .pending(Some(&user.id))
+        .into_iter()
+        .map(|p| p.public(crate::approvals::Audience::Rest))
+        .collect();
+    Ok(Reply::ok(json!({"approvals":approvals})))
 }
 
 #[cfg(test)]

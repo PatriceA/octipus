@@ -163,7 +163,7 @@ pub(crate) async fn runtime_environment(
                 workspace,
                 &binding.secret,
                 "execution-environment",
-                agent,
+                vault::AgentAccess::Agent(agent),
             )
             .await?
             .filter(|v| !v.is_empty());

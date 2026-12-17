@@ -117,7 +117,7 @@ fn remote_unported() -> Refusal {
 }
 
 /// `WorkspaceFS.forSession(session, spaceAccessOf(principal), { extraAllowedPrefixes })`.
-async fn session_fs(
+pub(crate) async fn session_fs(
     state: &AppState,
     p: &Principal,
     s: &Session,

@@ -105,18 +105,13 @@ impl Rpc {
         }
         let (tx, rx) = oneshot::channel();
         self.pending().insert(id, tx);
-        if let Err(err) = transport.send(js::stringify(&Value::Object(msg))) {
-            self.pending().remove(&id);
-            return Err(err);
-        }
+        let _pending = PendingRequest { rpc: self, id };
+        transport.send(js::stringify(&Value::Object(msg)))?;
         let wait = Duration::from_millis(self.timeout_ms.load(Ordering::Relaxed));
         match tokio::time::timeout(wait, rx).await {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(_)) => Err("MCP connection closed".into()),
-            Err(_) => {
-                self.pending().remove(&id);
-                Err(format!("MCP request timeout: {method}"))
-            }
+            Err(_) => Err(format!("MCP request timeout: {method}")),
         }
     }
 
@@ -151,6 +146,18 @@ impl Rpc {
             }
             _ => Err("MCP request timeout must be positive".into()),
         }
+    }
+}
+
+// Dropping the caller (for example during shutdown) also drops its reply slot.
+struct PendingRequest<'a> {
+    rpc: &'a Rpc,
+    id: u64,
+}
+
+impl Drop for PendingRequest<'_> {
+    fn drop(&mut self) {
+        self.rpc.pending().remove(&self.id);
     }
 }
 

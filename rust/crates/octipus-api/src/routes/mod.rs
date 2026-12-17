@@ -18,12 +18,15 @@ pub(crate) mod capabilities;
 pub(crate) mod cases;
 pub(crate) mod channels;
 pub(crate) mod chat;
+pub(crate) mod code_index;
 pub(crate) mod companion;
 pub(crate) mod contacts;
 pub(crate) mod context_hooks;
 pub(crate) mod devices;
 pub(crate) mod digest;
 pub(crate) mod documents;
+pub(crate) mod documents_worker;
+pub(crate) mod email;
 pub(crate) mod evaluations;
 pub(crate) mod gateway_routes;
 pub(crate) mod graph;
@@ -33,6 +36,7 @@ pub(crate) mod heartbeat;
 pub(crate) mod knowledge;
 pub(crate) mod local_engine;
 pub(crate) mod logs;
+pub(crate) mod mail;
 pub(crate) mod mcp;
 pub(crate) mod media;
 pub(crate) mod memory;
@@ -45,6 +49,7 @@ pub(crate) mod notes_write;
 pub(crate) mod notifications;
 pub(crate) mod oauth_rest;
 pub(crate) mod onboarding;
+pub(crate) mod openai_compat;
 pub(crate) mod orgs;
 pub(crate) mod passkey_rest;
 pub(crate) mod permission_requests;
@@ -90,6 +95,49 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
 use axum::http::Method;
 
+/// Decode captures using the registered route shape and Hono's tolerance for invalid UTF-8.
+pub(crate) struct DecodedPath(pub Vec<String>);
+pub(crate) struct DecodedParam(pub String);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for DecodedPath {
+    type Rejection = crate::pipeline::Failure;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let route = parts
+            .extensions
+            .get::<axum::extract::MatchedPath>()
+            .ok_or_else(|| {
+                crate::pipeline::Failure::internal("No registered route for path parameters")
+            })?;
+        let values = route
+            .as_str()
+            .split('/')
+            .zip(parts.uri.path().split('/'))
+            .filter(|(pattern, _)| pattern.starts_with('{') && pattern.ends_with('}'))
+            .map(|(_, raw)| records::hono_decode(raw))
+            .collect();
+        Ok(Self(values))
+    }
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for DecodedParam {
+    type Rejection = crate::pipeline::Failure;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let DecodedPath(params) = DecodedPath::from_request_parts(parts, state).await?;
+        let [param] = params.try_into().map_err(|_| {
+            crate::pipeline::Failure::internal("Expected one registered path parameter")
+        })?;
+        Ok(Self(param))
+    }
+}
+
 use crate::pipeline::Native;
 
 /// The route groups that keep some requests with Node.
@@ -120,6 +168,7 @@ enum Group {
     Cases,
     Contacts,
     Records,
+    RemoteSpaces,
     /// `/api/spaces/**` and `/api/invites/**`, mounted only dark (3j-3b-4).
     Spaces,
     /// `/api/pipelines/**`, mounted only dark (3j-3b-6b).
@@ -136,12 +185,7 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
     let path = req.uri().path();
     // The hosted pages (dark, 3j-3b-6c): never a body.
     if path.starts_with("/a/") || path.starts_with("/__artifacts__/a/") {
-        let path = path.to_owned();
-        return if artifact_pages::to_node(&native.db, &path).await {
-            Err(req)
-        } else {
-            Ok(req)
-        };
+        return Ok(req);
     }
     let (group, rest) = if let Some(rest) = path.strip_prefix("/api/notifications") {
         (Group::Notifications, rest.to_owned())
@@ -213,12 +257,20 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         .filter(|r| r.is_empty() || r.starts_with('/'))
     {
         (Group::Contacts, rest.to_owned())
-    } else if ["/api/record-types", "/api/records"].iter().any(|p| {
-        path.strip_prefix(p)
-            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-    }) {
-        // The rest keeps its prefix: two prefixes share the group.
+    } else if ["/api/record-types", "/api/records", "/api/forms"]
+        .iter()
+        .any(|p| {
+            path.strip_prefix(p)
+                .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+        })
+    {
+        // The rest keeps its prefix because multiple prefixes share the group.
         (Group::Records, path["/api".len()..].to_owned())
+    } else if let Some(rest) = path
+        .strip_prefix("/api/remote-spaces")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        (Group::RemoteSpaces, rest.to_owned())
     } else if let Some(rest) = path
         .strip_prefix("/api/spaces")
         .filter(|r| r.is_empty() || r.starts_with('/'))
@@ -254,7 +306,8 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         | Group::Trajectories
         | Group::Verification
         | Group::Graph
-        | Group::Evaluations => false,
+        | Group::Evaluations
+        | Group::Artifacts => false,
         // Only for the NUL check below; the tasks routes decide without it.
         Group::Tasks => matches!(parts.method, Method::POST | Method::PUT | Method::PATCH),
         Group::RecurringTasks => recurring_tasks::reads_body(&parts.method, &rest),
@@ -269,10 +322,11 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         Group::ContextHooks => context_hooks::reads_body(&parts.method, &rest),
         Group::Cases => cases::reads_body(&parts.method, &rest),
         Group::Contacts => contacts::reads_body(&parts.method, &rest),
+        Group::Records if rest.starts_with("/forms/") => parts.method == Method::POST,
         Group::Records => records::reads_body(&parts.method, &rest),
+        Group::RemoteSpaces => matches!(parts.method, Method::POST | Method::PATCH),
         Group::Spaces => spaces::reads_body(&parts.method, &rest),
         Group::Pipelines => pipelines::reads_body(&parts.method, &rest),
-        Group::Artifacts => artifacts::reads_body(&parts.method, &rest),
     };
     let (bytes, unread) = if reads_body {
         // Node reads any body up to its string limit, with or without a
@@ -288,10 +342,32 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
         (Bytes::new(), Some(body))
     };
     let node = match group {
-        // Native throughout (D14); Vault stays a group for its body.
-        Group::Notifications | Group::Vault => false,
-        Group::Settings => settings::to_node(&parts.method, &rest, &parts.headers, &bytes),
-        Group::Persona => persona::to_node(&parts.method, &rest, &parts.headers, &bytes),
+        // Native throughout (D14); these stay groups for their bodies.
+        Group::Notifications
+        | Group::Vault
+        | Group::Settings
+        | Group::Persona
+        | Group::Audit
+        | Group::Memory
+        | Group::Verification
+        | Group::Graph
+        | Group::Devices
+        | Group::Runs
+        | Group::Trajectories
+        | Group::Workspaces
+        | Group::Workspace
+        | Group::Contacts
+        | Group::ContextHooks
+        | Group::RecurringTasks
+        | Group::RemoteSpaces
+        | Group::Records
+        | Group::Cases
+        | Group::Artifacts
+        | Group::Skills
+        | Group::Knowledge
+        | Group::Evaluations
+        | Group::Tools
+        | Group::Tasks => false,
         Group::Notes => {
             notes::to_node(
                 &native.db,
@@ -303,89 +379,11 @@ pub(crate) async fn hand_over(native: &Native, req: Request) -> Result<Request, 
             )
             .await
         }
-        Group::Tasks => {
-            tasks::to_node(&native.db, &parts.method, &rest, parts.uri.query(), &bytes).await
-        }
-        Group::RecurringTasks => {
-            recurring_tasks::to_node(
-                &native.db,
-                &parts.method,
-                &rest,
-                parts.uri.query(),
-                &parts.headers,
-                &bytes,
-            )
-            .await
-        }
-        Group::Skills => {
-            skills::to_node(
-                &parts.method,
-                &rest,
-                parts.uri.query(),
-                &parts.headers,
-                &bytes,
-            ) || skill_exchange::to_node(native, &parts.method, &rest, &bytes).await
-        }
-        Group::Knowledge => {
-            knowledge::to_node(
-                &native.db,
-                &parts.method,
-                &rest,
-                parts.uri.query(),
-                &parts.headers,
-                &bytes,
-            )
-            .await
-        }
-        Group::Audit => audit::to_node(&native.db, &rest, parts.uri.query()).await,
-        Group::Tools => tools::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await,
-        Group::Memory => memory::to_node(&rest, parts.uri.query()),
-        Group::Verification => verification::to_node(&rest),
-        Group::Graph => graph::to_node(parts.uri.query()),
-        Group::Devices => devices::to_node(&parts.method, &rest, &parts.headers, &bytes),
-        Group::Evaluations => evaluations::to_node(&parts.method, &rest, parts.uri.query()),
-        Group::Records => records::to_node(
-            &parts.method,
-            &rest,
-            parts.uri.query(),
-            &parts.headers,
-            &bytes,
-        ),
-        Group::Contacts => contacts::to_node(
-            &parts.method,
-            &rest,
-            parts.uri.query(),
-            &parts.headers,
-            &bytes,
-        ),
-        Group::Cases => {
-            cases::to_node(
-                &native.db,
-                &parts.method,
-                &rest,
-                parts.uri.query(),
-                &parts.headers,
-                &bytes,
-            )
-            .await
-        }
-        Group::ContextHooks => context_hooks::to_node(&parts.method, &rest, &parts.headers, &bytes),
-        Group::Runs => runs::to_node(&rest, parts.uri.query()),
-        Group::Trajectories => trajectories::to_node(&rest, parts.uri.query()),
-        Group::Workspaces => workspaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
-        Group::Workspace => {
-            workspace::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
-        }
-        Group::Companion => {
-            companion::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
-        }
-        Group::Spaces => {
-            spaces::to_node(native, &parts.method, &rest, &parts.headers, &bytes).await
-        }
+        Group::Companion => companion::to_node(&parts.method, &rest, &parts.headers, &bytes),
+        Group::Spaces => spaces::to_node(&parts.method, &rest, &parts.headers, &bytes),
         Group::Pipelines => {
             pipelines::to_node(&native.db, &parts.method, &rest, &parts.headers, &bytes).await
         }
-        Group::Artifacts => artifacts::to_node(native, &parts.method, &rest, &bytes).await,
     };
     // A space task write calls Node's notes as its caller while Node owns
     // the space's notes (`tasks::space`).

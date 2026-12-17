@@ -3,10 +3,11 @@
 //! trajectory runs, every owner's for an admin, never a shared workspace's.
 //! Reads only, no Node cache (consistency audit: NATIVE-SAFE).
 //!
-//! Node answers the requests whose answer is its own database error or date
-//! parsing: an `outcome` that is not a `trajectory_outcome` label, a negative
-//! `limit`, any `from`/`to` (JavaScript `Date` parsing), and the shared query
-//! hand-overs.
+//! A list Postgres refuses (an `outcome` that is not a `trajectory_outcome`
+//! label, any `from`/`to`: Node binds `String(date)`, which Postgres cannot
+//! parse) answers Node's 500 with Drizzle's `Failed query` text
+//! ([`failed_list`]). A negative `limit` drops the `LIMIT` (Drizzle omits
+//! one that is not `>= 0`).
 
 use std::sync::Arc;
 
@@ -17,9 +18,9 @@ use serde_json::json;
 // Every dynamic SQL string below interpolates only the constants of this module.
 use sqlx::AssertSqlSafe;
 
-use super::memory::shape_to_node;
 use super::notes::rows;
 use super::notifications::{js_parse_int, query_map};
+use super::spaces::parse_js_date;
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
@@ -51,18 +52,92 @@ fn limit(raw: Option<&String>) -> f64 {
     })
 }
 
-/// Whether Node answers this request (see the module comment).
-pub(crate) fn to_node(rest: &str, query: Option<&str>) -> bool {
-    if shape_to_node(rest, query) {
-        return true;
+/// `String(new Date(raw))` with `TZ=UTC`, as Drizzle binds it.
+fn js_date_string(raw: &str) -> String {
+    // ponytail: ISO forms only (`parse_js_date`); other strings Date parses read "Invalid Date".
+    parse_js_date(raw)
+        .and_then(|ms| {
+            #[allow(clippy::cast_possible_truncation)]
+            chrono::DateTime::from_timestamp_millis(ms as i64)
+        })
+        .map_or_else(
+            || "Invalid Date".to_owned(),
+            |d| {
+                d.format("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)")
+                    .to_string()
+            },
+        )
+}
+
+/// The `Failed query` message of a list Postgres refuses, `None` when it runs.
+fn failed_list(
+    owner: Option<&str>,
+    ws: Option<&str>,
+    q: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let set = |k: &str| q.get(k).filter(|v| !v.is_empty());
+    let outcome = set("outcome");
+    let (from, to) = (set("from"), set("to"));
+    let limit = limit(q.get("limit"));
+    if outcome.is_none_or(|o| OUTCOMES.contains(&o.as_str())) && from.is_none() && to.is_none() {
+        return None;
     }
-    let q = query_map(query);
-    let set = |k: &str| q.get(k).is_some_and(|v| !v.is_empty());
-    set("from")
-        || set("to")
-        || q.get("outcome")
-            .is_some_and(|o| !o.is_empty() && !OUTCOMES.contains(&o.as_str()))
-        || limit(q.get("limit")) < 0.0
+    let col = |c: &str| format!("\"trajectory_runs\".\"{c}\"");
+    let ws_col = col("workspace_id");
+    let personal = format!(
+        "({ws_col} IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = {ws_col} AND pw.kind = 'personal'))"
+    );
+    let mut params: Vec<String> = vec![];
+    let mut bind = |v: String| {
+        params.push(v);
+        format!("${}", params.len())
+    };
+    let mut conds = vec![];
+    if let Some(o) = owner {
+        conds.push(format!("{} = {}", col("user_id"), bind(o.to_owned())));
+    }
+    conds.push(match ws {
+        Some(w) => format!(
+            "(({ws_col} = {} OR {ws_col} IS NULL) AND {personal})",
+            bind(w.to_owned())
+        ),
+        None => personal,
+    });
+    if let Some(o) = outcome {
+        conds.push(format!("{} = {}", col("outcome"), bind(o.clone())));
+    }
+    if let Some(f) = from {
+        conds.push(format!(
+            "{} >= {}",
+            col("started_at"),
+            bind(js_date_string(f))
+        ));
+    }
+    if let Some(t) = to {
+        conds.push(format!(
+            "{} <= {}",
+            col("started_at"),
+            bind(js_date_string(t))
+        ));
+    }
+    let filter = if conds.len() == 1 {
+        conds.remove(0)
+    } else {
+        format!("({})", conds.join(" and "))
+    };
+    let lim = if limit >= 0.0 {
+        format!(
+            " limit {}",
+            bind(octipus_models::js::number_to_string(limit))
+        )
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "Failed query: select \"id\", \"user_id\", \"workspace_id\", \"root_session_id\", \"outcome\", \"started_at\", \"ended_at\", \"total_tokens\", \"jsonl_path\", \"jsonl_line\", \"created_at\" from \"trajectory_runs\" where {filter} order by {} desc{lim}\nparams: {}",
+        col("started_at"),
+        params.join(",")
+    ))
 }
 
 /// `requireAuth`, then the owner and workspace binds; `Err` is the reply.
@@ -98,10 +173,18 @@ pub(crate) async fn list(
         Err(reply) => return Ok(reply),
     };
     let q = query_map(raw.as_deref());
+    if let Some(error) = failed_list(owner, ws, &q) {
+        return Ok(Reply::status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": error }),
+        ));
+    }
     let outcome = q.get("outcome").filter(|o| !o.is_empty());
-    // Negative limits are Node's (`to_node`); the cast is exact for 1..=1000.
+    // Negative: no `LIMIT` (NULL); else the cast is exact for 1..=1000.
     #[allow(clippy::cast_possible_truncation)]
-    let limit = limit(q.get("limit")) as i64;
+    let limit = Some(limit(q.get("limit")))
+        .filter(|l| *l >= 0.0)
+        .map(|l| l as i64);
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {ROW_JSON} FROM trajectory_runs t
          WHERE {SCOPE} AND ($3::trajectory_outcome IS NULL OR t.outcome = $3::trajectory_outcome)
@@ -149,7 +232,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn limit_and_hand_overs() {
+    fn limit_and_failed_lists() {
         let l = |v: &str| limit(Some(&v.to_owned()));
         assert!((limit(None) - 100.0).abs() < f64::EPSILON);
         for (raw, want) in [
@@ -162,12 +245,29 @@ mod tests {
         ] {
             assert!((l(raw) - want).abs() < f64::EPSILON, "{raw}");
         }
-        assert!(to_node("", Some("limit=-1")));
-        assert!(to_node("", Some("outcome=bogus")));
-        assert!(to_node("", Some("from=2099-03-02")));
-        assert!(to_node("", Some("to=x")));
-        assert!(to_node("", Some("limit=1&limit=2")));
-        assert!(!to_node("", Some("outcome=&from=&limit=abc")));
-        assert!(!to_node("/nope", None));
+        let failed = |q: &str| failed_list(None, Some("w"), &query_map(Some(q)));
+        assert_eq!(failed("outcome=&from=&limit=abc"), None);
+        assert_eq!(failed("outcome=success&limit=1&limit=2"), None);
+        assert_eq!(failed("limit=-1"), None);
+        assert!(
+            failed("outcome=x&limit=-1")
+                .unwrap()
+                .ends_with(" desc\nparams: w,x")
+        );
+        // The recorded Node answers (conformance 43-history-native).
+        assert_eq!(
+            failed("outcome=bogus").unwrap(),
+            "Failed query: select \"id\", \"user_id\", \"workspace_id\", \"root_session_id\", \"outcome\", \"started_at\", \"ended_at\", \"total_tokens\", \"jsonl_path\", \"jsonl_line\", \"created_at\" from \"trajectory_runs\" where (((\"trajectory_runs\".\"workspace_id\" = $1 OR \"trajectory_runs\".\"workspace_id\" IS NULL) AND (\"trajectory_runs\".\"workspace_id\" IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = \"trajectory_runs\".\"workspace_id\" AND pw.kind = 'personal'))) and \"trajectory_runs\".\"outcome\" = $2) order by \"trajectory_runs\".\"started_at\" desc limit $3\nparams: w,bogus,100"
+        );
+        assert!(failed("from=2099-03-02&limit=5").unwrap().ends_with(
+            "params: w,Mon Mar 02 2099 00:00:00 GMT+0000 (Coordinated Universal Time),5"
+        ));
+        assert!(
+            failed("from=x")
+                .unwrap()
+                .ends_with("params: w,Invalid Date,100")
+        );
+        let member = failed_list(Some("u"), None, &query_map(Some("to=x"))).unwrap();
+        assert!(member.contains("where (\"trajectory_runs\".\"user_id\" = $1 and (\"trajectory_runs\".\"workspace_id\" IS NULL"));
     }
 }

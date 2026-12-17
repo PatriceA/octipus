@@ -61,6 +61,12 @@ enum Command {
         #[arg(long, default_value = "node")]
         node: PathBuf,
     },
+    /// Run native decision and classifier evaluations.
+    #[command(disable_help_flag = true)]
+    Eval {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     #[command(flatten)]
     Db(octipus_cli::DbCommand),
     #[command(flatten)]
@@ -92,6 +98,10 @@ async fn main() -> anyhow::Result<()> {
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
+    if let Command::Eval { args } = cli.command {
+        let database_url = env.get("DATABASE_URL").map(String::as_str);
+        std::process::exit(octipus_api::eval_cli(args, &cwd, database_url).await);
+    }
     // Process control, doctor and setup read their own settings and print
     // their own output; a broken configuration is what doctor reports.
     if let Command::Cli(command) = &cli.command {
@@ -105,6 +115,7 @@ async fn main() -> anyhow::Result<()> {
         | Command::Cli(_)
         | Command::CliShellGuard
         | Command::ImportPglite { .. }
+        | Command::Eval { .. }
         | Command::Plugin(_) => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
@@ -114,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
-        Command::Plugin(_) | Command::Cli(_) => Ok(()),
+        Command::Plugin(_) | Command::Cli(_) | Command::Eval { .. } => Ok(()),
         Command::Db(command) => {
             let code = db_command(&command, &config, &env).await?;
             std::process::exit(code)
@@ -359,10 +370,11 @@ async fn serve_on(
         let state = Arc::clone(&state);
         tokio::spawn(async move {
             let mut every = tokio::time::interval(std::time::Duration::from_mins(1));
+            let mut hourly = tokio::time::interval(std::time::Duration::from_hours(1));
             loop {
-                every.tick().await;
-                if let Err(err) = octipus_api::sweep_scan_folders(&state).await {
-                    tracing::warn!(error = %err, "scan-folder sweep failed");
+                tokio::select! {
+                    _ = every.tick() => octipus_api::sweep_modules(&state).await,
+                    _ = hourly.tick() => octipus_api::sweep_purged_space_files(&state).await,
                 }
             }
         })

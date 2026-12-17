@@ -87,6 +87,69 @@ impl Gateway {
         id
     }
 
+    /// Open a virtual socket for an already verified federation member.
+    pub(crate) fn open_federated(
+        &self,
+        tx: UnboundedSender<Outbound>,
+        user_id: &str,
+        instance: &str,
+        rate_key: &str,
+    ) -> Option<String> {
+        let id = octipus_security::crypto::generate_token::<16>()
+            .inspect_err(|err| tracing::error!(%err, "No virtual connection id"))
+            .ok()?;
+        let now = self.now();
+        let context = ConnectionContext {
+            connection_id: id.clone(),
+            user_id: user_id.to_owned(),
+            client_type: "federation".into(),
+            ip: String::new(),
+            connected_at: now,
+            last_activity_at: now,
+            session_id: None,
+            event_subscriptions: vec!["room.mention".into(), "chat.error".into()],
+            resources: HashSet::new(),
+            artifact_id: None,
+            workspace_id: None,
+            scopes: Vec::new(),
+            voice_session_id: None,
+            hydration_queue: None,
+            is_admin: false,
+            client_version: None,
+            metadata: Map::from_iter([
+                ("peerRateKey".to_owned(), json!(rate_key)),
+                ("federationInstanceId".to_owned(), json!(instance)),
+            ]),
+        };
+        let mut reg = lock(&self.registry);
+        let seq = reg.next_seq;
+        reg.next_seq += 1;
+        reg.conns.insert(
+            id.clone(),
+            Conn {
+                seq,
+                tx,
+                open: true,
+                ip: String::new(),
+                state: ConnState::Active,
+                context: Some(context),
+                auth_timer: None,
+                expiry_timer: None,
+                workspace_hint: None,
+                artifact_viewer_only: false,
+            },
+        );
+        reg.by_user
+            .entry(user_id.to_owned())
+            .or_default()
+            .push(id.clone());
+        Some(id)
+    }
+
+    pub(crate) fn clear_federated_rate_key(&self, key: &str) {
+        lock(&self.limiter).remove(key);
+    }
+
     fn spawn_auth_timer(&self, id: &str) -> Option<tokio::task::AbortHandle> {
         let rt = tokio::runtime::Handle::try_current().ok()?;
         let me = self.me.clone();
@@ -129,7 +192,13 @@ impl Gateway {
             let Some(conn) = reg.conns.get(id) else {
                 return;
             };
-            (conn.state, id.to_owned(), conn.context.clone())
+            let rate_key = conn
+                .context
+                .as_ref()
+                .and_then(|ctx| ctx.metadata.get("peerRateKey").and_then(Value::as_str))
+                .unwrap_or(id)
+                .to_owned();
+            (conn.state, rate_key, conn.context.clone())
         };
         if state == ConnState::Authenticating {
             match parse_client_message(raw) {

@@ -1,4 +1,4 @@
-//! The `mcp` route group served natively (dark group `mcp`) against a
+//! The `mcp` route group served by the default native router against a
 //! throwaway Postgres: the admin gate, body checks, the `mcp.servers`
 //! setting round trip, a live stdio server written in `sh` (handshake,
 //! catalog, exposure, toggle) and a Streamable HTTP server. No Node peer:
@@ -27,6 +27,7 @@ use tower::ServiceExt;
 
 const ADMIN: &str = "44444444-4444-4444-8444-444444444444";
 const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const SPACE: &str = "77777777-7777-4777-8777-777777777777";
 
 const SERVER: &str = r#"
 while IFS= read -r line; do
@@ -110,6 +111,7 @@ async fn http_server() -> String {
             let result = match msg["method"].as_str() {
                 Some("initialize") => json!({"capabilities": {"tools": {}}}),
                 Some("tools/list") => json!({"tools": [{"name": "remote", "inputSchema": {}}]}),
+                Some("shutdown") => json!({}),
                 _ => return axum::http::StatusCode::ACCEPTED.into_response(),
             };
             axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
@@ -126,7 +128,12 @@ async fn http_server() -> String {
 async fn mcp_routes_are_native() {
     let (_pg, _url, pool) = common::start_pg().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO users (id, username, is_admin, password_hash) VALUES ('{ADMIN}', 'admin', true, 'x'), ('{ALICE}', 'alice', false, NULL);"
+        "INSERT INTO users (id, username, is_admin, password_hash) VALUES
+           ('{ADMIN}', 'admin', true, 'x'), ('{ALICE}', 'alice', false, NULL);
+         INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES
+           ('{SPACE}', 'mcp-team', 'MCP Team', 'mcp-team', 'shared');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES
+           ('{SPACE}', '{ALICE}', 'owner');"
     )))
     .execute(&pool)
     .await
@@ -137,11 +144,28 @@ async fn mcp_routes_are_native() {
     let state = Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
-            .with_dark_groups(vec!["mcp".into()])
             .with_native(Native::new(pool.clone(), env)),
     );
     let app = router(state);
     let a = "admin-token";
+
+    // Space ownership does not grant install-admin access.
+    let mut scoped = Request::builder()
+        .uri("/api/mcp/servers")
+        .header("authorization", "Bearer alice-token")
+        .header("x-octipus-workspace", SPACE)
+        .body(Body::empty())
+        .unwrap();
+    scoped
+        .extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let response = app.clone().oneshot(scoped).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"error": "Admin access required"})
+    );
 
     // Gate and body checks.
     assert_eq!(
@@ -396,6 +420,19 @@ async fn mcp_routes_are_native() {
     assert_eq!(
         call(&app, "GET", "/api/mcp/circuit", a, None).await.1["circuits"][0]["serverId"],
         "web"
+    );
+
+    assert_eq!(
+        call(&app, "POST", "/api/mcp/servers/web/disconnect", a, None).await,
+        (StatusCode::OK, json!({"success": true}))
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/mcp/servers/web/tools", a, None).await,
+        (StatusCode::OK, json!({"error": "Server not connected"}))
+    );
+    assert_eq!(
+        call(&app, "POST", "/api/mcp/servers/web/connect", a, None).await,
+        (StatusCode::OK, json!({"success": true}))
     );
 
     // Delete disconnects and saves.

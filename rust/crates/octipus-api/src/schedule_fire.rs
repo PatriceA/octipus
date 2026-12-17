@@ -506,7 +506,7 @@ fn strict_eq(a: Js<'_>, b: Option<&Value>) -> bool {
 /// `safeRegExp` (src/utils/sanitize.ts) compiled with the `regex` crate.
 // ponytail: Rust regex syntax, not ECMAScript; a pattern only JS accepts
 // (lookaround, backreferences) never matches. Exact once rquickjs lands (3h).
-fn safe_regexp(pattern: &str) -> Option<regex::Regex> {
+fn safe_regexp(pattern: &str, ignore_case: bool) -> Option<regex::Regex> {
     if pattern.encode_utf16().count() > 200 || pattern.contains(".*.*.*") {
         return None;
     }
@@ -527,7 +527,10 @@ fn safe_regexp(pattern: &str) -> Option<regex::Regex> {
             return None;
         }
     }
-    regex::Regex::new(pattern).ok()
+    regex::RegexBuilder::new(pattern)
+        .case_insensitive(ignore_case)
+        .build()
+        .ok()
 }
 
 fn evaluate(operator: &str, value: Js<'_>, expected: Option<&Value>) -> bool {
@@ -540,7 +543,9 @@ fn evaluate(operator: &str, value: Js<'_>, expected: Option<&Value>) -> bool {
             matches!((v, e), (Value::String(s), Value::String(x)) if s.contains(x.as_str()))
         }
         "matches" => match (v, e) {
-            (Value::String(s), Value::String(p)) => safe_regexp(p).is_some_and(|r| r.is_match(s)),
+            (Value::String(s), Value::String(p)) => {
+                safe_regexp(p, false).is_some_and(|r| r.is_match(s))
+            }
             _ => false,
         },
         "gt" | "lt" => match (v.as_f64(), e.as_f64(), v.is_number() && e.is_number()) {
@@ -606,11 +611,27 @@ async fn owner_active(db: &PgPool, user_id: &str) -> Result<bool, sqlx::Error> {
     Ok(active == Some(true))
 }
 
-/// One `hook_executions` row of a schedule run (`logExecution`: failures are
-/// logged, never raised; `user_id` stays null, as Node writes it).
-async fn log_execution(
+/// How a run is logged and gated: `TriggerEvent.type` and `manualTest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fire<'a> {
+    pub trigger_type: &'a str,
+    /// A test fire: no cooldown, max executions or reservation, logged as
+    /// `manual_test`.
+    pub manual_test: bool,
+}
+
+const SCHEDULE: Fire<'static> = Fire {
+    trigger_type: "schedule",
+    manual_test: false,
+};
+
+/// One `hook_executions` row (`logExecution`: failures are logged, never
+/// raised; `user_id` stays null, as Node writes it).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn log_execution(
     db: &PgPool,
     hook: &DueHook,
+    fire: Fire<'_>,
     status: &str,
     result: Option<&Value>,
     error: Option<&str>,
@@ -619,7 +640,7 @@ async fn log_execution(
 ) {
     let written = sqlx::query(
         "INSERT INTO hook_executions (hook_id, source, status, trigger_type, action_type, result, error, duration_ms, trigger_context)
-         VALUES ($1::uuid, 'hook', $2::execution_status, 'schedule', $3, $4::jsonb, $5, $6, $7::jsonb)",
+         VALUES ($1::uuid, $8::execution_source, $2::execution_status, $9, $3, $4::jsonb, $5, $6, $7::jsonb)",
     )
     .bind(&hook.id)
     .bind(status)
@@ -628,6 +649,8 @@ async fn log_execution(
     .bind(error)
     .bind(i32::try_from(duration_ms).unwrap_or(i32::MAX))
     .bind(ctx.to_string())
+    .bind(if fire.manual_test { "manual_test" } else { "hook" })
+    .bind(fire.trigger_type)
     .execute(db)
     .await;
     if let Err(err) = written {
@@ -635,24 +658,28 @@ async fn log_execution(
     }
 }
 
-/// `recordSkip` for a schedule: logged unless the latest row is the same skip.
+/// `recordSkip`: logged unless the latest row is the same skip (a webhook
+/// skip is always logged).
 async fn record_skip(
     db: &PgPool,
     hook: &DueHook,
+    fire: Fire<'_>,
     reason: &str,
     detail: Value,
     started: i64,
     ctx: &Value,
 ) {
-    let last: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT status::text, error FROM hook_executions WHERE hook_id = $1::uuid ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(&hook.id)
-    .fetch_optional(db)
-    .await
-    .unwrap_or(None);
-    if matches!(&last, Some((s, Some(e))) if s == "skipped" && e == reason) {
-        return;
+    if fire.trigger_type != "webhook" {
+        let last: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT status::text, error FROM hook_executions WHERE hook_id = $1::uuid ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(&hook.id)
+        .fetch_optional(db)
+        .await
+        .unwrap_or(None);
+        if matches!(&last, Some((s, Some(e))) if s == "skipped" && e == reason) {
+            return;
+        }
     }
     let mut result = Map::new();
     result.insert("skipped".into(), reason.into());
@@ -663,6 +690,7 @@ async fn record_skip(
     log_execution(
         db,
         hook,
+        fire,
         "skipped",
         Some(&result),
         Some(reason),
@@ -693,12 +721,19 @@ fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
-/// `triggerHook(hook.id, schedule event, context, { claimedRow })`: the
-/// action's result, or `None` when a gate declined the run.
-async fn trigger_hook(
+/// `runHook(hook, event, context, { logSkips: true, manualTest })` after the
+/// trigger match: conditions, the run gates, the reservation, the action and
+/// its `hook_executions` row. The action's result, or `None` when a gate
+/// declined the run. `ctx` is the full trigger context; the row stores
+/// [`sanitize_context`] of it.
+///
+/// # Errors
+/// A database error before the action ran (Node's rejected `triggerHook`).
+pub async fn run_hook(
     db: &PgPool,
     env: &Env,
     hook: &DueHook,
+    fire: Fire<'_>,
     ctx: &Value,
     now: DateTime<Utc>,
 ) -> Result<Option<ActionResult>, sqlx::Error> {
@@ -706,34 +741,254 @@ async fn trigger_hook(
     if !conditions_pass(&hook.conditions, ctx) {
         return Ok(None);
     }
-    // runDeclined: cooldown and max executions before the owner is read.
-    if let Some((reason, detail)) = declined(hook, now_ms()) {
+    let logged = sanitize_context(ctx);
+    // runDeclined: cooldown and max executions (not for a test) before the
+    // owner is read.
+    if !fire.manual_test
+        && let Some((reason, detail)) = declined(hook, now_ms())
+    {
         tracing::debug!(hook_id = %hook.id, reason, "Hook not run");
-        record_skip(db, hook, reason, detail, started, ctx).await;
+        record_skip(db, hook, fire, reason, detail, started, &logged).await;
         return Ok(None);
     }
     if !owner_active(db, &hook.user_id).await? {
         tracing::info!(hook_id = %hook.id, user_id = %hook.user_id, "Hook skipped: owner is deactivated");
         return Ok(None);
     }
-    if !reserve_run(db, &hook.id).await? {
+    if !fire.manual_test && !reserve_run(db, &hook.id).await? {
         tracing::debug!(hook_id = %hook.id, "Hook run not reserved (cooldown or max executions)");
-        record_skip(db, hook, "not_reserved", json!({}), started, ctx).await;
+        record_skip(db, hook, fire, "not_reserved", json!({}), started, &logged).await;
         return Ok(None);
     }
     let result = execute_action(db, env, &hook.action, &hook.action_config, ctx, now).await;
     log_execution(
         db,
         hook,
+        fire,
         if result.success { "success" } else { "error" },
         result.data.as_ref(),
         result.error.as_deref(),
         now_ms() - started,
-        ctx,
+        &logged,
     )
     .await;
     tracing::info!(hook_id = %hook.id, hook_name = %hook.name, success = result.success, "Hook executed");
     Ok(Some(result))
+}
+
+/// `sanitizeContext`: what a `hook_executions` row keeps of the context.
+#[must_use]
+pub fn sanitize_context(ctx: &Value) -> Value {
+    let mut out = Map::new();
+    let pick = |v: &Value, keys: &[&str]| {
+        Value::Object(
+            keys.iter()
+                .filter_map(|k| v.get(*k).map(|x| ((*k).to_owned(), x.clone())))
+                .collect(),
+        )
+    };
+    if let Some(m) = ctx.get("message").filter(|v| v.is_object()) {
+        let mut s = pick(m, &["channelType", "channelId", "userId"]);
+        let content = m.get("content").and_then(Value::as_str).unwrap_or_default();
+        s["content"] = js_slice(content, 500).into();
+        out.insert("message".into(), s);
+    }
+    if let Some(a) = ctx.get("agent").filter(|v| v.is_object()) {
+        out.insert(
+            "agent".into(),
+            pick(a, &["id", "sessionId", "topic", "status"]),
+        );
+    }
+    if let Some(t) = ctx.get("tool").filter(|v| v.is_object()) {
+        out.insert("tool".into(), pick(t, &["name", "toolId"]));
+    }
+    if let Some(s) = ctx.get("schedule").filter(|v| v.is_object()) {
+        out.insert("schedule".into(), s.clone());
+    }
+    if let Some(w) = ctx.get("webhook").filter(|v| v.is_object()) {
+        out.insert("webhook".into(), pick(w, &["path", "method"]));
+    }
+    Value::Object(out)
+}
+
+/// `includes` over a JSON string array.
+fn listed(list: Option<&Value>, value: Option<&Value>) -> bool {
+    match list.and_then(Value::as_array) {
+        Some(a) if !a.is_empty() => value.is_some_and(|v| a.contains(v)),
+        _ => true,
+    }
+}
+
+/// `matchesTrigger(hook, event, context)`: `event.type` is the hook's own
+/// trigger (every caller here fires one hook by id); `target` is
+/// `event.data.hookId`.
+#[must_use]
+pub fn matches_trigger(
+    trigger: &str,
+    hook_id: &str,
+    config: &Value,
+    ctx: &Value,
+    target: Option<&str>,
+) -> bool {
+    let session = config.get("sessionFilter");
+    let users = session.and_then(|s| s.get("userIds"));
+    match trigger {
+        "message_received" => {
+            let Some(m) = ctx.get("message") else {
+                return false;
+            };
+            let content = m.get("content").and_then(Value::as_str).unwrap_or_default();
+            let patterns = config.get("messagePatterns").and_then(Value::as_array);
+            listed(config.get("channelTypes"), m.get("channelType"))
+                && patterns.is_none_or(|p| {
+                    p.is_empty()
+                        || p.iter().any(|x| {
+                            x.as_str()
+                                .and_then(|x| safe_regexp(x, true))
+                                .is_some_and(|r| r.is_match(content))
+                        })
+                })
+                && listed(users, m.get("userId"))
+        }
+        "agent_started" | "agent_completed" | "agent_failed" => ctx.get("agent").is_some_and(|a| {
+            listed(session.and_then(|s| s.get("topics")), a.get("topic"))
+                && listed(users, a.get("userId"))
+        }),
+        "tool_executed" => ctx.get("tool").is_some_and(|t| {
+            listed(config.get("toolIds"), t.get("toolId"))
+                && listed(config.get("toolNames"), t.get("name"))
+        }),
+        "webhook" => match target.filter(|t| !t.is_empty()) {
+            Some(t) => t == hook_id,
+            None => ctx.get("webhook").is_some_and(|w| {
+                !truthy(config.get("webhookPath")) || w.get("path") == config.get("webhookPath")
+            }),
+        },
+        "schedule" | "heartbeat" => target.is_some_and(|t| !t.is_empty() && t == hook_id),
+        "permission_requested" => true,
+        _ => false,
+    }
+}
+
+/// `triggerHook(hookId, event, context, { manualTest })`: fire exactly one
+/// hook, read fresh from the database; `None` when it is unknown, disabled,
+/// another user's context, does not match or a gate declined it. `target` is
+/// `event.data.hookId`.
+///
+/// # Errors
+/// A database error before the action ran.
+pub async fn trigger_by_id(
+    db: &PgPool,
+    env: &Env,
+    id: &str,
+    fire: Fire<'_>,
+    target: Option<&str>,
+    ctx: &Value,
+    now: DateTime<Utc>,
+) -> Result<Option<(DueHook, ActionResult)>, sqlx::Error> {
+    let Some((hook, trigger)) = enabled_hook(db, id).await? else {
+        return Ok(None);
+    };
+    // Tenancy guard: a context that names a user only runs that user's hooks.
+    let foreign = ["message", "agent"].iter().any(|k| {
+        ctx.get(*k)
+            .and_then(|v| v.get("userId"))
+            .is_some_and(|u| truthy(Some(u)) && u.as_str() != Some(hook.user_id.as_str()))
+    });
+    if foreign
+        || trigger != fire.trigger_type
+        || !matches_trigger(&trigger, &hook.id, &hook.trigger_config, ctx, target)
+    {
+        return Ok(None);
+    }
+    Ok(run_hook(db, env, &hook, fire, ctx, now)
+        .await?
+        .map(|r| (hook, r)))
+}
+
+/// Enabled hook rows matching `filter` (bound to `$1`), with their trigger
+/// type, highest priority first (`loadHooks`' order).
+async fn enabled_hooks(
+    db: &PgPool,
+    filter: &str,
+    bind: &str,
+) -> Result<Vec<(DueHook, String)>, sqlx::Error> {
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<i32>,
+        Option<i32>,
+        i32,
+        Option<i64>,
+        i64,
+    );
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT trigger::text, id::text, user_id::text, name, action::text, trigger_config::text,
+                action_config::text, coalesce(conditions, '[]')::text, cooldown_ms,
+                max_executions, execution_count,
+                floor(extract(epoch FROM last_executed_at) * 1000)::bigint,
+                coalesce(floor(extract(epoch FROM next_run_at) * 1000)::bigint, 0)
+           FROM hooks WHERE is_enabled AND {filter} ORDER BY priority DESC"
+    )))
+    .bind(bind)
+    .fetch_all(db)
+    .await?;
+    let json =
+        |s: &str| serde_json::from_str::<Value>(s).map_err(|e| sqlx::Error::Decode(e.into()));
+    rows.into_iter()
+        .map(|r| {
+            Ok((
+                DueHook {
+                    trigger_config: json(&r.5)?,
+                    action_config: json(&r.6)?,
+                    conditions: json(&r.7)?,
+                    id: r.1,
+                    user_id: r.2,
+                    name: r.3,
+                    action: r.4,
+                    cooldown_ms: r.8,
+                    max_executions: r.9,
+                    execution_count: r.10,
+                    last_executed_at_ms: r.11,
+                    next_run_at_ms: r.12,
+                },
+                r.0,
+            ))
+        })
+        .collect()
+}
+
+/// `getHook(id)` when enabled (`triggerHook` fires nothing else), with its
+/// trigger type. `id` must be a uuid.
+///
+/// # Errors
+/// The database error, or stored JSON that does not parse.
+pub async fn enabled_hook(db: &PgPool, id: &str) -> Result<Option<(DueHook, String)>, sqlx::Error> {
+    Ok(enabled_hooks(db, "id = $1::uuid", id).await?.pop())
+}
+
+/// `getWebhookHooksByPath(path)`: enabled webhook hooks whose
+/// `triggerConfig.webhookPath` is exactly `path`.
+///
+/// # Errors
+/// The database error, or stored JSON that does not parse.
+pub async fn webhook_hooks_by_path(db: &PgPool, path: &str) -> Result<Vec<DueHook>, sqlx::Error> {
+    Ok(enabled_hooks(
+        db,
+        "trigger = 'webhook' AND jsonb_typeof(trigger_config->'webhookPath') = 'string'
+            AND trigger_config->>'webhookPath' = $1",
+        path,
+    )
+    .await?
+    .into_iter()
+    .map(|(h, _)| h)
+    .collect())
 }
 
 async fn clear_last_error(db: &PgPool, hook_id: &str) {
@@ -823,7 +1078,7 @@ pub async fn fire_claimed(
 ) -> Outcome {
     let hook = &claimed.hook;
     let ctx = schedule_context(hook, now);
-    let failure = match trigger_hook(db, env, hook, &ctx, now).await {
+    let failure = match run_hook(db, env, hook, SCHEDULE, &ctx, now).await {
         Ok(None) => {
             tracing::info!(hook_id = %hook.id, name = %hook.name, "Scheduled hook not run (cooldown, max executions, conditions or owner)");
             clear_last_error(db, &hook.id).await;
@@ -916,14 +1171,14 @@ mod tests {
 
     #[test]
     fn safe_regexp_rejects_what_node_rejects() {
-        assert!(safe_regexp(&"a".repeat(201)).is_none());
-        assert!(safe_regexp(&"a".repeat(200)).is_some());
-        assert!(safe_regexp("x.*.*.*y").is_none());
-        assert!(safe_regexp("(a+)+").is_none());
-        assert!(safe_regexp("(a+)(a+)+").is_none());
-        assert!(safe_regexp("(a+)b+").is_some());
-        assert!(safe_regexp("(ab)+").is_some());
-        assert!(safe_regexp("(").is_none());
+        assert!(safe_regexp(&"a".repeat(201), false).is_none());
+        assert!(safe_regexp(&"a".repeat(200), false).is_some());
+        assert!(safe_regexp("x.*.*.*y", false).is_none());
+        assert!(safe_regexp("(a+)+", false).is_none());
+        assert!(safe_regexp("(a+)(a+)+", false).is_none());
+        assert!(safe_regexp("(a+)b+", false).is_some());
+        assert!(safe_regexp("(ab)+", false).is_some());
+        assert!(safe_regexp("(", false).is_none());
     }
 
     #[test]

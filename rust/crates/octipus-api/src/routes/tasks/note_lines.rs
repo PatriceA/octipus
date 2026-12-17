@@ -9,10 +9,7 @@
 //! (`pending_checked`), Node's own fallback, made when the note is next
 //! opened (`healNoteLines`).
 //!
-//! While an embedding model is configured the save would re-index the
-//! note, which Rust cannot (the notes routes hand such saves to Node): the
-//! tick is owed instead, and the HTTP PATCH goes to Node
-//! ([`super::to_node`]). A space to-do's line is written through this
+//! The save re-indexes the note natively (deferred, as Node's). A space to-do's line is written through this
 //! front's live document hub ([`LineWriter`]); while the hub is Node's the
 //! PATCH goes to Node ([`super::node_scope`]).
 //!
@@ -25,7 +22,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use regress::Regex;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::pipeline::{Failure, js_trim};
@@ -329,6 +326,171 @@ pub(crate) fn normalize_markers(body: &str, linked: &HashSet<String>) -> String 
     next
 }
 
+/// `changedAnchors`: the anchored lines whose tick changed from `before`
+/// to `after` (an anchor counts once, by its first line; one that only
+/// appears or only disappears changes nothing).
+pub(crate) fn changed_anchors(before: &str, after: &str) -> Vec<(String, bool)> {
+    let states = |body| {
+        let mut out: Vec<(&str, bool)> = vec![];
+        for t in task_lines(body) {
+            if let Some(a) = t.anchor
+                && !out.iter().any(|(seen, _)| *seen == a)
+            {
+                out.push((a, t.checked));
+            }
+        }
+        out
+    };
+    let was = states(before);
+    states(after)
+        .into_iter()
+        .filter(|(a, now)| was.iter().any(|(b, prior)| b == a && prior != now))
+        .map(|(a, now)| (a.to_owned(), now))
+        .collect()
+}
+
+/// Who a reconciled to-do is attributed to (`TickActor`): the user, and
+/// whom they act for.
+#[derive(Clone, Copy)]
+pub(crate) struct Who<'a> {
+    pub(crate) user: &'a str,
+    pub(crate) on_behalf_of: Option<&'a str>,
+}
+
+/// Where [`reconcile`] finds the to-dos (`contentRepos(principal)`).
+pub(crate) enum TaskScope<'a> {
+    /// `ownerPrincipal(owner)`: the owner's personal to-dos.
+    Personal { owner: &'a str },
+    /// `memberPrincipal(who, space)`: the request's member in the space.
+    Space(&'a crate::pipeline::Principal),
+}
+
+/// `reconcileNoteTasks`: the to-dos of the anchored lines a write ticked
+/// or unticked follow. Never fails the write (logged, as Node's).
+/// Boxed: a to-do's write ticks its lines through a save, which reconciles.
+pub(crate) fn reconcile<'a>(
+    state: Option<&'a crate::AppState>,
+    db: &'a PgPool,
+    at: TaskScope<'a>,
+    note_id: &'a str,
+    (before, after): (&'a str, &'a str),
+    who: Who<'a>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move {
+        let changed = changed_anchors(before, after);
+        if changed.is_empty() {
+            return;
+        }
+        if let Err(err) = reconcile_in(state, db, at, note_id, &changed, who).await {
+            tracing::warn!(%err, note_id, "The to-dos of a note were not reconciled with its lines");
+        }
+    })
+}
+
+async fn reconcile_in(
+    state: Option<&crate::AppState>,
+    db: &PgPool,
+    at: TaskScope<'_>,
+    note_id: &str,
+    changed: &[(String, bool)],
+    who: Who<'_>,
+) -> Result<(), Failure> {
+    let anchors: Vec<&str> = changed.iter().map(|(a, _)| a.as_str()).collect();
+    let links: Vec<(String, String)> = sqlx::query_as(
+        "SELECT task_id::text, anchor FROM task_note_links
+          WHERE note_id = $1::uuid AND anchor = ANY($2::text[])",
+    )
+    .bind(note_id)
+    .bind(&anchors)
+    .fetch_all(db)
+    .await?;
+    if links.is_empty() {
+        return Ok(());
+    }
+    let space = match at {
+        TaskScope::Space(p) => match state {
+            Some(state) => super::space::SpaceScope::of(state, p).await?,
+            None => return Err(Failure::internal("space reconcile without state")),
+        },
+        TaskScope::Personal { .. } => None,
+    };
+    let user = match at {
+        TaskScope::Personal { owner } => owner,
+        TaskScope::Space(_) => who.user,
+    };
+    let gateway = state.and_then(crate::AppState::gateway);
+    let scope = super::tool::Scope {
+        db,
+        user,
+        ws: space.as_ref().map(|s| s.id.as_str()),
+        admin: false,
+        tz: None,
+        hub: gateway.map(|g| g.hub().as_ref()),
+        space: space.as_ref(),
+        gateway: gateway.map(AsRef::as_ref),
+    };
+    let actor = match who.on_behalf_of {
+        Some(of) => json!({ "kind": "user", "id": who.user, "onBehalfOf": of }),
+        None => json!({ "kind": "user", "id": who.user }),
+    };
+    for (task_id, anchor) in links {
+        let Some(&(_, checked)) = changed.iter().find(|(a, _)| *a == anchor) else {
+            continue;
+        };
+        let task = match scope.find(&task_id).await {
+            Ok(Some(task)) => task,
+            Ok(None) => continue,
+            Err(f) => return Err(super::write::fail(f)),
+        };
+        let status = text(&task, "status");
+        // A deleted (archived) to-do is not brought back by a tick.
+        if status == "archived"
+            || (checked && status == "done")
+            || (!checked && super::tool::is_active(status))
+        {
+            continue;
+        }
+        let mut patch = Map::new();
+        if checked {
+            patch.insert("status".into(), "done".into());
+            patch.insert(
+                "completedAt".into(),
+                chrono::Utc::now()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    .into(),
+            );
+        } else {
+            patch.insert("status".into(), "open".into());
+            patch.insert("completedAt".into(), Value::Null);
+        }
+        let updated = match scope.update(&task_id, patch, None).await {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(f) => {
+                tracing::warn!(err = %f.message(), task_id, note_id, "A to-do did not follow its note line");
+                continue;
+            }
+        };
+        let details = json!({
+            "taskId": task_id, "op": if checked { "complete" } else { "update" },
+            "change": ["status"], "actor": actor, "runId": Value::Null,
+        });
+        let written = sqlx::query(
+            "INSERT INTO audit_log (user_id, action, resource_type, resource_id, session_id, details)
+             VALUES ($1::uuid, 'task_mutated', 'task', $2, NULL, $3::jsonb)",
+        )
+        .bind(text(&updated, "userId"))
+        .bind(&task_id)
+        .bind(details.to_string())
+        .execute(db)
+        .await;
+        if let Err(err) = written {
+            tracing::warn!(%err, task_id, note_id, "A to-do did not follow its note line");
+        }
+    }
+    Ok(())
+}
+
 /// Where a to-do's note lines are ([`sync`]).
 pub(super) enum Lines<'a> {
     /// A personal to-do: its owner's notes.
@@ -448,7 +610,7 @@ async fn write_body(
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        let saved = notes_write::save(
+        let saved = notes_write::save_with(
             db,
             scope,
             SaveInput {
@@ -459,6 +621,11 @@ async fn write_body(
                 if_sha: Some(text(&note, "bodySha256")),
                 defer_index: true,
                 ..SaveInput::default()
+            },
+            // A to-do's own tick (or new marks) needs no reconcile back.
+            notes_write::TaskSync {
+                skip: true,
+                ..notes_write::TaskSync::default()
             },
         )
         .await?;
@@ -673,6 +840,28 @@ mod tests {
             "- [ ] a ^todo-abc123\n- [x] b\n- [ ] c\nplain ^todo-ghi789"
         );
         assert_eq!(normalize_markers("no markers", &linked), "no markers");
+    }
+
+    #[test]
+    fn changed_anchors_counts_first_lines_and_both_sides() {
+        let before = "- [ ] a ^todo-abc123\n- [x] b ^todo-def456\n- [ ] gone ^todo-ghi789";
+        let after = "- [x] a ^todo-abc123\n- [x] b ^todo-def456\n- [ ] new ^todo-jkl012\n- [ ] a ^todo-abc123";
+        assert_eq!(
+            changed_anchors(before, after),
+            [("abc123".to_owned(), true)]
+        );
+        // The first line of a copied anchor is the one that counts.
+        assert_eq!(
+            changed_anchors(
+                "- [ ] a ^todo-abc123",
+                "- [ ] a ^todo-abc123\n- [x] a ^todo-abc123"
+            ),
+            []
+        );
+        assert_eq!(
+            changed_anchors("- [x] a ^todo-abc123", "```\n- [ ] a ^todo-abc123\n```"),
+            []
+        );
     }
 
     #[test]

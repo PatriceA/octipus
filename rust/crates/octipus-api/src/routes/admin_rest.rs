@@ -986,6 +986,9 @@ pub(crate) async fn set_group_channel(
     let Some(group) = one(row)? else {
         return Ok(error(StatusCode::NOT_FOUND, "Group channel not found"));
     };
+    if let (Some(kind), Some(chat)) = (group["channelType"].as_str(), group["channelId"].as_str()) {
+        super::channels::group_store::invalidate(kind, chat);
+    }
     let admin = admin_id(&principal);
     let by_admin = group["ownerUserId"].as_str() != Some(admin);
     group_audit(
@@ -1012,72 +1015,12 @@ pub(crate) async fn delete_group_channel(
     }
     let db = state.db()?;
     let admin = admin_id(&principal);
-    let mut tx = db.begin().await?;
-    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {}::text FROM group_channels g WHERE g.id = $1::uuid FOR UPDATE LIMIT 1",
-        group_json()
-    )))
-    .bind(&id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(group) = one(row)? else {
-        return Ok(error(StatusCode::NOT_FOUND, "Group channel not found"));
-    };
-    if let Some(ws) = group["workspaceId"].as_str() {
-        // `endBindingInTx(.., 'channel_removed')`.
-        sqlx::query("DELETE FROM group_channel_rooms WHERE group_channel_id = $1::uuid")
-            .bind(&id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "UPDATE group_channels SET workspace_id = NULL, updated_at = now() WHERE id = $1::uuid",
-        )
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO audit_log (user_id, action, workspace_id, resource_type, resource_id, details)
-             VALUES ($1, 'space_updated', $2::uuid, 'group_channel', $3, $4::jsonb)",
-        )
-        .bind(admin)
-        .bind(ws)
-        .bind(&id)
-        .bind(
-            json!({
-                "bound": false,
-                "reason": "channel_removed",
-                "channelType": group["channelType"],
-                "channelId": group["channelId"],
-                "label": group["label"],
-            })
-            .to_string(),
-        )
-        .execute(&mut *tx)
-        .await?;
-    }
-    sqlx::query("DELETE FROM group_channels WHERE id = $1::uuid")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    // The budget names the enrolment, not a foreign key.
-    if let Err(err) = sqlx::query(
-        "DELETE FROM spend_budgets WHERE scope_kind = 'group_channel' AND scope_ref = $1",
-    )
-    .bind(&id)
-    .execute(db)
-    .await
+    if super::channels::group_store::remove(db, &id, admin, true)
+        .await?
+        .is_none()
     {
-        tracing::error!(%err, group_channel_id = id, "Could not delete the removed channel's spend budget");
+        return Ok(error(StatusCode::NOT_FOUND, "Group channel not found"));
     }
-    let by_admin = group["ownerUserId"].as_str() != Some(admin);
-    group_audit(
-        db,
-        admin,
-        &group,
-        json!({ "deleted": true, "byAdmin": by_admin }),
-    )
-    .await;
     Ok(Reply::ok(json!({ "deleted": true })))
 }
 
@@ -1394,9 +1337,8 @@ pub(crate) async fn impersonate(
     })))
 }
 
-/// `POST /api/admin/impersonate/stop`: `ImpersonationManager.stop`. Inside
-/// an active window the pipeline hands the request to Node; here the token
-/// has no active window, so only an expired row can still be closed.
+/// `POST /api/admin/impersonate/stop`: the actor's session token can close
+/// either a live or an expired impersonation window.
 pub(crate) async fn stop_impersonation(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -1408,45 +1350,12 @@ pub(crate) async fn stop_impersonation(
     let Some(token) = session_token(&principal, &headers) else {
         return Ok(error(StatusCode::BAD_REQUEST, "No active session token"));
     };
-    let db = state.db()?;
-    let stopped: Option<(String, String, String)> = sqlx::query_as(
-        "UPDATE impersonation_sessions SET ended_at = now(), ended_reason = 'explicit'
-         WHERE actor_session_hash = $1 AND ended_at IS NULL
-         RETURNING id::text, actor_user_id::text, target_user_id::text",
-    )
-    .bind(token_hash(&token))
-    .fetch_optional(db)
-    .await?;
-    let Some((id, actor, target)) = stopped else {
+    let Some(id) = crate::pipeline::auth::stop_impersonation(state.db()?, &token).await? else {
         return Ok(error(
             StatusCode::NOT_FOUND,
             "No active impersonation session",
         ));
     };
-    let resource = ("impersonation_session", id.as_str());
-    audit(
-        db,
-        &actor,
-        "logout",
-        resource,
-        &json!({ "impersonate": true, "targetUserId": target, "endedReason": "explicit" }),
-        None,
-    )
-    .await?;
-    audit(
-        db,
-        &target,
-        "logout",
-        resource,
-        &json!({ "impersonate": true, "actorUserId": actor, "endedReason": "explicit" }),
-        None,
-    )
-    .await?;
-    tracing::info!(
-        actor_user_id = actor,
-        target_user_id = target,
-        "Admin impersonation stopped"
-    );
     Ok(Reply::ok(json!({ "stopped": true, "sessionId": id })))
 }
 

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{MethodRouter, get};
+use axum::routing::MethodRouter;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use octipus_agent::agent_manager::AgentStatus;
@@ -250,7 +250,7 @@ impl<'a> Probes<'a> {
     }
 
     /// `vault.getByName('system', entry)`; a failed read is no secret.
-    async fn system_secret(&self, entry: &str) -> Option<String> {
+    pub(super) async fn system_secret(&self, entry: &str) -> Option<String> {
         let keys = self.native.vault_keys().await.ok()?;
         crate::routes::vault::get_by_name(&self.native.db, &keys, "system", entry)
             .await
@@ -417,11 +417,9 @@ impl<'a> Probes<'a> {
                 }
             }
             "local-engine" => {
-                let installed = octipus_models::local_engine::EnginePaths::from_env()
+                let installed = super::local_engine::supervisor()
                     .ok()
-                    .and_then(|p| {
-                        octipus_models::local_engine::LocalEngine::new(p, None).engine_binary_path()
-                    })
+                    .and_then(|engine| engine.engine_binary_path())
                     .is_some_and(|b| b.exists());
                 if installed {
                     Health::up(None)
@@ -454,23 +452,60 @@ impl<'a> Probes<'a> {
         }
     }
 
-    /// `VertexProvider.checkHealth`: load the service account, mint a token.
-    async fn vertex(&self) -> Health {
-        let start = Instant::now();
+    pub(super) async fn vertex_account(&self) -> Option<Value> {
         let raw = match self.env("VERTEX_SERVICE_ACCOUNT_JSON") {
             Some(r) => Some(r),
             None => self.system_secret("vertex_service_account").await,
         };
-        let Some(sa) = raw
-            .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+        raw.and_then(|r| serde_json::from_str::<Value>(&r).ok())
             .filter(|sa| sa["client_email"].is_string() && sa["private_key"].is_string())
-        else {
+    }
+
+    /// `VertexProvider.checkHealth`: load the service account, mint a token.
+    async fn vertex(&self) -> Health {
+        let start = Instant::now();
+        let Some(sa) = self.vertex_account().await else {
             return Health::down("Vertex service account not configured");
         };
         match mint_vertex_token(&self.http, &sa).await {
-            Ok(()) => Health::up(Some(ms(start))),
+            Ok(_) => Health::up(Some(ms(start))),
             Err(e) => Health::down(e),
         }
+    }
+
+    pub(super) async fn vertex_client(&self) -> Result<octipus_models::Provider, String> {
+        let sa = self
+            .vertex_account()
+            .await
+            .ok_or("vertex API key is not configured. Add it on the Secrets page.")?;
+        let project = self
+            .env("VERTEX_PROJECT")
+            .or_else(|| self.env("GOOGLE_CLOUD_PROJECT"))
+            .or_else(|| {
+                sa["project_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .ok_or(
+                "Vertex project not set (VERTEX_PROJECT / GOOGLE_CLOUD_PROJECT or SA project_id)",
+            )?;
+        let location = self
+            .env("VERTEX_LOCATION")
+            .or_else(|| self.env("GOOGLE_CLOUD_LOCATION"))
+            .unwrap_or_else(|| "us-central1".to_owned());
+        if !location
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        {
+            return Err("Invalid Vertex location".into());
+        }
+        let base = format!(
+            "https://{location}-aiplatform.googleapis.com/v1beta1/projects/{project}/locations/{location}/endpoints/openapi"
+        );
+        let token = mint_vertex_token(&self.http, &sa).await?;
+        octipus_models::Provider::new("vertex", octipus_models::Dialect::OpenAi, base, Some(token))
+            .map_err(|e| e.to_string())
     }
 
     /// `cliExecutableHealth()`.
@@ -833,7 +868,7 @@ impl<'a> Probes<'a> {
 }
 
 /// `resolveExecutable(binary, path)`; `None` when not found.
-fn resolve_executable(binary: &str, path: &str) -> Option<PathBuf> {
+pub(super) fn resolve_executable(binary: &str, path: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
     let candidates: Vec<PathBuf> = if FsPath::new(binary).is_absolute() || binary.contains('/') {
         vec![std::path::absolute(binary).ok()?]
@@ -852,7 +887,7 @@ fn resolve_executable(binary: &str, path: &str) -> Option<PathBuf> {
 }
 
 /// `VertexTokenManager.mint()`.
-async fn mint_vertex_token(http: &reqwest::Client, sa: &Value) -> Result<(), String> {
+async fn mint_vertex_token(http: &reqwest::Client, sa: &Value) -> Result<String, String> {
     let token_uri = sa["token_uri"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -898,10 +933,11 @@ async fn mint_vertex_token(http: &reqwest::Client, sa: &Value) -> Result<(), Str
         ));
     }
     let body: Value = res.json().await.map_err(|e| e.to_string())?;
-    if body["access_token"].as_str().is_none_or(str::is_empty) {
-        return Err("Vertex token response missing access_token".into());
-    }
-    Ok(())
+    body["access_token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "Vertex token response missing access_token".into())
 }
 
 // ── the cache (`new Cache(HEALTH_CACHE_TTL)`) ─────────────────────────────
@@ -927,24 +963,7 @@ fn remember(key: &str, v: &Value, ttl: Duration) {
 /// the `health` tag, as routes/health.rs names its own).
 pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     mark_started();
-    vec![
-        (
-            NativeRoute {
-                method: "GET",
-                path: "/api/health/detailed",
-                group: Some("health:/api/health/detailed"),
-            },
-            get(detailed),
-        ),
-        (
-            NativeRoute {
-                method: "GET",
-                path: "/api/health/models",
-                group: Some("health:/api/health/models"),
-            },
-            get(models),
-        ),
-    ]
+    super::health::mount_provider_health()
 }
 
 fn service(name: &str, r: Result<u128, String>) -> Value {
@@ -978,9 +997,43 @@ pub(crate) async fn detailed(
     if !user.is_admin {
         return Ok(Reply::ok(json!({ "status": "ok", "version": version })));
     }
-    let probes = Probes::new(&state).await?;
-    let db = super::health::ping_state(&state).await;
-    let storage = super::health::ping_state(&state).await;
+    let probes = match Probes::new(&state).await {
+        Ok(probes) => probes,
+        Err(err) => {
+            tracing::debug!(%err, "detailed health setup failed");
+            let health: Map<String, Value> = [
+                "database",
+                "storage",
+                "litellm",
+                "ollama",
+                "openai",
+                "anthropic",
+                "gemini",
+                "deepseek",
+                "grok",
+                "mistral",
+                "zai",
+                "moonshot",
+                "meta",
+                "voyage",
+                "openrouter",
+                "custom",
+            ]
+            .into_iter()
+            .map(|name| {
+                (
+                    name.into(),
+                    service(name, Err("Health check failed".into())),
+                )
+            })
+            .collect();
+            return Ok(Reply::ok(json!({
+                "status": "error", "state": "unknown", "uptime": 0,
+                "agents": {"total": 0, "running": 0}, "health": health,
+            })));
+        }
+    };
+
     let direct = [
         "openai",
         "anthropic",
@@ -995,7 +1048,9 @@ pub(crate) async fn detailed(
         "openrouter",
         "vertex",
     ];
-    let (litellm, ollama, directs, custom, scheduler) = tokio::join!(
+    let (db, storage, litellm, ollama, directs, custom, scheduler) = tokio::join!(
+        super::health::ping_state(&state),
+        super::health::ping_state(&state),
         probes.check_litellm_proxy(),
         probes.check_ollama(),
         futures_util::future::join_all(direct.iter().map(|d| probes.check_direct(d))),

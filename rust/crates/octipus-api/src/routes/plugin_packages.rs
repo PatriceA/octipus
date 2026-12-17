@@ -460,7 +460,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refusals_map_codes_to_node_statuses() {
+    fn refusals_map_codes_like_node_statuses() {
         for (code, status) in [
             ("not_found", 404),
             ("exists", 409),

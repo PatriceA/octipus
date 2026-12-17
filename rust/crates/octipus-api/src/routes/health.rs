@@ -14,14 +14,75 @@ use axum::Extension;
 use axum::extract::State;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use octipus_models::local_engine::{EnginePaths, LocalEngine, manifest::local_embedding_model};
+use axum::routing::{MethodRouter, get};
+use octipus_models::local_engine::manifest::local_embedding_model;
 use octipus_models::registry::ModelRegistry;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-use crate::AppState;
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::{AppState, NativeRoute};
+
+/// Provider health and loose-path aliases. The existing base and channels
+/// aliases are registered alongside their canonical paths.
+pub(crate) fn mount_provider_health() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
+    let get_route = |path, group, handler| {
+        (
+            NativeRoute {
+                method: "GET",
+                path,
+                group: Some(group),
+            },
+            handler,
+        )
+    };
+    vec![
+        get_route(
+            "/api/health/detailed",
+            "health:/api/health/detailed",
+            get(super::health_checker::detailed),
+        ),
+        get_route(
+            "/api/health/detailed/",
+            "health:/api/health/detailed",
+            get(super::health_checker::detailed),
+        ),
+        get_route(
+            "/api/health/models",
+            "health:/api/health/models",
+            get(super::health_checker::models),
+        ),
+        get_route(
+            "/api/health/models/",
+            "health:/api/health/models",
+            get(super::health_checker::models),
+        ),
+        get_route("/api/health/live/", "health:/api/health/live", get(live)),
+        get_route("/api/health/ready/", "health:/api/health/ready", get(ready)),
+        get_route(
+            "/api/health/database/",
+            "health:/api/health/database",
+            get(database),
+        ),
+        get_route(
+            "/api/health/storage/",
+            "health:/api/health/storage",
+            get(storage),
+        ),
+        get_route("/api/health/time/", "health:/api/health/time", get(time)),
+        get_route(
+            "/api/health/browser-bridge/",
+            "health:/api/health/browser-bridge",
+            get(browser_bridge),
+        ),
+        get_route(
+            "/api/health/features/",
+            "health:/api/health/features",
+            get(features),
+        ),
+    ]
+}
 
 /// The bound on one database probe and on a public probe's wait for the
 /// settings snapshot: a stalled database must not hold a probe open.
@@ -38,10 +99,12 @@ pub(crate) fn probe_wait(method: &Method, path: &str) -> Option<Duration> {
         return None;
     }
     match path {
-        "/api/health" | "/api/health/" | "/api/health/live" | "/api/metrics" | "/api/metrics/" => {
-            Some(Duration::ZERO)
-        }
-        "/api/health/ready" | "/api/health/database" | "/api/health/storage" => Some(PROBE_TIMEOUT),
+        "/api/health" | "/api/health/" | "/api/health/live" | "/api/health/live/"
+        | "/api/metrics" | "/api/metrics/" => Some(Duration::ZERO),
+        "/api/health/ready"
+        | "/api/health/ready/"
+        | "/api/health/database"
+        | "/api/health/storage" => Some(PROBE_TIMEOUT),
         _ => None,
     }
 }
@@ -294,13 +357,9 @@ const FEATURES: [Feature; 12] = [
 ];
 
 /// The local embedding engine's state for a `local-engine` row: Node's
-/// `{ ...localEngineStatus(), installed }`. This backend starts no engine
-/// from the API process, so a fresh supervisor's status is the live one.
-// ponytail: fresh supervisor per call; read the shared one once the API
-// process owns the engine (models group, 62b734d6).
+/// `{ ...localEngineStatus(), installed }` from the process's live supervisor.
 fn local_engine(model_id: &str) -> Result<Value, Failure> {
-    let paths = EnginePaths::from_env().map_err(Failure::internal)?;
-    let engine = LocalEngine::new(paths, None);
+    let engine = super::local_engine::supervisor()?;
     let installed =
         local_embedding_model(Some(model_id)).is_some_and(|m| engine.is_model_installed(m));
     let mut status =
