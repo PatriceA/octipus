@@ -592,9 +592,23 @@ Pin the hidden-selector timeout under load in `octipus-tools/tests/browser_parit
 
 ## 57. Production pipeline effects and foreach recovery
 
-**R1 sources** `42bdb916`, `a74ffbe4`, `c7c2a124`, `16953043`, `21e44c50`.
+**R1 sources** `42bdb916`, `a74ffbe4`, `c7c2a124`, `16953043`, `21e44c50`, `c9764a53`. The per-feature table is in `docs/handoffs/61804377.md`, "Walker features". It lists the landed walker features with their tests: approval-wait and foreach resume, stop/pause/interrupted recovery, read-only evidence, auto-approval, companion budgets, coordinator criterion and the work-plan projection. These are not part of this issue.
 
-Verify both Rust walker paths in `pipeline_walk.rs`, `pipeline_lanes.rs`, `octipus-api/src/pipeline_effects.rs` and `routes/pipelines.rs` against `src/core/agent/pipeline-manager.ts` and `pipeline-lanes.ts`. Pin approval timeout then foreach resume, events, partial output, watchdog/action recovery, snapshot ledger, auto-approval and companion budgets. Lifecycle wiring alone does not establish parity for these effects.
+What remains, each to be fixed in Rust with a regression test on both the serial and the lane path (AGENTS.md "Pipeline walker"):
+
+- **Production effects keep trait defaults.** `rust/crates/octipus-api/src/pipeline_effects.rs` implements only `run_stage`, `ask`, `workspace_head`, `stage_model` and `pipeline_autonomy` of `PipelineEffects` (`rust/crates/octipus-agent/src/pipeline_walk.rs`). The other effects keep their trait defaults:
+  - `notify` is a no-op, so the overnight summary, budget, completion and failure notices are never delivered (Node `getNotificationService().notify`, `src/core/agent/pipeline-manager.ts:1357,1660,2377,3934`).
+  - `verify_command` has no runner, so a QA stage with a `verifyCommand` and the `shell` tool reports `ENVIRONMENT BLOCKED` and pauses the run (Node `runStageVerifyCommand`).
+  - `evidence_hooks_configured` and `run_evidence_hooks` ignore `agent.evidenceHooks` (Node `runStageEvidence`).
+  - `qa_decision` always returns `None`, so no decision model is used (Node `applyDecisionQaVerdict`).
+  - `lanes` is `None`, so `maxParallelItems` never runs lanes; `post_merge_gates` is always `Ok` (Node `src/core/agent/pipeline-lanes.ts`).
+- **Walker effects not ported.**
+  - The `pipeline_event` session messages (`pipeline-manager.ts:1165,2363,3535,3812,4356-4773`).
+  - Partial-output persistence (`savePartial`, `:3515-3797`).
+  - The resume watchdog (`resumeWatchdogs`, `:2550-2580`).
+  - The action-recovery replay review on resume (`actionRecovery.reviewPipeline`, `:2679`, `src/core/action-recovery`).
+
+The walker logic for notices, verify commands, evidence hooks, the decision model and lanes is already pinned with test effects (`pipeline_walk_parity.rs`, `pipeline_lanes.rs`, `overnight_summary_parity.rs`). The fix wires real effects into the production implementation and adds the four missing walker effects.
 
 ## 58. Calendar web test uses the host locale
 
@@ -758,3 +772,19 @@ The Node reference and the committed baseline stay unchanged, and no normalisati
 **R1 source** `677673fe` handoff, "Deviations".
 
 `DELETE /api/auth/channel-bindings/{channelType}/{externalId}` in `src/api/routes/channel-bindings.ts:80` runs `decodeURIComponent` on the value Elysia has already decoded. An external id that itself contains a `%` escape therefore unbinds a different chat: `a%41b`, sent as `a%2541b`, unbinds `aAb`. A bare `%` makes the second decode throw. `rust/crates/octipus-api/src/routes/auth_rest.rs` `unbind` uses the router's single decode and unbinds exactly the id the client sent. Pinned by `tests/r1_channel_unbind.rs::unbind_decodes_the_external_id_once`. No conformance recording exercises such an id, so the differential compare does not show the deviation.
+
+## 81. The native cron tick skips several of Node's sweeps
+
+**R1 source** QA of `61804377` at `d55cb25f`. That QA found the session retention sweep missing. It is now fixed in R1 (`cron::cleanup_sessions`, `tests/r1_session_retention.rs`). The rest of the same list had no disposition.
+
+With Rust owning the cron topic, `rust/crates/octipus-api/src/cron.rs` (`run_loop`, `state_tick`, `lib.rs` `sweep_modules`) does not run these parts of Node's `processCronTick` (`src/core/cron-runner.ts`). They are listed in `cron::SWEEPS_NOT_RUN` and `cron::TASK_TYPES_NOT_RUN`:
+
+- Weekly knowledge cleanup: `maybeCleanupKnowledge`, `getEmbeddingService().cleanup` with `maxAgeDays: 30, minContentLength: 50`.
+- Weekly agent history cleanup: `maybeCleanupAgents`, `agentRepository.deleteCompletedBefore`, window from `retention_policies` purpose `agent_history`, default 14 days.
+- Daily trajectory compression: `maybeCompressTrajectories`, `compressTrajectoryForDate`.
+- Daily log and media cache prune: `maybePruneLogs`.
+- Plugin schedules, the daily update check and revocation catch-up: `runDuePluginSchedules`, `maybeRunUpdateCheck`, `maybeRunRevocationTick` in `src/plugins/packages/`.
+- Channel and room listen ticks: `runListenTick`, `roomListenDeps`.
+- The `tasks:queue` task types `artifact:cleanup`, `artifact:refresh` and `artifact:agent-refresh`, which have no handler in `rust/crates/octipus-api/src/task_queue.rs`.
+
+Without them, stale knowledge, agent history, logs and trajectories grow without bound on a Rust-only install, and plugin schedules and listen modes never fire. Each sweep is to be ported into the cron owner's tick with Node's interval and a Postgres regression test, and removed from `SWEEPS_NOT_RUN`.

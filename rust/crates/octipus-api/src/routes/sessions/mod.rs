@@ -809,38 +809,52 @@ pub(crate) async fn delete(
             let db = state.db()?;
             let session = find_scoped(db, &p, &id).await?.ok_or_else(not_found)?;
             assert_open(&p)?;
-            // Manual cleanup first, like Node (its failure is only logged).
-            let cleanup = async {
-                let mut tx = db.begin().await?;
-                for sql in [
-                    "DELETE FROM pipeline_nodes WHERE pipeline_id IN (SELECT id FROM pipelines WHERE session_id = $1::uuid)",
-                    "DELETE FROM pipelines WHERE session_id = $1::uuid",
-                    "DELETE FROM messages WHERE session_id = $1::uuid",
-                    "DELETE FROM agents WHERE session_id = $1::uuid",
-                ] {
-                    sqlx::query(sql).bind(&id).execute(&mut *tx).await?;
-                }
-                tx.commit().await
-            };
-            if let Err(err) = cleanup.await {
-                tracing::warn!(session_id = %id, %err, "Failed to clean up related records before session delete");
-            }
-            let deleted = sqlx::query("DELETE FROM sessions WHERE id = $1::uuid")
-                .bind(&id)
-                .execute(db)
-                .await?
-                .rows_affected()
-                > 0;
-            if deleted {
-                sessions_removed(&state, std::slice::from_ref(&id));
-                if let (Some(group), Some(thread)) = (session.str("groupChannelId"), session.str("threadId")) {
-                    super::channels::group_store::forget_thread(group, thread);
-                }
+            let deleted = delete_cascade(&state, db, &id).await?;
+            if deleted
+                && let (Some(group), Some(thread)) =
+                    (session.str("groupChannelId"), session.str("threadId"))
+            {
+                super::channels::group_store::forget_thread(group, thread);
             }
             Ok(Reply::ok(json!({ "deleted": deleted })))
         }
         .await,
     )
+}
+
+/// `sessionRepository.delete`: the related rows first (their failure is
+/// only logged, like Node), then the session; a removed session is reported
+/// to [`sessions_removed`]. Shared by the route and the retention sweep.
+pub(crate) async fn delete_cascade(
+    state: &AppState,
+    db: &sqlx::PgPool,
+    id: &str,
+) -> Result<bool, sqlx::Error> {
+    let cleanup = async {
+        let mut tx = db.begin().await?;
+        for sql in [
+            "DELETE FROM pipeline_nodes WHERE pipeline_id IN (SELECT id FROM pipelines WHERE session_id = $1::uuid)",
+            "DELETE FROM pipelines WHERE session_id = $1::uuid",
+            "DELETE FROM messages WHERE session_id = $1::uuid",
+            "DELETE FROM agents WHERE session_id = $1::uuid",
+        ] {
+            sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+        }
+        tx.commit().await
+    };
+    if let Err(err) = cleanup.await {
+        tracing::warn!(session_id = %id, %err, "Failed to clean up related records before session delete");
+    }
+    let deleted = sqlx::query("DELETE FROM sessions WHERE id = $1::uuid")
+        .bind(id)
+        .execute(db)
+        .await?
+        .rows_affected()
+        > 0;
+    if deleted {
+        sessions_removed(state, &[id.to_owned()]);
+    }
+    Ok(deleted)
 }
 
 /// `GET /api/sessions/stats/active`.

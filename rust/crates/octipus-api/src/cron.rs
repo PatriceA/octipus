@@ -227,11 +227,10 @@ impl CronOwner {
     }
 }
 
-/// `processCronTick`'s sweeps that this process does not run: each has an
-/// owner in the plan's proxy table and stops when Node runs with
-/// `OCTIPUS_BACKGROUND_WORKERS=off`. Logged when Rust owns the topic.
+/// `processCronTick`'s sweeps that this process does not run yet: tracked
+/// as known issue #81 (docs/plans/octipus-known-issues.md). Logged when
+/// Rust owns the topic.
 pub const SWEEPS_NOT_RUN: &[&str] = &[
-    "session cleanup",
     "knowledge cleanup",
     "agent history cleanup",
     "trajectory compress",
@@ -247,12 +246,14 @@ pub mod heartbeat;
 
 /// The parts of `processCronTick` that read the install's live settings, so
 /// they need the front's state rather than [`run_loop`]'s pool: once per
-/// tick from the process that owns the cron topic. The daily backup
+/// tick from the process that owns the cron topic. First the hourly session
+/// cleanup ([`cleanup_sessions`], awaited like Node). The daily backup
 /// (`maybeRunScheduledBackup`, src/core/cron-runner.ts:689), not awaited,
 /// as Node; it guards against a second run itself. Then the heartbeats
 /// (`maybeRunHeartbeats`, [`heartbeat`]): their turns are handed off, the
 /// gate is awaited.
 pub async fn state_tick(state: &Arc<crate::AppState>) {
+    maybe_cleanup_sessions(state, Utc::now()).await;
     match crate::routes::backups::maybe_run_scheduled(state, Utc::now()).await {
         Ok(true) => tracing::info!("Scheduled backup started"),
         Ok(false) => {}
@@ -263,8 +264,120 @@ pub async fn state_tick(state: &Arc<crate::AppState>) {
     }
 }
 
+/// `SESSION_CLEANUP_INTERVAL_MS`: hourly.
+const SESSION_CLEANUP_EVERY_MS: i64 = 3_600_000;
+/// `lastSessionCleanup` (epoch ms): 0, so the first tick after boot sweeps.
+static LAST_SESSION_CLEANUP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// `deleteExpired`'s default batch; the next hourly sweep takes the rest.
+const SESSION_DELETE_BATCH: i64 = 500;
+/// `notActivelySupervised` (src/db/repositories/session-repository.ts):
+/// no open companion goal owns the session.
+const NOT_SUPERVISED: &str = "NOT EXISTS (SELECT 1 FROM companion_session_links l JOIN companion_goals g ON g.id = l.goal_id \
+     WHERE l.session_id = s.id AND l.active AND l.ownership = 'owner' AND g.state NOT IN ('completed', 'cancelled') \
+     AND g.user_id = s.user_id AND g.workspace_id = s.workspace_id)";
+
+/// `maybeCleanupSessions`: [`cleanup_sessions`] when an hour has passed
+/// since the last one; its failure is logged.
+async fn maybe_cleanup_sessions(state: &crate::AppState, now: DateTime<Utc>) {
+    let ms = now.timestamp_millis();
+    let last = LAST_SESSION_CLEANUP.load(std::sync::atomic::Ordering::SeqCst);
+    if ms - last < SESSION_CLEANUP_EVERY_MS
+        || LAST_SESSION_CLEANUP
+            .compare_exchange(
+                last,
+                ms,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_err()
+    {
+        return;
+    }
+    if let Err(err) = cleanup_sessions(state, now).await {
+        tracing::error!(%err, "Session cleanup failed");
+    }
+}
+
+/// The session cleanup of the cron tick (`maybeCleanupSessions`,
+/// src/core/cron-runner.ts:138): archive active, unpinned, unsupervised
+/// webchat sessions idle for 7 days (`cleanupOldWebchatSessions`), then,
+/// when `sessions.retentionDays` is above 0, delete sessions idle past it
+/// (`deleteExpired`): never a pinned or supervised one, one with a running
+/// agent, a pending monitor or open channel work. Each candidate is checked
+/// again right before its delete. Returns `(archived, deleted)`.
+///
+/// # Errors
+/// The database error; a native-less state sweeps nothing.
+pub async fn cleanup_sessions(
+    state: &crate::AppState,
+    now: DateTime<Utc>,
+) -> Result<(usize, usize), sqlx::Error> {
+    let Ok(db) = state.db() else {
+        return Ok((0, 0));
+    };
+    let archived: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE sessions s SET status = 'completed', completed_at = $1::timestamptz, updated_at = $1::timestamptz \
+          WHERE s.status = 'active' AND s.channel_type = 'webchat' AND s.pinned = false \
+            AND {NOT_SUPERVISED} AND s.updated_at < $1::timestamptz - interval '7 days' RETURNING s.id::text"
+    )))
+    .bind(now.to_rfc3339())
+    .fetch_all(db)
+    .await?;
+    if !archived.is_empty() {
+        tracing::info!(
+            archived = archived.len(),
+            "Session cleanup: archived old webchat sessions"
+        );
+        crate::routes::sessions::sessions_removed(state, &archived);
+    }
+
+    let retention_days = crate::routes::sessions::setting(state, "sessions.retentionDays")
+        .await
+        .and_then(|v| v.as_i64())
+        .unwrap_or(14);
+    let mut deleted = 0;
+    if retention_days > 0 {
+        let cutoff = now - chrono::Duration::days(retention_days);
+        let expired = format!(
+            "s.pinned = false AND {NOT_SUPERVISED} AND s.updated_at < $1::timestamptz \
+             AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.status = 'running') \
+             AND NOT EXISTS (SELECT 1 FROM monitors m WHERE m.session_id = s.id AND m.status IN ('armed', 'paused', 'ready', 'delivering')) \
+             AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.source = 'channel' AND t.status IN ('open', 'in_progress') AND t.source_ref->>'sessionId' = s.id::text)"
+        );
+        let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT s.id::text FROM sessions s WHERE {expired} ORDER BY s.updated_at LIMIT $2"
+        )))
+        .bind(cutoff.to_rfc3339())
+        .bind(SESSION_DELETE_BATCH)
+        .fetch_all(db)
+        .await?;
+        let recheck =
+            format!("SELECT s.id::text FROM sessions s WHERE {expired} AND s.id = $2::uuid");
+        for id in ids {
+            // Pinned, resumed or given a running agent since the batch read:
+            // not swept on a stale verdict.
+            let still: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(recheck.clone()))
+                .bind(cutoff.to_rfc3339())
+                .bind(&id)
+                .fetch_optional(db)
+                .await?;
+            if still.is_some() && crate::routes::sessions::delete_cascade(state, db, &id).await? {
+                deleted += 1;
+            }
+        }
+        if deleted > 0 {
+            tracing::info!(
+                deleted,
+                retention_days,
+                "Session cleanup: deleted sessions past retention"
+            );
+        }
+    }
+    Ok((archived.len(), deleted))
+}
+
 /// Node's `tasks:queue` task types without a Rust handler
-/// ([`crate::task_queue`]): with Node's workers off they wait in the queue.
+/// ([`crate::task_queue`]): they wait in the queue. Known issue #81.
 pub const TASK_TYPES_NOT_RUN: &[&str] = &[
     "artifact:cleanup",
     "artifact:refresh",
