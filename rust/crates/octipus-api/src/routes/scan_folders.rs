@@ -935,8 +935,6 @@ async fn file_one(
 
 /// `scanDueFolders`: the cron tick's sweep over enabled folders outside
 /// archived spaces, the longest unscanned first. How many files were filed.
-// ponytail: the cron tick (cron.rs, coordinator-owned) calls this once wired.
-#[expect(dead_code)]
 pub(crate) async fn sweep_due(state: &AppState) -> Result<i64, Failure> {
     let folders: Vec<FolderRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {FOLDER_COLS} FROM scan_folders f

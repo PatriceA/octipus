@@ -99,16 +99,12 @@ impl Storage for Store {
 }
 
 /// Boot: `mcpBridge.startConnectAll()` (src/index.ts), not awaited by the caller.
-// Boot/shutdown hooks for the server's start and stop; the allow goes once they are called.
-#[allow(dead_code)]
 pub(crate) async fn start(state: Arc<AppState>) {
     bridge().connect_all(&Store(state)).await;
     tracing::info!("MCP servers connected");
 }
 
 /// Shutdown: `mcpBridge.disconnectAll()`.
-// Boot/shutdown hooks for the server's start and stop; the allow goes once they are called.
-#[allow(dead_code)]
 pub(crate) async fn stop() {
     bridge().disconnect_all().await;
 }

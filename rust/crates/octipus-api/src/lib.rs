@@ -2050,6 +2050,27 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+/// Boot work of the native groups that Node starts in `src/index.ts`:
+/// connect the configured MCP servers (`startConnectAll`, not awaited).
+pub fn start_background(state: &Arc<AppState>) {
+    if state.native.is_some() {
+        tokio::spawn(routes::mcp::start(Arc::clone(state)));
+    }
+}
+
+/// Shutdown counterpart of [`start_background`] (`disconnectAll`).
+pub async fn stop_background() {
+    routes::mcp::stop().await;
+}
+
+/// One scan-folder sweep (`scanDueFolders`), for the cron owner's tick.
+///
+/// # Errors
+/// When the folder list cannot be read.
+pub async fn sweep_scan_folders(state: &AppState) -> Result<i64, pipeline::Failure> {
+    routes::scan_folders::sweep_due(state).await
+}
+
 /// Stop the resident speech workers (faster-whisper, Kokoro) at shutdown.
 pub async fn stop_speech_workers() {
     routes::voice::stop_speech_workers().await;

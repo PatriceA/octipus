@@ -13,7 +13,10 @@ use octipus_core::Secret;
 use octipus_core::config::StorageMode;
 use octipus_core::config::{Env, LogConfig, LogFormat, LogLevel, load_env_file, process_env};
 use octipus_core::{Config, Requirement};
+use tracing_subscriber::Layer as _;
 use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 mod embedded;
 mod pglite_import;
@@ -279,10 +282,19 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
     } else {
         LogFormat::Json
     });
-    let builder = tracing_subscriber::fmt().with_max_level(level);
+    // A second JSON writer feeds `/api/logs` (Node's in-process ring buffer).
+    let ring = tracing_subscriber::fmt::layer()
+        .json()
+        .with_writer(|| octipus_api::LogSink)
+        .with_filter(level);
+    let registry = tracing_subscriber::registry().with(ring);
     match format {
-        LogFormat::Pretty => builder.try_init(),
-        LogFormat::Json => builder.json().try_init(),
+        LogFormat::Pretty => registry
+            .with(tracing_subscriber::fmt::layer().with_filter(level))
+            .try_init(),
+        LogFormat::Json => registry
+            .with(tracing_subscriber::fmt::layer().json().with_filter(level))
+            .try_init(),
     }
     .map_err(|err| anyhow::anyhow!("cannot install the log subscriber: {err}"))
 }
@@ -343,6 +355,19 @@ async fn serve_on(
     );
     // Only after the bind succeeded: a failed start must not consume due slots.
     let cron = cron_pool.map(start_cron);
+    let sweep = cron.as_ref().map(|_| {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_mins(1));
+            loop {
+                every.tick().await;
+                if let Err(err) = octipus_api::sweep_scan_folders(&state).await {
+                    tracing::warn!(error = %err, "scan-folder sweep failed");
+                }
+            }
+        })
+    });
+    octipus_api::start_background(&state);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -362,6 +387,10 @@ async fn serve_on(
             task.abort();
         }
     }
+    if let Some(task) = sweep {
+        task.abort();
+    }
+    octipus_api::stop_background().await;
     // What members typed into open space notes is saved before exit.
     octipus_api::flush_documents(&state).await;
     octipus_api::stop_speech_workers().await;
