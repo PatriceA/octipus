@@ -54,6 +54,8 @@ try {
     const context = {
       id: 'agent-1', userId: op.ctx.userId, sessionId: '', role: op.ctx.role, root: op.ctx.root,
       workspaceId: op.ctx.workspaceId, metadata: {},
+      // `context.space` (only its presence is read by the calls compared).
+      ...((op.ctx as { space?: boolean }).space ? { space: { workspaceId: op.ctx.workspaceId } } : {}),
     } as unknown as AgentContext;
     try {
       // Round-trip through JSON: Dates become what the executor sends the model.

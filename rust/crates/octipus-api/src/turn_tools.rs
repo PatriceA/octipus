@@ -54,15 +54,19 @@ use octipus_tools::middleware::{Caller, DispatchError, dispatch};
 use octipus_tools::permissions::Rules;
 use octipus_tools::session_level::SessionLevels;
 use octipus_tools::{
-    Browser, BrowserConfig, Data, Docker, DockerConfig, Filesystem, Git, Github, GoogleWorkspace,
-    ImageGen, Knowledge, Messaging, Microsoft365, Monitor, Plan, Profiles, Scheduling, TaskState,
-    ToolContext, ToolError, ToolGroup, Vision, WebSearch, WebSearchConfig, WorkspaceConfig,
+    Browser, BrowserConfig, Data, Docker, DockerConfig, EmailProcessor, Filesystem, Git, Github,
+    GoogleWorkspace, ImageGen, Knowledge, Messaging, Microsoft365, Monitor, Plan, Profiles,
+    Scheduling, TaskState, ToolContext, ToolError, ToolGroup, Vision, WebSearch, WebSearchConfig,
+    WorkspaceConfig,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
 use crate::install_host::InstallHost;
+
+#[path = "tool_hosts/mod.rs"]
+mod tool_hosts;
 use crate::routes::tasks::tool::Tasks;
 
 /// Whose agent runs the calls.
@@ -339,7 +343,32 @@ async fn build_groups(
         Ok(mail) => groups.push(Arc::new(mail)),
         Err(err) => tracing::warn!(?err, "mail tools unavailable"),
     }
-    // `data` and the OAuth groups read the vault: none without a master key.
+    groups.extend(vault_groups(state, native, &db, &workspace).await);
+    groups.push(Arc::new(tool_hosts::protection::Protection::new(
+        db.clone(),
+    )));
+    groups.push(Arc::new(tool_hosts::inline_ui::InlineUi::new()));
+    // `isToolOn`: an off module's groups are in no turn and no direct call.
+    let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
+    groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
+    // `monitor` probes the registry's other tools (`tool`/`browser` sources).
+    groups.push(Arc::new(Monitor::new(db, groups.clone())));
+    groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
+    Ok(groups)
+}
+
+/// `data`, the OAuth groups and `email-processor` (which reads through
+/// the OAuth groups' own `execute`). `data` and the OAuth groups read the
+/// vault: none without a master key, and `email-processor` then finds no
+/// provider, as Node's `registry.get` misses.
+async fn vault_groups(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    db: &PgPool,
+    workspace: &WorkspaceConfig,
+) -> Vec<Arc<dyn ToolGroup>> {
+    let mut groups: Vec<Arc<dyn ToolGroup>> = Vec::new();
+    let mut mailboxes = (None, None);
     match native.vault_keys().await {
         Ok(keys) => {
             groups.push(Arc::new(Data::new(
@@ -348,21 +377,26 @@ async fn build_groups(
                 state.scratch_dsn().map(|s| s.expose().to_owned()),
             )));
             let oauth = || crate::oauth::OAuthManager::new(db.clone(), Arc::clone(&keys));
-            groups.push(Arc::new(GoogleWorkspace::new(oauth())));
-            groups.push(Arc::new(Microsoft365::new(oauth())));
+            let google: Arc<dyn ToolGroup> = Arc::new(GoogleWorkspace::new(oauth()));
+            let microsoft: Arc<dyn ToolGroup> = Arc::new(Microsoft365::new(oauth()));
+            groups.push(Arc::clone(&google));
+            groups.push(Arc::clone(&microsoft));
+            mailboxes = (Some(google), Some(microsoft));
         }
         Err(err) => tracing::warn!(
             ?err,
             "data and OAuth tools unavailable: the vault cannot be opened"
         ),
     }
-    // `isToolOn`: an off module's groups are in no turn and no direct call.
-    let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
-    groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
-    // `monitor` probes the registry's other tools (`tool`/`browser` sources).
-    groups.push(Arc::new(Monitor::new(db, groups.clone())));
-    groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
-    Ok(groups)
+    groups.push(Arc::new(EmailProcessor::new(
+        mailboxes.0,
+        mailboxes.1,
+        tool_hosts::email::ApiEmail {
+            state: Arc::downgrade(state),
+            db: db.clone(),
+        },
+    )));
+    groups
 }
 
 /// The channel side of the `messaging` group: the registry, the target
