@@ -7324,7 +7324,7 @@ async fn vault_plain(
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony() {
+async fn vault_writes_logins_connections_and_telephony_are_native() {
     const MASTER: &str = "vault-test-master-key-0123456789abcdef";
     let (_pg, pool) = start().await;
     let home = tempfile::tempdir().unwrap();
@@ -7337,9 +7337,6 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     let alice = [("authorization", "Bearer v-alice")];
     let admin = [("authorization", "Bearer v-admin")];
     let native = |r: &(StatusCode, Value, Option<RouteKind>)| r.2.is_none();
-    let proxied = |r: &(StatusCode, Value, Option<RouteKind>)| {
-        (r.0, r.2) == (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    };
 
     // Anonymous: the API guard, natively.
     let r = w
@@ -7492,14 +7489,14 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     );
     assert_eq!(listed.1["credentials"][0]["apiConnections"], json!([]));
 
-    // Node's: logins, telephony names (create and by id), expiry, a bad id.
+    // Native since 67921d0e: logins, telephony names (create and by id), expiry, a bad id.
     for body in [
         json!({"name": "l", "credentialType": "login", "username": "u", "password": "p", "domain": "https://e.com"}),
         json!({"name": "twilio_auth_token", "value": "v", "credentialType": "api_key", "systemLevel": true}),
         json!({"name": "e", "value": "v", "credentialType": "api_key", "expiresAt": "2099-01-01"}),
     ] {
         let r = w.call_json("POST", "/api/vault", &admin, &body).await;
-        assert!(proxied(&r), "{body} {r:?}");
+        assert!(native(&r) && r.0 == StatusCode::OK, "{body} {r:?}");
     }
     w.exec(
         "INSERT INTO vault (id, user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
@@ -7517,10 +7514,10 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
         let r = w
             .call_json(method, uri, &admin, &json!({"value": "x"}))
             .await;
-        assert!(proxied(&r), "{method} {uri} {r:?}");
+        assert!(native(&r), "{method} {uri} {r:?}");
     }
 
-    // Lists beside an API connection or an operator connection file are Node's.
+    // Lists beside an API connection or an operator connection file are native too.
     let r = w.call("GET", "/api/vault", &alice).await;
     assert_eq!((r.0, r.2), (StatusCode::OK, None));
     w.exec(&format!(
@@ -7528,10 +7525,7 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     ))
     .await;
     let r = w.call("GET", "/api/vault", &alice).await;
-    assert_eq!(
-        (r.0, r.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((r.0, r.2), (StatusCode::OK, None));
     let r = w
         .call("GET", "/api/vault", &[("authorization", "Bearer v-admin")])
         .await;
@@ -7547,10 +7541,7 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
     )
     .unwrap();
     let r = w.call("GET", "/api/vault", &admin).await;
-    assert_eq!(
-        (r.0, r.2),
-        (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied))
-    );
+    assert_eq!((r.0, r.2), (StatusCode::OK, None));
 
     // Delete twice: both succeed and are audited, like Node's update without an active filter.
     for _ in 0..2 {
@@ -7654,7 +7645,7 @@ async fn vault_writes_are_native_and_node_keeps_logins_connections_and_telephony
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
+async fn vault_telephony_writes_are_native_and_list_is_metadata_only() {
     let (_pg, pool) = start().await;
     let home = tempfile::tempdir().unwrap();
     let home_dir = home.path().to_str().unwrap().to_owned();
@@ -7681,40 +7672,34 @@ async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
         "plivo_phone_number",
     ];
     for name in names {
-        let id: String = sqlx::query_scalar(
-            "INSERT INTO vault (user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
-             VALUES ('system', 'system', $1, 'api_key', 'unchanged', 'iv', 'tag') RETURNING id::text",
-        ).bind(name).fetch_one(&w.pool).await.unwrap();
-        for (method, uri, body) in [
-            (
+        let r = w
+            .call_json(
                 "POST",
-                "/api/vault".to_owned(),
-                json!({"name": name, "value": "replacement", "credentialType": "api_key", "systemLevel": true}),
-            ),
-            (
-                "PATCH",
-                format!("/api/vault/{id}"),
-                json!({"value": "replacement"}),
-            ),
-            (
-                "POST",
-                format!("/api/vault/{id}/rotate"),
-                json!({"value": "replacement"}),
-            ),
-            ("DELETE", format!("/api/vault/{id}"), json!({})),
+                "/api/vault",
+                &admin,
+                &json!({"name": name, "value": "first", "credentialType": "api_key", "systemLevel": true}),
+            )
+            .await;
+        assert_eq!((r.0, r.2), (StatusCode::OK, None), "{name} POST {:?}", r.1);
+        let id = r.1["id"].as_str().unwrap().to_owned();
+        for (method, uri) in [
+            ("POST", "/api/vault".to_owned()),
+            // PATCH is the caller's own user-scoped row only: a system row is 400, as in Node.
+            ("POST", format!("/api/vault/{id}/rotate")),
         ] {
+            let body = if uri == "/api/vault" {
+                json!({"name": name, "value": "replacement", "credentialType": "api_key", "systemLevel": true})
+            } else {
+                json!({"value": "replacement"})
+            };
             let r = w.call_json(method, &uri, &admin, &body).await;
             assert_eq!(
                 (r.0, r.2),
-                (StatusCode::BAD_GATEWAY, Some(RouteKind::Proxied)),
-                "{name} {method}"
+                (StatusCode::OK, None),
+                "{name} {method} {:?}",
+                r.1
             );
         }
-        let unchanged: bool = sqlx::query_scalar(
-            "SELECT is_active AND encrypted_value = 'unchanged' AND encryption_iv = 'iv' AND encryption_auth_tag = 'tag'
-             AND access_count = '0' FROM vault WHERE id = $1::uuid",
-        ).bind(&id).fetch_one(&w.pool).await.unwrap();
-        assert!(unchanged, "delegated write changed {name}");
         let anonymous = w
             .call_json(
                 "PATCH",
@@ -7750,11 +7735,18 @@ async fn vault_telephony_delegation_preserves_rows_and_list_is_metadata_only() {
         "16 authenticated metadata-only vault reads: {:?} (observational)",
         started.elapsed()
     );
-    assert_eq!(
-        w.scalar("SELECT count(*)::text FROM audit_log WHERE resource_type = 'credential'")
-            .await,
-        Some("0".to_owned())
-    );
+    // A telephony credential change re-probes the voice capability (resetTelephonyProvider).
+    let mut probed = None;
+    for _ in 0..50 {
+        probed = w
+            .scalar("SELECT installer_kind FROM capabilities WHERE tool_id = 'voice'")
+            .await;
+        if probed.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(probed.as_deref(), Some("manual"));
 }
 
 /// Happy writes, optimistic concurrency and account boundaries through the
