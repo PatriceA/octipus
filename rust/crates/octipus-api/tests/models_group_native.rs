@@ -427,6 +427,24 @@ async fn chunk_b_groups_answer_without_node() {
     let (s, b) = g("/api/health/models", A).await;
     assert_eq!(s, StatusCode::OK, "{b}");
     assert!(b["providers"].is_array());
+    octipus_db::kv::set(
+        &pool,
+        "health:all",
+        &json!([{"provider":"cached-provider","status":"healthy","models":[],
+                 "lastChecked":"2026-01-01T00:00:00.000Z"}])
+        .to_string(),
+        30,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        g("/api/health/models", A).await,
+        (
+            StatusCode::OK,
+            json!({"providers":[{"provider":"cached-provider","status":"healthy",
+            "models":0,"lastChecked":"2026-01-01T00:00:00.000Z"}]})
+        )
+    );
 
     for path in ["/api/health/detailed/", "/api/health/models/"] {
         assert_eq!(g(path, None).await.0, StatusCode::UNAUTHORIZED, "{path}");

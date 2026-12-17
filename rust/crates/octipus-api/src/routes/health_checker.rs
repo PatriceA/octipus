@@ -755,8 +755,12 @@ impl<'a> Probes<'a> {
 
     /// `checkAllProviders()`, cached 30 s.
     pub(crate) async fn check_all_providers(&self) -> Result<Vec<Value>, Failure> {
-        if let Some(Value::Array(a)) = cached("health:all") {
-            return Ok(a);
+        const KEY: &str = "health:all";
+        if let Some(snapshot) = octipus_db::kv::get(&self.native.db, KEY).await? {
+            match serde_json::from_str(&snapshot) {
+                Ok(providers) => return Ok(providers),
+                Err(err) => tracing::warn!(%err, "Invalid cached provider health snapshot"),
+            }
         }
         let models = ModelRegistry::new(self.native.db.clone())
             .get_all_models()
@@ -771,7 +775,7 @@ impl<'a> Probes<'a> {
         let results =
             futures_util::future::join_all(groups.iter().map(|(p, ms)| self.check_provider(p, ms)))
                 .await;
-        remember("health:all", &json!(results), TTL);
+        octipus_db::kv::set(&self.native.db, KEY, &json!(results).to_string(), 30).await?;
         Ok(results)
     }
 
@@ -1115,6 +1119,18 @@ pub(crate) async fn models(
 
 /// Populate the initial provider snapshot, as the Node gateway does at boot.
 pub(crate) async fn warm_provider_health(state: Arc<AppState>) {
+    let Some(native) = state.native.as_ref() else {
+        return;
+    };
+    let settings = native.settings();
+    let mut changes = settings.changes();
+    // In a fresh installation the database can become reachable before the
+    // initial settings read succeeds. Warm only once its snapshot is ready.
+    while settings.current().await.is_none() {
+        if !changes.changed().await {
+            return;
+        }
+    }
     let result = async { Probes::new(&state).await?.check_all_providers().await }.await;
     if let Err(err) = result {
         tracing::warn!(?err, "Initial provider health check failed");
