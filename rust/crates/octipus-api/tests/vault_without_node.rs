@@ -182,14 +182,15 @@ async fn vault_persists_streamed_form_and_rejects_an_interrupted_write() {
             .with_native(Native::new(pool.clone(), env)),
     ));
 
-    // Unknown length, above the old 1 MiB cutoff, with an encoded character
-    // split across chunks and the final form field replacing its first value.
+    // Unknown length, above the old 1 MiB cutoff and axum's 2 MiB extractor
+    // default, with an encoded character split across chunks and the final
+    // form field replacing its first value.
     let form = Body::from_stream(futures_util::stream::iter([
         Ok::<_, io::Error>(Bytes::from_static(b"name=old&name=streamed%")),
         Ok(Bytes::from_static(
             b"2Bform&credentialType=api_key&value=fixture&expiresAt=2026-12-05T10%3A20%2B0200&padding=",
         )),
-        Ok(Bytes::from(vec![b'x'; 1024 * 1024])),
+        Ok(Bytes::from(vec![b'x'; 3 * 1024 * 1024])),
     ]));
     let started = Instant::now();
     let (status, created) = call(
@@ -201,7 +202,7 @@ async fn vault_persists_streamed_form_and_rejects_an_interrupted_write() {
     )
     .await;
     eprintln!(
-        "1 MiB streamed vault form write: {:?} (observational)",
+        "3 MiB streamed vault form write: {:?} (observational)",
         started.elapsed()
     );
     assert_eq!(status, StatusCode::OK, "{created}");
@@ -237,6 +238,165 @@ async fn vault_persists_streamed_form_and_rejects_an_interrupted_write() {
     assert_eq!(credentials[0]["id"], id);
     assert_eq!(credentials[0]["name"], "streamed+form");
     assert_eq!(credentials[0]["expiresAt"], created["expiresAt"]);
+
+    // The same size with a known length.
+    let fixed = format!(
+        "name=fixed&credentialType=api_key&value=fixture&padding={}",
+        "x".repeat(3 * 1024 * 1024)
+    );
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/vault",
+        "application/x-www-form-urlencoded",
+        Body::from(fixed),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "fixed");
+    pool.close().await;
+    drop(pg);
+}
+
+/// A user row with `metadata`, inserted directly (no vault key needed: the
+/// connection routes never decrypt).
+async fn insert_row(pool: &PgPool, id: &str, kind: &str, metadata: &Value) {
+    sqlx::query(
+        "INSERT INTO vault (id, user_id, scope, name, credential_type, encrypted_value,
+           encryption_iv, encryption_auth_tag, metadata)
+         VALUES ($1::uuid, $2, 'user', $3, $4::credential_type, 'x', 'x', 'x', $5::jsonb)",
+    )
+    .bind(id)
+    .bind(USER)
+    .bind(format!("ROW_{}", &id[..8]))
+    .bind(kind)
+    .bind(metadata.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn metadata(pool: &PgPool, id: &str) -> Value {
+    let text: String = sqlx::query_scalar("SELECT metadata::text FROM vault WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn native_app(pool: &PgPool) -> Router {
+    router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), Env::default())),
+    ))
+}
+
+#[tokio::test]
+async fn removing_an_existing_connection_clears_its_approval() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let id = "44444444-4444-4444-8444-444444444444";
+    let connection = json!({"id": "crm", "origin": "https://api.example.com", "pathPrefix": "/",
+        "auth": {"type": "bearer"}, "methods": ["GET"], "allowInsecureHttp": false});
+    insert_row(
+        &pool,
+        id,
+        "api_key",
+        &json!({"apiConnection": connection, "apiConnectionNetwork": "operator", "keep": 1}),
+    )
+    .await;
+    let app = native_app(&pool);
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &format!("/api/vault/{id}/api-connection"),
+        "application/json",
+        Body::from("null"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"connection": null}));
+    assert_eq!(metadata(&pool, id).await, json!({"keep": 1}));
+    pool.close().await;
+    drop(pg);
+}
+
+/// A connection save that races a Login domain change must not write an
+/// approval for the old domain onto the Login's new one.
+#[tokio::test]
+async fn connection_save_waits_for_a_login_domain_change() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let id = "55555555-5555-4555-8555-555555555555";
+    insert_row(
+        &pool,
+        id,
+        "login",
+        &json!({"login": {"origin": "https://old.example.com", "allowInsecureHttp": false}}),
+    )
+    .await;
+    let app = native_app(&pool);
+
+    // The Login save of the new domain holds the row (`save_login`: FOR UPDATE).
+    let mut login = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM vault WHERE id = $1::uuid FOR UPDATE")
+        .bind(id)
+        .execute(&mut *login)
+        .await
+        .unwrap();
+    let save = tokio::spawn({
+        let app = app.clone();
+        let path = format!("/api/vault/{id}/api-connection");
+        async move {
+            call(
+                &app,
+                "PUT",
+                &path,
+                "application/json",
+                Body::from(
+                    r#"{"id":"crm","origin":"https://old.example.com","auth":{"type":"login"},"methods":["GET"]}"#,
+                ),
+            )
+            .await
+        }
+    });
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE NOT granted")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline && !save.is_finished(),
+            "the connection save did not wait for the Login row"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    sqlx::query(
+        "UPDATE vault SET metadata = '{\"login\":{\"origin\":\"https://new.example.com\",\"allowInsecureHttp\":false}}'::jsonb
+          WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .execute(&mut *login)
+    .await
+    .unwrap();
+    login.commit().await.unwrap();
+
+    let (status, body) = save.await.unwrap();
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "Use the login\u{2019}s saved domain and Login authentication"
+    );
+    assert_eq!(
+        metadata(&pool, id).await,
+        json!({"login": {"origin": "https://new.example.com", "allowInsecureHttp": false}})
+    );
     pool.close().await;
     drop(pg);
 }

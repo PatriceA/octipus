@@ -1688,6 +1688,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 (state.clone(), true),
                 pipeline::node_pipeline,
             ))
+            .layer(node_body_limit())
             .head(proxy_fallback);
         dark = dark.route(path, handler);
     }
@@ -1725,10 +1726,12 @@ pub fn router(state: Arc<AppState>) -> Router {
                 Some("plugins" | "plugin-packages" | "plugin-host")
             );
             let handler = if is_backend_path(route.path) {
-                handler.route_layer(middleware::from_fn_with_state(
-                    (state.clone(), !plugin),
-                    pipeline::node_pipeline,
-                ))
+                handler
+                    .route_layer(middleware::from_fn_with_state(
+                        (state.clone(), !plugin),
+                        pipeline::node_pipeline,
+                    ))
+                    .layer(node_body_limit())
             } else {
                 handler
             };
@@ -2282,6 +2285,12 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
         );
     }
     dark_api
+}
+
+/// Node reads any body up to its string limit, and so does `hand_over`;
+/// a handler's `Bytes` extractor must not refuse one above axum's 2 MiB.
+fn node_body_limit() -> axum::extract::DefaultBodyLimit {
+    axum::extract::DefaultBodyLimit::max(routes::voice::NODE_BODY_LIMIT)
 }
 
 /// The plugin route groups' prefixes: none of their requests reaches Node.

@@ -34,7 +34,8 @@ pub fn iso_string(ms: f64) -> Option<String> {
 /// (Feb 30 is Mar 2), as UTC milliseconds.
 #[allow(clippy::cast_precision_loss, clippy::many_single_char_names)]
 fn utc_ms(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64, ms: i64) -> Option<f64> {
-    let months = y * 12 + mo - 1;
+    // Checked: a parsed number may hold up to 19 digits; overflow is Invalid.
+    let months = y.checked_mul(12)?.checked_add(mo - 1)?;
     let first = NaiveDate::from_ymd_opt(
         i32::try_from(months.div_euclid(12)).ok()?,
         u32::try_from(months.rem_euclid(12)).ok()? + 1,
@@ -42,7 +43,14 @@ fn utc_ms(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64, ms: i64) -> Option<f
     )?;
     let day = first.checked_add_signed(chrono::TimeDelta::try_days(d - 1)?)?;
     let base = day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis();
-    Some((base + ((h * 60 + mi) * 60 + s) * 1000 + ms) as f64)
+    let clock = h
+        .checked_mul(60)?
+        .checked_add(mi)?
+        .checked_mul(60)?
+        .checked_add(s)?
+        .checked_mul(1000)?
+        .checked_add(ms)?;
+    Some(base.checked_add(clock)? as f64)
 }
 
 /// UTC milliseconds of a local wall-clock time (`LocalTime` → UTC).
@@ -255,11 +263,11 @@ fn legacy(s: &str) -> Option<f64> {
                     && toks.get(k) == Some(&Tok::Sym(b':'))
                     && let Some(Tok::Num(m, _)) = toks.get(k + 1)
                 {
-                    minutes += m;
+                    minutes = minutes.checked_add(*m)?;
                     k += 2;
                 }
                 let sign = if c == b'-' { -1 } else { 1 };
-                tz = Some(tz.unwrap_or(0) + sign * minutes);
+                tz = Some(tz.unwrap_or(0).checked_add(sign * minutes)?);
                 continue;
             }
             // A sign before any number is no date V8 reads.
@@ -305,7 +313,7 @@ fn legacy(s: &str) -> Option<f64> {
     let wall = utc_ms(y, mo, d, h, mi, sec, ms)?;
     #[allow(clippy::cast_precision_loss)]
     match tz {
-        Some(t) => Some(wall - (t * 60_000) as f64),
+        Some(t) => Some(wall - t.checked_mul(60_000)? as f64),
         None => local_ms(wall),
     }
 }
@@ -376,5 +384,15 @@ mod tests {
         );
         assert_eq!(at("Dec 7 2026 nonsense"), "Invalid");
         assert_eq!(iso_string(f64::NAN), None);
+    }
+
+    #[test]
+    fn huge_numbers_are_invalid_not_overflow() {
+        assert_eq!(at("Dec 5 9223372036854775807"), "Invalid");
+        assert_eq!(at("Dec 5 2026 10:00 GMT+01:9223372036854775807"), "Invalid");
+        assert_eq!(
+            at("1/2/999999999999999999 10:00 GMT+9223372036854775807"),
+            "Invalid"
+        );
     }
 }

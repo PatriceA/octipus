@@ -761,7 +761,9 @@ pub(crate) async fn save(
     }
     let entry: Option<(String, Option<String>, String)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT credential_type::text, metadata::text, name FROM vault WHERE {OWNED} LIMIT 1"
+            // `FOR UPDATE`: a Login domain change (`save_login`) waits, or is
+            // waited for, so neither writes over the other's metadata.
+            "SELECT credential_type::text, metadata::text, name FROM vault WHERE {OWNED} LIMIT 1 FOR UPDATE"
         )))
         .bind(id)
         .bind(user)
@@ -834,17 +836,20 @@ pub(crate) async fn save(
     } else {
         "coalesce(metadata, '{}'::jsonb) - 'apiConnection' - 'apiConnectionNetwork'"
     };
-    let changed: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+    let mut update = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
         "UPDATE vault SET metadata = {set}, updated_at = {now} WHERE {OWNED} RETURNING id::text",
         now = super::vault::NOW_MS
     )))
     .bind(id)
     .bind(user)
-    .bind(workspace)
-    .bind(config.map(Value::to_string))
-    .bind(Value::from(policy).to_string())
-    .fetch_optional(&mut *tx)
-    .await?;
+    .bind(workspace);
+    // The removal statement has no `$4`/`$5`: Postgres refuses extra binds.
+    if let Some(c) = config {
+        update = update
+            .bind(c.to_string())
+            .bind(Value::from(policy).to_string());
+    }
+    let changed = update.fetch_optional(&mut *tx).await?;
     if changed.is_none() {
         return Err(SaveError::NotFound);
     }
