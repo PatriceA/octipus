@@ -205,13 +205,29 @@ pub(crate) async fn max_document_size(state: &AppState) -> f64 {
 }
 
 /// `resolve(workspace.documentsPath || './workspace/documents')`.
-async fn documents_root(state: &AppState) -> PathBuf {
-    let configured = setting(state, "workspace.documentsPath")
-        .await
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "./workspace/documents".into());
-    std::path::absolute(&configured).unwrap_or_else(|_| PathBuf::from(configured))
+pub(super) async fn documents_root(state: &AppState) -> PathBuf {
+    let env = state
+        .native
+        .as_ref()
+        .map_or_else(|| state.env(), |native| native.settings().env());
+    let configured = setting(state, "workspace.documentsPath").await;
+    let path = match configured.as_ref().and_then(Value::as_str) {
+        Some("") => PathBuf::from("./workspace/documents"),
+        Some(path) => PathBuf::from(path),
+        None => match env.get("DOCUMENTS_PATH").filter(|path| !path.is_empty()) {
+            Some(path) => PathBuf::from(path),
+            None => env
+                .get("HOME")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .or_else(std::env::home_dir)
+                .map_or_else(
+                    || PathBuf::from("./workspace/documents"),
+                    |home| home.join(".octipus/workspace/documents"),
+                ),
+        },
+    };
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 /// `uploadDirectory()`: the workspace's `uncategorized` folder of the
@@ -611,14 +627,11 @@ pub(crate) async fn list(
         return Ok(auth_required());
     };
     let q = query_map(query.as_deref());
+    // Drizzle omits LIMIT when parseInt yields NaN or a negative number.
     let limit = match q.get("limit").filter(|l| !l.is_empty()) {
-        None => 50.0,
-        Some(l) => js::parse_int(l).unwrap_or(f64::NAN),
+        None => Some(50.0),
+        Some(l) => js::parse_int(l).filter(|limit| *limit >= 0.0),
     };
-    if limit.is_nan() {
-        // `.limit(NaN)`: the database refuses it.
-        return Err(Failure::internal("documents: limit is not a number"));
-    }
     let category = q.get("category").filter(|c| !c.is_empty());
     let db = state.db()?;
     #[allow(clippy::cast_possible_truncation)]
@@ -636,7 +649,7 @@ pub(crate) async fn list(
     .bind(ws)
     .bind(admin)
     .bind(category)
-    .bind(limit as i64)
+    .bind(limit.map(|value| value as i64))
     .fetch_all(db)
     .await?;
     let mut documents = rows(&texts)?;
@@ -828,6 +841,31 @@ pub(crate) async fn cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn documents_use_the_node_default_home_and_environment_override() {
+        let home = tempfile::tempdir().unwrap();
+        let home_path = home.path().to_str().unwrap();
+        let origin = "http://127.0.0.1:1".parse().unwrap();
+        let state =
+            AppState::new(None, &origin, None)
+                .unwrap()
+                .with_env(octipus_core::config::Env::from([(
+                    "HOME".into(),
+                    home_path.into(),
+                )]));
+        assert_eq!(
+            documents_root(&state).await,
+            home.path().join(".octipus/workspace/documents")
+        );
+
+        let documents = home.path().join("custom");
+        let state = state.with_env(octipus_core::config::Env::from([(
+            "DOCUMENTS_PATH".into(),
+            documents.to_str().unwrap().into(),
+        )]));
+        assert_eq!(documents_root(&state).await, documents);
+    }
 
     #[test]
     fn names_follow_node() {

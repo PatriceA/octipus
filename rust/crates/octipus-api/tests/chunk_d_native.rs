@@ -263,6 +263,11 @@ async fn chunk_d_routes_stay_native() {
     let (st, v) = c.call("GET", "/api/documents", None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["documents"][0]["protectionLevel"], 2);
+    let (unbounded_status, unbounded) = c.call("GET", "/api/documents?limit=abc", None).await;
+    assert_eq!(
+        (unbounded_status, &unbounded["documents"]),
+        (StatusCode::OK, &v["documents"])
+    );
     assert_eq!(
         v["queue"],
         json!({ "queueLength": 1, "isProcessing": false })
@@ -347,10 +352,16 @@ async fn chunk_d_routes_stay_native() {
         "{v}"
     );
     let fid = v["id"].as_str().unwrap().to_owned();
-    let (st, _) = c
+    let (st, duplicate) = c
         .call("POST", "/api/scan-folders", Some(json!({ "path": dir })))
         .await;
-    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(
+        (st, duplicate),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "The scan folder could not be changed"})
+        )
+    );
     let (st, v) = c.call("GET", "/api/scan-folders", None).await;
     assert_eq!((st, v.as_array().map(Vec::len)), (StatusCode::OK, Some(1)));
     std::fs::write(folder.path().join("fresh.txt"), b"not settled").unwrap();

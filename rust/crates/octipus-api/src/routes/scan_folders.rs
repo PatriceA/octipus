@@ -154,16 +154,8 @@ fn view(text: Option<String>) -> Result<Option<Value>, Failure> {
     })
 }
 
-/// `refused`: a path refusal 400, the unique path 409, anything else 500.
+/// Node's write queries wrap constraint errors before the route sees them.
 fn refused(err: &sqlx::Error) -> Refusal {
-    if let sqlx::Error::Database(d) = err
-        && d.code().as_deref() == Some("23505")
-    {
-        return status(
-            StatusCode::CONFLICT,
-            "This directory is already a scan folder",
-        );
-    }
     tracing::error!(%err, "scan-folders: request failed");
     status(
         StatusCode::INTERNAL_SERVER_ERROR,

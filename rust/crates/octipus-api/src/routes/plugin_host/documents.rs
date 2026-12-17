@@ -186,28 +186,6 @@ fn head_500(content: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// `config.workspace.documentsPath`, resolved.
-async fn documents_root(h: &Host) -> Result<PathBuf, Failure> {
-    let native = h
-        .state
-        .native
-        .as_ref()
-        .ok_or_else(|| Failure::internal("documents without a database"))?;
-    let configured = native
-        .settings()
-        .current()
-        .await
-        .and_then(|s| {
-            s.service
-                .get("workspace.documentsPath")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "./workspace/documents".into());
-    Ok(std::path::absolute(&configured).unwrap_or_else(|_| PathBuf::from(configured)))
-}
-
 /// `dirname(uploadDirectory())/plugin-<name>`: beside the workspace's uploads.
 fn document_dir(root: &FsPath, a: &Authorized) -> PathBuf {
     let base = match &a.principal.workspace {
@@ -300,7 +278,7 @@ pub(crate) async fn documents_create(h: Host, bytes: Bytes) -> Response {
     let Some(b) = body_of(&bytes, v::documents_create) else {
         return invalid();
     };
-    let root = documents_root(&h).await;
+    let root = crate::routes::documents::documents_root(&h.state).await;
     run(&h, "documents.create", Some("documents:write"), false, |a| async move {
         if let Some(refused) = can_write(&a) {
             return Ok(refused);
@@ -312,7 +290,7 @@ pub(crate) async fn documents_create(h: Host, bytes: Bytes) -> Response {
         let asked = b.get("protectionLevel").and_then(Value::as_f64).map_or(1, |l| l as u8);
         let level = a.grant.read_level().max(asked);
         let name = document_name(text("name").unwrap_or_default(), mime);
-        let dir = document_dir(&root?, &a);
+        let dir = document_dir(&root, &a);
         let stored = format!("{}.{}", uuid::Uuid::new_v4(), extension_of(mime));
         let path = dir.join(&stored);
         write_file(&path, content).await?;
