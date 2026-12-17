@@ -229,6 +229,36 @@ async fn channels_and_metrics_answer_without_node() {
     drop(pg);
 }
 
+/// `/api/metrics` is gated by the application's `METRICS_TOKEN` (Node's
+/// `process.env`), the front's `/metrics` by its own token: one does not
+/// open the other.
+#[tokio::test]
+async fn api_metrics_uses_the_app_token_not_the_front_token() {
+    let (pg, _, pool) = common::start_pg().await;
+    let app = router(Arc::new(
+        AppState::new(
+            Some(octipus_core::Secret::new("front-token")),
+            &"http://127.0.0.1:1".parse().unwrap(),
+            None,
+        )
+        .unwrap()
+        .with_native(Native::new(pool, env(&[("METRICS_TOKEN", "app-token")]))),
+    ));
+    for (path, status) in [
+        ("/api/metrics?token=front-token", StatusCode::UNAUTHORIZED),
+        ("/api/metrics?token=app-token", StatusCode::OK),
+        ("/metrics?token=front-token", StatusCode::OK),
+        ("/metrics?token=app-token", StatusCode::UNAUTHORIZED),
+    ] {
+        assert_eq!(request(&app, path, None).await.status(), status, "{path}");
+    }
+    let res = request(&app, "/api/metrics", Some("app-token")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("http_requests_total"));
+    drop(pg);
+}
+
 #[tokio::test]
 #[ignore = "readiness latency benchmark; run explicitly"]
 async fn readiness_benchmark() {

@@ -13,6 +13,8 @@ use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use octipus_core::Secret;
+
 use crate::AppState;
 
 /// Liveness of the front plus reachability of the Node backend. Always 200:
@@ -29,24 +31,51 @@ pub(crate) async fn health(State(state): State<Arc<AppState>>) -> Json<serde_jso
     Json(serde_json::json!({ "status": "ok", "upstream": upstream }))
 }
 
-/// Prometheus exposition, gated exactly like Node's `/api/metrics`
-/// (src/api/routes/metrics.ts): 404 while `METRICS_TOKEN` is unset, otherwise
-/// the token is required as `Authorization: Bearer …` or `?token=…`.
+/// The front's `/metrics`: [`exposition`] behind the front's token
+/// (`OCTIPUS_FRONT_METRICS_TOKEN`, else `METRICS_TOKEN`).
 pub(crate) async fn metrics(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let Some(expected) = &state.metrics_token else {
+    let expected = state.metrics_token.as_ref().map(Secret::expose);
+    exposition(&state, expected, &headers, query.as_deref())
+}
+
+/// Node's `/api/metrics`: [`exposition`] behind the application's own
+/// `METRICS_TOKEN` (Node's `process.env.METRICS_TOKEN`), which a front-only
+/// token does not enable.
+pub(crate) async fn api_metrics(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let expected = state
+        .native
+        .as_ref()
+        .and_then(|n| n.settings().env().get("METRICS_TOKEN"))
+        .filter(|t| !t.is_empty())
+        .map(String::as_str);
+    exposition(&state, expected, &headers, query.as_deref())
+}
+
+/// Prometheus exposition, gated exactly like Node's `/api/metrics`
+/// (src/api/routes/metrics.ts): 404 while `expected` is unset, otherwise
+/// the token is required as `Authorization: Bearer …` or `?token=…`.
+fn exposition(
+    state: &AppState,
+    expected: Option<&str>,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Response {
+    let Some(expected) = expected else {
         return (
             StatusCode::NOT_FOUND,
             "metrics disabled (set METRICS_TOKEN to enable)",
         )
             .into_response();
     };
-    if !presented_token(&headers, query.as_deref())
-        .is_some_and(|t| secure_compare(&t, expected.expose()))
-    {
+    if !presented_token(headers, query).is_some_and(|t| secure_compare(&t, expected)) {
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
     match state.metrics.render() {

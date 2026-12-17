@@ -67,8 +67,8 @@ trap 'stop; exit 130' INT
 
 start_front() {
   # FRONT_METRICS_TOKEN (set by the runner) enables the front's /metrics only;
-  # Node's /api/metrics stays off.
-  METRICS_TOKEN="${FRONT_METRICS_TOKEN:-}" OCTIPUS_UPSTREAM_URL="http://127.0.0.1:$internal" "$front" serve 3<&- &
+  # /api/metrics (Node's, and the front's native one) stays off.
+  OCTIPUS_FRONT_METRICS_TOKEN="${FRONT_METRICS_TOKEN:-}" OCTIPUS_UPSTREAM_URL="http://127.0.0.1:$internal" "$front" serve 3<&- &
   front_pid=$!
 }
 
