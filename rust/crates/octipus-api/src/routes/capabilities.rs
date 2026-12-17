@@ -29,6 +29,9 @@ use crate::{AppState, NativeRoute};
 /// `INSTALLERS` keys, in Node's order.
 const INSTALLERS: [&str; 5] = ["browser", "browser-ext", "docker", "mcp", "ollama"];
 const STATIC: [&str; 2] = ["mcp", "ollama"];
+// This capability describes the local service. Model routing and onboarding
+// can point at a separate configured endpoint.
+const LOCAL_OLLAMA: &str = "http://localhost:11434";
 
 fn kind(id: &str) -> &'static str {
     if INSTALLERS.contains(&id) {
@@ -56,7 +59,7 @@ pub(crate) async fn http_reachable(url: &str, timeout: Duration) -> Result<Strin
         Ok(r) if r.status().as_u16() >= 500 => Err(format!("HTTP {}", r.status().as_u16())),
         Ok(r) => Ok(format!("HTTP {}", r.status().as_u16())),
         Err(e) if e.is_timeout() => Err("This operation was aborted".into()),
-        Err(e) => Err(e.to_string()),
+        Err(_) => Err("fetch failed".into()),
     }
 }
 
@@ -72,7 +75,7 @@ fn native_mcp() -> Option<PathBuf> {
 }
 
 /// `STATIC_PROBES[id]`.
-async fn static_probe(native: &Native, id: &str) -> Probe {
+async fn static_probe(id: &str) -> Probe {
     if id == "mcp" {
         return match native_mcp() {
             Some(path) => Probe {
@@ -88,18 +91,11 @@ async fn static_probe(native: &Native, id: &str) -> Probe {
             },
         };
     }
-    let snapshot = native.settings().current().await;
-    let base = snapshot
-        .as_ref()
-        .and_then(|s| s.service.get("ollama.url"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("http://localhost:11434");
-    let endpoint = format!("{}/api/tags", base.trim_end_matches('/'));
+    let endpoint = format!("{LOCAL_OLLAMA}/api/tags");
     match http_reachable(&endpoint, Duration::from_secs(2)).await {
         Ok(_) => Probe {
             available: true,
-            path: Some(base.to_owned()),
+            path: Some(LOCAL_OLLAMA.to_owned()),
             ..Probe::default()
         },
         Err(detail) => Probe {
@@ -112,7 +108,7 @@ async fn static_probe(native: &Native, id: &str) -> Probe {
 /// A registered tool's `checkAvailability`, or a static probe.
 async fn probe(native: &Native, id: &str) -> Probe {
     if STATIC.contains(&id) {
-        return static_probe(native, id).await;
+        return static_probe(id).await;
     }
     match tool(id) {
         Some(t) => {
@@ -150,8 +146,37 @@ async fn upsert(db: &PgPool, id: &str, p: &Probe) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+async fn probe_voice(state: &Arc<AppState>, principal: &Principal) -> Probe {
+    // Reuse the voice route's carrier resolution and health check, including
+    // its vault-backed provider selection.
+    match super::voice::telephony_health(State(state.clone()), Extension(principal.clone())).await {
+        Ok(reply) if reply.body()["configured"] == false => Probe {
+            reason: Some("No telephony provider configured (voice.telephonyProvider)".into()),
+            ..Probe::default()
+        },
+        Ok(reply) => {
+            let health = reply.body();
+            let available = health["healthy"] == true;
+            Probe {
+                available,
+                degraded: !available,
+                reason: health["error"].as_str().map(str::to_owned),
+                ..Probe::default()
+            }
+        }
+        Err(err) => Probe {
+            reason: Some(format!("Telephony is not available: {err}")),
+            ..Probe::default()
+        },
+    }
+}
+
 /// `probeAll()`: `(rows, available)`.
-pub(crate) async fn probe_all(native: &Native) -> Result<(usize, usize), Failure> {
+async fn probe_all(
+    state: &Arc<AppState>,
+    principal: &Principal,
+) -> Result<(usize, usize), Failure> {
+    let native = native(state)?;
     let mut ids: Vec<&str> = all()
         .iter()
         .map(super::tool_registry::Registered::id)
@@ -159,7 +184,11 @@ pub(crate) async fn probe_all(native: &Native) -> Result<(usize, usize), Failure
     ids.extend(STATIC);
     let mut up = 0;
     for id in &ids {
-        let p = probe(native, id).await;
+        let p = if *id == "voice" {
+            probe_voice(state, principal).await
+        } else {
+            probe(native, id).await
+        };
         up += usize::from(p.available);
         upsert(&native.db, id, &p).await?;
     }
@@ -385,7 +414,7 @@ pub(crate) async fn probe_route(
     if let Some(r) = denied(&p) {
         return Ok(r);
     }
-    let (count, available) = probe_all(native(&state)?).await?;
+    let (count, available) = probe_all(&state, &p).await?;
     Ok(Reply::ok(json!({ "count": count, "available": available })))
 }
 

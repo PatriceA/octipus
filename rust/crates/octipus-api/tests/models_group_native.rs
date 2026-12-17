@@ -276,6 +276,18 @@ async fn chunk_b_groups_answer_without_node() {
     assert_eq!(s, StatusCode::OK, "{b}");
     assert!(b["count"].as_u64().unwrap() > 2, "{b}");
     let rows = g("/api/capabilities", A).await.1;
+    let voice = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["toolId"] == "voice")
+        .expect("probe includes voice");
+    assert_eq!(voice["available"], false);
+    assert_eq!(voice["degraded"], false);
+    assert_eq!(
+        voice["reason"],
+        "No telephony provider configured (voice.telephonyProvider)"
+    );
     assert!(
         rows.as_array()
             .unwrap()

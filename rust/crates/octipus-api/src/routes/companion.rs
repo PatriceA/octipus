@@ -1681,17 +1681,133 @@ pub(crate) async fn authorize(
     )
 }
 
+/// The strict pipeline permission profile used by Companion authorization.
+fn permission_profile(profile: &Value) -> Result<Value, Vec<Issue>> {
+    static HOST: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?i-u)^[a-z0-9.-]+$").ok());
+    static PROJECT: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?i-u)^[a-z0-9_-]+$").ok());
+
+    let empty = || json!([]);
+    z::object(
+        Some(profile),
+        &[
+            (
+                "executionScope",
+                Field::Default(
+                    |v| z::enumeration(v, &["commands", "run"]),
+                    || "commands".into(),
+                ),
+            ),
+            ("repoPath", Field::Required(|v| z::string(v, &[S::Min(1)]))),
+            (
+                "repoPaths",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            Some(30),
+                            |x| z::string(x, &[S::Min(1)]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "allowTimedOutCommands",
+                Field::Default(z::boolean, || false.into()),
+            ),
+            (
+                "commands",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            Some(100),
+                            |x| z::string(x, &[S::Min(1)]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "publicHosts",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            Some(30),
+                            |x| z::string(x, &[S::Regex(&HOST, "/^[a-z0-9.-]+$/i")]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "packageManagers",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            None,
+                            |x| z::enumeration(x, &["npm", "pnpm", "yarn", "go"]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "dockerProjects",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            None,
+                            |x| z::string(x, &[S::Regex(&PROJECT, "/^[a-z0-9_-]+$/i")]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            ("hostServices", Field::Default(z::boolean, || false.into())),
+            (
+                "rememberDecisions",
+                Field::Default(z::boolean, || true.into()),
+            ),
+            ("overnight", Field::Default(z::boolean, || false.into())),
+            (
+                "autoApproveGates",
+                Field::Default(z::boolean, || true.into()),
+            ),
+            (
+                "allowCheckpointReplay",
+                Field::Default(z::boolean, || false.into()),
+            ),
+        ],
+        |_| vec![],
+    )
+    .result()
+}
+
 async fn execution_policy(state: &AppState, scope: &Scope, profile: &Value) -> R<Value> {
-    if !super::pipelines::profile_valid(profile) {
-        return Err(fail("invalid_input", "Invalid run permission profile"));
-    }
+    let mut profile = permission_profile(profile).map_err(|issues| zod(&issues))?;
     if profile["executionScope"] != "run" {
         return Err(fail(
             "conflict",
             "Companion delegation uses repository run scope",
         ));
     }
-    no_templates(profile)?;
+    no_templates(&profile)?;
     let fs = owner_files(state, scope).await?;
     let resolve = |path: &Value| {
         path.as_str()
@@ -1704,7 +1820,6 @@ async fn execution_policy(state: &AppState, scope: &Scope, profile: &Value) -> R
                 )
             })
     };
-    let mut profile = super::pipelines::complete_profile(profile);
     profile["repoPath"] = resolve(&profile["repoPath"])?;
     let repos: R<Vec<Value>> = profile["repoPaths"]
         .as_array()

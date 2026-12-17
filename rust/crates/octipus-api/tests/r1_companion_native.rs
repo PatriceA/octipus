@@ -109,6 +109,31 @@ async fn companion_settings_bodies_and_paths_stay_native() {
         async move { call(&app, "PUT", "/api/companion/settings", Some((JSON, &body))).await }
     };
 
+    let (status, body, kind) = call(
+        &app,
+        "PUT",
+        "/api/companion/goals/11111111-1111-4111-8111-111111111112/authorization",
+        Some((
+            JSON,
+            r#"{"expectedRevision":0,"profile":{"surprise":true}}"#,
+        )),
+    )
+    .await;
+    assert_eq!(
+        (status, kind),
+        (StatusCode::BAD_REQUEST, Some(RouteKind::Native))
+    );
+    assert_eq!(
+        body,
+        json!({
+            "error": "Invalid Companion request",
+            "details": [
+                {"path": "repoPath", "message": "Invalid input: expected string, received undefined"},
+                {"path": "", "message": "Unrecognized key: \"surprise\""}
+            ]
+        })
+    );
+
     // `saveSettings`: enabling or naming a model needs a controller model.
     for settings in [
         json!({ "enabled": true }),
