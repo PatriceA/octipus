@@ -1,0 +1,61 @@
+diff --git a/src/api/routes/documents.ts b/src/api/routes/documents.ts
+--- a/src/api/routes/documents.ts
++++ b/src/api/routes/documents.ts
+@@ -177,4 +177,7 @@
+-    set.headers['Content-Type'] = doc.mimeType || 'application/octet-stream';
+-    set.headers['Content-Disposition'] = `${disposition}; filename="${encoded}"; filename*=UTF-8''${encoded}`;
+-    set.headers['Cache-Control'] = 'private, max-age=60';
+-    return file;
++    return new Response(file.stream(), {
++      headers: {
++        'Content-Type': doc.mimeType || 'application/octet-stream',
++        'Content-Disposition': `${disposition}; filename="${encoded}"; filename*=UTF-8''${encoded}`,
++        'Cache-Control': 'private, max-age=60',
++      },
++    });
+diff --git a/src/api/routes/teams-webhook.ts b/src/api/routes/teams-webhook.ts
+--- a/src/api/routes/teams-webhook.ts
++++ b/src/api/routes/teams-webhook.ts
+@@ -10,20 +10,22 @@
+-  .post('/webhook', async ({ request, body }) => {
+-    const { getUMI } = await import('@/channels');
+-    const umi = getUMI();
+-    const channel = umi.getChannel('teams');
+-
+-    if (!channel) {
+-      apiLogger.warn('Teams webhook received but channel not registered');
+-      return new Response('Service unavailable', { status: 503 });
+-    }
+-
+-    const teams = channel as import('@/channels/teams').TeamsChannel;
+-    const authHeader = request.headers.get('authorization') || '';
+-
+-    try {
+-      await teams.processActivityFromWebhook(body as any, authHeader);
+-      return new Response('OK', { status: 200 });
+-    } catch (error) {
+-      apiLogger.error({ error }, 'Failed to process Teams webhook activity');
+-      return new Response('Internal Server Error', { status: 500 });
+-    }
++  .post('/webhook', async ({ request, body, set }) => {
++    const { getUMI } = await import('@/channels');
++    const umi = getUMI();
++    const channel = umi.getChannel('teams');
++
++    if (!channel) {
++      apiLogger.warn('Teams webhook received but channel not registered');
++      set.status = 503;
++      return new Response('Service unavailable', { status: 503 });
++    }
++
++    const teams = channel as import('@/channels/teams').TeamsChannel;
++    const authHeader = request.headers.get('authorization') || '';
++
++    try {
++      await teams.processActivityFromWebhook(body as any, authHeader);
++      return new Response('OK', { status: 200 });
++    } catch (error) {
++      apiLogger.error({ error }, 'Failed to process Teams webhook activity');
++      set.status = 500;
++      return new Response('Internal Server Error', { status: 500 });
++    }

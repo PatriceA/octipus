@@ -721,3 +721,9 @@ Verify request-shape errors and fully native replies against `src/api/app.ts` an
 **R1 source** `46-documents-native`, compare run `20261217T185926Z-998356-2848`.
 
 The Node route in `src/api/routes/documents.ts` returns the object from `src/utils/fs-file.ts`. The two recorded raw GET responses contain `path` and `size` despite the `text/plain` content type. The Rust route in `rust/crates/octipus-api/src/routes/documents.rs` returns the file bytes. `tests/chunk_d_native.rs` pins the downloadable bytes, and the unchanged web routes use the endpoint for images. Resolve the reference discrepancy before declaring parity. Keep the existing download regression and the committed baseline intact while investigating.
+
+## 79. Native recordings and the Node reference differ on audit and runtime representation
+
+**R1 sources** `44-channels-native` and `48-models-recording` through `58-health-native`, runs `20261217T193004Z-1202775-2419` and `20261217T194941Z-1759624-27863`.
+
+The unconfigured Teams callback answers 503 on both backends. Node stores 200 in its audit row for this response and Rust stores 503. Compare `src/api/middleware/audit-shadow.ts`, `src/api/routes/teams-webhook.ts` and the Rust request audit before changing the status evidence. MCP capability availability agrees after building `octipus-mcp`. The two runtimes record their actual executable paths, so the capability snapshot differs. Preserve identities, sequence numbers, availability and response statuses when designing a comparison for the runtime-specific executable. These differences remain observable through the strict compare.
