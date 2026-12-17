@@ -830,31 +830,48 @@ pub(crate) async fn delete_cascade(
     db: &sqlx::PgPool,
     id: &str,
 ) -> Result<bool, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let deleted = delete_in(&mut tx, id).await?;
+    tx.commit().await?;
+    if deleted {
+        sessions_removed(state, &[id.to_owned()]);
+    }
+    Ok(deleted)
+}
+
+/// `SessionRepository.delete` inside the caller's transaction: the related
+/// records go in a savepoint (a failure there is logged and the session
+/// still goes, as Node), the session row last. A failed session delete
+/// fails the caller's transaction, so nothing is half-deleted. The caller
+/// commits and announces the removal.
+///
+/// # Errors
+/// The database error of the session delete.
+pub(crate) async fn delete_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+) -> Result<bool, sqlx::Error> {
     let cleanup = async {
-        let mut tx = db.begin().await?;
+        let mut sp = sqlx::Acquire::begin(&mut **tx).await?;
         for sql in [
             "DELETE FROM pipeline_nodes WHERE pipeline_id IN (SELECT id FROM pipelines WHERE session_id = $1::uuid)",
             "DELETE FROM pipelines WHERE session_id = $1::uuid",
             "DELETE FROM messages WHERE session_id = $1::uuid",
             "DELETE FROM agents WHERE session_id = $1::uuid",
         ] {
-            sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+            sqlx::query(sql).bind(id).execute(&mut *sp).await?;
         }
-        tx.commit().await
+        sp.commit().await
     };
     if let Err(err) = cleanup.await {
         tracing::warn!(session_id = %id, %err, "Failed to clean up related records before session delete");
     }
-    let deleted = sqlx::query("DELETE FROM sessions WHERE id = $1::uuid")
+    Ok(sqlx::query("DELETE FROM sessions WHERE id = $1::uuid")
         .bind(id)
-        .execute(db)
+        .execute(&mut **tx)
         .await?
         .rows_affected()
-        > 0;
-    if deleted {
-        sessions_removed(state, &[id.to_owned()]);
-    }
-    Ok(deleted)
+        > 0)
 }
 
 /// `GET /api/sessions/stats/active`.

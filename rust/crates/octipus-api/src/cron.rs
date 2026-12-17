@@ -303,8 +303,9 @@ async fn maybe_cleanup_sessions(state: &crate::AppState, now: DateTime<Utc>) {
 /// webchat sessions idle for 7 days (`cleanupOldWebchatSessions`), then,
 /// when `sessions.retentionDays` is above 0, delete sessions idle past it
 /// (`deleteExpired`): never a pinned or supervised one, one with a running
-/// agent, a pending monitor or open channel work. Each candidate is checked
-/// again right before its delete. Returns `(archived, deleted)`.
+/// agent, a pending monitor or open channel work. Each candidate is locked,
+/// checked again and deleted in one transaction. An unreadable or invalid
+/// retention policy deletes nothing. Returns `(archived, deleted)`.
 ///
 /// # Errors
 /// The database error; a native-less state sweeps nothing.
@@ -331,10 +332,17 @@ pub async fn cleanup_sessions(
         crate::routes::sessions::sessions_removed(state, &archived);
     }
 
-    let retention_days = crate::routes::sessions::setting(state, "sessions.retentionDays")
-        .await
-        .and_then(|v| v.as_i64())
-        .unwrap_or(14);
+    let Some(retention_days) = retention_days(
+        crate::routes::sessions::setting(state, "sessions.retentionDays")
+            .await
+            .as_ref(),
+    ) else {
+        // Fail closed: an unreadable or invalid policy deletes nothing.
+        tracing::warn!(
+            "Session cleanup: sessions.retentionDays unavailable or invalid; no session deleted"
+        );
+        return Ok((archived.len(), 0));
+    };
     let mut deleted = 0;
     if retention_days > 0 {
         let cutoff = now - chrono::Duration::days(retention_days);
@@ -351,19 +359,27 @@ pub async fn cleanup_sessions(
         .bind(SESSION_DELETE_BATCH)
         .fetch_all(db)
         .await?;
-        let recheck =
-            format!("SELECT s.id::text FROM sessions s WHERE {expired} AND s.id = $2::uuid");
+        // The recheck locks the row and deletes in the same transaction: a
+        // pin or resume committed meanwhile is seen (Postgres rechecks the
+        // locked row's new version), one started later waits for the delete.
+        // ponytail: agents/monitors/tasks have no FK to sessions, so a row
+        // inserted there after the recheck is not blocked (Node's window too).
+        let recheck = format!(
+            "SELECT s.id::text FROM sessions s WHERE {expired} AND s.id = $2::uuid FOR UPDATE OF s"
+        );
         for id in ids {
-            // Pinned, resumed or given a running agent since the batch read:
-            // not swept on a stale verdict.
+            let mut tx = db.begin().await?;
             let still: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(recheck.clone()))
                 .bind(cutoff.to_rfc3339())
                 .bind(&id)
-                .fetch_optional(db)
+                .fetch_optional(&mut *tx)
                 .await?;
-            if still.is_some() && crate::routes::sessions::delete_cascade(state, db, &id).await? {
-                deleted += 1;
+            if still.is_none() || !crate::routes::sessions::delete_in(&mut tx, &id).await? {
+                continue;
             }
+            tx.commit().await?;
+            crate::routes::sessions::sessions_removed(state, std::slice::from_ref(&id));
+            deleted += 1;
         }
         if deleted > 0 {
             tracing::info!(
@@ -374,6 +390,13 @@ pub async fn cleanup_sessions(
         }
     }
     Ok((archived.len(), deleted))
+}
+
+/// `sessions.retentionDays` as Node's config schema accepts it
+/// (`z.number().int().min(0).max(3650)`); `None` for an unreadable
+/// settings snapshot or any other value.
+fn retention_days(v: Option<&Value>) -> Option<i64> {
+    v?.as_i64().filter(|d| (0..=3650).contains(d))
 }
 
 /// Node's `tasks:queue` task types without a Rust handler
@@ -534,6 +557,18 @@ mod tests {
             cleanup_sessions(&state, Utc::now()).await,
             Ok((0, 0))
         ));
+    }
+
+    #[test]
+    fn retention_policy_fails_closed() {
+        use serde_json::json;
+        assert_eq!(retention_days(Some(&json!(14))), Some(14));
+        assert_eq!(retention_days(Some(&json!(0))), Some(0));
+        assert_eq!(retention_days(Some(&json!(3650))), Some(3650));
+        for bad in [json!(-1), json!(3651), json!(1.5), json!("14"), json!(null)] {
+            assert_eq!(retention_days(Some(&bad)), None, "{bad}");
+        }
+        assert_eq!(retention_days(None), None);
     }
 
     #[test]

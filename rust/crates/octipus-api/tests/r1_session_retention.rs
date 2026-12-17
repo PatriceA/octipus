@@ -186,3 +186,162 @@ async fn session_cleanup_honors_strict_cutoffs_and_batches_oldest_first() {
     assert_eq!(cron::cleanup_sessions(&st, now).await.unwrap(), (0, 1));
     assert_eq!(cron::cleanup_sessions(&st, now).await.unwrap(), (0, 0));
 }
+
+async fn seed_user(pool: &PgPool) {
+    exec(
+        pool,
+        &format!("INSERT INTO users (id, username) VALUES ('{USER}', 'ret')"),
+    )
+    .await;
+}
+
+async fn count(pool: &PgPool, sql: &str, id: &str) -> i64 {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Review of 761089f1: an unreadable or invalid retention policy deletes
+/// nothing instead of falling back to 14 days; the webchat archive still runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retention_fails_closed_on_unreadable_or_invalid_policy() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed_user(&pool).await;
+    let old = session(&pool, "telegram", 400, false).await;
+    let web = session(&pool, "webchat", 10, false).await;
+
+    // Invalid stored values (Node's schema: integer 0..=3650).
+    for bad in ["1.5", "abc", "-3", "4000"] {
+        exec(&pool, &format!(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ('sessions.retentionDays', '{bad}', 'number', 'sessions')
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+        )).await;
+        let (_, deleted) = cron::cleanup_sessions(&state(&pool), chrono::Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(deleted, 0, "{bad} must not delete");
+        assert!(status(&pool, &old).await.is_some(), "{bad}");
+    }
+    assert_eq!(status(&pool, &web).await.as_deref(), Some("completed"));
+
+    // Settings unreadable: the snapshot never loads.
+    exec(&pool, "ALTER TABLE settings RENAME TO settings_unreadable").await;
+    let (_, deleted) = cron::cleanup_sessions(&state(&pool), chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(deleted, 0);
+    assert!(status(&pool, &old).await.is_some());
+}
+
+/// Review of 761089f1: a pin committed while the sweep waits on the session
+/// row is honoured; the eligibility recheck and the delete share one lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retention_honours_a_pin_committed_during_the_sweep() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed_user(&pool).await;
+    let st = state(&pool);
+    // Load the policy before the row lock is taken.
+    assert_eq!(
+        cron::cleanup_sessions(&st, chrono::Utc::now())
+            .await
+            .unwrap(),
+        (0, 0)
+    );
+    let id = session(&pool, "telegram", 30, false).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO messages (session_id, role, content) VALUES ('{id}', 'user', 'keep me')"
+        ),
+    )
+    .await;
+
+    let mut pin = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM sessions WHERE id = $1::uuid FOR UPDATE")
+        .bind(&id)
+        .execute(&mut *pin)
+        .await
+        .unwrap();
+    let sweep = tokio::spawn({
+        let st = Arc::clone(&st);
+        async move { cron::cleanup_sessions(&st, chrono::Utc::now()).await }
+    });
+    // Wait until the sweep blocks on the row lock.
+    let mut waited = 0;
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM sessions s%'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            break;
+        }
+        waited += 1;
+        assert!(waited < 200, "sweep never reached the row lock");
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    sqlx::query("UPDATE sessions SET pinned = true WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&mut *pin)
+        .await
+        .unwrap();
+    pin.commit().await.unwrap();
+
+    assert_eq!(sweep.await.unwrap().unwrap(), (0, 0));
+    assert!(status(&pool, &id).await.is_some(), "pinned session stays");
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM messages WHERE session_id = $1::uuid",
+            &id
+        )
+        .await,
+        1,
+        "its messages stay"
+    );
+}
+
+/// Review of 761089f1: a failed session delete rolls back its related-record
+/// cleanup; nothing is half-deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retention_rolls_back_children_when_the_session_delete_fails() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed_user(&pool).await;
+    let id = session(&pool, "telegram", 30, false).await;
+    exec(&pool, &format!(
+        "INSERT INTO messages (session_id, role, content) VALUES ('{id}', 'user', 'keep me');
+         INSERT INTO agents (id, session_id, user_id, status) VALUES ('agent-rb1', '{id}', '{USER}', 'completed');
+         CREATE FUNCTION refuse_session_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'session delete refused'; END $$;
+         CREATE TRIGGER refuse_session_delete BEFORE DELETE ON sessions
+           FOR EACH ROW WHEN (OLD.id = '{id}') EXECUTE FUNCTION refuse_session_delete();"
+    )).await;
+
+    let err = cron::cleanup_sessions(&state(&pool), chrono::Utc::now())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("session delete refused"), "{err}");
+    assert!(status(&pool, &id).await.is_some());
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM messages WHERE session_id = $1::uuid",
+            &id
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM agents WHERE session_id = $1::uuid",
+            &id
+        )
+        .await,
+        1
+    );
+}
