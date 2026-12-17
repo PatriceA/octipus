@@ -118,6 +118,8 @@ pub struct Metrics {
     requests: IntCounterVec,
     duration: HistogramVec,
     upstream_errors: IntCounterVec,
+    /// Node's `PROCESS_START`, for `octipus_process_uptime_seconds`.
+    started: std::time::Instant,
 }
 
 impl Metrics {
@@ -153,6 +155,7 @@ impl Metrics {
             requests,
             duration,
             upstream_errors,
+            started: std::time::Instant::now(),
         })
     }
 
@@ -1826,12 +1829,15 @@ pub fn router(state: Arc<AppState>) -> Router {
             };
             // Axum implicitly serves HEAD through GET handlers. Keep ownership
             // explicit: undeclared HEAD belongs to Node like every other method,
-            // except on plugin paths, where Hono's GET-for-HEAD stays native.
-            let handler = if route.method == "GET" && !plugin && !head_paths.contains(&route.path) {
-                handler.head(proxy_fallback)
-            } else {
-                handler
-            };
+            // except on plugin, health and metrics paths, where Hono's
+            // GET-for-HEAD stays native (D14).
+            let head_native = plugin || route.group.is_some_and(routes::health::head_native);
+            let handler =
+                if route.method == "GET" && !head_native && !head_paths.contains(&route.path) {
+                    handler.head(proxy_fallback)
+                } else {
+                    handler
+                };
             // The contract's catch-all `{*}` (Elysia's `/*`) is axum's `{*rest}`.
             r.route(&route.path.replace("{*}", "{*rest}"), handler)
         })

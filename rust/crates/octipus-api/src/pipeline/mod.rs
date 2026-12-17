@@ -345,6 +345,14 @@ pub(crate) async fn node_pipeline(
     next: Next,
 ) -> Response {
     let Some(native) = state.native.as_ref() else {
+        // Without a database the public probes still answer from Rust (the
+        // database ones as unhealthy); the rest of the health and metrics
+        // groups refuse rather than reach Node (D14).
+        let (method, path) = (req.method(), req.uri().path());
+        if crate::routes::health::probe_wait(method, path).is_some() {
+            return next.run(req).await;
+        }
+        let allow_proxy = allow_proxy && !crate::routes::health::node_free(path);
         return delegate(state, req, allow_proxy).await;
     };
     // A route group keeps some requests with Node; decided before any step.
@@ -396,6 +404,12 @@ pub(crate) async fn node_pipeline(
             if on_artifact_host(native, &settings, &req) {
                 return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
             }
+            // The token-gated scrape needs more: an `artifacts.host` stored
+            // only in the database is unknown here, so it answers only on
+            // the app's own `PUBLIC_URL` host until the snapshot loads.
+            if facts.path.starts_with("/api/metrics") && !on_app_host(native, &req) {
+                return delegate(state, req, false).await;
+            }
             return after(
                 native,
                 &settings,
@@ -406,13 +420,14 @@ pub(crate) async fn node_pipeline(
                 next.run(req).await,
             );
         }
+        let allow_proxy = allow_proxy && !crate::routes::health::node_free(&facts.path);
         return delegate(state, req, allow_proxy).await;
     };
     // The artifact host is configured: its routing rules are Node's. The
     // health group and public probes only need the host gate (Node's
     // `onBeforeHandle`).
     if !settings.artifacts_host.is_empty() {
-        if allow_proxy && probe.is_none() && !facts.path.starts_with("/api/health") {
+        if allow_proxy && probe.is_none() && !crate::routes::health::node_free(&facts.path) {
             return delegate(state, req, allow_proxy).await;
         }
         if on_artifact_host(native, &settings, &req) {
@@ -452,14 +467,7 @@ pub(crate) fn on_artifact_host(native: &Native, settings: &Settings, req: &Reque
     if settings.artifacts_host.is_empty() {
         return false;
     }
-    let host = req.headers().get(header::HOST).map_or_else(
-        || {
-            req.uri()
-                .authority()
-                .map(axum::http::uri::Authority::as_str)
-        },
-        |value| value.to_str().ok(),
-    );
+    let host = request_host(req);
     let public_url = settings
         .service
         .get("oauth.publicUrl")
@@ -469,6 +477,28 @@ pub(crate) fn on_artifact_host(native: &Native, settings: &Settings, req: &Reque
         .or_else(|| native.settings.env().get("PUBLIC_URL").cloned())
         .unwrap_or_default();
     crate::routes::settings::matches_artifact_host(&settings.artifacts_host, &public_url, host)
+}
+
+/// The request is addressed to the host of the environment's `PUBLIC_URL`,
+/// which can never be the artifact host (`artifactHostSettingRefusal`).
+fn on_app_host(native: &Native, req: &Request) -> bool {
+    let public_url = native
+        .settings
+        .env()
+        .get("PUBLIC_URL")
+        .map_or("", String::as_str);
+    crate::routes::settings::matches_app_host(public_url, request_host(req))
+}
+
+fn request_host(req: &Request) -> Option<&str> {
+    req.headers().get(header::HOST).map_or_else(
+        || {
+            req.uri()
+                .authority()
+                .map(axum::http::uri::Authority::as_str)
+        },
+        |value| value.to_str().ok(),
+    )
 }
 
 async fn delegate(state: Arc<AppState>, req: Request, allow_proxy: bool) -> Response {

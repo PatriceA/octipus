@@ -134,6 +134,12 @@ fn url_host(raw: &str) -> Option<String> {
     })
 }
 
+/// Whether `host` is the host of `public_url` (the app's own origin).
+pub(crate) fn matches_app_host(public_url: &str, host: Option<&str>) -> bool {
+    let app = url_host(crate::host_schema::js_trim(public_url)).and_then(|h| normalize_host(&h));
+    app.is_some() && host.and_then(normalize_host) == app
+}
+
 /// Whether the request reached the dedicated artifact origin.
 pub(crate) fn matches_artifact_host(
     configured: &str,

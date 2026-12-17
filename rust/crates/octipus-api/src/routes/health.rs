@@ -34,7 +34,7 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// every other request. Liveness and the metrics scrape read no database and
 /// do not wait.
 pub(crate) fn probe_wait(method: &Method, path: &str) -> Option<Duration> {
-    if *method != Method::GET {
+    if *method != Method::GET && *method != Method::HEAD {
         return None;
     }
     match path {
@@ -46,8 +46,30 @@ pub(crate) fn probe_wait(method: &Method, path: &str) -> Option<Duration> {
     }
 }
 
+/// Route groups whose GET routes also answer HEAD natively (Hono's
+/// GET-for-HEAD), never through Node (D14).
+pub(crate) fn head_native(group: &str) -> bool {
+    group == "metrics" || group.starts_with("health:")
+}
+
+/// Paths of the health and metrics groups: no request on them reaches Node,
+/// whatever state the front is in (D14).
+pub(crate) fn node_free(path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/api/health")
+        .or_else(|| path.strip_prefix("/api/metrics"));
+    rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
 /// `checkDbHealth` / `checkCacheHealth`: `Ok(latency ms)` or the error,
-/// within [`PROBE_TIMEOUT`].
+/// within [`PROBE_TIMEOUT`]; a front without a database is unhealthy.
+pub(crate) async fn ping_state(state: &AppState) -> Result<u128, String> {
+    match state.db() {
+        Ok(db) => ping(db).await,
+        Err(_) => Err("no database configured".to_owned()),
+    }
+}
+
 async fn ping(db: &PgPool) -> Result<u128, String> {
     let start = Instant::now();
     match tokio::time::timeout(PROBE_TIMEOUT, sqlx::query("SELECT 1").execute(db)).await {
@@ -59,14 +81,14 @@ async fn ping(db: &PgPool) -> Result<u128, String> {
 
 /// `{ service, status, latency }` of `/database` and `/storage`; the raw
 /// error goes to the log only (public route).
-async fn service(state: &AppState, name: &str) -> Result<Reply, Failure> {
-    Ok(Reply::ok(match ping(state.db()?).await {
+async fn service(state: &AppState, name: &str) -> Reply {
+    Reply::ok(match ping_state(state).await {
         Ok(latency) => json!({ "service": name, "status": "healthy", "latency": latency }),
         Err(error) => {
             tracing::warn!(%error, "{name} health check failed");
             json!({ "service": name, "status": "unhealthy" })
         }
-    }))
+    })
 }
 
 fn now_iso() -> String {
@@ -81,12 +103,12 @@ pub(crate) async fn basic() -> Reply {
 }
 
 /// `GET /api/health/database`.
-pub(crate) async fn database(State(state): State<Arc<AppState>>) -> Result<Reply, Failure> {
+pub(crate) async fn database(State(state): State<Arc<AppState>>) -> Reply {
     service(&state, "database").await
 }
 
 /// `GET /api/health/storage`.
-pub(crate) async fn storage(State(state): State<Arc<AppState>>) -> Result<Reply, Failure> {
+pub(crate) async fn storage(State(state): State<Arc<AppState>>) -> Reply {
     service(&state, "storage").await
 }
 
@@ -104,18 +126,17 @@ fn raw(status: StatusCode, body: &Value) -> Response {
 }
 
 /// `GET /api/health/ready`: database and storage both answer.
-pub(crate) async fn ready(State(state): State<Arc<AppState>>) -> Result<Response, Failure> {
-    let db = state.db()?;
+pub(crate) async fn ready(State(state): State<Arc<AppState>>) -> Response {
     // Both bounded and concurrent: the probe answers within one bound.
-    let (database, storage) = tokio::join!(ping(db), ping(db));
+    let (database, storage) = tokio::join!(ping_state(&state), ping_state(&state));
     let (database, storage) = (database.is_ok(), storage.is_ok());
     if !database || !storage {
-        return Ok(raw(
+        return raw(
             StatusCode::SERVICE_UNAVAILABLE,
             &json!({ "ready": false, "database": database, "storage": storage }),
-        ));
+        );
     }
-    Ok(Reply::ok(json!({ "ready": true })).into_response())
+    Reply::ok(json!({ "ready": true })).into_response()
 }
 
 /// `GET /api/health/live`: the gateway runs whenever this process answers.

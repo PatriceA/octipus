@@ -174,12 +174,20 @@ async fn registered_routes_handle_missing_settings_snapshot() {
             let status = if r.path == "/api/health/ready" {
                 StatusCode::SERVICE_UNAVAILABLE
             } else if r.group == Some("metrics") {
-                // No METRICS_TOKEN: Node's disabled answer.
-                StatusCode::NOT_FOUND
+                // No snapshot and no `PUBLIC_URL` to verify the host against:
+                // the scrape waits rather than risk the artifact host.
+                StatusCode::SERVICE_UNAVAILABLE
             } else {
                 StatusCode::OK
             };
             assert_eq!(res.status(), status, "{r:?}");
+            None
+        } else if r
+            .group
+            .is_some_and(|g| g.starts_with("health:") || g == "metrics")
+        {
+            // The signed-in health routes wait for the snapshot, never Node.
+            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
             None
         } else {
             r.group.map(|_| RouteKind::Proxied)
@@ -209,7 +217,11 @@ async fn native_api_routes_are_proxied_without_a_database() {
 async fn unregistered_backend_path_is_proxied() {
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let res = router(Arc::new(state))
-        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/api/no-such-group")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -246,7 +258,11 @@ async fn undeclared_method_on_native_path_is_proxied() {
                 .await
                 .unwrap();
             let plugin = matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host"));
-            let expected = if plugin {
+            // Health and metrics answer HEAD like Hono: their GET, natively.
+            let head_native = method == "HEAD"
+                && r.group
+                    .is_some_and(|g| g == "metrics" || g.starts_with("health:"));
+            let expected = if plugin || head_native {
                 None // no `Proxied`/`Static` mark: answered by a native route
             } else {
                 Some(&RouteKind::Proxied)

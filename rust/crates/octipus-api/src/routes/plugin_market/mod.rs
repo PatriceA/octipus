@@ -12,7 +12,7 @@
 //! them per process: an install that reaches another instance fails closed.
 #![allow(clippy::result_large_err)] // the package service's error, as it is
 
-mod index;
+pub(crate) mod index;
 #[cfg(test)]
 mod tests_pg;
 mod trust;

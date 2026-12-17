@@ -504,7 +504,7 @@ fn web_dist() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(dist.join("api")).unwrap();
     std::fs::write(dist.join("index.html"), "<!doctype html>app").unwrap();
     std::fs::write(dist.join("assets/app.js"), "console.log(1)").unwrap();
-    std::fs::write(dist.join("api/health"), "shadow").unwrap();
+    std::fs::write(dist.join("api/no-such-group"), "shadow").unwrap();
     std::fs::write(dist.join("gateway"), "shadow").unwrap();
     (root, dist)
 }
@@ -548,7 +548,7 @@ async fn web_dist_files_and_spa_routes_are_served_but_backend_prefixes_win() {
     for (method, path) in [
         ("GET", "/assets/missing.js"),
         ("POST", "/login"),
-        ("GET", "/api/health"),
+        ("GET", "/api/no-such-group"),
         ("GET", "/gateway"),
     ] {
         let res = fetch(addr, method, path).await;

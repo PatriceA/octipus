@@ -272,8 +272,24 @@ async fn api_metrics_uses_the_app_token_not_the_front_token() {
     }
     let res = request(&app, "/api/metrics", Some("app-token")).await;
     assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[header::CONTENT_TYPE],
+        "text/plain; version=0.0.4; charset=utf-8"
+    );
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
-    assert!(String::from_utf8_lossy(&body).contains("http_requests_total"));
+    let body = String::from_utf8_lossy(&body);
+    // Node's registry (src/core/telemetry.ts), not the front's.
+    for line in [
+        "octipus_up 1",
+        "octipus_db_up 1",
+        "octipus_storage_up 1",
+        "# TYPE octipus_build_info gauge",
+        "# TYPE octipus_llm_requests_total counter",
+    ] {
+        assert!(body.lines().any(|l| l == line), "{line} missing:\n{body}");
+    }
+    assert!(body.contains("octipus_build_info{version=\""), "{body}");
+    assert!(!body.contains("http_requests_total"), "{body}");
     for path in ["/api/metrics", "/api/metrics/"] {
         let res = request_on(&app, "art.example", path, Some("app-token")).await;
         assert_eq!(
@@ -292,19 +308,115 @@ async fn api_metrics_answers_before_a_settings_snapshot() {
     let app = router(Arc::new(
         AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
             .unwrap()
-            .with_native(Native::new(pool, env(&[("METRICS_TOKEN", "app-token")]))),
+            .with_native(Native::new(
+                pool,
+                env(&[
+                    ("METRICS_TOKEN", "app-token"),
+                    ("PUBLIC_URL", "https://app.example"),
+                ]),
+            )),
     ));
     for path in ["/api/metrics", "/api/metrics/"] {
         let query = format!("{path}?token=app-token");
-        let rejected = request(&app, &query, Some("wrong-token")).await;
+        let rejected = request_on(&app, "app.example", &query, Some("wrong-token")).await;
         assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED, "{path}");
         let body = to_bytes(rejected.into_body(), usize::MAX).await.unwrap();
         assert_eq!(body.as_ref(), b"unauthorized");
 
-        let res = request(&app, &query, None).await;
+        let res = request_on(&app, "app.example", &query, None).await;
         assert_eq!(res.status(), StatusCode::OK, "{path}");
-        assert_eq!(res.headers()[header::CONTENT_TYPE], prometheus::TEXT_FORMAT);
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        // The database is gone: the scrape still answers, with it down.
+        for line in ["octipus_up 1", "octipus_db_up 0", "octipus_storage_up 0"] {
+            assert!(body.lines().any(|l| l == line), "{line} missing:\n{body}");
+        }
+        // Any other host may be an `artifacts.host` stored in the database,
+        // which is unknown before the first snapshot: no registry there.
+        for host in ["art.example", "localhost:3001"] {
+            let res = request_on(&app, host, &query, None).await;
+            assert_eq!(
+                res.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{host}{path}"
+            );
+            assert_eq!(res.extensions().get::<octipus_api::RouteKind>(), None);
+            let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains("octipus_up"));
+        }
     }
+}
+
+/// HEAD is Hono's GET without a body on every health and metrics path, in
+/// each front state: warm, before a settings snapshot and without a
+/// database. Nothing reaches the unreachable Node reference (D14).
+#[tokio::test]
+async fn head_and_dataless_front_stay_native() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed_session(&pool, ADMIN, ADMIN_TOKEN, true).await;
+    let app = health_app(pool.clone());
+    for path in [
+        "/api/health",
+        "/api/health/live",
+        "/api/health/ready",
+        "/api/health/channels",
+        "/api/health/channels/",
+        "/api/health/time",
+        "/api/metrics",
+        "/api/metrics/",
+    ] {
+        let got = request(&app, path, Some(ADMIN_TOKEN)).await.status();
+        let head = send(&app, "HEAD", path, Some(ADMIN_TOKEN)).await;
+        assert_eq!(head.status(), got, "HEAD {path}");
+        assert_eq!(
+            head.extensions().get::<octipus_api::RouteKind>(),
+            None,
+            "HEAD {path}"
+        );
+        let body = to_bytes(head.into_body(), usize::MAX).await.unwrap();
+        assert!(body.is_empty(), "HEAD {path}");
+    }
+    drop(pg);
+
+    let bare = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap(),
+    ));
+    for method in ["GET", "HEAD"] {
+        for (path, status) in [
+            ("/api/health", StatusCode::OK),
+            ("/api/health/live", StatusCode::OK),
+            ("/api/health/ready", StatusCode::SERVICE_UNAVAILABLE),
+            ("/api/health/database", StatusCode::OK),
+            ("/api/health/channels", StatusCode::SERVICE_UNAVAILABLE),
+            ("/api/health/channels/", StatusCode::SERVICE_UNAVAILABLE),
+            ("/api/health/features", StatusCode::SERVICE_UNAVAILABLE),
+            ("/api/metrics", StatusCode::NOT_FOUND),
+            ("/api/metrics/", StatusCode::NOT_FOUND),
+        ] {
+            let res = send(&bare, method, path, Some(ADMIN_TOKEN)).await;
+            assert_eq!(res.status(), status, "{method} {path}");
+            assert_eq!(
+                res.extensions().get::<octipus_api::RouteKind>(),
+                None,
+                "{method} {path} reached Node"
+            );
+        }
+    }
+    assert_eq!(
+        get(&bare, "/api/health/database", None).await.1,
+        json!({"service": "database", "status": "unhealthy"})
+    );
+}
+
+async fn send(app: &Router, method: &str, path: &str, token: Option<&str>) -> Response {
+    let mut req = Request::builder().method(method).uri(path);
+    if let Some(token) = token {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let mut req = req.body(Body::empty()).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    app.clone().oneshot(req).await.unwrap()
 }
 
 #[tokio::test]
