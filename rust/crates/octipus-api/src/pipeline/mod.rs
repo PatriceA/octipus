@@ -12,11 +12,12 @@
 //! 5. after-hooks: CORS and security headers, rate-limit headers, audit shadow.
 //!
 //! Where a request needs Node state Rust does not own yet (the artifact host,
-//! an admin impersonating a user, a user without a default workspace), the
+//! an admin impersonating a user), the
 //! request is handed to Node untouched before any rate-limit counter moves;
 //! Node then answers exactly as it would have. Without a database the
-//! pipeline hands eligible requests to Node. Plugin routes answer in Rust
-//! even when the shared pipeline cannot run a handler.
+//! pipeline hands eligible requests to Node. Plugin routes and every CORS
+//! preflight answer in Rust even when the shared pipeline cannot run a
+//! handler.
 
 pub mod audit;
 pub mod auth;
@@ -339,11 +340,18 @@ impl Facts {
 }
 
 /// The middleware around every native `/api` route.
+#[allow(clippy::too_many_lines)] // Node's hook order, read top to bottom
 pub(crate) async fn node_pipeline(
     State((state, allow_proxy)): State<(Arc<AppState>, bool)>,
     req: Request,
     next: Next,
 ) -> Response {
+    // Node's CORS preflight answers in every state (no database, settings
+    // still loading, a hand-over, a user without a default workspace): no
+    // preflight reaches Node (D14).
+    if req.method() == Method::OPTIONS {
+        return preflight(&state, req).await;
+    }
     let Some(native) = state.native.as_ref() else {
         // Without a database the public probes still answer from Rust (the
         // database ones as unhealthy); the rest of the health and metrics
@@ -401,7 +409,7 @@ pub(crate) async fn node_pipeline(
             // unknown until the first snapshot loads; the probes set no
             // cookie and read no user data, so the gap is a status body.
             let settings = Settings::resolve(&[], native.settings.env());
-            if on_artifact_host(native, &settings, &req) {
+            if on_artifact_host(native.settings.env(), &settings, &req) {
                 return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
             }
             // The token-gated scrape needs more: an `artifacts.host` stored
@@ -430,7 +438,7 @@ pub(crate) async fn node_pipeline(
         if allow_proxy && probe.is_none() && !crate::routes::health::node_free(&facts.path) {
             return delegate(state, req, allow_proxy).await;
         }
-        if on_artifact_host(native, &settings, &req) {
+        if on_artifact_host(native.settings.env(), &settings, &req) {
             return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
         }
     }
@@ -463,7 +471,7 @@ pub(crate) async fn node_pipeline(
 
 /// `isArtifactHostRequest`: `req` is addressed to the configured artifact
 /// host (and that host is not the app's own).
-pub(crate) fn on_artifact_host(native: &Native, settings: &Settings, req: &Request) -> bool {
+pub(crate) fn on_artifact_host(env: &Env, settings: &Settings, req: &Request) -> bool {
     if settings.artifacts_host.is_empty() {
         return false;
     }
@@ -474,7 +482,7 @@ pub(crate) fn on_artifact_host(native: &Native, settings: &Settings, req: &Reque
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned)
-        .or_else(|| native.settings.env().get("PUBLIC_URL").cloned())
+        .or_else(|| env.get("PUBLIC_URL").cloned())
         .unwrap_or_default();
     crate::routes::settings::matches_artifact_host(&settings.artifacts_host, &public_url, host)
 }
@@ -499,6 +507,60 @@ fn request_host(req: &Request) -> Option<&str> {
         },
         |value| value.to_str().ok(),
     )
+}
+
+/// The CORS preflight (api/http/cors.ts) in Node's order: non-canonical path
+/// → 400, artifact host → 404 (`createServer`'s first before-hook), else 204.
+/// The after-hooks (CORS, security headers) run on all three. Settings are the
+/// snapshot, else the environment's (no database, or not loaded within
+/// [`PROBE_TIMEOUT`](crate::routes::health::PROBE_TIMEOUT)).
+///
+/// ponytail: Node runs its derives (session lookup, default workspace
+/// creation) before this hook; a preflight carries no credentials, so they
+/// are skipped. Run them here if a credentialed OPTIONS caller ever matters.
+async fn preflight(state: &AppState, req: Request) -> Response {
+    let facts = Facts::from_request(&req);
+    let (env, snapshot) = match state.native.as_ref() {
+        Some(native) => (
+            native.settings.env(),
+            tokio::time::timeout(
+                crate::routes::health::PROBE_TIMEOUT,
+                native.settings.current(),
+            )
+            .await
+            .ok()
+            .flatten(),
+        ),
+        None => (state.env(), None),
+    };
+    let settings = snapshot.unwrap_or_else(|| Arc::new(Settings::resolve(&[], env)));
+    let mut extra = vec![];
+    let res = if guards::is_non_canonical_path(&facts.path) {
+        refusal((
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Bad request path", "code": "non_canonical_path" }),
+        ))
+    } else if on_artifact_host(env, &settings, &req) {
+        json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}))
+    } else {
+        let requested = client_ip::header(&facts.headers, "access-control-request-headers");
+        extra.extend([
+            (
+                HeaderName::from_static("access-control-allow-methods"),
+                "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
+            ),
+            (
+                HeaderName::from_static("access-control-allow-headers"),
+                requested.unwrap_or_else(|| "*".to_owned()),
+            ),
+            (
+                HeaderName::from_static("access-control-max-age"),
+                "86400".to_owned(),
+            ),
+        ]);
+        StatusCode::NO_CONTENT.into_response()
+    };
+    after_headers(&settings, &facts, extra, res)
 }
 
 async fn delegate(state: Arc<AppState>, req: Request, allow_proxy: bool) -> Response {
@@ -541,7 +603,6 @@ async fn before(
         match resolved {
             Ok(workspace::Resolved::Use(ws)) => principal.workspace = ws,
             Ok(workspace::Resolved::Denied) => denied = true,
-            Ok(workspace::Resolved::NoDefault) => return Ok(Flow::Delegate(req)),
             Err(err) => {
                 tracing::error!(%err, user_id = user.id, "Workspace resolution failed; refusing the request");
                 unresolved = true;
@@ -558,26 +619,6 @@ async fn before(
         || crate::routes::workspace::node_scope(&facts.path, principal)
     {
         return Ok(Flow::Delegate(req));
-    }
-    // The CORS preflight (api/http/cors.ts): Node's first before-hook, so it
-    // answers ahead of module-off, rate limit and the auth guard.
-    if facts.method == Method::OPTIONS {
-        let requested = client_ip::header(&facts.headers, "access-control-request-headers");
-        extra.extend([
-            (
-                HeaderName::from_static("access-control-allow-methods"),
-                "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
-            ),
-            (
-                HeaderName::from_static("access-control-allow-headers"),
-                requested.unwrap_or_else(|| "*".to_owned()),
-            ),
-            (
-                HeaderName::from_static("access-control-max-age"),
-                "86400".to_owned(),
-            ),
-        ]);
-        return Ok(Flow::Respond(StatusCode::NO_CONTENT.into_response()));
     }
     if let Some(off) = guards::module_off(&facts.path, &settings.modules_enabled) {
         return Ok(Flow::Respond(refusal(off)));
@@ -789,19 +830,9 @@ fn after(
     principal: Principal,
     extra: Vec<(HeaderName, String)>,
     started: Instant,
-    mut res: Response,
+    res: Response,
 ) -> Response {
-    let origin = client_ip::header(&facts.headers, "origin");
-    let headers = res.headers_mut();
-    for (name, value) in extra.into_iter().chain(guards::cors_headers(
-        &settings.cors_origins,
-        origin.as_deref(),
-    )) {
-        if let Ok(v) = HeaderValue::from_str(&value) {
-            headers.insert(name, v);
-        }
-    }
-    guards::security_headers(&facts.path, headers);
+    let res = after_headers(settings, facts, extra, res);
     if settings.audit_shadow && audit::should_audit(&facts.method, &facts.path) {
         let status = res
             .extensions()
@@ -823,6 +854,27 @@ fn after(
             },
         );
     }
+    res
+}
+
+/// The header after-hooks: the step's `extra`, CORS, security headers.
+fn after_headers(
+    settings: &Settings,
+    facts: &Facts,
+    extra: Vec<(HeaderName, String)>,
+    mut res: Response,
+) -> Response {
+    let origin = client_ip::header(&facts.headers, "origin");
+    let headers = res.headers_mut();
+    for (name, value) in extra.into_iter().chain(guards::cors_headers(
+        &settings.cors_origins,
+        origin.as_deref(),
+    )) {
+        if let Ok(v) = HeaderValue::from_str(&value) {
+            headers.insert(name, v);
+        }
+    }
+    guards::security_headers(&facts.path, headers);
     res
 }
 

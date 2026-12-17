@@ -259,7 +259,10 @@ async fn undeclared_method_on_native_path_is_proxied() {
             let health_or_metrics = r
                 .group
                 .is_some_and(|g| g == "metrics" || g.starts_with("health:"));
-            let expected = if plugin || health_or_metrics {
+            // Every `/api` or `/v1` preflight is native, mounted or not (D14).
+            let preflight =
+                method == "OPTIONS" && (r.path.starts_with("/api/") || r.path.starts_with("/v1/"));
+            let expected = if plugin || health_or_metrics || preflight {
                 None // no `Proxied`/`Static` mark: answered by a native route
             } else {
                 Some(&RouteKind::Proxied)

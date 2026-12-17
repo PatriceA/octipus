@@ -305,7 +305,8 @@ async fn serve_on(
 ) -> anyhow::Result<()> {
     let upstream = config.require_upstream()?.clone();
     let web_dist = web_dist_dir(config.web_dist_dir)?;
-    let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?;
+    let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?
+        .with_env(env.clone());
     if let Some(scratch) = scratch {
         state = state.with_scratch_dsn(scratch);
     }

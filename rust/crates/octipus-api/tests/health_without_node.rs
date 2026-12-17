@@ -737,3 +737,162 @@ async fn cold_settings_outage_keeps_the_artifact_host_closed() {
     assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
     drop(pg);
 }
+
+async fn preflight_on(app: &Router, host: &str, path: &str, origin: &str) -> Response {
+    let mut req = Request::builder()
+        .method("OPTIONS")
+        .uri(path)
+        .header(header::HOST, host)
+        .header(header::ORIGIN, origin)
+        .header(
+            header::ACCESS_CONTROL_REQUEST_HEADERS,
+            "x-octipus-workspace",
+        )
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    app.clone().oneshot(req).await.unwrap()
+}
+
+/// Node's preflight answer with the configured CORS policy: the listed
+/// origin is echoed with credentials, another origin gets no allow-origin.
+async fn assert_preflight(app: &Router, host: &str, path: &str) {
+    let res = preflight_on(app, host, path, "https://ui.example").await;
+    let what = format!("OPTIONS {host}{path}");
+    assert_eq!(res.status(), StatusCode::NO_CONTENT, "{what}");
+    assert_eq!(
+        res.extensions().get::<octipus_api::RouteKind>(),
+        None,
+        "{what} reached Node"
+    );
+    let h = res.headers();
+    assert_eq!(
+        h[header::ACCESS_CONTROL_ALLOW_METHODS],
+        "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+    );
+    assert_eq!(
+        h[header::ACCESS_CONTROL_ALLOW_HEADERS],
+        "x-octipus-workspace"
+    );
+    assert_eq!(h[header::ACCESS_CONTROL_MAX_AGE], "86400");
+    assert_eq!(
+        h[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://ui.example",
+        "{what}"
+    );
+    assert_eq!(h[header::ACCESS_CONTROL_ALLOW_CREDENTIALS], "true");
+    assert_eq!(h[header::VARY], "Origin");
+    assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let other = preflight_on(app, host, path, "https://evil.example").await;
+    assert_eq!(other.status(), StatusCode::NO_CONTENT, "{what}");
+    assert!(
+        other
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none(),
+        "{what}"
+    );
+}
+
+const PREFLIGHT_PATHS: [&str; 4] = [
+    "/api/health/live",
+    "/api/health/channels/",
+    "/api/metrics",
+    "/api/notes",
+];
+
+/// A preflight answers in Rust in every front state, ahead of everything
+/// that can still refuse or hand over a request: no database, settings not
+/// loaded, an artifact host configured (which keeps its 404).
+#[tokio::test]
+async fn preflights_answer_without_database_or_settings() {
+    let vars = [
+        ("CORS_ORIGINS", "https://ui.example"),
+        ("ARTIFACTS_HOST", "art.example"),
+        ("PUBLIC_URL", "https://app.example"),
+    ];
+    let bare = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_env(env(&vars)),
+    ));
+    let pool = PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap();
+    pool.close().await;
+    let cold = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool, env(&vars))),
+    ));
+    for app in [&bare, &cold] {
+        for path in PREFLIGHT_PATHS {
+            assert_preflight(app, "app.example", path).await;
+            let res = preflight_on(app, "art.example", path, "https://ui.example").await;
+            assert_eq!(res.extensions().get::<octipus_api::RouteKind>(), None);
+            assert_eq!(
+                json_of(res).await,
+                (StatusCode::NOT_FOUND, json!({"error": "Not found"})),
+                "OPTIONS art.example{path}"
+            );
+        }
+    }
+}
+
+/// A user without a default workspace: Rust creates it like
+/// `ensureDefaultWorkspace` (slug `default`, files under `default`) or
+/// promotes their `default`-slug workspace, instead of handing to Node.
+#[tokio::test]
+async fn missing_default_workspace_is_created_natively() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed_session(&pool, ADMIN, ADMIN_TOKEN, true).await;
+    seed_session(&pool, MEMBER, MEMBER_TOKEN, false).await;
+    sqlx::query("DELETE FROM workspaces WHERE user_id = $1::uuid")
+        .bind(ADMIN)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE workspaces SET is_default = false WHERE user_id = $1::uuid")
+        .bind(MEMBER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = health_app(pool.clone());
+    for token in [ADMIN_TOKEN, MEMBER_TOKEN] {
+        let res = request(&app, "/api/health/time", Some(token)).await;
+        assert_eq!(
+            res.extensions().get::<octipus_api::RouteKind>(),
+            None,
+            "{token}"
+        );
+        assert_eq!(res.status(), StatusCode::OK, "{token}");
+        // A second request reuses the row.
+        assert_eq!(
+            request(&app, "/api/health/time", Some(token))
+                .await
+                .status(),
+            StatusCode::OK
+        );
+    }
+    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT user_id::text, slug, files_dir, is_default FROM workspaces ORDER BY user_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let want = |u: &str| {
+        (
+            u.to_owned(),
+            "default".to_owned(),
+            "default".to_owned(),
+            true,
+        )
+    };
+    assert_eq!(rows, [want(ADMIN), want(MEMBER)]);
+    let name: String = sqlx::query_scalar("SELECT name FROM workspaces WHERE user_id = $1::uuid")
+        .bind(ADMIN)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(name, "Default");
+    drop(pg);
+}

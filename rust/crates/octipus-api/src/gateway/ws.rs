@@ -178,7 +178,7 @@ pub(crate) async fn bridge_socket(State(state): State<Arc<AppState>>, req: Reque
         });
         // serve.ts destroys the socket; the closest an HTTP handler gets is
         // the artifact host's 404.
-        if crate::pipeline::on_artifact_host(native, &settings, &req) {
+        if crate::pipeline::on_artifact_host(native.settings().env(), &settings, &req) {
             return crate::pipeline::json_response(
                 axum::http::StatusCode::NOT_FOUND,
                 &json!({"error": "Not found"}),

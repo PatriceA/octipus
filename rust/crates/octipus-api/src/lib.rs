@@ -175,6 +175,8 @@ pub struct AppState {
     upstream: proxy::Upstream,
     web_dist: Option<PathBuf>,
     native: Option<pipeline::Native>,
+    /// The process environment, read where no [`pipeline::Native`] carries it.
+    env: octipus_core::config::Env,
     /// The cutover route groups this front serves
     /// ([`gateway::CUTOVER_GROUPS`] unless a test narrows them).
     dark_groups: Vec<String>,
@@ -209,6 +211,7 @@ impl AppState {
             upstream: proxy::Upstream::new(upstream)?,
             web_dist,
             native: None,
+            env: octipus_core::config::Env::new(),
             dark_groups: gateway::CUTOVER_GROUPS
                 .iter()
                 .map(|g| (*g).to_owned())
@@ -279,6 +282,18 @@ impl AppState {
     pub fn with_native(mut self, native: pipeline::Native) -> Self {
         self.native = Some(native);
         self
+    }
+
+    /// The process environment (`CORS_ORIGINS`, `PUBLIC_URL`, ...) for a
+    /// front without a database.
+    #[must_use]
+    pub fn with_env(mut self, env: octipus_core::config::Env) -> Self {
+        self.env = env;
+        self
+    }
+
+    pub(crate) fn env(&self) -> &octipus_core::config::Env {
+        &self.env
     }
 
     /// The database of native routes (only reached behind the pipeline,
@@ -1845,18 +1860,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .fallback({
             let miss = miss.clone();
             move |state: State<Arc<AppState>>, req: Request| async move {
-                if is_plugin_path(req.uri().path()) {
+                if is_plugin_path(req.uri().path()) || is_api_preflight(&req) {
                     return native_miss(miss, req).await;
                 }
                 fallback(state, req).await
             }
         })
-        // Keep method misses on registered health, metrics and plugin paths
-        // in Rust (D14).
+        // Keep method misses on registered health, metrics and plugin paths,
+        // and every `/api` or `/v1` preflight, in Rust (D14).
         .method_not_allowed_fallback(
             move |state: State<Arc<AppState>>, req: Request| async move {
                 let path = req.uri().path();
-                if is_plugin_path(path) || routes::health::node_free(path) {
+                if is_plugin_path(path) || routes::health::node_free(path) || is_api_preflight(&req)
+                {
                     return native_miss(miss, req).await;
                 }
                 proxy_fallback(state, req).await
@@ -2403,6 +2419,18 @@ fn is_plugin_path(path: &str) -> bool {
         path.strip_prefix(prefix)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     })
+}
+
+/// A CORS preflight on an `/api` or `/v1` path: Node's cors hook answers it
+/// before any route matches, so it never reaches Node (D14). Root artifact
+/// pages (`/a/...`) keep Node's subdomain rule.
+fn is_api_preflight(req: &Request) -> bool {
+    let path = req.uri().path();
+    req.method() == Method::OPTIONS
+        && (path == "/api"
+            || path == "/v1"
+            || path.starts_with("/api/")
+            || path.starts_with("/v1/"))
 }
 
 async fn native_miss(miss: MethodRouter, req: Request) -> Response {

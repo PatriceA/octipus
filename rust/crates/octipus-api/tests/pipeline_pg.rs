@@ -3690,14 +3690,24 @@ async fn pipeline_and_notifications_against_postgres() {
         )
         .await;
     assert_eq!(kind, Some(RouteKind::Proxied));
-    let (_, _, kind, _) = w
+    // A user without a default workspace gets one natively
+    // (`ensureDefaultWorkspace`), as Node's derive creates it.
+    let (status, _, kind, _) = w
         .call(
             "GET",
             "/api/notifications",
             &[("authorization", "Bearer tok-nodef")],
         )
         .await;
-    assert_eq!(kind, Some(RouteKind::Proxied));
+    assert_eq!((status, kind), (StatusCode::OK, None));
+    assert_eq!(
+        w.scalar(&format!(
+            "SELECT slug || ':' || files_dir FROM workspaces WHERE user_id = '{NODEF}' AND is_default"
+        ))
+        .await
+        .as_deref(),
+        Some("default:default")
+    );
     let hosted = World::new(pool.clone(), &[("ARTIFACTS_HOST", "artifacts.example")]);
     assert_eq!(
         hosted.call("GET", "/api/notifications", &alice).await.2,
@@ -3894,7 +3904,7 @@ async fn delegation_and_noncanonical_paths_do_not_consume_native_quota() {
     .await;
 
     let hosted = World::new(pool, &[("ARTIFACTS_HOST", "artifacts.example")]);
-    for (world, token) in [(&w, "tok-admin"), (&w, "tok-nodef"), (&hosted, "tok-alice")] {
+    for (world, token) in [(&w, "tok-admin"), (&hosted, "tok-alice")] {
         let bearer = format!("Bearer {token}");
         let (status, _, kind, _) = world
             .call(
@@ -7266,7 +7276,10 @@ async fn audit_log_caps_real_rows_preserves_filter_precedence_and_proxies_other_
         (status, kind, body),
         (StatusCode::OK, None, json!({"entries": []}))
     );
-    for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+    // The preflight is Node's CORS answer, served natively (D14).
+    let (status, _, kind, _) = w.call("OPTIONS", "/api/admin/audit", &admin).await;
+    assert_eq!((status, kind), (StatusCode::NO_CONTENT, None));
+    for method in ["HEAD", "POST", "PUT", "PATCH", "DELETE"] {
         let (status, _, kind, _) = w.call(method, "/api/admin/audit", &admin).await;
         assert_eq!(
             (status, kind),
