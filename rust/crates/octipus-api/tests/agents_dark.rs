@@ -280,11 +280,11 @@ async fn dark_swarm_reads_and_cancels_like_node() {
         )
     );
 
-    // Not dark: the routes stay with Node (nothing listens upstream: 502).
+    // With the test group disabled, the route gets the native miss.
     let off = self::app(&pool, &[]);
     assert_eq!(
         call(&off, "GET", &list, Some("alice")).await.0,
-        StatusCode::BAD_GATEWAY
+        StatusCode::NOT_FOUND
     );
     pool.close().await;
 }
@@ -366,7 +366,7 @@ async fn dark_switch_mounts_only_ported_groups() {
         );
         assert_eq!(
             call(&off, "GET", path, Some("admin")).await.0,
-            StatusCode::BAD_GATEWAY,
+            StatusCode::NOT_FOUND,
             "{path}"
         );
     }
@@ -398,23 +398,23 @@ async fn dark_switch_mounts_only_ported_groups() {
         );
         assert_eq!(
             call(&off, "GET", path, Some("admin")).await.0,
-            StatusCode::BAD_GATEWAY,
+            StatusCode::NOT_FOUND,
             "{path}"
         );
     }
 
-    // Not dark: the other switch's routes stay with Node (nothing listens: 502).
+    // Each test group mounts only its own routes.
     let swarm = app(&pool, &["swarm"]);
     let gateway = app(&pool, &["gateway"]);
     assert_eq!(
         call(&swarm, "GET", "/api/gateway/status", Some("admin"))
             .await
             .0,
-        StatusCode::BAD_GATEWAY
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         call(&gateway, "GET", &nodes, Some("admin")).await.0,
-        StatusCode::BAD_GATEWAY
+        StatusCode::NOT_FOUND
     );
     pool.close().await;
 }
@@ -443,7 +443,7 @@ async fn dark_agents_and_chat_switches_are_independent() {
             let expected = if enabled {
                 StatusCode::OK
             } else {
-                StatusCode::BAD_GATEWAY
+                StatusCode::NOT_FOUND
             };
             assert_eq!(
                 call(&app, "GET", path, Some("admin")).await.0,
@@ -465,7 +465,7 @@ async fn dark_agents_and_chat_switches_are_independent() {
             call(&app, "GET", "/api/gateway/status", Some("admin"))
                 .await
                 .0,
-            StatusCode::BAD_GATEWAY,
+            StatusCode::NOT_FOUND,
             "groups={groups:?}"
         );
     }

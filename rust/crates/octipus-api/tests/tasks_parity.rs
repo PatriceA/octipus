@@ -940,9 +940,14 @@ async fn unported_paths_refuse_before_acting() {
         tokio::task::spawn_blocking(move || call(group2.as_ref(), "list_tasks", &args, &ctx))
             .await
             .unwrap();
-    assert!(
-        matches!(refused, Err(ToolError::NotExecuted(_))),
-        "{refused:?}"
+    // D14: no hand-over; a group built without the front's state cannot
+    // resolve the space and fails the call (nothing written).
+    assert_eq!(
+        refused,
+        Err(ToolError::Failed(
+            "The tasks tool was built without the app state, so it cannot act in a shared space"
+                .into()
+        ))
     );
     let nobody = op_as(json!({ "userId": "" }), "list_tasks", json!({}));
     assert_eq!(
@@ -1905,9 +1910,23 @@ async fn space_turns_match_node() {
         "{}",
         got["rows"]["notifications"]
     );
-    // A space turn without the front's state stays Node's; so does todos_from_note in a space.
+    // D14: nothing is handed to Node. A group without the front's state
+    // cannot resolve a space; todos_from_note in a space without the live
+    // document hub (no gateway in this state) cannot read the live text.
+    // Both fail before anything is written.
     let plain: Arc<dyn ToolGroup> = Arc::new(Tasks::new(rust_db.clone()));
-    for (g, tool) in [(&plain, "list_tasks"), (&group, "todos_from_note")] {
+    for (g, tool, why) in [
+        (
+            &plain,
+            "list_tasks",
+            "The tasks tool was built without the app state, so it cannot act in a shared space",
+        ),
+        (
+            &group,
+            "todos_from_note",
+            "todos_from_note in a space needs the live document hub, which this server is not running",
+        ),
+    ] {
         let op = op_as(
             json!({ "userId": U1, "space": { "role": "owner" } }),
             tool,
@@ -1916,13 +1935,10 @@ async fn space_turns_match_node() {
         let ctx = space_context(&op["ctx"]);
         let g = Arc::clone(g);
         let args = op["args"].as_object().cloned().unwrap();
-        let tool = tool.to_owned();
-        let refused = tokio::task::spawn_blocking(move || call(g.as_ref(), &tool, &args, &ctx))
+        let name = tool.to_owned();
+        let refused = tokio::task::spawn_blocking(move || call(g.as_ref(), &name, &args, &ctx))
             .await
             .unwrap();
-        assert!(
-            matches!(refused, Err(ToolError::NotExecuted(_))),
-            "{refused:?}"
-        );
+        assert_eq!(refused, Err(ToolError::Failed(why.into())), "{tool}");
     }
 }

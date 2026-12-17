@@ -99,7 +99,7 @@ async fn voice_is_dark_by_default_and_authenticated_when_enabled() {
         call(&off, "GET", "/api/voice/calls", true, json!(null))
             .await
             .0,
-        StatusCode::BAD_GATEWAY
+        StatusCode::NOT_FOUND
     );
     let on = app(&pool, true);
     assert_eq!(
