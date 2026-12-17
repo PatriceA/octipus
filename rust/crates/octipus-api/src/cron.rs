@@ -592,7 +592,16 @@ mod tests {
         assert_eq!(retention_days(Some(&json!(14))), Some(14));
         assert_eq!(retention_days(Some(&json!(0))), Some(0));
         assert_eq!(retention_days(Some(&json!(3650))), Some(3650));
-        for bad in [json!(-1), json!(3651), json!(1.5), json!("14"), json!(null)] {
+        for bad in [
+            json!(-1),
+            json!(3651),
+            json!(1.5),
+            json!("14"),
+            json!(null),
+            json!(false),
+            json!([14]),
+            json!({"days": 14}),
+        ] {
             assert_eq!(retention_days(Some(&bad)), None, "{bad}");
         }
         assert_eq!(retention_days(None), None);

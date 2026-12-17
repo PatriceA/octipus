@@ -262,6 +262,52 @@ async fn retention_fails_closed_on_a_settings_outage_after_a_warm_snapshot() {
     assert!(status(&pool, &old).await.is_some());
 }
 
+/// A policy update committed after candidate selection must stop the sweep.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retention_stops_when_the_policy_changes_after_candidate_selection() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed_user(&pool).await;
+    let st = state(&pool);
+    let now = chrono::Utc::now();
+    let first = session(&pool, "telegram", 40, false).await;
+    let second = session(&pool, "telegram", 30, false).await;
+
+    let mut policy_update = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM sessions WHERE id = $1::uuid FOR UPDATE")
+        .bind(&first)
+        .execute(&mut *policy_update)
+        .await
+        .unwrap();
+    let sweep = tokio::spawn({
+        let st = Arc::clone(&st);
+        async move { cron::cleanup_sessions(&st, now).await }
+    });
+    wait_for_session_recheck(&pool).await;
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category)
+         VALUES ('sessions.retentionDays', '0', 'number', 'sessions')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .execute(&mut *policy_update)
+    .await
+    .unwrap();
+    policy_update.commit().await.unwrap();
+
+    assert_eq!(sweep.await.unwrap().unwrap(), (0, 0));
+    assert!(status(&pool, &first).await.is_some());
+    assert!(status(&pool, &second).await.is_some());
+    assert_eq!(cron::cleanup_sessions(&st, now).await.unwrap(), (0, 0));
+
+    exec(
+        &pool,
+        "DELETE FROM settings WHERE key = 'sessions.retentionDays'",
+    )
+    .await;
+    assert_eq!(cron::cleanup_sessions(&st, now).await.unwrap(), (0, 2));
+    assert!(status(&pool, &first).await.is_none());
+    assert!(status(&pool, &second).await.is_none());
+}
+
 /// Review of 761089f1: a pin committed while the sweep waits on the session
 /// row is honoured; the eligibility recheck and the delete share one lock.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -295,22 +341,7 @@ async fn retention_honours_a_pin_committed_during_the_sweep() {
         let st = Arc::clone(&st);
         async move { cron::cleanup_sessions(&st, chrono::Utc::now()).await }
     });
-    // Wait until the sweep blocks on the row lock.
-    let mut waited = 0;
-    loop {
-        let blocked: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM sessions s%'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        if blocked > 0 {
-            break;
-        }
-        waited += 1;
-        assert!(waited < 200, "sweep never reached the row lock");
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
+    wait_for_session_recheck(&pool).await;
     sqlx::query("UPDATE sessions SET pinned = true WHERE id = $1::uuid")
         .bind(&id)
         .execute(&mut *pin)
@@ -330,6 +361,29 @@ async fn retention_honours_a_pin_committed_during_the_sweep() {
         1,
         "its messages stay"
     );
+}
+
+async fn wait_for_session_recheck(pool: &PgPool) {
+    use std::time::Duration;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   AND query LIKE '%FOR UPDATE OF s%')",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("sweep never reached the session row lock");
 }
 
 /// Review of 761089f1: a failed session delete rolls back its related-record
