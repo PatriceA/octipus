@@ -1420,6 +1420,60 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn client_disconnect_aborts_provider_before_headers() {
+        let (ready_tx, ready) = tokio::sync::oneshot::channel();
+        let (closed_tx, closed) = tokio::sync::oneshot::channel();
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let provider_url = format!("http://{}", upstream.local_addr().unwrap());
+        let provider_task = tokio::spawn(async move {
+            let (mut socket, _) = upstream.accept().await.unwrap();
+            let mut buf = [0_u8; 4096];
+            assert_ne!(socket.read(&mut buf).await.unwrap(), 0);
+            ready_tx.send(()).unwrap();
+            // Hold the response headers until the downstream connection closes.
+            loop {
+                match socket.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => break,
+                    Err(err) => panic!("upstream socket read failed: {err}"),
+                }
+            }
+            closed_tx.send(()).unwrap();
+        });
+
+        let provider = Provider::new("grok", Dialect::OpenAi, provider_url, None).unwrap();
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move || async move {
+                stream_call(&provider, &req()).await.unwrap();
+                StatusCode::OK
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mut downstream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        downstream
+            .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        let bound = Duration::from_secs(5);
+        let started = tokio::time::timeout(bound, ready).await;
+        drop(downstream);
+        let disconnected = tokio::time::timeout(bound, closed).await;
+        server.abort();
+        provider_task.abort();
+        let _ = server.await;
+        let _ = provider_task.await;
+        started.expect("provider received the request").unwrap();
+        disconnected
+            .expect("client disconnect cancels the request before provider headers")
+            .unwrap();
+    }
+
     async fn client_leaves_after(tokens: usize) {
         let (closed_tx, closed) = tokio::sync::oneshot::channel::<()>();
         let closed_tx = std::sync::Mutex::new(Some(closed_tx));

@@ -107,6 +107,22 @@ async fn only_completed_claims_unlink_and_stale_pending_ones_are_taken_over() {
     let earlier = "7a1f6d0e-1b2c-4d3e-8f40-5a6b7c8d9e0f";
     claim(&pool, &folder, "filed before", "1 hour", Some(earlier)).await;
     claim(&pool, &folder, "ingested, then crashed", "1 hour", None).await;
+    let decoy = docs.path().join("decoy-stored.txt");
+    let decoy_body = "INGESTED, THEN CRASHED";
+    assert_eq!(decoy_body.len(), "ingested, then crashed".len());
+    std::fs::write(&decoy, decoy_body).unwrap();
+    sqlx::query(
+        "INSERT INTO documents (user_id, filename, original_name, mime_type, size, storage_path, status, metadata, created_at)
+         VALUES ($1, 'decoy-stored.txt', 'decoy.txt', 'text/plain', $2, $3, 'queued',
+                 jsonb_build_object('source', 'scan_folder', 'scanFolderId', $4::text), now() - interval '1 minute')",
+    )
+    .bind(ADMIN)
+    .bind(i32::try_from(decoy_body.len()).unwrap())
+    .bind(decoy.to_str().unwrap())
+    .bind(&folder)
+    .execute(&pool)
+    .await
+    .unwrap();
     let stored = docs.path().join("orphan-stored.txt");
     std::fs::write(&stored, "ingested, then crashed").unwrap();
     let orphan: String = sqlx::query_scalar(
@@ -169,7 +185,7 @@ async fn only_completed_claims_unlink_and_stale_pending_ones_are_taken_over() {
             .unwrap();
     assert_eq!(
         documents,
-        ["new.txt", "orphan.txt", "stale.txt"],
+        ["decoy.txt", "new.txt", "orphan.txt", "stale.txt"],
         "the orphan is adopted, not filed twice"
     );
     let adopted: Option<String> =
