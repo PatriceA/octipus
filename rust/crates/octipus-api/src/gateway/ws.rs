@@ -153,10 +153,41 @@ async fn run_gateway(gw: Arc<Gateway>, socket: WebSocket, ip: String, workspace:
 static BRIDGE_SOCKETS: AtomicU64 = AtomicU64::new(1);
 
 /// `GET /ws/browser-bridge`.
+///
+/// Always this front's socket once the gateway exists: the extension's
+/// connection and `GET /api/health/browser-bridge` read the same
+/// [`super::BrowserBridge`], so neither the artifact-host setting nor a
+/// missing settings snapshot hands it to Node.
 pub(crate) async fn bridge_socket(State(state): State<Arc<AppState>>, req: Request) -> Response {
-    let (up, parts, gw) = match upgrade(&state, req).await {
-        Ok(v) => v,
-        Err(req) => return proxy_fallback(State(state), req).await,
+    let Some(gw) = state.gateway.get().cloned() else {
+        return proxy_fallback(State(state), req).await;
+    };
+    if let Some(native) = state.native.as_ref() {
+        let settings = tokio::time::timeout(
+            crate::routes::health::PROBE_TIMEOUT,
+            native.settings().current(),
+        )
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            Arc::new(crate::pipeline::settings::Settings::resolve(
+                &[],
+                native.settings().env(),
+            ))
+        });
+        // serve.ts destroys the socket; the closest an HTTP handler gets is
+        // the artifact host's 404.
+        if crate::pipeline::on_artifact_host(native, &settings, &req) {
+            return crate::pipeline::json_response(
+                axum::http::StatusCode::NOT_FOUND,
+                &json!({"error": "Not found"}),
+            );
+        }
+    }
+    let (mut parts, body) = req.into_parts();
+    let Ok(up) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
+        return proxy_fallback(State(state), Request::from_parts(parts, body)).await;
     };
     let token = query_param(parts.uri.query(), "token");
     let bridge = Arc::clone(&state.bridge);

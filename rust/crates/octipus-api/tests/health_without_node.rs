@@ -267,3 +267,209 @@ async fn assert_unhealthy_probes(app: &Router) {
         );
     }
 }
+
+async fn request_on(app: &Router, host: &str, path: &str, token: Option<&str>) -> Response {
+    let mut req = Request::builder().uri(path).header(header::HOST, host);
+    if let Some(token) = token {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let mut req = req.body(Body::empty()).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    app.clone().oneshot(req).await.unwrap()
+}
+
+async fn json_of(res: Response) -> (StatusCode, Value) {
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+fn env(vars: &[(&str, &str)]) -> Env {
+    vars.iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect()
+}
+
+/// The extension connects to this front's socket even with an artifact host
+/// configured, and the health route reports that connection; the socket is
+/// refused on the artifact host itself.
+#[tokio::test]
+async fn bridge_health_reports_the_connected_extension() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let (pg, _, pool) = common::start_pg().await;
+    seed_session(&pool, MEMBER, MEMBER_TOKEN, false).await;
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.host', 'art.example', 'string', 'test')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(
+                pool,
+                env(&[
+                    ("MASTER_KEY", "bridge-master-key"),
+                    ("PUBLIC_URL", "https://app.example"),
+                ]),
+            )),
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn({
+        let app = app.clone();
+        async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        }
+    });
+    let bridge = |host: Option<&str>| {
+        let mut req = format!("ws://{addr}/ws/browser-bridge?token=bridge-master-key")
+            .into_client_request()
+            .unwrap();
+        if let Some(host) = host {
+            req.headers_mut()
+                .insert(header::HOST, host.parse().unwrap());
+        }
+        tokio_tungstenite::connect_async(req)
+    };
+
+    let err = bridge(Some("art.example")).await.unwrap_err();
+    assert!(
+        matches!(err, tokio_tungstenite::tungstenite::Error::Http(ref r) if r.status() == 404),
+        "{err:?}"
+    );
+
+    let health = || async {
+        json_of(
+            request_on(
+                &app,
+                "app.example",
+                "/api/health/browser-bridge",
+                Some(MEMBER_TOKEN),
+            )
+            .await,
+        )
+        .await
+    };
+    assert_eq!(
+        health().await,
+        (StatusCode::OK, json!({"connected": false}))
+    );
+    let (mut ws, _) = bridge(None).await.unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    let ready = tokio::time::timeout(wait, ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready.into_text().unwrap().as_str(), r#"{"type":"ready"}"#);
+    ws.send(Message::text(r#"{"type":"connect"}"#))
+        .await
+        .unwrap();
+    let connected = tokio::time::timeout(wait, ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        connected.into_text().unwrap().as_str(),
+        r#"{"type":"connected"}"#
+    );
+    assert_eq!(health().await, (StatusCode::OK, json!({"connected": true})));
+
+    ws.close(None).await.unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while health().await.1["connected"] == true {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "bridge stayed connected"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    server.abort();
+    drop(pg);
+}
+
+/// A database that accepts connections and never answers: liveness answers
+/// at once, readiness and the service probes within their bound.
+#[tokio::test]
+async fn stalled_database_bounds_the_probes() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let held = tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((socket, _)) = silent.accept().await {
+            open.push(socket);
+        }
+    });
+    let pool = PgPool::connect_lazy(&format!("postgres://u:p@127.0.0.1:{port}/db")).unwrap();
+    let app = health_app(pool);
+    let within = |secs: u64, path: &'static str| {
+        let app = app.clone();
+        async move {
+            tokio::time::timeout(std::time::Duration::from_secs(secs), async {
+                json_of(request(&app, path, None).await).await
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{path} not answered within {secs} s"))
+        }
+    };
+    assert_eq!(
+        within(1, "/api/health/live").await,
+        (StatusCode::OK, json!({"live": true}))
+    );
+    assert_eq!(within(1, "/api/health").await.0, StatusCode::OK);
+    assert_eq!(
+        within(6, "/api/health/ready").await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"ready": false, "database": false, "storage": false})
+        )
+    );
+    for service in ["/api/health/database", "/api/health/storage"] {
+        assert_eq!(within(6, service).await.1["status"], "unhealthy");
+    }
+    held.abort();
+}
+
+/// Before any settings snapshot, the probes answer on the app's host and the
+/// artifact host stays closed to them.
+#[tokio::test]
+async fn cold_settings_outage_keeps_the_artifact_host_closed() {
+    let (pg, _, pool) = common::start_pg().await;
+    pool.close().await;
+    let app = router(Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(
+                pool,
+                env(&[
+                    ("ARTIFACTS_HOST", "art.example"),
+                    ("PUBLIC_URL", "https://app.example"),
+                ]),
+            )),
+    ));
+    for path in ["/api/health", "/api/health/live", "/api/health/ready"] {
+        assert_eq!(
+            json_of(request_on(&app, "art.example", path, None).await).await,
+            (StatusCode::NOT_FOUND, json!({"error": "Not found"})),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        json_of(request_on(&app, "app.example", "/api/health/live", None).await).await,
+        (StatusCode::OK, json!({"live": true}))
+    );
+    let ready = request_on(&app, "app.example", "/api/health/ready", None).await;
+    assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    drop(pg);
+}

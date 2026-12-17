@@ -375,11 +375,27 @@ pub(crate) async fn node_pipeline(
     };
     let started = Instant::now();
     let facts = Facts::from_request(&req);
-    let Some(settings) = native.settings.current().await else {
-        // Public probes must report liveness and readiness even when the
-        // database failed before the first settings snapshot could load.
-        if crate::routes::health::is_public_probe(&facts.method, &facts.path) {
+    // Public probes wait for the settings snapshot at most their bound
+    // (liveness not at all): a stalled database must not hold them.
+    let probe = crate::routes::health::probe_wait(&facts.method, &facts.path);
+    let current = match probe {
+        Some(wait) => tokio::time::timeout(wait, native.settings.current())
+            .await
+            .ok()
+            .flatten(),
+        None => native.settings.current().await,
+    };
+    let Some(settings) = current else {
+        if probe.is_some() {
+            // Answer from the environment's settings; the artifact host
+            // stays closed as far as they configure it.
+            // ponytail: an `artifacts.host` stored only in the database is
+            // unknown until the first snapshot loads; the probes set no
+            // cookie and read no user data, so the gap is a status body.
             let settings = Settings::resolve(&[], native.settings.env());
+            if on_artifact_host(native, &settings, &req) {
+                return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
+            }
             return after(
                 native,
                 &settings,
@@ -392,32 +408,15 @@ pub(crate) async fn node_pipeline(
         }
         return delegate(state, req, allow_proxy).await;
     };
-    // The artifact host is configured: its routing rules are Node's.
+    // The artifact host is configured: its routing rules are Node's. The
+    // health group reads no artifact setting, so only the host gate applies
+    // (Node's `onBeforeHandle`); the browser bridge's state stays with the
+    // socket this front serves.
     if !settings.artifacts_host.is_empty() {
-        if allow_proxy {
+        if allow_proxy && !facts.path.starts_with("/api/health") {
             return delegate(state, req, allow_proxy).await;
         }
-        let host = req.headers().get(header::HOST).map_or_else(
-            || {
-                req.uri()
-                    .authority()
-                    .map(axum::http::uri::Authority::as_str)
-            },
-            |value| value.to_str().ok(),
-        );
-        let public_url = settings
-            .service
-            .get("oauth.publicUrl")
-            .and_then(Value::as_str)
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned)
-            .or_else(|| native.settings.env().get("PUBLIC_URL").cloned())
-            .unwrap_or_default();
-        if crate::routes::settings::matches_artifact_host(
-            &settings.artifacts_host,
-            &public_url,
-            host,
-        ) {
+        if on_artifact_host(native, &settings, &req) {
             return json_response(StatusCode::NOT_FOUND, &json!({"error": "Not found"}));
         }
     }
@@ -446,6 +445,31 @@ pub(crate) async fn node_pipeline(
         }
     };
     after(native, &settings, &facts, principal, extra, started, res)
+}
+
+/// `isArtifactHostRequest`: `req` is addressed to the configured artifact
+/// host (and that host is not the app's own).
+pub(crate) fn on_artifact_host(native: &Native, settings: &Settings, req: &Request) -> bool {
+    if settings.artifacts_host.is_empty() {
+        return false;
+    }
+    let host = req.headers().get(header::HOST).map_or_else(
+        || {
+            req.uri()
+                .authority()
+                .map(axum::http::uri::Authority::as_str)
+        },
+        |value| value.to_str().ok(),
+    );
+    let public_url = settings
+        .service
+        .get("oauth.publicUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| native.settings.env().get("PUBLIC_URL").cloned())
+        .unwrap_or_default();
+    crate::routes::settings::matches_artifact_host(&settings.artifacts_host, &public_url, host)
 }
 
 async fn delegate(state: Arc<AppState>, req: Request, allow_proxy: bool) -> Response {

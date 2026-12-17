@@ -8,7 +8,7 @@
 //! of the signed-in routes before a handler runs.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::extract::State;
@@ -23,24 +23,35 @@ use crate::AppState;
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::{Failure, Principal, Reply};
 
-pub(crate) fn is_public_probe(method: &Method, path: &str) -> bool {
-    *method == Method::GET
-        && matches!(
-            path,
-            "/api/health"
-                | "/api/health/"
-                | "/api/health/live"
-                | "/api/health/ready"
-                | "/api/health/database"
-                | "/api/health/storage"
-        )
+/// The bound on one database probe and on a public probe's wait for the
+/// settings snapshot: a stalled database must not hold a probe open.
+// ponytail: fixed bound, below the usual 3-5 s probe timeouts; make it a
+// setting if an orchestrator needs another value.
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the exact public GET probe on `path` may wait for the settings
+/// snapshot before it answers from the environment's settings; `None` for
+/// every other request. Liveness reads no database and does not wait.
+pub(crate) fn probe_wait(method: &Method, path: &str) -> Option<Duration> {
+    if *method != Method::GET {
+        return None;
+    }
+    match path {
+        "/api/health" | "/api/health/" | "/api/health/live" => Some(Duration::ZERO),
+        "/api/health/ready" | "/api/health/database" | "/api/health/storage" => Some(PROBE_TIMEOUT),
+        _ => None,
+    }
 }
 
-/// `checkDbHealth` / `checkCacheHealth`: `Ok(latency ms)` or the error.
-async fn ping(db: &PgPool) -> Result<u128, sqlx::Error> {
+/// `checkDbHealth` / `checkCacheHealth`: `Ok(latency ms)` or the error,
+/// within [`PROBE_TIMEOUT`].
+async fn ping(db: &PgPool) -> Result<u128, String> {
     let start = Instant::now();
-    sqlx::query("SELECT 1").execute(db).await?;
-    Ok(start.elapsed().as_millis())
+    match tokio::time::timeout(PROBE_TIMEOUT, sqlx::query("SELECT 1").execute(db)).await {
+        Ok(Ok(_)) => Ok(start.elapsed().as_millis()),
+        Ok(Err(err)) => Err(err.to_string()),
+        Err(_) => Err(format!("no answer within {PROBE_TIMEOUT:?}")),
+    }
 }
 
 /// `{ service, status, latency }` of `/database` and `/storage`; the raw
@@ -92,8 +103,9 @@ fn raw(status: StatusCode, body: &Value) -> Response {
 /// `GET /api/health/ready`: database and storage both answer.
 pub(crate) async fn ready(State(state): State<Arc<AppState>>) -> Result<Response, Failure> {
     let db = state.db()?;
-    let database = ping(db).await.is_ok();
-    let storage = ping(db).await.is_ok();
+    // Both bounded and concurrent: the probe answers within one bound.
+    let (database, storage) = tokio::join!(ping(db), ping(db));
+    let (database, storage) = (database.is_ok(), storage.is_ok());
     if !database || !storage {
         return Ok(raw(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -349,9 +361,16 @@ mod tests {
 
     #[test]
     fn only_exact_public_get_probes_can_run_without_settings() {
-        assert!(is_public_probe(&Method::GET, "/api/health/ready"));
-        assert!(!is_public_probe(&Method::POST, "/api/health/ready"));
-        assert!(!is_public_probe(&Method::GET, "/api/health/ready-extra"));
+        assert_eq!(
+            probe_wait(&Method::GET, "/api/health/ready"),
+            Some(PROBE_TIMEOUT)
+        );
+        assert_eq!(
+            probe_wait(&Method::GET, "/api/health/live"),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(probe_wait(&Method::POST, "/api/health/ready"), None);
+        assert_eq!(probe_wait(&Method::GET, "/api/health/ready-extra"), None);
         for name in [
             "features",
             "time",
@@ -360,10 +379,10 @@ mod tests {
             "channels",
             "models",
         ] {
-            assert!(!is_public_probe(
-                &Method::GET,
-                &format!("/api/health/{name}")
-            ));
+            assert_eq!(
+                probe_wait(&Method::GET, &format!("/api/health/{name}")),
+                None
+            );
         }
     }
 
