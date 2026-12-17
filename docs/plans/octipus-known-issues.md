@@ -724,6 +724,6 @@ The Node route in `src/api/routes/documents.ts` returns the object from `src/uti
 
 ## 79. Native recordings and the Node reference differ on audit and runtime representation
 
-**R1 sources** `44-channels-native` and `48-models-recording` through `58-health-native`, runs `20261217T193004Z-1202775-2419` and `20261217T194941Z-1759624-27863`.
+**R1 sources** `44-channels-native` and `48-models-recording` through `58-health-native`, final Rust compare `20261217T200912Z-2092838-26468`.
 
 The unconfigured Teams callback answers 503 on both backends. Node stores 200 in its audit row for this response and Rust stores 503. Compare `src/api/middleware/audit-shadow.ts`, `src/api/routes/teams-webhook.ts` and the Rust request audit before changing the status evidence. MCP capability availability agrees after building `octipus-mcp`. The two runtimes record their actual executable paths, so the capability snapshot differs. Preserve identities, sequence numbers, availability and response statuses when designing a comparison for the runtime-specific executable. These differences remain observable through the strict compare.
