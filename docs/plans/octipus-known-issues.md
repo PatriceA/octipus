@@ -702,7 +702,7 @@ Commit `35f4f113` pins personal custom provider addresses and stops redirects. C
 
 ## 75. Scan-folder ingestion can outlive an incomplete claim
 
-**Status** Fixed in R1 (61804377). A stale claim taken over now adopts the orphan document its crashed run ingested (same folder, same size, same stored-content hash, no claim pointing at it) instead of filing the content again. Pinned by `tests/r1_review_scan_folders.rs::only_completed_claims_unlink_and_stale_pending_ones_are_taken_over`. The known-issues gate has nothing left to change here.
+**Status** Fixed in R1 (61804377). A stale claim taken over now adopts the orphan document its crashed run ingested (same folder, same size, same stored-content hash, no claim pointing at it) instead of filing the content again. Adoption writes the document's processing job when its run crashed before the job, and never a second one, before the claim records the document. A database error during that recovery releases the claim and records no failure key, so the next sweep retries the unchanged source. Pinned by `tests/r1_review_scan_folders.rs::only_completed_claims_unlink_and_stale_pending_ones_are_taken_over` and `::adoption_queues_one_job_and_a_failed_recovery_is_retried`. The known-issues gate has nothing left to change here.
 
 **R1 sources** N1 M2, `67921d0e`.
 

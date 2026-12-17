@@ -824,6 +824,10 @@ async fn scan_files(
                 n.failed += 1;
                 let e = format!("A file could not be filed: {message}");
                 error = Some(e[..js::utf16_to_byte(&e, 300)].to_owned());
+            }
+            // A failed stale-claim recovery records no failure key: the
+            // unchanged source is retried next tick.
+            if document.is_none() && !claim.recovering {
                 let _ = sqlx::query(
                     "INSERT INTO scan_folder_files (folder_id, key, name, error)
                      VALUES ($1::uuid, $2, $3, $4) ON CONFLICT DO NOTHING",
@@ -852,6 +856,8 @@ struct Claim {
     row: Option<String>,
     /// The document it became.
     document: Option<String>,
+    /// A stale claim's recovery failed; the claim is released, not failed.
+    recovering: bool,
 }
 
 struct Ctx<'a> {
@@ -936,8 +942,6 @@ async fn claim_content(
 /// The document a crashed run ingested for this content but never recorded
 /// on its claim: same folder and size, stored bytes hashing to `key`, and no
 /// claim pointing at it. Adopting it keeps a retry from filing it twice.
-// ponytail: a run that crashed between the document row and its queue job
-// leaves the adopted document `queued`; the document's own retry covers it.
 async fn orphan_document(
     db: &PgPool,
     folder: &str,
@@ -969,6 +973,63 @@ async fn orphan_document(
     Ok(None)
 }
 
+/// Adopts the orphan of a taken-over claim, if there is one. Its processing
+/// job is ensured before the claim records it, and only when no job for the
+/// document exists yet, so a recovery repeated after any crash or error
+/// queues it exactly once.
+async fn adopt_orphan(
+    c: &Ctx<'_>,
+    row: &str,
+    key: &str,
+    size: usize,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(doc_id) = orphan_document(c.db, &c.folder.id, key, size).await? else {
+        return Ok(None);
+    };
+    tracing::warn!(
+        folder_id = c.folder.id,
+        document_id = doc_id,
+        "scan folder: adopting the document a crashed run ingested"
+    );
+    let queued = sqlx::query(
+        "INSERT INTO background_jobs (kind, status, user_id, workspace_id, title, payload)
+         SELECT 'document', 'queued', d.user_id::uuid, d.workspace_id, d.original_name,
+                jsonb_build_object('documentId', d.id::text)
+           FROM documents d
+          WHERE d.id = $1::uuid AND d.status = 'queued'
+            AND NOT EXISTS (SELECT 1 FROM background_jobs j
+                             WHERE j.kind = 'document' AND j.payload->>'documentId' = d.id::text)",
+    )
+    .bind(&doc_id)
+    .execute(c.db)
+    .await?;
+    if queued.rows_affected() > 0 {
+        super::documents_worker::kick();
+    }
+    sqlx::query("UPDATE scan_folder_files SET document_id = $2::uuid WHERE id = $1::uuid")
+        .bind(row)
+        .bind(&doc_id)
+        .execute(c.db)
+        .await?;
+    Ok(Some(doc_id))
+}
+
+/// Makes a taken-over claim stale again, so the next tick retries its
+/// recovery instead of waiting [`PENDING_STALE_MINUTES`].
+async fn release_claim(db: &PgPool, row: &str) {
+    if let Err(err) = sqlx::query(
+        "UPDATE scan_folder_files SET filed_at = now() - make_interval(mins => $2 + 1)
+          WHERE id = $1::uuid AND document_id IS NULL",
+    )
+    .bind(row)
+    .bind(PENDING_STALE_MINUTES)
+    .execute(db)
+    .await
+    {
+        tracing::warn!(%err, "scan folder: could not release a stale claim; it retries once stale");
+    }
+}
+
 /// One settled file: read, claimed by its content, ingested, removed.
 /// `Ok(true)`: filed now; `Ok(false)`: filed before.
 async fn file_one(
@@ -989,31 +1050,20 @@ async fn file_one(
     .map_err(|e| e.to_string())?
     {
         ContentClaim::Mine(row) => claim.row = Some(row),
-        ContentClaim::TakenOver(row) => {
-            let orphan = orphan_document(c.db, &c.folder.id, &key, bytes.len())
-                .await
-                .map_err(|e| e.to_string())?;
-            if let Some(doc_id) = orphan {
-                tracing::warn!(
-                    folder_id = c.folder.id,
-                    document_id = doc_id,
-                    "scan folder: adopting the document a crashed run ingested"
-                );
-                sqlx::query(
-                    "UPDATE scan_folder_files SET document_id = $2::uuid WHERE id = $1::uuid",
-                )
-                .bind(&row)
-                .bind(&doc_id)
-                .execute(c.db)
-                .await
-                .map_err(|e| e.to_string())?;
+        ContentClaim::TakenOver(row) => match adopt_orphan(c, &row, &key, bytes.len()).await {
+            Ok(Some(doc_id)) => {
                 claim.row = Some(row);
                 claim.document = Some(doc_id);
                 remove_if_unchanged(path, dev, ino)?;
                 return Ok(true);
             }
-            claim.row = Some(row);
-        }
+            Ok(None) => claim.row = Some(row),
+            Err(err) => {
+                release_claim(c.db, &row).await;
+                claim.recovering = true;
+                return Err(err.to_string());
+            }
+        },
         ContentClaim::Done => {}
         // Another run is filing it, or crashed less than
         // `PENDING_STALE_MINUTES` ago: the source stays until it is filed.
