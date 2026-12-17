@@ -188,10 +188,11 @@ async fn health_answers_without_node() {
     drop(pg);
 }
 
-/// `/api/health/channels` answers from Rust with Node unreachable: 401
-/// signed out, 403 for a member, the channel adapters for an admin.
+/// `/api/health/channels` and `/api/metrics` answer from Rust with Node
+/// unreachable: channels 401 signed out, 403 for a member, the adapters for
+/// an admin; metrics Node's 404 text while no `METRICS_TOKEN` is set.
 #[tokio::test]
-async fn channel_health_answers_without_node() {
+async fn channels_and_metrics_answer_without_node() {
     let (pg, _, pool) = common::start_pg().await;
     seed_session(&pool, ADMIN, ADMIN_TOKEN, true).await;
     seed_session(&pool, MEMBER, MEMBER_TOKEN, false).await;
@@ -219,6 +220,12 @@ async fn channel_health_answers_without_node() {
             json!({"channels": [{"type": "webchat", "name": "Web Chat", "connected": true}]})
         )
     );
+    for path in ["/api/metrics", "/api/metrics/"] {
+        let res = request(&app, path, Some(ADMIN_TOKEN)).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&body[..], b"metrics disabled (set METRICS_TOKEN to enable)");
+    }
     drop(pg);
 }
 

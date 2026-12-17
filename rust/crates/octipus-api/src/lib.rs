@@ -712,6 +712,16 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::health::channels),
         ),
         (route("GET", "/metrics", None), get(native::metrics)),
+        // Node's `/api/metrics` (and Elysia's trailing slash): the same token
+        // gate; the exposition is this process's registry, not prom-client's.
+        (
+            route("GET", "/api/metrics", Some("metrics")),
+            get(native::metrics),
+        ),
+        (
+            route("GET", "/api/metrics/", Some("metrics")),
+            get(native::metrics),
+        ),
         (
             route("GET", "/api/notifications", notifications),
             get(routes::notifications::list),

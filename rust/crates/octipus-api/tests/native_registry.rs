@@ -164,7 +164,8 @@ async fn registered_routes_handle_missing_settings_snapshot() {
         // 405 means the path is routed but not for this method.
         assert_ne!(res.status(), StatusCode::METHOD_NOT_ALLOWED, "{r:?}");
         let public_probe = r.method == "GET"
-            && r.group.is_some_and(|group| group.starts_with("health:"))
+            && r.group
+                .is_some_and(|group| group.starts_with("health:") || group == "metrics")
             && octipus_api::pipeline::guards::is_public_path(r.path);
         let want = if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
             assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
@@ -172,6 +173,9 @@ async fn registered_routes_handle_missing_settings_snapshot() {
         } else if public_probe {
             let status = if r.path == "/api/health/ready" {
                 StatusCode::SERVICE_UNAVAILABLE
+            } else if r.group == Some("metrics") {
+                // No METRICS_TOKEN: Node's disabled answer.
+                StatusCode::NOT_FOUND
             } else {
                 StatusCode::OK
             };

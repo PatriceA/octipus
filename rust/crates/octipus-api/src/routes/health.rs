@@ -31,13 +31,16 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long the exact public GET probe on `path` may wait for the settings
 /// snapshot before it answers from the environment's settings; `None` for
-/// every other request. Liveness reads no database and does not wait.
+/// every other request. Liveness and the metrics scrape read no database and
+/// do not wait.
 pub(crate) fn probe_wait(method: &Method, path: &str) -> Option<Duration> {
     if *method != Method::GET {
         return None;
     }
     match path {
-        "/api/health" | "/api/health/" | "/api/health/live" => Some(Duration::ZERO),
+        "/api/health" | "/api/health/" | "/api/health/live" | "/api/metrics" | "/api/metrics/" => {
+            Some(Duration::ZERO)
+        }
         "/api/health/ready" | "/api/health/database" | "/api/health/storage" => Some(PROBE_TIMEOUT),
         _ => None,
     }

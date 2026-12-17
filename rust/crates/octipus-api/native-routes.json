@@ -27,6 +27,7 @@
     "health:/api/health/time",
     "knowledge",
     "memory",
+    "metrics",
     "notes",
     "notifications",
     "octipus-artifact-client.js",
@@ -123,6 +124,16 @@
       "method": "GET",
       "path": "/metrics",
       "group": null
+    },
+    {
+      "method": "GET",
+      "path": "/api/metrics",
+      "group": "metrics"
+    },
+    {
+      "method": "GET",
+      "path": "/api/metrics/",
+      "group": "metrics"
     },
     {
       "method": "GET",
