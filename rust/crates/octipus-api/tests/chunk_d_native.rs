@@ -401,3 +401,50 @@ async fn chunk_d_routes_stay_native() {
     assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
     drop(pg);
 }
+
+/// Accepted conformance deviation (R1, known issue #79): Node's Teams route
+/// returns a bare 503 `Response` without `set.status`, so its audit row says
+/// 200. Rust records the status it actually sends.
+#[tokio::test]
+async fn unconfigured_teams_callback_audits_the_status_it_sends() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let docs = tempfile::tempdir().unwrap();
+    seed(&pool, docs.path().to_str().unwrap()).await;
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category)
+         VALUES ('multiuser.auditShadow', 'true', 'boolean', 'multiuser')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let upstream = node_stub(Arc::clone(&hits)).await;
+    let c = Client {
+        base: serve(&pool, &upstream).await,
+        http: reqwest::Client::new(),
+    };
+
+    let (st, _) = c
+        .call("POST", "/api/channels/teams/webhook", Some(json!({})))
+        .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    // The audit insert is asynchronous.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let status = loop {
+        let row: Option<String> = sqlx::query_scalar(
+            "SELECT details->>'status' FROM audit_log
+              WHERE action = 'api_request' AND details->>'path' = '/api/channels/teams/webhook'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        if let Some(s) = row {
+            break s;
+        }
+        assert!(std::time::Instant::now() < deadline, "no audit row");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(status, "503");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
+    drop(pg);
+}

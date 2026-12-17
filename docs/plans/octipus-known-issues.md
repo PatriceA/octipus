@@ -718,12 +718,31 @@ Verify request-shape errors and fully native replies against `src/api/app.ts` an
 
 ## 78. Document download response differs from the Node recording
 
-**R1 source** `46-documents-native`, compare run `20261217T185926Z-998356-2848`.
+**Status** Accepted deliberate conformance deviation D-R1-1 (coordinator decision 17 Dec 2026). The known-issues gate has nothing to change in Rust.
 
-The Node route in `src/api/routes/documents.ts` returns the object from `src/utils/fs-file.ts`. The two recorded raw GET responses contain `path` and `size` despite the `text/plain` content type. The Rust route in `rust/crates/octipus-api/src/routes/documents.rs` returns the file bytes. `tests/chunk_d_native.rs` pins the downloadable bytes, and the unchanged web routes use the endpoint for images. Resolve the reference discrepancy before declaring parity. Keep the existing download regression and the committed baseline intact while investigating.
+**R1 source** `46-documents-native`. Final Rust compare `20261217T200912Z-2092838-26468`, `$.http[10]` and `$.http[11]`.
+
+The Node route in `src/api/routes/documents.ts` returns the object from `src/utils/fs-file.ts`. The two recorded raw GET responses therefore contain `path` and `size` under a `text/plain` content type, and the file itself is never sent. That is a Node bug: the unchanged web routes use this endpoint for images and downloads. The Rust route in `rust/crates/octipus-api/src/routes/documents.rs` returns the file bytes. `tests/chunk_d_native.rs::chunk_d_routes_stay_native` pins the bytes.
+
+The Node reference and the committed baseline stay unchanged, and no normalisation rule hides the difference. Node is deleted in 6ab. The deviation is listed in `docs/plans/rust-port-plan.md`, "Item #30 (R1 61804377): accepted conformance deviations".
 
 ## 79. Native recordings and the Node reference differ on audit and runtime representation
 
-**R1 sources** `44-channels-native` and `48-models-recording` through `58-health-native`, final Rust compare `20261217T200912Z-2092838-26468`.
+**Status** Accepted deliberate conformance deviations D-R1-2 and D-R1-3 (coordinator decision 17 Dec 2026). The known-issues gate has nothing to change in Rust.
 
-The unconfigured Teams callback answers 503 on both backends. Node stores 200 in its audit row for this response and Rust stores 503. Compare `src/api/middleware/audit-shadow.ts`, `src/api/routes/teams-webhook.ts` and the Rust request audit before changing the status evidence. MCP capability availability agrees after building `octipus-mcp`. The two runtimes record their actual executable paths, so the capability snapshot differs. Preserve identities, sequence numbers, availability and response statuses when designing a comparison for the runtime-specific executable. These differences remain observable through the strict compare.
+**R1 sources** `44-channels-native` to `46-documents-native` (audit) and `48-models-recording` to `58-health-native` (capabilities). Final Rust compare `20261217T200912Z-2092838-26468`.
+
+- **D-R1-2, Teams callback audit status.**
+  - The unconfigured `POST /api/channels/teams/webhook` answers 503 on both backends.
+  - Node (`src/api/routes/teams-webhook.ts`) returns a bare `Response` without `set.status`. `src/api/middleware/audit-shadow.ts` records `set.status ?? 200`, so its audit row says 200 for a 503. That is a Node bug.
+  - Rust records the status it sends (`pipeline::explicit`).
+  - Pinned by `tests/chunk_d_native.rs::unconfigured_teams_callback_audits_the_status_it_sends`.
+  - Because the audit snapshot is cumulative, the same row and the `audit_log` digest differ in recordings 44, 45 and 46.
+- **D-R1-3, MCP capability executable path.**
+  - Both backends report the `mcp` capability as available.
+  - Node records `<repo>/mcp-server/dist/index.js`. Rust records the native `octipus-mcp` executable it found, preferring the one next to its own binary and then `PATH`.
+  - Pinned by `routes::capabilities::tests::mcp_capability_records_the_native_executable_path`.
+  - Substituting Node's path into the Rust rows reproduces the baseline digest `8fd2d9533402e326` exactly, so nothing else differs.
+  - The cumulative capability digest makes recordings 48 to 58 differ.
+
+The Node reference and the committed baseline stay unchanged, and no normalisation rule hides these differences; the strict compare keeps reporting them. Node is deleted in 6ab. Both deviations are listed in `docs/plans/rust-port-plan.md`, "Item #30 (R1 61804377): accepted conformance deviations".

@@ -63,15 +63,24 @@ pub(crate) async fn http_reachable(url: &str, timeout: Duration) -> Result<Strin
     }
 }
 
+/// The `mcp` capability's executable: the native `octipus-mcp` next to this
+/// binary, else on `PATH`. Its real path is recorded, which differs from
+/// Node's `mcp-server/dist/index.js` (accepted deviation, known issue #79).
 fn native_mcp() -> Option<PathBuf> {
-    let path = std::env::var("PATH").unwrap_or_default();
-    let sibling = std::env::current_exe().ok().and_then(|exe| {
+    mcp_executable(
+        std::env::current_exe().ok().as_deref(),
+        &std::env::var("PATH").unwrap_or_default(),
+    )
+}
+
+fn mcp_executable(exe: Option<&std::path::Path>, path: &str) -> Option<PathBuf> {
+    let sibling = exe.and_then(|exe| {
         let exe = exe
             .parent()?
             .join(format!("octipus-mcp{}", std::env::consts::EXE_SUFFIX));
-        super::health_checker::resolve_executable(exe.to_str()?, &path)
+        super::health_checker::resolve_executable(exe.to_str()?, path)
     });
-    sibling.or_else(|| super::health_checker::resolve_executable("octipus-mcp", &path))
+    sibling.or_else(|| super::health_checker::resolve_executable("octipus-mcp", path))
 }
 
 /// `STATIC_PROBES[id]`.
@@ -493,5 +502,26 @@ mod tests {
                 .starts_with("Docker requires manual install.")
         );
         assert_eq!(run_installer("browser").await["ok"], json!(false));
+    }
+
+    #[test]
+    fn mcp_capability_records_the_native_executable_path() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let install = tempfile::tempdir().unwrap();
+        let on_path = tempfile::tempdir().unwrap();
+        let place = |dir: &std::path::Path| {
+            let p = dir.join("octipus-mcp");
+            std::fs::write(&p, b"").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let exe = install.path().join("octipus");
+        let path = on_path.path().to_str().unwrap();
+        assert_eq!(mcp_executable(Some(&exe), path), None);
+        let fallback = place(on_path.path());
+        assert_eq!(mcp_executable(Some(&exe), path), Some(fallback));
+        // The sibling of the running binary wins over `PATH`.
+        let sibling = place(install.path());
+        assert_eq!(mcp_executable(Some(&exe), path), Some(sibling));
     }
 }
