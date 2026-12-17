@@ -106,6 +106,11 @@ pub struct StageSpec {
     /// `readOnly`: the stage may not change files, so passing evidence still
     /// holds after it (while its snapshot could see the workspace).
     pub read_only: bool,
+    /// `runsCommands`: the stage's purpose is to execute; its worker must
+    /// hold the shell tool (`toolsetGaps`).
+    pub runs_commands: bool,
+    /// `skillIds`: skills the stage loads in full.
+    pub skill_ids: Vec<String>,
 }
 
 /// One `StageTemplate.humanFields` entry. Advisory: the answer is text either
@@ -356,6 +361,8 @@ pub struct StageRun {
     /// effect judges the stage as not declaring `runsCommands`, since the
     /// command it declares was executed for it.
     pub framework_verified: bool,
+    /// The stage's template declaration: role tools, purpose, read-only.
+    pub spec: StageSpec,
 }
 
 /// One evidence-hook visit, for [`PipelineEffects::run_evidence_hooks`].
@@ -1571,6 +1578,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
         })
         .await
+    }
+
+    /// The live walk's cancellation (`signals.get(pipelineId)`), for an
+    /// effect that waits on its behalf.
+    #[must_use]
+    pub fn cancellation(&self, pipeline_id: &str) -> Option<CancellationToken> {
+        lock(&self.controllers).get(pipeline_id).cloned()
     }
 
     /// `reconcileInterrupted`: boot sweep turning runs a dead process left
@@ -3233,6 +3247,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             keep_free_slots: usize::from(lane),
             verification_only,
             framework_verified,
+            spec: spec.clone(),
         };
         let mut recheck_corrected = false;
         // One attempt may run the worker more than once: after a recorded

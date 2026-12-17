@@ -2120,6 +2120,10 @@ pub fn start_background(state: &Arc<AppState>) {
             {
                 tracing::warn!(%err, "Could not expire approvals from the previous Rust process");
             }
+            // Node's boot `reconcileInterrupted`: runs a restart cut off.
+            if let Some(host) = startup.agents.get() {
+                host.reconcile_pipelines().await;
+            }
         });
         tokio::spawn(routes::mcp::start(Arc::clone(state)));
         tokio::spawn(routes::documents_worker::start(Arc::clone(state)));

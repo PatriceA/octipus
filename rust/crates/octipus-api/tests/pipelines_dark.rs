@@ -125,7 +125,7 @@ async fn work_plan_revision(pool: &PgPool) -> i64 {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One database: plan edits, lanes, checkpoints, stop, hand-over.
-async fn dark_pipelines_mirror_effects_and_leave_walks_to_node() {
+async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
     let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
     let app = app(&pool);
@@ -243,9 +243,8 @@ async fn dark_pipelines_mirror_effects_and_leave_walks_to_node() {
     assert_eq!(body["budget"]["pool"], json!(10_000_000));
     assert_eq!(work_plan_revision(&pool).await, 3);
 
-    // Walks stay Node's: a live run's stop and a resume that would start are
-    // handed to the (closed) upstream.
-    let (st, _) = call(
+    // A live run's stop is answered here.
+    let (st, body) = call(
         &app,
         "POST",
         &format!("/api/pipelines/{RUNNING}/stop"),
@@ -253,16 +252,7 @@ async fn dark_pipelines_mirror_effects_and_leave_walks_to_node() {
         None,
     )
     .await;
-    assert_eq!(st, StatusCode::BAD_GATEWAY);
-    let (st, _) = call(
-        &app,
-        "POST",
-        &format!("{p}/resume"),
-        "alice",
-        Some(json!({})),
-    )
-    .await;
-    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    assert_eq!((st, body), (StatusCode::OK, json!({ "stopped": true })));
     // Refusals before that point are answered here.
     let (st, body) = call(
         &app,

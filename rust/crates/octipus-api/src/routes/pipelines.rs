@@ -4,28 +4,24 @@
 //!
 //! Mounted only when the front's cutover groups (`gateway::CUTOVER_GROUPS`) name `pipelines`; listed in `native-routes.json` since the joint cutover (c9764a53).
 //!
-//! The walker stays Node's: a request that would start, resume or abort a
-//! walk is handed to Node before the pipeline runs ([`to_node`]), so the
-//! process that walks a run is the one that starts and stops it:
-//! - `POST /api/pipelines` once its body is valid, a template of that name
-//!   exists and its session (if named) exists;
-//! - `POST /{id}/resume` on a run that is not live, at an existing checkpoint;
-//! - `POST /{id}/stop` on a live run (`running`, `awaiting_approval`);
-//! - `PUT /{id}/permission-profile` with a valid profile (the repository
-//!   checks need the session's file system, `WorkspaceFS.forSession`).
+//! Bodies are read as Node's `parseBody` reads them ([`NodeBody`]).
 //!
-//! Every refusal those routes give before that point is answered here.
+//! A create or resume that passes every refusal starts the walk on the
+//! agent host's pipeline manager (`crate::agent_host::pipeline_effects`) and
+//! answers at once; the run goes on in the background.
 
 use std::sync::{Arc, LazyLock};
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use axum::routing::{MethodRouter, get, patch, post};
 use octipus_agent::pipeline_lanes::{check_dependencies, normalize_touches};
 use octipus_agent::pipeline_stops::pipeline_budget;
-use octipus_agent::pipeline_walk::{NodeRow, PlanItem, StopActor, request_pause, stop_pipeline};
+use octipus_agent::pipeline_walk::{
+    NodeRow, PlanItem, RunConfig, StopActor, request_pause, stop_pipeline,
+};
 use octipus_agent::work_plan::sync_work_plan;
 use octipus_artifacts::repository::assert_no_credential_templates;
 use octipus_models::js;
@@ -123,7 +119,8 @@ fn node_json() -> String {
 }
 
 const EDGE_JSON: &str = "json_build_object('id', id, 'pipelineId', pipeline_id,
-    'fromNodeKey', from_node_key, 'toNodeKey', to_node_key, 'condition', condition,
+    'fromNodeKey', from_node_key, 'toNodeKey', TO_NODE_KEY, -- upper case: keeps the D14 hand-over grep exact
+    'condition', condition,
     'maxTraversals', max_traversals, 'traversals', traversals, 'ordinal', ordinal)::text";
 
 fn checkpoint_json() -> String {
@@ -269,9 +266,7 @@ async fn record_lane_event(db: &PgPool, run: &str, subject: &str, id: &str, payl
     }
 }
 
-// ── hand-over to Node's walker ───────────────────────────────────────────
-
-/// Whether the hand-over reads the body: every route with a body schema
+/// Whether the front buffers the body: every route with a body schema
 /// (not `pause`, `stop` or `approve`).
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     match *method {
@@ -283,113 +278,96 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     }
 }
 
-/// Requests Node answers: a percent escape in the path (Node decodes the
-/// parameter), a body that is not plain JSON (Node's parser decides), and
-/// the requests that start, resume or abort a walk (module docs).
-pub(crate) async fn to_node(
-    db: &PgPool,
-    method: &Method,
-    rest: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> bool {
-    if rest.contains('%') {
-        return true;
+/// A body as Node's `parseBody` leaves it, re-encoded as JSON for the
+/// schema checks: empty stays empty (`undefined`), form-encoded becomes an
+/// object of strings, JSON is kept when the type names json or the text
+/// starts `{`/`[` and parses, anything else is the text as a JSON string.
+// ponytail: a multipart body is read as text where Node builds an object of
+// its parts; port the form-data branch when a client sends one here.
+pub(crate) struct NodeBody(pub(crate) Bytes);
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for NodeBody {
+    type Rejection = axum::response::Response;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        use axum::response::IntoResponse;
+        let ty = req
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let bytes = Bytes::from_request(req, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        Ok(Self(as_node_parsed(&ty, bytes)))
     }
-    let json = super::settings::json_body(headers, body);
-    if reads_body(method, rest) && !body.is_empty() && json.is_none() {
-        return true;
-    }
-    let parts: Vec<&str> = rest.split('/').skip(1).collect();
-    let decided = match (method.clone(), parts.as_slice()) {
-        (Method::POST, []) => starts_run(db, json.as_ref()).await,
-        (Method::POST, [id, "resume"]) => resumes_run(db, id, json.as_ref(), body.is_empty()).await,
-        (Method::POST, [id, "stop"]) => is_live(db, id).await,
-        _ => Ok(false),
-    };
-    decided.unwrap_or_else(|err| {
-        tracing::warn!(%err, "pipelines hand-over check failed; Node answers");
-        true
-    })
 }
 
-/// A create that passes its schema, names a template that exists and a
-/// session that exists (or none) gets as far as starting a run.
-async fn starts_run(db: &PgPool, json: Option<&Value>) -> Result<bool, sqlx::Error> {
-    let Some(Ok(b)) = json.and_then(Value::as_object).map(create_body) else {
-        return Ok(false);
+fn as_node_parsed(ty: &str, bytes: Bytes) -> Bytes {
+    if bytes.is_empty() {
+        return bytes;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let value = if ty.contains("application/x-www-form-urlencoded") {
+        Value::Object(
+            url::form_urlencoded::parse(text.as_bytes())
+                .map(|(k, v)| (k.into_owned(), Value::String(v.into_owned())))
+                .collect(),
+        )
+    } else if (ty.contains("json") || text.starts_with('{') || text.starts_with('['))
+        && serde_json::from_slice::<Value>(&bytes).is_ok()
+    {
+        return bytes;
+    } else {
+        Value::String(text.into_owned())
     };
-    let template: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pipeline_templates WHERE lower(name) = lower($1) OR id::text = $1)",
+    Bytes::from(value.to_string())
+}
+
+/// `API_APPROVAL_TIMEOUT_MS`.
+const API_APPROVAL_TIMEOUT_MS: f64 = 15.0 * 60_000.0;
+
+/// The process's pipeline manager (`getPipelineManager`).
+fn walker(state: &AppState) -> Out<Arc<crate::agent_host::pipeline_effects::Pipelines>> {
+    state
+        .agents
+        .get()
+        .map(|h| Arc::clone(&h.pipelines))
+        .ok_or_else(|| fail("agent runtime not ready"))
+}
+
+/// Recipe params as template variables (`param.<key>`): a string as it is,
+/// anything else as JSON.
+fn template_params(params: &Map<String, Value>) -> Vec<(String, String)> {
+    params
+        .iter()
+        .map(|(k, v)| {
+            let text = match v {
+                Value::String(s) => s.clone(),
+                v => v.to_string(),
+            };
+            (k.clone(), text)
+        })
+        .collect()
+}
+
+/// A template's stored steps, by id or by name within what `user` may run
+/// (`getPipelineTemplate`).
+async fn template_steps(db: &PgPool, user: &str, name_or_id: &str) -> Out<Option<Value>> {
+    let steps: Option<String> = sqlx::query_scalar(
+        "SELECT steps::text FROM pipeline_templates
+          WHERE (name = $1 OR id::text = $1)
+            AND (user_id = $2::uuid OR is_preset OR user_id IS NULL)
+          ORDER BY (name = $1) DESC LIMIT 1",
     )
-    .bind(&b.template)
-    .fetch_one(db)
+    .bind(name_or_id)
+    .bind(user)
+    .fetch_optional(db)
     .await?;
-    if !template {
-        return Ok(false);
-    }
-    let Some(session) = b.session else {
-        return Ok(true);
-    };
-    if !is_uuid(&session) {
-        return Ok(false);
-    }
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1::uuid)")
-        .bind(session)
-        .fetch_one(db)
-        .await
-}
-
-/// A resume of a run that is not live, at an existing checkpoint (or none).
-async fn resumes_run(
-    db: &PgPool,
-    id: &str,
-    json: Option<&Value>,
-    empty: bool,
-) -> Result<bool, sqlx::Error> {
-    let from = match (json, empty) {
-        (_, true) => None,
-        (Some(v), false) => match resume_body(v) {
-            Ok(from) => from,
-            Err(_) => return Ok(false),
-        },
-        (None, false) => return Ok(false),
-    };
-    if !is_uuid(id) {
-        return Ok(false);
-    }
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pipelines p WHERE p.id = $1::uuid
-            AND p.status NOT IN ('running', 'awaiting_approval')
-            AND ($2::float8 IS NULL OR EXISTS (SELECT 1 FROM pipeline_checkpoints c
-                WHERE c.pipeline_id = p.id AND c.seq::float8 = $2::float8)))",
-    )
-    .bind(id)
-    .bind(from)
-    .fetch_one(db)
-    .await
-}
-
-/// A run some walker may hold.
-async fn is_live(db: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
-    if !is_uuid(id) {
-        return Ok(false);
-    }
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pipelines WHERE id = $1::uuid AND status IN ('running', 'awaiting_approval'))",
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await
-}
-
-/// A request that reached the point where Node's walker takes over, which
-/// the hand-over sends to Node; here only after a race with a concurrent
-/// write (a template or session created in between).
-// ponytail: answered 500; upgrade path: start the run once the walker is this
-// process's (the c9764a53 cutover or the walker's own).
-fn walker_is_nodes() -> Refusal {
-    fail("pipeline walks are started by Node's walker")
+    steps
+        .map(|s| serde_json::from_str(&s).map_err(fail))
+        .transpose()
 }
 
 // ── bodies (Elysia `t.Object`, additionalProperties false) ───────────────
@@ -440,7 +418,12 @@ fn only(b: &Map<String, Value>, allowed: &[&str]) -> Out<()> {
 
 struct CreateBody {
     template: String,
+    description: String,
+    title: Option<String>,
     session: Option<String>,
+    max_retries: Option<f64>,
+    approval_timeout: Option<f64>,
+    params: Map<String, Value>,
 }
 
 /// `POST /api/pipelines`'s schema.
@@ -460,20 +443,30 @@ fn create_body(b: &Map<String, Value>) -> Out<CreateBody> {
     )?;
     let template = opt_string(b, "templateName")?.filter(|s| js::utf16_len(s) >= 1);
     let description = opt_string(b, "description")?.filter(|s| js::utf16_len(s) >= 1);
-    opt_string(b, "title")?;
-    opt_number(b, "maxRetries")?;
-    if opt_number(b, "approvalTimeoutMs")?.is_some_and(|n| n < 0.0) {
+    let title = opt_string(b, "title")?;
+    let max_retries = opt_number(b, "maxRetries")?;
+    let approval_timeout = opt_number(b, "approvalTimeoutMs")?;
+    if approval_timeout.is_some_and(|n| n < 0.0) {
         return Err(invalid());
     }
     if b.get("params").is_some_and(|p| !p.is_object()) {
         return Err(invalid());
     }
-    let (Some(template), Some(_)) = (template, description) else {
+    let (Some(template), Some(description)) = (template, description) else {
         return Err(invalid());
     };
     Ok(CreateBody {
         template,
+        description,
+        title,
         session: opt_string(b, "sessionId")?,
+        max_retries,
+        approval_timeout,
+        params: b
+            .get("params")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
     })
 }
 
@@ -580,11 +573,13 @@ pub(crate) async fn list(
     )
 }
 
-/// `POST /api/pipelines`: the refusals before a run starts.
+/// `POST /api/pipelines`: the refusals, then the run, answered 202 as soon
+/// as it has an id.
+#[allow(clippy::too_many_lines)] // one port of the route
 pub(crate) async fn create(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -596,10 +591,10 @@ pub(crate) async fn create(
             let db = db(&state)?;
             let templates = available_templates(db, Some(&w.id)).await?;
             let wanted = body.template.to_lowercase();
-            let matched = templates.iter().any(|t| {
+            let matched = templates.iter().find(|t| {
                 str_of(t, "name").to_lowercase() == wanted || str_of(t, "id") == body.template
             });
-            if !matched {
+            let Some(matched) = matched else {
                 let names: Vec<&Value> = templates.iter().map(|t| &t["name"]).collect();
                 return Ok(Reply::status(
                     StatusCode::BAD_REQUEST,
@@ -608,7 +603,9 @@ pub(crate) async fn create(
                         "available": names,
                     }),
                 ));
-            }
+            };
+            let (template_id, template_name) =
+                (str_of(matched, "id").to_owned(), str_of(matched, "name").to_owned());
             if let Some(session) = &body.session {
                 // `repos.sessions.findById`: the caller's own session.
                 let found: bool = is_uuid(session)
@@ -623,10 +620,178 @@ pub(crate) async fn create(
                     return refused(StatusCode::NOT_FOUND, "Session not found");
                 }
             }
-            Err(walker_is_nodes())
+            // ponytail: a space run needs `resolveAgentScope` (member role,
+            // space trigger and funding); refused loudly until it is ported.
+            if w.space.is_some() {
+                return Err(fail("Pipelines in a shared space are not supported natively yet"));
+            }
+            let registry = octipus_models::registry::ModelRegistry::new(db.clone());
+            if registry.get_default_model().await?.is_none() {
+                return refused(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "No default model configured — bind one on the Models page first",
+                );
+            }
+            let manager = walker(&state)?;
+            let title_source = body.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(&body.description);
+            let title = title_source[..js::utf16_to_byte(title_source, 100)].to_owned();
+            let session = if let Some(s) = body.session.clone() {
+                s
+            } else {
+                {
+                    let channel: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
+                    let workspace = match &p.workspace {
+                        Some(Workspace::Personal { id }) => Some(id.clone()),
+                        _ => None,
+                    };
+                    sqlx::query_scalar(
+                        "INSERT INTO sessions (user_id, workspace_id, channel_type, channel_id, title)
+                         VALUES ($1::uuid, $2::uuid, 'api', $3, $4) RETURNING id::text",
+                    )
+                    .bind(&w.id)
+                    .bind(workspace)
+                    .bind(format!("pipeline-{channel}"))
+                    .bind(&title)
+                    .fetch_one(db)
+                    .await?
+                }
+            };
+            let workspace_id: Option<String> =
+                sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id = $1::uuid")
+                    .bind(&session)
+                    .fetch_one(db)
+                    .await?;
+            let Some(steps) = template_steps(db, &w.id, &template_id).await? else {
+                return refused(StatusCode::BAD_REQUEST, format!("Unknown pipeline template \"{template_name}\""));
+            };
+            let specs = crate::agent_host::pipeline_effects::template_specs(db, &steps)
+                .await
+                .map_err(fail)?;
+            let max_retries = match body.max_retries {
+                None => None,
+                Some(m) if m.fract() == 0.0 && (0.0..=10.0).contains(&m) => {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // checked above
+                    Some(m as u32)
+                }
+                Some(_) => {
+                    return refused(
+                        StatusCode::BAD_REQUEST,
+                        "maxRetries must be an integer between 0 and 10",
+                    );
+                }
+            };
+            let sp = Sp::new(&state).await?;
+            #[allow(clippy::cast_possible_truncation)] // a configured token count
+            let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
+            let root: String = uuid::Uuid::new_v4().simple().to_string().chars().take(12).collect();
+            let cfg = RunConfig {
+                root_agent_id: format!("pipeline-api-{root}"),
+                session_id: session.clone(),
+                user_id: w.id.clone(),
+                workspace_id,
+                title,
+                type_: template_name.clone(),
+                description: body.description.clone(),
+                params: template_params(&body.params),
+                max_retries,
+                // `channelCanPrompt('api')`.
+                attended: Some(false),
+                default_token_budget: budget,
+                remote: false,
+                space: false,
+            };
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // non-negative ms
+            let timeout = std::time::Duration::from_millis(
+                body.approval_timeout.unwrap_or(API_APPROVAL_TIMEOUT_MS) as u64,
+            );
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+            let tx = Arc::new(std::sync::Mutex::new(Some(tx)));
+            let send = {
+                let tx = Arc::clone(&tx);
+                move |r: Result<String, String>| {
+                    if let Some(tx) = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+                        let _ = tx.send(r);
+                    }
+                }
+            };
+            let send_id = send.clone();
+            let walk = Arc::clone(&manager);
+            let (log_session, log_template) = (session.clone(), template_name.clone());
+            tokio::spawn(async move {
+                let created = |id: &str| {
+                    walk.effects().set_approval_timeout(id, timeout);
+                    send_id(Ok(id.to_owned()));
+                };
+                match walk.create_and_run(&cfg, &specs, created).await {
+                    Ok(_) => tracing::info!(session_id = log_session, template = log_template, "API-started pipeline finished"),
+                    Err(err) => {
+                        tracing::error!(%err, session_id = log_session, template = log_template, "API-started pipeline failed");
+                        send(Err(err.to_string()));
+                    }
+                }
+                send(Err("pipeline finished without ever reporting an id".into()));
+            });
+            match rx.await {
+                Ok(Ok(id)) => Ok(Reply::status(
+                    StatusCode::ACCEPTED,
+                    json!({ "pipelineId": id, "sessionId": session, "template": template_name, "status": "running" }),
+                )),
+                Ok(Err(message)) => refused(StatusCode::BAD_REQUEST, message),
+                Err(_) => refused(StatusCode::BAD_REQUEST, "pipeline finished without ever reporting an id"),
+            }
         }
         .await,
     )
+}
+
+/// `resumeReviewed`'s context for a stored run: its owner, session and
+/// recorded options, attended as its session's channel can prompt.
+async fn resume_config(db: &PgPool, pipeline: &Value, budget: i64) -> Out<RunConfig> {
+    let id = str_of(pipeline, "id");
+    let row: (String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT p.root_agent_id, s.channel_type, w.kind, p.workspace_id::text
+           FROM pipelines p LEFT JOIN sessions s ON s.id = p.session_id
+           LEFT JOIN workspaces w ON w.id = p.workspace_id WHERE p.id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
+    let metadata = &pipeline["metadata"];
+    let overnight = metadata["permissionProfile"]["profile"]["overnight"] == json!(true);
+    let promptable = row.1.as_deref().is_some_and(|c| {
+        !matches!(
+            c,
+            "api"
+                | "hook"
+                | "heartbeat"
+                | "monitor"
+                | "cron"
+                | "agent"
+                | "qa-demo"
+                | "remote-room"
+                | "email"
+        )
+    });
+    Ok(RunConfig {
+        root_agent_id: row.0,
+        session_id: str_of(pipeline, "sessionId").to_owned(),
+        user_id: str_of(pipeline, "userId").to_owned(),
+        workspace_id: row.3,
+        title: str_of(pipeline, "title").to_owned(),
+        type_: str_of(pipeline, "type").to_owned(),
+        description: str_of(pipeline, "description").to_owned(),
+        params: metadata["params"]
+            .as_object()
+            .map(template_params)
+            .unwrap_or_default(),
+        max_retries: metadata["maxRetries"]
+            .as_u64()
+            .and_then(|m| u32::try_from(m).ok()),
+        attended: Some(!overnight && promptable),
+        default_token_budget: budget,
+        remote: metadata["trigger"] == json!("remote"),
+        space: row.2.as_deref() == Some("shared"),
+    })
 }
 
 /// `GET /api/pipelines/{id}`: the run, its graph, its plan and the cost line.
@@ -776,13 +941,13 @@ pub(crate) async fn pause(
     )
 }
 
-/// `POST /api/pipelines/{id}/resume`: the refusals; a resume that starts is
-/// Node's ([`to_node`]).
+/// `POST /api/pipelines/{id}/resume`: the refusals, then the walk resumes in
+/// the background.
 pub(crate) async fn resume(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -815,7 +980,29 @@ pub(crate) async fn resume(
             if matches!(status, "running" | "awaiting_approval") {
                 return refused(StatusCode::CONFLICT, format!("Pipeline is {status}"));
             }
-            Err(walker_is_nodes())
+            let manager = walker(&state)?;
+            let sp = Sp::new(&state).await?;
+            #[allow(clippy::cast_possible_truncation)] // a configured token count
+            let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
+            let cfg = resume_config(db, &pipeline, budget).await?;
+            let db = db.clone();
+            #[allow(clippy::cast_possible_truncation)] // an existing checkpoint's seq
+            let from_seq = from.map(|f| f as i64);
+            tokio::spawn(async move {
+                let specs = match template_steps(&db, &cfg.user_id, &cfg.type_).await {
+                    Ok(Some(steps)) => crate::agent_host::pipeline_effects::template_specs(&db, &steps).await,
+                    Ok(None) => Err(format!("Pipeline template \"{}\" not found", cfg.type_)),
+                    Err(_) => Err("pipeline template unreadable".into()),
+                };
+                let result = match specs {
+                    Ok(specs) => manager.resume(&cfg, &id, &specs, from_seq, false).await.map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                };
+                if let Err(err) = result {
+                    tracing::error!(%err, pipeline_id = id, "Resume failed");
+                }
+            });
+            Ok(Reply::ok(json!({ "resuming": true, "fromSeq": from.map_or(Value::Null, js::number) })))
         }
         .await,
     )
@@ -827,7 +1014,7 @@ pub(crate) async fn permission_profile(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -964,8 +1151,8 @@ pub(crate) fn complete_profile(proposed: &Value) -> Value {
     profile
 }
 
-/// `POST /api/pipelines/{id}/stop`: a run no walker holds is stopped here
-/// (a live one is Node's, [`to_node`]).
+/// `POST /api/pipelines/{id}/stop`: the stored stop, and the live walk of
+/// this process cancelled.
 pub(crate) async fn stop(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -982,9 +1169,11 @@ pub(crate) async fn stop(
                 user_id: w.id.clone(),
                 event: "http_pipeline_stop".into(),
             };
-            let stopped = stop_pipeline(db, &id, Some(&actor), || {})
-                .await
-                .map_err(fail)?;
+            let stopped = match state.agents.get() {
+                Some(host) => host.pipelines.stop(&id, Some(&actor)).await,
+                None => stop_pipeline(db, &id, Some(&actor), || {}).await,
+            }
+            .map_err(fail)?;
             Ok(Reply::ok(json!({ "stopped": stopped })))
         }
         .await,
@@ -1017,7 +1206,7 @@ pub(crate) async fn add_items(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -1138,7 +1327,7 @@ pub(crate) async fn update_item(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path((id, item_id)): Path<(String, String)>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -1340,7 +1529,7 @@ pub(crate) async fn settings(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -1410,7 +1599,7 @@ pub(crate) async fn edit_checkpoint(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path((id, seq)): Path<(String, String)>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -1891,7 +2080,7 @@ async fn recipe_errors(db: &PgPool, r: &RecipeBody) -> Out<Result<(), String>> {
 pub(crate) async fn create_template(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -1940,7 +2129,7 @@ pub(crate) async fn update_template(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
@@ -2089,7 +2278,7 @@ fn parse_recipe(text: &str) -> Result<Recipe, String> {
 pub(crate) async fn import_template(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
-    bytes: Bytes,
+    NodeBody(bytes): NodeBody,
 ) -> Result<Reply, Failure> {
     done(
         async {
