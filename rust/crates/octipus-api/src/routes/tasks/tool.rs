@@ -1634,6 +1634,86 @@ fn column(key: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// `tasks` columns in schema order, with the `data` key each takes.
+const INSERT_COLUMNS: [(&str, &str); 27] = [
+    ("id", ""),
+    ("user_id", "userId"),
+    ("workspace_id", "workspaceId"),
+    ("title", "title"),
+    ("notes", "notes"),
+    ("status", "status"),
+    ("priority", "priority"),
+    ("category", "category"),
+    ("parent_id", "parentId"),
+    ("blocked_by", "blockedBy"),
+    ("estimate", "estimate"),
+    ("assignee_kind", "assigneeKind"),
+    ("assignee_ref", "assigneeRef"),
+    ("checked_out_by", "checkedOutBy"),
+    ("checked_out_at", "checkedOutAt"),
+    ("checkout_run_id", "checkoutRunId"),
+    ("due_at", "dueAt"),
+    ("remind_at", "remindAt"),
+    ("reminded_at", "remindedAt"),
+    ("completed_at", "completedAt"),
+    ("sort_order", ""),
+    ("repeat", "repeat"),
+    ("repeat_next_id", ""),
+    ("source", "source"),
+    ("source_ref", "sourceRef"),
+    ("created_at", ""),
+    ("updated_at", ""),
+];
+
+/// Drizzle's `DrizzleQueryError` text for `TaskRepo.create`'s insert, which
+/// Node's route answers as its 400 (a NUL in a text field, for one).
+/// ponytail: a date param prints as its ISO string, Node's as `String(Date)`;
+/// exact when no date is set, which is the NUL case the baseline records.
+fn drizzle_insert(user: &str, ws: Option<&str>, data: &Map<String, Value>) -> String {
+    let param = |v: &Value| match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Array(a) => format!(
+            "{{{}}}",
+            a.iter()
+                .map(|e| format!(
+                    "\"{}\"",
+                    js_string(e).replace('\\', "\\\\").replace('"', "\\\"")
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Value::Object(_) => v.to_string(),
+        other => other.to_string(),
+    };
+    let (mut values, mut params) = (Vec::new(), Vec::new());
+    for (_, key) in INSERT_COLUMNS {
+        let value = match key {
+            "userId" => Some(Value::from(user)),
+            "workspaceId" => Some(ws.map_or(Value::Null, Value::from)),
+            "" => None,
+            k => data.get(k).cloned(),
+        };
+        match value {
+            Some(v) => {
+                params.push(param(&v));
+                values.push(format!("${}", params.len()));
+            }
+            None => values.push("default".into()),
+        }
+    }
+    let cols = INSERT_COLUMNS
+        .iter()
+        .map(|(c, _)| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Failed query: insert into \"tasks\" ({cols}) values ({}) returning {cols}\nparams: {}",
+        values.join(", "),
+        params.join(",")
+    )
+}
+
 /// `taskLeaseFree(actor)` with the actor as `$n`.
 fn lease_free(n: u8) -> String {
     format!(
@@ -1755,7 +1835,7 @@ impl Scope<'_> {
         .await?;
         let (cols, exprs): (Vec<&str>, Vec<&str>) = data.keys().filter_map(|k| column(k)).unzip();
         let sep = if cols.is_empty() { "" } else { ", " };
-        let text: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        let text: Result<String, _> = sqlx::query_scalar(AssertSqlSafe(format!(
             "INSERT INTO tasks AS t (user_id, workspace_id{sep}{})
              SELECT $1::uuid, $2::uuid{sep}{} FROM (SELECT $3::jsonb AS p) v
              RETURNING {ROW_JSON}",
@@ -1764,9 +1844,15 @@ impl Scope<'_> {
         )))
         .bind(self.user)
         .bind(self.ws)
-        .bind(Value::Object(data).to_string())
+        .bind(Value::Object(data.clone()).to_string())
         .fetch_one(self.db)
-        .await?;
+        .await;
+        let text = match text {
+            Err(sqlx::Error::Database(_)) if self.space.is_none() => {
+                return Err(Fail::Msg(drizzle_insert(self.user, self.ws, &data)));
+            }
+            other => other?,
+        };
         let row = rows(&[text])?
             .pop()
             .ok_or_else(|| Fail::Db("insert returned no row".into()))?;
@@ -3450,6 +3536,20 @@ async fn add_task_comment(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolCo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn insert_failure_reads_as_drizzle() {
+        let baseline: Value = serde_json::from_str(include_str!(
+            "../../../../../../conformance/baseline/35-tasks-native.json"
+        ))
+        .unwrap();
+        let want = baseline["http"][119]["response"]["error"].as_str().unwrap();
+        let data = json!({ "title": "a\u{0}b", "notes": null, "priority": 0, "category": null,
+            "repeat": null, "dueAt": null, "remindAt": null, "estimate": null, "parentId": null,
+            "blockedBy": [], "source": "user" });
+        let got = drizzle_insert("<uuid:5>", Some("<uuid:6>"), data.as_object().unwrap());
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn completion_timestamp_survives_repeated_completion_and_clears_on_reopen() {
