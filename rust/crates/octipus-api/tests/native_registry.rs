@@ -232,10 +232,8 @@ async fn unregistered_backend_path_is_proxied() {
 
 #[tokio::test]
 async fn undeclared_method_on_native_path_is_proxied() {
-    // Consistency the other way round: a native path serves natively only the
-    // declared methods; every other method still belongs to Node, so Rust must
-    // proxy it instead of answering 405 itself. Plugin paths are the exception:
-    // no Node behind them (D14), so every method there is answered natively.
+    // Registered plugin, health and metrics paths serve every method in Rust
+    // (D14). Other groups still proxy undeclared methods to Node.
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let app = router(Arc::new(state));
     let table = native_route_table();
@@ -258,11 +256,10 @@ async fn undeclared_method_on_native_path_is_proxied() {
                 .await
                 .unwrap();
             let plugin = matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host"));
-            // Health and metrics answer HEAD like Hono: their GET, natively.
-            let head_native = method == "HEAD"
-                && r.group
-                    .is_some_and(|g| g == "metrics" || g.starts_with("health:"));
-            let expected = if plugin || head_native {
+            let health_or_metrics = r
+                .group
+                .is_some_and(|g| g == "metrics" || g.starts_with("health:"));
+            let expected = if plugin || health_or_metrics {
                 None // no `Proxied`/`Static` mark: answered by a native route
             } else {
                 Some(&RouteKind::Proxied)

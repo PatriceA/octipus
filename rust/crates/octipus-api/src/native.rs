@@ -308,6 +308,21 @@ mod tests {
     use octipus_core::Secret;
     use tower::ServiceExt;
 
+    #[test]
+    fn app_exposition_keeps_probe_values_and_family_boundaries() {
+        let body = app_exposition(Duration::from_millis(1250), 0, 1);
+        let families: Vec<_> = body.trim_end_matches('\n').split("\n\n").collect();
+        assert_eq!(families.len(), 19);
+        assert!(families[2].ends_with("\noctipus_process_uptime_seconds 1.25"));
+        assert!(families[6].ends_with("\noctipus_db_up 0"));
+        assert!(families[7].ends_with("\noctipus_storage_up 1"));
+        assert!(
+            families[11].ends_with("\n# TYPE octipus_tool_execution_duration_seconds histogram")
+        );
+        assert_eq!(families[11].lines().count(), 2);
+        assert!(body.ends_with("# TYPE octipus_channel_messages_total counter\n"));
+    }
+
     fn app(token: Option<&str>, upstream: &str) -> Router {
         let state =
             AppState::new(token.map(Secret::new), &upstream.parse().unwrap(), None).unwrap();

@@ -408,6 +408,39 @@ async fn head_and_dataless_front_stay_native() {
     );
 }
 
+#[tokio::test]
+async fn unsupported_health_and_metrics_methods_stay_native() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed_session(&pool, ADMIN, ADMIN_TOKEN, true).await;
+    let app = health_app(pool);
+    for path in [
+        "/api/health/live",
+        "/api/health/channels/",
+        "/api/metrics",
+        "/api/metrics/",
+    ] {
+        let response = send(&app, "POST", path, Some(ADMIN_TOKEN)).await;
+        assert_eq!(
+            response.extensions().get::<octipus_api::RouteKind>(),
+            None,
+            "POST {path} reached Node"
+        );
+        assert_eq!(
+            json_of(response).await,
+            (StatusCode::NOT_FOUND, json!({"error": "Not found"})),
+            "POST {path}"
+        );
+        let preflight = send(&app, "OPTIONS", path, None).await;
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT, "OPTIONS {path}");
+        assert_eq!(
+            preflight.headers()[header::ACCESS_CONTROL_ALLOW_METHODS],
+            "GET,POST,PUT,PATCH,DELETE,OPTIONS"
+        );
+        assert_eq!(preflight.extensions().get::<octipus_api::RouteKind>(), None);
+    }
+    drop(pg);
+}
+
 async fn send(app: &Router, method: &str, path: &str, token: Option<&str>) -> Response {
     let mut req = Request::builder().method(method).uri(path);
     if let Some(token) = token {

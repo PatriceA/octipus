@@ -560,8 +560,7 @@ async fn before(
         return Ok(Flow::Delegate(req));
     }
     // The CORS preflight (api/http/cors.ts): Node's first before-hook, so it
-    // answers ahead of module-off, rate limit and the auth guard. Only routes
-    // without a Node fallback (the plugin groups) reach here with OPTIONS.
+    // answers ahead of module-off, rate limit and the auth guard.
     if facts.method == Method::OPTIONS {
         let requested = client_ip::header(&facts.headers, "access-control-request-headers");
         extra.extend([

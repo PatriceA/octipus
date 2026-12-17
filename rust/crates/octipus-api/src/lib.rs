@@ -1784,8 +1784,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             .head(proxy_fallback);
         dark = dark.route(path, handler);
     }
-    // Node's answer for a method or path no plugin route takes: its request
-    // pipeline (preflight, guards), then `404 {"error":"Not found"}`.
+    // Run unmatched native requests through the request pipeline, including
+    // preflight and guards, before returning the same 404 as Node.
     let miss = axum::routing::any(|| async {
         pipeline::json_response(
             axum::http::StatusCode::NOT_FOUND,
@@ -1846,17 +1846,18 @@ pub fn router(state: Arc<AppState>) -> Router {
             let miss = miss.clone();
             move |state: State<Arc<AppState>>, req: Request| async move {
                 if is_plugin_path(req.uri().path()) {
-                    return plugin_miss(miss, req).await;
+                    return native_miss(miss, req).await;
                 }
                 fallback(state, req).await
             }
         })
-        // A native path still proxies its undeclared methods: Node owns them.
-        // Plugin paths have no Node behind them (D14).
+        // Keep method misses on registered health, metrics and plugin paths
+        // in Rust (D14).
         .method_not_allowed_fallback(
             move |state: State<Arc<AppState>>, req: Request| async move {
-                if is_plugin_path(req.uri().path()) {
-                    return plugin_miss(miss, req).await;
+                let path = req.uri().path();
+                if is_plugin_path(path) || routes::health::node_free(path) {
+                    return native_miss(miss, req).await;
                 }
                 proxy_fallback(state, req).await
             },
@@ -2404,8 +2405,7 @@ fn is_plugin_path(path: &str) -> bool {
     })
 }
 
-/// A plugin path no plugin route takes for this method: answered natively.
-async fn plugin_miss(miss: MethodRouter, req: Request) -> Response {
+async fn native_miss(miss: MethodRouter, req: Request) -> Response {
     match tower::ServiceExt::oneshot(miss, req).await {
         Ok(res) => res,
         Err(never) => match never {},
