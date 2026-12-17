@@ -280,5 +280,43 @@ async fn native_peer_join_subscribe_post_and_leave() {
     .await
     .unwrap();
     assert_eq!(audit, 1);
+    assert_identity_access(&host_db).await;
+    assert_identity_access(&visitor_db).await;
     drop((visitor, host, visitor_pg, host_pg));
+}
+
+async fn assert_identity_access(db: &PgPool) {
+    let (id, accesses, accessed): (String, String, bool) = sqlx::query_as(
+        "SELECT id::text, access_count, last_accessed_at IS NOT NULL
+         FROM vault WHERE user_id = 'system' AND name = 'federation.identity'",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(accesses, "1");
+    assert!(accessed);
+
+    let actions: Vec<(String, String)> = sqlx::query_as(
+        "SELECT action::text, details::text FROM audit_log
+         WHERE user_id = 'system' AND resource_type = 'credential' AND resource_id = $1
+         ORDER BY action::text",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let actions: Vec<_> = actions
+        .into_iter()
+        .map(|(action, details)| (action, serde_json::from_str::<Value>(&details).unwrap()))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("credential_accessed".to_owned(), json!({})),
+            (
+                "credential_created".to_owned(),
+                json!({"name":"federation.identity","credentialType":"certificate","scope":"system"}),
+            ),
+        ]
+    );
 }

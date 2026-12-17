@@ -94,8 +94,8 @@ pub(crate) struct Visitor {
     departure_retains: Mutex<HashMap<String, Box<dyn FnOnce() + Send>>>,
 }
 
-/// The vault columns `decryptRow` needs.
-type IdentityRow = (String, String, Option<String>, String, String, String, i32);
+/// The stored system identity and its vault access counter.
+type IdentityRow = (String, String, String, String, i32, Option<String>);
 
 /// The fingerprint this install includes in federated invite links.
 pub(crate) async fn instance_id(state: &Arc<AppState>) -> Result<String, String> {
@@ -148,11 +148,7 @@ impl PoolHost for Host {
         async { self.settings().await.is_some_and(|s| visits(&s)) }.boxed()
     }
 
-    /// The identity Node created (`getInstanceIdentity`), read once.
-    ///
-    /// Read without `readEntry`'s access count and `credential_accessed`
-    /// audit row: Node counts its own one read per start; a second process
-    /// reading the same key is not a second access of the install's.
+    /// Load or create the identity once per process, recording the vault access.
     fn identity(&self) -> BoxFuture<'_, Result<Arc<Identity>, String>> {
         async {
             self.identity
@@ -164,21 +160,37 @@ impl PoolHost for Host {
                     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('vault:system:federation.identity'))")
                         .execute(&mut *tx).await.map_err(|err| err.to_string())?;
                     let row: Option<IdentityRow> = sqlx::query_as(
-                        "SELECT scope::text, user_id, workspace_id::text, encrypted_value,
-                                encryption_iv, encryption_auth_tag, key_version
+                        "SELECT id::text, encrypted_value, encryption_iv, encryption_auth_tag,
+                                key_version, access_count
                          FROM vault WHERE name = 'federation.identity' AND user_id = 'system'
                            AND scope = 'system' AND is_active LIMIT 1",
                     )
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(|e| e.to_string())?;
-                    let Some((scope, user, ws, value, iv, tag, version)) = row else {
+                    let key_row = octipus_security::vault::VaultKeyRow {
+                        scope: "system",
+                        user_id: "system",
+                        workspace_id: None,
+                    };
+                    let (id, identity, count) = if let Some((id, value, iv, tag, version, count)) = row {
+                        let plain = keys
+                            .decrypt_row(
+                                key_row,
+                                &octipus_security::vault::VaultCiphertext {
+                                    encrypted_value: value,
+                                    encryption_iv: iv,
+                                    encryption_auth_tag: tag,
+                                    key_version: version,
+                                },
+                            )
+                            .map_err(|e| e.to_string())?;
+                        (id, Identity::from_pem(&plain.plaintext)?, count)
+                    } else {
                         let pem = Identity::generate_pem()?;
                         let identity = Identity::from_pem(pem.expose())?;
                         let encrypted = keys.encrypt_for_row(
-                            octipus_security::vault::VaultKeyRow {
-                                scope: "system", user_id: "system", workspace_id: None,
-                            }, pem.expose(),
+                            key_row, pem.expose(),
                         ).map_err(|err| err.to_string())?;
                         let id: String = sqlx::query_scalar(
                             "INSERT INTO vault (user_id, name, scope, credential_type, encrypted_value,
@@ -195,27 +207,33 @@ impl PoolHost for Host {
                             "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
                              VALUES ('system', 'credential_created', 'credential', $1,
                                 '{\"name\":\"federation.identity\",\"credentialType\":\"certificate\",\"scope\":\"system\"}'::jsonb)"
-                        ).bind(id).execute(&mut *tx).await.map_err(|err| err.to_string())?;
-                        tx.commit().await.map_err(|err| err.to_string())?;
-                        return Ok(Arc::new(identity));
+                        ).bind(&id).execute(&mut *tx).await.map_err(|err| err.to_string())?;
+                        (id, identity, None)
                     };
+                    let count = count.as_deref().filter(|c| !c.is_empty()).unwrap_or("0");
+                    let next = octipus_models::js::number_to_string(
+                        octipus_models::js::parse_int(count).unwrap_or(f64::NAN) + 1.0,
+                    );
+                    sqlx::query(
+                        "UPDATE vault SET access_count = $2,
+                            last_accessed_at = date_trunc('milliseconds', clock_timestamp())
+                         WHERE id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .bind(next)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                    sqlx::query(
+                        "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
+                         VALUES ('system', 'credential_accessed', 'credential', $1, '{}'::jsonb)",
+                    )
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|err| err.to_string())?;
                     tx.commit().await.map_err(|err| err.to_string())?;
-                    let plain = keys
-                        .decrypt_row(
-                            octipus_security::vault::VaultKeyRow {
-                                scope: &scope,
-                                user_id: &user,
-                                workspace_id: ws.as_deref(),
-                            },
-                            &octipus_security::vault::VaultCiphertext {
-                                encrypted_value: value,
-                                encryption_iv: iv,
-                                encryption_auth_tag: tag,
-                                key_version: version,
-                            },
-                        )
-                        .map_err(|e| e.to_string())?;
-                    Identity::from_pem(&plain.plaintext).map(Arc::new)
+                    Ok(Arc::new(identity))
                 })
                 .await
                 .cloned()
