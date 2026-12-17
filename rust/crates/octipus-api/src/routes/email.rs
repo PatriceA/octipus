@@ -729,6 +729,20 @@ fn handled(
     });
 }
 
+/// `saveReplyDraft` for the `email-processor` tool: the `SavedDraft` object,
+/// or the thrown message.
+pub(crate) async fn tool_reply_draft(
+    state: &Arc<AppState>,
+    user: &str,
+    provider: &str,
+    id: &str,
+    body: &str,
+) -> Result<Value, String> {
+    let draft =
+        async { send::save_reply_draft(&Mail::of(state, user).await?, provider, id, body).await };
+    draft.await.map_err(|e: MErr| e.msg().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

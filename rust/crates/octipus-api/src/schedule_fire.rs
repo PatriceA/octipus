@@ -86,9 +86,12 @@ pub fn native_action(action: &str, config: &Value) -> Option<ActionResult> {
     }
 }
 
-/// Whether Rust runs this action: [`native_action`]'s configuration errors,
-/// `webhook` and `n8n_workflow`. A module automation never (the module
-/// registry is not ported).
+/// Whether Rust runs this action on a `schedule` hook: [`native_action`]'s
+/// configuration errors, `webhook` and `n8n_workflow`. A module automation
+/// never (the module registry is not ported). A `spawn_agent` on a
+/// `heartbeat` hook runs natively through [`crate::cron::heartbeat`]
+/// ([`is_native_heartbeat`]); a scheduled `spawn_agent` (a General or
+/// orchestrated turn) does not yet.
 #[must_use]
 pub fn is_native(action: &str, config: &Value) -> bool {
     let Value::Object(c) = config else {
@@ -100,7 +103,16 @@ pub fn is_native(action: &str, config: &Value) -> bool {
     native_action(action, config).is_some() || matches!(action, "webhook" | "n8n_workflow")
 }
 
-async fn execute_action(
+/// Whether the heartbeat tick runs this `heartbeat` hook's action:
+/// `spawn_agent` (the gated role turn or task dispatch) and every action
+/// [`is_native`] runs.
+#[must_use]
+pub fn is_native_heartbeat(action: &str, config: &Value) -> bool {
+    action == "spawn_agent" && config.get("module").is_none_or(|m| !m.is_string())
+        || is_native(action, config)
+}
+
+pub(crate) async fn execute_action(
     db: &PgPool,
     env: &Env,
     action: &str,
@@ -201,7 +213,7 @@ fn template_value(path: &str, ctx: &Value, now: DateTime<Utc>) -> Option<String>
 
 /// `interpolateTemplate(template, context)` without webhook fencing (a
 /// schedule context has no webhook payload).
-fn interpolate(template: &str, ctx: &Value, now: DateTime<Utc>) -> String {
+pub(crate) fn interpolate(template: &str, ctx: &Value, now: DateTime<Utc>) -> String {
     let Ok(re) = regex::Regex::new(r"\{\{([^}]+)\}\}") else {
         return template.to_owned();
     };
@@ -737,6 +749,28 @@ pub async fn run_hook(
     ctx: &Value,
     now: DateTime<Utc>,
 ) -> Result<Option<ActionResult>, sqlx::Error> {
+    run_hook_with(db, hook, fire, ctx, || {
+        execute_action(db, env, &hook.action, &hook.action_config, ctx, now)
+    })
+    .await
+}
+
+/// [`run_hook`] with the action supplied by the caller: the heartbeat's
+/// gated `spawn_agent` ([`crate::cron::heartbeat`]) goes through the same
+/// conditions, gates, reservation and `hook_executions` row.
+///
+/// # Errors
+/// A database error before the action ran.
+pub async fn run_hook_with<F>(
+    db: &PgPool,
+    hook: &DueHook,
+    fire: Fire<'_>,
+    ctx: &Value,
+    action: impl FnOnce() -> F,
+) -> Result<Option<ActionResult>, sqlx::Error>
+where
+    F: Future<Output = ActionResult>,
+{
     let started = now_ms();
     if !conditions_pass(&hook.conditions, ctx) {
         return Ok(None);
@@ -760,7 +794,7 @@ pub async fn run_hook(
         record_skip(db, hook, fire, "not_reserved", json!({}), started, &logged).await;
         return Ok(None);
     }
-    let result = execute_action(db, env, &hook.action, &hook.action_config, ctx, now).await;
+    let result = action().await;
     log_execution(
         db,
         hook,

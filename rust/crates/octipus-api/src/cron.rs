@@ -236,23 +236,30 @@ pub const SWEEPS_NOT_RUN: &[&str] = &[
     "agent history cleanup",
     "trajectory compress",
     "log and media cache prune",
-    "heartbeats",
     "plugin schedules, update check and revocations",
     "channel and room listen ticks",
 ];
 
 pub use crate::routes::backups::set_application_dsn;
 
+#[path = "heartbeat.rs"]
+pub mod heartbeat;
+
 /// The parts of `processCronTick` that read the install's live settings, so
 /// they need the front's state rather than [`run_loop`]'s pool: once per
-/// tick from the process that owns the cron topic. Today the daily backup
+/// tick from the process that owns the cron topic. The daily backup
 /// (`maybeRunScheduledBackup`, src/core/cron-runner.ts:689), not awaited,
-/// as Node; it guards against a second run itself.
-pub async fn state_tick(state: &crate::AppState) {
+/// as Node; it guards against a second run itself. Then the heartbeats
+/// (`maybeRunHeartbeats`, [`heartbeat`]): their turns are handed off, the
+/// gate is awaited.
+pub async fn state_tick(state: &Arc<crate::AppState>) {
     match crate::routes::backups::maybe_run_scheduled(state, Utc::now()).await {
         Ok(true) => tracing::info!("Scheduled backup started"),
         Ok(false) => {}
         Err(err) => tracing::error!(%err, "Scheduled backup check failed"),
+    }
+    if let Err(err) = heartbeat::maybe_run(state, Utc::now(), &heartbeat::Live::new(state)).await {
+        tracing::error!(%err, "Heartbeat tick failed");
     }
 }
 
