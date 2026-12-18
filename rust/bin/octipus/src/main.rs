@@ -416,8 +416,10 @@ async fn serve_on(
 }
 
 /// Preflight for the cron topic (`OCTIPUS_CRON_OWNER=rust`, plan item 3d-2),
-/// run before binding. Refuses while an enabled schedule hook needs an action
-/// Rust cannot run yet: with Node's workers off, nobody would run it.
+/// run before binding. Every action Node's `executeAction` knows runs
+/// natively; refuses only while an enabled schedule hook names an action no
+/// backend knows (Node fails it as `Unknown action type`), so the stored
+/// rows get fixed before the switch.
 async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     let blocked = octipus_api::cron::non_native_hooks(pool).await?;
     if !blocked.is_empty() {
@@ -426,8 +428,8 @@ async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
             .map(|(id, a)| format!("{id} ({a})"))
             .collect();
         anyhow::bail!(
-            "OCTIPUS_CRON_OWNER=rust: {} enabled schedule hook(s) use an action the Rust backend cannot run yet: {}. \
-             Unset OCTIPUS_CRON_OWNER and run Node with its background workers on.",
+            "OCTIPUS_CRON_OWNER=rust: {} enabled schedule hook(s) use an unknown action type: {}. \
+             Fix or disable these hooks.",
             blocked.len(),
             list.join(", ")
         );

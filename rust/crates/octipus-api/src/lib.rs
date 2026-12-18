@@ -34,6 +34,7 @@ mod proxy;
 pub mod reminders;
 pub mod repo_graph;
 mod routes;
+pub mod schedule_actions;
 pub mod schedule_fire;
 mod settings_registry;
 mod swarm_host;
