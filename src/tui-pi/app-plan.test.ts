@@ -11,7 +11,7 @@ vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
   isConnected() { return true; }
   disconnect() {}
 } }));
-vi.mock('@/core/gateway/cli-session', () => ({ readCliSession: () => null }));
+vi.mock('@/client/cli-session', () => ({ readCliSession: () => null }));
 afterEach(() => { vi.useRealTimers(); });
 
 it.each(['1/2 steps done', ''])('restores plan status after reconnect when the summary remains %j', async summary => {

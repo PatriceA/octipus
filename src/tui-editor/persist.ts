@@ -25,7 +25,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { restrictToOwner } from '@/utils/file-acl';
+import { restrictToOwner } from '@/client/file-acl';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 

@@ -14,7 +14,6 @@
       "web/components/**/*.ts",
       "web/components/**/*.tsx",
       "web/lib/**/*.ts",
-      "mcp-server/src/**/*.ts",
       "!**/*.test.ts",
       "!**/node_modules/**",
       "!**/dist/**",

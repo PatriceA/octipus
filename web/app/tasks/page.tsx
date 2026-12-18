@@ -19,9 +19,9 @@ import { useWorkspace, useWorkspaceAccess, useWorkspaceId } from '@/lib/workspac
 import {
   isListKey, type ListKey, listCounts, listMembers, listTitle, orderBetween, PLANNED_GROUP_TITLE, type PlannedGroup,
   plannedGroup, renumbered, SMART_LISTS, type SmartList, splitList,
-} from '../../../src/core/tasks/smart-lists';
-import { isActiveStatus } from '../../../src/core/tasks/status';
-import { toLookup } from '../../../src/core/tasks/structure';
+} from '../../../src/shared/tasks/smart-lists';
+import { isActiveStatus } from '../../../src/shared/tasks/status';
+import { toLookup } from '../../../src/shared/tasks/structure';
 import { pageShortcutAllowed } from '@/lib/shortcut-guard';
 
 type View = 'list' | 'board';

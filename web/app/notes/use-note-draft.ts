@@ -6,7 +6,7 @@ import { api, ApiError } from '@/lib/api';
 import { useWorkspaceId } from '@/lib/workspace-context';
 import { draftDiffers, latestNewNoteDraft, newDraftLocal, type NoteDraftBackup, noteDraftKey, readNoteDraft, removeNoteDraft, writeNoteDraft } from '@/lib/note-drafts';
 import { noteTitleFrom, toggleSeenTask, toggleTaskAt } from '../../../src/shared/note-text';
-import { merge3 } from '../../../src/core/docs/text-merge';
+import { merge3 } from '../../../src/shared/text-merge';
 import type { AutosaveStatus } from './note-editor';
 import type { NoteDetail, NoteRow, Suggestion } from './types';
 import { type LiveNote, useLiveNote } from './use-live-note';

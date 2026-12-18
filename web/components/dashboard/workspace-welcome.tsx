@@ -6,7 +6,7 @@ import { CompanionAvatar } from '@/components/companion/companion-avatar';
 import { api } from '@/lib/api';
 import { usePageOn } from '@/lib/modules';
 import { useWorkspace } from '@/lib/workspace-context';
-import type { ResolvedPersona } from '../../../src/core/personas/types';
+import type { ResolvedPersona } from '../../../src/shared/persona-types';
 
 /** Start with the person's work; operational details remain below. */
 export function WorkspaceWelcome() {

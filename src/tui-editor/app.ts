@@ -25,8 +25,10 @@ import { createOverlayController } from '@/tui-pi/overlays/registry';
 import { terminalClipboard } from '@/tui-pi/terminal-actions';
 import { readClipboard } from '@/tui-kit/clipboard-read';
 import { inlineUiFallbackText } from '@/shared/inline-ui/fence';
+import { readCliSession } from '@/client/cli-session';
 import { ApiClient } from './api-client';
 import { ChatPane } from './components/chat-pane';
+import type { ApiMcpProvider } from './components/mcp-server-list';
 import { FileTree } from './components/file-tree';
 import { ModeBar } from './components/mode-bar';
 import { SplitPane } from './components/split-pane';
@@ -98,7 +100,7 @@ export class OctipusEditorApp {
   private exiting = false;
   private readonly exit: (code: number) => void;
   private mcpPoll: ReturnType<typeof setInterval> | null = null;
-  private mcpBridge: typeof import('@/mcp/bridge') | null = null;
+  private mcpProvider: ApiMcpProvider | null = null;
   private readonly onShutdown?: () => Promise<void>;
   /** Everything to release on shutdown: store subscriptions, input listeners, the adapter listener. */
   private readonly disposers: Array<() => void> = [];
@@ -139,6 +141,7 @@ export class OctipusEditorApp {
     const apiClient = new ApiClient({
       baseUrl: deriveApiBase(options.gatewayUrl),
       workspaceStore: this.workspace,
+      token: () => readCliSession()?.token,
     });
     this.parses = new HighlightParses(this.buffers, () => this.tui.requestRender());
     this.files = new FileOps(this.ctx, (id) => this.parses.reparse(id));
@@ -196,7 +199,7 @@ export class OctipusEditorApp {
       apiClient,
       openFile: (path) => this.files.openFile(path),
       runCommand: (text) => this.handleChatSubmit(text),
-      onMcpBridgeLoaded: (bridge) => this.watchMcpStatus(bridge),
+      onMcpListOpened: (provider) => this.watchMcpStatus(provider),
     });
     this.commands = this.commandHost();
     this.session = new ChatSessionPresenter(tui, this.adapter, this.chat.messages, this.status, this.chat.activity, this.chat.subagents, (role, content) => this.pushMessage(role, content));
@@ -265,25 +268,15 @@ export class OctipusEditorApp {
   }
 
   /**
-   * Show this process's MCP connections in the status row, once the MCP
-   * list (`/mcp`) has loaded the bridge.
-   *
-   * The poll used to import `@/mcp/bridge` from the constructor. That module
-   * pulls in some 200 server modules (the database schema, the vault, the
-   * shell sandbox) and took about a second on the main thread, so the first
-   * frame waited for it: time to first frame 1.6–1.9 s, against about 0.5 s
-   * for the chat. And until the MCP list connects a server the bridge in
-   * this process has none, so the count it reported was always 0 of 0, which
-   * the status row does not show. Starting when the list loads the bridge
-   * shows the same thing at every moment, without the cost.
+   * Show the backend's MCP connections in the status row once the MCP list
+   * (`/mcp`) has been opened; nothing is fetched before the first frame.
    */
-  private watchMcpStatus(bridge: typeof import('@/mcp/bridge')): void {
+  private watchMcpStatus(provider: ApiMcpProvider): void {
     if (this.mcpPoll || this.exiting) return;
-    this.mcpBridge = bridge;
-    // The bridge emits events but the surface area is small enough that a
-    // 10s poll keeps the wiring trivial.
-    this.refreshMcpStatus();
-    this.mcpPoll = setInterval(() => this.refreshMcpStatus(), 10_000);
+    this.mcpProvider = provider;
+    // The list has just been read: show it, then a 10 s poll keeps it current.
+    this.showMcpStatus(null);
+    this.mcpPoll = setInterval(() => { void this.refreshMcpStatus(); }, 10_000);
     this.mcpPoll.unref?.();
   }
 
@@ -334,24 +327,23 @@ export class OctipusEditorApp {
     };
   }
 
-  private refreshMcpStatus(): void {
-    if (!this.mcpBridge) return;
-    try {
-      const all = this.mcpBridge.getMCPBridge().getAllConnections();
-      this.status.setMcp({
-        connected: all.filter((c) => c.status === 'connected').length,
-        total: all.length,
-      });
-      this.mcpProblem = null;
-    } catch (error) {
-      this.status.setMcp(null);
-      const problem = error instanceof Error ? error.message : String(error);
-      if (problem !== this.mcpProblem) this.ctx.log(`MCP server status is not available: ${problem}`);
-      this.mcpProblem = problem;
-    }
-    this.tui.requestRender();
+  private async refreshMcpStatus(): Promise<void> {
+    if (!this.mcpProvider) return;
+    this.showMcpStatus(await this.mcpProvider.refresh());
   }
 
+  private showMcpStatus(problem: string | null): void {
+    if (!this.mcpProvider || this.exiting) return;
+    if (problem) {
+      this.status.setMcp(null);
+      if (problem !== this.mcpProblem) this.ctx.log(`MCP server status is not available: ${problem}`);
+    } else {
+      const all = this.mcpProvider.list();
+      this.status.setMcp({ connected: all.filter((c) => c.status === 'connected').length, total: all.length });
+    }
+    this.mcpProblem = problem;
+    this.tui.requestRender();
+  }
 
   async start(): Promise<void> {
     // Install the tree-sitter highlighter eagerly. The setHighlighter

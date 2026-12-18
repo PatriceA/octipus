@@ -25,7 +25,6 @@ vi.mock('@/tui-pi/gateway-adapter', () => ({ GatewayAdapter: class {
 vi.mock('./workspace-fs-bridge', () => ({ readFileForBuffer: f.read, writeFileForBuffer: f.save, checkDisk: f.disk }));
 vi.mock('./persist', async original => ({ ...await original<typeof import('./persist')>(), loadPersistedState: () => f.state, savePersistedState: f.savedState }));
 vi.mock('./editor/highlight-tree-sitter', () => ({ setSource: f.parse, dropSource: f.drop, installTreeSitterHighlighter() {}, hintLine() {}, onHighlighterProblem: () => () => {} }));
-vi.mock('@/mcp/bridge', () => ({ getMCPBridge: () => ({ getAllConnections: () => [] }) }));
 let app: OctipusEditorApp;
 let key: (data: string) => unknown;
 let root: Container;

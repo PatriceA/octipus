@@ -24,7 +24,7 @@ import { Fragment, useState } from 'react';
 import { PipelineGraph, validatePipelineStages } from '@/components/pipeline-graph';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
-import { describePlanLoops, type PlanLoopInfo, reorderStages } from '../../../src/core/agent/pipeline-validation';
+import { describePlanLoops, type PlanLoopInfo, reorderStages } from '../../../src/shared/pipeline-validation';
 import { api } from '@/lib/api';
 import { WORKER_ROLES } from '@/lib/types/models';
 
