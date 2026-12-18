@@ -9,6 +9,9 @@
 //! stopped before the test ends (and spawned `kill_on_drop`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -731,8 +734,9 @@ async fn download_resumes_after_a_dropped_connection() {
 
 // ── Node parity ─────────────────────────────────────────────────────
 
+/// The Node reference (its `tsx`, `vitest` and sources).
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    node_reference()
 }
 
 fn zip_of(path: &Path, entries: &[(&str, &str)]) {
@@ -881,7 +885,9 @@ async fn node_parity() {
     let fx_path = t.join("fixture.json");
     std::fs::write(&fx_path, fixture.to_string()).unwrap();
     let out = tokio::process::Command::new(root().join("node_modules/.bin/tsx"))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/local-engine-peer.ts"))
+        .arg(in_node_reference(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/local-engine-peer.ts"),
+        ))
         .arg(&fx_path)
         .env("TSX_TSCONFIG_PATH", root().join("tsconfig.json"))
         .env("LOG_LEVEL", "silent")

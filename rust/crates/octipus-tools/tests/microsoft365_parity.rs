@@ -15,6 +15,9 @@
     clippy::zombie_processes
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -26,10 +29,6 @@ use octipus_tools::{Microsoft365, ToolContext, ToolError, ToolGroup, call};
 use serde_json::{Map, Value, json};
 
 static SERIAL: Mutex<()> = Mutex::new(());
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/microsoft365.json")
@@ -316,7 +315,7 @@ fn normalize(v: Value, fake: &str) -> Value {
 
 fn node(d: &Path, ops: &[Value]) -> (Value, Value) {
     let fake = Fake::start(d, "node");
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = d.join("ops.json");
     let out_file = d.join("node-answers.json");
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();

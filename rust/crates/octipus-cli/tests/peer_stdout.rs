@@ -3,17 +3,16 @@
 //! truncation is reproducible without host load, sleeps, or a timing threshold.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::process::{Command, Output};
 use std::time::Instant;
 
 use serde_json::{Value, json};
 
 fn peer(input: &str) -> Output {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap();
+    let root = node_reference();
     Command::new("node")
         .args(["--import", "tsx", "--import"])
         .arg(root.join("scripts/md-loader.mjs"))
@@ -40,7 +39,7 @@ await import(peer.href);
 ",
         )
         .arg(input)
-        .current_dir(root)
+        .current_dir(&root)
         .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
         .env("NODE_ENV", "test")
         .env("LOG_LEVEL", "fatal")

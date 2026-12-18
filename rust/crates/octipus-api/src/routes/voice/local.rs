@@ -704,7 +704,16 @@ mod tests {
 
     #[test]
     fn worker_scripts_are_nodes() {
-        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../src/voice");
+        // Node's copies, in the frozen reference (conformance/scripts/node-reference.sh).
+        let src = std::env::var_os("OCTIPUS_NODE_REFERENCE")
+            .map_or_else(
+                || {
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../conformance/node-reference")
+                },
+                PathBuf::from,
+            )
+            .join("src/voice");
         for (file, ours) in [
             ("faster_whisper_worker.py", FASTER_WHISPER_WORKER),
             ("kokoro_tts_worker.py", KOKORO_WORKER),

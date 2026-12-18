@@ -11,9 +11,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type NormalizeContext, normalizeTables, RULES } from './normalize.ts';
+import { NODE_REF } from './node-reference.ts';
 
 const IMAGE = process.env.CONFORMANCE_PG_IMAGE ?? 'pgvector/pgvector:pg18';
-const INIT_SQL = resolve(import.meta.dirname, '../../tests/integration/postgres-init.sql');
+const INIT_SQL = resolve(NODE_REF, 'tests/integration/postgres-init.sql');
 
 /** `psql`: argv prefix running as the superuser on the recording's database (append flags and `-c sql`). */
 export interface Database { container: string; url: string; psql: string[]; stop(): void }

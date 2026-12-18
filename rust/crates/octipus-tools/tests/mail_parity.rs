@@ -19,6 +19,9 @@
     clippy::zombie_processes
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -34,10 +37,6 @@ use serde_json::{Map, Value, json};
 static SERIAL: Mutex<()> = Mutex::new(());
 const DRAFT_CLOCK: &str = "2026-11-28T09:00:00.000Z";
 const SENT_CLOCK: &str = "2026-11-28T09:30:00.000Z";
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mail.json")
@@ -675,7 +674,7 @@ impl Drop for Fake {
 
 fn node(d: &Path, ops: &[Value]) -> (Value, Value) {
     let fake = Fake::start(d, "node");
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = d.join("ops.json");
     let seed_file = d.join("node-seed.json");
     let out_file = d.join("node-answers.json");
@@ -880,8 +879,8 @@ fn rust_matches_node() {
     let d = tempfile::tempdir().unwrap();
     let ops = ops();
     let rust_side = rust(d.path(), &ops);
-    let fixture = if repo_root().join("node_modules/.bin/vitest").exists()
-        && repo_root().join("src/tools/mail/index.ts").exists()
+    let fixture = if node_reference().join("node_modules/.bin/vitest").exists()
+        && node_reference().join("src/tools/mail/index.ts").exists()
     {
         let (answers, received) = node(d.path(), &ops);
         let live = json!({ "answers": answers, "received": received });

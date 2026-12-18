@@ -14,8 +14,12 @@ use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
 
+#[path = "../../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
 #[path = "../../../octipus-db/tests/common/reaper.rs"]
 mod reaper;
+#[allow(unused_imports)]
+pub use node_reference::{in_node_reference, node_reference};
 use reaper::Reaper;
 
 pub const PASSWORD: &str = "test-only";
@@ -168,7 +172,7 @@ impl Node {
         std::fs::write(work.path().join("empty.env"), "").unwrap();
         let log = work.path().join("node.log");
         let out = std::fs::File::create(&log).unwrap();
-        let root = repo();
+        let root = node_reference();
         let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
         cmd.arg("--import")
             .arg(root.join("scripts/md-loader.mjs"))

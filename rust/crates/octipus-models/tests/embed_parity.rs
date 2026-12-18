@@ -8,6 +8,9 @@
 //! and a protection refusal. Needs the repository's `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -24,8 +27,9 @@ use tokio::process::{Child, Command};
 const USER: &str = "11111111-2222-4333-8444-555555555555";
 const SESSION: &str = "22222222-3333-4444-8555-666666666666";
 
+/// The Node reference (its `tsx`, `vitest` and sources).
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    node_reference()
 }
 
 struct Fake {
@@ -37,7 +41,9 @@ impl Fake {
     async fn start() -> Self {
         let script = json!({ "rules": [], "embedding": { "dimension": 8 } });
         let mut child = Command::new(root().join("node_modules/.bin/tsx"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-provider-peer.ts"))
+            .arg(in_node_reference(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-provider-peer.ts"),
+            ))
             .arg(script.to_string())
             .env("TSX_TSCONFIG_PATH", root().join("tsconfig.json"))
             .stdin(Stdio::piped())

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import OpenAI from 'openai';
-import { fakeEmbedder } from '../../src/test-helpers/fake-embedding.ts';
+import { fakeEmbedder } from '../node-reference/src/test-helpers/fake-embedding.ts';
 import { type FakeProvider, type ProviderScript, startFakeProvider } from '../src/fake-provider.ts';
 
 const SCRIPT: ProviderScript = {

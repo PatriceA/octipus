@@ -233,10 +233,15 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     .unwrap();
 
     // The conformance fake provider with its default script.
-    let root = manifest().join("../../..");
+    let root = common::node_reference();
     let mut fake = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(manifest().join("../octipus-models/tests/fake-provider-peer.ts"))
-        .arg(std::fs::read_to_string(root.join("conformance/scenarios/default.json")).unwrap())
+        .arg(common::in_node_reference(
+            &manifest().join("../octipus-models/tests/fake-provider-peer.ts"),
+        ))
+        .arg(
+            std::fs::read_to_string(repo_root().join("conformance/scenarios/default.json"))
+                .unwrap(),
+        )
         .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

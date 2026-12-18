@@ -52,11 +52,11 @@ const rust = JSON.parse(
 ) as Artifacts;
 applyContractEnv();
 
-const crypto = await import('../../src/utils/crypto.ts');
-const vault = await import('../../src/security/vault.ts');
-const { verifyArtifactToken, _resetArtifactTokenKey } = await import('../../src/core/artifacts/token.ts');
-const { sessionCookie, clearSessionCookie, requestIsHttps } = await import('../../src/api/session-cookie.ts');
-const { hashToken, looksLikeApiToken } = await import('../../src/security/api-tokens.ts');
+const crypto = await import('../node-reference/src/utils/crypto.ts');
+const vault = await import('../node-reference/src/security/vault.ts');
+const { verifyArtifactToken, _resetArtifactTokenKey } = await import('../node-reference/src/core/artifacts/token.ts');
+const { sessionCookie, clearSessionCookie, requestIsHttps } = await import('../node-reference/src/api/session-cookie.ts');
+const { hashToken, looksLikeApiToken } = await import('../node-reference/src/security/api-tokens.ts');
 
 describe('Rust security artifacts verify in Node', () => {
   before(async () => {

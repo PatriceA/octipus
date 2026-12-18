@@ -28,9 +28,9 @@
  * as recorded and are numbered by the generic uuid rule. Runs after
  * gateway-native; last, so no earlier recording changes.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
-import { GatewayWSClient, type WsFrame } from '../../scripts/e2e/ws-client.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
+import { GatewayWSClient, type WsFrame } from '../node-reference/scripts/e2e/ws-client.ts';
 import { seedSql } from './db.ts';
 import type { Stack } from './run.ts';
 

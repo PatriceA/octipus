@@ -17,8 +17,8 @@
  * (404 or the 200 `{ error }` answers Node gives for toggle, connect and the
  * server tool list). Both servers are removed again at the end.
  */
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
-import { fixtures } from '../../scripts/e2e/fixtures.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
+import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
 import { BOB_TOKEN } from './notifications-scenario.ts';
 
 type Body = Record<string, unknown>;

@@ -17,6 +17,9 @@
     clippy::needless_pass_by_value
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -35,10 +38,6 @@ const U2: &str = "00000000-0000-4000-8000-0000000000a2";
 const U_SEARCH_DOWN: &str = "00000000-0000-4000-8000-0000000000ff";
 const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/documents.json")
@@ -448,7 +447,7 @@ fn rust(ops: &[Value]) -> Value {
 }
 
 fn node(d: &Path, ops: &[Value]) -> Value {
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = d.join("ops.json");
     let seed_file = d.join("seed.json");
     let out_file = d.join("node-answers.json");
@@ -506,8 +505,10 @@ fn recorded() -> Value {
 fn rust_matches_node() {
     let ops = ops();
     let rust_side = rust(&ops);
-    let want = if repo_root().join("node_modules/.bin/vitest").exists()
-        && repo_root().join("src/tools/documents/index.ts").exists()
+    let want = if node_reference().join("node_modules/.bin/vitest").exists()
+        && node_reference()
+            .join("src/tools/documents/index.ts")
+            .exists()
     {
         let d = tempfile::tempdir().unwrap();
         let live = node(d.path(), &ops);

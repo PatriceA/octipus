@@ -1,5 +1,5 @@
 /** Item 45: real Node backend, fake provider, and a fresh disposable Postgres per mode.
- * Run from conformance/: tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs --test test/background-workers.integration.ts
+ * Run from conformance/: tsx --tsconfig tsconfig.json --import ./node-reference/scripts/md-loader.mjs --test test/background-workers.integration.ts
  * Kept outside *.test.ts so the unit-only harness lane stays container-free.
  */
 import assert from 'node:assert/strict';

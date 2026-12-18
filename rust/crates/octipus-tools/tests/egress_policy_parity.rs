@@ -403,7 +403,7 @@ fn rust_side(corpus: &Value) -> Value {
 }
 
 fn peer(mode: &str, input: &Value, database: Option<&str>) -> Value {
-    let root = common::repo();
+    let root = common::node_reference();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     cmd.arg("--import")
         .arg(root.join("scripts/md-loader.mjs"))

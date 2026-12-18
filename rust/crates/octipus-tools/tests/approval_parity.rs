@@ -119,7 +119,7 @@ impl World {
 
 fn node(world: &World, url: &str, args: &[&str], stdin: &str) -> Value {
     use std::io::Write as _;
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let mut child = Command::new(root.join("node_modules/.bin/tsx"))
         .arg("--import")

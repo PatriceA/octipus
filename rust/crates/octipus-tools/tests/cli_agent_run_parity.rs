@@ -22,6 +22,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,10 +47,6 @@ use octipus_tools::cli_agent::{
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
-
-fn repo() -> PathBuf {
-    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")).unwrap()
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-agent-run.json")
@@ -357,7 +356,7 @@ struct Paths {
 }
 
 fn node_traces(root: &Path) -> (Vec<Value>, Paths) {
-    let repo = repo();
+    let repo = fs::canonicalize(node_reference()).unwrap();
     let input = root.join("input.json");
     let output = root.join("output.json");
     fs::write(&input, Value::Array(scenarios()).to_string()).unwrap();
@@ -1133,6 +1132,7 @@ fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value
     numbered(r"run-[A-Za-z0-9]{6}", "RUN", &mut text);
     if fingerprints {
         numbered(r#""fingerprint":"([0-9a-f]{16})""#, "FP", &mut text);
+        text = machine_free(&text);
     }
     // Elapsed child time sits at any JSON escape depth: the collected-children
     // list is re-embedded in request bodies and spawn stdin (`runningMs\\\":1`).
@@ -1163,11 +1163,24 @@ fn assert_same(expected: &[Value], got: &[Value], what: &str) {
 }
 
 fn recorded() -> Vec<Value> {
-    serde_json::from_str(
-        &fs::read_to_string(fixture())
-            .expect("fixtures/cli-agent-run.json (record with RECORD_CLI_AGENT_RUN_FIXTURE=1)"),
-    )
+    serde_json::from_str(&machine_free(&fs::read_to_string(fixture()).expect(
+        "fixtures/cli-agent-run.json (record with RECORD_CLI_AGENT_RUN_FIXTURE=1)",
+    )))
     .unwrap()
+}
+
+/// The system prompt names the bridge paths (the Node reference's
+/// `mcp-server/dist`), so its length and the token counts derived from it vary
+/// with the checkout's path. The fixture masks them; the live Node comparison
+/// (`rust_run_matches_node`) still checks them exactly.
+fn machine_free(text: &str) -> String {
+    let text = Regex::new(r"<\d+ chars — see sections above>")
+        .unwrap()
+        .replace_all(text, "<N chars — see sections above>");
+    Regex::new(r#"("(?:totalTokens|inputTokens|billableTokens)"):\s*\d+"#)
+        .unwrap()
+        .replace_all(&text, "${1}:0")
+        .into_owned()
 }
 
 fn temp_root() -> (tempfile::TempDir, PathBuf, Paths) {
@@ -1189,7 +1202,9 @@ fn temp_root() -> (tempfile::TempDir, PathBuf, Paths) {
     );
     let node = String::from_utf8(node.stdout).unwrap().trim().to_owned();
     std::os::unix::fs::symlink(&node, root.join("runtime/bin/node")).unwrap();
-    let dist = repo().join("mcp-server/dist");
+    let dist = fs::canonicalize(node_reference())
+        .unwrap()
+        .join("mcp-server/dist");
     let paths = Paths {
         node,
         entry: dist.join("index.js").to_string_lossy().into_owned(),

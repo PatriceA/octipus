@@ -2459,7 +2459,14 @@ mod tests {
             "x{y}.md".into(),
             format!("{abs}/b/*/*.txt"),
         ];
-        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        // The frozen Node reference (conformance/scripts/node-reference.sh).
+        let repo = std::env::var_os("OCTIPUS_NODE_REFERENCE").map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../conformance/node-reference")
+            },
+            PathBuf::from,
+        );
         let out = std::process::Command::new(repo.join("node_modules/.bin/tsx"))
             .current_dir(&repo)
             .env("GLOB_CWD", &root)

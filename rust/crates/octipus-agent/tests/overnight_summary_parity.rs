@@ -2,8 +2,10 @@
 //! starting a backend or a database. Full walker coverage remains in `pipeline_lanes`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -11,7 +13,7 @@ use octipus_agent::pipeline_walk::new_denial_summary;
 use serde_json::{Value, json};
 
 fn node_summaries(cases: &Value) -> Value {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = node_reference();
     let mut child = Command::new(root.join("node_modules/.bin/tsx"))
         .current_dir(&root)
         .env_clear()

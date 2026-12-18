@@ -875,7 +875,7 @@ async fn lane_routing_matches_node_on_a_seeded_registry() {
     });
 
     let ops = ops();
-    let peer = common::repo_root().join("src/core/swarm/spawner.ts");
+    let peer = common::node_reference().join("src/core/swarm/spawner.ts");
     let from_node = peer.exists().then(|| node(&pg.url, &ops));
     let recorded: Value = if std::env::var_os("RECORD_SWARM_FIXTURE").is_some() {
         let n = from_node.clone().expect("recording needs the Node peer");

@@ -418,7 +418,7 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
 }
 
 fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let out = Command::new(root.join("node_modules/.bin/tsx"))
         .arg("--import")

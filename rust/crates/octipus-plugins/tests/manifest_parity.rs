@@ -6,6 +6,9 @@
 
 #![allow(clippy::expect_used)] // test helpers outside #[test] fns
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,12 +22,12 @@ fn fixture() -> PathBuf {
 
 fn record() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = crate_dir.join("../../..");
+    let root = node_reference();
     let out = Command::new(root.join("node_modules/.bin/tsx"))
         .current_dir(&root)
         .arg("--import")
         .arg("./scripts/md-loader.mjs")
-        .arg(crate_dir.join("tests/manifest-peer.ts"))
+        .arg(in_node_reference(&crate_dir.join("tests/manifest-peer.ts")))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", std::env::var_os("HOME").unwrap_or_default())

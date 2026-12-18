@@ -422,7 +422,7 @@ fn assert_same(got: &Value, want: &Value, what: &str) {
 
 /// `tsx` running the peer `script` against `url`, with `home` as `HOME`.
 fn peer(script: &str, url: &str, home: &Path) -> Command {
-    let root = common::repo();
+    let root = common::node_reference();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     cmd.arg("--import")
         .arg(root.join("scripts/md-loader.mjs"))

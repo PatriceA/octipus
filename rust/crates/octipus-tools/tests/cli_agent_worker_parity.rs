@@ -18,6 +18,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,10 +38,6 @@ use octipus_tools::cli_agent::{
 use octipus_tools::environment::{GitAuthor, Secret, SpaceRun};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-
-fn repo() -> PathBuf {
-    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")).unwrap()
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-agent-worker.json")
@@ -498,7 +497,7 @@ fn node_traces(root: &Path) -> Vec<Value> {
 }
 
 fn node_traces_for(root: &Path, cases: &[Value]) -> Vec<Value> {
-    let repo = repo();
+    let repo = fs::canonicalize(node_reference()).unwrap();
     let input = root.join("input.json");
     let output = root.join("output.json");
     fs::write(&input, serde_json::to_string(cases).unwrap()).unwrap();

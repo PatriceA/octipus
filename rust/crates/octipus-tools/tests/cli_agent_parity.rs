@@ -15,6 +15,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -31,10 +34,6 @@ use octipus_tools::cli_agent::{
 };
 use regex::Regex;
 use serde_json::{Value, json};
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-agent.json")
@@ -834,7 +833,7 @@ fn node_run() -> (Vec<Value>, Value) {
     let (_guard, root) = temp_root();
     let bin = fake_bin(&root);
     seed(&root);
-    let repo = fs::canonicalize(repo()).unwrap();
+    let repo = fs::canonicalize(node_reference()).unwrap();
     let input = json!({ "root": root, "fakeBin": bin, "scenarios": scenarios(),
         "guard": { "commands": guard_commands(), "payloads": guard_payloads() } });
     let out = Command::new(repo.join("node_modules/.bin/tsx"))

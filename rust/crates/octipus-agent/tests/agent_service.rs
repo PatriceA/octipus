@@ -19,6 +19,9 @@
     clippy::large_futures
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -82,9 +85,11 @@ impl Fake {
 
     async fn start_with(script: String) -> Self {
         let dir = manifest();
-        let root = dir.join("../../..");
+        let root = node_reference();
         let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(dir.join("../octipus-models/tests/fake-provider-peer.ts"))
+            .arg(in_node_reference(
+                &dir.join("../octipus-models/tests/fake-provider-peer.ts"),
+            ))
             .arg(script)
             .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
             .stdin(Stdio::piped())
@@ -754,7 +759,7 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
 #[test]
 fn node_turns_fixture() {
     if std::env::var_os("RECORD_AGENT_SERVICE_NODE_FIXTURE").is_some() {
-        let root = manifest().join("../../..");
+        let root = node_reference();
         let status = std::process::Command::new(root.join("node_modules/.bin/tsx"))
             .args([
                 "--tsconfig",
@@ -762,7 +767,9 @@ fn node_turns_fixture() {
                 "--import",
                 "./scripts/md-loader.mjs",
             ])
-            .arg(manifest().join("tests/agent-service-record-peer.ts"))
+            .arg(in_node_reference(
+                &manifest().join("tests/agent-service-record-peer.ts"),
+            ))
             .current_dir(&root)
             .status()
             .expect("the repository's node_modules (tsx) is required");
@@ -1199,12 +1206,11 @@ fn the_classifier_matches_node_on_a_corpus() {
     // `RECORD_CLASSIFIER_FIXTURE=1` through tests/agent_service_classifier_peer.ts.
     let path = manifest().join("tests/agent_service_classifier.json");
     if std::env::var_os("RECORD_CLASSIFIER_FIXTURE").is_some() {
-        let out = std::process::Command::new(manifest().join("../../../node_modules/.bin/tsx"))
-            .arg(manifest().join("tests/agent_service_classifier_peer.ts"))
-            .env(
-                "TSX_TSCONFIG_PATH",
-                manifest().join("../../../tsconfig.json"),
-            )
+        let out = std::process::Command::new(node_reference().join("node_modules/.bin/tsx"))
+            .arg(in_node_reference(
+                &manifest().join("tests/agent_service_classifier_peer.ts"),
+            ))
+            .env("TSX_TSCONFIG_PATH", node_reference().join("tsconfig.json"))
             .output()
             .unwrap();
         assert!(

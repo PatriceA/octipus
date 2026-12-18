@@ -5,6 +5,9 @@
 //! token budget. Needs the repository's `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -26,9 +29,11 @@ struct Fake {
 impl Fake {
     async fn start(rules: Value) -> Self {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let root = dir.join("../../..");
+        let root = node_reference();
         let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(dir.join("../octipus-models/tests/fake-provider-peer.ts"))
+            .arg(in_node_reference(
+                &dir.join("../octipus-models/tests/fake-provider-peer.ts"),
+            ))
             .arg(json!({ "rules": rules }).to_string())
             .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
             .stdin(Stdio::piped())

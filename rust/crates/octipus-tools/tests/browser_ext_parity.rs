@@ -15,6 +15,9 @@
     clippy::needless_pass_by_value
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -29,10 +32,6 @@ use tokio::sync::mpsc;
 const USER: &str = "11111111-2222-3333-4444-555555555555";
 const OTHER_USER: &str = "22222222-2222-3333-4444-555555555555";
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAKElEQVQ4jWNgWMVAK8QwajTDaIAwjKaQVaNZhmG0DGEYLVRXDalaBgCsNI6A9GegowAAAABJRU5ErkJggg==";
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn recorded_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/browser-ext.json")
@@ -314,7 +313,7 @@ fn normalize(v: &Value) -> Value {
 }
 
 fn node(ops: &[Value], dir: &Path) -> Value {
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = dir.join("ext-ops.json");
     let out_file = dir.join("ext-node.json");
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
