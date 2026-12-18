@@ -23,6 +23,8 @@ use tokio_tungstenite::tungstenite::Message;
 const FRESH: &str = "66666666-6666-4666-8666-666666666666";
 const CLAIMED: &str = "77777777-7777-4777-8777-777777777777";
 const LEGACY: &str = "88888888-8888-4888-8888-888888888888";
+const MOVED: &str = "99999999-9999-4999-8999-999999999999";
+const THIEF: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SIGN_INS: usize = 8;
 
 async fn seed_user(pool: &PgPool, id: &str, token: &str) {
@@ -193,8 +195,81 @@ async fn gateway_sign_in_creates_the_missing_default_workspace() {
         )]
     );
 
+    ownership_change_during_promotion(&pool, addr).await;
+
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
     pool.close().await;
     drop(pg);
+}
+
+/// The user's `default`-slug workspace changes owner while sign-in is about
+/// to promote it: the promotion must not take the other user's row, and the
+/// sign-in creates a fresh default instead. The test holds the re-owning
+/// update open until sign-in's promotion waits on its row lock.
+async fn ownership_change_during_promotion(pool: &PgPool, addr: SocketAddr) {
+    seed_user(pool, MOVED, "moved-default-user").await;
+    seed_user(pool, THIEF, "thief-user").await;
+    let moved_id: String = sqlx::query_scalar(
+        "INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+         VALUES ($1::uuid, 'default', 'Moved', 'moved-files', false, 'personal')
+         RETURNING id::text",
+    )
+    .bind(MOVED)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE workspaces SET user_id = $1::uuid WHERE id = $2::uuid")
+        .bind(THIEF)
+        .bind(&moved_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let signing_in = tokio::spawn(sign_in(addr, "moved-default-user"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE workspaces SET is_default%'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "promotion never waited on the row lock"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tx.commit().await.unwrap();
+
+    let answer = signing_in.await.unwrap();
+    assert_eq!(answer["type"], "auth_ok", "{answer}");
+    assert_eq!(answer["userId"], MOVED, "{answer}");
+    assert_eq!(
+        workspaces(pool, THIEF).await,
+        vec![(
+            moved_id,
+            "default".to_owned(),
+            "Moved".to_owned(),
+            false,
+            "moved-files".to_owned(),
+        )]
+    );
+    let rows = workspaces(pool, MOVED).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (_, slug, name, is_default, files_dir) = &rows[0];
+    assert_eq!(
+        (
+            slug.as_str(),
+            name.as_str(),
+            *is_default,
+            files_dir.as_str()
+        ),
+        ("default", "Default", true, "default")
+    );
 }

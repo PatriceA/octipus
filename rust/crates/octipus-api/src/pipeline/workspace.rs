@@ -262,9 +262,24 @@ async fn resolve_header(
 /// one (files under `default` unless another of theirs holds it) when none
 /// is marked. The partial unique index on `(user_id) WHERE is_default` makes a
 /// concurrent request's insert lose; the re-read then finds the winner.
+/// Promotion is guarded by the current owner: a `default`-slug row that
+/// changed owner between the read and the update is never promoted, and the
+/// resolution starts over.
 async fn default_workspace(db: &PgPool, user_id: &str) -> Result<Step, sqlx::Error> {
+    // ponytail: 3 attempts; each lost race needs a concurrent ownership or
+    // slug change, so more would only mask a writer stuck in a loop.
+    for _ in 0..3 {
+        if let Some(id) = try_default_workspace(db, user_id).await? {
+            return Ok(Step::Use(Workspace::Personal { id }));
+        }
+    }
+    Err(sqlx::Error::RowNotFound)
+}
+
+/// One resolution attempt; `None` when a concurrent change left no default.
+async fn try_default_workspace(db: &PgPool, user_id: &str) -> Result<Option<String>, sqlx::Error> {
     if let Some(id) = find_default(db, user_id).await? {
-        return Ok(Step::Use(Workspace::Personal { id }));
+        return Ok(Some(id));
     }
     let by_slug: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = 'default' LIMIT 1",
@@ -276,7 +291,7 @@ async fn default_workspace(db: &PgPool, user_id: &str) -> Result<Step, sqlx::Err
         Some(id) => {
             sqlx::query_scalar(
                 "UPDATE workspaces SET is_default = true, updated_at = now()
-                 WHERE id = $1::uuid AND NOT EXISTS
+                 WHERE id = $1::uuid AND user_id = $2::uuid AND NOT EXISTS
                    (SELECT 1 FROM workspaces d WHERE d.user_id = $2::uuid AND d.is_default)
                  RETURNING id::text",
             )
@@ -302,13 +317,10 @@ async fn default_workspace(db: &PgPool, user_id: &str) -> Result<Step, sqlx::Err
             .await?
         }
     };
-    let id = match made {
-        Some(id) => id,
-        None => find_default(db, user_id)
-            .await?
-            .ok_or(sqlx::Error::RowNotFound)?,
-    };
-    Ok(Step::Use(Workspace::Personal { id }))
+    match made {
+        Some(id) => Ok(Some(id)),
+        None => find_default(db, user_id).await,
+    }
 }
 
 /// Default personal workspace for a verified channel identity without HTTP context.
