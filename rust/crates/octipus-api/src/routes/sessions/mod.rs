@@ -940,9 +940,16 @@ pub(crate) async fn messages(
             } else {
                 vec![id.clone()]
             };
-            // Cast the parameter so Postgres can use the session-history index.
+            // Cast the parameter so Postgres can use the session-history index. One session
+            // (Node's `findBySession`) compares by equality: `= ANY(array)` keeps the planner
+            // from an ordered index scan, so it sorted a whole 15,850-message session per page.
+            let in_sessions = if ids.len() == 1 {
+                "m.session_id = ($1::text[])[1]::uuid"
+            } else {
+                "m.session_id = ANY($1::text[]::uuid[])"
+            };
             let filter = format!(
-                "{VISIBLE} AND m.session_id = ANY($1::text[]::uuid[]) AND {MESSAGE_SCOPE} AND ($5::text[] IS NULL OR m.role::text = ANY($5))"
+                "{VISIBLE} AND {in_sessions} AND {MESSAGE_SCOPE} AND ($5::text[] IS NULL OR m.role::text = ANY($5))"
             );
             let bind = |sql: String| {
                 sqlx::query_scalar::<_, String>(AssertSqlSafe(sql))

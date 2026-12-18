@@ -768,12 +768,15 @@ pub(crate) async fn stats(
     let scope = scope_or_reply!(knowledge_scope(&state, &principal, &scope).await);
     // Node's counts in one statement; `min/max(created_at)::text` is the
     // session's text form, as Node's `pg` reads it.
-    let text: String = visible_query("WITH v AS (SELECT e.* FROM embeddings e WHERE ", &scope)
+    let text: String = visible_query(
+        "WITH v AS MATERIALIZED (SELECT e.purpose, length(e.content) AS content_length, e.created_at, e.abstract IS NOT NULL AS has_abstract FROM embeddings e WHERE ",
+        &scope,
+    )
         .push(") SELECT json_build_object(
            'total', (SELECT count(*)::int FROM v),
            'byPurpose', (SELECT coalesce(json_object_agg(purpose, n), '{}')
                            FROM (SELECT purpose, count(*)::int AS n FROM v GROUP BY purpose) p),
-           'avgContentLength', (SELECT coalesce(avg(length(content)), 0)::int FROM v),
+           'avgContentLength', (SELECT coalesce(avg(content_length), 0)::int FROM v),
            'oldestEntry', (SELECT min(created_at)::text FROM v),
            'newestEntry', (SELECT max(created_at)::text FROM v),
            'ageDistribution', (SELECT json_build_object(
@@ -782,8 +785,8 @@ pub(crate) async fn stats(
               'last30d', count(*) FILTER (WHERE created_at >= now() - interval '30 days' AND created_at < now() - interval '7 days')::int,
               'older', count(*) FILTER (WHERE created_at < now() - interval '30 days')::int) FROM v),
            'abstractCoverage', (SELECT json_build_object(
-              'withAbstract', count(*) FILTER (WHERE abstract IS NOT NULL)::int,
-              'withoutAbstract', count(*) FILTER (WHERE abstract IS NULL)::int) FROM v)
+              'withAbstract', count(*) FILTER (WHERE has_abstract)::int,
+              'withoutAbstract', count(*) FILTER (WHERE NOT has_abstract)::int) FROM v)
          )::text")
     .build_query_scalar()
     .fetch_one(db)
@@ -1061,10 +1064,12 @@ pub(crate) async fn list(
     );
     let scope = scope_or_reply!(request_scope(db, &principal, install, "list", details).await);
     let scope = scope_or_reply!(knowledge_scope(&state, &principal, &scope).await);
+    // JSON is built on the page only: built inside the sorted query it ran for every
+    // visible row (31,666 on the soak copy) before the top-N sort.
     let select = format!(
         "SELECT json_build_object('id', e.id, 'purpose', e.purpose, 'sourceId', e.source_id,
                 'abstract', e.abstract, 'metadata', e.metadata, 'createdAt', {})::text
-           FROM embeddings e WHERE ",
+           FROM (SELECT e.id, e.purpose, e.source_id, e.abstract, e.metadata, e.created_at FROM embeddings e WHERE ",
         iso!("e.created_at")
     );
     let mut entries = visible_query(&select, &scope);
@@ -1087,6 +1092,7 @@ pub(crate) async fn list(
             .push_bind(octipus_models::js::number_to_string(offset))
             .push("::text::bigint");
     }
+    entries.push(") e ORDER BY e.created_at DESC");
     let entries_sql = entries.sql().as_str().to_owned();
     let (entries, total): (Vec<String>, i32) = match tokio::try_join!(
         entries.build_query_scalar().fetch_all(db),

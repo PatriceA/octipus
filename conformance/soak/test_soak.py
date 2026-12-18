@@ -1,0 +1,67 @@
+"""Checks the soak verdict rules. Run: python3 -m unittest conformance/soak/test_soak.py"""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import soak  # noqa: E402
+
+COST = {"cost_log_rows": "1", "cost_total": "0", "cost_tokens": "0"}
+
+
+def write_run(root: Path, rust_ms: int = 20, rows: dict | None = None, kv: dict | None = None,
+              rust_shape: str = "o{a}") -> Path:
+    rows = rows or {}
+    before = {**COST, "jobs": {}, "rows": {t: 100 for t in rows}, "kv": {}}
+    after = {k: {**COST, "jobs": {}, "rows": {t: 100 + d[i] for t, d in rows.items()},
+                 "kv": {p: d[i] for p, d in (kv or {}).items()}} for i, k in enumerate(("node", "rust"))}
+    (root / "meta.json").write_text(json.dumps(
+        {"run_id": "t", "driver_exits": {"node": 0, "rust": 0}, "before": before, "after": after}))
+    for kind, ms, shape in (("node", 20, "o{a}"), ("rust", rust_ms, rust_shape)):
+        d = root / kind
+        d.mkdir()
+        (d / "driver.json").write_text(json.dumps({"alive_at_end": True}))
+        (d / "requests.jsonl").write_text("".join(
+            json.dumps({"op": "/api/x", "status": 200, "ms": ms, "shape": shape}) + "\n" for _ in range(30)))
+    return root
+
+
+class Verdict(unittest.TestCase):
+    def verdict(self, **kw) -> dict:
+        with tempfile.TemporaryDirectory() as t:
+            return soak.compare(write_run(Path(t), **kw))
+
+    def test_equal_runs_are_green(self):
+        self.assertEqual(self.verdict()["verdict"], "green")
+
+    def test_shape_difference_is_red(self):
+        self.assertEqual(self.verdict(rust_shape="o{b}")["verdict"], "red")
+
+    def test_route_latency_regression_is_red(self):
+        r = self.verdict(rust_ms=400)
+        self.assertEqual(r["verdict"], "red")
+        self.assertEqual(r["latency_regressions"][0]["op"], "/api/x")
+
+    def test_accepted_row_delta_in_same_direction_is_green(self):
+        self.assertEqual(self.verdict(rows={"context_turns": (3, 2), "agent_events": (-40, -38)})["verdict"], "green")
+
+    def test_missing_rust_writer_is_red(self):
+        r = self.verdict(rows={"context_turns": (3, 0)})
+        self.assertIn("context_turns", r["unexpected_row_deltas"])
+
+    def test_unlisted_table_is_red(self):
+        self.assertEqual(self.verdict(rows={"users": (1, 0)})["verdict"], "red")
+
+    def test_kv_store_needs_explained_prefixes(self):
+        rows = {"kv_store": (3, 1)}
+        ok = {"health:provider": (2, 0), "session:aa": (1, 0), "session:bb": (0, 1)}
+        self.assertEqual(self.verdict(rows=rows, kv=ok)["verdict"], "green")
+        self.assertEqual(self.verdict(rows=rows, kv={**ok, "vault:key": (1, 0)})["verdict"], "red")
+        self.assertEqual(self.verdict(rows=rows, kv={**ok, "session:cc": (1, 0)})["verdict"], "red")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,6 +20,11 @@ Usage (from the repository root):
   conformance/soak/soak.py report DIR                                 # rebuild report.json/report.md
 
 Exit status of ``run``/``report``: 0 when the comparison is green (see ``verdict``), 1 otherwise.
+Green needs: both drivers completed; no status, shape or Rust-only 5xx difference; unchanged cost
+rows; no route whose Rust p95 latency regresses (``latency_regressions``); and every row-count
+delta difference either equal or listed in ``ACCEPTED_ROW_DELTAS`` with the same direction on both
+sides. A ``kv_store`` difference is accepted only when its key-prefix breakdown is recorded and
+explained (``ACCEPTED_KV_PREFIXES``, ``session:*`` totals equal).
 Output stays in DIR (outside the repository); it holds response metadata, never response bodies.
 """
 
@@ -122,6 +127,29 @@ METRICS = {
     "cost_total": "select coalesce(sum(total_cost::numeric), 0) from cost_log",
     "cost_tokens": "select coalesce(sum(input_tokens + output_tokens), 0) from cost_log",
 }
+
+
+# Row-count deltas that may differ between the copies, with the reason. A listed table still fails
+# when one side moves and the other does not, or they move in opposite directions: that is how the
+# missing Rust context_turns writer (+3 against 0) showed up.
+ACCEPTED_ROW_DELTAS = {
+    "agent_events": "retention sweep; the total removed depends on when each copy's sweep ran",
+    "agents": "retention sweep of finished agents; timing-dependent",
+    "audit_log": "retention sweep plus per-round audit rows; timing-dependent",
+    "messages": "retention sweep; timing-dependent",
+    "context_turns": "one row per scheduled agent run; run count depends on rounds completed",
+    "swarm_nodes": "one row per scheduled agent run; run count depends on rounds completed",
+    "trajectory_runs": "one row per scheduled agent run; run count depends on rounds completed",
+    "notifications": "written by scheduled agent runs; run count depends on rounds completed",
+    "kv_store": "accepted only when the key-prefix breakdown explains it (see ACCEPTED_KV_PREFIXES)",
+}
+# kv_store prefixes Node persists as caches and Rust keeps in memory: no HTTP-observable effect.
+ACCEPTED_KV_PREFIXES = ("health:provider", "model:", "settings:mcp.servers", "usage:user")
+# Route-level latency: Rust regresses when its p95 exceeds both 2x and Node's p95 + 100 ms,
+# for routes with enough samples on both sides.
+LATENCY_MIN_SAMPLES = 20
+LATENCY_RATIO = 2.0
+LATENCY_SLACK_MS = 100
 
 
 def measure(db: Db, target: str) -> dict:
@@ -335,7 +363,8 @@ def summarize(work: Path) -> dict:
             server_errors += 1
         if r["status"] == 0 or r["status"] >= 400:
             errors += 1
-        o = by_op.setdefault(r["op"], {"statuses": {}, "shapes": set()})
+        o = by_op.setdefault(r["op"], {"statuses": {}, "shapes": set(), "ms": []})
+        o["ms"].append(r["ms"])
         o["statuses"][str(r["status"])] = o["statuses"].get(str(r["status"]), 0) + 1
         o["shapes"].add(r.get("shape", "-"))
     lat.sort()
@@ -346,8 +375,47 @@ def summarize(work: Path) -> dict:
         "server_error_rate": round(server_errors / total, 4) if total else None,
         "p50_ms": lat[len(lat) // 2] if lat else None, "p95_ms": lat[int(len(lat) * 0.95)] if lat else None,
         "log_levels": log_levels(work / "backend.log"),
-        "ops": {k: {"statuses": v["statuses"], "shapes": sorted(v["shapes"])} for k, v in by_op.items()},
+        "ops": {k: {"statuses": v["statuses"], "shapes": sorted(v["shapes"]), **pct(v["ms"])}
+                for k, v in by_op.items()},
     }
+
+
+def pct(ms: list[int]) -> dict:
+    ms = sorted(ms)
+    return {"n": len(ms), "p50_ms": ms[len(ms) // 2], "p95_ms": ms[int(len(ms) * 0.95)]} if ms else {"n": 0}
+
+
+def latency_regressions(n_ops: dict, r_ops: dict) -> list[dict]:
+    out = []
+    for op in sorted(set(n_ops) & set(r_ops)):
+        a, b = n_ops[op], r_ops[op]
+        if min(a["n"], b["n"]) < LATENCY_MIN_SAMPLES:
+            continue
+        if b["p95_ms"] > max(a["p95_ms"] * LATENCY_RATIO, a["p95_ms"] + LATENCY_SLACK_MS):
+            out.append({"op": op, "node_p95_ms": a["p95_ms"], "rust_p95_ms": b["p95_ms"], "n": [a["n"], b["n"]]})
+    return out
+
+
+def unexplained_kv(kv: dict) -> dict:
+    sessions = [v for p, v in kv.items() if p.startswith("session:")]
+    bad = {p: v for p, v in kv.items()
+           if not p.startswith("session:")
+           and not (p.startswith(ACCEPTED_KV_PREFIXES) and v["rust_delta"] == 0 and v["node_delta"] > 0)}
+    if sum(v["node_delta"] for v in sessions) != sum(v["rust_delta"] for v in sessions):
+        bad["session:*"] = {"node_delta": sum(v["node_delta"] for v in sessions),
+                            "rust_delta": sum(v["rust_delta"] for v in sessions)}
+    return bad
+
+
+def unexpected_rows(rows: dict, kv: dict, kv_recorded: bool) -> dict:
+    bad = {}
+    for t, v in rows.items():
+        dn, dr = v["node_delta"], v["rust_delta"]
+        if t not in ACCEPTED_ROW_DELTAS or (dn > 0) != (dr > 0) or (dn < 0) != (dr < 0):
+            bad[t] = v
+        elif t == "kv_store" and (not kv_recorded or unexplained_kv(kv)):
+            bad[t] = {**v, "kv_unexplained": unexplained_kv(kv) if kv_recorded else "no key-prefix record"}
+    return bad
 
 
 def dominant(statuses: dict) -> str:
@@ -392,13 +460,19 @@ def compare(out: Path) -> dict:
         and result["requests"] > 0
         for kind, result in s.items()
     )
-    green = (completed and not status_diffs and not rust_5xx
+    kv_recorded = all("kv" in m for m in (meta["before"], meta["after"]["node"], meta["after"]["rust"]))
+    bad_rows = unexpected_rows(rows, kv, kv_recorded)
+    slow = latency_regressions(n_ops, r_ops)
+    green = (completed and not status_diffs and not rust_5xx and not shape_diffs and not bad_rows and not slow
              and all(v["node"] == v["rust"] == v["before"] for v in cost.values()))
     return {"meta": {k: v for k, v in meta.items() if k not in ("before", "after")}, "verdict": "green" if green else "red",
             "summary": {k: {kk: vv for kk, vv in v.items() if kk != "ops"} for k, v in s.items()},
             "ops_compared": len(set(n_ops) & set(r_ops)), "status_diffs": status_diffs, "rust_only_5xx": rust_5xx,
             "shape_diffs": shape_diffs, "costs": cost, "row_delta_diffs": rows,
-            "kv_prefix_delta_diffs": kv,
+            "kv_prefix_delta_diffs": kv, "unexpected_row_deltas": bad_rows, "latency_regressions": slow,
+            "latency_by_op": {op: {"node": {k: n_ops[op][k] for k in ("n", "p50_ms", "p95_ms") if k in n_ops[op]},
+                                   "rust": {k: r_ops[op][k] for k in ("n", "p50_ms", "p95_ms") if k in r_ops[op]}}
+                              for op in sorted(set(n_ops) & set(r_ops))},
             "jobs": {"before": meta["before"]["jobs"], "node": meta["after"]["node"]["jobs"],
                      "rust": meta["after"]["rust"]["jobs"]}}
 
@@ -408,7 +482,9 @@ def report(out: Path) -> int:
     (out / "report.json").write_text(json.dumps(rep, indent=1, sort_keys=True) + "\n")
     print(json.dumps({k: rep[k] for k in ("verdict", "ops_compared", "summary")}, indent=1))
     print(f"status_diffs={len(rep['status_diffs'])} rust_only_5xx={len(rep['rust_only_5xx'])} "
-          f"shape_diffs={len(rep['shape_diffs'])} row_delta_diffs={len(rep['row_delta_diffs'])}")
+          f"shape_diffs={len(rep['shape_diffs'])} row_delta_diffs={len(rep['row_delta_diffs'])} "
+          f"unexpected_row_deltas={len(rep['unexpected_row_deltas'])} "
+          f"latency_regressions={len(rep['latency_regressions'])}")
     return 0 if rep["verdict"] == "green" else 1
 
 
