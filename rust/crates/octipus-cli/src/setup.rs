@@ -790,28 +790,39 @@ fn fresh_config(env: &Env, default_data: String) -> anyhow::Result<(Bootstrap, S
     Ok((cfg, secrets))
 }
 
-/// `bootBackend`: this binary's `serve` with the new settings, until
+/// `bootBackend`: this binary's `migrate` and `seed` (Node's boot did both;
+/// `serve` does neither), then `serve` with the new settings, until
 /// `/api/health` answers.
 async fn boot_backend(
     project: &Path,
     cfg: &Bootstrap,
     s: &Secrets,
 ) -> anyhow::Result<std::process::Child> {
-    let mut child = std::process::Command::new(std::env::current_exe()?)
-        .arg("serve")
-        .current_dir(project)
-        .envs([
-            ("API_HOST", cfg.api_host.as_str()),
-            ("API_PORT", cfg.api_port.as_str()),
-            ("STORAGE_MODE", cfg.storage_mode.as_str()),
-            ("DATA_DIR", cfg.data_dir.as_str()),
-            ("DATABASE_URL", cfg.database_url.as_str()),
-            ("MASTER_KEY", s.master_key.as_str()),
-            ("JWT_SECRET", s.jwt_secret.as_str()),
-            ("SESSION_SECRET", s.session_secret.as_str()),
-        ])
-        .stdin(std::process::Stdio::null())
-        .spawn()?;
+    let exe = std::env::current_exe()?;
+    let command = |sub: &str| {
+        let mut c = std::process::Command::new(&exe);
+        c.arg(sub)
+            .current_dir(project)
+            .envs([
+                ("API_HOST", cfg.api_host.as_str()),
+                ("API_PORT", cfg.api_port.as_str()),
+                ("STORAGE_MODE", cfg.storage_mode.as_str()),
+                ("DATA_DIR", cfg.data_dir.as_str()),
+                ("DATABASE_URL", cfg.database_url.as_str()),
+                ("MASTER_KEY", s.master_key.as_str()),
+                ("JWT_SECRET", s.jwt_secret.as_str()),
+                ("SESSION_SECRET", s.session_secret.as_str()),
+            ])
+            .stdin(std::process::Stdio::null());
+        c
+    };
+    for sub in ["migrate", "seed"] {
+        let status = command(sub).status()?;
+        if !status.success() {
+            bail!("octipus {sub} failed ({status})");
+        }
+    }
+    let mut child = command("serve").spawn()?;
     let url = format!("http://{}:{}/api/health", cfg.api_host, cfg.api_port);
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))

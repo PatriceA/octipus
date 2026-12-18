@@ -841,7 +841,7 @@ main() {
   shift || true
 
   case "$command" in
-    update) node "$PROJECT_DIR/scripts/update.mjs" "$@" ;;
+    update) exec bash "$PROJECT_DIR/scripts/update.sh" "$@" ;;
     setup|start|stop|restart|status|doctor|logs|recovery) run_backend_cli "$command" "$@" ;;
     plugin|plugins) run_backend_cli plugin "$@" ;;
     tui)     cmd_tui "$@" ;;
