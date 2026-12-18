@@ -100,7 +100,7 @@ pub(crate) async fn gateway_socket(State(state): State<Arc<AppState>>, req: Requ
         .map(|ConnectInfo(a)| a.ip());
     let ip = gw.backend.client_ip(&parts.headers, peer).await;
     let workspace = query_param(parts.uri.query(), "workspace");
-    let up = match gw.config.max_frame_bytes {
+    let up = match gw.max_frame_bytes() {
         Some(max) => up.max_message_size(max).max_frame_size(max),
         None => up,
     };
@@ -153,9 +153,10 @@ async fn run_gateway(
                 }
                 Some(Ok(_)) => {}
                 Some(Err(err)) => {
-                    // Over `maxFrameBytes` (or a protocol error): 1009 as Bun's maxPayload.
+                    // Over `maxFrameBytes` (or a protocol error): 1009 with an empty
+                    // reason, as Node's `ws` (`receiverOnError` closes with the code only).
                     tracing::debug!(%err, connection_id = id, "Gateway WS read failed");
-                    let _ = tx.send(Outbound::Close(1009, "Message too big".into()));
+                    let _ = tx.send(Outbound::Close(1009, String::new()));
                     code = Some(1009);
                     break;
                 }

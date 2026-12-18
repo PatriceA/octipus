@@ -23,7 +23,7 @@ mod ws;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use octipus_agent::hub::Hub;
@@ -243,6 +243,9 @@ pub struct Gateway {
     bus_token: Mutex<Option<u64>>,
     changes: Arc<UserChanges>,
     config: GatewayConfig,
+    /// `gateway.maxFrameBytes` as read once from the saved settings; wins
+    /// over `config.max_frame_bytes` (see [`Gateway::fix_max_frame_bytes`]).
+    frame_limit: OnceLock<usize>,
     me: Weak<Gateway>,
 }
 
@@ -287,6 +290,7 @@ impl Gateway {
             bus_token: Mutex::new(None),
             changes,
             config,
+            frame_limit: OnceLock::new(),
             me: me.clone(),
         });
         let weak = Arc::downgrade(&gw);
@@ -312,7 +316,17 @@ impl Gateway {
     /// `gateway.maxFrameBytes`, when configured.
     #[must_use]
     pub fn max_frame_bytes(&self) -> Option<usize> {
-        self.config.max_frame_bytes
+        self.frame_limit
+            .get()
+            .copied()
+            .or(self.config.max_frame_bytes)
+    }
+
+    /// Fix the frame limit for the process: Node reads `gateway.maxFrameBytes`
+    /// once at start (src/api/gateway-ws.ts, "restart to apply"). The first
+    /// value wins; later calls return it unchanged.
+    pub fn fix_max_frame_bytes(&self, max: usize) -> usize {
+        *self.frame_limit.get_or_init(|| max)
     }
 
     #[must_use]
@@ -375,6 +389,54 @@ fn iso(ms: i64) -> String {
 
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone`: `TZ`, else the zone
 /// `/etc/localtime` links to, else `UTC`.
+/// Node's boot checks on the saved limits: `gateway.maxFrameBytes` is an
+/// integer from 16 KiB to 64 MiB and `spaces.noteMaxBytes` one from 1 KiB to
+/// 32 MiB (config schema), and a full `doc.sync` of the largest note fits one
+/// frame (`assertDocLimits`). Absent values take their defaults.
+pub(crate) fn checked_frame_limit(
+    max_frame: Option<&Value>,
+    note_max: Option<&Value>,
+) -> Result<usize, String> {
+    let cap = schema_int(
+        max_frame,
+        "gateway.maxFrameBytes",
+        262_144,
+        16_384,
+        64 << 20,
+    )?;
+    let note = schema_int(note_max, "spaces.noteMaxBytes", 114_688, 1_024, 32 << 20)?;
+    if note * 2 > cap {
+        return Err(format!(
+            "spaces.noteMaxBytes ({note}) must be at most half of gateway.maxFrameBytes ({cap}): a full doc.sync carries the note base64-encoded with Yjs overhead in one frame"
+        ));
+    }
+    usize::try_from(cap).map_err(|e| e.to_string())
+}
+
+/// `z.number().int().min(min).max(max).default(default)` of one setting.
+fn schema_int(
+    v: Option<&Value>,
+    key: &str,
+    default: u64,
+    min: u64,
+    max: u64,
+) -> Result<u64, String> {
+    let Some(v) = v else { return Ok(default) };
+    v.as_u64()
+        .or_else(|| {
+            v.as_f64()
+                .filter(|f| f.fract() == 0.0 && *f >= 0.0)
+                // Whole and non-negative; a huge value saturates and fails the range.
+                .map(|f| {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let n = f as u64;
+                    n
+                })
+        })
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| format!("{key} ({v}) must be an integer from {min} to {max}"))
+}
+
 pub(crate) fn server_timezone() -> String {
     if let Ok(tz) = std::env::var("TZ") {
         let tz = tz.trim_start_matches(':');
@@ -394,6 +456,84 @@ pub(crate) fn server_timezone() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_frame_limit_keeps_the_first_resolved_value() {
+        let state = Arc::new(
+            crate::AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap(),
+        );
+        let gateway = Gateway::new(
+            Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS),
+            Arc::new(PgBackend::new(&state)),
+            GatewayConfig {
+                max_frame_bytes: Some(262_144),
+                ..GatewayConfig::default()
+            },
+        );
+
+        assert_eq!(gateway.max_frame_bytes(), Some(262_144));
+        assert_eq!(gateway.fix_max_frame_bytes(245_760), 245_760);
+        assert_eq!(gateway.fix_max_frame_bytes(196_608), 245_760);
+        assert_eq!(gateway.max_frame_bytes(), Some(245_760));
+    }
+
+    #[test]
+    fn frame_limit_is_checked_as_node_checks_it_at_boot() {
+        let n = |v: f64| Some(serde_json::json!(v));
+        let i = |v: u64| Some(serde_json::json!(v));
+        assert_eq!(checked_frame_limit(None, None), Ok(262_144));
+        assert_eq!(
+            checked_frame_limit(i(16_384).as_ref(), i(8_192).as_ref()),
+            Ok(16_384)
+        );
+        assert_eq!(
+            checked_frame_limit(i(67_108_864).as_ref(), None),
+            Ok(67_108_864)
+        );
+        for bad in [
+            i(16_383),
+            i(67_108_865),
+            i(0),
+            n(245_760.5),
+            Some(serde_json::json!("x")),
+        ] {
+            let err = checked_frame_limit(bad.as_ref(), None).unwrap_err();
+            assert!(err.starts_with("gateway.maxFrameBytes ("), "{err}");
+        }
+        // The note must fit half a frame, at the boundary too.
+        assert_eq!(
+            checked_frame_limit(i(262_144).as_ref(), i(131_072).as_ref()),
+            Ok(262_144)
+        );
+        let err = checked_frame_limit(None, i(131_073).as_ref()).unwrap_err();
+        assert!(err.starts_with("spaces.noteMaxBytes (131073) must be at most half of gateway.maxFrameBytes (262144)"), "{err}");
+        // The note size is schema-checked first, as zod does before boot.
+        assert_eq!(checked_frame_limit(None, i(1_024).as_ref()), Ok(262_144));
+        for bad in [
+            i(1_023),
+            i(0),
+            n(-1.0),
+            n(2_048.5),
+            i(33_554_433),
+            Some(serde_json::json!("x")),
+        ] {
+            let err = checked_frame_limit(None, bad.as_ref()).unwrap_err();
+            assert!(err.starts_with("spaces.noteMaxBytes ("), "{err}");
+            assert!(
+                err.ends_with("must be an integer from 1024 to 33554432"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn frame_limit_accounts_for_the_default_note_size() {
+        let minimum = serde_json::json!(229_376);
+        assert_eq!(checked_frame_limit(Some(&minimum), None), Ok(229_376));
+        let below = serde_json::json!(229_375);
+        let err = checked_frame_limit(Some(&below), None).unwrap_err();
+        assert!(err.starts_with("spaces.noteMaxBytes (114688) must be at most half of gateway.maxFrameBytes (229375)"), "{err}");
+    }
 
     #[test]
     fn user_changes_compare_against_a_mark() {

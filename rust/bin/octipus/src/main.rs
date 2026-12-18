@@ -355,6 +355,9 @@ async fn serve_on(
     }
     let state = Arc::new(state);
     let app = octipus_api::router(Arc::clone(&state));
+    octipus_api::resolve_gateway_limits(&state)
+        .await
+        .map_err(anyhow::Error::msg)?;
 
     let addr = (config.api.host.as_str(), config.api.port);
     let listener = tokio::net::TcpListener::bind(addr)

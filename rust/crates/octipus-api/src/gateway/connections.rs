@@ -462,7 +462,7 @@ impl Gateway {
             "serverTime": iso(now),
             "serverTimezone": server_timezone(),
         });
-        if let Some(max) = self.config.max_frame_bytes {
+        if let Some(max) = self.max_frame_bytes() {
             ok["maxFrameBytes"] = json!(max);
         }
         self.send_to_connection(id, &ok);
