@@ -649,6 +649,29 @@ mod tests {
     }
 
     #[test]
+    fn control_patch_rejects_an_invalid_byval_flag_without_mutating_the_copy() {
+        let mut control = vec![0_u8; CRC_AT + 4];
+        control[8..12].copy_from_slice(&CONTROL_VERSION.to_le_bytes());
+        control[FLOAT8_BYVAL_AT] = 2;
+        let crc = crc32c(&control[..CRC_AT]);
+        control[CRC_AT..].copy_from_slice(&crc.to_le_bytes());
+        let untouched = control.clone();
+
+        assert_eq!(
+            patch_control(&mut control).unwrap_err().to_string(),
+            "unexpected float8ByVal 2 in pg_control"
+        );
+        assert_eq!(control, untouched);
+        assert_eq!(
+            patch_control(&mut control[..CRC_AT + 3])
+                .unwrap_err()
+                .to_string(),
+            "pg_control is truncated"
+        );
+        assert_eq!(control, untouched);
+    }
+
+    #[test]
     fn byval_types_come_from_the_bootstrap_catalog() {
         let bki = "create pg_type 1247\n\
                    insert ( 16 bool 11 10 1 t b B t t ',' 0 - 0 1000 )\n\
