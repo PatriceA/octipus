@@ -108,7 +108,7 @@ def clone(db: Db, target: str, token: str) -> None:
 
 METRICS = {
     "cost_log_rows": "select count(*) from cost_log",
-    "cost_total": "select coalesce(round(sum(total_cost)::numeric, 6), 0) from cost_log",
+    "cost_total": "select coalesce(sum(total_cost::numeric), 0) from cost_log",
     "cost_tokens": "select coalesce(sum(input_tokens + output_tokens), 0) from cost_log",
 }
 

@@ -363,10 +363,13 @@ pub(crate) async fn get_one(
     let Some(mut row) = find_row(state.db()?, &p, &id).await? else {
         return agent_not_found();
     };
-    if let Some(reason) = completion_reason(&row["metadata"])
-        && let Some(m) = row.as_object_mut()
-    {
-        m.insert("completionReason".into(), json!(reason));
+    if let Some(m) = row.as_object_mut() {
+        // Node's history branch (src/api/routes/agents.ts:300) has no `role`;
+        // the list (`history`) does. Found by the Phase 6 soak.
+        m.remove("role");
+        if let Some(reason) = completion_reason(&m["metadata"]) {
+            m.insert("completionReason".into(), json!(reason));
+        }
     }
     ok(row)
 }

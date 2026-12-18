@@ -937,10 +937,17 @@ async fn telephony_provider(
         {
             return Ok(Some(v));
         }
+        // Node reads the admin's vault inside its try/catch: a row no key
+        // decrypts is a warning and "no credential", not a 500.
         if let Some(a) = &admin {
-            return Ok(super::vault::get_by_name(db, &keys, a, key)
-                .await?
-                .filter(|v| !v.is_empty()));
+            match super::vault::get_by_name(db, &keys, a, key).await {
+                Ok(v) => return Ok(v.filter(|v| !v.is_empty())),
+                Err(err) => tracing::warn!(
+                    err = ?err,
+                    key,
+                    "Telephony credential lookup in the admin vault failed"
+                ),
+            }
         }
         Ok(None)
     };
