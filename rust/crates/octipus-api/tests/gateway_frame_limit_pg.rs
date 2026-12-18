@@ -298,6 +298,20 @@ async fn invalid_saved_limits_refuse_the_start() {
             122_881,
             "spaces.noteMaxBytes (122881) must be at most half of gateway.maxFrameBytes (245760)",
         ),
+        // The note schema (1 KiB..=32 MiB) is checked before the half rule,
+        // as zod parses the config before `assertDocLimits` runs.
+        (
+            "spaces.noteMaxBytes",
+            "spaces",
+            1_023,
+            "spaces.noteMaxBytes (1023) must be an integer from 1024 to 33554432",
+        ),
+        (
+            "spaces.noteMaxBytes",
+            "spaces",
+            33_554_433,
+            "spaces.noteMaxBytes (33554433) must be an integer from 1024 to 33554432",
+        ),
     ] {
         // Each start reads its own snapshot; the last row resets the cap.
         save(&pool, "gateway.maxFrameBytes", "gateway", SAVED_LIMIT).await;
@@ -309,4 +323,19 @@ async fn invalid_saved_limits_refuse_the_start() {
     }
     pool.close().await;
     drop(pg);
+}
+
+/// Node loads its config before the listener starts: with the database
+/// configured but no settings snapshot, the native gateway does not start on
+/// the environment's limit.
+#[tokio::test]
+async fn unavailable_settings_refuse_the_start() {
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(300))
+        .connect_lazy("postgres://x@127.0.0.1:1/x")
+        .unwrap();
+    let state = native_state(&db);
+    let _app = router(Arc::clone(&state));
+    let err = resolve_gateway_limits(&state).await.unwrap_err();
+    assert!(err.starts_with("Settings unavailable at start"), "{err}");
 }

@@ -390,32 +390,51 @@ fn iso(ms: i64) -> String {
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone`: `TZ`, else the zone
 /// `/etc/localtime` links to, else `UTC`.
 /// Node's boot checks on the saved limits: `gateway.maxFrameBytes` is an
-/// integer from 16 KiB to 64 MiB (config schema), and a full `doc.sync` of
-/// the largest note fits one frame (`assertDocLimits`). Absent values take
-/// their defaults.
+/// integer from 16 KiB to 64 MiB and `spaces.noteMaxBytes` one from 1 KiB to
+/// 32 MiB (config schema), and a full `doc.sync` of the largest note fits one
+/// frame (`assertDocLimits`). Absent values take their defaults.
 pub(crate) fn checked_frame_limit(
     max_frame: Option<&Value>,
     note_max: Option<&Value>,
 ) -> Result<usize, String> {
-    const MIN: u64 = 16_384;
-    const MAX: u64 = 64 * 1024 * 1024;
-    let cap = match max_frame {
-        None => 262_144,
-        Some(v) => v
-            .as_u64()
-            .filter(|n| (MIN..=MAX).contains(n))
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(|| {
-                format!("gateway.maxFrameBytes ({v}) must be an integer from {MIN} to {MAX}")
-            })?,
-    };
-    let note = note_max.and_then(Value::as_f64).unwrap_or(114_688.0);
-    if note > f64::from(cap) / 2.0 {
+    let cap = schema_int(
+        max_frame,
+        "gateway.maxFrameBytes",
+        262_144,
+        16_384,
+        64 << 20,
+    )?;
+    let note = schema_int(note_max, "spaces.noteMaxBytes", 114_688, 1_024, 32 << 20)?;
+    if note * 2 > cap {
         return Err(format!(
             "spaces.noteMaxBytes ({note}) must be at most half of gateway.maxFrameBytes ({cap}): a full doc.sync carries the note base64-encoded with Yjs overhead in one frame"
         ));
     }
-    Ok(cap as usize)
+    usize::try_from(cap).map_err(|e| e.to_string())
+}
+
+/// `z.number().int().min(min).max(max).default(default)` of one setting.
+fn schema_int(
+    v: Option<&Value>,
+    key: &str,
+    default: u64,
+    min: u64,
+    max: u64,
+) -> Result<u64, String> {
+    let Some(v) = v else { return Ok(default) };
+    v.as_u64()
+        .or_else(|| {
+            v.as_f64()
+                .filter(|f| f.fract() == 0.0 && *f >= 0.0)
+                // Whole and non-negative; a huge value saturates and fails the range.
+                .map(|f| {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let n = f as u64;
+                    n
+                })
+        })
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| format!("{key} ({v}) must be an integer from {min} to {max}"))
 }
 
 pub(crate) fn server_timezone() -> String {
@@ -488,6 +507,23 @@ mod tests {
         );
         let err = checked_frame_limit(None, i(131_073).as_ref()).unwrap_err();
         assert!(err.starts_with("spaces.noteMaxBytes (131073) must be at most half of gateway.maxFrameBytes (262144)"), "{err}");
+        // The note size is schema-checked first, as zod does before boot.
+        assert_eq!(checked_frame_limit(None, i(1_024).as_ref()), Ok(262_144));
+        for bad in [
+            i(1_023),
+            i(0),
+            n(-1.0),
+            n(2_048.5),
+            i(33_554_433),
+            Some(serde_json::json!("x")),
+        ] {
+            let err = checked_frame_limit(None, bad.as_ref()).unwrap_err();
+            assert!(err.starts_with("spaces.noteMaxBytes ("), "{err}");
+            assert!(
+                err.ends_with("must be an integer from 1024 to 33554432"),
+                "{err}"
+            );
+        }
     }
 
     #[test]

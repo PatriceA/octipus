@@ -2142,21 +2142,22 @@ pub fn start_background(state: &Arc<AppState>) {
 /// front serves anything, as Node's `setupGatewayWebSocket` does at boot:
 /// `auth_ok`, the socket and the live document hub (built on the first space
 /// note request, HTTP or socket) then all see the same value. An invalid
-/// limit refuses the start, as in Node. Without a settings snapshot (database
-/// down) the router's `GATEWAY_MAX_FRAME_BYTES` value stays.
+/// limit, or no settings snapshot (database down), refuses the start, as in
+/// Node. Without a database the router's `GATEWAY_MAX_FRAME_BYTES` stays.
 ///
 /// # Errors
 ///
-/// The message of Node's boot check when `gateway.maxFrameBytes` is out of
-/// range or `spaces.noteMaxBytes` is over half of it.
+/// No settings snapshot, or the message of Node's boot check when
+/// `gateway.maxFrameBytes` or `spaces.noteMaxBytes` is out of range or the
+/// note is over half the frame.
 pub async fn resolve_gateway_limits(state: &AppState) -> Result<(), String> {
     let (Some(gw), Some(native)) = (state.gateway.get(), state.native.as_ref()) else {
         return Ok(());
     };
-    let Some(settings) = native.settings().current().await else {
-        tracing::warn!("Settings unavailable at start: gateway frame limit from the environment");
-        return Ok(());
-    };
+    // Node loads its config before the listener; no snapshot, no start.
+    let settings = native.settings().current().await.ok_or_else(|| {
+        "Settings unavailable at start: the native gateway needs gateway.maxFrameBytes from the database".to_owned()
+    })?;
     let max = gateway::checked_frame_limit(
         settings.service.get("gateway.maxFrameBytes"),
         settings.service.get("spaces.noteMaxBytes"),
