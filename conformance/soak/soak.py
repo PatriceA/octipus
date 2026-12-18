@@ -15,6 +15,7 @@ so no stored credential is usable and no provider, channel or mail account can b
 if the sandbox leaked. Both backends see the same conditions, so the comparison stays fair.
 
 Usage (from the repository root):
+  conformance/scripts/node-reference.sh                            # prepare the Node peer
   conformance/soak/soak.py run --dump FILE --minutes 30 --out DIR     # both backends, concurrently
   conformance/soak/soak.py report DIR                                 # rebuild report.json/report.md
 
@@ -38,6 +39,7 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+NODE_REFERENCE = Path(os.environ.get("OCTIPUS_NODE_REFERENCE", REPO / "conformance/node-reference")).resolve()
 IMAGE = "pgvector/pgvector:pg18"
 LANE = os.environ.get("OCTIPUS_LANE_ID", "")
 PORT = 3999  # inside each sandbox's own network namespace, so both backends can use it
@@ -75,6 +77,16 @@ def start_db(out: Path, dump: Path) -> Db:
        "-e", "POSTGRES_PASSWORD=soak", "-e", "POSTGRES_DB=soak", "-v", f"{sock}:/var/run/postgresql",
        "-v", f"{dump}:/dump:ro", "--shm-size=1g", IMAGE, "-c", "max_connections=400")
     db = Db(name, sock)
+    try:
+        restore_db(db, out)
+    except BaseException:
+        stop_db(name)
+        raise
+    return db
+
+
+def restore_db(db: Db, out: Path) -> None:
+    name = db.name
     for _ in range(120):
         if sh("docker", "exec", name, "pg_isready", "-U", "octipus", "-d", "soak", check=False).returncode == 0:
             break
@@ -87,13 +99,12 @@ def start_db(out: Path, dump: Path) -> Db:
     (out / "restore.log").write_text(r.stdout + r.stderr)
     if r.returncode != 0:
         raise SystemExit(f"pg_restore exited {r.returncode}; see {out / 'restore.log'}")
-    return db
 
 
 def stop_db(name: str) -> None:
     # The server owns its socket files in a sticky directory the host user cannot clean.
     sh("docker", "exec", name, "sh", "-c", "rm -f /var/run/postgresql/.s.PGSQL*", check=False)
-    sh("docker", "rm", "-f", "-v", name, check=False)
+    sh("docker", "rm", "-f", "-v", name)
 
 
 TOKEN_SQL = """insert into api_tokens (user_id, name, token_hash, prefix, scopes)
@@ -133,12 +144,15 @@ def get_ops() -> list[str]:
     return sorted(p for p, v in spec["paths"].items() if "get" in v and not SKIP.search(p))
 
 
-def sandbox_cmd(out: Path, node_bin: Path) -> list[str]:
+def sandbox_cmd(out: Path, node_bin: Path, kind: str) -> list[str]:
     home = Path.home()
     cmd = ["bwrap", "--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc",
            "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
            "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", str(home)]
-    for p in {REPO, (REPO / "node_modules").resolve(), node_bin.parent}:
+    mounts = {REPO}
+    if kind == "node":
+        mounts.update((NODE_REFERENCE, (NODE_REFERENCE / "node_modules").resolve(), node_bin.parent))
+    for p in sorted(mounts):
         cmd += ["--ro-bind", str(p), str(p)]
     return cmd + ["--bind", str(out), str(out)]
 
@@ -165,22 +179,23 @@ def run_backend(kind: str, db: Db, target: str, token: str, minutes: float, out:
         "LITELLM_PROXY_URL": "http://127.0.0.1:9/v1", "SEARXNG_URL": "http://127.0.0.1:9",
     }
     if kind == "node":
-        start = [str(REPO / "node_modules/.bin/tsx"), "--import", str(REPO / "scripts/md-loader.mjs"),
-                 str(REPO / "src/index.ts")]
+        cwd = NODE_REFERENCE
+        start = [str(cwd / "node_modules/.bin/tsx"), "--import", str(cwd / "scripts/md-loader.mjs"),
+                 str(cwd / "src/index.ts")]
     else:
+        cwd = REPO
         start = [str(REPO / "rust/target/release/octipus"), "serve"]
         # Until the cutover removes the proxy, `serve` needs an upstream. Nothing listens there in the
         # sandbox: a request Rust does not serve itself fails with 502 and counts as an error.
         env["OCTIPUS_UPSTREAM_URL"] = "http://127.0.0.1:9"
         # The only backend owns the background topics, as Node does with its workers on.
-        # SOAK_RUST_CRON_OWNER=node isolates the HTTP surface while the cron preflight refuses a database.
-        env["OCTIPUS_CRON_OWNER"] = os.environ.get("SOAK_RUST_CRON_OWNER", "rust")
+        env["OCTIPUS_CRON_OWNER"] = "rust"
     (work / "ops.json").write_text(json.dumps(ops))
     inner = [sys.executable, "-I", str(Path(__file__).resolve()), "inner", "--work", str(work),
              "--token", token, "--minutes", str(minutes), "--", *start]
-    log = open(work / "driver.log", "w")
-    return subprocess.Popen(sandbox_cmd(out, node_bin) + ["--chdir", str(REPO), "--"] + inner,
-                            env=env, stdout=log, stderr=subprocess.STDOUT)
+    with (work / "driver.log").open("w") as log:
+        return subprocess.Popen(sandbox_cmd(out, node_bin, kind) + ["--chdir", str(cwd), "--"] + inner,
+                                env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
 def request(token: str, path: str) -> dict:
@@ -364,9 +379,14 @@ def compare(out: Path) -> dict:
         dr = meta["after"]["rust"]["rows"].get(t, 0) - b0
         if dn != dr:
             rows[t] = {"node_delta": dn, "rust_delta": dr}
-    green = (not status_diffs and not rust_5xx
-             and all(v["node"] == v["rust"] == v["before"] for v in cost.values())
-             and s["rust"]["driver"].get("alive_at_end") is True)
+    completed = all(
+        meta["driver_exits"].get(kind) == 0
+        and result["driver"].get("alive_at_end") is True
+        and result["requests"] > 0
+        for kind, result in s.items()
+    )
+    green = (completed and not status_diffs and not rust_5xx
+             and all(v["node"] == v["rust"] == v["before"] for v in cost.values()))
     return {"meta": {k: v for k, v in meta.items() if k not in ("before", "after")}, "verdict": "green" if green else "red",
             "summary": {k: {kk: vv for kk, vv in v.items() if kk != "ops"} for k, v in s.items()},
             "ops_compared": len(set(n_ops) & set(r_ops)), "status_diffs": status_diffs, "rust_only_5xx": rust_5xx,
@@ -390,7 +410,10 @@ def run(args: argparse.Namespace) -> int:
         raise SystemExit("--out must be outside the repository (the soak output describes personal data)")
     if not (REPO / "rust/target/release/octipus").exists():
         raise SystemExit("rust/target/release/octipus missing: cargo build --release --bin octipus (in rust/)")
+    if not (NODE_REFERENCE / "node_modules/.bin/tsx").is_file() or not (NODE_REFERENCE / "src/index.ts").is_file():
+        raise SystemExit("Node reference missing: run conformance/scripts/node-reference.sh")
     out.mkdir(parents=True, exist_ok=True)
+    procs: dict[str, subprocess.Popen] = {}
     db = start_db(out, Path(args.dump).resolve())
     try:
         token = "octi_" + secrets.token_urlsafe(32)
@@ -399,7 +422,8 @@ def run(args: argparse.Namespace) -> int:
         before = measure(db, "soak_node")
         ops = get_ops()
         started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        procs = {k: run_backend(k, db, f"soak_{k}", token, args.minutes, out, ops) for k in ("node", "rust")}
+        for kind in ("node", "rust"):
+            procs[kind] = run_backend(kind, db, f"soak_{kind}", token, args.minutes, out, ops)
         codes = {k: p.wait() for k, p in procs.items()}
         after = {k: measure(db, f"soak_{k}") for k in ("node", "rust")}
         commit = sh("git", "-C", str(REPO), "rev-parse", "HEAD").stdout.strip()
@@ -408,6 +432,14 @@ def run(args: argparse.Namespace) -> int:
             "dump_sha256_prefix": args.dump_sha[:16] if args.dump_sha else None,
             "driver_exits": codes, "contract_get_ops": len(ops), "before": before, "after": after}, indent=1))
     finally:
+        for proc in procs.values():
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
         if not args.keep_db:
             stop_db(db.name)
     return report(out)
