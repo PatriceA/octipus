@@ -491,6 +491,15 @@ mod tests {
     }
 
     #[test]
+    fn frame_limit_accounts_for_the_default_note_size() {
+        let minimum = serde_json::json!(229_376);
+        assert_eq!(checked_frame_limit(Some(&minimum), None), Ok(229_376));
+        let below = serde_json::json!(229_375);
+        let err = checked_frame_limit(Some(&below), None).unwrap_err();
+        assert!(err.starts_with("spaces.noteMaxBytes (114688) must be at most half of gateway.maxFrameBytes (229375)"), "{err}");
+    }
+
+    #[test]
     fn user_changes_compare_against_a_mark() {
         let c = UserChanges::default();
         let mark = c.mark();

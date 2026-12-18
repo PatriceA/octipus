@@ -109,16 +109,7 @@ fn ping(len: usize) -> Message {
     Message::Text(frame.into())
 }
 
-#[tokio::test]
-async fn gateway_enforces_the_saved_max_frame_bytes() {
-    let (pg, _, pool) = common::start_pg().await;
-    seed(&pool).await;
-    let env = Env::from([("GATEWAY_MAX_FRAME_BYTES".into(), ENV_LIMIT.to_string())]);
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-        .unwrap()
-        .with_native(Native::new(pool.clone(), env))
-        .with_dark_groups(vec!["gateway".to_owned()]);
-    let state = Arc::new(state);
+async fn start_gateway(state: Arc<AppState>) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let app = router(Arc::clone(&state));
     resolve_gateway_limits(&state).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -131,7 +122,10 @@ async fn gateway_enforces_the_saved_max_frame_bytes() {
         .await
         .unwrap();
     });
+    (addr, server)
+}
 
+async fn authenticate(addr: SocketAddr) -> (Ws, Value) {
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
         .await
         .unwrap();
@@ -141,6 +135,20 @@ async fn gateway_enforces_the_saved_max_frame_bytes() {
         .await
         .unwrap();
     let ok = until(&mut ws, "auth_ok").await;
+    (ws, ok)
+}
+
+#[tokio::test]
+async fn gateway_enforces_the_saved_max_frame_bytes() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let env = Env::from([("GATEWAY_MAX_FRAME_BYTES".into(), ENV_LIMIT.to_string())]);
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_native(Native::new(pool.clone(), env))
+        .with_dark_groups(vec!["gateway".to_owned()]);
+    let (addr, server) = start_gateway(Arc::new(state)).await;
+    let (mut ws, ok) = authenticate(addr).await;
     assert_eq!(ok["maxFrameBytes"], json!(SAVED_LIMIT), "{ok}");
 
     ws.send(ping(SAVED_LIMIT - 1)).await.unwrap();
@@ -198,6 +206,39 @@ fn native_state(pool: &PgPool) -> Arc<AppState> {
 }
 
 #[tokio::test]
+async fn saved_frame_limit_change_takes_effect_after_restart() {
+    const UPDATED_LIMIT: usize = 229_376;
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let (addr, server) = start_gateway(native_state(&pool)).await;
+
+    // Change the row before the first upgrade on this listener.
+    save(&pool, "gateway.maxFrameBytes", "gateway", UPDATED_LIMIT).await;
+    let (mut ws, ok) = authenticate(addr).await;
+    assert_eq!(ok["maxFrameBytes"], json!(SAVED_LIMIT), "{ok}");
+    ws.send(ping(SAVED_LIMIT)).await.unwrap();
+    until(&mut ws, "pong").await;
+    drop(ws);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+
+    let (addr, server) = start_gateway(native_state(&pool)).await;
+    let (mut ws, ok) = authenticate(addr).await;
+    assert_eq!(ok["maxFrameBytes"], json!(UPDATED_LIMIT), "{ok}");
+    ws.send(ping(UPDATED_LIMIT)).await.unwrap();
+    until(&mut ws, "pong").await;
+    ws.send(ping(UPDATED_LIMIT + 1)).await.unwrap();
+    while let Some(frame) = next_text(&mut ws).await {
+        assert_ne!(frame["type"], "pong", "oversized frame answered: {frame}");
+    }
+
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
 async fn space_note_read_before_any_socket_uses_the_saved_limit() {
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool).await;
@@ -210,19 +251,7 @@ async fn space_note_read_before_any_socket_uses_the_saved_limit() {
     .execute(&pool)
     .await
     .unwrap();
-    let state = native_state(&pool);
-    let app = router(Arc::clone(&state));
-    resolve_gateway_limits(&state).await.unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        .unwrap();
-    });
+    let (addr, server) = start_gateway(native_state(&pool)).await;
 
     // First request of the process: a space note route, which builds the
     // live document hub. With the fallback limit the hub refuses the note
@@ -237,15 +266,7 @@ async fn space_note_read_before_any_socket_uses_the_saved_limit() {
         .unwrap();
     assert_eq!(res.status().as_u16(), 404, "{:?}", res.text().await);
 
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
-        .await
-        .unwrap();
-    let auth = json!({"type": "auth", "method": "session_token",
-        "credentials": {"token": TOKEN}, "clientType": "webchat"});
-    ws.send(Message::Text(auth.to_string().into()))
-        .await
-        .unwrap();
-    let ok = until(&mut ws, "auth_ok").await;
+    let (_ws, ok) = authenticate(addr).await;
     assert_eq!(ok["maxFrameBytes"], json!(BIG_LIMIT), "{ok}");
 
     server.abort();
