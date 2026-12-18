@@ -451,7 +451,12 @@ pub struct AgentService<F> {
     context_fills: Mutex<HashMap<String, (u64, Option<u64>)>>,
     /// Where root turns are recorded (`TrajectoryRecorder`); `None`: not.
     trajectories: Option<TrajectorySink>,
+    /// Told each finished turn's session and result (`closeContextTurn`).
+    finished: Option<TurnFinished>,
 }
+
+/// What [`AgentService::with_finished`] is told: the session and the result.
+pub type TurnFinished = Arc<dyn Fn(&str, &MessageResult) + Send + Sync>;
 
 /// The trajectory recorder's database and workspace root.
 #[derive(Clone)]
@@ -497,7 +502,16 @@ impl<F: RootAgentFactory> AgentService<F> {
             interjects: Mutex::default(),
             context_fills: Mutex::default(),
             trajectories: None,
+            finished: None,
         }
+    }
+
+    /// Tell `finished` every turn's result once it is known, however the
+    /// turn ended (the context-hook record is closed then).
+    #[must_use]
+    pub fn with_finished(mut self, finished: TurnFinished) -> Self {
+        self.finished = Some(finished);
+        self
     }
 
     /// Record every root turn ([`TrajectorySink`]), as Node's `runTurn`.
@@ -643,6 +657,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             )
             .await?;
         result.spoken = spoken;
+        if let Some(finished) = &self.finished {
+            finished(session_id, &result);
+        }
         Ok(result)
     }
 

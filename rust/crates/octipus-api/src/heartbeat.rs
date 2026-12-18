@@ -2262,6 +2262,48 @@ async fn run_worker(
         Ok(None) => return refused(format!("No model bound to topic '{topic}'")),
         Err(e) => return refused(e.to_string()),
     };
+    // The hook runs its owner's task: the context hooks run against it as
+    // for any agent start (channel `heartbeat`), before the model is
+    // settled; a passage that raises the session to a local-only level puts
+    // the worker on a local model or refuses with the reason.
+    let hooks = crate::context_turns::context_for_agent_start(
+        state,
+        crate::context_turns::Start {
+            event: "worker_start",
+            user_id: user.into(),
+            workspace_id: workspace.clone(),
+            session_id: session.into(),
+            query: task.into(),
+            role: Some(role.into()),
+            channel: Some("heartbeat".into()),
+            access_on_start: true,
+        },
+    )
+    .await;
+    let pending = crate::context_turns::Pending::new(db, hooks.turn);
+    let row = match crate::routes::voice::speech::Speech::new(state) {
+        Ok(sp) => {
+            crate::gateway::handlers::compaction::local_row_instead(
+                state,
+                &sp,
+                row,
+                session,
+                true,
+                Some(user),
+            )
+            .await
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    let row = match row {
+        Ok(r) => r,
+        Err(e) => return refused(e),
+    };
+    let task = if hooks.text.is_empty() {
+        task.to_owned()
+    } else {
+        format!("{}\n\n{task}", hooks.text.trim())
+    };
     let settings = AgentSettings::read(state).await;
     let caps = capabilities(state, db).await;
     let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
@@ -2360,12 +2402,17 @@ async fn run_worker(
             }
         })
     }));
+    pending.bind(&handle.id());
     handle.start();
     let outcome = tokio::select! {
         biased;
         () = cancel.cancelled() => Err(AgentError::Stopped),
-        r = agent.run(task) => r,
+        r = agent.run(&task) => r,
     };
+    match &outcome {
+        Ok(out) => pending.finish(Some(handle.id()), Some(out.text.clone()), "success"),
+        Err(_) => pending.finish(Some(handle.id()), None, "error"),
+    }
     match outcome {
         Ok(out) => {
             handle.complete(&out.text);

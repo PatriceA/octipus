@@ -304,7 +304,7 @@ async fn user_rows(db: &PgPool, user: &str) -> Result<Vec<Value>, Failure> {
 
 /// `listContextHooks`: built-ins first (as the user left them), then the
 /// user's own hooks of a known kind.
-async fn list_hooks(db: &PgPool, user: &str) -> Result<Vec<Value>, Failure> {
+pub(crate) async fn list_hooks(db: &PgPool, user: &str) -> Result<Vec<Value>, Failure> {
     let all = user_rows(db, user).await?;
     let mut out = vec![];
     for (key, name, _, kind, events) in BUILTINS {

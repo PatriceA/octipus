@@ -461,6 +461,31 @@ fn attached_block(fs: &octipus_tools::workspace_fs::WorkspaceFs, f: &Value) -> S
     }
 }
 
+/// The context-hook records of the root turns running now, by session (a
+/// session runs one turn at a time), closed by [`finish_root_turn`].
+fn root_turns() -> std::sync::MutexGuard<'static, HashMap<String, crate::context_turns::Turn>> {
+    static TURNS: std::sync::LazyLock<Mutex<HashMap<String, crate::context_turns::Turn>>> =
+        std::sync::LazyLock::new(Mutex::default);
+    TURNS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `closeContextTurn` of a root turn: answered, cleared or failed.
+fn finish_root_turn(db: PgPool) -> octipus_agent::service::TurnFinished {
+    Arc::new(move |session_id, result| {
+        let Some(turn) = root_turns().remove(session_id) else {
+            return;
+        };
+        let cleared = result.response == octipus_agent::service::CLEARED_RESPONSE;
+        let outcome = if cleared {
+            "cleared"
+        } else {
+            result.outcome.map_or("failed", |o| o.as_str())
+        };
+        let response = (!cleared).then(|| result.response.clone());
+        turn.finish_later(&db, result.agent_id.clone(), response, outcome);
+    })
+}
+
 /// `selectForRootAgent`'s lane path: the message's lane for the requester,
 /// else the install default.
 // ponytail: no session override (`/model`, Node's memory), no warm-model
@@ -480,6 +505,7 @@ async fn root_setup(
     remote: Option<crate::federation::remote_spaces::agent::RoomRef>,
     email: bool,
     group: bool,
+    channel: Option<String>,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
@@ -491,6 +517,29 @@ async fn root_setup(
         s.modules_on.iter().any(|m| m == "protection"),
     )
     .await?;
+    // Context hooks before the model too: what they show raises the
+    // session's level first. Not in a group thread (others read the reply).
+    let hooks = if group {
+        crate::context_turns::Outcome::default()
+    } else {
+        crate::context_turns::context_for_agent_start(
+            &state,
+            crate::context_turns::Start {
+                event: "turn_start",
+                user_id: user.clone(),
+                workspace_id: workspace.clone(),
+                session_id: session_id.clone(),
+                query: message.clone(),
+                role: Some("general".into()),
+                channel,
+                access_on_start: false,
+            },
+        )
+        .await
+    };
+    if let Some(turn) = hooks.turn {
+        root_turns().insert(session_id.clone(), turn);
+    }
     let registry = ModelRegistry::new(db.clone());
     let who = Requester {
         user_id: Some(&user),
@@ -524,7 +573,7 @@ async fn root_setup(
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
-        attached_files_context(&root, &files)
+        hooks.text + &attached_files_context(&root, &files)
     };
     let executor = if group {
         None
@@ -1004,11 +1053,12 @@ impl AgentHost {
             let workspace = plan.session.workspace_id.clone();
             let lane = select_lane(plan.message, plan.classification);
             let message = plan.message.to_owned();
+            let channel = plan.channel.map(str::to_owned);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 root_setup(
                     state, db, user, session_id, workspace, lane, files, message, remote?, email,
-                    group,
+                    group, channel,
                 )
                 .await
             })
@@ -1034,6 +1084,7 @@ impl AgentHost {
         Arc::new(Self {
             service: Arc::new(
                 AgentService::new(runner, Arc::clone(&store), factory)
+                    .with_finished(finish_root_turn(db.clone()))
                     .with_side_question(Arc::new(
                         crate::gateway::handlers::side_question::DirectSide {
                             state: Arc::downgrade(state),
@@ -1198,22 +1249,54 @@ impl AgentHost {
     /// `agent.run(task)` in the background: running, then completed,
     /// failed or stopped.
     pub(crate) async fn run_worker(self: &Arc<Self>, handle: Arc<AgentHandle>, task: String) {
+        self.run_worker_with(handle, task, crate::context_turns::Outcome::default())
+            .await;
+    }
+
+    /// [`AgentHost::run_worker`] with the start's context hooks: their block
+    /// goes before the task, and their record is bound to the worker and
+    /// closed with its answer.
+    pub(crate) async fn run_worker_with(
+        self: &Arc<Self>,
+        handle: Arc<AgentHandle>,
+        task: String,
+        hooks: crate::context_turns::Outcome,
+    ) {
         let Some(worker) = self.workers().get(&handle.id()).cloned() else {
+            if let Some(turn) = hooks.turn {
+                turn.finish_later(&self.db, Some(handle.id()), None, "error");
+            }
             return;
         };
+        let task = if hooks.text.is_empty() {
+            task
+        } else {
+            format!("{}\n\n{task}", hooks.text.trim())
+        };
+        let mut turn = hooks.turn;
+        if let Some(turn) = &mut turn {
+            turn.bind(&self.db, &handle.id());
+        }
         let me = Arc::clone(self);
         let mut run = Box::pin(async move {
             let _live = handle.worker();
             let mut agent = worker.lock().await;
             handle.reopen();
             handle.start();
-            match agent.run(&task).await {
-                Ok(out) => handle.complete(&out.text),
-                Err(AgentError::Stopped) => {}
+            let (response, outcome) = match agent.run(&task).await {
+                Ok(out) => {
+                    handle.complete(&out.text);
+                    (Some(out.text), "success")
+                }
+                Err(AgentError::Stopped) => (None, "error"),
                 Err(e) => {
                     tracing::error!(error = %e, agent_id = %handle.id(), "Agent run failed");
                     handle.fail(&e.to_string());
+                    (None, "error")
                 }
+            };
+            if let Some(turn) = turn {
+                turn.finish_later(&me.db, Some(handle.id()), response, outcome);
             }
             drop(agent);
             // A removed agent's loop goes with it.

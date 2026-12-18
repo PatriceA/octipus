@@ -558,6 +558,26 @@ async fn run_child(
             Some(notes),
         )
     };
+    // Context hooks against the child's own brief, before its model is
+    // chosen (what they show raises the session's level first). The block
+    // goes in the child's first message, never its system prompt; the
+    // passages count as read once an attempt starts.
+    let hooks = crate::context_turns::context_for_agent_start(
+        &state,
+        crate::context_turns::Start {
+            event: "worker_start",
+            user_id: caller.user_id.clone(),
+            workspace_id: caller.workspace_id.clone(),
+            session_id: caller.session_id.clone(),
+            query: params.task_brief.clone(),
+            role: Some(params.role.to_owned()),
+            channel: None,
+            access_on_start: true,
+        },
+    )
+    .await;
+    let block = hooks.text.trim().to_owned();
+    let pending = crate::context_turns::Pending::new(&caller.db, hooks.turn);
     let lane = as_lane(Some(&params.topic)).unwrap_or_else(|| canonical_topic(params.role));
     let row = match child_model(&caller.db, &caller.user_id, lane).await {
         Ok(r) => r,
@@ -639,6 +659,11 @@ async fn run_child(
         &names,
         can_spawn,
     );
+    let message = if block.is_empty() {
+        message
+    } else {
+        format!("{message}\n\n{block}")
+    };
     ancestry.push(params.task_brief.clone());
     let ancestry: Vec<String> = ancestry.iter().map(|e| clip(e)).collect();
     let store: Arc<dyn SwarmStore> = Arc::new(PgSwarmStore::new(caller.db.clone()));
@@ -718,6 +743,7 @@ async fn run_child(
         ancestry: &ancestry,
         registered,
         history: Mutex::default(),
+        hooks: &pending,
     };
     let result = spawn_child_routed(
         &parent.node,
@@ -745,6 +771,15 @@ async fn run_child(
         Ok(r) => r,
         Err(e) => return refused(e.0),
     };
+    // Closed on every way the child ends: answered, failed or cancelled.
+    pending.finish(
+        (!result.node_id.is_empty()).then(|| result.node_id.clone()),
+        Some(result.output.clone().unwrap_or_default()),
+        match result.status {
+            octipus_agent::swarm::ChildStatus::Ok => "success",
+            other => other.as_str(),
+        },
+    );
     result.attempts = std::mem::take(&mut *lock(&child.history));
     record_outcome(&caller.db, &caller.session_id, params.role, &result).await;
     result.dispatch_id.get_or_insert(dispatch);
@@ -781,6 +816,8 @@ struct ChildRun<'a> {
     registered: Vec<String>,
     /// The spawn's `DelegationAttempt` records, every attempt's.
     history: Mutex<Vec<Value>>,
+    /// The context-hook record, counting each attempt's own tool calls.
+    hooks: &'a crate::context_turns::Pending,
 }
 
 impl ChildRun<'_> {
@@ -1037,6 +1074,7 @@ impl ChildRun<'_> {
         }))
         .with_tool_fallback(fallback);
         started(&id, Arc::clone(&handle), agent.steering());
+        self.hooks.bind(&id);
         let at = self.open_attempt(&id).await;
         handle.start();
         let run = tokio::select! {

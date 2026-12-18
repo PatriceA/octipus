@@ -758,6 +758,52 @@ pub(crate) async fn spawn_agent(
         Ok(None) => return failed(format!("No model bound to topic '{topic}'")),
         Err(e) => return failed(e.to_string()),
     };
+    // The hook runs its owner's task for its owner: the context hooks run
+    // against it as for any agent start, before the model is settled. A
+    // passage they show can raise the session to a local-only level: the
+    // worker then runs on a local model or the action fails with the reason
+    // (Node respawns on `modelMayServe`; here the model is chosen after).
+    let hooks = if message.is_empty() {
+        crate::context_turns::Outcome::default()
+    } else {
+        crate::context_turns::context_for_agent_start(
+            &state,
+            crate::context_turns::Start {
+                event: "worker_start",
+                user_id: user.clone(),
+                workspace_id: ws.clone(),
+                session_id: session.clone(),
+                query: message.clone(),
+                role: Some("general".into()),
+                channel: Some("hook".into()),
+                access_on_start: true,
+            },
+        )
+        .await
+    };
+    let row = match crate::routes::voice::speech::Speech::new(&state) {
+        Ok(sp) => {
+            crate::gateway::handlers::compaction::local_row_instead(
+                &state,
+                &sp,
+                row,
+                &session,
+                true,
+                Some(&user),
+            )
+            .await
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    let row = match row {
+        Ok(r) => r,
+        Err(e) => {
+            if let Some(turn) = hooks.turn {
+                turn.finish_later(db, None, None, "error");
+            }
+            return failed(e);
+        }
+    };
     let spec = crate::agent_host::WorkerSpec {
         session_id: session.clone(),
         user_id: user.clone(),
@@ -773,12 +819,16 @@ pub(crate) async fn spawn_agent(
             // (`isCapacityRefusal`); the concurrency cap is the one in Rust.
             tracing::warn!(hook_id = %hook.id, session_id = %session, err = %e, "Hook spawn refused before any agent started");
             halt(Halt::NotStarted);
+            if let Some(turn) = hooks.turn {
+                turn.finish_later(db, None, None, "error");
+            }
             return failed(e);
         }
     };
     let agent_id = handle.id();
     if !message.is_empty() {
-        host.run_worker(Arc::clone(&handle), message).await;
+        host.run_worker_with(Arc::clone(&handle), message, hooks)
+            .await;
         if truthy(config.get("notifyOwner")) {
             let (db, manager) = (db.clone(), host.manager().clone());
             let id = agent_id.clone();
