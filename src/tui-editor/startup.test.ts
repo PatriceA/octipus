@@ -1,9 +1,8 @@
 /**
  * Nothing slow runs before the editor's first frame (plan §7, Phase 6 item 4).
- * The MCP status poll imported `@/mcp/bridge` from the constructor: some 200
- * server modules, about a second on the main thread, and the first frame
- * waited for it. The bridge is now loaded by the MCP list alone, and the
- * status row follows it from then on.
+ * The MCP status is read from the backend (`GET /api/mcp/servers`) only once
+ * the MCP list is opened, never before the first frame; the status row
+ * follows it from then on.
  */
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Container, TUI } from '@/tui-kit';
@@ -11,11 +10,12 @@ import { installOctipusKeybindings } from '@/tui-pi/keybindings';
 import { OctipusEditorApp } from './app';
 import { DEFAULT_PERSISTED_STATE } from './persist';
 
-const bridge = vi.hoisted(() => ({ calls: 0 }));
-vi.mock('@/mcp/bridge', () => ({ getMCPBridge: () => {
+const bridge = { calls: 0 };
+vi.stubGlobal('fetch', async (url: string) => {
+  if (!String(url).endsWith('/api/mcp/servers')) return new Response('{}', { status: 404 });
   bridge.calls += 1;
-  return { getAllConnections: () => [{ id: 'docs', server: { name: 'docs', type: 'stdio' }, status: 'connected', tools: [] }] };
-} }));
+  return Response.json({ servers: [{ id: 'docs', name: 'docs', transport: 'stdio', status: 'connected', toolCount: 0 }] });
+});
 vi.mock('@/tui-pi/gateway-adapter', () => ({ GatewayAdapter: class {
   on() { return () => {}; }
   sendCommand() {} disconnect() {} sendChat() {}
@@ -29,7 +29,7 @@ afterEach(async () => { await app?.stop(); app = undefined; });
 
 const nextTurn = () => new Promise<void>(done => setImmediate(done));
 
-test('the MCP bridge is not loaded to draw the editor; once the MCP list loads it, the status row shows its connections', async () => {
+test('the MCP servers are not read to draw the editor; once the MCP list reads them, the status row shows its connections', async () => {
   installOctipusKeybindings({});
   let root: Container | undefined;
   const tui = {

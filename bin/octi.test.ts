@@ -77,7 +77,15 @@ describe('octi help', () => {
   });
 });
 
-describe('octi start argument parsing', () => {
+/**
+ * `start` and `recovery` are the backend binary's (`octipus`, which bin/octi
+ * runs from rust/target/release or PATH); these drive it through the launcher
+ * and need it built.
+ */
+const BACKEND_BUILT = existsSync(join(BIN_DIR, '../rust/target/release/octipus'))
+  || (process.env.PATH ?? '').split(':').some((dir) => dir && existsSync(join(dir, 'octipus')));
+
+describe.skipIf(!BACKEND_BUILT)('octi start argument parsing', () => {
   test('rejects an unknown target instead of silently starting', () => {
     const r = runBash(['start', 'bogus']);
     expect(r.code).toBe(1);
@@ -175,7 +183,7 @@ describe('launcher project configuration', () => {
 });
 
 describe('octi recovery', () => {
-  test('explains recovery mode and that the token comes with the first start', () => {
+  test.skipIf(!BACKEND_BUILT)('explains recovery mode and that the token comes with the first start', () => {
     const { stdout, code } = runBash(['recovery'], { OCTIPUS_RECOVERY_TOKEN: undefined });
     const out = plain(stdout);
     expect(code).toBe(0);

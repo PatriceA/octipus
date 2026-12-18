@@ -28,7 +28,7 @@ import { spawn } from 'child_process';
 import { existsSync, readFileSync, realpathSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join, resolve } from 'path';
-import { windowsCmdShim } from '../src/utils/proc';
+import { windowsCmdShim } from '../src/client/proc';
 
 const HELP = `Octipus — one nervous system, many arms.
 

@@ -1,4 +1,5 @@
-import type { PluginContext } from '../../../src/plugins/types';
+/** The slice of the legacy plugin context this example uses. */
+type PluginContext = { logger: { info(message: string): void } };
 
 export default {
   name: 'example-plugin',

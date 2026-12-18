@@ -34,9 +34,6 @@ PID_FILE_BACKEND="$STATE_DIR/backend.pid"
 PID_FILE_WEB="$STATE_DIR/web.pid"
 PID_FILE_DESKTOP="$STATE_DIR/desktop.pid"
 LOG_FILE="$STATE_DIR/backend.log"
-# Written by scripts/supervisor.mjs: starting / running / recovery.
-SUPERVISOR_STATE_FILE="$STATE_DIR/supervisor.json"
-RECOVERY_TOKEN_FILE="$STATE_DIR/recovery-token"
 WEB_LOG_FILE="$STATE_DIR/web.log"
 DESKTOP_LOG_FILE="$STATE_DIR/desktop.log"
 
@@ -94,17 +91,6 @@ NC='\033[0m' # No Color
 
 init_state_dir() {
   mkdir -p "$STATE_DIR"
-}
-
-# The backend writes JSON log lines when its stdout is a file, as it is here
-# (src/utils/logger.ts); pretty-print them on read. Other lines pass through.
-pretty_backend_log() {
-  local pp="$PROJECT_DIR/node_modules/.bin/pino-pretty"
-  if [[ -z "${LOG_FORMAT:-}" && -x "$pp" ]]; then
-    "$pp" --colorize --translateTime SYS:standard --ignore pid,hostname
-  else
-    cat
-  fi
 }
 
 print_banner() {
@@ -167,114 +153,6 @@ open_browser() {
   esac
 }
 
-regen_mcp_config() {
-  # Re-stamps .mcp.json + the user-scope `gemini mcp` registration with
-  # the freshest API key. Called twice during start: once before
-  # launching the backend (so single-user / legacy installs still get
-  # MASTER_KEY wired up immediately) and once after it's healthy
-  # (multi-user backends mint ~/.octipus/mcp-token at boot, which only
-  # exists after the API server reports healthy).
-  if [[ ! -f "$PROJECT_DIR/mcp-server/dist/index.js" ]]; then
-    return 0
-  fi
-  local _mcp_token_path="$HOME/.octipus/mcp-token"
-  local _mcp_key=""
-  if [[ -f "$_mcp_token_path" ]]; then
-    _mcp_key=$(head -n1 "$_mcp_token_path" 2>/dev/null | tr -d '\r\n' || true)
-  fi
-  if [[ -z "$_mcp_key" ]]; then
-    if [[ -z "${MASTER_KEY:-}" && -f "$PROJECT_DIR/.env" ]]; then
-      MASTER_KEY=$(grep -E '^MASTER_KEY=' "$PROJECT_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2 || true)
-    fi
-    _mcp_key="${MASTER_KEY:-}"
-  fi
-  local _mcp_entry="$PROJECT_DIR/mcp-server/dist/index.js"
-  local _env_block=""
-  if [[ -n "$_mcp_key" ]]; then
-    _env_block=",\"OCTIPUS_API_KEY\":\"${_mcp_key}\""
-  fi
-  cat > "$PROJECT_DIR/.mcp.json" <<MCPEOF
-{
-  "mcpServers": {
-    "octipus": {
-      "command": "node",
-      "args": ["${_mcp_entry}"],
-      "env": {
-        "OCTIPUS_URL": "http://127.0.0.1:${API_PORT}"${_env_block}
-      }
-    }
-  }
-}
-MCPEOF
-  sync_gemini_mcp_config "$_mcp_entry" "$_mcp_key"
-  sync_codex_mcp_config "$_mcp_entry" "$_mcp_key"
-}
-
-# Register the Octipus MCP server for the Antigravity (agy) / Gemini CLI family,
-# which read ~/.gemini/settings.json. The old `gemini mcp add` command is gone
-# (agy replaced the gemini CLI and exposes no `mcp` subcommand), so we merge the
-# JSON in place — preserving the user's other settings — and refresh the key on
-# every restart. Best effort: only runs if the CLI family is present.
-sync_gemini_mcp_config() {
-  local _entry="$1"
-  local _key="$2"
-  command -v agy &>/dev/null || command -v gemini &>/dev/null || [[ -d "$HOME/.gemini" ]] || return 0
-  mkdir -p "$HOME/.gemini"
-  OCTI_MCP_ENTRY="$_entry" \
-  OCTI_MCP_URL="http://127.0.0.1:${API_PORT}" \
-  OCTI_MCP_KEY="$_key" \
-  OCTI_MCP_SETTINGS="$HOME/.gemini/settings.json" \
-    node -e '
-      const fs = require("fs");
-      const p = process.env.OCTI_MCP_SETTINGS;
-      let cfg = {};
-      try { cfg = JSON.parse(fs.readFileSync(p, "utf8")); } catch {}
-      cfg.mcpServers = cfg.mcpServers || {};
-      const env = { OCTIPUS_URL: process.env.OCTI_MCP_URL };
-      if (process.env.OCTI_MCP_KEY) env.OCTIPUS_API_KEY = process.env.OCTI_MCP_KEY;
-      cfg.mcpServers.octipus = { command: "node", args: [process.env.OCTI_MCP_ENTRY], env, trust: true };
-      fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
-    ' >/dev/null 2>&1 || true
-}
-
-# Sync the Octipus MCP entry in Codex's config (~/.codex/config.toml).
-# Codex MCP discovery is static — without this, a project rename or key
-# rotation leaves the codex CLI pointing at stale paths. Best effort: only
-# touches the file if Codex has been installed (config dir exists).
-sync_codex_mcp_config() {
-  local _entry="$1"
-  local _key="$2"
-  local _codex_config="$HOME/.codex/config.toml"
-  [[ -d "$HOME/.codex" ]] || return 0
-
-  # Ensure the file exists so the rewrite step has something to read.
-  touch "$_codex_config"
-
-  # Strip any prior octipus / legacy assistant blocks (header + body, up to
-  # next TOML header or EOF), then append a fresh block.
-  awk '
-    /^\[mcp_servers\.(octipus|assistant)(\.[a-zA-Z0-9_]+)?\]/ { skip = 1; next }
-    /^\[/ { skip = 0 }
-    !skip { print }
-  ' "$_codex_config" > "${_codex_config}.tmp"
-
-  # Drop trailing blank lines, then append our block.
-  sed -i -e :a -e '/^\s*$/{$d;N;ba' -e '}' "${_codex_config}.tmp" 2>/dev/null || true
-
-  {
-    [[ -s "${_codex_config}.tmp" ]] && echo ""
-    echo "[mcp_servers.octipus]"
-    echo "command = \"node\""
-    echo "args = [\"${_entry}\"]"
-    echo ""
-    echo "[mcp_servers.octipus.env]"
-    echo "OCTIPUS_URL = \"http://127.0.0.1:${API_PORT}\""
-    [[ -n "$_key" ]] && echo "OCTIPUS_API_KEY = \"${_key}\""
-  } >> "${_codex_config}.tmp"
-
-  mv "${_codex_config}.tmp" "$_codex_config"
-}
-
 # Poll `url` until it answers 2xx, for up to `seconds`. Four times a second: a
 # warm backend is up in ~2.5 s, and a 1 s poll added up to a second on top.
 # With `pid`, give up as soon as that process is gone — it is not coming up.
@@ -296,13 +174,6 @@ wait_for_health() {
     attempt=$((attempt + 1))
   done
   return 1
-}
-
-check_dependency() {
-  if ! command -v "$1" &>/dev/null; then
-    log_error "$1 is not installed. $2"
-    return 1
-  fi
 }
 
 check_service() {
@@ -431,103 +302,6 @@ kill_tracked() {
   fi
 }
 
-# kill all octipus-related processes (orphans included)
-kill_all_octipus() {
-  # Kill tracked processes. 12 s for the backend: its PID file names the
-  # supervisor, which gives the backend 6 s to shut down before exiting itself.
-  # Killing the supervisor sooner orphans a slow backend.
-  kill_tracked "$PID_FILE_BACKEND" "backend" 24
-  kill_tracked "$PID_FILE_WEB" "web UI"
-
-  if [[ "$IS_WINDOWS" == true ]]; then
-    # Windows: kill the node processes running our project files
-    local pids
-    pids=$(WMIC process where "name='node.exe'" get ProcessId,CommandLine 2>/dev/null \
-      | grep -i "$(echo "$PROJECT_DIR" | tr '/' '\\')" \
-      | awk '{print $NF}' || true)
-    for pid in $pids; do
-      if [[ -n "$pid" && "$pid" != "0" ]]; then
-        taskkill //F //PID "$pid" //T >/dev/null 2>&1 || true
-      fi
-    done
-    # Also match development servers, but never another checkout's app.
-    local node_pids
-    node_pids=$(WMIC process where "name='node.exe'" get ProcessId,CommandLine 2>/dev/null \
-      | grep -i "$(echo "$PROJECT_DIR" | tr '/' '\\')" | grep -i "next" | awk '{print $NF}' || true)
-    for pid in $node_pids; do
-      if [[ -n "$pid" && "$pid" != "0" ]]; then
-        taskkill //F //PID "$pid" //T >/dev/null 2>&1 || true
-      fi
-    done
-  else
-    # Unix: pkill orphans. The servers are started by absolute path, so the
-    # patterns name this checkout: a bare "node.*dist/index.js" also killed
-    # every other Node app's dist/index.js on the machine, MCP servers
-    # included (this checkout's own mcp-server/dist/index.js among them).
-    # The supervisor first: it would restart a backend killed before it.
-    pkill -f "node.*${PROJECT_DIR}/scripts/supervisor.mjs" 2>/dev/null || true
-    pkill -f "node.*${PROJECT_DIR}/dist/index.js" 2>/dev/null || true
-    pkill -f "node.*${PROJECT_DIR}/.last-good-build/index.js" 2>/dev/null || true
-    pkill -f "tsx.*${PROJECT_DIR}/src/index.ts" 2>/dev/null || true
-    pkill -f "node.*${PROJECT_DIR}/web/serve.mjs" 2>/dev/null || true
-  fi
-
-  # Free up ports
-  kill_port_users "$API_PORT"
-  kill_port_users "$WEB_PORT"
-
-  sleep 1
-
-  # Clean stale PID files
-  rm -f "$PID_FILE_BACKEND" "$PID_FILE_WEB" "$SUPERVISOR_STATE_FILE"
-}
-
-# The supervisor's mode (starting / running / recovery), or nothing.
-supervisor_mode() {
-  [[ -f "$SUPERVISOR_STATE_FILE" ]] || return 0
-  grep -oE '"mode": *"[a-z-]+"' "$SUPERVISOR_STATE_FILE" 2>/dev/null | head -1 | sed -E 's/.*"([a-z-]+)"$/\1/' || true
-}
-
-# `octi restart` / `octi stop` asked for from inside the backend — the shell
-# tool, a CLI agent, a chat on your phone. The command is then a child of the
-# process it is about to stop, and the backend reaps its children's process
-# groups when it shuts down: the restart died after the stop and before the
-# start, and nothing came back. So hand the command to a detached process (its
-# own session, outside the backend's process groups) and return at once.
-#
-# OCTIPUS_INSIDE_PID is set by the backend and the supervisor for everything
-# they spawn. Returns non-zero when no hand-off was needed.
-handoff_if_inside_backend() {
-  local cmd="$1"
-  shift
-  [[ -n "${OCTIPUS_INSIDE_PID:-}" ]] || return 1
-  [[ "$IS_WINDOWS" == true ]] && return 1
-  init_state_dir
-  local handoff_log="$STATE_DIR/$cmd.log"
-  # Node rather than setsid(1), which macOS does not ship. The detached copy
-  # runs without OCTIPUS_INSIDE_PID, so it does the work instead of handing
-  # off again; nothing else marks it, so the backend it starts (which gets the
-  # variable afresh from the supervisor) hands off the next restart too.
-  if ! node -e '
-    const { spawn } = require("node:child_process");
-    const { openSync } = require("node:fs");
-    const [log, ...argv] = process.argv.slice(1);
-    delete process.env.OCTIPUS_INSIDE_PID;
-    const fd = openSync(log, "w");
-    spawn("bash", argv, { detached: true, stdio: ["ignore", fd, fd] }).unref();
-  ' "$handoff_log" "$REAL_SCRIPT" "$cmd" "$@"; then
-    log_warn "Could not detach '$cmd' — running it here"
-    return 1
-  fi
-  log_info "Running inside Octipus — '$cmd' handed off to a detached process"
-  log_hint "Its output: $handoff_log"
-  if [[ "$cmd" == restart ]]; then
-    log_hint "The backend goes down now and should answer again in a minute or two."
-    log_hint "If it cannot start, it comes up in recovery mode on port $API_PORT (/api/recovery)."
-  fi
-  return 0
-}
-
 # Stop the desktop app — every flavor of it. Kept separate from
 # kill_all_octipus so start/restart's clean-slate never closes the desktop
 # window; only an explicit `octi stop`/`octi uninstall` reaps it. Reaps:
@@ -556,149 +330,15 @@ kill_desktop() {
   rm -f "$PID_FILE_DESKTOP"
 }
 
-# Diagnose why the backend failed to start
-diagnose_backend_failure() {
-  echo ""
-  log_error "Backend failed to start. Running diagnostics..."
-  echo ""
-
-  local issues=0
-
-  # Check if port is in use
-  if check_service "localhost" "$API_PORT"; then
-    log_error "Port $API_PORT is already in use by another process"
-    log_hint "Run: lsof -i :$API_PORT"
-    issues=$((issues + 1))
-  fi
-
-  if [[ "$STORAGE_MODE" != "external" ]]; then
-    log_info "Embedded mode — skipping Postgres checks"
-  fi
-
-  # Check .env
-  if [[ ! -f "$PROJECT_DIR/.env" ]]; then
-    log_error ".env file not found"
-    log_hint "Run: cp .env.example .env  (or: npm run setup)"
-    issues=$((issues + 1))
-  else
-    log_info ".env file exists"
-    # DATABASE_URL is only required in external mode.
-    if [[ "$STORAGE_MODE" == "external" ]] && ! grep -q "DATABASE_URL=" "$PROJECT_DIR/.env" 2>/dev/null; then
-      log_error "DATABASE_URL not set in .env (required for external storage mode)"
-      issues=$((issues + 1))
-    fi
-    if ! grep -q "MASTER_KEY=" "$PROJECT_DIR/.env" 2>/dev/null; then
-      log_error "MASTER_KEY not set in .env"
-      issues=$((issues + 1))
-    fi
-  fi
-
-  # Check node_modules
-  if [[ ! -d "$PROJECT_DIR/node_modules" ]]; then
-    log_error "Dependencies not installed"
-    log_hint "Run: npm install"
-    issues=$((issues + 1))
-  fi
-
-  # Show recent log lines. 5 was too few — a multi-line error/object (e.g. a
-  # config validation dump) pushes the actual "Error:" line out of view, so the
-  # tail showed only a trailing "}". 30 lines captures the whole message.
-  if [[ -f "$LOG_FILE" ]]; then
-    echo ""
-    log_step "Last log entries (full log: octi logs):"
-    echo -e "  ${DIM}"
-    tail -30 "$LOG_FILE" 2>/dev/null | pretty_backend_log | sed 's/^/    /'
-    echo -e "  ${NC}"
-  fi
-
-  if [[ $issues -eq 0 ]]; then
-    log_warn "No obvious issues found. Check full logs with: octi logs"
-  else
-    echo ""
-    log_error "Found $issues issue(s). Fix them and try again."
-  fi
-}
-
 # ─── Commands ─────────────────────────────────────────────────────────────────
 
-# ─── Shared start plumbing ───────────────────────────────────────────────────
-# `start` and `restart` differ only in how they clear the ground first; every
-# step after that was duplicated line-for-line between them, which is how the
-# two drifted apart. One copy each, called from both.
-
-# Which client to attach after the backend is up, and how to run it.
-LAUNCH_TARGET="backend"
-LAUNCH_TARGET_EXPLICIT=false
+# How `octi open` serves the web UI: the built bundle unless dev mode is asked.
 LAUNCH_DEV=false
-LAUNCH_CWD=""
-# Rebuild the backend, MCP server and web UI even when they look current (a
-# build that depends on something the staleness check doesn't see, such as a
-# NEXT_PUBLIC_* variable baked into the web bundle).
+# Rebuild the web UI even when it looks current (a build that depends on
+# something the staleness check doesn't see, such as a NEXT_PUBLIC_* variable
+# baked into the bundle).
 LAUNCH_REBUILD=false
 [[ "${OCTI_REBUILD:-}" == 1 || "${OCTI_REBUILD:-}" == true ]] && LAUNCH_REBUILD=true
-
-# Parse `octi start|restart [tui|web|desktop] [--dev] [--rebuild]`.
-#
-# The retired flags (`--tui`, `--backend-only`, `--headless`, `--no-web`) are
-# still accepted, unlisted: they are in people's shell history and scripts, and
-# `--backend-only` is now simply the default. A positional target reads better
-# for the thing you do every day.
-parse_launch_args() {
-  LAUNCH_TARGET="backend"
-  LAUNCH_TARGET_EXPLICIT=false
-  LAUNCH_DEV=false
-  # Captured before any `cd`: an attached TUI pins to the directory you ran the
-  # command in, exactly like `octi tui` does.
-  LAUNCH_CWD="$PWD"
-  for arg in "$@"; do
-    case "$arg" in
-      tui|--tui|-t) LAUNCH_TARGET="tui"; LAUNCH_TARGET_EXPLICIT=true ;;
-      web|webui|browser) LAUNCH_TARGET="web"; LAUNCH_TARGET_EXPLICIT=true ;;
-      desktop|app) LAUNCH_TARGET="desktop"; LAUNCH_TARGET_EXPLICIT=true ;;
-      --dev|-d) LAUNCH_DEV=true ;;
-      --rebuild) LAUNCH_REBUILD=true ;;
-      --backend-only|--headless|--no-web) LAUNCH_TARGET="backend"; LAUNCH_TARGET_EXPLICIT=true ;;
-      -*) ;; # unknown flags are forwarded/ignored, not fatal
-      *)
-        log_error "Unknown target: $arg"
-        log_hint "Expected one of: tui, web, desktop"
-        return 1
-        ;;
-    esac
-  done
-}
-
-# Node, storage mode, then the MCP server build.
-preflight_checks() {
-  log_step "Checking dependencies..."
-  check_dependency "node" "Install Node.js 24+ from https://nodejs.org" || return 1
-
-  if [[ "$STORAGE_MODE" != "external" ]]; then
-    log_info "Embedded mode (PGlite + in-process cache)"
-  else
-    log_info "External storage (backend will verify DATABASE_URL)"
-  fi
-
-  # Build MCP server (when its sources changed) and register with CLI tools
-  if [[ -f "$PROJECT_DIR/mcp-server/package.json" ]]; then
-    # mcp-server is not a root workspace: its locked deps are installed on
-    # their own, on a fresh clone and whenever its lockfile changed.
-    local mcp_deps=0
-    ensure_deps mcp-server "$PROJECT_DIR/mcp-server" || mcp_deps=$?
-    if [[ $mcp_deps -eq 1 ]]; then log_warn "MCP dep install failed"; fi
-    if [[ "$LAUNCH_REBUILD" == true || $mcp_deps -eq 10 ]] || ! node "$PROJECT_DIR/scripts/needs-build.mjs" mcp-server; then
-      log_step "Building MCP server..."
-      cd "$PROJECT_DIR/mcp-server"
-      npm run build --silent 2>/dev/null && log_info "MCP server built" || log_warn "MCP build failed (non-critical)"
-      cd "$PROJECT_DIR"
-    else
-      log_info "MCP server build is current"
-    fi
-
-    regen_mcp_config
-    log_info ".mcp.json generated"
-  fi
-}
 
 # Install a package's locked dependencies when its lockfile changed since the
 # last install (scripts/needs-install.mjs, shared with the Windows CLI).
@@ -717,123 +357,6 @@ ensure_deps() {
     return 10
   fi
   log_error "Installing $name dependencies failed — see $LOG_FILE.install (run npm ci in $dir)"
-  return 1
-}
-
-# Rebuild dist/ when it is missing or older than the sources.
-#
-# The backend runs `node dist/index.js`, which is a build artifact, and
-# nothing rebuilt it — so after a `git pull` the backend silently kept serving
-# the previous checkout. It reports itself healthy and the only symptom is that
-# a change simply is not there.
-ensure_backend_build() {
-  # Staleness is answered by scripts/needs-build.mjs, shared with the Windows
-  # CLI: exit 0 current, exit 1 rebuild.
-  [[ "$LAUNCH_REBUILD" != true ]] && node "$PROJECT_DIR/scripts/needs-build.mjs" backend && return 0
-  if [[ "$LAUNCH_REBUILD" == true ]]; then
-    log_step "Rebuilding the backend..."
-  else
-    log_step "Rebuilding the backend (sources changed since the last build)..."
-  fi
-  (cd "$PROJECT_DIR" && npm run build > "$LOG_FILE.build" 2>&1) || {
-    log_error "Backend build failed — see $LOG_FILE.build"
-    return 1
-  }
-  log_info "Backend rebuilt"
-}
-
-# Spawn the backend and block until it answers /api/health. 2 when it is not up
-# but the supervisor carries on (slow boot, recovery mode); otherwise non-zero on failure,
-# having already killed the process and printed a diagnosis.
-start_backend() {
-  cd "$PROJECT_DIR"
-  local root_deps=0
-  ensure_deps root "$PROJECT_DIR" || root_deps=$?
-  if [[ $root_deps -eq 1 ]]; then log_warn "Starting anyway — a dependency the backend needs may be missing"; fi
-  if [[ "$LAUNCH_DEV" == true ]]; then
-    log_step "Starting backend (dev mode with hot reload)..."
-    : > "$LOG_FILE"
-    start_detached "$PID_FILE_BACKEND" "$LOG_FILE" npm run dev
-  else
-    # A failed build is not the end: the supervisor falls back to the last
-    # build that ran, or to recovery mode, so the machine stays reachable.
-    ensure_backend_build || log_warn "Starting anyway — the supervisor falls back to the last good build"
-    log_step "Starting backend..."
-    # Under scripts/supervisor.mjs, which restarts a backend that crashes or
-    # hangs, falls back to the last good build when a new one won't boot, and
-    # serves recovery mode on the API port when nothing will. The PID file
-    # names the supervisor; stopping it stops the backend. No npm in between:
-    # an npm parent sat idle beside the server for its whole life (~50 MB).
-    # node_modules/.bin first on PATH, as npm puts it, for anything the
-    # backend spawns by name.
-    rm -f "$SUPERVISOR_STATE_FILE"
-    : > "$LOG_FILE"
-    OCTIPUS_STATE_DIR="$STATE_DIR" PATH="$PROJECT_DIR/node_modules/.bin:$PATH" \
-      start_detached "$PID_FILE_BACKEND" "$LOG_FILE" node "$PROJECT_DIR/scripts/supervisor.mjs"
-  fi
-
-  log_step "Waiting for backend to be ready..."
-  if [[ "$LAUNCH_DEV" == true ]]; then
-    if wait_for_health "http://localhost:$API_PORT/api/health" 60 "$(get_pid "$PID_FILE_BACKEND")"; then
-      log_info "Backend is ready on port $API_PORT"
-      regen_mcp_config
-      return 0
-    fi
-    kill_tracked "$PID_FILE_BACKEND" "backend" 24
-    diagnose_backend_failure
-    return 1
-  fi
-
-  local pid attempt=0
-  pid=$(get_pid "$PID_FILE_BACKEND")
-  # 90 s: a slow first boot fits; past that the supervisor carries on alone.
-  while [[ $attempt -lt 360 ]]; do
-    if curl -sf "http://localhost:$API_PORT/api/health" >/dev/null 2>&1; then
-      log_info "Backend is ready on port $API_PORT"
-      # The backend just minted ~/.octipus/mcp-token (multi-user mode);
-      # restamp .mcp.json so MCP clients pick it up without a manual step.
-      regen_mcp_config
-      return 0
-    fi
-    if ! kill -0 "$pid" 2>/dev/null; then
-      kill_tracked "$PID_FILE_BACKEND" "backend" 24
-      diagnose_backend_failure
-      return 1
-    fi
-    if [[ "$(supervisor_mode)" == recovery ]]; then
-      # Not diagnose_backend_failure: its "port in use" check would blame the
-      # recovery server holding the port on purpose.
-      echo ""
-      log_error "Backend failed to start. Last log entries (full log: octi logs):"
-      tail -30 "$LOG_FILE" 2>/dev/null | pretty_backend_log | sed 's/^/    /'
-      echo ""
-      log_warn "The backend could not start — recovery mode is up on port $API_PORT"
-      log_hint "Open http://<host>:$API_PORT/api/recovery, or see: octi recovery"
-      return 2
-    fi
-    sleep 0.25
-    attempt=$((attempt + 1))
-  done
-  log_warn "Backend is not answering yet. The supervisor keeps trying, and falls back to"
-  log_warn "the last good build or recovery mode on port $API_PORT if it cannot start it."
-  log_hint "Follow it with: octi status · octi logs · octi recovery"
-  return 2
-}
-
-# Start the backend, then the client the target names. When the backend is not
-# up but the supervisor is still in charge (a slow boot, or recovery mode),
-# start_backend returns 2 and a web UI target is started anyway: its proxy is
-# how a domain, a tunnel or the phone app reaches the API, and recovery mode.
-start_and_launch() {
-  local rc=0
-  start_backend || rc=$?
-  if [[ $rc -eq 0 ]]; then
-    launch_target
-    return
-  fi
-  if [[ $rc -eq 2 && "$LAUNCH_TARGET" == web ]]; then
-    start_web
-  fi
   return 1
 }
 
@@ -887,230 +410,6 @@ exec_tui_client() {
   shift
   cd "$PROJECT_DIR"
   API_PORT="$API_PORT" exec node --import tsx --import ./scripts/md-loader.mjs "$entry" "$@"
-}
-
-# Attach whichever client the target names. TUI and desktop replace this
-# process, so nothing after them runs.
-launch_target() {
-  case "$LAUNCH_TARGET" in
-    tui)
-      echo ""
-      echo -e "  ${GREEN}${BOLD}Octipus is running!${NC}"
-      echo ""
-      echo -e "  API:       ${CYAN}http://localhost:$API_PORT${NC}"
-      echo ""
-      log_step "Launching TUI..."
-      exec_tui_client src/tui-pi/index.ts --project "$LAUNCH_CWD"
-      ;;
-    web)
-      start_web
-      echo ""
-      echo -e "  ${GREEN}${BOLD}Octipus is running!${NC}"
-      echo ""
-      echo -e "  Web UI:    ${CYAN}http://localhost:$WEB_PORT${NC}"
-      echo -e "  API:       ${CYAN}http://localhost:$API_PORT${NC}"
-      echo -e "  API Docs:  ${CYAN}http://localhost:$API_PORT/swagger${NC}"
-      echo ""
-      echo -e "  ${BOLD}Commands:${NC}  octi status · octi logs · octi stop"
-      echo ""
-      ;;
-    desktop)
-      print_backend_ready
-      cmd_desktop
-      ;;
-    *)
-      print_backend_ready
-      ;;
-  esac
-}
-
-# The default ending: a backend, and how to point something at it.
-print_backend_ready() {
-  echo ""
-  echo -e "  ${GREEN}${BOLD}Octipus backend is running!${NC}"
-  echo ""
-  echo -e "  API:       ${CYAN}http://localhost:$API_PORT${NC}"
-  echo -e "  API Docs:  ${CYAN}http://localhost:$API_PORT/swagger${NC}"
-  echo ""
-  echo -e "  ${BOLD}Attach a client:${NC}"
-  echo -e "    octi tui       Terminal chat, pinned to the current directory"
-  echo -e "    octi open      Web UI in the browser (starts it if needed)"
-  echo -e "    octi desktop   Desktop app"
-  echo ""
-  echo -e "  octi stop      Stop everything"
-  echo ""
-}
-
-cmd_start() {
-  parse_launch_args "$@" || return 1
-
-  init_state_dir
-  print_banner
-
-  # Kill any existing processes first (clean slate)
-  if is_running "$PID_FILE_BACKEND" || is_running "$PID_FILE_WEB"; then
-    log_step "Stopping existing processes..."
-    kill_all_octipus
-    sleep 1
-  fi
-
-  # Also free ports if something else grabbed them
-  if check_service "localhost" "$API_PORT"; then
-    log_warn "Port $API_PORT in use, killing occupant..."
-    kill_port_users "$API_PORT"
-    sleep 0.5
-  fi
-
-  preflight_checks || return 1
-  start_and_launch
-}
-
-cmd_stop() {
-  handoff_if_inside_backend stop && return 0
-  init_state_dir
-  print_banner
-
-  local had_processes=false
-
-  if is_running "$PID_FILE_BACKEND" || is_running "$PID_FILE_WEB" \
-    || is_running "$PID_FILE_DESKTOP"; then
-    had_processes=true
-  fi
-
-  # Stop everything: desktop (all flavors) + backend + web UI.
-  kill_desktop
-  kill_all_octipus
-
-  if [[ "$had_processes" == true ]]; then
-    echo ""
-    log_info "Octipus stopped"
-  else
-    log_info "No Octipus processes were running"
-    # Still clean up orphans silently
-  fi
-}
-
-cmd_restart() {
-  parse_launch_args "$@" || return 1
-  handoff_if_inside_backend restart "$@" && return 0
-
-  init_state_dir
-  print_banner
-
-  # "Start again the same way": a web UI that was up comes back up. Restarting
-  # without naming it used to leave it down, and with it anything (a domain, a
-  # tunnel, the phone app) that reaches the API through its proxy.
-  if [[ "$LAUNCH_TARGET_EXPLICIT" == false ]] && is_running "$PID_FILE_WEB"; then
-    LAUNCH_TARGET="web"
-    OCTI_NO_BROWSER=1
-  fi
-
-  log_step "Stopping all processes..."
-  kill_all_octipus
-  sleep 1
-
-  log_step "Clearing caches..."
-  rm -rf "$PROJECT_DIR/web/dist" "$PROJECT_DIR/web/node_modules/.cache"
-  log_info "Caches cleared"
-  echo ""
-
-  preflight_checks || return 1
-  start_and_launch
-}
-
-cmd_status() {
-  init_state_dir
-  print_banner
-
-  echo -e "  ${BOLD}Process Status${NC}"
-  echo ""
-
-  if is_running "$PID_FILE_BACKEND"; then
-    local pid mode
-    pid=$(get_pid "$PID_FILE_BACKEND")
-    mode=$(supervisor_mode)
-    case "$mode" in
-      recovery) log_error "Backend:  RECOVERY MODE (supervisor PID $pid) on port $API_PORT — see: octi recovery" ;;
-      starting) log_warn "Backend:  starting (supervisor PID $pid) on port $API_PORT" ;;
-      *) log_info "Backend:  running (PID $pid) on port $API_PORT" ;;
-    esac
-  else
-    log_error "Backend:  not running"
-  fi
-
-  if is_running "$PID_FILE_WEB"; then
-    local pid
-    pid=$(get_pid "$PID_FILE_WEB")
-    log_info "Web UI:   running (PID $pid) on port $WEB_PORT"
-  else
-    log_error "Web UI:   not running"
-  fi
-
-  # Only report the desktop app when it was backgrounded by us — a foreground
-  # ('octi desktop -f') launch has no tracked PID and isn't ours to report.
-  if is_running "$PID_FILE_DESKTOP"; then
-    local pid
-    pid=$(get_pid "$PID_FILE_DESKTOP")
-    log_info "Desktop:  running (PID $pid)"
-  fi
-
-  echo ""
-  echo -e "  ${BOLD}Service Status${NC}  ${DIM}(${STORAGE_MODE} mode)${NC}"
-  echo ""
-
-  if [[ "$STORAGE_MODE" == "external" ]]; then
-    log_info "PostgreSQL: checked by backend readiness (DATABASE_URL)"
-  else
-    log_info "PGlite:     embedded database"
-    log_info "Cache:      in-process"
-  fi
-
-  if check_service "localhost" "11434"; then
-    log_info "Ollama:     reachable (port 11434)"
-  else
-    log_warn "Ollama:     not reachable (optional)"
-  fi
-
-  if check_service "localhost" "4000"; then
-    log_info "LiteLLM:    reachable (port 4000)"
-  else
-    log_warn "LiteLLM:    not reachable (optional)"
-  fi
-
-  # API health check
-  echo ""
-  if curl -sf "http://localhost:$API_PORT/api/health" >/dev/null 2>&1; then
-    log_info "API Health: healthy"
-  else
-    log_error "API Health: unreachable"
-  fi
-
-  echo ""
-  echo -e "  ${BOLD}URLs${NC}"
-  echo -e "  Web UI:    ${CYAN}http://localhost:$WEB_PORT${NC}"
-  echo -e "  API:       ${CYAN}http://localhost:$API_PORT${NC}"
-  echo -e "  API Docs:  ${CYAN}http://localhost:$API_PORT/swagger${NC}"
-  echo ""
-}
-
-cmd_logs() {
-  init_state_dir
-
-  local log_target="$LOG_FILE"
-  for arg in "$@"; do
-    case "$arg" in
-      --web|-w) log_target="$WEB_LOG_FILE" ;;
-    esac
-  done
-
-  if [[ -f "$log_target" && "$log_target" == "$LOG_FILE" ]]; then
-    tail -f "$log_target" | pretty_backend_log
-  elif [[ -f "$log_target" ]]; then
-    tail -f "$log_target"
-  else
-    log_error "No log file found at $log_target"
-    log_error "Start Octipus first: octi start"
-  fi
 }
 
 cmd_open() {
@@ -1189,8 +488,7 @@ cmd_desktop() {
 
   # The desktop app connects to a backend; it doesn't start one. Nudge the user
   # to bring up a local backend if nothing is reachable on the default port.
-  if ! is_running "$PID_FILE_BACKEND" \
-    && ! curl -sf "http://localhost:$API_PORT/api/health" >/dev/null 2>&1; then
+  if ! curl -sf "http://localhost:$API_PORT/api/health" >/dev/null 2>&1; then
     log_hint "No backend detected on :$API_PORT. Start one with 'octi start',"
     log_hint "or point the app at a remote backend from its connection screen."
   fi
@@ -1255,14 +553,6 @@ cmd_desktop() {
   log_hint "Attach instead next time with: octi desktop --foreground"
 }
 
-cmd_setup() {
-  # Interactive first-run wizard: storage, secrets, admin account, provider,
-  # default model, capabilities. Runs through the same code path as
-  # `npm run setup`. Invoked by scripts/install.sh and re-runnable any time.
-  cd "$PROJECT_DIR"
-  exec npm run setup -- "$@"
-}
-
 cmd_tui() {
   if ! curl -sf "http://localhost:$API_PORT/api/health" >/dev/null 2>&1; then
     log_error "Backend is not running on port $API_PORT"
@@ -1296,51 +586,6 @@ cmd_edit() {
   log_info "Launching TUI editor (gateway at localhost:$API_PORT)..."
   log_hint "Project: $user_cwd"
   exec_tui_client src/tui-editor/index.ts --project "$user_cwd" "$@"
-}
-
-cmd_doctor() {
-  cd "$PROJECT_DIR"
-  # No npm script for this one; `--import` is required by every entry point that
-  # loads product code (role prompts are `.md` imports).
-  exec npx tsx --import ./scripts/md-loader.mjs scripts/doctor.ts "$@"
-}
-
-cmd_plugin() {
-  # The script runs from the project (its imports resolve there); the user's
-  # directory goes along so `octi plugin convert ./my-plugin` means theirs.
-  local user_cwd="$PWD"
-  cd "$PROJECT_DIR"
-  OCTI_USER_CWD="$user_cwd" exec npx tsx --import ./scripts/md-loader.mjs scripts/plugin.ts "$@"
-}
-
-cmd_recovery() {
-  init_state_dir
-  print_banner
-  local mode
-  mode=$(supervisor_mode)
-  case "$mode" in
-    recovery) log_error "Recovery mode is ACTIVE — the backend could not start" ;;
-    running) log_info "Backend is running under the supervisor" ;;
-    starting) log_warn "Backend is starting" ;;
-    *) log_warn "No supervisor is running (start the backend with: octi start)" ;;
-  esac
-  [[ -f "$SUPERVISOR_STATE_FILE" ]] && log_hint "State: $SUPERVISOR_STATE_FILE"
-  echo ""
-  echo -e "  ${BOLD}When the backend cannot start${NC}, the supervisor serves recovery mode on"
-  echo -e "  port $API_PORT (and $WEB_PORT when the web UI is down): open"
-  echo -e "  ${CYAN}http(s)://<your host>/api/recovery${NC} for status, logs, retry, rebuild,"
-  echo -e "  and starting the last good build. The API takes the token as a bearer token:"
-  echo -e "    ${DIM}curl -H \"Authorization: Bearer <token>\" https://<host>/api/recovery/status${NC}"
-  echo ""
-  if [[ -n "${OCTIPUS_RECOVERY_TOKEN:-}" ]]; then
-    log_info "Token: set by OCTIPUS_RECOVERY_TOKEN"
-  elif [[ -f "$RECOVERY_TOKEN_FILE" ]]; then
-    log_info "Token: $(cat "$RECOVERY_TOKEN_FILE")"
-    log_hint "Keep it somewhere you can reach away from this machine (a password manager)."
-  else
-    log_warn "No token yet — it is created the first time the backend starts (octi start)."
-  fi
-  echo ""
 }
 
 cmd_help() {
@@ -1493,7 +738,9 @@ cmd_uninstall() {
   # ── Execute ────────────────────────────────────────────────────────────────
   log_step "Stopping processes..."
   kill_desktop
-  kill_all_octipus
+  # The backend stops itself; the web UI is this script's.
+  ( run_backend_cli stop ) >/dev/null 2>&1 || true
+  kill_tracked "$PID_FILE_WEB" "web UI"
   log_info "Processes stopped"
 
   if [[ "$has_docker" == true ]]; then
@@ -1570,9 +817,7 @@ cmd_uninstall() {
 
 # The backend is the Rust `octipus` binary: process control, doctor, setup
 # and plugin authoring run there (from the project directory, whose `.env`
-# it reads). This script keeps only the Node clients (TUI, web, desktop).
-# ponytail: the former Node-backend functions above (cmd_start, cmd_doctor,
-# ...) are unreachable now; prune them when this launcher is next reworked.
+# it reads). This script keeps only the clients (TUI, web, desktop).
 run_backend_cli() {
   local bin="${OCTIPUS_BIN:-}"
   if [[ -z "$bin" ]]; then

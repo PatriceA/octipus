@@ -10,7 +10,7 @@ import { Composer } from './components/composer';
 import { installOctipusKeybindings } from './keybindings';
 import { errorFrame, FakeSocket, wire } from './testing/wire';
 
-vi.mock('@/core/gateway/cli-session', () => ({
+vi.mock('@/client/cli-session', () => ({
   readCliSession: () => ({ token: 'test-token', userId: 'user-1', username: 'tester', isAdmin: false }),
   clearCliSession: () => {},
 }));

@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 
-import type { ResolvedPersona } from '../../../src/core/personas/types';
+import type { ResolvedPersona } from '../../../src/shared/persona-types';
 import { AppearanceEditor } from '@/components/companion/appearance-editor';
 import { PresenceSettings } from '@/components/companion/presence-settings';
 

@@ -25,8 +25,8 @@ macro_rules! role_prompts {
         fn role_files(role: &str) -> Option<(&'static str, &'static str)> {
             match role {
                 $($role => Some((
-                    include_str!(concat!("../../../../src/core/agent/roles/", $role, "/prompt.md")),
-                    include_str!(concat!("../../../../src/core/agent/roles/", $role, "/prompt.lite.md")),
+                    include_str!(concat!("../prompts/roles/", $role, "/prompt.md")),
+                    include_str!(concat!("../prompts/roles/", $role, "/prompt.lite.md")),
                 )),)*
                 _ => None,
             }

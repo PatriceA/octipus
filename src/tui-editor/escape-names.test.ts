@@ -27,7 +27,6 @@ vi.mock('@/tui-pi/gateway-adapter', () => ({ GatewayAdapter: class {
 } }));
 vi.mock('./persist', async original => ({ ...await original<typeof import('./persist')>(), loadPersistedState: () => DEFAULT_PERSISTED_STATE, savePersistedState: () => true }));
 vi.mock('./editor/highlight-tree-sitter', () => ({ setSource: async () => {}, dropSource() {}, installTreeSitterHighlighter() {}, hintLine() {}, onHighlighterProblem: () => () => {} }));
-vi.mock('@/mcp/bridge', () => ({ getMCPBridge: () => ({ getAllConnections: () => [] }) }));
 
 /** A title change (OSC 0), a screen clear (CSI 2J), a bell, and a lone ESC. */
 const EVIL = 'ev\x1b]0;owned\x07il\x1b[2J\x07\x1b.ts';
