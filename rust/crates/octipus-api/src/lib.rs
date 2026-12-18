@@ -1983,6 +1983,8 @@ fn install_narration(hub: &Arc<octipus_agent::hub::Hub>, db: &PgPool) {
 #[allow(clippy::too_many_lines)]
 pub fn router(state: Arc<AppState>) -> Router {
     note_embed::bind(&state);
+    // Scheduled hook actions run turns and tools on this install's state.
+    schedule_actions::bind(&state);
     let dark_gateway = state.is_dark("gateway");
     let dark_ws = state.is_dark("ws");
     if let Some(native) = state

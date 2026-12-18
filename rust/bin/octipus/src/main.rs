@@ -370,6 +370,7 @@ async fn serve_on(
         "octipus front listening"
     );
     // Only after the bind succeeded: a failed start must not consume due slots.
+    let queue_pool = cron_pool.as_ref().map(|(pool, _)| pool.clone());
     let cron = cron_pool.map(start_cron);
     let sweep = cron.as_ref().map(|_| {
         let state = Arc::clone(&state);
@@ -385,6 +386,7 @@ async fn serve_on(
         })
     });
     octipus_api::start_background(&state);
+    let queue = queue_pool.map(|pool| start_task_queue(&state, pool));
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -405,6 +407,9 @@ async fn serve_on(
         }
     }
     if let Some(task) = sweep {
+        task.abort();
+    }
+    if let Some(task) = queue {
         task.abort();
     }
     octipus_api::stop_background().await;
@@ -439,13 +444,12 @@ async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
 
 /// Take the cron topic and the role-heartbeat side of task wakeups (Node's
 /// `OCTIPUS_BACKGROUND_WORKERS=off` stops both there); call only once the
-/// listener is bound. No `tasks:queue` consumer starts: none of Node's task
-/// types has a Rust handler yet, and those tasks stay queued.
+/// listener is bound. The `tasks:queue` consumer starts with the state
+/// ([`start_task_queue`]).
 fn start_cron(
     (pool, env): (sqlx::PgPool, std::sync::Arc<Env>),
 ) -> [tokio::task::JoinHandle<()>; 2] {
     tracing::warn!(
-        not_run = ?octipus_api::cron::TASK_TYPES_NOT_RUN,
         "OCTIPUS_CRON_OWNER=rust: this process runs the schedule hooks and marks role heartbeats for relayed task wakeups; the Node backend must run with OCTIPUS_BACKGROUND_WORKERS=off"
     );
     [
@@ -456,6 +460,24 @@ fn start_cron(
             std::time::Duration::from_mins(1),
         )),
     ]
+}
+
+/// Node's `getScheduler().start()` (5 worker loops) for the `tasks:queue`
+/// types Rust handles, after the artifact chains are re-armed
+/// (`bootstrap_artifact_tasks`).
+fn start_task_queue(
+    state: &Arc<octipus_api::AppState>,
+    db: sqlx::PgPool,
+) -> tokio::task::JoinHandle<()> {
+    let handlers = octipus_api::task_queue::native_handlers(state);
+    tokio::spawn(async move {
+        if let Err(err) = octipus_api::task_queue::bootstrap_artifact_tasks(&db).await {
+            tracing::warn!(%err, "Artifact task bootstrap failed");
+        }
+        octipus_api::task_queue::Consumer::new(db, handlers)
+            .run(5)
+            .await;
+    })
 }
 
 /// `WEB_DIST_DIR` must be a directory when set; unset means `web/dist` if it

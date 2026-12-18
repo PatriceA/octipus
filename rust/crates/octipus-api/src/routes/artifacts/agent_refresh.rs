@@ -5,8 +5,8 @@
 //! [`MAX_RUNTIME`], whose page lands as a new version only when it parses,
 //! its script builds and the artifact did not change meanwhile.
 //!
-//! The scheduled attempts (`artifact:agent-refresh` tasks) are not run here
-//! (`cron::TASK_TYPES_NOT_RUN`).
+//! The scheduled attempts (`artifact:agent-refresh` tasks) are consumed by
+//! [`crate::task_queue`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};

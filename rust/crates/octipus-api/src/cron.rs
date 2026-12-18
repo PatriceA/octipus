@@ -227,14 +227,6 @@ impl CronOwner {
     }
 }
 
-/// `processCronTick`'s sweeps that this process does not run yet: tracked
-/// as known issue #81 (docs/plans/octipus-known-issues.md). Logged when
-/// Rust owns the topic.
-pub const SWEEPS_NOT_RUN: &[&str] = &[
-    "plugin schedules, update check and revocations",
-    "channel and room listen ticks",
-];
-
 pub use crate::routes::backups::set_application_dsn;
 
 #[path = "heartbeat.rs"]
@@ -256,6 +248,20 @@ pub mod sweeps;
 pub async fn state_tick(state: &Arc<crate::AppState>) {
     maybe_cleanup_sessions(state, Utc::now()).await;
     sweeps::tick(state, Utc::now()).await;
+    // Plugin schedules and marketplace ticks, then the listen ticks: spawned,
+    // not awaited, as Node fires them from `processCronTick`.
+    let now = Utc::now();
+    drop(crate::plugin_ticks::run_due_plugin_schedules(state, now).await);
+    let market = Arc::clone(state);
+    tokio::spawn(async move {
+        crate::plugin_ticks::maybe_run_update_check(&market, now).await;
+        crate::plugin_ticks::maybe_run_revocation_tick(&market, now).await;
+    });
+    let listen = Arc::clone(state);
+    tokio::spawn(async move {
+        crate::listen_tick::run_channel_listen_tick(&listen, now).await;
+        crate::listen_tick::run_room_listen_tick(&listen, now).await;
+    });
     match crate::routes::backups::maybe_run_scheduled(state, Utc::now()).await {
         Ok(true) => tracing::info!("Scheduled backup started"),
         Ok(false) => {}
@@ -430,14 +436,6 @@ fn retention_days(v: Option<&Value>) -> Option<i64> {
     v?.as_i64().filter(|d| (0..=3650).contains(d))
 }
 
-/// Node's `tasks:queue` task types without a Rust handler
-/// ([`crate::task_queue`]): they wait in the queue. Known issue #81.
-pub const TASK_TYPES_NOT_RUN: &[&str] = &[
-    "artifact:cleanup",
-    "artifact:refresh",
-    "artifact:agent-refresh",
-];
-
 /// The enabled `schedule` hooks whose action Rust cannot run yet
 /// ([`is_native`]), as `(id, action)`.
 ///
@@ -555,7 +553,10 @@ fn maybe_ensure_vector_indexes(db: &PgPool, last: &mut Option<tokio::time::Insta
 /// ([`crate::reminders::sweep`], not awaited) and the schedule hooks: a tick
 /// now, then every `every` (Node: 60 s). Runs until the task is dropped.
 pub async fn run_loop(db: PgPool, env: Arc<Env>, every: Duration) {
-    tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (memory repair, vector index ensure, follow-ups and schedule hooks)");
+    tracing::info!(
+        every_s = every.as_secs(),
+        "Starting cron loop (memory repair, vector index ensure, follow-ups and schedule hooks)"
+    );
     let mut interval = tokio::time::interval(every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_repair = None;

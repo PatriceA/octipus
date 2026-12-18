@@ -621,8 +621,4 @@ async fn rust_cron_loop_runs_the_vector_index_ensure() {
     };
     cron.abort();
     assert_eq!(built, Some(true), "first tick builds the HNSW index");
-    assert!(
-        !cron::SWEEPS_NOT_RUN.contains(&"vector index ensure"),
-        "the sweep has a Rust owner now"
-    );
 }
