@@ -538,7 +538,7 @@ async fn rows(db: &PgPool) -> Value {
 }
 
 fn node(url: &str, root: &Path, ops: &[Value]) -> Value {
-    let repo = common::repo();
+    let repo = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let out = Command::new(repo.join("node_modules/.bin/tsx"))
         .arg("--import")

@@ -5,6 +5,9 @@
 // Helpers outside #[test] functions: a panic is how they fail the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference as node_root;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
@@ -9265,7 +9268,7 @@ async fn skill_patch_embedding_exponents_match_node_driver_json() {
         raw.contains('e'),
         "fixture must exercise exponent notation: {raw}"
     );
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = node_root();
     let out = Command::new("node")
         .current_dir(root)
         .args(["--import", "tsx", "--input-type=module", "-e",
@@ -10097,7 +10100,7 @@ fn space_task_node_frame() -> Value {
 /// Runs `script` under the repository's Node with test-only config and no
 /// database; the JSON it prints after `marker`.
 fn node_reference(script: &str, marker: &str) -> Value {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = node_root();
     let out = Command::new("node")
         .current_dir(&root)
         .env_clear()
@@ -12156,7 +12159,7 @@ fn notification_node_push() -> (u64, Vec<String>) {
             process.exit(0);
         });
     ";
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = node_root();
     let out = Command::new("node")
         .current_dir(&root)
         .env_clear()

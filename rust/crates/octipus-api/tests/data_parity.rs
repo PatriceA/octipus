@@ -491,7 +491,7 @@ async fn env() -> Env {
 }
 
 fn node(env: &Env, ops: &[Value]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     cmd.arg("--import")

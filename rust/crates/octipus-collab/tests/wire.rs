@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -24,13 +27,13 @@ impl Drop for PeerProcess {
 
 fn peer(request: &Value) -> Value {
     let mut process = PeerProcess(None);
+    // tsx and yjs come from the frozen Node reference, which runs its copy of the peer.
+    let reference = node_reference();
     let child = Command::new("node")
+        .current_dir(&reference)
         .args(["--import", "tsx"])
-        .env(
-            "TSX_TSCONFIG_PATH",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tsconfig.json"),
-        )
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/yjs-peer.mjs"))
+        .env("TSX_TSCONFIG_PATH", reference.join("tsconfig.json"))
+        .arg(reference.join("rust/crates/octipus-collab/tests/yjs-peer.mjs"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

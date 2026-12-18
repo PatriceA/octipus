@@ -804,7 +804,7 @@ fn swarm_peer(url: &str, ops: &[(&str, String, &str)]) -> Vec<Value> {
         .iter()
         .map(|(m, p, u)| json!({ "method": m, "path": p, "user": users(u) }))
         .collect();
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(root.join("node_modules/.bin/tsx"))
         .arg("--import")

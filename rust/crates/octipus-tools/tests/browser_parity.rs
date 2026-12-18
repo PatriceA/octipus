@@ -29,6 +29,9 @@
     clippy::many_single_char_names
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
 use std::io::{Read as _, Seek as _, Write as _};
@@ -248,10 +251,6 @@ fn watchdog(test: &str, deadline: Duration) -> bool {
         }
     }
     false
-}
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
 fn recorded_path() -> PathBuf {
@@ -834,7 +833,7 @@ fn normalize(v: &Value, port: u16, pages: &[String]) -> Value {
 
 fn node(ops: &[Value], dir: &Path) -> Value {
     let fixture = Fixture::start();
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = dir.join("ops.json");
     let out_file = dir.join("node-answers.json");
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();

@@ -5,6 +5,9 @@
 // Test-only helpers outside #[test] fns panic on setup failure by design.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../../crates/octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -193,7 +196,7 @@ fn import_missing_node_rolls_back_original_and_stops_cluster() {
         .args(["import-pglite", "--node"])
         .arg(tmp.path().join("missing-node"))
         .arg("--node-install")
-        .arg(repo())
+        .arg(node_reference())
         .output()
         .unwrap();
     let error = String::from_utf8_lossy(&out.stderr);
@@ -252,7 +255,7 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 fn node_ready() -> bool {
-    let pglite = repo().join("node_modules/@electric-sql/pglite/package.json");
+    let pglite = node_reference().join("node_modules/@electric-sql/pglite/package.json");
     let node = Command::new("node").arg("--version").output();
     pglite.is_file() && node.is_ok_and(|o| o.status.success())
 }
@@ -269,21 +272,23 @@ fn import_pglite_keeps_every_row() {
     let _cluster = Cluster(data.clone());
     // A PGlite directory as Node's embedded mode leaves it: migrated, with rows.
     let secret = "s".repeat(40);
-    ok(&Command::new(repo().join("node_modules/.bin/tsx"))
-        .args(["--import", "./scripts/md-loader.mjs", "scripts/migrate.ts"])
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", tmp.path())
-        .env("ENV_FILE", "/dev/null")
-        .env("STORAGE_MODE", "embedded")
-        .env("DATA_DIR", &data)
-        .env("LOG_LEVEL", "error")
-        .env("MASTER_KEY", &secret)
-        .env("JWT_SECRET", &secret)
-        .env("SESSION_SECRET", &secret)
-        .current_dir(repo())
-        .output()
-        .unwrap());
+    ok(
+        &Command::new(node_reference().join("node_modules/.bin/tsx"))
+            .args(["--import", "./scripts/md-loader.mjs", "scripts/migrate.ts"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", tmp.path())
+            .env("ENV_FILE", "/dev/null")
+            .env("STORAGE_MODE", "embedded")
+            .env("DATA_DIR", &data)
+            .env("LOG_LEVEL", "error")
+            .env("MASTER_KEY", &secret)
+            .env("JWT_SECRET", &secret)
+            .env("SESSION_SECRET", &secret)
+            .current_dir(node_reference())
+            .output()
+            .unwrap(),
+    );
     let rows = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pglite_rows.sql");
     ok(&Command::new("node")
         .args(["--input-type=module", "-e"])
@@ -293,7 +298,7 @@ fn import_pglite_keeps_every_row() {
              const db = await PGlite.create({{ dataDir: {data:?}, extensions: {{ vector }} }}); \
              await db.exec(readFileSync({rows:?}, 'utf8')); await db.close();"
         ))
-        .current_dir(repo())
+        .current_dir(node_reference())
         .output()
         .unwrap());
     let before = tree(&data);
@@ -301,7 +306,7 @@ fn import_pglite_keeps_every_row() {
     let started = std::time::Instant::now();
     let log = ok(&octipus(&data, tmp.path())
         .args(["import-pglite", "--node-install"])
-        .arg(repo())
+        .arg(node_reference())
         .output()
         .unwrap());
     assert!(log.contains("PGlite data verified"), "{log}");

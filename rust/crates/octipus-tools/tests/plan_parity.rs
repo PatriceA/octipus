@@ -448,7 +448,7 @@ fn snapshot_mask_preserves_new_id_references() {
 }
 
 fn node(url: &str, ops: &[Value]) -> Value {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let out = Command::new(root.join("node_modules/.bin/tsx"))
         .arg("--import")

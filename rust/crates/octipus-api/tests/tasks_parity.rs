@@ -486,7 +486,7 @@ fn node(url: &str, ops: &[Value]) -> Vec<Value> {
 
 /// `node` with extra `--import` preloads, run before the peer.
 fn node_with(url: &str, ops: &[Value], preloads: &[&Path]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     for preload in preloads {

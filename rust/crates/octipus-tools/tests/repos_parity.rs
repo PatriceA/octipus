@@ -189,7 +189,7 @@ fn rust_side(root: &str) -> Value {
 }
 
 fn node_side(root: &str) -> Value {
-    let repo = common::repo();
+    let repo = common::node_reference();
     let out = Command::new(repo.join("node_modules/.bin/tsx"))
         .arg("--import")
         .arg(repo.join("scripts/md-loader.mjs"))
@@ -226,7 +226,10 @@ fn recorded() -> Value {
 
 #[test]
 fn rust_matches_node() {
-    if !common::repo().join("node_modules/.bin/tsx").exists() {
+    if !common::node_reference()
+        .join("node_modules/.bin/tsx")
+        .exists()
+    {
         eprintln!("skipped: no node_modules (the recorded fixture is checked separately)");
         return;
     }

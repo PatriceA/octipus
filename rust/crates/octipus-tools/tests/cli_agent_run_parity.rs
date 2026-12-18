@@ -22,6 +22,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,10 +47,6 @@ use octipus_tools::cli_agent::{
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
-
-fn repo() -> PathBuf {
-    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")).unwrap()
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-agent-run.json")
@@ -357,7 +356,7 @@ struct Paths {
 }
 
 fn node_traces(root: &Path) -> (Vec<Value>, Paths) {
-    let repo = repo();
+    let repo = fs::canonicalize(node_reference()).unwrap();
     let input = root.join("input.json");
     let output = root.join("output.json");
     fs::write(&input, Value::Array(scenarios()).to_string()).unwrap();
@@ -1189,7 +1188,9 @@ fn temp_root() -> (tempfile::TempDir, PathBuf, Paths) {
     );
     let node = String::from_utf8(node.stdout).unwrap().trim().to_owned();
     std::os::unix::fs::symlink(&node, root.join("runtime/bin/node")).unwrap();
-    let dist = repo().join("mcp-server/dist");
+    let dist = fs::canonicalize(node_reference())
+        .unwrap()
+        .join("mcp-server/dist");
     let paths = Paths {
         node,
         entry: dist.join("index.js").to_string_lossy().into_owned(),

@@ -5,6 +5,9 @@
 //! metadata stripped, errors verbatim). Needs the repository's `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -23,7 +26,7 @@ const USER: &str = "11111111-1111-4111-8111-111111111111";
 #[tokio::test]
 async fn filesystem_calls_run_through_the_agent_loop() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = dir.join("../../..");
+    let root = node_reference();
     let rules = json!([
         { "match": { "lastUser": "^save it$", "afterTool": false },
           "reply": { "toolCalls": [{ "name": "filesystem__write_file", "arguments": { "path": "hello.txt", "content": "hi\n" } }] } },
@@ -33,7 +36,9 @@ async fn filesystem_calls_run_through_the_agent_loop() {
           "reply": { "text": "Saved hello.txt." } },
     ]);
     let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(dir.join("../octipus-models/tests/fake-provider-peer.ts"))
+        .arg(in_node_reference(
+            &dir.join("../octipus-models/tests/fake-provider-peer.ts"),
+        ))
         .arg(json!({ "rules": rules }).to_string())
         .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
         .stdin(Stdio::piped())

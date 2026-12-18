@@ -58,7 +58,10 @@ impl Pg {
     }
 
     fn node_migrate_command(&self, cwd: &Path) -> Command {
-        let mut cmd = node_command(&self.url, &repo_root().join("scripts/migrate.ts"));
+        let mut cmd = node_command(
+            &self.url,
+            &common::node_reference().join("scripts/migrate.ts"),
+        );
         cmd.current_dir(cwd);
         cmd
     }
@@ -724,7 +727,7 @@ async fn pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js
     // Reference: postgres-js with Node's settings queues a query behind a busy
     // connection for longer than connect_timeout and then runs it.
     let node = Command::new("node")
-        .current_dir(repo_root())
+        .current_dir(common::node_reference())
         .env("DATABASE_URL", &pg.url)
         .arg("-e")
         .arg(format!(

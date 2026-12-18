@@ -18,6 +18,9 @@
     clippy::needless_pass_by_value
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -48,10 +51,6 @@ for r in rules:
         sys.exit(r.get("code", 0))
 sys.stdout.write(json.dumps({"argv": argv}))
 "#;
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github.json")
@@ -431,7 +430,7 @@ impl World {
 
 /// Node's side and the gh runs it made.
 fn node(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
-    let root = repo_root();
+    let root = node_reference();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     isolated(&mut cmd, &world.d);
     let out = cmd

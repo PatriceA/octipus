@@ -546,7 +546,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     let pool = migrated(&pg.url).await;
     let ws = tempfile::tempdir().unwrap();
     let vault = MemVault::default();
-    let echo = repo_root().join("src/plugins/packages/fixtures/echo-plugin");
+    let echo = common::node_reference().join("src/plugins/packages/fixtures/echo-plugin");
 
     // plugins.sandbox off: a local package runs unwrapped, and is said to.
     let reg = registry(None, None);
@@ -825,7 +825,7 @@ async fn an_in_process_package_never_gets_a_server() {
         registry_host(&reg),
         &vault,
     );
-    let inproc = repo_root().join("src/plugins/packages/fixtures/inproc-plugin");
+    let inproc = common::node_reference().join("src/plugins/packages/fixtures/inproc-plugin");
     svc.install_from_directory(&inproc, ACTOR, &InstallOptions::default())
         .await
         .unwrap();
@@ -870,7 +870,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
         registry_host(&reg),
         &vault,
     );
-    let contrib = repo_root().join("src/plugins/packages/fixtures/contrib-plugin");
+    let contrib = common::node_reference().join("src/plugins/packages/fixtures/contrib-plugin");
     svc.install_from_directory(&contrib, ACTOR, &InstallOptions::default())
         .await
         .unwrap();
@@ -1049,7 +1049,7 @@ async fn roles_bind_only_while_the_installer_is_an_active_admin() {
         registry_host(&reg),
         &vault,
     );
-    let fixture = repo_root().join("src/plugins/packages/fixtures/role-plugin");
+    let fixture = common::node_reference().join("src/plugins/packages/fixtures/role-plugin");
     let (row, _) = svc
         .install_from_directory(&fixture, ACTOR, &InstallOptions::default())
         .await
@@ -1318,7 +1318,7 @@ mod remote_suite {
     }
 
     fn echo_dir() -> PathBuf {
-        repo_root().join("src/plugins/packages/fixtures/echo-plugin")
+        common::node_reference().join("src/plugins/packages/fixtures/echo-plugin")
     }
 
     /// A copy of the fixture at `version`, signed with `key` when given.
@@ -2691,7 +2691,7 @@ mod in_process_suite {
 
         // A sandboxed package takes no in-process approval.
         let svc = service(&pool, policy(false, vec![]), &reg, &vault);
-        let echo = repo_root().join("src/plugins/packages/fixtures/echo-plugin");
+        let echo = common::node_reference().join("src/plugins/packages/fixtures/echo-plugin");
         let (row, _) = svc
             .install_from_directory(&echo, ACTOR, &InstallOptions::default())
             .await

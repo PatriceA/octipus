@@ -9,6 +9,9 @@
 //! Needs the repository's `node_modules`. Deleted with src/ in phase 6.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -25,9 +28,11 @@ fn fixture_path() -> std::path::PathBuf {
 }
 
 fn node_results() -> Value {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = node_reference();
     let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rate-limiter-peer.ts"))
+        .arg(in_node_reference(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rate-limiter-peer.ts"),
+        ))
         .arg(fixture_path())
         .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
         .output()

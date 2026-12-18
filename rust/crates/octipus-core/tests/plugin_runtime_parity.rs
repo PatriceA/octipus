@@ -6,17 +6,18 @@
 //! problem. Needs the repository's `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use octipus_core::plugin_runtime::runtime_problems;
 use serde_json::{Value, json};
 
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap()
+/// The Node reference: its plugin fixtures and `tsx`.
+fn root() -> PathBuf {
+    node_reference()
 }
 
 /// Node's test fixture: a valid `package` manifest.
@@ -198,7 +199,9 @@ fn multiple_invalid_runtime_fields_keep_all_node_errors_in_order() {
 
 fn assert_node_parity(vectors: &[Value]) {
     let out = Command::new(root().join("node_modules/.bin/tsx"))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugin-runtime-peer.ts"))
+        .arg(in_node_reference(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugin-runtime-peer.ts"),
+        ))
         .arg(serde_json::to_string(vectors).unwrap())
         .env("TSX_TSCONFIG_PATH", root().join("tsconfig.json"))
         .output()

@@ -4,6 +4,9 @@
 //! `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::path::Path;
 use std::process::Command;
 
@@ -303,13 +306,15 @@ fn retry_after_reads_like_node() {
 
 #[test]
 fn table_matches_node() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = node_reference();
     let vectors: Vec<Value> = TABLE
         .iter()
         .map(|&(message, code, status, retry, _)| json!({ "message": message, "code": code, "status": status, "retryAfter": retry }))
         .collect();
     let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/classification-peer.ts"))
+        .arg(in_node_reference(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/classification-peer.ts"),
+        ))
         .arg(Value::Array(vectors).to_string())
         .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
         .output()

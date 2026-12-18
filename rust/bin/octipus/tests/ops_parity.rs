@@ -16,6 +16,9 @@
     clippy::type_complexity
 )]
 
+#[path = "../../../crates/octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -90,7 +93,7 @@ impl Sandbox {
     }
 
     fn node(&self, script: &str, args: &[&str], vars: &[(&str, &str)]) -> Output {
-        let root = repo();
+        let root = node_reference();
         let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
         cmd.arg("--import")
             .arg(root.join("scripts/md-loader.mjs"))

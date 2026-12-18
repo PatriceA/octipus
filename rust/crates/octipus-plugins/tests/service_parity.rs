@@ -191,7 +191,7 @@ fn config(workspace: &Path) -> PluginConfig {
 }
 
 fn echo_dir() -> PathBuf {
-    repo_root().join("src/plugins/packages/fixtures/echo-plugin")
+    common::node_reference().join("src/plugins/packages/fixtures/echo-plugin")
 }
 
 async fn rust_side(pool: PgPool, workspace: &Path) -> Value {
@@ -543,7 +543,7 @@ async fn service_matches_node_on_postgres() {
         NoHost,
         &inproc_vault,
     );
-    let inproc = repo_root().join("src/plugins/packages/fixtures/inproc-plugin");
+    let inproc = common::node_reference().join("src/plugins/packages/fixtures/inproc-plugin");
     let installed: Result<(PackageRow, Vec<String>), _> = svc
         .install_from_directory(&inproc, ACTOR, &InstallOptions::default())
         .await;
@@ -598,7 +598,7 @@ async fn legacy_cards_ignore_host_state_and_reject_approval_atomically() {
     svc.install_bundled("reader", ACTOR, false).await.unwrap();
     let (row, _) = svc
         .install_from_directory(
-            &repo_root().join("src/plugins/packages/fixtures/inproc-plugin"),
+            &common::node_reference().join("src/plugins/packages/fixtures/inproc-plugin"),
             ACTOR,
             &InstallOptions::default(),
         )

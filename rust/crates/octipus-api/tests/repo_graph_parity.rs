@@ -283,7 +283,7 @@ async fn env() -> Env {
 }
 
 fn node(env: &Env, additional: &[String]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let owners: Vec<Value> = owners()
         .into_iter()

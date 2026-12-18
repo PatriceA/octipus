@@ -23,6 +23,9 @@
     clippy::needless_pass_by_value
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::io::{BufRead as _, BufReader};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -45,10 +48,6 @@ const HOSTS: [(&str, &str); 4] = [
     ("rebind.test", "127.0.0.1"),
     ("private.test", "127.0.0.2"),
 ];
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn recorded_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/websearch.json")
@@ -363,7 +362,7 @@ fn fill(v: &Value, port: u16) -> Value {
 
 fn node(ops: &[Value], dir: &Path) -> Value {
     let fixture = Fixture::start();
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = dir.join("ops.json");
     let out_file = dir.join("node-answers.json");
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
