@@ -26,7 +26,7 @@ use crate::pipeline::{Failure, Principal, Reply};
 
 mod consolidate;
 mod merge;
-pub(crate) use consolidate::consolidate_route;
+pub(crate) use consolidate::{consolidate, consolidate_route};
 pub(crate) use merge::merge_route;
 
 /// 90 days: how long a rejected proposal stays suppressed.

@@ -794,6 +794,48 @@ async fn resume_config(db: &PgPool, pipeline: &Value, budget: i64) -> Out<RunCon
     })
 }
 
+/// `getPipelineManager().resume(id)` for a stored run, with no caller scope
+/// (the deferred wake sweep, `wakeDeferredPipelines`): the run's own owner,
+/// session and template, as [`resume`] uses them. Resolves when the resumed
+/// walk ends, with its result.
+///
+/// # Errors
+///
+/// The run is gone or live, its template is gone, or the walk refused.
+pub(crate) async fn resume_stored(state: &AppState, id: &str) -> Result<String, String> {
+    let text = |r: Refusal| match r {
+        Refusal::Space(_, m) => m,
+        Refusal::Reply(_) => "refused".to_owned(),
+        Refusal::Fail(f) => f.to_string(),
+    };
+    let db = db(state).map_err(text)?;
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {} FROM pipelines p WHERE p.id = $1::uuid",
+        pipeline_json()
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(pipeline) = row.as_deref().map(parse).transpose().map_err(text)? else {
+        return Err(format!("Pipeline {id} not found."));
+    };
+    let manager = walker(state).map_err(text)?;
+    let sp = Sp::new(state).await.map_err(text)?;
+    #[allow(clippy::cast_possible_truncation)] // a configured token count
+    let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
+    let cfg = resume_config(db, &pipeline, budget).await.map_err(text)?;
+    let specs = match template_steps(db, &cfg.user_id, &cfg.type_).await {
+        Ok(Some(steps)) => crate::agent_host::pipeline_effects::template_specs(db, &steps).await?,
+        Ok(None) => return Err(format!("Pipeline template \"{}\" not found", cfg.type_)),
+        Err(_) => return Err("pipeline template unreadable".into()),
+    };
+    manager
+        .resume(&cfg, id, &specs, None, false)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// `GET /api/pipelines/{id}`: the run, its graph, its plan and the cost line.
 pub(crate) async fn get_one(
     State(state): State<Arc<AppState>>,

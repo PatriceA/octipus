@@ -17,6 +17,7 @@
 
 mod agent_host;
 mod approvals;
+pub mod boot_workers;
 pub mod collab_host;
 pub mod cron;
 pub mod data_host;
