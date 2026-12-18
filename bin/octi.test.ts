@@ -22,10 +22,10 @@ import { describe, expect, test, vi } from 'vitest';
 const BIN_DIR = dirname(fileURLToPath(import.meta.url));
 const BIN_BASH = join(BIN_DIR, 'octi');
 
-function runBash(args: string[], env: Record<string, string | undefined> = {}): { stdout: string; code: number } {
+function runBash(args: string[], env: Record<string, string | undefined> = {}, script = BIN_BASH): { stdout: string; code: number } {
   const home = mkdtempSync(join(tmpdir(), 'octi-cli-test-'));
   try {
-    const stdout = execFileSync('bash', [BIN_BASH, ...args], {
+    const stdout = execFileSync('bash', [script, ...args], {
       env: { ...process.env, API_PORT: '1', WEB_PORT: '2', OCTIPUS_INSIDE_PID: '', HOME: home, NO_COLOR: '1', ...env },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -126,6 +126,17 @@ describe('launcher scripts are on the current runtime', () => {
 });
 
 describe('launcher project configuration', () => {
+  test.skipIf(process.platform === 'win32')('forwards backend arguments and exit status from the checkout', () => {
+    const { root, script } = isolatedBashProject('');
+    const backend = join(root, 'backend executable');
+    writeFileSync(backend, '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@"\nexit 23\n', { mode: 0o755 });
+
+    const result = runBash(['plugins', 'validate', 'package with spaces'], { OCTIPUS_BIN: backend }, script);
+    expect(result.code).toBe(23);
+    // The launcher executes from its own checkout, regardless of the caller's cwd.
+    expect(plain(result.stdout).trim().split('\n')).toEqual([root, 'plugin', 'validate', 'package with spaces']);
+  });
+
   // Windows has no executable bit and will not run an extensionless file, so
   // the symlink this asserts on is a POSIX-only shape. The dispatcher itself
   // is covered on both platforms by the cases above.

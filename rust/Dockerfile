@@ -38,8 +38,8 @@ COPY rust/bin/ rust/bin/
 COPY rust/plugins/ rust/plugins/
 # build.rs downloads and pins the Postgres + pgvector bundle of
 # STORAGE_MODE=embedded (decision D1); curl and xz come with this image.
-RUN cd rust && cargo build --release --locked --bin octipus \
-    && cp target/release/octipus /usr/local/bin/octipus
+RUN cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp \
+    && cp target/release/octipus target/release/octipus-mcp /usr/local/bin/
 
 # ---- Runtime ----
 FROM debian:bookworm-slim
@@ -79,6 +79,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
 
 COPY --from=build /usr/local/bin/octipus /usr/local/bin/octipus
+COPY --from=build /usr/local/bin/octipus-mcp /usr/local/bin/octipus-mcp
 COPY --from=web /app/web/dist ./web/dist
 # `octipus migrate` reads the SQL files and the Drizzle journal from here.
 COPY src/db/migrations/ src/db/migrations/

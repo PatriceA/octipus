@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { createHmac, hkdfSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { before, describe, it } from 'node:test';
-import { applyContractEnv, CONTRACT_ENV } from '../../contract/scripts/lib.ts';
+import { applyContractEnv, CONTRACT_ENV } from '../node-reference/contract/scripts/lib.ts';
 
 const ARTIFACT_TOKEN_SECRET = 'rust-artifact-settings-secret-0123';
 const manifest = fileURLToPath(new URL('../../rust/Cargo.toml', import.meta.url));

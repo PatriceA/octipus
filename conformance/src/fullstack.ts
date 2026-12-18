@@ -4,7 +4,7 @@
  *   BACKEND=node|rust tsx src/fullstack.ts [playwright args…]
  *
  * Starts the backend under test exactly as a conformance recording does (`startStack`: throwaway Postgres,
- * fake provider, fixed environment; `rust` = the Rust front over Node), registers a real user, then runs the
+ * fake provider, fixed environment), registers a real user, then runs the
  * Playwright project `fullstack` from the repository root: the existing tests/web specs with every `/api/**`
  * stub and the `/gateway` socket stub disabled (tests/web/fixtures/auth.ts), minus the specs listed in
  * fullstack-excluded.json. Exits with Playwright's exit code; the stack is always torn down.

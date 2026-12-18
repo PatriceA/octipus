@@ -14,6 +14,7 @@ interface Ready {
   host: string;
   port: string;
   upstream?: string;
+  metricsToken: string;
   marker: string;
   args: string[];
 }
@@ -46,7 +47,8 @@ process.on('SIGUSR1', () => process.exit(23));
 process.on('SIGUSR2', () => process.exit(0));
 fs.writeFileSync(path.join(process.cwd(), role + '.pending'), JSON.stringify({
   pid: process.pid, host: process.env.API_HOST, port: process.env.API_PORT,
-  upstream: process.env.OCTIPUS_UPSTREAM_URL, marker: process.env.QA_MARKER,
+  upstream: process.env.OCTIPUS_UPSTREAM_URL, metricsToken: process.env.OCTIPUS_FRONT_METRICS_TOKEN,
+  marker: process.env.QA_MARKER,
   args: process.argv.slice(2)
 }));
 fs.renameSync(path.join(process.cwd(), role + '.pending'), path.join(process.cwd(), role + '.ready'));
@@ -60,7 +62,7 @@ setInterval(() => {}, 1000);
   const child = spawn('bash', [helper], {
     cwd: root,
     detached: true,
-    env: { ...process.env, API_HOST: '0.0.0.0', API_PORT: '1', QA_MARKER: 'isolated-test', ...(embedded ? { STORAGE_MODE: 'embedded', DATA_DIR: root } : {}) },
+    env: { ...process.env, OCTIPUS_UPSTREAM_URL: undefined, FRONT_METRICS_TOKEN: 'metrics-fixture', API_HOST: '0.0.0.0', API_PORT: '1', QA_MARKER: 'isolated-test', ...(embedded ? { STORAGE_MODE: 'embedded', DATA_DIR: root } : {}) },
     stdio: lifeline ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -118,8 +120,8 @@ describe('Rust-front start helper lifecycle', () => {
           assert.equal(front.port, '1');
           assert.equal(front.marker, 'isolated-test');
           assert.deepEqual(front.args, ['serve']);
-          // No Node behind it: a binary that still wants an upstream gets a closed port.
-          assert.equal(front.upstream, 'http://127.0.0.1:9');
+          assert.equal(front.upstream, undefined);
+          assert.equal(front.metricsToken, 'metrics-fixture');
           process.kill(front.pid, signal);
           assert.equal(await f.exited, status);
           assert.match(f.output(), new RegExp(`exited with status ${status}`));

@@ -616,9 +616,13 @@ mod tests {
     fn owner_switch_is_explicit() {
         assert_eq!(CronOwner::parse(None), Ok(CronOwner::Default));
         assert_eq!(CronOwner::parse(Some("")), Ok(CronOwner::Default));
+        assert_eq!(CronOwner::parse(Some(" \t")), Ok(CronOwner::Default));
         assert_eq!(CronOwner::parse(Some(" rust ")), Ok(CronOwner::Rust));
         assert_eq!(CronOwner::parse(Some("off")), Ok(CronOwner::Off));
-        assert!(CronOwner::parse(Some("node")).is_err());
+        assert_eq!(
+            CronOwner::parse(Some(" node ")),
+            Err("OCTIPUS_CRON_OWNER must be rust or off, not \"node\"".to_owned())
+        );
         assert!(CronOwner::parse(Some("Rust")).is_err());
         assert!(CronOwner::parse(Some("on")).is_err());
     }

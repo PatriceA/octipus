@@ -42,8 +42,8 @@ function startCommand(): string {
   if (process.env.CONFORMANCE_START_CMD) return process.env.CONFORMANCE_START_CMD;
   if (target === 'node') return NODE_START;
   if (target === 'rust') {
-    // The backend PATH holds no cargo, so the front is built here, with the caller's environment.
-    execFileSync('cargo', ['build', '--release', '--bin', 'octipus'], { cwd: join(REPO, 'rust'), stdio: 'inherit' });
+    // The backend PATH holds no cargo. Build both binaries here so the native MCP capability can find its sibling.
+    execFileSync('cargo', ['build', '--release', '--bin', 'octipus', '--bin', 'octipus-mcp'], { cwd: join(REPO, 'rust'), stdio: 'inherit' });
     return `"${HERE}/scripts/start-rust-front.sh"`;
   }
   throw new Error(`CONFORMANCE_TARGET=${target} needs CONFORMANCE_START_CMD (a shell command that starts the backend; it receives API_PORT, DATABASE_URL, … in its environment)`);

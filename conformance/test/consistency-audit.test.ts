@@ -28,7 +28,7 @@ test('every audit row names side effects, verdict and resolvable file:line evide
     assert.ok(refs.length, `${row[0]} lacks file:line evidence`);
     for (const [, file, line] of refs) {
       const path = file.includes('/') || file === 'index.ts' ? `src/${file}` : `src/api/routes/${file}`;
-      const lines = readFileSync(resolve(root, path), 'utf8').split('\n');
+      const lines = readFileSync(resolve(NODE_REF, path), 'utf8').split('\n');
       assert.ok(Number(line) > 0 && Number(line) <= lines.length, `${path}:${line}`);
       assert.ok(lines[Number(line) - 1].trim(), `${path}:${line} points to a blank line`);
     }
@@ -50,8 +50,8 @@ test('Phase 2 split verdicts and scheduler decision remain explicit', () => {
   assert.match(plan.split('## 8. Decisions')[1].split('## 9.')[0], /\*\*D8 Node background-workers switch: goes upstream\*\*/);
 });
 
-test('OAuth account changes that warm-invalidate the Node calendar cache keep their ops proxied until 4f-2', () => {
-  const source = (path: string) => readFileSync(resolve(root, 'src', path), 'utf8').split('\n');
+test('the Node consistency audit ties OAuth account changes to the calendar cache', () => {
+  const source = (path: string) => readFileSync(resolve(NODE_REF, 'src', path), 'utf8').split('\n');
   const linesOf = (lines: string[], pattern: RegExp) => lines.flatMap((line, i) => (pattern.test(line) ? [i + 1] : []));
   const auth = rows.find(([tag]) => tag === '`auth`');
   assert.ok(auth);

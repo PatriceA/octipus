@@ -46,6 +46,30 @@ async fn wait_for_exit(server: &mut Server) -> std::process::ExitStatus {
     }
 }
 
+#[tokio::test]
+async fn invalid_cron_ownership_fails_before_binding() {
+    let work = tempfile::tempdir().unwrap();
+    for (owner, expected) in [
+        (
+            "node",
+            "OCTIPUS_CRON_OWNER must be rust or off, not \"node\"",
+        ),
+        ("rust", "OCTIPUS_CRON_OWNER=rust needs DATABASE_URL"),
+    ] {
+        let err_path = work.path().join("stderr");
+        let mut cmd = command("", work.path());
+        cmd.env_remove("DATABASE_URL")
+            .env("STORAGE_MODE", "external")
+            .env("OCTIPUS_CRON_OWNER", owner)
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&err_path).unwrap());
+        let mut server = Server(cmd.spawn().unwrap());
+        assert_eq!(wait_for_exit(&mut server).await.code(), Some(1));
+        let stderr = std::fs::read_to_string(err_path).unwrap();
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_bind_leaves_due_native_hook_unclaimed() {
     let (_pg, url, db) = common::start_pg().await;
