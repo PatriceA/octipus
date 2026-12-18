@@ -211,6 +211,44 @@ fn import_resumes_an_interrupted_activation() {
 }
 
 #[test]
+fn import_discards_a_partial_marker_and_imports_again() {
+    // A marker cut short (empty, half a path, or a path outside the
+    // backup naming) must not block every later start.
+    for partial in ["", "/tm", "/elsewhere/data.pglite-backup-1"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let marker = tmp.path().join(".data.pglite-import.verified");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+        let original = tree(&data);
+        fake_native(&tmp.path().join(".data.pglite-import"));
+        fs::write(&marker, partial).unwrap();
+        fs::write(tmp.path().join(".data.pglite-import.verified.tmp"), "/x").unwrap();
+        for attempt in 0..2 {
+            let out = octipus(&data, tmp.path())
+                .arg("import-pglite")
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success());
+            // PG_VERSION without a cluster: the fresh import reaches the
+            // pg_control step instead of failing on the marker.
+            assert!(
+                error.contains("pg_control"),
+                "{partial:?} #{attempt}: {error}"
+            );
+            assert!(!marker.exists(), "{partial:?} #{attempt}");
+            assert_eq!(tree(&data), original, "{partial:?} #{attempt}");
+            let left: Vec<_> = fs::read_dir(tmp.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            assert_eq!(left, ["data"], "{partial:?} #{attempt}");
+        }
+    }
+}
+
+#[test]
 fn import_refuses_missing_or_non_pglite_sources_without_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data with spaces");

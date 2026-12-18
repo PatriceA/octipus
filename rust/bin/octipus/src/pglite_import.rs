@@ -17,7 +17,8 @@
 //!    `octipus` role, so it owns the objects as after migrations.
 //! 4. Every table's row count and content digest must match the source.
 //! 5. Activation: the marker `.<DATA_DIR name>.pglite-import.verified` (the
-//!    backup path) is written, `DATA_DIR` is renamed to
+//!    backup path) is written atomically (temporary file, then rename),
+//!    `DATA_DIR` is renamed to
 //!    `DATA_DIR.pglite-backup-<unix time>`, the staging directory to
 //!    `DATA_DIR`, and the marker removed.
 //!
@@ -25,7 +26,9 @@
 //! as before. An interruption (kill, power loss) leaves either an unverified
 //! staging directory, discarded by the next run, or the marker, from which
 //! the next run (or the next embedded start, see [`upgrade_if_needed`])
-//! finishes the activation. The active path never holds an unverified
+//! finishes the activation. A partial marker (written in place by older
+//! binaries) is discarded with the staging directory while `DATA_DIR` still
+//! holds the PGlite original, and the import runs again. The active path never holds an unverified
 //! cluster.
 
 use std::fmt::Write as _;
@@ -58,7 +61,22 @@ const PGLITE_DB: &str = "postgres";
 pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     let (staging, marker) = staging_paths(data_dir);
     if marker.is_file() {
-        return activate(data_dir, &staging, &marker, None);
+        if let Some(backup) = read_marker(data_dir, &marker) {
+            return activate(data_dir, &staging, &marker, &backup, false);
+        }
+        // A marker from a write cut short (older binaries wrote it in place)
+        // while the original is still active: the staging cluster is not
+        // known to be verified, so drop both and import again.
+        anyhow::ensure!(
+            embedded::is_pglite(data_dir),
+            "unreadable import marker {} and DATA_DIR {} is no PGlite database; restore from the newest {}.pglite-backup-* directory",
+            marker.display(),
+            data_dir.display(),
+            data_dir.display()
+        );
+        std::fs::remove_file(&marker)
+            .with_context(|| format!("cannot remove {}", marker.display()))?;
+        sync_dir(parent(data_dir))?;
     }
     anyhow::ensure!(
         embedded::is_pglite(data_dir),
@@ -70,6 +88,12 @@ pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     if staging.exists() {
         std::fs::remove_dir_all(&staging)
             .with_context(|| format!("cannot remove the unverified {}", staging.display()))?;
+    }
+    match std::fs::remove_file(marker_tmp(&marker)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).context("cannot remove an unfinished import marker");
+        }
+        _ => {}
     }
     if let Err(err) = convert(data_dir, &staging, port).await {
         return Err(match std::fs::remove_dir_all(&staging) {
@@ -89,7 +113,7 @@ pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     let mut name = data_dir.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".pglite-backup-{secs}"));
     let backup = parent(data_dir).join(name);
-    activate(data_dir, &staging, &marker, Some(&backup))
+    activate(data_dir, &staging, &marker, &backup, true)
 }
 
 /// [`run`] when `data_dir` holds a PGlite cluster or an unfinished
@@ -128,26 +152,45 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-/// Switch the verified `staging` into place. With `backup`, the marker is
-/// written first; without, `marker` names the backup of an interrupted run.
-/// Each step is idempotent, so a rerun after any interruption completes it.
+fn marker_tmp(marker: &Path) -> PathBuf {
+    let mut tmp = marker.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    PathBuf::from(tmp)
+}
+
+/// The backup path a complete marker names: a `<DATA_DIR name>.pglite-backup-*`
+/// sibling of `data_dir`. `None` for a missing, partial or foreign marker.
+fn read_marker(data_dir: &Path, marker: &Path) -> Option<PathBuf> {
+    let backup = PathBuf::from(String::from_utf8(std::fs::read(marker).ok()?).ok()?);
+    let name = backup.file_name()?.to_str()?;
+    let prefix = format!("{}.pglite-backup-", data_dir.file_name()?.to_string_lossy());
+    (backup.parent() == Some(parent(data_dir))
+        && name.len() > prefix.len()
+        && name.starts_with(&prefix))
+    .then_some(backup)
+}
+
+/// Switch the verified `staging` into place. With `write_marker`, the marker
+/// naming `backup` is written first (atomically, so it is either absent or
+/// complete); without, it comes from an interrupted run. Each step is
+/// idempotent, so a rerun after any interruption completes it.
 fn activate(
     data_dir: &Path,
     staging: &Path,
     marker: &Path,
-    backup: Option<&Path>,
+    backup: &Path,
+    write_marker: bool,
 ) -> anyhow::Result<PathBuf> {
     let parent = parent(data_dir);
-    let backup = if let Some(b) = backup {
-        let path = b.to_str().context("DATA_DIR is no UTF-8 path")?;
-        write_synced(marker, path.as_bytes())?;
+    if write_marker {
+        let path = backup.to_str().context("DATA_DIR is no UTF-8 path")?;
+        let tmp = marker_tmp(marker);
+        write_synced(&tmp, path.as_bytes())?;
+        std::fs::rename(&tmp, marker)
+            .with_context(|| format!("cannot write {}", marker.display()))?;
         sync_dir(parent)?;
-        b.to_path_buf()
-    } else {
-        let raw =
-            std::fs::read(marker).with_context(|| format!("cannot read {}", marker.display()))?;
-        PathBuf::from(String::from_utf8(raw).context("unreadable import marker")?)
-    };
+    }
+    let backup = backup.to_path_buf();
     if embedded::is_pglite(data_dir) {
         std::fs::rename(data_dir, &backup)
             .with_context(|| format!("cannot move {} aside", data_dir.display()))?;
