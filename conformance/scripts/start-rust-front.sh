@@ -7,10 +7,6 @@
 # plan item 4g) needs nothing extra here: the binary owns the bundled Postgres.
 # The runner stops it by signalling the whole process group.
 #
-# OCTIPUS_UPSTREAM_URL: a binary that still requires an upstream gets the
-# closed port 127.0.0.1:9, so any request that would reach Node fails loudly;
-# a binary without that requirement ignores it.
-#
 # Runner lifeline (5d990e53): the runner starts this script in its own session
 # with the write end of a pipe on fd 3. A runner that dies without stopping it
 # (a cancelled gate run kills the runner, not this session) closes that pipe.
@@ -59,7 +55,7 @@ trap 'stop; exit 130' INT
 
 # FRONT_METRICS_TOKEN (set by the runner) enables the front's /metrics only;
 # /api/metrics stays off.
-OCTIPUS_FRONT_METRICS_TOKEN="${FRONT_METRICS_TOKEN:-}" OCTIPUS_UPSTREAM_URL="${OCTIPUS_UPSTREAM_URL:-http://127.0.0.1:9}" "$front" serve 3<&- &
+OCTIPUS_FRONT_METRICS_TOKEN="${FRONT_METRICS_TOKEN:-}" "$front" serve 3<&- &
 front_pid=$!
 wait "$front_pid"
 status=$?

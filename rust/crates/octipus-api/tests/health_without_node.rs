@@ -74,7 +74,7 @@ async fn get(app: &Router, path: &str, token: Option<&str>) -> (StatusCode, Valu
 
 fn health_app(pool: PgPool) -> Router {
     router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool, Env::default())),
     ))
@@ -243,20 +243,16 @@ async fn channels_and_metrics_answer_without_node() {
 async fn api_metrics_uses_the_app_token_not_the_front_token() {
     let (pg, _, pool) = common::start_pg().await;
     let app = router(Arc::new(
-        AppState::new(
-            Some(octipus_core::Secret::new("front-token")),
-            &"http://127.0.0.1:1".parse().unwrap(),
-            None,
-        )
-        .unwrap()
-        .with_native(Native::new(
-            pool,
-            env(&[
-                ("METRICS_TOKEN", "app-token"),
-                ("ARTIFACTS_HOST", "art.example"),
-                ("PUBLIC_URL", "https://app.example"),
-            ]),
-        )),
+        AppState::new(Some(octipus_core::Secret::new("front-token")), None)
+            .unwrap()
+            .with_native(Native::new(
+                pool,
+                env(&[
+                    ("METRICS_TOKEN", "app-token"),
+                    ("ARTIFACTS_HOST", "art.example"),
+                    ("PUBLIC_URL", "https://app.example"),
+                ]),
+            )),
     ));
     // Channels requires a settings snapshot, so the following scrapes
     // exercise the warm path with artifact-host routing enabled.
@@ -305,17 +301,15 @@ async fn api_metrics_uses_the_app_token_not_the_front_token() {
 async fn api_metrics_answers_before_a_settings_snapshot() {
     let pool = PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap();
     pool.close().await;
-    let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .unwrap()
-            .with_native(Native::new(
-                pool,
-                env(&[
-                    ("METRICS_TOKEN", "app-token"),
-                    ("PUBLIC_URL", "https://app.example"),
-                ]),
-            )),
-    ));
+    let app = router(Arc::new(AppState::new(None, None).unwrap().with_native(
+        Native::new(
+            pool,
+            env(&[
+                ("METRICS_TOKEN", "app-token"),
+                ("PUBLIC_URL", "https://app.example"),
+            ]),
+        ),
+    )));
     for path in ["/api/metrics", "/api/metrics/"] {
         let query = format!("{path}?token=app-token");
         let rejected = request_on(&app, "app.example", &query, Some("wrong-token")).await;
@@ -378,9 +372,7 @@ async fn head_and_dataless_front_stay_native() {
     }
     drop(pg);
 
-    let bare = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap(),
-    ));
+    let bare = router(Arc::new(AppState::new(None, None).unwrap()));
     for method in ["GET", "HEAD"] {
         for (path, status) in [
             ("/api/health", StatusCode::OK),
@@ -571,17 +563,15 @@ async fn bridge_health_reports_the_connected_extension() {
     .execute(&pool)
     .await
     .unwrap();
-    let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .unwrap()
-            .with_native(Native::new(
-                pool,
-                env(&[
-                    ("MASTER_KEY", "bridge-master-key"),
-                    ("PUBLIC_URL", "https://app.example"),
-                ]),
-            )),
-    ));
+    let app = router(Arc::new(AppState::new(None, None).unwrap().with_native(
+        Native::new(
+            pool,
+            env(&[
+                ("MASTER_KEY", "bridge-master-key"),
+                ("PUBLIC_URL", "https://app.example"),
+            ]),
+        ),
+    )));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn({
@@ -711,17 +701,15 @@ async fn stalled_database_bounds_the_probes() {
 async fn cold_settings_outage_keeps_the_artifact_host_closed() {
     let (pg, _, pool) = common::start_pg().await;
     pool.close().await;
-    let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .unwrap()
-            .with_native(Native::new(
-                pool,
-                env(&[
-                    ("ARTIFACTS_HOST", "art.example"),
-                    ("PUBLIC_URL", "https://app.example"),
-                ]),
-            )),
-    ));
+    let app = router(Arc::new(AppState::new(None, None).unwrap().with_native(
+        Native::new(
+            pool,
+            env(&[
+                ("ARTIFACTS_HOST", "art.example"),
+                ("PUBLIC_URL", "https://app.example"),
+            ]),
+        ),
+    )));
     for path in ["/api/health", "/api/health/live", "/api/health/ready"] {
         assert_eq!(
             json_of(request_on(&app, "art.example", path, None).await).await,
@@ -813,14 +801,12 @@ async fn preflights_answer_without_database_or_settings() {
         ("PUBLIC_URL", "https://app.example"),
     ];
     let bare = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .unwrap()
-            .with_env(env(&vars)),
+        AppState::new(None, None).unwrap().with_env(env(&vars)),
     ));
     let pool = PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused").unwrap();
     pool.close().await;
     let cold = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool, env(&vars))),
     ));

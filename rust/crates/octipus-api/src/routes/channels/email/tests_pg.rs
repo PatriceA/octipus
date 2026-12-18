@@ -113,7 +113,7 @@ async fn inbound_queue_reply_drafts_and_isolation() {
     let (pg, _, db) = common::start_pg().await;
     seed(&db).await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );

@@ -843,15 +843,13 @@ mod tests {
     async fn documents_use_the_node_service_default_home() {
         let home = tempfile::tempdir().unwrap();
         let home_path = home.path().to_str().unwrap();
-        let origin = "http://127.0.0.1:1".parse().unwrap();
         let legacy = home.path().join("legacy-override");
-        let state =
-            AppState::new(None, &origin, None)
-                .unwrap()
-                .with_env(octipus_core::config::Env::from([
-                    ("HOME".into(), home_path.into()),
-                    ("DOCUMENTS_PATH".into(), legacy.to_str().unwrap().into()),
-                ]));
+        let state = AppState::new(None, None)
+            .unwrap()
+            .with_env(octipus_core::config::Env::from([
+                ("HOME".into(), home_path.into()),
+                ("DOCUMENTS_PATH".into(), legacy.to_str().unwrap().into()),
+            ]));
         assert_eq!(
             documents_root(&state).await,
             home.path().join(".octipus/workspace/documents")

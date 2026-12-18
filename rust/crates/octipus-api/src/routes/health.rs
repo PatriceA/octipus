@@ -483,8 +483,7 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_health_tracks_the_extension_connection() {
-        let state =
-            Arc::new(AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap());
+        let state = Arc::new(AppState::new(None, None).unwrap());
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         state.browser_bridge().register(1, tx, Map::new());
 

@@ -1,5 +1,4 @@
-# Octipus with the Rust backend (plan §5 Phase 5). Node is used only to build
-# the web bundle; the runtime image has no node, npm or node_modules
+# Octipus with the Rust backend. Node is used only to build the web bundle; the runtime image has no node, npm or node_modules
 # (rust/scripts/install-fresh.sh checks that).
 #
 # Build from the repository root:
@@ -94,10 +93,6 @@ ENV UV_CACHE_DIR=/data/models/uv/cache \
     OCTIPUS_VOICES_DIR=/data/voices \
     OCTIPUS_MODELS_DIR=/data/models
 
-# OCTIPUS_UPSTREAM_URL: until the cutover removes the proxy (plan Phase 6),
-# `octipus serve` forwards every route group that is not native yet to a Node
-# backend here. Nothing listens on the default, so those routes answer 502;
-# point it at a Node backend to keep them.
 ENV NODE_ENV=production \
     API_HOST=0.0.0.0 \
     API_PORT=3005 \
@@ -105,8 +100,7 @@ ENV NODE_ENV=production \
     WEB_DIST_DIR=/app/web/dist \
     WORKSPACE_PATH=/data/workspace \
     DOCUMENTS_PATH=/data/documents \
-    LOG_FORMAT=json \
-    OCTIPUS_UPSTREAM_URL=http://127.0.0.1:9
+    LOG_FORMAT=json
 
 # Same uid as the Node image's `node` user, so volumes written by a Node
 # install stay writable after the upgrade.

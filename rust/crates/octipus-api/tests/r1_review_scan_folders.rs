@@ -143,7 +143,7 @@ async fn only_completed_claims_unlink_and_stale_pending_ones_are_taken_over() {
 
     let env: Env = [("MODULES_ENABLED".to_owned(), "scan-folders".to_owned())].into();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     ));
@@ -253,7 +253,7 @@ async fn orphan(
 async fn scan(pool: &PgPool, folder: &str) -> Value {
     let env: Env = [("MODULES_ENABLED".to_owned(), "scan-folders".to_owned())].into();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     ));

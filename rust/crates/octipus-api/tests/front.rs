@@ -1,10 +1,9 @@
-//! The Rust front over TCP with an unused Node origin or a closed port.
+//! The front over TCP.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -27,16 +26,8 @@ async fn spawn(app: Router) -> (SocketAddr, JoinHandle<std::io::Result<()>>) {
     (addr, server)
 }
 
-async fn front(
-    upstream: SocketAddr,
-    web_dist: Option<PathBuf>,
-) -> (SocketAddr, JoinHandle<std::io::Result<()>>) {
-    let state = AppState::new(
-        Some(Secret::new("t")),
-        &format!("http://{upstream}").parse().unwrap(),
-        web_dist,
-    )
-    .unwrap();
+async fn front(web_dist: Option<PathBuf>) -> (SocketAddr, JoinHandle<std::io::Result<()>>) {
+    let state = AppState::new(Some(Secret::new("t")), web_dist).unwrap();
     spawn(router(Arc::new(state))).await
 }
 
@@ -83,15 +74,8 @@ async fn fetch(addr: SocketAddr, method: &str, path: &str) -> String {
 }
 
 #[tokio::test]
-async fn api_misses_and_websocket_upgrades_never_reach_the_node_origin() {
-    let hits = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::clone(&hits);
-    let (upstream, upstream_server) = spawn(Router::new().fallback(move || async move {
-        observed.fetch_add(1, Ordering::SeqCst);
-        "unexpected upstream response"
-    }))
-    .await;
-    let (addr, server) = front(upstream, None).await;
+async fn api_misses_and_websocket_upgrades_are_unavailable() {
+    let (addr, server) = front(None).await;
 
     for (method, path) in [
         ("POST", "/api/duplex"),
@@ -108,32 +92,23 @@ async fn api_misses_and_websocket_upgrades_never_reach_the_node_origin() {
         matches!(error, tokio_tungstenite::tungstenite::Error::Http(ref res) if res.status() == 503),
         "{error:?}"
     );
-    assert_eq!(hits.load(Ordering::SeqCst), 0);
     server.abort();
-    upstream_server.abort();
 }
 
 #[tokio::test]
-async fn offline_origin_keeps_liveness_and_counts_native_responses() {
-    // Bind without listening so no concurrent fixture can take the port.
-    let dead = tokio::net::TcpSocket::new_v4().unwrap();
-    dead.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let (addr, server) = front(dead.local_addr().unwrap(), None).await;
+async fn liveness_without_a_database_counts_native_responses() {
+    let (addr, server) = front(None).await;
 
     assert_unavailable(&fetch(addr, "GET", "/api/sessions").await);
     assert_unavailable(&fetch(addr, "GET", "/login").await);
     let live = fetch(addr, "GET", "/health").await;
     assert!(live.starts_with("HTTP/1.1 200 "), "{live}");
-    assert_eq!(body_of(&live), r#"{"status":"ok","upstream":"down"}"#);
+    assert_eq!(body_of(&live), r#"{"status":"ok"}"#);
     let metrics = raw(
         addr,
         "GET /metrics HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer t\r\nConnection: close\r\n\r\n",
     )
     .await;
-    assert!(
-        metrics.contains(r#"upstream_errors_total{kind="health_probe"} 1"#),
-        "{metrics}"
-    );
     assert!(
         metrics.contains(r#"http_requests_total{route_kind="native",status="503"} 2"#),
         "{metrics}"
@@ -158,7 +133,7 @@ fn web_dist() -> (tempfile::TempDir, PathBuf) {
 #[tokio::test]
 async fn web_dist_files_and_spa_routes_are_served_but_backend_prefixes_win() {
     let (_root, dist) = web_dist();
-    let (addr, server) = front("127.0.0.1:1".parse().unwrap(), Some(dist)).await;
+    let (addr, server) = front(Some(dist)).await;
 
     let res = fetch(addr, "GET", "/assets/app.js").await;
     assert!(res.starts_with("HTTP/1.1 200"), "{res}");
@@ -200,7 +175,7 @@ async fn web_dist_files_and_spa_routes_are_served_but_backend_prefixes_win() {
 #[tokio::test]
 async fn path_traversal_never_reads_outside_web_dist() {
     let (_root, dist) = web_dist();
-    let (addr, server) = front("127.0.0.1:1".parse().unwrap(), Some(dist)).await;
+    let (addr, server) = front(Some(dist)).await;
     for path in [
         "/../outside.txt",
         "/assets/../../outside.txt",

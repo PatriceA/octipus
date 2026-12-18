@@ -129,7 +129,7 @@ fn approval_stamp_matches_node() {
 }
 
 pub(super) fn app(pool: PgPool) -> Router {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool, Env::new()));
     mount()

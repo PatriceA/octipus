@@ -332,18 +332,14 @@ async fn seed(pool: &PgPool, fake: SocketAddr) {
 }
 
 /// The Rust front with `voice` dark, on a real socket.
-async fn rust_front(pool: &PgPool, node_port: u16) -> (SocketAddr, Arc<AppState>) {
+async fn rust_front(pool: &PgPool) -> (SocketAddr, Arc<AppState>) {
     let mut env = Env::new();
     env.insert("MASTER_KEY".into(), MASTER_KEY.into());
     let state = Arc::new(
-        AppState::new(
-            None,
-            &format!("http://127.0.0.1:{node_port}").parse().unwrap(),
-            None,
-        )
-        .unwrap()
-        .with_dark_groups(vec!["voice".into(), "gateway".into()])
-        .with_native(Native::new(pool.clone(), env)),
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["voice".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), env)),
     );
     let app = router(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -707,7 +703,7 @@ async fn run(fake_port: u16) {
     ];
     let node = common::Node::start_with(&url, None, &extra);
     let node_host = format!("127.0.0.1:{}", node.port);
-    let (rust, _state) = rust_front(&pool, node.port).await;
+    let (rust, _state) = rust_front(&pool).await;
     let rust_host = rust.to_string();
     drain(&seen);
     let mut diffs = vec![];

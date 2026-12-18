@@ -1,8 +1,7 @@
 //! C10 native flips (e90fc75b): `/api/contacts` (b25311d0) and the skill
 //! proposal approval (2f82d1dd) served by Rust over
 //! real HTTP against a throwaway Postgres migrated with the repository's SQL
-//! migrations. The upstream is a stub that counts every request, so a Node
-//! fallback shows up as a hit instead of a silent proxy. Each request's
+//! migrations. Each request's
 //! elapsed time is printed for the record; no timing threshold is asserted.
 //! Needs Docker; the container carries `octipus-rust-test=1` and is removed
 //! at the end of the test.
@@ -12,10 +11,8 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use axum::Router;
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
@@ -27,31 +24,14 @@ use sqlx::PgPool;
 const ALICE: &str = "11111111-1111-4111-8111-111111111111";
 const WS_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 
-/// A Node stand-in: answers 418 and counts the requests it got.
-async fn node_stub(hits: Arc<AtomicUsize>) -> (String, tokio::task::JoinHandle<()>) {
-    let app = Router::new().fallback(move || {
-        let hits = Arc::clone(&hits);
-        async move {
-            hits.fetch_add(1, Ordering::SeqCst);
-            (StatusCode::IM_A_TEAPOT, "node")
-        }
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (url, task)
-}
-
-async fn serve(pool: &PgPool, upstream: &str) -> (String, tokio::task::JoinHandle<()>) {
-    let state = AppState::new(None, &upstream.parse().unwrap(), None)
-        .unwrap()
-        .with_native(Native::new(
-            pool.clone(),
-            // Contacts sit behind the `business` module switch.
-            [("MODULES_ENABLED".to_owned(), "business".to_owned())]
-                .into_iter()
-                .collect::<Env>(),
-        ));
+async fn serve(pool: &PgPool) -> (String, tokio::task::JoinHandle<()>) {
+    let state = AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        // Contacts sit behind the `business` module switch.
+        [("MODULES_ENABLED".to_owned(), "business".to_owned())]
+            .into_iter()
+            .collect::<Env>(),
+    ));
     let app = router(Arc::new(state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -147,9 +127,7 @@ async fn assert_rejected_patches_are_atomic(c: &Client, one: &str, mut expected:
 async fn contacts_crud_validation_and_missing_record_stay_native() {
     let (pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
-    let hits = Arc::new(AtomicUsize::new(0));
-    let (upstream, stub) = node_stub(Arc::clone(&hits)).await;
-    let (base, server) = serve(&pool, &upstream).await;
+    let (base, server) = serve(&pool).await;
     let c = Client {
         http: reqwest::Client::new(),
         base,
@@ -234,14 +212,8 @@ async fn contacts_crud_validation_and_missing_record_stay_native() {
     let (st, list) = c.call("GET", "/api/contacts", None).await;
     assert_eq!((st, list), (StatusCode::OK, json!([])));
 
-    assert_eq!(
-        hits.load(Ordering::SeqCst),
-        0,
-        "a request fell back to Node"
-    );
-
     // A 101-unit attribute key: TypeBox's `t.Record` ignores the key's
-    // `maxLength`, so Node stores it, and so does Rust (no stub hit).
+    // `maxLength`, so Node stores it, and so does Rust.
     let key = "k".repeat(101);
     let (st, made) = c
         .call(
@@ -252,10 +224,8 @@ async fn contacts_crud_validation_and_missing_record_stay_native() {
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(made["attributes"], json!({ (key): "v" }));
-    assert_eq!(hits.load(Ordering::SeqCst), 0);
 
     server.abort();
-    stub.abort();
     pool.close().await;
     drop(pg);
 }
@@ -286,9 +256,7 @@ async fn skill_proposal_approve_stays_native() {
     .execute(&pool)
     .await
     .unwrap();
-    let hits = Arc::new(AtomicUsize::new(0));
-    let (upstream, stub) = node_stub(Arc::clone(&hits)).await;
-    let (base_url, server) = serve(&pool, &upstream).await;
+    let (base_url, server) = serve(&pool).await;
     let c = Client {
         http: reqwest::Client::new(),
         base: base_url,
@@ -351,13 +319,7 @@ async fn skill_proposal_approve_stays_native() {
     .unwrap();
     assert_eq!(status, "candidate");
 
-    assert_eq!(
-        hits.load(Ordering::SeqCst),
-        0,
-        "a request fell back to Node"
-    );
     server.abort();
-    stub.abort();
     pool.close().await;
     drop(pg);
 }

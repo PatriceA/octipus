@@ -49,7 +49,7 @@ async fn seed(pool: &PgPool, extra: &str) {
 
 fn state(pool: &PgPool) -> Arc<AppState> {
     Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), Env::default())),
     )

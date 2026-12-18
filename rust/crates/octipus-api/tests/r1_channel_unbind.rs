@@ -80,7 +80,7 @@ async fn unbind_decodes_the_external_id_once() {
     seed(&pool).await;
     let env: Env = [("MODULES_ENABLED".to_owned(), "channels".to_owned())].into();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     ));

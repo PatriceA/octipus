@@ -1,5 +1,4 @@
 //! Configuration tests use snapshots and private temporary files, never the host environment.
-use std::collections::HashMap;
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -7,12 +6,10 @@ use octipus_core::config::{Env, load_env_file};
 use octipus_core::{Config, ConfigError};
 
 fn env(pairs: &[(&str, &str)]) -> Env {
-    let mut env = HashMap::from([(
-        "OCTIPUS_UPSTREAM_URL".into(),
-        "http://127.0.0.1:3001".into(),
-    )]);
-    env.extend(pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())));
-    env
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .collect()
 }
 
 #[test]
@@ -122,17 +119,6 @@ fn optional_secret_length_boundaries_and_redaction() {
             length == 16
         );
     }
-}
-
-#[test]
-fn origin_credentials_are_rejected_without_echoing_them() {
-    let result = Config::from_env(&env(&[(
-        "OCTIPUS_UPSTREAM_URL",
-        "http://qa-user:test-only-password@localhost:3001",
-    )]));
-    let error = result.unwrap_err();
-    assert!(error.to_string().contains("OCTIPUS_UPSTREAM_URL"));
-    assert!(!format!("{error:?} {error}").contains("test-only-password"));
 }
 
 #[test]

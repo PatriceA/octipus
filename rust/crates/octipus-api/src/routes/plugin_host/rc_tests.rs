@@ -25,7 +25,7 @@ const SECRET: &str = "s3cret-token-value";
 const HASH: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
 fn app(pool: PgPool, env: Env) -> Router {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool, env));
     super::mount()

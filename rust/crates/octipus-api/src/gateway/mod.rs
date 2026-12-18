@@ -459,9 +459,7 @@ mod tests {
 
     #[test]
     fn gateway_frame_limit_keeps_the_first_resolved_value() {
-        let state = Arc::new(
-            crate::AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap(),
-        );
+        let state = Arc::new(crate::AppState::new(None, None).unwrap());
         let gateway = Gateway::new(
             Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS),
             Arc::new(PgBackend::new(&state)),

@@ -2858,7 +2858,6 @@ dependencies = [
 name = "octipus-core"
 version = "0.1.0"
 dependencies = [
- "http",
  "regex",
  "serde_json",
  "tempfile",

@@ -175,7 +175,7 @@ async fn rig(db: &PgPool) -> Rig {
     .await
     .unwrap();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["chat".into()])
             .with_native(Native::new(db.clone(), Env::new())),
@@ -561,7 +561,7 @@ async fn telegram_direct_messages_link_and_welcome() {
     let (pg, _url, db) = common::start_pg().await;
     let (base, calls, server) = fake_telegram().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );
@@ -699,7 +699,7 @@ async fn telegram_group_enrolment_takeover_move_and_leave() {
     .unwrap();
     let (base, calls, server) = fake_telegram().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );
@@ -817,7 +817,7 @@ async fn a_secret_channel_setting_never_comes_from_the_settings_table() {
     .unwrap();
     let state = |env: &[(&str, &str)]| {
         Arc::new(
-            AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            AppState::new(None, None)
                 .unwrap()
                 .with_env(
                     env.iter()

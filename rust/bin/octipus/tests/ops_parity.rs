@@ -7,7 +7,7 @@
 //! so `stop` can only reach the process the test tracks in `backend.pid`
 //! (`octi stop` also matches `cc.octipus.desktop` machine-wide).
 //!
-//! Needs bash and the repository's `node_modules`.
+//! Needs bash and the frozen Node reference (conformance/scripts/node-reference.sh).
 #![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
@@ -81,8 +81,10 @@ impl Sandbox {
     }
 
     fn octi(&self, args: &[&str], vars: &[(&str, &str)]) -> Output {
+        // The frozen reference's launcher: this checkout's now hands these
+        // commands to `octipus` itself.
         let mut cmd = Command::new("bash");
-        cmd.arg(repo().join("bin/octi")).args(args);
+        cmd.arg(node_reference().join("bin/octi")).args(args);
         self.base(cmd, vars).output().unwrap()
     }
 
@@ -321,15 +323,15 @@ fn start_reports_a_backend_that_dies_and_rejects_unknown_targets() {
     let a = sb.octi(&["start", "bogus"], &vars);
     let b = sb.rust(&["start", "bogus"], &vars);
     assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
-    // `serve` without OCTIPUS_UPSTREAM_URL exits at once: start says so.
-    let b = sb.rust(&["start"], &vars);
+    // `serve` with an invalid setting exits at once: start says so.
+    let b = sb.rust(&["start"], &[vars[0], vars[1], ("DB_POOL_SIZE", "0")]);
     assert_eq!(b.status.code(), Some(1));
     let text = out(&b);
     assert!(
         text.contains("Backend failed to start. Running diagnostics..."),
         "{text}"
     );
-    assert!(text.contains("OCTIPUS_UPSTREAM_URL"), "{text}");
+    assert!(text.contains("DB_POOL_SIZE"), "{text}");
     assert!(!sb.state("backend.pid").exists());
 }
 
@@ -525,7 +527,10 @@ fn env_file_text_matches_build_env() {
     let file = sb.dir.path().join("peer.mts");
     std::fs::write(
         &file,
-        peer.replace("./scripts/", &format!("{}/scripts/", repo().display())),
+        peer.replace(
+            "./scripts/",
+            &format!("{}/scripts/", node_reference().display()),
+        ),
     )
     .unwrap();
     let o = sb.node(file.to_str().unwrap(), &[], &[]);

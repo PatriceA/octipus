@@ -76,7 +76,7 @@ async fn state(db: &PgPool, modules: &str) -> Arc<AppState> {
     .await
     .unwrap();
     Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     )

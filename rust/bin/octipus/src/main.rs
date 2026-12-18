@@ -1,5 +1,4 @@
-//! `octipus`: the Rust backend binary. During the port it runs as the
-//! strangler front in front of the Node backend (docs/plans/rust-port-plan.md).
+//! `octipus`: the Octipus backend binary.
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -31,8 +30,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Serve the public port `API_HOST:API_PORT`: `/health`, `/metrics`,
-    /// the web app, and everything else proxied to `OCTIPUS_UPSTREAM_URL`.
+    /// Serve the public port `API_HOST:API_PORT`: the app API, `/health`,
+    /// `/metrics` and the web app.
     Serve,
     /// Apply pending migrations to `DATABASE_URL`, continuing the Drizzle
     /// journal written by the Node backend. Honours `SKIP_MIGRATIONS=true`.
@@ -92,7 +91,7 @@ async fn main() -> anyhow::Result<()> {
         return cli_shell_guard();
     }
     if let Command::Plugin(cmd) = cli.command {
-        // Authoring needs no configuration, database or upstream.
+        // Authoring needs no configuration or database.
         let code = plugin_cli::run(cmd).await;
         std::process::exit(code);
     }
@@ -108,10 +107,10 @@ async fn main() -> anyhow::Result<()> {
         std::process::exit(command.run(&cwd, &env).await);
     }
     let required: &[Requirement] = match cli.command {
-        Command::Serve => &[Requirement::Upstream],
         Command::Migrate { .. } | Command::Seed => &[Requirement::DatabaseUrl],
         Command::Db(ref c) if c.needs_database() => &[Requirement::DatabaseUrl],
-        Command::Db(_)
+        Command::Serve
+        | Command::Db(_)
         | Command::Cli(_)
         | Command::CliShellGuard
         | Command::ImportPglite { .. }
@@ -326,10 +325,9 @@ async fn serve_on(
     url: Option<Secret>,
     scratch: Option<Secret>,
 ) -> anyhow::Result<()> {
-    let upstream = config.require_upstream()?.clone();
     let web_dist = web_dist_dir(config.web_dist_dir)?;
-    let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?
-        .with_env(env.clone());
+    let mut state =
+        octipus_api::AppState::new(config.metrics_token, web_dist.clone())?.with_env(env.clone());
     // Node's `clearStaleRoleTurnLeases` clears every lease when one process
     // owns the database by nature (embedded) or by declaration.
     let all_leases =
@@ -341,22 +339,23 @@ async fn serve_on(
     let cron_owner = CronOwner::parse(env.get("OCTIPUS_CRON_OWNER").map(String::as_str))
         .map_err(anyhow::Error::msg)?;
     let mut cron_pool = None;
-    // Native route groups need the database; without one, everything is proxied.
+    // Route groups need the database; without one, only `/health`, `/metrics`
+    // and the web app answer.
     if let Some(url) = &url {
         // Backups dump the database boot connected to (review B1).
         octipus_api::cron::set_application_dsn(url.clone());
         let pool = octipus_db::connect(url, &config.database).await?;
-        if cron_owner == CronOwner::Rust {
+        if cron_owner != CronOwner::Off {
             check_cron(&pool).await?;
             cron_pool = Some((pool.clone(), std::sync::Arc::new(env.clone())));
         }
         state = state.with_native(octipus_api::pipeline::Native::new(pool, env));
     } else {
         anyhow::ensure!(
-            cron_owner == CronOwner::Node,
+            cron_owner != CronOwner::Rust,
             "OCTIPUS_CRON_OWNER=rust needs DATABASE_URL"
         );
-        tracing::warn!("DATABASE_URL unset: native route groups are proxied to Node");
+        tracing::warn!("DATABASE_URL unset: route groups are not served");
     }
     let state = Arc::new(state);
     let app = octipus_api::router(Arc::clone(&state));
@@ -370,7 +369,6 @@ async fn serve_on(
         .with_context(|| format!("cannot listen on {}:{}", addr.0, addr.1))?;
     tracing::info!(
         addr = %listener.local_addr()?,
-        upstream = %upstream,
         web_dist = ?web_dist,
         "octipus front listening"
     );
@@ -445,8 +443,7 @@ fn mcp_token_path(env: &Env) -> PathBuf {
         .join("mcp-token")
 }
 
-/// Preflight for the cron topic (`OCTIPUS_CRON_OWNER=rust`, plan item 3d-2),
-/// run before binding. Every action Node's `executeAction` knows runs
+/// Preflight for the cron topic, run before binding. Every action Node's `executeAction` knows runs
 /// natively; refuses only while an enabled schedule hook names an action no
 /// backend knows (Node fails it as `Unknown action type`), so the stored
 /// rows get fixed before the switch.
@@ -463,7 +460,7 @@ async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
             .map(|(id, a)| format!("{id} ({a})"))
             .collect();
         anyhow::bail!(
-            "OCTIPUS_CRON_OWNER=rust: {} enabled schedule hook(s) use an unknown action type: {}. \
+            "cron: {} enabled schedule hook(s) use an unknown action type: {}. \
              Fix or disable these hooks.",
             blocked.len(),
             list.join(", ")
@@ -472,16 +469,13 @@ async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Take the cron topic and the role-heartbeat side of task wakeups (Node's
-/// `OCTIPUS_BACKGROUND_WORKERS=off` stops both there); call only once the
-/// listener is bound. The `tasks:queue` consumer starts with the state
+/// Take the cron topic and the role-heartbeat side of task wakeups; call
+/// only once the listener is bound. The `tasks:queue` consumer starts with the state
 /// ([`start_task_queue`]).
 fn start_cron(
     (pool, env): (sqlx::PgPool, std::sync::Arc<Env>),
 ) -> [tokio::task::JoinHandle<()>; 2] {
-    tracing::warn!(
-        "OCTIPUS_CRON_OWNER=rust: this process runs the schedule hooks and marks role heartbeats for relayed task wakeups; the Node backend must run with OCTIPUS_BACKGROUND_WORKERS=off"
-    );
+    tracing::info!("this process runs the schedule hooks and task-wakeup heartbeats");
     [
         tokio::spawn(octipus_api::task_wakeups::run_listener(pool.clone())),
         tokio::spawn(octipus_api::cron::run_loop(

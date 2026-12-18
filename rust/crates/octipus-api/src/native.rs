@@ -1,8 +1,7 @@
 //! Endpoints served by Rust itself.
 //!
 //! `/health` and `/metrics` are top-level on purpose: they are not part of the
-//! Node contract (`/api/health`, `/api/metrics`), so they never shadow a route
-//! the strangler proxy has to forward.
+//! app contract (`/api/health`, `/api/metrics`).
 
 use std::sync::Arc;
 
@@ -17,18 +16,9 @@ use octipus_core::Secret;
 
 use crate::AppState;
 
-/// Liveness of the front plus reachability of the Node backend. Always 200:
-/// the front itself is up if it answers.
-pub(crate) async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let upstream = match state.upstream.probe_live().await {
-        Ok(()) => "up",
-        Err(failure) => {
-            state.metrics.upstream_error("health_probe");
-            tracing::warn!(%failure, "upstream health probe failed");
-            "down"
-        }
-    };
-    Json(serde_json::json!({ "status": "ok", "upstream": upstream }))
+/// Liveness of the front. Always 200: the front is up if it answers.
+pub(crate) async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "status": "ok" }))
 }
 
 /// The front's `/metrics`: [`exposition`] behind the front's token
@@ -304,7 +294,6 @@ mod tests {
     use axum::Router;
     use axum::body::{Body, to_bytes};
     use axum::extract::Request;
-    use axum::routing::get;
     use octipus_core::Secret;
     use tower::ServiceExt;
 
@@ -323,9 +312,8 @@ mod tests {
         assert!(body.ends_with("# TYPE octipus_channel_messages_total counter\n"));
     }
 
-    fn app(token: Option<&str>, upstream: &str) -> Router {
-        let state =
-            AppState::new(token.map(Secret::new), &upstream.parse().unwrap(), None).unwrap();
+    fn app(token: Option<&str>) -> Router {
+        let state = AppState::new(token.map(Secret::new), None).unwrap();
         router(Arc::new(state))
     }
 
@@ -342,12 +330,6 @@ mod tests {
         let status = res.status();
         let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
-    }
-
-    /// An origin on which nothing listens.
-    async fn dead_origin() -> String {
-        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        format!("http://{}", l.local_addr().unwrap())
     }
 
     /// The layout of Node's `renderMetrics(1, 0)` (prom-client 15.1.3,
@@ -401,7 +383,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_is_404_without_a_configured_token() {
-        let app = app(None, &dead_origin().await);
+        let app = app(None);
         let (status, body) = call(&app, "/metrics", Some("Bearer anything")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body, "metrics disabled (set METRICS_TOKEN to enable)");
@@ -409,7 +391,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_rejects_missing_or_wrong_tokens() {
-        let app = app(Some("s3cret"), &dead_origin().await);
+        let app = app(Some("s3cret"));
         for (uri, auth) in [
             ("/metrics", None),
             ("/metrics", Some("Bearer wrong")),
@@ -432,7 +414,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_accepts_bearer_or_query_token_and_counts_requests() {
-        let app = app(Some("s3cret"), &dead_origin().await);
+        let app = app(Some("s3cret"));
         let (status, _) = call(&app, "/metrics?token=s3cret", None).await;
         assert_eq!(status, StatusCode::OK);
         let (status, body) = call(&app, "/metrics", Some("Bearer s3cret")).await;
@@ -448,28 +430,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn health_reports_upstream_down_and_counts_the_error() {
-        let app = app(Some("t"), &dead_origin().await);
-        let (status, body) = call(&app, "/health", None).await;
+    async fn health_is_ok_without_any_backend_probe() {
+        let (status, body) = call(&app(None), "/health", None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, r#"{"status":"ok","upstream":"down"}"#);
-        let (_, metrics) = call(&app, "/metrics", Some("Bearer t")).await;
-        assert!(
-            metrics.contains(r#"upstream_errors_total{kind="health_probe"} 1"#),
-            "{metrics}"
-        );
-    }
-
-    #[tokio::test]
-    async fn health_reports_upstream_up_when_node_live_probe_succeeds() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let node = Router::new().route("/api/health/live", get(|| async { "ok" }));
-        tokio::spawn(async move { axum::serve(listener, node).await });
-
-        let (status, body) = call(&app(None, &origin), "/health", None).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, r#"{"status":"ok","upstream":"up"}"#);
+        assert_eq!(body, r#"{"status":"ok"}"#);
     }
 
     #[test]
@@ -481,7 +445,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_query_decoding_and_header_precedence_match_node() {
-        let app = app(Some("test token+encoded"), "http://127.0.0.1:1");
+        let app = app(Some("test token+encoded"));
         for (uri, auth, expected) in [
             ("/metrics?token=test+token%2Bencoded", None, StatusCode::OK),
             (
@@ -520,65 +484,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn health_treats_non_success_status_as_down_without_following_redirects() {
-        for upstream_status in [
-            StatusCode::NO_CONTENT,
-            StatusCode::FOUND,
-            StatusCode::SERVICE_UNAVAILABLE,
-        ] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let origin = format!("http://{}/", listener.local_addr().unwrap());
-            let node = Router::new().route(
-                "/api/health/live",
-                get(move || async move { upstream_status }),
-            );
-            let task = tokio::spawn(async move { axum::serve(listener, node).await });
-            let app = app(Some("test-token"), &origin);
-            let (status, body) = call(&app, "/health", None).await;
-            task.abort();
-            let _ = task.await;
-            assert_eq!(status, StatusCode::OK);
-            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
-            assert_eq!(
-                body["upstream"],
-                if upstream_status.is_success() {
-                    "up"
-                } else {
-                    "down"
-                }
-            );
-            let (_, metrics) = call(&app, "/metrics?token=test-token", None).await;
-            assert_eq!(
-                metrics.contains("upstream_errors_total{kind=\"health_probe\"} 1"),
-                !upstream_status.is_success()
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn health_times_out_when_upstream_never_sends_headers() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let node = Router::new().route(
-            "/api/health/live",
-            get(|| async { std::future::pending::<StatusCode>().await }),
-        );
-        let task = tokio::spawn(async move { axum::serve(listener, node).await });
-        let app = app(Some("test-token"), &origin);
-        let result =
-            tokio::time::timeout(Duration::from_secs(15), call(&app, "/health", None)).await;
-        task.abort();
-        let _ = task.await;
-        let (status, body) = result.expect("health probe must have a bounded timeout");
-        assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("\"upstream\":\"down\""), "{body}");
-        let (_, metrics) = call(&app, "/metrics?token=test-token", None).await;
-        assert!(metrics.contains("upstream_errors_total{kind=\"health_probe\"} 1"));
-    }
-
-    #[tokio::test]
     async fn metrics_content_type_status_counters_and_registry_isolation() {
-        let app = app(Some("test-token"), "http://127.0.0.1:1");
+        let app = app(Some("test-token"));
         assert_eq!(
             call(&app, "/metrics", None).await.0,
             StatusCode::UNAUTHORIZED
@@ -596,14 +503,14 @@ mod tests {
         let (_, metrics) = call(&app, "/metrics?token=test-token", None).await;
         assert!(metrics.contains("http_requests_total{route_kind=\"native\",status=\"401\"} 1"));
         assert!(metrics.contains("http_request_duration_seconds_count{route_kind=\"native\"} 2"));
-        let fresh = super::tests::app(Some("test-token"), "http://127.0.0.1:1");
+        let fresh = super::tests::app(Some("test-token"));
         let (_, metrics) = call(&fresh, "/metrics?token=test-token", None).await;
         assert!(!metrics.contains("status=\"401\""));
     }
 
     #[tokio::test]
     async fn metrics_scrape_benchmark() {
-        let app = app(Some("test-token"), "http://127.0.0.1:1");
+        let app = app(Some("test-token"));
         let started = Instant::now();
         for _ in 0..1000 {
             assert_eq!(

@@ -34,7 +34,6 @@ pub mod oauth;
 pub mod pipeline;
 mod plugin_runtime;
 pub mod plugin_ticks;
-mod proxy;
 pub mod reminders;
 pub mod repo_graph;
 mod routes;
@@ -60,7 +59,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::{Method, Uri};
+use axum::http::Method;
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
@@ -116,8 +115,6 @@ impl RouteKind {
 pub enum ApiError {
     #[error("cannot register metrics: {0}")]
     Metrics(#[from] prometheus::Error),
-    #[error("invalid upstream origin {0}: scheme and authority required")]
-    UpstreamOrigin(Uri),
 }
 
 /// Prometheus metrics of the front.
@@ -125,7 +122,6 @@ pub struct Metrics {
     registry: Registry,
     requests: IntCounterVec,
     duration: HistogramVec,
-    upstream_errors: IntCounterVec,
     /// Node's `PROCESS_START`, for `octipus_process_uptime_seconds`.
     started: std::time::Instant,
 }
@@ -149,20 +145,12 @@ impl Metrics {
             ),
             &["route_kind"],
         )?;
-        // `kind`: `health_probe`, `connect` (upstream unreachable), `request`
-        // (upstream failed mid-exchange) or `upgrade` (WebSocket tunnel setup).
-        let upstream_errors = IntCounterVec::new(
-            Opts::new("upstream_errors_total", "Failed calls to the Node backend"),
-            &["kind"],
-        )?;
         registry.register(Box::new(requests.clone()))?;
         registry.register(Box::new(duration.clone()))?;
-        registry.register(Box::new(upstream_errors.clone()))?;
         Ok(Self {
             registry,
             requests,
             duration,
-            upstream_errors,
             started: std::time::Instant::now(),
         })
     }
@@ -170,17 +158,12 @@ impl Metrics {
     fn render(&self) -> Result<String, prometheus::Error> {
         TextEncoder::new().encode_to_string(&self.registry.gather())
     }
-
-    fn upstream_error(&self, kind: &str) {
-        self.upstream_errors.with_label_values(&[kind]).inc();
-    }
 }
 
 /// Shared state of all handlers.
 pub struct AppState {
     metrics: Metrics,
     metrics_token: Option<Secret>,
-    upstream: proxy::Upstream,
     web_dist: Option<PathBuf>,
     native: Option<pipeline::Native>,
     /// The process environment, read where no [`pipeline::Native`] carries it.
@@ -207,20 +190,15 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// `upstream` is the Node origin (`OCTIPUS_UPSTREAM_URL`); `web_dist` the
-    /// built web app, served for non-backend `GET`/`HEAD` when set.
+    /// `web_dist` is the built web app, served for non-backend `GET`/`HEAD`
+    /// when set.
     ///
     /// # Errors
-    /// If metrics cannot be registered or the upstream origin is unusable.
-    pub fn new(
-        metrics_token: Option<Secret>,
-        upstream: &Uri,
-        web_dist: Option<PathBuf>,
-    ) -> Result<Self, ApiError> {
+    /// If metrics cannot be registered.
+    pub fn new(metrics_token: Option<Secret>, web_dist: Option<PathBuf>) -> Result<Self, ApiError> {
         Ok(Self {
             metrics: Metrics::new()?,
             metrics_token,
-            upstream: proxy::Upstream::new(upstream)?,
             web_dist,
             native: None,
             env: octipus_core::config::Env::new(),
@@ -2813,18 +2791,6 @@ async fn track(State(state): State<Arc<AppState>>, req: Request, next: Next) -> 
     res
 }
 
-/// `err` and all its sources, `: `-separated (hyper alone says only "Connect").
-fn error_chain(err: &dyn std::error::Error) -> String {
-    let mut out = err.to_string();
-    let mut source = err.source();
-    while let Some(cause) = source {
-        out.push_str(": ");
-        out.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2867,14 +2833,9 @@ mod tests {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://x@127.0.0.1:1/x")
             .unwrap();
-        let state = Arc::new(
-            AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-                .unwrap()
-                .with_native(pipeline::Native::new(
-                    pool,
-                    octipus_core::config::Env::new(),
-                )),
-        );
+        let state = Arc::new(AppState::new(None, None).unwrap().with_native(
+            pipeline::Native::new(pool, octipus_core::config::Env::new()),
+        ));
         // Builds the agent host the `agents` and `chat` blocks need.
         let _ = router(Arc::clone(&state));
         // The socket's chat frames run through that host's service.
@@ -2909,17 +2870,5 @@ mod tests {
             path,
             "/gateway" | "/ws/browser-bridge" | "/voice" | "/voice/media/{provider}"
         )
-    }
-
-    #[derive(Debug, thiserror::Error)]
-    #[error("outer")]
-    struct Outer(#[source] std::fmt::Error);
-
-    #[test]
-    fn error_chain_includes_sources() {
-        assert_eq!(
-            error_chain(&Outer(std::fmt::Error)),
-            "outer: an error occurred when formatting an argument"
-        );
     }
 }

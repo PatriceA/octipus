@@ -310,7 +310,7 @@ mod tests {
         .unwrap();
         let state = || {
             Arc::new(
-                AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+                AppState::new(None, None)
                     .unwrap()
                     .with_native(Native::new(pool.clone(), Env::new())),
             )

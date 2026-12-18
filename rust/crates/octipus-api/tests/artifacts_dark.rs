@@ -31,7 +31,7 @@ const WS_B: &str = "aaaaaaaa-0000-4000-8000-00000000000b";
 const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
 
 fn app(pool: &PgPool, groups: &[&str]) -> Router {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect())
         .with_native(Native::new(pool.clone(), Env::default()));
@@ -1421,19 +1421,15 @@ async fn handed_over_visibility_change_revokes_rust_viewers() {
     sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('artifacts.tokenSecret', 'conf-test-token-secret-0123456789', 'string', 'artifacts')")
         .execute(&pool).await.unwrap();
     let node = common::Node::start(&url, Some("off"));
-    let state = AppState::new(
-        None,
-        &format!("http://127.0.0.1:{}", node.port).parse().unwrap(),
-        None,
-    )
-    .unwrap()
-    .with_dark_groups(
-        ["artifacts", "a", "__artifacts__"]
-            .iter()
-            .map(|g| (*g).to_owned())
-            .collect(),
-    )
-    .with_native(Native::new(pool.clone(), Env::default()));
+    let state = AppState::new(None, None)
+        .unwrap()
+        .with_dark_groups(
+            ["artifacts", "a", "__artifacts__"]
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+        )
+        .with_native(Native::new(pool.clone(), Env::default()));
     let app = router(Arc::new(state));
     let id = create_board(&app, "handed-public", false).await;
     let (status, body) = call(
@@ -1601,7 +1597,7 @@ async fn handed_over_agent_refresh_run_lands_like_node() {
     .unwrap();
     assert_eq!(patched.rows_affected(), 1, "{}", node.log_text());
     let node_url = format!("http://127.0.0.1:{}", node.port);
-    let state = AppState::new(None, &node_url.parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(
             ["artifacts", "a", "__artifacts__", "agents"]

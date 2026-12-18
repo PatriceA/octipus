@@ -100,12 +100,6 @@ impl Drop for Front {
     }
 }
 
-/// An origin on which nothing listens (Node is not running).
-async fn dead_origin() -> String {
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    format!("http://{}", l.local_addr().unwrap())
-}
-
 async fn front(dark: &[&str], stub: Stub, max_frame_bytes: usize) -> Front {
     configured_front(Some(dark), stub, max_frame_bytes).await
 }
@@ -125,7 +119,7 @@ async fn configured_front(dark: Option<&[&str]>, stub: Stub, max_frame_bytes: us
     gateway.set_pending_snapshot_provider(Arc::new(|_| {
         Box::pin(async { Ok(json!({"requests": [], "approvals": []})) })
     }));
-    let state = AppState::new(None, &dead_origin().await.parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_gateway(Arc::clone(&gateway));
     let state = match dark {

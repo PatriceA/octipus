@@ -224,7 +224,7 @@ async fn dark_task_writes_coexist_with_space_and_room_routes() {
 #[tokio::test]
 async fn dark_spaces_create_atomically_and_hide_rooms_from_nonmembers() {
     let (_pg, pool) = start().await;
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(vec!["spaces".into(), "rooms".into()])
         .with_native(Native::new(pool.clone(), Env::default()));
@@ -283,7 +283,7 @@ async fn dark_spaces_create_atomically_and_hide_rooms_from_nonmembers() {
 #[tokio::test]
 async fn dark_space_budget_reads_stamped_warned_and_paused() {
     let (_pg, pool) = start().await;
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(vec!["spaces".into(), "rooms".into()])
         .with_native(Native::new(pool.clone(), Env::default()));
@@ -436,7 +436,7 @@ fn is_event(kind: &'static str) -> impl Fn(&Value) -> bool {
 async fn dark_room_events_reach_live_sockets_in_node_frame_shapes() {
     let (_pg, pool) = start().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
             .with_native(Native::new(pool.clone(), Env::default())),
@@ -621,7 +621,7 @@ async fn send_frame(ws: &mut Ws, frame: Value) {
 async fn dark_room_frames_answer_like_node_room_handlers() {
     let (_pg, pool) = start().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
             .with_native(Native::new(pool.clone(), Env::default())),
@@ -999,7 +999,7 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
 async fn dark_room_frames_replay_the_node_recorded_socket() {
     let (pg, pool) = start().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
             .with_native(Native::new(pool.clone(), Env::default())),
@@ -1343,7 +1343,7 @@ async fn dark_room_paused_database_cleanup_on_success_and_panic() {
 async fn dark_room_presence_trails_out_of_band_pings_into_the_ping_limit() {
     let (pg, pool) = start().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
             .with_native(Native::new(pool.clone(), Env::default())),
@@ -1460,7 +1460,7 @@ async fn dark_room_pong_overtakes_a_held_unsubscribe() {
     }
     let (pg, pool) = start().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["spaces".into(), "rooms".into(), "gateway".into()])
             .with_native(Native::new(pool.clone(), Env::default())),
@@ -1664,18 +1664,13 @@ struct World {
 
 impl World {
     fn new(pool: PgPool, env: &[(&str, &str)]) -> Self {
-        // Nothing listens on port 1: a delegated request comes back as a proxied 502.
-        Self::with_upstream(pool, env, "http://127.0.0.1:1")
-    }
-
-    fn with_upstream(pool: PgPool, env: &[(&str, &str)], upstream: &str) -> Self {
         let env: Env = env
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         // The Phase 2 front: these tests use writes to the cutover groups
         // (admin quotas, skills reload, notes, tasks) as Node writes.
-        let state = AppState::new(None, &upstream.parse().unwrap(), None)
+        let state = AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env))
             .with_dark_groups(Vec::new());
@@ -1687,7 +1682,7 @@ impl World {
 
     /// The production front: every cutover group (c9764a53) served here.
     fn cutover(pool: PgPool) -> Self {
-        let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        let state = AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), Env::default()));
         Self {
@@ -10051,7 +10046,7 @@ fn dark_world(pool: PgPool, groups: &[&str]) -> (World, Arc<AppState>) {
 
 fn dark_world_env(pool: PgPool, groups: &[&str], env: Env) -> (World, Arc<AppState>) {
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env))
             .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect()),
@@ -13469,25 +13464,13 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)] // Keep the writes and permission checks in one space fixture.
 async fn dark_task_space_note_writes_use_the_native_scope() {
-    use std::sync::Mutex;
     const PLAIN: &str = "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1";
     const LINE: &str = "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2";
     const NOTE: &str = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3";
-    type Seen = Arc<Mutex<Vec<Value>>>;
     let (_pg, pool) = start().await;
-    let seen: Seen = Arc::default();
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let upstream = format!("http://{}", listener.local_addr().unwrap());
-    let unexpected = seen.clone();
-    let node = Router::new().fallback(move |uri: axum::http::Uri| async move {
-        unexpected.lock().unwrap().push(json!(uri.path()));
-        StatusCode::INTERNAL_SERVER_ERROR
-    });
-    let server = tokio::spawn(async move { axum::serve(listener, node).await.unwrap() });
 
     let state = Arc::new(
-        AppState::new(None, &upstream.parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), Env::default()))
             .with_dark_groups(
@@ -13524,7 +13507,6 @@ async fn dark_task_space_note_writes_use_the_native_scope() {
         ("authorization", "Bearer s-viewer"),
         ("x-octipus-workspace", SPACE),
     ];
-    let take = || std::mem::take(&mut *seen.lock().unwrap());
     let links = |task: &'static str| {
         let pool = pool.clone();
         async move {
@@ -13551,7 +13533,6 @@ async fn dark_task_space_note_writes_use_the_native_scope() {
         (s, kind, body["status"].as_str()),
         (StatusCode::OK, None, Some("done"))
     );
-    assert_eq!(take(), Vec::<Value>::new());
     let (note_body, owed): (String, Option<bool>) = sqlx::query_as(
         "SELECT n.body, l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id WHERE n.id = $1::uuid",
     )
@@ -13570,7 +13551,6 @@ async fn dark_task_space_note_writes_use_the_native_scope() {
             .await;
         assert_eq!(s, StatusCode::OK, "{patch}");
     }
-    assert_eq!(take(), Vec::<Value>::new());
 
     // A link that makes a new note: saved here at the next name (a note
     // holds `taken`), with its first revision, and linked. Node is not called.
@@ -13588,7 +13568,6 @@ async fn dark_task_space_note_writes_use_the_native_scope() {
         )
         .await;
     assert_eq!((s, kind), (StatusCode::OK, None), "{body}");
-    assert_eq!(take(), Vec::<Value>::new());
     let made = body["note"]["id"].as_str().unwrap().to_owned();
     let row: Value = serde_json::from_str(
         &sqlx::query_scalar::<_, String>(
@@ -13706,7 +13685,6 @@ async fn dark_task_space_note_writes_use_the_native_scope() {
             .call_json("POST", &format!("/api/tasks/{PLAIN}/notes"), &bob, &input)
             .await;
         assert_eq!((s, kind), (expected, None), "{input}");
-        assert_eq!(take(), Vec::<Value>::new(), "{input}");
         assert_eq!(links(PLAIN).await, before_links);
     }
     // Refused before Node is called: a missing task, a viewer.
@@ -13735,10 +13713,7 @@ async fn dark_task_space_note_writes_use_the_native_scope() {
         (s, body["code"].as_str()),
         (StatusCode::FORBIDDEN, Some("forbidden_role"))
     );
-    assert_eq!(take(), Vec::<Value>::new());
 
-    server.abort();
-    let _ = server.await;
     pool.close().await;
 }
 
@@ -14112,7 +14087,7 @@ async fn pipeline_autonomy_never_answers_in_a_shared_workspace() {
         "INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', '{env}', 'json', 'security')"
     ))
     .await;
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), Env::default()));
     let ctx = json!({ "executionEnvironmentId": "env-1" });

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Upgrade a Node install to the Rust backend (plan §5 Phase 5 gate).
 #
-# 1. Start the compose database alone and run the Node backend of this
-#    checkout against it: it migrates and seeds as on every boot; register a
+# 1. Start the compose database alone and run the frozen Node reference
+#    (conformance/scripts/node-reference.sh) against it: it migrates and seeds as on every boot; register a
 #    user, save a note and write a workspace file through it. Stop Node and
 #    copy its workspace into the compose workspace volume as uid 1000.
 # 2. Snapshot every table (row count and a digest of all rows).
@@ -17,10 +17,10 @@
 #
 #   rust/scripts/upgrade-from-node.sh     exit 0 = upgrade keeps the data
 #
-# Needs the root node_modules (npm ci). OCTIPUS_RUST_IMAGE and
+# Prepares the frozen Node reference. OCTIPUS_RUST_IMAGE and
 # OCTIPUS_SKIP_BUILD as in install-fresh.sh.
 #
-# ponytail: Node runs from this checkout on the host instead of from the Node
+# ponytail: Node runs from the reference worktree on the host instead of from the Node
 # image (Dockerfile, a 4 GB build): both write the same database volume. The
 # workspace Node wrote on the host is copied into the volume as uid 1000, the
 # Node image's `node` user; the other file volumes are not exercised. Use the
@@ -49,14 +49,15 @@ mkdir -p "$work"/{home,data}
 # ~/.octipus/workspace; the same happens here.
 node_ws="$work/home/.octipus/workspace"
 : >"$work/empty.env"
+node_ref="$("$repo/conformance/scripts/node-reference.sh")"
 log "starting Node on $node_api"
 (
-  cd "$repo"
+  cd "$node_ref"
   exec env -i PATH="$PATH" LANG=C.UTF-8 TZ=UTC HOME="$work/home" ENV_FILE="$work/empty.env" \
     NODE_ENV=production LOG_LEVEL=warn STORAGE_MODE=external DATABASE_URL="$db_url" \
     API_HOST=127.0.0.1 API_PORT="$node_port" DATA_DIR="$work/data" \
     MASTER_KEY="$MASTER_KEY" JWT_SECRET="$JWT_SECRET" SESSION_SECRET="$SESSION_SECRET" \
-    setsid "$repo/node_modules/.bin/tsx" --import "$repo/scripts/md-loader.mjs" "$repo/src/index.ts"
+    setsid "$node_ref/node_modules/.bin/tsx" --import "$node_ref/scripts/md-loader.mjs" "$node_ref/src/index.ts"
 ) >"$work/node.log" 2>&1 &
 node_pid=$!
 cleanups+=("kill -TERM -- -$node_pid 2>/dev/null; sleep 1; kill -KILL -- -$node_pid 2>/dev/null")

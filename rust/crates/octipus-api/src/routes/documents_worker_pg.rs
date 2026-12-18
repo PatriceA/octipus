@@ -52,7 +52,7 @@ async fn jobs_finish_and_documents_are_filed_or_failed() {
         .await
         .unwrap();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );
@@ -163,7 +163,7 @@ async fn document_completion_records_model_id_and_provider_metadata() {
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );

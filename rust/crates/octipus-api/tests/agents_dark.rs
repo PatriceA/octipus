@@ -40,7 +40,7 @@ const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
 const SPACE_CHAT: &str = "cccccccc-0000-4000-8000-000000000002";
 
 fn app(pool: &PgPool, groups: &[&str]) -> Router {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect())
         .with_native(Native::new(pool.clone(), Env::default()));

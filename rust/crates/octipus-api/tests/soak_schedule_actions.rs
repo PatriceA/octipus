@@ -89,7 +89,7 @@ async fn users(pool: &PgPool) {
 /// The install the actions run on, bound for the cron tick.
 fn bound_state(pool: &PgPool) -> Arc<AppState> {
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["agents".into(), "chat".into()])
             .with_native(Native::new(

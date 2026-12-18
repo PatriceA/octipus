@@ -305,10 +305,7 @@ fn kill_all(ctx: &Ctx) {
     let exe = ctx.exe.display();
     for pattern in [
         format!("{exe} serve"),
-        format!("node.*{project}/scripts/supervisor.mjs"),
-        format!("node.*{project}/dist/index.js"),
-        format!("node.*{project}/.last-good-build/index.js"),
-        format!("tsx.*{project}/src/index.ts"),
+        // The web UI's preview server (`bin/octi open`), a client.
         format!("node.*{project}/web/serve.mjs"),
     ] {
         let _ = Command::new("pkill")

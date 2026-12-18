@@ -24,7 +24,6 @@ fn command(url: &str, work: &std::path::Path) -> Command {
         .arg("serve")
         .env("NODE_ENV", "test")
         .env("DATABASE_URL", url)
-        .env("OCTIPUS_UPSTREAM_URL", "http://127.0.0.1:1")
         .env("OCTIPUS_CRON_OWNER", "rust")
         .env("API_HOST", "127.0.0.1")
         // The refusal must precede binding; no listener should ever open.

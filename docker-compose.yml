@@ -1,7 +1,9 @@
 services:
   octipus:
+    # The Rust backend image: no Node at runtime (rust/Dockerfile).
     build:
       context: .
+      dockerfile: rust/Dockerfile
       args:
         NEXT_PUBLIC_API_PORT: ${OCTIPUS_API_PORT:-3015}
     container_name: octipus-app
@@ -10,7 +12,8 @@ services:
       - .env.docker
     ports:
       - "${OCTIPUS_API_PORT:-3015}:3005"
-      - "${OCTIPUS_WEB_PORT:-3017}:3007"
+      # The web app is served on the API port; the old web port maps there too.
+      - "${OCTIPUS_WEB_PORT:-3017}:3005"
     environment:
       # Database — hardcoded to Docker service names (overrides .env.docker)
       - DATABASE_URL=postgresql://octipus:${POSTGRES_PASSWORD:-octipus}@octipus-db:5432/octipus
@@ -32,7 +35,7 @@ services:
       # Channels (optional)
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       # Workspace
-      - WORKSPACE_ROOT=/data/workspace
+      - WORKSPACE_PATH=/data/workspace
       - DOCUMENTS_PATH=/data/documents
     volumes:
       - octipus-workspace:/data/workspace

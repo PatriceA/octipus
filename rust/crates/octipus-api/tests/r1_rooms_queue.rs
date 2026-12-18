@@ -89,7 +89,7 @@ async fn room_commands_addressed_posts_and_spaces_edges_stay_native() {
     .unwrap();
     session(&pool, "tok-alice", ALICE).await;
     session(&pool, "tok-bob", BOB).await;
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), Env::default()));
     let app = router(Arc::new(state));

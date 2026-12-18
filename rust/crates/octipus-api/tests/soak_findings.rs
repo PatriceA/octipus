@@ -28,7 +28,7 @@ fn app(pool: &PgPool) -> Router {
         "soak-findings-master-key-0123456789abcdef".to_owned(),
     )]);
     router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["voice".to_owned(), "agents".to_owned()])
             .with_native(Native::new(pool.clone(), env)),

@@ -111,14 +111,12 @@ async fn chunk_b_groups_answer_without_node() {
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool, ADMIN, "chunkb-admin", true).await;
     seed(&pool, MEMBER, "chunkb-member", false).await;
-    let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .unwrap()
-            .with_native(Native::new(
-                pool.clone(),
-                [("OLLAMA_URL".to_owned(), "http://127.0.0.1:1".to_owned())].into(),
-            )),
-    ));
+    let app = router(Arc::new(AppState::new(None, None).unwrap().with_native(
+        Native::new(
+            pool.clone(),
+            [("OLLAMA_URL".to_owned(), "http://127.0.0.1:1".to_owned())].into(),
+        ),
+    )));
     let g = |p: &'static str, t| {
         let app = app.clone();
         async move { call(&app, Method::GET, p, t, None).await }
@@ -518,7 +516,7 @@ async fn chunk_b2_models_answer_without_node() {
     )]
     .into();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     ));
@@ -922,7 +920,7 @@ async fn model_install_and_probes_use_rust_and_scope_jobs() {
     ]
     .into();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     ));

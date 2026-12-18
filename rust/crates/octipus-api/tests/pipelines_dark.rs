@@ -34,7 +34,7 @@ const RUNNING: &str = "cccccccc-0000-4000-8000-000000000002";
 
 fn app(pool: &PgPool) -> Router {
     // The upstream is closed: a request handed to Node answers 502.
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(vec!["pipelines".into()])
         .with_native(Native::new(pool.clone(), Env::default()));

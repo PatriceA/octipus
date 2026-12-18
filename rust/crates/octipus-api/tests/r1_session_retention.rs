@@ -48,17 +48,13 @@ async fn status(pool: &PgPool, id: &str) -> Option<String> {
 }
 
 fn state(pool: &PgPool) -> Arc<AppState> {
-    Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .unwrap()
-            .with_native(Native::new(
-                pool.clone(),
-                HashMap::from([(
-                    "MASTER_KEY".to_owned(),
-                    "test-only-master-key-0123456789abcdef".to_owned(),
-                )]),
-            )),
-    )
+    Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

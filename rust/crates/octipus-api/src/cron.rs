@@ -5,15 +5,12 @@
 //! compare-and-set on `next_run_at` (millisecond precision, as Node compares
 //! the value it read into a JS `Date`): the claim moves `next_run_at` on, or
 //! clears it and disables a one-shot, before anything runs. Only the instance
-//! whose `UPDATE` matches gets the hook, so two consumers, Rust or Node,
-//! never run the same due slot twice.
+//! whose `UPDATE` matches gets the hook, so two consumers never run the same
+//! due slot twice.
 //!
-//! Topic ownership (docs/plans/rust-port-plan.md, items 3d and 3d-2): one
-//! process consumes the cron topic. [`CronOwner`] is the switch
-//! (`OCTIPUS_CRON_OWNER`, default `node`). With `rust`, `octipus serve` runs
-//! [`run_loop`], and the Node backend must run with
-//! `OCTIPUS_BACKGROUND_WORKERS=off`, which stops its whole cron tick (every
-//! sweep, not only the schedule hooks; owners in the plan's proxy table).
+//! [`CronOwner`] (`OCTIPUS_CRON_OWNER`, default `rust`) decides whether
+//! `octipus serve` runs [`run_loop`]; `off` leaves the topic to another
+//! process on the same database.
 //! Claimed hooks are fired by [`crate::schedule_fire`]; each tick also runs
 //! the follow-up sweep ([`crate::reminders`]) and, once a day, the memory
 //! repair ([`octipus_memory::repair`]) and the vector index ensure
@@ -205,23 +202,27 @@ pub async fn claim_due(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<Claimed>, 
 /// Who consumes the cron topic (`OCTIPUS_CRON_OWNER`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CronOwner {
-    /// The Node backend's cron loop (default). Rust runs none.
-    Node,
-    /// This process; Node must run with `OCTIPUS_BACKGROUND_WORKERS=off`.
+    /// Unset: this process when it has a database, else none.
+    Default,
+    /// `rust`: this process; a database is required.
     Rust,
+    /// `off`: another process on the same database.
+    Off,
 }
 
 impl CronOwner {
-    /// `OCTIPUS_CRON_OWNER`: unset or `node`, or `rust`.
+    /// `OCTIPUS_CRON_OWNER`: unset, `rust` or `off`.
     ///
     /// # Errors
-    /// Any other value, so a typo never leaves the topic without an owner.
+    /// Any other value (the retired `node` too), so a typo or a pre-cutover
+    /// setting never leaves the topic without an owner.
     pub fn parse(value: Option<&str>) -> Result<Self, String> {
         match value.map(str::trim) {
-            None | Some("" | "node") => Ok(Self::Node),
+            None | Some("") => Ok(Self::Default),
             Some("rust") => Ok(Self::Rust),
+            Some("off") => Ok(Self::Off),
             Some(other) => Err(format!(
-                "OCTIPUS_CRON_OWNER must be node or rust, not {other:?}"
+                "OCTIPUS_CRON_OWNER must be rust or off, not {other:?}"
             )),
         }
     }
@@ -583,8 +584,7 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::expect_used, clippy::unwrap_used)]
     async fn session_cleanup_without_native_state_is_a_noop() {
-        let state = crate::AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .expect("local test state");
+        let state = crate::AppState::new(None, None).expect("local test state");
         assert!(matches!(
             cleanup_sessions(&state, Utc::now()).await,
             Ok((0, 0))
@@ -614,10 +614,11 @@ mod tests {
 
     #[test]
     fn owner_switch_is_explicit() {
-        assert_eq!(CronOwner::parse(None), Ok(CronOwner::Node));
-        assert_eq!(CronOwner::parse(Some("")), Ok(CronOwner::Node));
-        assert_eq!(CronOwner::parse(Some("node")), Ok(CronOwner::Node));
+        assert_eq!(CronOwner::parse(None), Ok(CronOwner::Default));
+        assert_eq!(CronOwner::parse(Some("")), Ok(CronOwner::Default));
         assert_eq!(CronOwner::parse(Some(" rust ")), Ok(CronOwner::Rust));
+        assert_eq!(CronOwner::parse(Some("off")), Ok(CronOwner::Off));
+        assert!(CronOwner::parse(Some("node")).is_err());
         assert!(CronOwner::parse(Some("Rust")).is_err());
         assert!(CronOwner::parse(Some("on")).is_err());
     }

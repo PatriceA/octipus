@@ -266,8 +266,7 @@ mod tests {
 
         use crate::pipeline::auth::{Credential, User};
 
-        let upstream = "http://127.0.0.1:1".parse()?;
-        let state = std::sync::Arc::new(crate::AppState::new(None, &upstream, None)?);
+        let state = std::sync::Arc::new(crate::AppState::new(None, None)?);
         for (principal, expected) in [
             (Principal::ANONYMOUS, StatusCode::UNAUTHORIZED),
             (

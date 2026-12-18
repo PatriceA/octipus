@@ -44,7 +44,7 @@ const UNKNOWN: &str = "99999999-9999-4999-8999-999999999999";
 fn app(pool: &PgPool, groups: &[&str]) -> (Router, Arc<AppState>) {
     let env: Env = [("MASTER_KEY".to_owned(), MASTER.to_owned())].into();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect())
             .with_native(Native::new(pool.clone(), env)),

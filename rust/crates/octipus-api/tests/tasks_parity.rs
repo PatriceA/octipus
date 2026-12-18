@@ -1628,7 +1628,7 @@ async fn space_test_group(db: &PgPool) -> Arc<dyn ToolGroup> {
         .await
         .unwrap();
     sqlx::raw_sql(SPACE_SEED).execute(db).await.unwrap();
-    let state = AppState::new(None, &"http://127.0.0.1:9".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(db.clone(), Env::default()));
     Arc::new(Tasks::new(db.clone()).with_state(Arc::new(state)))
@@ -1874,7 +1874,7 @@ async fn space_turns_match_node() {
     let got = snapshot(node_answers, rows(&node_db).await);
 
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let state = AppState::new(None, &"http://127.0.0.1:9".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(rust_db.clone(), Env::default()));
     let group: Arc<dyn ToolGroup> =

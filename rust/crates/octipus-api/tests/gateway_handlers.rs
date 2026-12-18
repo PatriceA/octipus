@@ -166,7 +166,7 @@ async fn front(pool: &PgPool, env: &[(&str, &str)]) -> Front {
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["gateway".into()])
             .with_native(Native::new(pool.clone(), env)),

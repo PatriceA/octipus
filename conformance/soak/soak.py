@@ -133,6 +133,11 @@ def measure(db: Db, target: str) -> dict:
                            "format('select count(*) c from public.%I', table_name), false, true, '')))[1]::text::bigint) "
                            "from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")
     m["rows"] = json.loads(rows or "{}")
+    # Key prefixes only (up to the second `:`), never values: attributes kv_store deltas.
+    kv = db.psql(target, "select coalesce(json_object_agg(p, n), '{}') from (select "
+                         "array_to_string((string_to_array(key, ':'))[1:2], ':') p, count(*) n "
+                         "from kv_store group by 1) x")
+    m["kv"] = json.loads(kv or "{}")
     return m
 
 
@@ -185,11 +190,6 @@ def run_backend(kind: str, db: Db, target: str, token: str, minutes: float, out:
     else:
         cwd = REPO
         start = [str(REPO / "rust/target/release/octipus"), "serve"]
-        # Until the cutover removes the proxy, `serve` needs an upstream. Nothing listens there in the
-        # sandbox: a request Rust does not serve itself fails with 502 and counts as an error.
-        env["OCTIPUS_UPSTREAM_URL"] = "http://127.0.0.1:9"
-        # The only backend owns the background topics, as Node does with its workers on.
-        env["OCTIPUS_CRON_OWNER"] = "rust"
     (work / "ops.json").write_text(json.dumps(ops))
     inner = [sys.executable, "-I", str(Path(__file__).resolve()), "inner", "--work", str(work),
              "--token", token, "--minutes", str(minutes), "--", *start]
@@ -379,6 +379,13 @@ def compare(out: Path) -> dict:
         dr = meta["after"]["rust"]["rows"].get(t, 0) - b0
         if dn != dr:
             rows[t] = {"node_delta": dn, "rust_delta": dr}
+    kv = {}
+    kv_before = meta["before"].get("kv", {})
+    for p in sorted(set(meta["after"]["node"].get("kv", {})) | set(meta["after"]["rust"].get("kv", {}))):
+        dn = meta["after"]["node"].get("kv", {}).get(p, 0) - kv_before.get(p, 0)
+        dr = meta["after"]["rust"].get("kv", {}).get(p, 0) - kv_before.get(p, 0)
+        if dn != dr:
+            kv[p] = {"node_delta": dn, "rust_delta": dr}
     completed = all(
         meta["driver_exits"].get(kind) == 0
         and result["driver"].get("alive_at_end") is True
@@ -391,6 +398,7 @@ def compare(out: Path) -> dict:
             "summary": {k: {kk: vv for kk, vv in v.items() if kk != "ops"} for k, v in s.items()},
             "ops_compared": len(set(n_ops) & set(r_ops)), "status_diffs": status_diffs, "rust_only_5xx": rust_5xx,
             "shape_diffs": shape_diffs, "costs": cost, "row_delta_diffs": rows,
+            "kv_prefix_delta_diffs": kv,
             "jobs": {"before": meta["before"]["jobs"], "node": meta["after"]["node"]["jobs"],
                      "rust": meta["after"]["rust"]["jobs"]}}
 
