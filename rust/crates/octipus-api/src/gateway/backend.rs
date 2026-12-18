@@ -196,32 +196,24 @@ impl GatewayBackend for PgBackend {
     ) -> BoxFut<'a, Result<Option<String>, String>> {
         Box::pin(async move {
             let (_, db) = self.native()?;
-            let hint = hint.map(js_trim).filter(|h| !h.is_empty());
-            let (sql, arg) = match hint {
-                None => (
-                    "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND is_default = true LIMIT 1",
-                    None,
-                ),
-                Some(h) if uuid_like(h) => (
-                    "SELECT id::text FROM workspaces WHERE id = $2::uuid AND user_id = $1::uuid LIMIT 1",
-                    Some(h),
-                ),
-                Some(h) => (
-                    "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = $2 LIMIT 1",
-                    Some(h),
-                ),
+            let Some(hint) = hint.map(js_trim).filter(|h| !h.is_empty()) else {
+                // `ensureDefaultWorkspace`: find, promote or create the default.
+                return crate::pipeline::workspace::ensure_personal_default(&db, user_id)
+                    .await
+                    .map(Some)
+                    .map_err(|e| e.to_string());
             };
-            let mut q = sqlx::query_scalar::<_, String>(sql).bind(user_id);
-            if let Some(a) = arg {
-                q = q.bind(a);
-            }
-            let found = q.fetch_optional(&db).await.map_err(|e| e.to_string())?;
-            match (found, arg) {
-                // `ensureDefaultWorkspace` creates a missing default; every
-                // user gets one at registration, so this is a failure here.
-                (None, None) => Err(format!("user {user_id} has no default workspace")),
-                (found, _) => Ok(found),
-            }
+            let sql = if uuid_like(hint) {
+                "SELECT id::text FROM workspaces WHERE id = $2::uuid AND user_id = $1::uuid LIMIT 1"
+            } else {
+                "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = $2 LIMIT 1"
+            };
+            sqlx::query_scalar::<_, String>(sql)
+                .bind(user_id)
+                .bind(hint)
+                .fetch_optional(&db)
+                .await
+                .map_err(|e| e.to_string())
         })
     }
 
