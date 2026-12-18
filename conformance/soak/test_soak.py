@@ -83,6 +83,19 @@ class Verdict(unittest.TestCase):
                 self.assertEqual(result["verdict"], "red")
                 self.assertIn("kv_store", result["unexpected_row_deltas"])
 
+    def test_kv_store_rejects_legacy_report_without_prefix_evidence(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = write_run(Path(t), rows={"kv_store": (3, 1)})
+            path = root / "meta.json"
+            meta = json.loads(path.read_text())
+            del meta["before"]["kv"]
+            path.write_text(json.dumps(meta))
+
+            result = soak.compare(root)
+            self.assertEqual(result["verdict"], "red")
+            self.assertEqual(result["unexpected_row_deltas"]["kv_store"]["kv_unexplained"],
+                             "no key-prefix record")
+
     def test_report_command_fails_when_prefix_counts_do_not_explain_row_difference(self):
         with tempfile.TemporaryDirectory() as t:
             root = write_run(Path(t), rows={"kv_store": (3, 1)}, kv={"health:provider": (1, 0)})
