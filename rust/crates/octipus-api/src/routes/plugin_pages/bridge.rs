@@ -167,6 +167,37 @@ pub(super) async fn call_tool(
         .map_err(|e| CallError::Other(e.to_string()))
 }
 
+/// `callPluginTool` of a schedule (`actingContext({kind: 'schedule',
+/// attended: false})`): authorized as `actor` with nobody to ask, no host
+/// token. `Err`: why it did not run or failed.
+pub(crate) async fn call_unattended(
+    state: &Arc<AppState>,
+    pkg: &str,
+    tool: &str,
+    input: &Value,
+    actor: &str,
+) -> Result<Value, String> {
+    let rt = runtime(state).await.map_err(|f| f.to_string())?;
+    let row = find_row(&rt, pkg)
+        .await
+        .map_err(|f| f.to_string())?
+        .ok_or_else(|| format!("Plugin package {pkg} is not installed"))?;
+    let args = input.as_object().cloned().unwrap_or_default();
+    call_tool(
+        state,
+        &rt,
+        &row,
+        tool,
+        &args,
+        actor,
+        None,
+        HostCallKind::Unattended,
+        None,
+    )
+    .await
+    .map_err(|e| e.message().to_owned())
+}
+
 fn denied_message(m: &str) -> bool {
     let l = m.to_ascii_lowercase();
     l.contains("permission denied") || l.contains("not granted") || l.contains("revoked")

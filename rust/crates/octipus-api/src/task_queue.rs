@@ -12,10 +12,8 @@
 //! Unlike Node, a consumer pops only the types it has a handler for: Node pops
 //! any task and drops one without a handler, while here the task stays queued
 //! for a process that can run it. Ownership (plan item 3d-3): one process
-//! consumes the topic; while Node runs its workers (the default), Rust starts
-//! no consumer. The handlers of Node's task types (`artifact:cleanup`,
-//! `artifact:refresh`, agent refresh) are not ported yet; see the plan's
-//! proxy table.
+//! consumes the topic. [`native_handlers`] holds the handlers of Node's task
+//! types (`artifact:cleanup`, `artifact:refresh`, `artifact:agent-refresh`).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -331,6 +329,63 @@ pub async fn schedule(
         .map_err(|e| e.to_string())?;
     publish(db, "created", &task, Some(payload)).await;
     Ok(id)
+}
+
+/// Boot (`bootstrapArtifactCleanup`, `bootstrapAgentRefreshSchedules`) and
+/// `scheduleArtifactRefresh`, for the process that consumes the topic.
+pub use crate::routes::artifacts::tasks::{
+    CleanupReport, bootstrap as bootstrap_artifact_tasks, run_cleanup as run_artifact_cleanup,
+    schedule_source_refresh,
+};
+
+/// `recordArtifactView`: a view of the artifact now (what the
+/// `artifact:refresh` wake-gate reads; written to `last_viewed_at` at most
+/// hourly).
+pub fn record_artifact_view(db: &PgPool, artifact_id: &str) {
+    crate::routes::artifact_pages::record_view(db, artifact_id);
+}
+
+/// The handlers of Node's `tasks:queue` task types (registered at boot by
+/// `registerArtifactCleanupHandler`, `registerArtifactRefreshHandler`,
+/// `registerAgentRefreshHandler`), for [`Consumer::new`]. The agent refresh
+/// handler returns once the attempt started; the run re-arms its chain.
+#[must_use]
+pub fn native_handlers(state: &Arc<crate::AppState>) -> Handlers {
+    use crate::routes::artifacts::tasks;
+    fn handler<F, Fut>(state: &Arc<crate::AppState>, run: F) -> Handler
+    where
+        F: Fn(Arc<crate::AppState>, Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let state = Arc::clone(state);
+        Arc::new(move |task| {
+            let fut = run(Arc::clone(&state), task);
+            Box::pin(async move { fut.await.map(|()| None) })
+        })
+    }
+    let mut out = Handlers::new();
+    out.insert(
+        tasks::CLEANUP_TASK.into(),
+        handler(
+            state,
+            |s, t| async move { tasks::handle_cleanup(&s, &t).await },
+        ),
+    );
+    out.insert(
+        tasks::REFRESH_TASK.into(),
+        handler(
+            state,
+            |s, t| async move { tasks::handle_refresh(&s, &t).await },
+        ),
+    );
+    out.insert(
+        tasks::AGENT_TASK.into(),
+        handler(state, |s, t| async move {
+            drop(tasks::run_scheduled_attempt(&s, &t).await);
+            Ok(())
+        }),
+    );
+    out
 }
 
 /// One consumer: the handlers it runs and its heartbeat throttle (Node's

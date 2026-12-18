@@ -71,6 +71,8 @@ pub(crate) enum HostCallKind {
     Page,
     Dashboard,
     Native,
+    /// A schedule, an event or a context call: nobody started it, no token.
+    Unattended,
 }
 
 /// The calling context of one tool call (`AgentContext` as `issueHostCallMeta` reads it).
@@ -520,7 +522,11 @@ pub(crate) async fn issue_host_call_meta(
     tool: &str,
     ctx: &HostCallContext<'_>,
 ) -> Result<Option<(Map<String, Value>, HostTokenRelease)>, Failure> {
-    if ctx.user_id.is_empty() || is_plugin_run_session(ctx.session_id) {
+    // Only a call the user started: never a schedule, an event or a context call.
+    if ctx.user_id.is_empty()
+        || ctx.kind == HostCallKind::Unattended
+        || is_plugin_run_session(ctx.session_id)
+    {
         return Ok(None);
     }
     let native = state

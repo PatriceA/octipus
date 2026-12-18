@@ -1054,7 +1054,7 @@ pub(crate) async fn marketplace_listing(
 }
 
 /// `marketplaceFreshness`: keys.json or index accepted more than 7 days ago.
-async fn marketplace_freshness(db: &PgPool, url: &str, now: i64) -> Res<Vec<Value>> {
+pub(super) async fn marketplace_freshness(db: &PgPool, url: &str, now: i64) -> Res<Vec<Value>> {
     let keys: Option<i64> = sqlx::query_scalar(
         "SELECT (extract(epoch FROM generated_at) * 1000)::int8 FROM plugin_marketplace_keys WHERE registry_url = $1",
     )
@@ -1082,7 +1082,7 @@ async fn marketplace_freshness(db: &PgPool, url: &str, now: i64) -> Res<Vec<Valu
 }
 
 /// `notifyStale`: once per stale file and date.
-async fn notify_stale(db: &PgPool, stale: &[Value]) -> Res<()> {
+pub(super) async fn notify_stale(db: &PgPool, stale: &[Value]) -> Res<()> {
     for s in stale {
         let (file, at) = (
             s["file"].as_str().unwrap_or(""),

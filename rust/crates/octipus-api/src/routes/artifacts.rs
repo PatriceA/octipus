@@ -60,6 +60,7 @@ const MIN_INTERVAL: f64 = 60.0;
 const MAX_INTERVAL: f64 = 7.0 * 24.0 * 60.0;
 /// `AGENT_REFRESH_TASK`.
 mod agent_refresh;
+pub(crate) mod tasks;
 
 const AGENT_REFRESH_TASK: &str = "artifact:agent-refresh";
 /// `REFRESH_CLAIM_STALE_MS`, in seconds (`MAX_REFRESH_RUNTIME_MS` + 5 min).
@@ -1589,8 +1590,8 @@ pub(crate) async fn run_agent_refresh(
                 ));
             }
             let refused = |error: &str, code: &str| json!({ "error": error, "code": code });
-            match agent_refresh::start(&state, &a).await? {
-                agent_refresh::Start::Started => Ok(Reply::status(
+            match agent_refresh::start(&state, &a, false).await? {
+                agent_refresh::Start::Started(_) => Ok(Reply::status(
                     StatusCode::ACCEPTED,
                     json!({ "status": "started" }),
                 )),

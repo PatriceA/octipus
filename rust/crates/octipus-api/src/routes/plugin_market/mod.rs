@@ -15,6 +15,7 @@
 pub(crate) mod index;
 #[cfg(test)]
 mod tests_pg;
+pub(crate) mod ticks;
 mod trust;
 
 use std::collections::HashMap;
