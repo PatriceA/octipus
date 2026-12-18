@@ -3,7 +3,7 @@
 ## Before you start
 
 - Git and the Rust toolchain (`cargo`, from [rustup.rs](https://rustup.rs)). The backend is the Rust `octipus` binary; installing, running and updating it needs no Node.js.
-- Linux/macOS/WSL: Bash and curl. Windows: PowerShell, Git for Windows and `curl.exe` (Windows 10 1803 and later). A C/C++ toolchain is needed to compile the backend: Visual Studio Build Tools on Windows.
+- Linux, macOS or WSL2: Bash and curl, plus a C/C++ toolchain to compile the backend. On Windows, Octipus runs inside WSL2 or Docker; the backend does not run natively on Windows.
 - A model: an API key for a hosted provider, or a running Ollama with a downloaded model. Embedded storage (the default) runs a bundled PostgreSQL with pgvector inside the data directory; it needs no Docker, PostgreSQL, Redis or Valkey. The bundle is downloaded once, when the backend is compiled.
 - Vendor CLI subscriptions are another option: install and authenticate the vendor CLI separately, then add its CLI model in Models.
 
@@ -15,17 +15,13 @@ Linux, macOS, or WSL:
 curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash -s -- --quick
 ```
 
-Windows PowerShell:
+Windows: install WSL2 (`wsl --install`), open its Linux shell and run the command above; the web app opens in the Windows browser. Alternatively use Docker (see Docker below). `scripts/install.ps1` only prints these instructions.
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.ps1))) -Quick
-```
+`--quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. Existing embedded installations of the Node backend are converted automatically: the first `octi update`, `octi start` or re-run of the installer imports the PGlite data directory into the bundled Postgres, verifies every table, and keeps the original next to it as `<DATA_DIR>.pglite-backup-<time>`.
 
-`--quick` / `-Quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. On Windows there is no embedded storage (the bundled Postgres is built for Linux x86_64 only): `install.ps1` always uses an external PostgreSQL 18 with pgvector, taken from `OCTIPUS_SETUP_DATABASE_URL` or asked for. Existing embedded installations of the Node backend are converted automatically: the first `octi update`, `octi start` or re-run of the installer imports the PGlite data directory into the bundled Postgres, verifies every table, and keeps the original next to it as `<DATA_DIR>.pglite-backup-<time>`.
+The installer clones `main` into `~/.octipus/app`, or fast-forwards an existing clone, and compiles `octipus` and `octipus-mcp` with `cargo build --release --locked`. The first build takes several minutes. It copies both binaries and the `octi` launcher into `~/.local/bin`, installs the prebuilt web app when `OCTIPUS_WEB_DIST` names one, and runs `octipus setup --non-interactive`. Setup writes `.env` (secrets, storage, host and port), applies the database migrations and system seeds, starts the backend temporarily, creates the administrator and the provider settings, and stops it again. This is a source installation of the current development branch, not a pinned release binary.
 
-The installer clones `main` into `~/.octipus/app` (Windows: `%USERPROFILE%\.octipus\app`), or fast-forwards an existing clone, and compiles `octipus` and `octipus-mcp` with `cargo build --release --locked`. The first build takes several minutes. It copies both binaries and the `octi` launcher into `~/.local/bin` (Windows: `%USERPROFILE%\.octipus\bin`, added to your user PATH), installs the prebuilt web app when `OCTIPUS_WEB_DIST` names one, and runs `octipus setup --non-interactive`. Setup writes `.env` (secrets, storage, host and port), applies the database migrations and system seeds, starts the backend temporarily, creates the administrator and the provider settings, and stops it again. This is a source installation of the current development branch, not a pinned release binary.
-
-The backend serves the web app on its own port from `web/dist`. `OCTIPUS_WEB_DIST` is a built web app as a directory or a `.tar.gz` (Windows also `.zip`) path or URL; its files may sit at the top level or in one `dist/` directory. Without it, and without an existing `web/dist` in the checkout, the backend serves the API only.
+The backend serves the web app on its own port from `web/dist`. `OCTIPUS_WEB_DIST` is a built web app as a directory or a `.tar.gz` path or URL; its files may sit at the top level or in one `dist/` directory. Without it, and without an existing `web/dist` in the checkout, the backend serves the API only.
 
 ```bash
 octi start           # migrations are already applied; starts the backend
@@ -36,7 +32,7 @@ octi logs
 octi stop
 ```
 
-Flags: `--quick`; `--start` starts the backend after setup; `--skip-setup` builds and installs only (on an existing `.env` it applies migrations and seeds); `--non-interactive` never prompts and reads the `OCTIPUS_SETUP_*` variables (see Headless setup); `--desktop` also installs the desktop client's Tauri system libraries. Pass flags after `bash -s --`. Windows equivalents are `-Quick`, `-Start`, `-SkipSetup`, `-NonInteractive` and `-Desktop` (prints the desktop client's prerequisites). Without `--non-interactive`, the installer asks for the administrator account on the terminal unless `OCTIPUS_SETUP_ADMIN_USER` and `OCTIPUS_SETUP_ADMIN_PASS` are set.
+Flags: `--quick`; `--start` starts the backend after setup; `--skip-setup` builds and installs only (on an existing `.env` it applies migrations and seeds); `--non-interactive` never prompts and reads the `OCTIPUS_SETUP_*` variables (see Headless setup); `--desktop` also installs the desktop client's Tauri system libraries. Pass flags after `bash -s --`. Without `--non-interactive`, the installer asks for the administrator account on the terminal unless `OCTIPUS_SETUP_ADMIN_USER` and `OCTIPUS_SETUP_ADMIN_PASS` are set.
 
 The clients are separate and optional. The web app needs only a browser. The terminal clients (`octi tui`, `octi edit`) and the desktop client run on Node.js as clients and are not installed by the installer; the backend never starts or calls them.
 
@@ -71,7 +67,7 @@ Keep these overrides until the parent dependencies support safe versions themsel
 
 ## Updates
 
-`octi update` updates a clean Git-checkout installation from its upstream branch: it fast-forwards, rebuilds `octipus` and `octipus-mcp`, replaces the copies the installer put on PATH, stops a running backend, applies migrations and seeds, and starts the backend again if it was running. `octi update --dry-run` (Windows: `octi update --dry-run` or `scripts\update.ps1 -DryRun`) prints the steps without changing anything. It refuses a checkout with local changes or without an upstream. The scripts are `scripts/update.sh` and `scripts/update.ps1`; neither uses Node.js.
+`octi update` updates a clean Git-checkout installation from its upstream branch: it fast-forwards, rebuilds `octipus` and `octipus-mcp`, replaces the copies the installer put on PATH, stops a running backend, applies migrations and seeds, and starts the backend again if it was running. `octi update --dry-run` prints the steps without changing anything. It refuses a checkout with local changes or without an upstream. The script is `scripts/update.sh`; it uses no Node.js.
 
 Rerunning the installer with `--skip-setup` / `-SkipSetup` is equivalent and also refreshes the web app from `OCTIPUS_WEB_DIST`.
 

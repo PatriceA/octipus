@@ -114,7 +114,7 @@ exit /b 0
 :require_exe
 if defined OCTIPUS_EXE if exist "%OCTIPUS_EXE%" exit /b 0
 echo   %RED%x%NC% The octipus backend binary was not found
-echo     %DIM%Install with scripts\install.ps1, build it (cd rust ^&^& cargo build --release --bin octipus^), or set OCTIPUS_BIN%NC%
+echo     %DIM%The backend runs inside WSL2 or Docker on Windows: see docs\INSTALLATION.md%NC%
 exit /b 1
 
 :check_port

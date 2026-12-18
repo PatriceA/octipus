@@ -31,12 +31,9 @@ the one-command installers follow `main`. See the
 curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash -s -- --quick
 ```
 
-```powershell
-# Windows PowerShell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.ps1))) -Quick
-```
+On Windows, run the command above inside WSL2 (`wsl --install`), or use the Docker setup in [docs/INSTALLATION.md](docs/INSTALLATION.md); the backend does not run natively on Windows.
 
-Quick start uses embedded storage with default paths and ports, asks for an admin account and one model provider, then runs `octi start web` and opens **http://localhost:3007**. Drop `--quick` / `-Quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
+Quick start uses embedded storage with default paths and ports, asks for an admin account and one model provider, then runs `octi start web` and opens **http://localhost:3007**. Drop `--quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
 
 For Docker without host Node/npm, clone this repository and run `bash scripts/install-docker.sh`; keep the checked-in `.env.docker` template available because Compose loads it into the app container. The web UI is **http://localhost:3017**.
 
@@ -144,7 +141,7 @@ cd mcp-server && npm ci && cd ..   # standalone MCP server (not a root workspace
 npm run build
 npm --prefix web run build
 npm run setup        # the single wizard (same as `octi setup`)
-node bin/octi.mjs start web   # backend + web UI (server / browser); works on Windows too
+node bin/octi.mjs start web   # backend + web UI (server / browser)
 # …or `node bin/octi.mjs start` for the backend alone, then `npm run tui` / `node bin/octi.mjs desktop`
 ```
 

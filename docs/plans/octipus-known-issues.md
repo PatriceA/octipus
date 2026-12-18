@@ -849,3 +849,14 @@ Neither recording host has the PostgreSQL client tools, so the scheduled backup 
 **Source** `00-boot` to `58-health-native`, `$.db.capabilities` (digest `8fd2d9533402e326` in the baseline). `48-models-recording`, `$.http[70].response[20].path`.
 
 Before the cutover Node booted the conformance stack, so its own probe wrote the `capabilities` rows and only recordings 48 to 58 showed the Rust row. Since 6ab the Rust boot writes them, so the `mcp` row carries the native `octipus-mcp` path from `00-boot` on. The snapshot sorts rows by content before numbering their ids, so the different path also moves the row and renumbers the ids of the rows after it. With Node's path substituted into the `mcp` row, the Rust rows equal the baseline rows apart from those id labels, and the digest difference is this path alone.
+
+## 89. The backend no longer runs natively on Windows
+
+**Symptom.** The Node backend ran natively on Windows through `bin/octi.cmd` and `scripts/install.ps1`. The Rust backend does not build for Windows: `cargo check --locked --target x86_64-pc-windows-gnu -p octipus-cli -p octipus -p octipus-mcp` (rust:1.96-bookworm with mingw-w64, 2026-12-18) exits 101 at `crates/octipus-models/src/media.rs:257` (`cannot find unix in os`).
+
+**Cause.** About 40 files in `octipus-tools`, `octipus-api` and `octipus-models` use Unix sockets, Unix signals, `libc` errno and signal constants, and Unix file permissions. These cover the shell sandbox, the egress proxy, the CLI agent workers and spill files. The embedded Postgres bundle (D1) is pinned for `x86_64-unknown-linux-gnu` only.
+
+**Decision (user, 18 Dec 2026).** Windows is supported through WSL2 or Docker only. `scripts/install.ps1` and `scripts/update.ps1` stop with exit 1 and print the WSL2 and Docker instructions. `docs/INSTALLATION.md` and `README.md` describe the same. `bin/octi.cmd` stays for the optional Windows clients, and its backend paths point to the same documentation.
+
+**Deliberate deviation.** This is a platform change against Node, not a defect to reproduce. A native Windows port would be a separate plan item.
+
