@@ -8,7 +8,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use octipus_api::pipeline::Native;
@@ -26,6 +26,8 @@ const USER: &str = "55555555-5555-4555-8555-555555555555";
 const TOKEN: &str = "frame-limit-user";
 /// Below the 262 144 default, so the default cannot pass the test.
 const SAVED_LIMIT: usize = 245_760;
+const ENV_LIMIT: usize = 253_952;
+const BENCHMARK_ROUNDS: usize = 8;
 
 async fn seed(pool: &PgPool) {
     sqlx::query("INSERT INTO users (id, username, is_admin) VALUES ($1::uuid, $2, true)")
@@ -88,10 +90,14 @@ async fn until(ws: &mut Ws, ty: &str) -> Value {
     }
 }
 
-/// A ping frame of exactly `len` bytes.
+/// A ping frame of exactly `len` bytes, with fewer characters than bytes.
 fn ping(len: usize) -> Message {
     let base = json!({"type": "ping", "pad": ""}).to_string();
-    let pad = "x".repeat(len - base.len());
+    let padding = len - base.len();
+    let mut pad = "é".repeat(padding / "é".len());
+    if !padding.is_multiple_of("é".len()) {
+        pad.push('x');
+    }
     let frame = json!({"type": "ping", "pad": pad}).to_string();
     assert_eq!(frame.len(), len);
     Message::Text(frame.into())
@@ -101,9 +107,10 @@ fn ping(len: usize) -> Message {
 async fn gateway_enforces_the_saved_max_frame_bytes() {
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool).await;
+    let env = Env::from([("GATEWAY_MAX_FRAME_BYTES".into(), ENV_LIMIT.to_string())]);
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
         .unwrap()
-        .with_native(Native::new(pool.clone(), Env::default()))
+        .with_native(Native::new(pool.clone(), env))
         .with_dark_groups(vec!["gateway".to_owned()]);
     let app = router(Arc::new(state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -128,9 +135,20 @@ async fn gateway_enforces_the_saved_max_frame_bytes() {
     let ok = until(&mut ws, "auth_ok").await;
     assert_eq!(ok["maxFrameBytes"], json!(SAVED_LIMIT), "{ok}");
 
-    // At the limit: answered.
-    ws.send(ping(SAVED_LIMIT)).await.unwrap();
+    ws.send(ping(SAVED_LIMIT - 1)).await.unwrap();
     until(&mut ws, "pong").await;
+
+    // Measure round trips at the limit. Wall-clock time is diagnostic.
+    let at_limit = ping(SAVED_LIMIT);
+    let started = Instant::now();
+    for _ in 0..BENCHMARK_ROUNDS {
+        ws.send(at_limit.clone()).await.unwrap();
+        until(&mut ws, "pong").await;
+    }
+    eprintln!(
+        "{BENCHMARK_ROUNDS} gateway ping/pong round trips at {SAVED_LIMIT} bytes in {:?}",
+        started.elapsed()
+    );
 
     // One byte over: closed with 1009, no pong.
     ws.send(ping(SAVED_LIMIT + 1)).await.unwrap();
@@ -139,6 +157,7 @@ async fn gateway_enforces_the_saved_max_frame_bytes() {
     }
 
     server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
     pool.close().await;
     drop(pg);
 }

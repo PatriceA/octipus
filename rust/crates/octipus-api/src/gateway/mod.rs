@@ -416,6 +416,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gateway_frame_limit_keeps_the_first_resolved_value() {
+        let state = Arc::new(
+            crate::AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap(),
+        );
+        let gateway = Gateway::new(
+            Hub::new(octipus_agent::hub::DEFAULT_MAX_SESSIONS),
+            Arc::new(PgBackend::new(&state)),
+            GatewayConfig {
+                max_frame_bytes: Some(262_144),
+                ..GatewayConfig::default()
+            },
+        );
+
+        assert!(!gateway.max_frame_bytes_fixed());
+        assert_eq!(gateway.max_frame_bytes(), Some(262_144));
+        assert_eq!(gateway.fix_max_frame_bytes(245_760), 245_760);
+        assert!(gateway.max_frame_bytes_fixed());
+        assert_eq!(gateway.fix_max_frame_bytes(196_608), 245_760);
+        assert_eq!(gateway.max_frame_bytes(), Some(245_760));
+    }
+
+    #[test]
     fn user_changes_compare_against_a_mark() {
         let c = UserChanges::default();
         let mark = c.mark();
