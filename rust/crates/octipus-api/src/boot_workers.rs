@@ -580,19 +580,253 @@ async fn deferred_wakeups_loop(state: Arc<AppState>) {
 
 // ── boot ───────────────────────────────────────────────────────────────────
 
-/// The steps Node awaits before its channels and the cron loop: the job
-/// recovery and the stale role-turn leases. `all_leases` is Node's
-/// `storageMode() === 'embedded' || OCTIPUS_SINGLE_PROCESS === '1'`.
-/// Failures are logged, as in Node.
-pub async fn recover(db: &PgPool, all_leases: bool) {
-    match recover_background_jobs(db).await {
-        Ok(0) => {}
-        Ok(interrupted) => {
-            tracing::info!(interrupted, "Background jobs reconciled after restart");
+// ── boot one-shots ─────────────────────────────────────────────────────────
+
+/// `reapOrphans` (task-state-repository): terminal `task_state` rows whose
+/// session was deleted (the table has no FK on purpose). Returns the count.
+///
+/// # Errors
+///
+/// The delete failed.
+pub async fn reap_task_state_orphans(db: &PgPool) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "DELETE FROM task_state WHERE status IN ('done', 'failed', 'cancelled')
+           AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = task_state.session_id)",
+    )
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
+/// `TOKEN_NAME` of `mcp-token-bootstrap.ts`.
+pub const MCP_TOKEN_NAME: &str = "mcp-bootstrap";
+
+/// `ensureMcpBootstrapToken`: the oldest active admin holds a valid,
+/// unscoped, non-expiring `mcp-bootstrap` api token whose plaintext is in
+/// `path` (Node: `~/.octipus/mcp-token`, mode 600). A file naming a live
+/// token of that admin is kept; otherwise the admin's `mcp-bootstrap` rows
+/// are revoked and a fresh token is issued (with Node's
+/// `credential_created` audit row) and written. No admin: nothing.
+/// Returns whether a token was minted.
+///
+/// # Errors
+///
+/// A database or file failure (Node logs it; the boot goes on).
+pub async fn ensure_mcp_bootstrap_token(
+    db: &PgPool,
+    path: &std::path::Path,
+) -> Result<bool, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let admin: Option<(String, String)> = sqlx::query_as(
+        "SELECT id::text, username FROM users WHERE is_admin AND is_active ORDER BY created_at LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(e)?;
+    let Some((admin, username)) = admin else {
+        tracing::warn!(
+            "multi-user is on but no active admin user exists — skipping MCP token bootstrap. Register an admin via the web UI then restart."
+        );
+        return Ok(false);
+    };
+    let on_disk = std::fs::read_to_string(path)
+        .ok()
+        .map(|t| t.trim().to_owned())
+        .filter(|t| octipus_security::tokens::looks_like_api_token(t));
+    if let Some(token) = on_disk {
+        let live: Option<bool> = sqlx::query_scalar(
+            "SELECT revoked_at IS NULL FROM api_tokens WHERE token_hash = $1 AND user_id = $2::uuid LIMIT 1",
+        )
+        .bind(octipus_security::tokens::hash_api_token(&token))
+        .bind(&admin)
+        .fetch_optional(db)
+        .await
+        .map_err(e)?;
+        if live == Some(true) {
+            return Ok(false);
         }
+    }
+    sqlx::query("UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1::uuid AND name = $2")
+        .bind(&admin)
+        .bind(MCP_TOKEN_NAME)
+        .execute(db)
+        .await
+        .map_err(e)?;
+    // `getApiTokenManager().issue`: a remote member never holds a token.
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM users WHERE id = $1::uuid")
+        .bind(&admin)
+        .fetch_optional(db)
+        .await
+        .map_err(e)?;
+    if kind.as_deref() != Some("local") {
+        return Err("Members from other installs cannot hold API tokens here".into());
+    }
+    let plaintext = octipus_security::tokens::generate_api_token().map_err(|e| e.to_string())?;
+    let prefix: String = plaintext
+        .chars()
+        .take(crate::routes::auth_rest::DISPLAY_PREFIX_LEN)
+        .collect();
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, expires_at, metadata)
+         VALUES ($1::uuid, $2, $3, $4, '{}'::text[], NULL, '{\"purpose\":\"mcp-bootstrap\",\"autoIssued\":true}'::jsonb)
+         RETURNING id::text",
+    )
+    .bind(&admin)
+    .bind(MCP_TOKEN_NAME)
+    .bind(octipus_security::tokens::hash_api_token(&plaintext))
+    .bind(&prefix)
+    .fetch_one(db)
+    .await
+    .map_err(e)?;
+    crate::routes::auth_rest::audit(
+        db,
+        &admin,
+        "credential_created",
+        ("api_token", &id),
+        &serde_json::json!({ "name": MCP_TOKEN_NAME, "prefix": prefix }),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    tracing::info!(
+        user_id = admin,
+        token_id = id,
+        name = MCP_TOKEN_NAME,
+        "API token issued"
+    );
+    write_token_file(path, &plaintext).map_err(|e| e.to_string())?;
+    tracing::info!(token_path = %path.display(), admin_username = username, "Minted MCP bootstrap api token. bin/octi will pick it up on next .mcp.json regen.");
+    Ok(true)
+}
+
+fn write_token_file(path: &std::path::Path, token: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, format!("{token}\n"))?;
+    // Best effort, as Node's chmod.
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    Ok(())
+}
+
+/// `detectCapabilitiesForUndetectedRows`: each model row never detected is
+/// asked once (Ollama) or judged by family, and stamped. Returns the rows
+/// that gained a flag.
+async fn detect_model_capabilities(state: &AppState) -> Result<usize, String> {
+    let db = state.db().map_err(|e| e.to_string())?.clone();
+    let ollama = match state.native.as_ref() {
+        Some(n) => n.settings().current().await,
+        None => None,
+    }
+    .and_then(|s| {
+        s.service
+            .get("ollama.url")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    })
+    .or_else(|| state.env().get("OLLAMA_URL").cloned())
+    .filter(|u| !u.is_empty());
+    let client = reqwest::Client::new();
+    octipus_models::registry::ModelRegistry::new(db)
+        .detect_capabilities_for_undetected_rows(|row| {
+            let (client, ollama) = (client.clone(), ollama.clone());
+            async move {
+                octipus_models::detect_inputs(
+                    &client,
+                    &row.provider,
+                    &row.model_id,
+                    row.endpoint.as_deref(),
+                    ollama.as_deref(),
+                )
+                .await
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The DB-affecting one-shots of Node's boot (`src/index.ts`), in its
+/// order, each logged and never stopping the boot: orphaned permission
+/// requests released, stale `running` agents failed, agent events older
+/// than a day deleted, model input capabilities detected (not awaited), the
+/// capability probe persisted, the MCP bootstrap token ensured, background
+/// jobs recovered (before the document worker and the channels), `task_state`
+/// orphans reaped, the embedding-drift warning, and the stale role-turn
+/// leases cleared (before the cron loop can claim). `all_leases` is Node's
+/// `storageMode() === 'embedded' || OCTIPUS_SINGLE_PROCESS === '1'`;
+/// `mcp_token` the token file (`~/.octipus/mcp-token`).
+pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path::Path) {
+    let Ok(db) = state.db().cloned() else {
+        return;
+    };
+    let permissions = match state.gateway_handler() {
+        Some(d) => Arc::clone(d.permissions()),
+        None => octipus_agent::permissions::PermissionManager::new(db.clone()),
+    };
+    if let Err(err) = permissions.release_orphaned_requests().await {
+        tracing::warn!(%err, "Could not release orphaned permission requests");
+    }
+    match octipus_agent::persistence::cleanup_stale_agents(&db).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(
+            stale_count = n,
+            "Cleaned up stale agent records from previous run"
+        ),
+        Err(err) => tracing::error!(%err, "Stale agent cleanup failed"),
+    }
+    // Node: `.catch(() => 0)`.
+    let cutoff = chrono::Utc::now() - chrono::TimeDelta::days(1);
+    let deleted = octipus_agent::persistence::delete_events_older_than(&db, cutoff)
+        .await
+        .unwrap_or(0);
+    if deleted > 0 {
+        tracing::info!(
+            deleted_events = deleted,
+            "Cleaned up old agent events (>1 day)"
+        );
+    }
+    let detecting = Arc::clone(state);
+    tokio::spawn(async move {
+        if let Err(err) = detect_model_capabilities(&detecting).await {
+            tracing::warn!(%err, "Model capability detection failed; rows keep their current flags");
+        }
+    });
+    if let Err(err) = crate::routes::capabilities::probe_all(state).await {
+        tracing::error!(%err, "capability probe failed — rootAgent will fall back to per-spawn probes");
+    }
+    if let Err(err) = ensure_mcp_bootstrap_token(&db, mcp_token).await {
+        tracing::error!(%err, "MCP token bootstrap failed (non-fatal)");
+    }
+    match recover_background_jobs(&db).await {
+        Ok(0) => {}
+        Ok(interrupted) => tracing::info!(interrupted, "Background jobs reconciled after restart"),
         Err(err) => tracing::error!(%err, "Background job recovery failed"),
     }
-    if let Err(err) = crate::cron::heartbeat::clear_stale_role_turn_leases(db, all_leases).await {
+    match reap_task_state_orphans(&db).await {
+        Ok(0) => {}
+        Ok(removed) => tracing::warn!(
+            removed,
+            "task_state orphan reaper removed rows from deleted sessions"
+        ),
+        Err(err) => tracing::error!(%err, "task_state orphan reaper failed (non-fatal)"),
+    }
+    for table in ["embeddings", "memories"] {
+        let distinct: Result<i64, _> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(DISTINCT embedding_version) FROM {table}"
+        )))
+        .fetch_one(&db)
+        .await;
+        match distinct {
+            Ok(n) if n > 1 => tracing::warn!(
+                table,
+                distinct_versions = n,
+                "Embedding-version drift detected: rows of several embedding models are compared"
+            ),
+            Ok(_) => {}
+            Err(err) => tracing::debug!(%err, "embedding drift check skipped (non-fatal)"),
+        }
+    }
+    if let Err(err) = crate::cron::heartbeat::clear_stale_role_turn_leases(&db, all_leases).await {
         tracing::warn!(%err, "Clearing stale role heartbeat leases failed (they lapse on their own)");
     }
 }

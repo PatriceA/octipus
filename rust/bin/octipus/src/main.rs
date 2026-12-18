@@ -334,6 +334,7 @@ async fn serve_on(
     // owns the database by nature (embedded) or by declaration.
     let all_leases =
         scratch.is_some() || env.get("OCTIPUS_SINGLE_PROCESS").map(String::as_str) == Some("1");
+    let mcp_token = mcp_token_path(&env);
     if let Some(scratch) = scratch {
         state = state.with_scratch_dsn(scratch);
     }
@@ -375,11 +376,9 @@ async fn serve_on(
     );
     // Only after the bind succeeded: a failed start must not consume due slots.
     let queue_pool = cron_pool.as_ref().map(|(pool, _)| pool.clone());
-    // Node's boot order: jobs a dead process left `running` are interrupted
-    // before the document worker and the channels start, and stale role-turn
-    // leases go before the cron loop can claim.
-    if let Some((pool, _)) = &cron_pool {
-        octipus_api::boot_workers::recover(pool, all_leases).await;
+    // Node's boot one-shots, before the cron loop, documents and channels.
+    if cron_pool.is_some() {
+        octipus_api::boot_workers::boot(&state, all_leases, &mcp_token).await;
     }
     let cron = cron_pool.map(start_cron);
     let sweep = cron.as_ref().map(|_| {
@@ -436,6 +435,14 @@ async fn serve_on(
     octipus_api::stop_speech_workers().await;
     tracing::info!("shut down");
     Ok(())
+}
+
+/// `~/.octipus/mcp-token` (`ensureMcpBootstrapToken`).
+fn mcp_token_path(env: &Env) -> PathBuf {
+    env.get("HOME")
+        .map_or_else(PathBuf::new, PathBuf::from)
+        .join(".octipus")
+        .join("mcp-token")
 }
 
 /// Preflight for the cron topic (`OCTIPUS_CRON_OWNER=rust`, plan item 3d-2),

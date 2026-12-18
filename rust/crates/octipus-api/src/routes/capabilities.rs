@@ -160,16 +160,15 @@ async fn upsert(db: &PgPool, id: &str, p: &Probe) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-async fn probe_voice(state: &Arc<AppState>, principal: &Principal) -> Probe {
+async fn probe_voice(state: &Arc<AppState>) -> Probe {
     // Reuse the voice route's carrier resolution and health check, including
     // its vault-backed provider selection.
-    match super::voice::telephony_health(State(state.clone()), Extension(principal.clone())).await {
-        Ok(reply) if reply.body()["configured"] == false => Probe {
+    match super::voice::telephony_status(state).await {
+        Ok(health) if health["configured"] == false => Probe {
             reason: Some("No telephony provider configured (voice.telephonyProvider)".into()),
             ..Probe::default()
         },
-        Ok(reply) => {
-            let health = reply.body();
+        Ok(health) => {
             let available = health["healthy"] == true;
             Probe {
                 available,
@@ -185,11 +184,9 @@ async fn probe_voice(state: &Arc<AppState>, principal: &Principal) -> Probe {
     }
 }
 
-/// `probeAll()`: `(rows, available)`.
-async fn probe_all(
-    state: &Arc<AppState>,
-    principal: &Principal,
-) -> Result<(usize, usize), Failure> {
+/// `probeAll()`: `(rows, available)`. Also run once at boot
+/// ([`crate::boot_workers`]).
+pub(crate) async fn probe_all(state: &Arc<AppState>) -> Result<(usize, usize), Failure> {
     let native = native(state)?;
     let mut ids: Vec<&str> = all()
         .iter()
@@ -199,7 +196,7 @@ async fn probe_all(
     let mut up = 0;
     for id in &ids {
         let p = if *id == "voice" {
-            probe_voice(state, principal).await
+            probe_voice(state).await
         } else {
             probe(native, id).await
         };
@@ -428,7 +425,7 @@ pub(crate) async fn probe_route(
     if let Some(r) = denied(&p) {
         return Ok(r);
     }
-    let (count, available) = probe_all(&state, &p).await?;
+    let (count, available) = probe_all(&state).await?;
     Ok(Reply::ok(json!({ "count": count, "available": available })))
 }
 

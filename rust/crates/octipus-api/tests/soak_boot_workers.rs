@@ -9,6 +9,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
 use octipus_api::pipeline::Native;
@@ -356,4 +357,137 @@ async fn deferred_pipelines_wake_and_record_a_failed_wake() {
             .is_empty(),
         "a recorded wake failure waits for inspection"
     );
+}
+
+/// Node's DB-affecting boot one-shots ([`boot_workers::boot`]) in one pass:
+/// orphaned permission requests expired, `running` agents failed as stale,
+/// agent events older than a day deleted, the capability probe persisted,
+/// the MCP bootstrap token minted, running jobs interrupted, terminal
+/// `task_state` rows of deleted sessions reaped, heartbeat leases cleared.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn boot_one_shots_write_nodes_rows() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    exec(
+        &pool,
+        &format!("INSERT INTO users (id, username, is_admin) VALUES ('{USER}', 'boot', true)"),
+    )
+    .await;
+    let st = state(&pool);
+    let session = "99999999-9999-4999-8999-999999999999";
+    let gone = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{session}', '{USER}', 'webchat', 'c');
+             INSERT INTO agents (id, session_id, user_id, status) VALUES
+               ('live', '{session}', '{USER}', 'running'), ('over', '{session}', '{USER}', 'completed');
+             INSERT INTO agent_events (agent_id, session_id, type, created_at) VALUES
+               ('live', '{session}', 'thought', now() - interval '25 hours'),
+               ('live', '{session}', 'thought', now() - interval '1 hour');
+             INSERT INTO permission_requests (user_id, agent_id, skill_id, action, context)
+               VALUES ('{USER}', 'live', 'shell', 'execute', '{{}}'::jsonb);
+             INSERT INTO task_state (session_id, user_id, owner_agent, task_kind, status) VALUES
+               ('{gone}', '{USER}', 'a', 'k', 'done'), ('{gone}', '{USER}', 'a', 'k', 'running'),
+               ('{session}', '{USER}', 'a', 'k', 'done');
+             INSERT INTO background_jobs (kind, status, user_id, title, payload)
+               VALUES ('plugin', 'running', '{USER}', 't', '{{}}'::jsonb);"
+        ),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join(".octipus").join("mcp-token");
+
+    boot_workers::boot(&st, true, &token).await;
+
+    let agents = one(&pool, "SELECT string_agg(id || '|' || status::text || '|' || coalesce(error, ''), ',' ORDER BY id) FROM agents").await;
+    assert_eq!(
+        agents,
+        "live|failed|Stale: backend restarted while agent was running,over|completed|"
+    );
+    let events = one(&pool, "SELECT count(*)::text FROM agent_events").await;
+    assert_eq!(events, "1", "events older than a day go");
+    let request = one(&pool, "SELECT status FROM permission_requests").await;
+    assert_eq!(request, "expired");
+    let tasks = one(
+        &pool,
+        "SELECT string_agg(session_id::text || '|' || status, ',' ORDER BY session_id, status) FROM task_state",
+    )
+    .await;
+    assert_eq!(tasks, format!("{session}|done,{gone}|running"));
+    let job = one(&pool, "SELECT status FROM background_jobs").await;
+    assert_eq!(job, "interrupted");
+    let probed = one(&pool, "SELECT (count(*) > 0)::text FROM capabilities").await;
+    assert_eq!(probed, "true", "probeAll persisted its rows");
+    let minted = one(
+        &pool,
+        "SELECT name || '|' || prefix || '|' || cardinality(scopes) || '|' || (expires_at IS NULL) || '|' || (metadata->>'purpose')
+           FROM api_tokens WHERE revoked_at IS NULL",
+    )
+    .await;
+    let plaintext = std::fs::read_to_string(&token).unwrap();
+    assert_eq!(
+        minted,
+        format!(
+            "mcp-bootstrap|{}|0|true|mcp-bootstrap",
+            &plaintext.trim()[..12]
+        )
+    );
+    let audited = one(
+        &pool,
+        "SELECT count(*)::text FROM audit_log WHERE action = 'credential_created'",
+    )
+    .await;
+    assert_eq!(audited, "1");
+}
+
+/// `ensureMcpBootstrapToken`: a file naming a live token keeps it; a lost
+/// file revokes the admin's `mcp-bootstrap` rows and mints a fresh one; no
+/// active admin, no token.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_bootstrap_token_is_kept_or_rotated_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp-token");
+    user(&pool).await;
+    assert!(
+        !boot_workers::ensure_mcp_bootstrap_token(&pool, &path)
+            .await
+            .unwrap(),
+        "no admin"
+    );
+    exec(
+        &pool,
+        &format!("UPDATE users SET is_admin = true WHERE id = '{USER}'"),
+    )
+    .await;
+    assert!(
+        boot_workers::ensure_mcp_bootstrap_token(&pool, &path)
+            .await
+            .unwrap()
+    );
+    let first = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        !boot_workers::ensure_mcp_bootstrap_token(&pool, &path)
+            .await
+            .unwrap(),
+        "kept"
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        boot_workers::ensure_mcp_bootstrap_token(&pool, &path)
+            .await
+            .unwrap(),
+        "rotated"
+    );
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), first);
+    let rows = one(
+        &pool,
+        "SELECT count(*) FILTER (WHERE revoked_at IS NULL) || '|' || count(*) FROM api_tokens WHERE name = 'mcp-bootstrap'",
+    )
+    .await;
+    assert_eq!(rows, "1|2");
 }
