@@ -2081,6 +2081,11 @@
       "group": "models"
     },
     {
+      "method": "GET",
+      "path": "/api/models/",
+      "group": "models"
+    },
+    {
       "method": "POST",
       "path": "/api/models",
       "group": "models"
