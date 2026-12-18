@@ -832,16 +832,10 @@ async fn turn_workspace(
 ) -> Result<String, String> {
     let e = |e: sqlx::Error| e.to_string();
     let Some(ws) = workspace.filter(|w| !w.is_empty()) else {
-        // ponytail: Node creates a missing default (`ensureDefaultWorkspace`);
-        // every signed-in user has one, made at their first request.
-        return sqlx::query_scalar(
-            "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND is_default = true LIMIT 1",
-        )
-        .bind(user)
-        .fetch_optional(db)
-        .await
-        .map_err(e)?
-        .ok_or_else(|| "No default workspace".to_owned());
+        // `ensureDefaultWorkspace`.
+        return crate::pipeline::workspace::ensure_personal_default(db, user)
+            .await
+            .map_err(e);
     };
     if !super::is_uuid(ws) {
         return Err("Workspace not found".into());
