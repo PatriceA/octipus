@@ -71,11 +71,11 @@ async function runNodeSeeds(): Promise<void> {
     STORAGE_MODE: 'external', SKIP_MIGRATIONS: 'true', LOG_LEVEL: 'error', NODE_ENV: 'test', TZ: 'UTC',
     MASTER_KEY: 'seeds-master-key-0123456789abcdef', JWT_SECRET: 'seeds-jwt-secret-0123456789abcdef', SESSION_SECRET: 'seeds-session-secret-0123456789abcdef',
   });
-  const { initializeDb, closeDb } = await import('../../src/db/postgres.ts');
-  const { seedPresetTemplates } = await import('../../src/db/seed-presets.ts');
-  const { seedSkills } = await import('../../src/db/seed-skills.ts');
-  const { seedSkillTopicAssignments } = await import('../../src/db/seed-skill-topic-assignments.ts');
-  const { seedRoles } = await import('../../src/db/seed-roles.ts');
+  const { initializeDb, closeDb } = await import('../node-reference/src/db/postgres.ts');
+  const { seedPresetTemplates } = await import('../node-reference/src/db/seed-presets.ts');
+  const { seedSkills } = await import('../node-reference/src/db/seed-skills.ts');
+  const { seedSkillTopicAssignments } = await import('../node-reference/src/db/seed-skill-topic-assignments.ts');
+  const { seedRoles } = await import('../node-reference/src/db/seed-roles.ts');
   await initializeDb();
   try {
     await seedPresetTemplates();

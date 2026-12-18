@@ -27,7 +27,7 @@ if (args[0] === 'exec') process.stdout.write('1\\n');
 `, { mode: 0o755 });
     const script = join(root, 'check.mts');
     writeFileSync(script, `import { removeStrayContainers, startDatabase } from ${JSON.stringify(new URL('../src/db.ts', import.meta.url).href)};\n${source}`);
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../node_modules/tsx/dist/cli.mjs', import.meta.url)), '--tsconfig', fileURLToPath(new URL('../../tsconfig.json', import.meta.url)), script], {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../node_modules/tsx/dist/cli.mjs', import.meta.url)), '--tsconfig', fileURLToPath(new URL('../tsconfig.json', import.meta.url)), script], {
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, OCTIPUS_LANE_ID: lane, QA_LOG: log, QA_ROWS: rows, QA_ID: id, QA_FAIL: fail },
       encoding: 'utf8', timeout: 10000,
     });

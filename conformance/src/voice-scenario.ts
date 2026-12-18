@@ -2,9 +2,9 @@
  * Voice record-only contract (4d). Engines and calls remain Node-owned.
  * Install boundaries are tested without downloads, carrier calls or host changes.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import { fixtures } from '../../scripts/e2e/fixtures.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { BOB, BOB_TOKEN, BOB_WS } from './notifications-scenario.ts';
 import { seedSql } from './db.ts';
 

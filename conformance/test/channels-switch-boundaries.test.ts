@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
-import { startDeliveryQueue } from '../../src/channels/delivery-queue.ts';
-import { externalChannelsEnabled } from '../../src/channels/interface.ts';
+import { startDeliveryQueue } from '../node-reference/src/channels/delivery-queue.ts';
+import { externalChannelsEnabled } from '../node-reference/src/channels/interface.ts';
 
 // Node's test runner isolates this file in its own process. Restore the exact
 // inherited value after each case so no case depends on another's environment.

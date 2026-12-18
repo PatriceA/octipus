@@ -13,8 +13,8 @@
  * recording paused and then recorded exactly once: the recording stays
  * identical however many polls a run needed.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { unrecorded } from './recorder.ts';
 import type { Suite } from './scenarios.ts';
 

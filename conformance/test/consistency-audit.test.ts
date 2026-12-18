@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { httpOpsByTag } from '../src/coverage.ts';
+import { NODE_REF } from '../src/node-reference.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 const audit = readFileSync(resolve(root, 'docs/plans/rust-port-consistency.md'), 'utf8');
@@ -91,7 +92,7 @@ test('OAuth account changes that warm-invalidate the Node calendar cache keep th
 });
 
 test('OAuth split names exact contract operations, including the side-effecting GET accounts read', () => {
-  const routes = readFileSync(resolve(root, 'src/api/routes/oauth.ts'), 'utf8');
+  const routes = readFileSync(resolve(NODE_REF, 'src/api/routes/oauth.ts'), 'utf8');
   const auth = rows.find(([tag]) => tag === '`auth`');
   assert.ok(auth);
   const deferred = [

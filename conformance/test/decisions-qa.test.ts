@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import type { DecisionReport } from '../../src/eval/decisions.ts';
+import type { DecisionReport } from '../node-reference/src/eval/decisions.ts';
 import { diffBaselines } from '../src/decisions.ts';
 
 const repo = resolve(import.meta.dirname, '../..');
@@ -40,7 +40,7 @@ function cli(stdout: string, status = 0, backend = 'node') {
     writeFileSync(npm, `#!${process.execPath}\n${[
       `const assert = require('node:assert/strict');`,
       `assert.deepEqual(process.argv.slice(2), ['run', '--silent', 'eval:decisions', '--', '--json']);`,
-      `assert.equal(process.cwd(), ${JSON.stringify(repo)});`,
+      `assert.equal(process.cwd(), ${JSON.stringify(join(repo, 'conformance/node-reference'))});`,
       `assert.equal(process.env.TSX_TSCONFIG_PATH, undefined);`,
       `process.stdout.write(${JSON.stringify(stdout)});`,
       `process.stderr.write('fixture stderr');`,
@@ -49,7 +49,7 @@ function cli(stdout: string, status = 0, backend = 'node') {
     chmodSync(npm, 0o700);
     return spawnSync(process.execPath, ['--import', 'tsx', 'src/decisions.ts'], {
       cwd: join(repo, 'conformance'), encoding: 'utf8', timeout: 15_000,
-      env: { ...process.env, BACKEND: backend, PATH: `${dir}:${process.env.PATH ?? ''}`, TSX_TSCONFIG_PATH: join(repo, 'tsconfig.json') },
+      env: { ...process.env, BACKEND: backend, PATH: `${dir}:${process.env.PATH ?? ''}`, TSX_TSCONFIG_PATH: join(repo, 'conformance/tsconfig.json') },
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

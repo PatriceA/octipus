@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { setImmediate } from 'node:timers/promises';
 import { describe, it, type TestContext } from 'node:test';
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import { fixtures } from '../../scripts/e2e/fixtures.ts';
-import { TestRunner } from '../../scripts/e2e/runner.ts';
-import { testGatewayWS } from '../../scripts/e2e/tests/gateway-ws.ts';
-import { GatewayWSClient, type WsFrame } from '../../scripts/e2e/ws-client.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
+import { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
+import { testGatewayWS } from '../node-reference/scripts/e2e/tests/gateway-ws.ts';
+import { GatewayWSClient, type WsFrame } from '../node-reference/scripts/e2e/ws-client.ts';
 
 const cases = [
   'WS connects and completes auth handshake',

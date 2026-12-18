@@ -16,8 +16,8 @@
  * Runs after notifications-tenancy (its non-admin user and session); last,
  * so its writes change no earlier recording.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { crossGroupSuite } from './cross-group.ts';
 import { BOB_TOKEN } from './notifications-scenario.ts';
 

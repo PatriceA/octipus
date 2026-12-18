@@ -12,10 +12,15 @@ function fixture() {
   const repo = join(root, 'checkout with spaces');
   const bin = join(root, 'bin');
   mkdirSync(join(repo, 'conformance/scripts'), { recursive: true });
-  mkdirSync(join(repo, 'mcp-server'));
   mkdirSync(bin);
   copyFileSync(new URL('../scripts/lane-setup.sh', import.meta.url), join(repo, 'conformance/scripts/lane-setup.sh'));
   const log = join(root, 'npm.jsonl');
+  // The Node reference has its own test (node-reference.test.ts); here only its call and exit status matter.
+  writeFileSync(join(repo, 'conformance/scripts/node-reference.sh'), [
+    `printf '%s\\n' '{"pkg":"node-reference","args":[]}' >> "$QA_LOG"`,
+    `[[ "$QA_FAIL" != node-reference: ]] || exit 37`,
+    'echo /reference',
+  ].join('\n'));
   writeFileSync(join(bin, 'npm'), `#!${process.execPath}
 const fs = require('node:fs');
 const path = require('node:path');
@@ -51,19 +56,17 @@ if (fail) process.exit(37);
 }
 
 describe('lane setup helper', () => {
-  it('prepares an empty checkout from another cwd, then performs no npm work on repeat', () => {
+  it('prepares an empty checkout from another cwd, then only refreshes the Node reference on repeat', () => {
     const f = fixture();
     try {
       assert.equal(f.run().status, 0);
       assert.deepEqual(f.calls(), [
         { pkg: 'root', args: ['ci'] },
         { pkg: 'conformance', args: ['ci', '--ignore-scripts'] },
-        { pkg: 'mcp-server', args: ['ci', '--ignore-scripts'] },
-        { pkg: 'mcp-server', args: ['run', 'build'] },
+        { pkg: 'node-reference', args: [] },
       ]);
-      assert.equal(readFileSync(join(f.repo, 'mcp-server/dist/index.js'), 'utf8'), 'built');
       assert.equal(f.run().status, 0);
-      assert.equal(f.calls().length, 4);
+      assert.deepEqual(f.calls().slice(3), [{ pkg: 'node-reference', args: [] }]);
     } finally { f.close(); }
   });
 
@@ -103,38 +106,7 @@ describe('lane setup helper', () => {
     } finally { f.close(); }
   });
 
-  it('rebuilds missing MCP dist without reinstalling completed dependencies', () => {
-    const f = fixture();
-    try {
-      for (const pkg of ['', 'conformance', 'mcp-server']) {
-        mkdirSync(join(f.repo, pkg, 'node_modules'));
-        writeFileSync(join(f.repo, pkg, 'node_modules/.package-lock.json'), '{}');
-      }
-      assert.equal(f.run().status, 0);
-      assert.deepEqual(f.calls(), [{ pkg: 'mcp-server', args: ['run', 'build'] }]);
-      assert.equal(f.run().status, 0);
-      assert.equal(f.calls().length, 1);
-    } finally { f.close(); }
-  });
-
-  it('rebuilds a dist from before completion markers, clearing stale files first', () => {
-    const f = fixture();
-    try {
-      for (const pkg of ['', 'conformance', 'mcp-server']) {
-        mkdirSync(join(f.repo, pkg, 'node_modules'), { recursive: true });
-        writeFileSync(join(f.repo, pkg, 'node_modules/.package-lock.json'), '{}');
-      }
-      mkdirSync(join(f.repo, 'mcp-server/dist'));
-      writeFileSync(join(f.repo, 'mcp-server/dist/index.js'), 'partial');
-      writeFileSync(join(f.repo, 'mcp-server/dist/stale.js'), 'stale');
-      assert.equal(f.run().status, 0);
-      assert.deepEqual(f.calls(), [{ pkg: 'mcp-server', args: ['run', 'build'] }]);
-      assert.equal(existsSync(join(f.repo, 'mcp-server/dist/stale.js')), false);
-      assert.ok(existsSync(join(f.repo, 'mcp-server/dist/.lane-setup-complete')));
-    } finally { f.close(); }
-  });
-
-  for (const failure of ['root:ci', 'conformance:ci --ignore-scripts', 'mcp-server:ci --ignore-scripts', 'mcp-server:run build']) {
+  for (const failure of ['root:ci', 'conformance:ci --ignore-scripts', 'node-reference:']) {
     it(`propagates ${failure} failure and retries missing output on the next invocation`, () => {
       const f = fixture();
       try {
@@ -148,8 +120,7 @@ describe('lane setup helper', () => {
         // The partial output of the failed step was redone, not taken as complete.
         const redone = f.calls().slice(f.calls().findIndex(({ pkg, args }) => `${pkg}:${args.join(' ')}` === failure) + 1);
         assert.ok(redone.some(({ pkg, args }) => `${pkg}:${args.join(' ')}` === failure), JSON.stringify(redone));
-        for (const pkg of ['', 'conformance', 'mcp-server']) assert.ok(existsSync(join(f.repo, pkg, 'node_modules/.package-lock.json')));
-        assert.equal(readFileSync(join(f.repo, 'mcp-server/dist/index.js'), 'utf8'), 'built');
+        for (const pkg of ['', 'conformance']) assert.ok(existsSync(join(f.repo, pkg, 'node_modules/.package-lock.json')));
         assert.ok(lstatSync(shared).isDirectory());
       } finally { f.close(); }
     });
