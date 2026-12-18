@@ -33,9 +33,9 @@ thiserror.workspace = true
 # Refused starts and unenforced network are logged (the registry, the package runtime).
 tracing.workspace = true
 tokio = { workspace = true, features = ["process"] }
-wasmtime = { version = "48.0.11", default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std"] }
-wasmtime-wasi = { version = "48.0.11", default-features = false, features = ["p2"] }
-wasmtime-wasi-http = { version = "48.0.11", default-features = false, features = ["p2", "default-send-request"] }
+wasmtime = { version = "48.0.12", default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std"] }
+wasmtime-wasi = { version = "48.0.12", default-features = false, features = ["p2"] }
+wasmtime-wasi-http = { version = "48.0.12", default-features = false, features = ["p2", "default-send-request"] }
 http.workspace = true
 http-body-util.workspace = true
 # Declared hosts of a wasm plugin are connected to by their vetted address.
