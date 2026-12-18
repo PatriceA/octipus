@@ -1001,10 +1001,7 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         prompt.add(
             role_tier,
             "delegation-mechanics",
-            &format!(
-                "\n\n{}",
-                include_str!("../../../../../src/core/agent/delegation-prompt.md")
-            ),
+            &format!("\n\n{}", include_str!("../../prompts/delegation-prompt.md")),
             false,
         );
     }

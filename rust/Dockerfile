@@ -28,9 +28,8 @@ RUN cd web && npm ci --include=dev && npm run build
 # ---- Backend (Rust) ----
 FROM rust:1.96-bookworm AS build
 WORKDIR /src
-# The crates include files from contract/ and src/core/agent/ at compile time.
+# The crates include files from contract/ at compile time.
 COPY contract/ contract/
-COPY src/ src/
 # The workspace only: edits to rust/scripts or rust/docker keep this layer.
 COPY rust/Cargo.toml rust/Cargo.lock rust/
 COPY rust/crates/ rust/crates/
