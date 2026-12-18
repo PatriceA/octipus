@@ -1,13 +1,17 @@
 //! `octipus import-pglite`: the one-time upgrade of a Node embedded-mode
 //! `DATA_DIR` (a PGlite cluster) to the bundled Postgres (decision D1).
 //!
-//! PGlite stores a wasm32 cluster that no native server can open, so the data
-//! moves by dump and restore:
+//! PGlite is Postgres 18 compiled to wasm32. Its cluster has the on-disk
+//! layout of a native one with a single difference: 8-byte types (`int8`,
+//! `float8`, `timestamptz`, ...) are passed by reference, as on any 32-bit
+//! build, and the catalogs say so. The bundled native server opens a scratch
+//! copy once that is corrected; nothing of the Node install is needed:
 //! 1. `DATA_DIR` is renamed to `DATA_DIR.pglite-backup-<unix time>`, untouched
-//!    from then on; the dump reads a scratch copy of it.
-//! 2. `pglite_bridge.mjs` opens the copy with the PGlite of the Node install
-//!    being upgraded and serves it on a loopback port, to clients presenting
-//!    a per-run password only; the bundled `pg_dump` dumps it from there.
+//!    from then on; everything below works on a scratch copy of it.
+//! 2. The copy is made native ([`make_native`]): `pg_control` says
+//!    "by value"; in single-user mode `pg_type`, `pg_attribute` and the
+//!    `Const` nodes of stored expressions follow. The bundled `postgres` then
+//!    serves it on a private Unix socket and the bundled `pg_dump` dumps it.
 //! 3. A fresh embedded cluster starts in `DATA_DIR`; `pg_restore` loads the
 //!    dump as the `octipus` role, so it owns the objects as after migrations.
 //! 4. Every table's row count and content digest must match the source.
@@ -15,21 +19,17 @@
 //! Any failure removes the new `DATA_DIR` and renames the backup back.
 
 use std::fmt::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::Context;
-use tokio::io::AsyncBufReadExt as _;
 use tokio::process::{Child, Command};
 
 use octipus_core::Secret;
 
 use crate::embedded::{self, APP_ROLE, Conn, Embedded};
-
-const BRIDGE: &str = include_str!("pglite_bridge.mjs");
-/// Environment variable carrying the bridge's per-run password.
-const BRIDGE_PASSWORD_ENV: &str = "OCTIPUS_PGLITE_BRIDGE_PASSWORD";
 
 /// Tables of non-system schemas, schema-qualified and quoted.
 const TABLES_SQL: &str = "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c \
@@ -37,20 +37,15 @@ const TABLES_SQL: &str = "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_c
     AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' \
     ORDER BY 1";
 
-/// Where the Node side of the upgrade comes from.
-pub struct NodeSource {
-    /// The `node` executable.
-    pub node: PathBuf,
-    /// The old install whose `node_modules` holds `@electric-sql/pglite`.
-    pub install: PathBuf,
-}
+/// The database PGlite keeps everything in, and its bootstrap superuser.
+const PGLITE_DB: &str = "postgres";
 
 /// Convert the PGlite cluster in `data_dir`; returns the backup's path.
 ///
 /// # Errors
 /// When `data_dir` is no PGlite cluster or any step fails; `data_dir` is then
 /// as before.
-pub async fn run(data_dir: &Path, port: u16, node: &NodeSource) -> anyhow::Result<PathBuf> {
+pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         embedded::is_pglite(data_dir),
         "DATA_DIR {} holds no PGlite database (no PG_VERSION file)",
@@ -65,7 +60,7 @@ pub async fn run(data_dir: &Path, port: u16, node: &NodeSource) -> anyhow::Resul
     let backup = parent.join(name);
     std::fs::rename(data_dir, &backup)
         .with_context(|| format!("cannot move {} aside", data_dir.display()))?;
-    let result = convert(&backup, data_dir, port, node).await;
+    let result = convert(&backup, data_dir, port).await;
     if let Err(err) = result {
         let restored = std::fs::remove_dir_all(data_dir)
             .or_else(|e| if data_dir.exists() { Err(e) } else { Ok(()) })
@@ -81,12 +76,7 @@ pub async fn run(data_dir: &Path, port: u16, node: &NodeSource) -> anyhow::Resul
     Ok(backup)
 }
 
-async fn convert(
-    backup: &Path,
-    data_dir: &Path,
-    port: u16,
-    node: &NodeSource,
-) -> anyhow::Result<()> {
+async fn convert(backup: &Path, data_dir: &Path, port: u16) -> anyhow::Result<()> {
     let parent = data_dir.parent().unwrap_or(Path::new("."));
     let scratch = tempfile::Builder::new()
         .prefix(".octipus-pglite-import-")
@@ -96,9 +86,9 @@ async fn convert(
     copy_dir(backup, &copy)?;
     let db = embedded::start(data_dir, port).await?;
     let result = async {
-        let mut bridge = Bridge::start(node, &copy).await?;
-        let dumped = dump(&db, &bridge, scratch.path()).await;
-        bridge.stop().await;
+        let mut source = Source::start(&db.bin_dir(), &copy, scratch.path()).await?;
+        let dumped = dump(&db, &source, scratch.path()).await;
+        source.stop().await;
         let (dump_file, source) = dumped?;
         restore(&db, &dump_file, scratch.path()).await?;
         let target = digests(&db.bin_dir(), &db.admin_conn()).await?;
@@ -117,10 +107,10 @@ async fn convert(
     stopped
 }
 
-/// `pg_dump` of the bridge plus the source's table digests.
-async fn dump(db: &Embedded, bridge: &Bridge, dir: &Path) -> anyhow::Result<(PathBuf, String)> {
+/// `pg_dump` of the PGlite copy plus the source's table digests.
+async fn dump(db: &Embedded, source: &Source, dir: &Path) -> anyhow::Result<(PathBuf, String)> {
     let file = dir.join("pglite.dump");
-    let conn = bridge.conn();
+    let conn = source.conn();
     let out = pg(&db.bin_dir(), "pg_dump", &conn)
         .args(["--format=custom", "--no-owner", "--no-privileges", "--file"])
         .arg(&file)
@@ -280,63 +270,243 @@ fn check(what: &str, out: &std::process::Output) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The Node process serving the PGlite copy. Any local user can reach a
-/// loopback port, so the bridge asks for `password`, random per run and handed
-/// over in its environment.
-struct Bridge {
-    child: Child,
-    port: u16,
-    password: Secret,
+/// `pg_control` of Postgres 18 (`pg_control_version` 1800): where
+/// `float8ByVal` and the CRC-32C over everything before it sit.
+const CONTROL_VERSION: u32 = 1800;
+const FLOAT8_BYVAL_AT: usize = 248;
+const CRC_AT: usize = 292;
+
+/// CRC-32C (Castagnoli), as `pg_control` carries it.
+fn crc32c(bytes: &[u8]) -> u32 {
+    // ponytail: bitwise, 300 bytes once per import; table-driven if it ever runs hot.
+    !bytes.iter().fold(!0_u32, |crc, b| {
+        (0..8).fold(crc ^ u32::from(*b), |c, _| {
+            (c >> 1) ^ (0x82F6_3B78 & (c & 1).wrapping_neg())
+        })
+    })
 }
 
-impl Bridge {
-    async fn start(node: &NodeSource, dir: &Path) -> anyhow::Result<Self> {
-        let password = Secret::new(uuid::Uuid::new_v4().simple().to_string());
-        let mut child = Command::new(&node.node)
-            .args(["--input-type=module", "-e", BRIDGE, "--"])
+/// Mark a wasm32 `pg_control` as written by a 64-bit server; false when it
+/// already was one (nothing else to correct then).
+fn patch_control(control: &mut [u8]) -> anyhow::Result<bool> {
+    let u32_at = |c: &[u8], at: usize| u32::from_le_bytes([c[at], c[at + 1], c[at + 2], c[at + 3]]);
+    anyhow::ensure!(control.len() >= CRC_AT + 4, "pg_control is truncated");
+    let version = u32_at(control, 8);
+    anyhow::ensure!(
+        version == CONTROL_VERSION,
+        "pg_control version {version} is not Postgres 18's ({CONTROL_VERSION}); this PGlite is not the one Octipus shipped"
+    );
+    anyhow::ensure!(
+        u32_at(control, CRC_AT) == crc32c(&control[..CRC_AT]),
+        "pg_control checksum mismatch"
+    );
+    match control[FLOAT8_BYVAL_AT] {
+        1 => return Ok(false),
+        0 => {}
+        other => anyhow::bail!("unexpected float8ByVal {other} in pg_control"),
+    }
+    control[FLOAT8_BYVAL_AT] = 1;
+    let crc = crc32c(&control[..CRC_AT]);
+    control[CRC_AT..CRC_AT + 4].copy_from_slice(&crc.to_le_bytes());
+    Ok(true)
+}
+
+/// Oids of the built-in types a 64-bit server passes by value and PGlite by
+/// reference: the bundled server's own bootstrap catalog marks them
+/// `FLOAT8PASSBYVAL`.
+fn byval_types(bki: &str) -> anyhow::Result<Vec<u32>> {
+    let oids: Vec<u32> = bki
+        .lines()
+        .filter(|l| l.contains(" FLOAT8PASSBYVAL "))
+        .filter_map(|l| l.strip_prefix("insert ( ")?.split(' ').next()?.parse().ok())
+        .collect();
+    anyhow::ensure!(
+        !oids.is_empty(),
+        "postgres.bki lists no FLOAT8PASSBYVAL type"
+    );
+    Ok(oids)
+}
+
+/// Single-user SQL (one statement per line) correcting the catalogs of a
+/// PGlite database for a 64-bit server:
+/// - `pg_type.typbyval` / `pg_attribute.attbyval` of the 8-byte types and
+///   domains over them;
+/// - every `pg_node_tree` (defaults, views, policies, checks, index
+///   expressions, ...): a `Const` of those types becomes by-value, and a
+///   by-value `Const` (written with a 4-byte `Datum`) gets the 4 high bytes a
+///   64-bit `Datum` has. The temporary text-to-`pg_node_tree` cast is dropped
+///   again, so the dump does not carry it.
+fn catalog_fix_sql(types: &[u32]) -> String {
+    let list = types
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    [
+        "BEGIN;".to_owned(),
+        format!(
+            "CREATE TEMP TABLE octipus_byval AS WITH RECURSIVE t(oid) AS (SELECT oid FROM pg_type WHERE oid IN ({list}) \
+             UNION SELECT d.oid FROM pg_type d JOIN t ON d.typbasetype = t.oid) SELECT oid FROM t;"
+        ),
+        "UPDATE pg_type SET typbyval = true WHERE oid IN (SELECT oid FROM octipus_byval);".to_owned(),
+        "UPDATE pg_attribute SET attbyval = true WHERE atttypid IN (SELECT oid FROM octipus_byval);".to_owned(),
+        "CREATE CAST (text AS pg_node_tree) WITHOUT FUNCTION;".to_owned(),
+        r"DO $$ DECLARE r record; types text; BEGIN SELECT string_agg(oid::text, '|') INTO types FROM octipus_byval; FOR r IN SELECT a.attrelid::regclass AS rel, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE a.atttypid = 'pg_node_tree'::regtype AND c.relkind = 'r' AND c.relnamespace = 'pg_catalog'::regnamespace AND NOT a.attisdropped LOOP EXECUTE format('UPDATE %s SET %I = regexp_replace(regexp_replace(%I::text, %L, %L, %L), %L, %L, %L)::pg_node_tree WHERE %I IS NOT NULL', r.rel, r.attname, r.attname, '(\{CONST :consttype (?:' || types || ') :consttypmod -?\d+ :constcollid \d+ :constlen 8 :constbyval )false', '\1true', 'g', '(:constbyval true :constisnull false :location -?\d+ :constvalue \d+ \[(?: -?\d+){4}) \]', '\1 0 0 0 0 ]', 'g', r.attname); END LOOP; END $$;".to_owned(),
+        "DROP CAST (text AS pg_node_tree);".to_owned(),
+        "COMMIT;".to_owned(),
+    ]
+    .join("\n")
+        + "\n"
+}
+
+/// Turn the scratch copy `dir` of a PGlite cluster into one the bundled
+/// 64-bit server opens. Only the copy changes.
+async fn make_native(bin: &Path, dir: &Path) -> anyhow::Result<()> {
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    // PGlite's settings, lock file and relation cache are not the native
+    // server's: the copy runs with defaults, local trust (socket only, in a
+    // private directory) and a rebuilt cache.
+    for stale in ["postmaster.pid", "postmaster.opts", "postgresql.auto.conf"] {
+        match std::fs::remove_file(dir.join(stale)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    std::fs::write(dir.join("postgresql.conf"), "")?;
+    std::fs::write(dir.join("pg_hba.conf"), "local all all trust\n")?;
+    remove_relcache_init(dir)?;
+    let control_file = dir.join("global/pg_control");
+    let mut control = std::fs::read(&control_file)
+        .with_context(|| format!("cannot read {}", control_file.display()))?;
+    if !patch_control(&mut control)? {
+        return Ok(());
+    }
+    std::fs::write(&control_file, &control)?;
+    let bki = bin.parent().unwrap_or(bin).join("share/postgres.bki");
+    let bki =
+        std::fs::read_to_string(&bki).with_context(|| format!("cannot read {}", bki.display()))?;
+    let sql = catalog_fix_sql(&byval_types(&bki)?);
+    let mut child = Command::new(bin.join("postgres"))
+        .arg("--single")
+        .arg("-D")
+        .arg(dir)
+        .args(["-c", "exit_on_error=on", "-c", "autovacuum=off", PGLITE_DB])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("cannot run postgres --single")?;
+    let mut stdin = child.stdin.take().context("no postgres stdin")?;
+    tokio::io::AsyncWriteExt::write_all(&mut stdin, sql.as_bytes()).await?;
+    drop(stdin);
+    let out = child.wait_with_output().await?;
+    check("postgres --single (catalog correction)", &out)?;
+    remove_relcache_init(dir)
+}
+
+/// `pg_internal.init` files cache catalog rows; the server rebuilds them.
+fn remove_relcache_init(dir: &Path) -> anyhow::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            remove_relcache_init(&path)?;
+        } else if path.file_name().is_some_and(|n| n == "pg_internal.init") {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// The bundled server running the corrected PGlite copy. It listens on a Unix
+/// socket in a private (0700) directory only: no TCP port, no other user.
+struct Source {
+    child: Child,
+    bin: PathBuf,
+    dir: PathBuf,
+    socket: tempfile::TempDir,
+}
+
+impl Source {
+    async fn start(bin: &Path, dir: &Path, scratch: &Path) -> anyhow::Result<Self> {
+        make_native(bin, dir).await?;
+        // Socket paths are limited to ~100 bytes: a short directory of its own.
+        let socket = tempfile::Builder::new()
+            .prefix("octipus-pglite-")
+            .tempdir()
+            .context("cannot create the socket directory")?;
+        let sock = socket.path().to_string_lossy();
+        anyhow::ensure!(
+            !sock.contains(['"', ',', '\'', '\\']),
+            "unusable temporary directory {sock}"
+        );
+        let log = scratch.join("source.log");
+        let child = Command::new(bin.join("postgres"))
+            .arg("-D")
             .arg(dir)
-            .env(BRIDGE_PASSWORD_ENV, password.expose())
-            .current_dir(&node.install)
+            .args(["-c", "listen_addresses=", "-c", "autovacuum=off", "-c"])
+            .arg(format!("unix_socket_directories=\"{sock}\""))
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log)?)
             .kill_on_drop(true)
             .spawn()
-            .with_context(|| format!("cannot run {}", node.node.display()))?;
-        let stdout = child.stdout.take().context("no bridge stdout")?;
-        let mut lines = tokio::io::BufReader::new(stdout).lines();
-        let first = tokio::time::timeout(Duration::from_mins(2), lines.next_line())
-            .await
-            .context("the PGlite bridge did not start within 2 minutes")??;
-        let port = first
-            .as_deref()
-            .and_then(|l| l.strip_prefix("PORT "))
-            .and_then(|p| p.trim().parse().ok())
-            .with_context(|| {
-                format!(
-                    "the PGlite bridge did not start (is {} an Octipus Node install with node_modules?)",
-                    node.install.display()
-                )
-            })?;
-        Ok(Self {
+            .context("cannot run postgres")?;
+        let mut source = Self {
             child,
-            port,
-            password,
-        })
+            bin: bin.to_path_buf(),
+            dir: dir.to_path_buf(),
+            socket,
+        };
+        if let Err(err) = source.ready().await {
+            source.stop().await;
+            let log = std::fs::read_to_string(&log).unwrap_or_default();
+            return Err(err.context(format!("the PGlite copy did not start:\n{}", log.trim())));
+        }
+        Ok(source)
+    }
+
+    async fn ready(&mut self) -> anyhow::Result<()> {
+        for _ in 0..600 {
+            if let Some(status) = self.child.try_wait()? {
+                anyhow::bail!("postgres exited ({status})");
+            }
+            let ok = Command::new(self.bin.join("pg_isready"))
+                .arg("-q")
+                .arg("-h")
+                .arg(self.socket.path())
+                .args(["-d", PGLITE_DB, "-U", PGLITE_DB])
+                .status()
+                .await
+                .context("cannot run pg_isready")?;
+            if ok.success() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::bail!("postgres was not ready within 60 s")
     }
 
     fn conn(&self) -> Conn {
+        let host = self.socket.path().to_string_lossy().replace('\'', "\\'");
         Conn {
-            info: format!(
-                "host=127.0.0.1 port={} user=postgres dbname=postgres sslmode=disable",
-                self.port
-            ),
-            password: Secret::new(self.password.expose()),
+            info: format!("host='{host}' user={PGLITE_DB} dbname={PGLITE_DB}"),
+            password: Secret::new(""),
         }
     }
 
     async fn stop(&mut self) {
-        let _ = self.child.start_kill();
+        let stopped = Command::new(self.bin.join("pg_ctl"))
+            .args(["stop", "-m", "fast", "-w", "-D"])
+            .arg(&self.dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .is_ok_and(|s| s.success());
+        if !stopped {
+            let _ = self.child.start_kill();
+        }
         let _ = self.child.wait().await;
     }
 }
@@ -366,8 +536,6 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    use tokio::net::TcpStream;
 
     #[test]
     fn client_tools_get_the_password_in_their_environment_not_argv() {
@@ -392,110 +560,6 @@ mod tests {
                     .any(|(k, v)| k == "PGPASSFILE" && v.is_none())
             );
         }
-    }
-
-    /// The frozen Node reference (conformance/scripts/node-reference.sh), the
-    /// stand-in for an old Node install.
-    fn node_install() -> std::path::PathBuf {
-        std::env::var_os("OCTIPUS_NODE_REFERENCE").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/node-reference"),
-            std::path::PathBuf::from,
-        )
-    }
-
-    fn node_ready() -> bool {
-        node_install()
-            .join("node_modules/@electric-sql/pglite/package.json")
-            .is_file()
-            && std::process::Command::new("node")
-                .arg("--version")
-                .output()
-                .is_ok_and(|o| o.status.success())
-    }
-
-    fn startup() -> Vec<u8> {
-        let body = b"user\0postgres\0database\0postgres\0\0";
-        let mut out = i32::try_from(8 + body.len())
-            .unwrap()
-            .to_be_bytes()
-            .to_vec();
-        out.extend(196_608_i32.to_be_bytes());
-        out.extend(body);
-        out
-    }
-
-    fn typed(kind: u8, body: &[u8]) -> Vec<u8> {
-        let mut out = vec![kind];
-        out.extend(i32::try_from(4 + body.len()).unwrap().to_be_bytes());
-        out.extend(body);
-        out
-    }
-
-    /// Messages the bridge sends until it closes the connection.
-    async fn until_closed(sock: &mut TcpStream) -> Vec<u8> {
-        let mut out = Vec::new();
-        tokio::time::timeout(Duration::from_secs(30), sock.read_to_end(&mut out))
-            .await
-            .expect("the bridge kept a rejected client open")
-            .unwrap();
-        out
-    }
-
-    #[tokio::test]
-    async fn bridge_serves_only_clients_with_the_run_password() {
-        assert!(
-            node_ready(),
-            "PGlite bridge test requires node and node_modules/@electric-sql/pglite"
-        );
-        let tmp = tempfile::tempdir().unwrap();
-        let node = NodeSource {
-            node: "node".into(),
-            install: node_install(),
-        };
-        let mut bridge = Bridge::start(&node, &tmp.path().join("pglite"))
-            .await
-            .unwrap();
-        let auth_request = typed(b'R', &3_i32.to_be_bytes());
-        let query = typed(b'Q', b"SELECT 4242\0");
-        let rejected = |out: &[u8]| {
-            out.starts_with(&auth_request)
-                && out.windows(6).any(|w| w == b"C28P01")
-                && !out.windows(4).any(|w| w == b"4242")
-        };
-
-        // A query without any password.
-        let mut sock = TcpStream::connect(("127.0.0.1", bridge.port))
-            .await
-            .unwrap();
-        sock.write_all(&[startup(), query.clone()].concat())
-            .await
-            .unwrap();
-        assert!(rejected(&until_closed(&mut sock).await));
-
-        // A wrong password, then a query.
-        let mut sock = TcpStream::connect(("127.0.0.1", bridge.port))
-            .await
-            .unwrap();
-        let wrong = typed(b'p', b"not-the-password\0");
-        sock.write_all(&[startup(), wrong, query.clone()].concat())
-            .await
-            .unwrap();
-        assert!(rejected(&until_closed(&mut sock).await));
-
-        // The run password gets the query answered.
-        let mut sock = TcpStream::connect(("127.0.0.1", bridge.port))
-            .await
-            .unwrap();
-        let right = typed(b'p', format!("{}\0", bridge.password.expose()).as_bytes());
-        let terminate = typed(b'X', b"");
-        sock.write_all(&[startup(), right, query, terminate].concat())
-            .await
-            .unwrap();
-        let out = until_closed(&mut sock).await;
-        bridge.stop().await;
-        assert!(out.starts_with(&auth_request));
-        assert!(out.windows(4).any(|w| w == b"4242"), "no query result");
-        assert!(!out.windows(6).any(|w| w == b"C28P01"));
     }
 
     #[test]
@@ -555,5 +619,49 @@ mod tests {
             ";\n; Archive created\n230; 1259 16400 TABLE public t postgres\n"
         );
         assert!(restore_list("2; 3079 1 EXTENSION - x\";drop \n").is_err());
+    }
+
+    #[test]
+    fn control_patch_flips_float8_byval_once_and_keeps_the_checksum_valid() {
+        assert_eq!(crc32c(b"123456789"), 0xE306_9283);
+        let mut control = vec![0_u8; 8192];
+        control[8..12].copy_from_slice(&CONTROL_VERSION.to_le_bytes());
+        control[100] = 7;
+        let crc = crc32c(&control[..CRC_AT]);
+        control[CRC_AT..CRC_AT + 4].copy_from_slice(&crc.to_le_bytes());
+        let wasm = control.clone();
+        assert!(patch_control(&mut control).unwrap());
+        assert_eq!(control[FLOAT8_BYVAL_AT], 1);
+        assert_eq!(control[100], 7);
+        assert_eq!(
+            control[CRC_AT..CRC_AT + 4],
+            crc32c(&control[..CRC_AT]).to_le_bytes()
+        );
+        assert!(!patch_control(&mut control).unwrap(), "already native");
+
+        let mut corrupt = wasm.clone();
+        corrupt[100] = 8;
+        assert!(patch_control(&mut corrupt).is_err());
+        let mut other = wasm;
+        other[8..12].copy_from_slice(&1700_u32.to_le_bytes());
+        assert!(patch_control(&mut other).is_err());
+        assert!(patch_control(&mut [0; 16]).is_err());
+    }
+
+    #[test]
+    fn byval_types_come_from_the_bootstrap_catalog() {
+        let bki = "create pg_type 1247\n\
+                   insert ( 16 bool 11 10 1 t b B t t ',' 0 - 0 1000 )\n\
+                   insert ( 20 int8 11 10 8 FLOAT8PASSBYVAL b N f t ',' 0 - 0 1016 )\n\
+                   insert ( 1184 timestamptz 11 10 8 FLOAT8PASSBYVAL b D t t ',' 0 )\n";
+        assert_eq!(byval_types(bki).unwrap(), [20, 1184]);
+        assert!(byval_types("insert ( 16 bool )\n").is_err());
+        let sql = catalog_fix_sql(&[20, 1184]);
+        assert!(sql.contains("oid IN (20,1184)"));
+        assert!(
+            sql.lines().all(|l| !l.trim().is_empty()),
+            "one statement per line"
+        );
+        assert!(sql.starts_with("BEGIN;\n") && sql.ends_with("COMMIT;\n"));
     }
 }

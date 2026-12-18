@@ -49,17 +49,10 @@ enum Command {
     /// shell commands. Needs no configuration; failures let the call through.
     CliShellGuard,
     /// One-time upgrade of a Node embedded-mode `DATA_DIR` (PGlite) to the
-    /// bundled Postgres of `STORAGE_MODE=embedded`: dump, restore, verify.
-    /// The original directory is kept as `DATA_DIR.pglite-backup-<time>`.
-    ImportPglite {
-        /// The Octipus Node install being upgraded (its `node_modules` has
-        /// `@electric-sql/pglite`); the dump runs that PGlite once.
-        #[arg(long, default_value = ".")]
-        node_install: PathBuf,
-        /// The `node` executable.
-        #[arg(long, default_value = "node")]
-        node: PathBuf,
-    },
+    /// bundled Postgres of `STORAGE_MODE=embedded`: dump, restore, verify,
+    /// natively (no Node). The original directory is kept as
+    /// `DATA_DIR.pglite-backup-<time>`.
+    ImportPglite,
     /// Run native decision and classifier evaluations.
     #[command(disable_help_flag = true)]
     Eval {
@@ -113,7 +106,7 @@ async fn main() -> anyhow::Result<()> {
         | Command::Db(_)
         | Command::Cli(_)
         | Command::CliShellGuard
-        | Command::ImportPglite { .. }
+        | Command::ImportPglite
         | Command::Eval { .. }
         | Command::Plugin(_) => &[],
     };
@@ -129,17 +122,13 @@ async fn main() -> anyhow::Result<()> {
             let code = db_command(&command, &config, &env).await?;
             std::process::exit(code)
         }
-        Command::ImportPglite { node_install, node } => {
+        Command::ImportPglite => {
             let data_dir = data_dir(&config, &env);
             let port = match config.storage {
                 StorageMode::Embedded { port } => port,
                 StorageMode::External => 0,
             };
-            let source = pglite_import::NodeSource {
-                node,
-                install: node_install,
-            };
-            let backup = pglite_import::run(&data_dir, port, &source).await?;
+            let backup = pglite_import::run(&data_dir, port).await?;
             tracing::info!(
                 data_dir = %data_dir.display(),
                 backup = %backup.display(),
