@@ -33,7 +33,6 @@
   "inline-ui-view.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "inline-ui.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "learning.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
-  "live-notes-reconnect.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "live-notes.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "llama-monitor-failures.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "llama-monitor.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",

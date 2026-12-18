@@ -417,7 +417,6 @@ Reasons:
 | `inline-ui.spec.ts` | whole spec | C |
 | `knowledge.spec.ts` | 1 test | B |
 | `learning.spec.ts` | whole spec | A |
-| `live-notes-reconnect.spec.ts` | whole spec | C |
 | `live-notes.spec.ts` | whole spec | C |
 | `llama-monitor-failures.spec.ts` | whole spec | A |
 | `llama-monitor.spec.ts` | whole spec | A |
