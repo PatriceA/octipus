@@ -39,6 +39,11 @@
 
 set -euo pipefail
 umask 077
+# The admin account lives in shell variables, out of the environment: Git,
+# Cargo and build scripts must not inherit it; only `octipus setup` gets it.
+admin_user="${OCTIPUS_SETUP_ADMIN_USER:-}"
+admin_pass="${OCTIPUS_SETUP_ADMIN_PASS:-}"
+unset OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS
 
 REPO_URL="${OCTIPUS_REPO:-https://github.com/PatriceA/octipus.git}"
 INSTALL_DIR="${OCTIPUS_INSTALL_DIR:-$HOME/.octipus/app}"
@@ -93,16 +98,16 @@ done
 ok "cargo: $(cargo --version)"
 
 # Admin account for setup: from OCTIPUS_SETUP_ADMIN_USER/PASS, else asked on
-# the terminal (curl | bash occupies stdin, so read /dev/tty).
-if [ "$SKIP_SETUP" = 0 ] && [ -z "${OCTIPUS_SETUP_ADMIN_USER:-}${OCTIPUS_SETUP_ADMIN_PASS:-}" ]; then
+# the terminal (curl | bash occupies stdin, so read /dev/tty); captured at the
+# top, see admin_user.
+if [ "$SKIP_SETUP" = 0 ] && [ -z "$admin_user$admin_pass" ]; then
   if [ "$NON_INTERACTIVE" = 1 ] || ! { exec 3</dev/tty; } 2>/dev/null; then
     err 'Set OCTIPUS_SETUP_ADMIN_USER and OCTIPUS_SETUP_ADMIN_PASS, or use --skip-setup.'
     exit 1
   fi
-  printf 'Admin username: '; IFS= read -r OCTIPUS_SETUP_ADMIN_USER <&3
-  printf 'Admin password: '; IFS= read -rs OCTIPUS_SETUP_ADMIN_PASS <&3; echo
+  printf 'Admin username: '; IFS= read -r admin_user <&3
+  printf 'Admin password: '; IFS= read -rs admin_pass <&3; echo
   exec 3<&-
-  export OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS
 fi
 [ "$QUICK" = 1 ] && export OCTIPUS_SETUP_STORAGE=embedded
 
@@ -180,7 +185,8 @@ fi
 # ─── Setup: .env, migrations, seeds, admin ─────────────────────────────────
 if [ "$SKIP_SETUP" = 0 ]; then
   say "Running setup (storage, secrets, migrations, admin)..."
-  "$OCTIPUS_BIN" setup --non-interactive
+  OCTIPUS_SETUP_ADMIN_USER="$admin_user" OCTIPUS_SETUP_ADMIN_PASS="$admin_pass" \
+    "$OCTIPUS_BIN" setup --non-interactive
 elif [ -f .env ]; then
   say "Applying migrations and seeds..."
   "$OCTIPUS_BIN" migrate

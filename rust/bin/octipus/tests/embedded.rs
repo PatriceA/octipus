@@ -143,15 +143,71 @@ fn embedded_mode_starts_and_restarts_without_network() {
     assert!(!data.join("postgres.pwfile").exists());
 }
 
+/// Every embedded entry point (`migrate` here, as `octi update` and a
+/// re-run installer call it) imports a PGlite directory first; a failed
+/// import leaves it as it was and starts nothing.
 #[test]
-fn embedded_mode_refuses_a_pglite_dir() {
+fn embedded_start_imports_a_pglite_dir_and_keeps_it_on_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
+    let _cluster = Cluster(data.clone());
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+    let before = tree(&data);
     let out = octipus(&data, tmp.path()).arg("migrate").output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("import-pglite"));
+    assert!(error.contains("DATA_DIR is unchanged"), "{error}");
+    assert_eq!(tree(&data), before);
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+/// A directory left by a killed import: `postgres/` and the bundle, as
+/// `embedded::start` lays them out.
+fn fake_native(dir: &Path) {
+    fs::create_dir_all(dir.join("postgres")).unwrap();
+    fs::write(dir.join("postgres/PG_VERSION"), "18\n").unwrap();
+    fs::write(dir.join("postgres.credentials"), "{}").unwrap();
+}
+
+/// Interrupted after verification, before (`data` still PGlite) or between
+/// the activation renames (`data` gone): the next run finishes the switch
+/// and the original ends up in the recorded backup.
+#[test]
+fn import_resumes_an_interrupted_activation() {
+    for moved_aside in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let staging = tmp.path().join(".data.pglite-import");
+        let backup = tmp.path().join("data.pglite-backup-1");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+        fs::write(data.join("keep.bin"), [0, 255, 10]).unwrap();
+        let original = tree(&data);
+        fake_native(&staging);
+        let imported = tree(&staging);
+        fs::write(
+            tmp.path().join(".data.pglite-import.verified"),
+            backup.to_str().unwrap(),
+        )
+        .unwrap();
+        if moved_aside {
+            fs::rename(&data, &backup).unwrap();
+        }
+        let out = octipus(&data, tmp.path())
+            .arg("import-pglite")
+            .output()
+            .unwrap();
+        ok(&out);
+        assert_eq!(tree(&data), imported, "moved_aside={moved_aside}");
+        assert_eq!(tree(&backup), original, "moved_aside={moved_aside}");
+        let mut left: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["data", "data.pglite-backup-1"]);
+    }
 }
 
 #[test]
@@ -189,6 +245,8 @@ fn import_failure_rolls_back_original_and_stops_cluster() {
     fs::write(data.join("PG_VERSION"), "18\n").unwrap();
     fs::write(data.join("nested empty/keep.bin"), [0, 255, 10]).unwrap();
     let before = tree(&data);
+    // An unverified staging directory of a killed import is discarded.
+    fake_native(&tmp.path().join(".data with spaces.pglite-import"));
     // PG_VERSION without a cluster: the copy has no pg_control to correct.
     let out = octipus(&data, tmp.path())
         .arg("import-pglite")
@@ -200,8 +258,8 @@ fn import_failure_rolls_back_original_and_stops_cluster() {
     assert!(error.contains("DATA_DIR is unchanged"), "{error}");
     assert_eq!(tree(&data), before);
     assert!(data.join("nested empty").is_dir());
-    // Both backup and scratch must be gone, and the fresh native cluster
-    // must have stopped before its directory was removed during rollback.
+    // Staging and scratch must be gone, and the fresh native cluster must
+    // have stopped before its directory was removed during rollback.
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
 }
 
@@ -269,11 +327,12 @@ fn import_pglite_keeps_every_row() {
     let before = tree(&data);
 
     let started = std::time::Instant::now();
-    let log = ok(&octipus(&data, tmp.path())
-        .arg("import-pglite")
-        .output()
-        .unwrap());
+    // The shipped upgrade path: `octi update` and a re-run installer call
+    // `migrate`, which imports first.
+    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
     assert!(log.contains("PGlite data verified"), "{log}");
+    // The migration journal came along: nothing to apply on the imported data.
+    assert_eq!(applied(&log), 0, "{log}");
     eprintln!(
         "PGlite fixture dump, restore and verification: {:?}",
         started.elapsed()
@@ -294,10 +353,8 @@ fn import_pglite_keeps_every_row() {
         }),
         "scratch copy left behind"
     );
-
-    // The migration journal came along: nothing to apply on the imported data.
-    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
-    assert_eq!(applied(&log), 0, "{log}");
+    assert!(!tmp.path().join(".data.pglite-import").exists());
+    assert!(!tmp.path().join(".data.pglite-import.verified").exists());
 
     // The rows, read back from the native cluster as the superuser.
     let bin = bin_dir(&data);

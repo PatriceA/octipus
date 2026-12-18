@@ -97,6 +97,18 @@ class InstallShTests(Harness):
         self.assertEqual(os.readlink(self.dir / "bin" / "octi"), str(self.app / "bin" / "octi"))
         self.assert_no_node()
 
+    def test_admin_credentials_reach_setup_only(self):
+        # Git and Cargo (and their hooks/build scripts) must not inherit them.
+        leak = '[ -z "${OCTIPUS_SETUP_ADMIN_PASS:-}${OCTIPUS_SETUP_ADMIN_USER:-}" ] || printf "leak %s\\n" "$0" >> "$CALLS"\n'
+        self.tool("git", '#!/bin/sh\nprintf "git %s\\n" "$*" >> "$CALLS"\n' + leak)
+        self.tool("cargo", CARGO.replace("#!/bin/sh\n", "#!/bin/sh\n" + leak, 1)
+                  .replace('"$*" >> "$CALLS"\\n[', '"$* $OCTIPUS_SETUP_ADMIN_USER:$OCTIPUS_SETUP_ADMIN_PASS" >> "$CALLS"\\n[', 1))
+        r = self.run_script([str(INSTALL), "--non-interactive"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.lines()
+        self.assertFalse([c for c in calls if c.startswith("leak")], calls)
+        self.assertIn("octipus setup --non-interactive admin:fixture-pass", calls)
+
     def test_build_failure_stops_before_setup(self):
         r = self.run_script([str(INSTALL), "--non-interactive"], FAIL_STEP="build")
         self.assertNotEqual(r.returncode, 0)

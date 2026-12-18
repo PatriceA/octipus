@@ -155,7 +155,9 @@ async fn database(
     match config.storage {
         StorageMode::External => Ok((config.database.url.clone(), None)),
         StorageMode::Embedded { port } => {
-            let db = embedded::start(&data_dir(config, env), port).await?;
+            let dir = data_dir(config, env);
+            pglite_import::upgrade_if_needed(&dir, port).await?;
+            let db = embedded::start(&dir, port).await?;
             Ok((Some(db.app_url()), Some(db)))
         }
     }

@@ -6,20 +6,29 @@
 //! `float8`, `timestamptz`, ...) are passed by reference, as on any 32-bit
 //! build, and the catalogs say so. The bundled native server opens a scratch
 //! copy once that is corrected; nothing of the Node install is needed:
-//! 1. `DATA_DIR` is renamed to `DATA_DIR.pglite-backup-<unix time>`, untouched
-//!    from then on; everything below works on a scratch copy of it.
+//! 1. `DATA_DIR` stays in place and untouched until the end; everything
+//!    below works on a scratch copy of it.
 //! 2. The copy is made native ([`make_native`]): `pg_control` says
 //!    "by value"; in single-user mode `pg_type`, `pg_attribute` and the
 //!    `Const` nodes of stored expressions follow. The bundled `postgres` then
 //!    serves it on a private Unix socket and the bundled `pg_dump` dumps it.
-//! 3. A fresh embedded cluster starts in `DATA_DIR`; `pg_restore` loads the
-//!    dump as the `octipus` role, so it owns the objects as after migrations.
+//! 3. A fresh embedded cluster starts in the sibling staging directory
+//!    `.<DATA_DIR name>.pglite-import`; `pg_restore` loads the dump as the
+//!    `octipus` role, so it owns the objects as after migrations.
 //! 4. Every table's row count and content digest must match the source.
+//! 5. Activation: the marker `.<DATA_DIR name>.pglite-import.verified` (the
+//!    backup path) is written, `DATA_DIR` is renamed to
+//!    `DATA_DIR.pglite-backup-<unix time>`, the staging directory to
+//!    `DATA_DIR`, and the marker removed.
 //!
-//! Any failure removes the new `DATA_DIR` and renames the backup back.
+//! A failure before activation removes the staging directory: `DATA_DIR` is
+//! as before. An interruption (kill, power loss) leaves either an unverified
+//! staging directory, discarded by the next run, or the marker, from which
+//! the next run (or the next embedded start, see [`upgrade_if_needed`])
+//! finishes the activation. The active path never holds an unverified
+//! cluster.
 
 use std::fmt::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -40,51 +49,159 @@ const TABLES_SQL: &str = "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_c
 /// The database PGlite keeps everything in, and its bootstrap superuser.
 const PGLITE_DB: &str = "postgres";
 
-/// Convert the PGlite cluster in `data_dir`; returns the backup's path.
+/// Convert the PGlite cluster in `data_dir`, or finish an interrupted
+/// activation; returns the backup's path.
 ///
 /// # Errors
 /// When `data_dir` is no PGlite cluster or any step fails; `data_dir` is then
 /// as before.
 pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
+    let (staging, marker) = staging_paths(data_dir);
+    if marker.is_file() {
+        return activate(data_dir, &staging, &marker, None);
+    }
     anyhow::ensure!(
         embedded::is_pglite(data_dir),
         "DATA_DIR {} holds no PGlite database (no PG_VERSION file)",
         data_dir.display()
     );
-    let parent = data_dir.parent().unwrap_or(Path::new("."));
+    // ponytail: a postmaster left running by a killed import shuts itself
+    // down once its directory is gone (lock file check, about a minute).
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)
+            .with_context(|| format!("cannot remove the unverified {}", staging.display()))?;
+    }
+    if let Err(err) = convert(data_dir, &staging, port).await {
+        return Err(match std::fs::remove_dir_all(&staging) {
+            Ok(()) => err.context("PGlite import failed; DATA_DIR is unchanged"),
+            Err(_) if !staging.exists() => {
+                err.context("PGlite import failed; DATA_DIR is unchanged")
+            }
+            Err(e) => err.context(format!(
+                "PGlite import failed; DATA_DIR is unchanged, the partial import at {} could not be removed ({e})",
+                staging.display()
+            )),
+        });
+    }
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let mut name = data_dir.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".pglite-backup-{secs}"));
-    let backup = parent.join(name);
-    std::fs::rename(data_dir, &backup)
-        .with_context(|| format!("cannot move {} aside", data_dir.display()))?;
-    let result = convert(&backup, data_dir, port).await;
-    if let Err(err) = result {
-        let restored = std::fs::remove_dir_all(data_dir)
-            .or_else(|e| if data_dir.exists() { Err(e) } else { Ok(()) })
-            .and_then(|()| std::fs::rename(&backup, data_dir));
-        return Err(match restored {
-            Ok(()) => err.context("PGlite import failed; DATA_DIR is unchanged"),
-            Err(e) => err.context(format!(
-                "PGlite import failed and the original could not be moved back ({e}); it is intact at {}",
-                backup.display()
-            )),
-        });
+    let backup = parent(data_dir).join(name);
+    activate(data_dir, &staging, &marker, Some(&backup))
+}
+
+/// [`run`] when `data_dir` holds a PGlite cluster or an unfinished
+/// activation, so every embedded entry point (`serve`, `migrate`, `seed`,
+/// `setup`, `octi update`) upgrades a Node install on its first start.
+///
+/// # Errors
+/// As [`run`].
+pub async fn upgrade_if_needed(data_dir: &Path, port: u16) -> anyhow::Result<()> {
+    if !embedded::is_pglite(data_dir) && !staging_paths(data_dir).1.is_file() {
+        return Ok(());
     }
+    tracing::info!(data_dir = %data_dir.display(), "importing the Node backend's PGlite database");
+    let backup = run(data_dir, port).await?;
+    tracing::info!(
+        data_dir = %data_dir.display(),
+        backup = %backup.display(),
+        "PGlite database imported. The backup can be removed once verified."
+    );
+    Ok(())
+}
+
+/// The staging directory and the verified marker, siblings of `data_dir`.
+fn staging_paths(data_dir: &Path) -> (PathBuf, PathBuf) {
+    let name = data_dir.file_name().unwrap_or_default().to_string_lossy();
+    let parent = parent(data_dir);
+    (
+        parent.join(format!(".{name}.pglite-import")),
+        parent.join(format!(".{name}.pglite-import.verified")),
+    )
+}
+
+fn parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// Switch the verified `staging` into place. With `backup`, the marker is
+/// written first; without, `marker` names the backup of an interrupted run.
+/// Each step is idempotent, so a rerun after any interruption completes it.
+fn activate(
+    data_dir: &Path,
+    staging: &Path,
+    marker: &Path,
+    backup: Option<&Path>,
+) -> anyhow::Result<PathBuf> {
+    let parent = parent(data_dir);
+    let backup = if let Some(b) = backup {
+        let path = b.to_str().context("DATA_DIR is no UTF-8 path")?;
+        write_synced(marker, path.as_bytes())?;
+        sync_dir(parent)?;
+        b.to_path_buf()
+    } else {
+        let raw =
+            std::fs::read(marker).with_context(|| format!("cannot read {}", marker.display()))?;
+        PathBuf::from(String::from_utf8(raw).context("unreadable import marker")?)
+    };
+    if embedded::is_pglite(data_dir) {
+        std::fs::rename(data_dir, &backup)
+            .with_context(|| format!("cannot move {} aside", data_dir.display()))?;
+        sync_dir(parent)?;
+    }
+    if staging.exists() {
+        anyhow::ensure!(
+            !data_dir.exists(),
+            "cannot activate the imported database: {} still exists",
+            data_dir.display()
+        );
+        std::fs::rename(staging, data_dir)
+            .with_context(|| format!("cannot move {} into place", staging.display()))?;
+        sync_dir(parent)?;
+    }
+    anyhow::ensure!(
+        data_dir.join("postgres").is_dir(),
+        "the imported database is missing from {}; the PGlite original is at {}",
+        data_dir.display(),
+        backup.display()
+    );
+    std::fs::remove_file(marker).with_context(|| format!("cannot remove {}", marker.display()))?;
+    sync_dir(parent)?;
     Ok(backup)
 }
 
-async fn convert(backup: &Path, data_dir: &Path, port: u16) -> anyhow::Result<()> {
-    let parent = data_dir.parent().unwrap_or(Path::new("."));
+fn write_synced(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let mut file =
+        std::fs::File::create(path).with_context(|| format!("cannot write {}", path.display()))?;
+    file.write_all(bytes)?;
+    file.sync_all()
+        .with_context(|| format!("cannot sync {}", path.display()))
+}
+
+/// Make renames in `dir` durable (no-op where directories cannot be opened).
+fn sync_dir(dir: &Path) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .with_context(|| format!("cannot sync {}", dir.display()))?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+async fn convert(source_dir: &Path, staging: &Path, port: u16) -> anyhow::Result<()> {
     let scratch = tempfile::Builder::new()
         .prefix(".octipus-pglite-import-")
-        .tempdir_in(parent)
+        .tempdir_in(parent(staging))
         .context("cannot create the scratch directory")?;
     let copy = scratch.path().join("pglite");
-    copy_dir(backup, &copy)?;
-    let db = embedded::start(data_dir, port).await?;
+    copy_dir(source_dir, &copy)?;
+    let db = embedded::start(staging, port).await?;
     let result = async {
         let mut source = Source::start(&db.bin_dir(), &copy, scratch.path()).await?;
         let dumped = dump(&db, &source, scratch.path()).await;
@@ -362,7 +479,8 @@ fn catalog_fix_sql(types: &[u32]) -> String {
 /// Turn the scratch copy `dir` of a PGlite cluster into one the bundled
 /// 64-bit server opens. Only the copy changes.
 async fn make_native(bin: &Path, dir: &Path) -> anyhow::Result<()> {
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    #[cfg(unix)]
+    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     // PGlite's settings, lock file and relation cache are not the native
     // server's: the copy runs with defaults, local trust (socket only, in a
     // private directory) and a rebuilt cache.

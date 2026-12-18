@@ -5,7 +5,10 @@
 # octipus.exe + octipus-mcp.exe, prebuilt web app (OCTIPUS_WEB_DIST: directory
 # or .zip/.tar.gz path/URL), `octipus setup --non-interactive` (writes .env,
 # migrates, seeds, creates the admin), then optionally `octi start`.
-# Flags: -Quick (embedded storage, asks only for the admin, then starts),
+# Storage: an external PostgreSQL 18 with pgvector (OCTIPUS_SETUP_DATABASE_URL,
+# asked for when unset). The embedded Postgres bundle (decision D1) is built
+# for Linux x86_64 only, so embedded storage is refused here.
+# Flags: -Quick (defaults, asks only for the admin and the database, then starts),
 # -NonInteractive, -SkipSetup, -Start, -Desktop (prints the desktop client's
 # prerequisites; the tui/edit/desktop clients need Node.js as clients).
 param([switch]$Quick, [switch]$NonInteractive, [switch]$SkipSetup, [switch]$Start, [switch]$Desktop)
@@ -14,7 +17,10 @@ $RepoUrl = if ($env:OCTIPUS_REPO) { $env:OCTIPUS_REPO } else { 'https://github.c
 $Branch = if ($env:OCTIPUS_BRANCH) { $env:OCTIPUS_BRANCH } else { 'main' }
 $InstallDir = if ($env:OCTIPUS_INSTALL_DIR) { $env:OCTIPUS_INSTALL_DIR } else { Join-Path $env:USERPROFILE '.octipus\app' }
 $BinDir = if ($env:OCTIPUS_BIN_DIR) { $env:OCTIPUS_BIN_DIR } else { Join-Path $env:USERPROFILE '.octipus\bin' }
-if ($Quick) { $Start = $true; $env:OCTIPUS_SETUP_STORAGE = 'embedded' }
+if ($Quick) { $Start = $true }
+if ($env:OCTIPUS_SETUP_STORAGE -and $env:OCTIPUS_SETUP_STORAGE -ne 'external') {
+    throw 'Embedded storage is not available on Windows (the bundled Postgres is built for Linux x86_64 only). Unset OCTIPUS_SETUP_STORAGE and set OCTIPUS_SETUP_DATABASE_URL to a PostgreSQL 18 database with pgvector.'
+}
 if ($env:CI) { $NonInteractive = $true }
 
 # Native command failures do not throw on Windows PowerShell. Check every exit.
@@ -28,13 +34,27 @@ foreach ($tool in @('git', 'cargo', 'curl.exe')) {
         throw "$tool is required. Install Git for Windows and the Rust toolchain (https://rustup.rs), reopen PowerShell, then retry."
     }
 }
-if (-not $SkipSetup -and -not ($env:OCTIPUS_SETUP_ADMIN_USER -and $env:OCTIPUS_SETUP_ADMIN_PASS)) {
+# The admin account stays out of the environment while Git and Cargo run
+# (their hooks and build scripts would inherit it); only setup gets it.
+$AdminUser = $env:OCTIPUS_SETUP_ADMIN_USER
+$AdminPass = $env:OCTIPUS_SETUP_ADMIN_PASS
+$DatabaseUrl = $env:OCTIPUS_SETUP_DATABASE_URL
+Remove-Item Env:OCTIPUS_SETUP_ADMIN_USER, Env:OCTIPUS_SETUP_ADMIN_PASS, Env:OCTIPUS_SETUP_DATABASE_URL -ErrorAction SilentlyContinue
+if (-not $SkipSetup -and -not ($AdminUser -and $AdminPass)) {
     if ($NonInteractive -or [Console]::IsInputRedirected) {
         throw 'Set OCTIPUS_SETUP_ADMIN_USER and OCTIPUS_SETUP_ADMIN_PASS, or use -SkipSetup.'
     }
-    $env:OCTIPUS_SETUP_ADMIN_USER = Read-Host 'Admin username'
+    $AdminUser = Read-Host 'Admin username'
     $secure = Read-Host 'Admin password' -AsSecureString
-    $env:OCTIPUS_SETUP_ADMIN_PASS = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { $AdminPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+if (-not $SkipSetup -and -not (Test-Path (Join-Path $InstallDir '.env')) -and -not $DatabaseUrl) {
+    if ($NonInteractive -or [Console]::IsInputRedirected) {
+        throw 'Set OCTIPUS_SETUP_DATABASE_URL (PostgreSQL 18 with pgvector), or use -SkipSetup.'
+    }
+    $DatabaseUrl = Read-Host 'PostgreSQL URL (postgresql://user:password@host:5432/octipus)'
 }
 
 if (Test-Path (Join-Path $InstallDir '.git')) {
@@ -105,7 +125,12 @@ try {
         Write-Host 'Then: octi desktop'
     }
     if (-not $SkipSetup) {
-        Run-Native $Octipus @('setup', '--non-interactive')
+        $env:OCTIPUS_SETUP_ADMIN_USER = $AdminUser
+        $env:OCTIPUS_SETUP_ADMIN_PASS = $AdminPass
+        $env:OCTIPUS_SETUP_STORAGE = 'external'
+        if ($DatabaseUrl) { $env:OCTIPUS_SETUP_DATABASE_URL = $DatabaseUrl }
+        try { Run-Native $Octipus @('setup', '--non-interactive') }
+        finally { Remove-Item Env:OCTIPUS_SETUP_ADMIN_USER, Env:OCTIPUS_SETUP_ADMIN_PASS, Env:OCTIPUS_SETUP_DATABASE_URL -ErrorAction SilentlyContinue }
     } elseif (Test-Path '.env') {
         Run-Native $Octipus @('migrate')
         Run-Native $Octipus @('seed')

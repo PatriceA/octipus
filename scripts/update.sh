@@ -2,7 +2,9 @@
 # `octi update`: update a Git-checkout install of Octipus (scripts/install.sh)
 # without Node.js (AGENTS.md D14): fast-forward, rebuild the Rust backend,
 # install the binaries where install.sh put them, stop the backend, apply
-# migrations and seeds, and start it again if it was running.
+# migrations and seeds, and start it again if it was running. On an embedded
+# install left by the Node backend, `octipus migrate` first imports its PGlite
+# DATA_DIR natively (verified, original kept as DATA_DIR.pglite-backup-<time>).
 #
 #   scripts/update.sh [--dry-run]     --dry-run prints the steps, changes nothing
 #

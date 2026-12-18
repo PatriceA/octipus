@@ -663,11 +663,14 @@ pub fn secure_key() -> anyhow::Result<String> {
 }
 
 fn write_env(path: &Path, text: Option<&str>) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
     if let Some(text) = text {
         std::fs::write(path, text)?;
     }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    // ponytail: Windows keeps the profile directory's ACL (owner-only by
+    // default); set an explicit ACL if .env ever lives elsewhere.
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    Ok(())
 }
 
 /// The `setup` subcommand. Returns the exit code.
@@ -766,9 +769,20 @@ async fn run(project: &Path, env: &Env, args: &[String]) -> anyhow::Result<i32> 
     Ok(0)
 }
 
+/// Embedded where the binary carries the Postgres bundle (`bin/octipus`
+/// `build.rs` pins Linux `x86_64` only), else an external server.
+// ponytail: mirrors build.rs PINS; extend both together.
+const DEFAULT_STORAGE: &str = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    "embedded"
+} else {
+    "external"
+};
+
 /// `runPreBackend` without prompts: `OCTIPUS_SETUP_*` and fresh secrets.
 fn fresh_config(env: &Env, default_data: String) -> anyhow::Result<(Bootstrap, Secrets)> {
-    let storage_mode = setup_var(env, "STORAGE").unwrap_or("embedded").to_owned();
+    let storage_mode = setup_var(env, "STORAGE")
+        .unwrap_or(DEFAULT_STORAGE)
+        .to_owned();
     let cfg = Bootstrap {
         database_url: if storage_mode == "external" {
             setup_var(env, "DATABASE_URL")
@@ -846,10 +860,15 @@ async fn boot_backend(
     bail!("Backend did not become healthy at {url} within 120s")
 }
 
+/// SIGTERM, so the backend stops its embedded Postgres; Windows has no
+/// SIGTERM, there the process is terminated.
 fn shutdown(mut child: std::process::Child) {
+    #[cfg(unix)]
     let _ = std::process::Command::new("kill")
         .arg(child.id().to_string())
         .status();
+    #[cfg(not(unix))]
+    let _ = child.kill();
     let _ = child.wait();
 }
 
