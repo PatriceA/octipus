@@ -234,11 +234,16 @@ fn token_key(sp: &Sp<'_>) -> Result<ArtifactTokenKey, Failure> {
     ArtifactTokenKey::resolve(secret, jwt.as_deref()).map_err(internal)
 }
 
+/// `readSdkShaFromDisk`: the trimmed sidecar, empty when unreadable.
+pub(crate) fn sdk_sha_from_disk() -> String {
+    std::fs::read_to_string(SDK_SHA_FILE)
+        .map(|s| octipus_models::js::trim(&s).to_owned())
+        .unwrap_or_default()
+}
+
 /// `settings.sdkSha256`: the sidecar on disk, else the stored setting.
 fn sdk_sha256(sp: &Sp<'_>) -> String {
-    std::fs::read_to_string(SDK_SHA_FILE)
-        .ok()
-        .map(|s| octipus_models::js::trim(&s).to_owned())
+    Some(sdk_sha_from_disk())
         .filter(|s| !s.is_empty())
         .or_else(|| {
             sp.setting("artifacts.sdkSha256")
