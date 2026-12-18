@@ -23,7 +23,7 @@ mod ws;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use octipus_agent::hub::Hub;
@@ -243,6 +243,9 @@ pub struct Gateway {
     bus_token: Mutex<Option<u64>>,
     changes: Arc<UserChanges>,
     config: GatewayConfig,
+    /// `gateway.maxFrameBytes` as read once from the saved settings; wins
+    /// over `config.max_frame_bytes` (see [`Gateway::fix_max_frame_bytes`]).
+    frame_limit: OnceLock<usize>,
     me: Weak<Gateway>,
 }
 
@@ -287,6 +290,7 @@ impl Gateway {
             bus_token: Mutex::new(None),
             changes,
             config,
+            frame_limit: OnceLock::new(),
             me: me.clone(),
         });
         let weak = Arc::downgrade(&gw);
@@ -312,7 +316,23 @@ impl Gateway {
     /// `gateway.maxFrameBytes`, when configured.
     #[must_use]
     pub fn max_frame_bytes(&self) -> Option<usize> {
-        self.config.max_frame_bytes
+        self.frame_limit
+            .get()
+            .copied()
+            .or(self.config.max_frame_bytes)
+    }
+
+    /// Fix the frame limit for the process: Node reads `gateway.maxFrameBytes`
+    /// once at start (src/api/gateway-ws.ts, "restart to apply"). The first
+    /// value wins; later calls return it unchanged.
+    pub fn fix_max_frame_bytes(&self, max: usize) -> usize {
+        *self.frame_limit.get_or_init(|| max)
+    }
+
+    /// Whether [`Self::fix_max_frame_bytes`] has run.
+    #[must_use]
+    pub fn max_frame_bytes_fixed(&self) -> bool {
+        self.frame_limit.get().is_some()
     }
 
     #[must_use]

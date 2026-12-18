@@ -100,7 +100,16 @@ pub(crate) async fn gateway_socket(State(state): State<Arc<AppState>>, req: Requ
         .map(|ConnectInfo(a)| a.ip());
     let ip = gw.backend.client_ip(&parts.headers, peer).await;
     let workspace = query_param(parts.uri.query(), "workspace");
-    let up = match gw.config.max_frame_bytes {
+    // The saved `gateway.maxFrameBytes` (row > `GATEWAY_MAX_FRAME_BYTES` >
+    // default), read once like Node's listener does at start. Without a
+    // settings snapshot the router's environment value stays.
+    if !gw.max_frame_bytes_fixed()
+        && let Some(native) = state.native.as_ref()
+        && let Some(settings) = native.settings().current().await
+    {
+        gw.fix_max_frame_bytes(crate::federation::host_frame_limit(&settings));
+    }
+    let up = match gw.max_frame_bytes() {
         Some(max) => up.max_message_size(max).max_frame_size(max),
         None => up,
     };
