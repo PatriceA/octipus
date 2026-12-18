@@ -1,6 +1,7 @@
 """Checks the soak verdict rules. Run: python3 -m unittest conformance/soak/test_soak.py"""
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,19 @@ class Verdict(unittest.TestCase):
         self.assertEqual(r["verdict"], "red")
         self.assertEqual(r["latency_regressions"][0]["op"], "/api/x")
 
+    def test_route_latency_threshold_and_minimum_sample_count(self):
+        for node_ms, rust_ms, samples, regresses in (
+            (20, 121, 19, False),
+            (20, 120, 20, False),
+            (20, 121, 20, True),
+            (150, 300, 20, False),
+            (150, 301, 20, True),
+        ):
+            with self.subTest(node_ms=node_ms, rust_ms=rust_ms, samples=samples):
+                node = {"route": {"n": 30, "p95_ms": node_ms}}
+                rust = {"route": {"n": samples, "p95_ms": rust_ms}}
+                self.assertEqual(bool(soak.latency_regressions(node, rust)), regresses)
+
     def test_accepted_row_delta_in_same_direction_is_green(self):
         self.assertEqual(self.verdict(rows={"context_turns": (3, 2), "agent_events": (-40, -38)})["verdict"], "green")
 
@@ -61,6 +75,24 @@ class Verdict(unittest.TestCase):
         self.assertEqual(self.verdict(rows=rows, kv=ok)["verdict"], "green")
         self.assertEqual(self.verdict(rows=rows, kv={**ok, "vault:key": (1, 0)})["verdict"], "red")
         self.assertEqual(self.verdict(rows=rows, kv={**ok, "session:cc": (1, 0)})["verdict"], "red")
+
+    def test_kv_store_rejects_empty_or_incomplete_prefix_evidence(self):
+        for kv in ({}, {"health:provider": (1, 0)}, {"health:provider": (3, 0)}):
+            with self.subTest(kv=kv):
+                result = self.verdict(rows={"kv_store": (3, 1)}, kv=kv)
+                self.assertEqual(result["verdict"], "red")
+                self.assertIn("kv_store", result["unexpected_row_deltas"])
+
+    def test_report_command_fails_when_prefix_counts_do_not_explain_row_difference(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = write_run(Path(t), rows={"kv_store": (3, 1)}, kv={"health:provider": (1, 0)})
+            result = subprocess.run(
+                [sys.executable, str(Path(soak.__file__).resolve()), "report", str(root)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("unexpected_row_deltas=1", result.stdout)
+            self.assertEqual(json.loads((root / "report.json").read_text())["verdict"], "red")
 
 
 if __name__ == "__main__":

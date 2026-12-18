@@ -413,8 +413,15 @@ def unexpected_rows(rows: dict, kv: dict, kv_recorded: bool) -> dict:
         dn, dr = v["node_delta"], v["rust_delta"]
         if t not in ACCEPTED_ROW_DELTAS or (dn > 0) != (dr > 0) or (dn < 0) != (dr < 0):
             bad[t] = v
-        elif t == "kv_store" and (not kv_recorded or unexplained_kv(kv)):
-            bad[t] = {**v, "kv_unexplained": unexplained_kv(kv) if kv_recorded else "no key-prefix record"}
+        elif t == "kv_store":
+            prefix_difference = sum(p["node_delta"] - p["rust_delta"] for p in kv.values())
+            if not kv_recorded:
+                bad[t] = {**v, "kv_unexplained": "no key-prefix record"}
+            elif unexplained := unexplained_kv(kv):
+                bad[t] = {**v, "kv_unexplained": unexplained}
+            elif prefix_difference != dn - dr:
+                bad[t] = {**v, "kv_unexplained": "key-prefix difference does not match row difference",
+                          "kv_prefix_difference": prefix_difference}
     return bad
 
 
