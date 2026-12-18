@@ -11,6 +11,7 @@
  * bundled Postgres, plan item 4g; default: a docker Postgres), CONFORMANCE_ONLY=name,name (subset; order is kept and earlier state-setting scenarios are
  * still the caller's job), CONFORMANCE_KEEP=1 (leave the work dir for inspection).
  */
+import './work-root.ts';
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
