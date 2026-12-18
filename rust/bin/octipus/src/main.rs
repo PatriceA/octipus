@@ -450,7 +450,12 @@ fn mcp_token_path(env: &Env) -> PathBuf {
 /// natively; refuses only while an enabled schedule hook names an action no
 /// backend knows (Node fails it as `Unknown action type`), so the stored
 /// rows get fixed before the switch.
+/// Node's boot also seeds the system data first, before the role registry
+/// loads; a failed step is logged and the boot goes on.
 async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+    for (step, err) in octipus_db::seed::seed(pool).await {
+        tracing::error!(step, %err, "System-data seed failed — continuing boot");
+    }
     let blocked = octipus_api::cron::non_native_hooks(pool).await?;
     if !blocked.is_empty() {
         let list: Vec<String> = blocked
