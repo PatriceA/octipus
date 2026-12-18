@@ -1,0 +1,958 @@
+//! The hook actions of `executeAction` (src/hooks/actions.ts) that need the
+//! install, for [`crate::schedule_fire`]: the module gate, `executeNotify`,
+//! `executeSpawnAgent` (orchestrated root turn or direct spawn) and
+//! `executeTool`.
+//!
+//! The cron tick fires with a pool and an environment only, so the install
+//! (agent host, gateway, settings) comes from the state [`bind`] registers.
+//! The hook being run, the trigger type, and whether the run never started
+//! (`notStarted`) or was dropped by a user's `/stop` (`droppedByStop`) travel
+//! in a task-local around the action ([`scoped`]).
+//!
+//! Not ported: a read-only turn (`readOnly`), a thread key (`threadKey`), a
+//! hook project folder (`projectPath`) and inline-UI fallback text. The first
+//! three fail closed with a named error instead of running without their
+//! guard. A direct spawn runs outside the session's turn queue.
+
+use std::cell::Cell;
+use std::future::Future;
+use std::sync::{Arc, PoisonError, RwLock, Weak};
+use std::time::Duration;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use octipus_agent::service::MessageOptions;
+use octipus_core::config::Env;
+use octipus_models::js;
+use octipus_models::registry::ModelRegistry;
+use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::cron::{DueHook, truthy};
+use crate::routes::channels::delivery::{self, EXTERNAL, Reason};
+use crate::routes::channels::registry::{self, Outbound};
+use crate::schedule_fire::{ActionResult, interpolate, js_str};
+
+static STATE: RwLock<Weak<AppState>> = RwLock::new(Weak::new());
+
+/// Register the install whose agent host, gateway and settings scheduled
+/// actions use. Call once the router built the state.
+// ponytail: one install per process, like `note_embed::bind`.
+pub fn bind(state: &Arc<AppState>) {
+    *STATE.write().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(state);
+}
+
+fn state() -> Option<Arc<AppState>> {
+    STATE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .upgrade()
+}
+
+/// `ActionResult.notStarted` / `droppedByStop`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Halt {
+    #[default]
+    Ran,
+    NotStarted,
+    DroppedByStop,
+}
+
+struct Run {
+    hook: DueHook,
+    trigger: String,
+    halt: Cell<Halt>,
+}
+
+tokio::task_local! {
+    static RUN: Run;
+}
+
+/// Run `action` for `hook` (fired as `trigger`) with the run's task-local.
+pub(crate) async fn scoped<F: Future<Output = ActionResult>>(
+    hook: &DueHook,
+    trigger: &str,
+    action: F,
+) -> (ActionResult, Halt) {
+    let run = Run {
+        hook: hook.clone(),
+        trigger: trigger.to_owned(),
+        halt: Cell::new(Halt::Ran),
+    };
+    RUN.scope(run, async {
+        let r = action.await;
+        (r, RUN.with(|r| r.halt.get()))
+    })
+    .await
+}
+
+/// The hook and trigger type of the run, when [`scoped`] set them.
+pub(crate) fn current() -> Option<(DueHook, String)> {
+    RUN.try_with(|r| (r.hook.clone(), r.trigger.clone())).ok()
+}
+
+fn halt(h: Halt) {
+    let _ = RUN.try_with(|r| r.halt.set(h));
+}
+
+pub(crate) fn failed(error: impl Into<String>) -> ActionResult {
+    ActionResult {
+        success: false,
+        data: None,
+        error: Some(error.into()),
+    }
+}
+
+/// `interpolateTemplate(config[key] || fallback, context)`: a truthy value
+/// that is no string throws in `template.replace`.
+fn template(
+    config: &Value,
+    key: &str,
+    fallback: &str,
+    ctx: &Value,
+    now: DateTime<Utc>,
+) -> Result<String, ActionResult> {
+    match config.get(key) {
+        Some(Value::String(t)) if !t.is_empty() => Ok(interpolate(t, ctx, now)),
+        Some(v) if truthy(Some(v)) => Err(failed("template.replace is not a function")),
+        _ => Ok(interpolate(fallback, ctx, now)),
+    }
+}
+
+/// The module gate of `executeAction`: an automation of a module that is
+/// off does not run.
+pub(crate) async fn module_off(db: &PgPool, env: &Env, config: &Value) -> Option<ActionResult> {
+    let id = config.get("module")?.as_str()?;
+    let m = crate::routes::modules::module_by_id(id)?;
+    let state = state();
+    let on = if let Some(n) = state.as_ref().and_then(|s| s.native.as_ref()) {
+        crate::routes::tool_registry::enabled_modules(n).await
+    } else {
+        // ponytail: unbound (a test pool): settings only, read per run.
+        let n = crate::pipeline::Native::new(db.clone(), env.clone());
+        crate::routes::tool_registry::enabled_modules(&n).await
+    };
+    (!on.contains(m.id.as_str())).then(|| {
+        failed(format!(
+            "The {} module is switched off on this install, so this automation does not run.",
+            m.title
+        ))
+    })
+}
+
+// ── notify ──────────────────────────────────────────────────────────────
+
+const NOT_ALLOWED: &str = "not linked to you and not an approved shared destination; ask an admin to add it under Admin → Notification destinations";
+/// `IN_APP_CHANNELS`.
+const IN_APP: [&str; 2] = ["webchat", "api"];
+/// `RETRY_DELAYS_MS[0]`.
+const FIRST_RETRY_MS: i64 = 30_000;
+
+/// `parseChannelTarget(spec)`.
+fn parse_channel_target(spec: &str) -> Option<(String, String)> {
+    let idx = spec.find(':').filter(|i| *i > 0)?;
+    let kind = js::trim(&spec[..idx]);
+    let id = js::trim(&spec[idx + 1..]);
+    (!kind.is_empty() && !id.is_empty()).then(|| (kind.to_owned(), id.to_owned()))
+}
+
+/// `explicitNotifyTargets(config)`.
+fn explicit_targets(c: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<_> = c
+        .get("notifyChannels")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| parse_channel_target(&js_str(s)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let (Some(t), Some(i)) = (c.get("channelType"), c.get("channelId"))
+        && truthy(Some(t))
+        && truthy(Some(i))
+    {
+        out.push((js_str(t), js_str(i)));
+    }
+    out
+}
+
+/// `ownerTargets(loadNotifyScope(user))`: `(type, id, label)`.
+// ponytail: verified `channel_identities` only, as `delivery::allowed`
+// decides ownership; legacy JSON bindings join when that check reads them.
+async fn owner_targets(
+    db: &PgPool,
+    user: &str,
+) -> Result<Vec<(String, String, String)>, sqlx::Error> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT channel_type, external_id, external_handle FROM channel_identities
+          WHERE user_id = $1::uuid AND verified_at IS NOT NULL AND channel_type = ANY($2)
+          ORDER BY created_at, id",
+    )
+    .bind(user)
+    .bind(EXTERNAL.map(str::to_owned).to_vec())
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(t, id, handle)| {
+            let label = format!(
+                "{t}:{}",
+                handle
+                    .filter(|h| !h.is_empty())
+                    .unwrap_or_else(|| id.clone())
+            );
+            (t, id, label)
+        })
+        .collect())
+}
+
+/// `DurableDeliveryResult`.
+#[derive(Debug, PartialEq, Eq)]
+enum Sent {
+    Ok,
+    Queued(String),
+    NotAllowed(String),
+    Failed(String),
+}
+
+/// `webChatChannel.sendToUser`: only a connection showing the chat page.
+fn send_in_app(user: &str, content: &str) -> Result<(), String> {
+    let no_page = || format!("No open chat page for user: {user}");
+    let state = state().ok_or_else(no_page)?;
+    let gw = state
+        .gateway()
+        .filter(|gw| {
+            gw.connections_by_user(user)
+                .iter()
+                .any(|c| c.resources.contains("chat:inbox"))
+        })
+        .ok_or_else(no_page)?;
+    gw.hub().publish_event(octipus_agent::hub::NewEvent::new(
+        "chat.message",
+        "webchat",
+        Some(user),
+        None,
+        json!({
+            "role": "assistant",
+            "content": content,
+            "proactive": true,
+            "messageId": uuid::Uuid::new_v4().to_string(),
+            "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        }),
+    ));
+    Ok(())
+}
+
+/// `deliverDurably(user, type, id, {content}, {kind, meta})`.
+async fn deliver_durably(
+    db: &PgPool,
+    user: &str,
+    kind: &str,
+    id: &str,
+    content: &str,
+    job: &str,
+    meta: &Value,
+) -> Sent {
+    if IN_APP.contains(&kind) {
+        if id != user {
+            return Sent::NotAllowed(format!("{kind}:{id} is {NOT_ALLOWED}"));
+        }
+        return send_in_app(user, content).map_or_else(Sent::Failed, |()| Sent::Ok);
+    }
+    let error = match delivery::deliver(db, user, kind, id, &Outbound::text(content)).await {
+        Ok(_) => return Sent::Ok,
+        Err((Reason::NotAllowed, e)) => return Sent::NotAllowed(e),
+        Err((Reason::Unresolved, e)) => return Sent::Failed(e),
+        Err((Reason::SendFailed, e)) => e,
+    };
+    if registry::get(kind).is_none() {
+        // `UnifiedMessagingInterface.send`'s wording.
+        return Sent::Failed(format!("Channel not registered: {kind}"));
+    }
+    if !EXTERNAL.contains(&kind) {
+        return Sent::Failed(error);
+    }
+    let queued = sqlx::query(
+        "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, thread_id, kind, meta,
+           attempts, last_error, next_attempt_at)
+         VALUES ($1::uuid, $2, $3, $4, NULL, $5, $6::jsonb, 1, $7, now() + $8::bigint * interval '1 millisecond')",
+    )
+    .bind(user)
+    .bind(kind)
+    .bind(id)
+    .bind(content)
+    .bind(job)
+    .bind(meta.to_string())
+    .bind(&error)
+    .bind(FIRST_RETRY_MS)
+    .execute(db)
+    .await;
+    match queued {
+        Ok(_) => {
+            tracing::warn!(user, kind, job, error = %error, "Channel send failed; queued for retry");
+            Sent::Queued(error)
+        }
+        Err(err) => {
+            tracing::error!(%err, user, kind, "Channel send failed and could not be queued for retry");
+            Sent::Failed(error)
+        }
+    }
+}
+
+/// `executeNotify`.
+pub(crate) async fn notify(
+    db: &PgPool,
+    hook: Option<&DueHook>,
+    config: &Value,
+    ctx: &Value,
+    now: DateTime<Utc>,
+) -> ActionResult {
+    // An incoming webhook's rendered template stands in for a missing
+    // `notifyMessage`.
+    let rendered = ctx
+        .pointer("/webhook/body/_renderedMessage")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty() && !truthy(config.get("notifyMessage")));
+    let message = match rendered {
+        Some(m) => interpolate(m, ctx, now),
+        None => match template(config, "notifyMessage", "Hook triggered", ctx, now) {
+            Ok(m) => m,
+            Err(r) => return r,
+        },
+    };
+    let Some(hook) = hook else {
+        return failed("Notify hook has no owner");
+    };
+    let mut targets: Vec<(String, String, String)> = Vec::new();
+    if truthy(config.get("notifyOwner")) {
+        let own = match owner_targets(db, &hook.user_id).await {
+            Ok(o) => o,
+            Err(e) => return failed(e.to_string()),
+        };
+        if own.is_empty() {
+            return failed(
+                "No channels linked to your account. Link a channel in Settings → Channels.",
+            );
+        }
+        targets.extend(own);
+    }
+    for (t, id) in explicit_targets(config) {
+        let label = format!("{t}:{id}");
+        targets.push((t, id, label));
+    }
+    if targets.is_empty() {
+        return failed(
+            "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        );
+    }
+    let meta = json!({ "hookId": hook.id });
+    let (mut results, mut skipped, mut skip_errors) = (Vec::new(), Vec::new(), Vec::new());
+    for (kind, id, label) in targets {
+        match deliver_durably(db, &hook.user_id, &kind, &id, &message, "hook_notify", &meta).await {
+            Sent::Ok => results.push(json!({ "channel": label, "success": true })),
+            Sent::Queued(e) => results.push(json!({ "channel": label, "success": false, "queued": true, "error": format!("{e} (queued for retry)") })),
+            Sent::NotAllowed(e) => {
+                tracing::warn!(hook_id = %hook.id, user_id = %hook.user_id, channel_type = %kind, channel_id = %id,
+                    "Notify hook target is not linked to the hook owner nor an approved shared destination; skipping it");
+                skipped.push(label);
+                skip_errors.push(e);
+            }
+            Sent::Failed(e) => results.push(json!({ "channel": label, "success": false, "error": e })),
+        }
+    }
+    let ok = |r: &Value| r["success"] == true || r["queued"] == true;
+    let any_success = results.iter().any(ok);
+    if !any_success && results.is_empty() {
+        return ActionResult {
+            success: false,
+            data: Some(json!({ "skipped": skipped })),
+            error: Some(skip_errors.join("; ")),
+        };
+    }
+    let summary: Vec<String> = results
+        .iter()
+        .filter(|r| r["success"] != true)
+        .map(|r| format!("{}: {}", js_str(&r["channel"]), js_str(&r["error"])))
+        .chain(skip_errors)
+        .collect();
+    let summary = summary.join("; ");
+    let data = if skipped.is_empty() {
+        json!({ "results": results })
+    } else {
+        json!({ "results": results, "skipped": skipped })
+    };
+    ActionResult {
+        success: any_success,
+        data: Some(data),
+        error: (!any_success).then(|| {
+            if summary.is_empty() {
+                "All notification channels failed".to_owned()
+            } else {
+                summary
+            }
+        }),
+    }
+}
+
+/// `notifyOwnerWithResult`, not awaited by its caller.
+// ponytail: no inline-UI fallback text (comes with the inline-ui item).
+async fn notify_owner_with_result(db: PgPool, user: String, result: String) {
+    let targets = match owner_targets(&db, &user).await {
+        Ok(t) => t,
+        Err(err) => return tracing::error!(%err, "Failed to notify owner with orchestrated result"),
+    };
+    let text = if js::utf16_len(&result) > 3000 {
+        format!(
+            "{}\n\n…(truncated)",
+            &result[..js::utf16_to_byte(&result, 3000)]
+        )
+    } else {
+        result
+    };
+    for (kind, id, _) in targets {
+        match deliver_durably(&db, &user, &kind, &id, &text, "hook_result", &json!({})).await {
+            Sent::Ok | Sent::Queued(_) => {}
+            Sent::NotAllowed(e) | Sent::Failed(e) => {
+                tracing::warn!(error = %e, channel = %kind, "Failed to notify owner channel");
+            }
+        }
+    }
+}
+
+// ── sessions ────────────────────────────────────────────────────────────
+
+/// `resolveSession(id, user, 'hook')` for a fresh uuid: a `hook` session in
+/// the user's default workspace.
+async fn create_hook_session(db: &PgPool, id: &str, user: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
+         VALUES ($1::uuid, $2::uuid,
+                 (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1),
+                 'hook', $1, 'hook conversation', 'active')",
+    )
+    .bind(id)
+    .bind(user)
+    .execute(db)
+    .await
+    .map(drop)
+}
+
+/// Whether `session` is a personal session `user` owns (`canActInSession`
+/// for a non-room session).
+async fn owns(db: &PgPool, session: &str, user: &str) -> Result<bool, sqlx::Error> {
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT user_id::text, kind FROM sessions WHERE id = $1::uuid")
+            .bind(session)
+            .fetch_optional(db)
+            .await?;
+    Ok(row.is_none_or(|(owner, kind)| owner == user && kind != "room"))
+}
+
+async fn stored_session(db: &PgPool, hook: &str) -> Result<Option<Option<String>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT session_id::text FROM hooks WHERE id = $1::uuid")
+        .bind(hook)
+        .fetch_optional(db)
+        .await
+}
+
+/// `resolveOwnedHookSessionId` + `persistHookSessionId` for a scheduled
+/// run: the hook's own session when the owner holds it; else, with none
+/// stored, a minted session saved on the hook (a concurrent first run's
+/// wins); a foreign stored one gives a fresh unpersisted id. `None`: the
+/// hook was deleted.
+async fn hook_session(db: &PgPool, hook: &DueHook) -> Result<Option<String>, sqlx::Error> {
+    let Some(stored) = stored_session(db, &hook.id).await? else {
+        return Ok(None);
+    };
+    if let Some(id) = stored {
+        if owns(db, &id, &hook.user_id).await? {
+            return Ok(Some(id));
+        }
+        tracing::warn!(hook_id = %hook.id, user_id = %hook.user_id, session_id = %id,
+            "Hook trigger named a session owned by another user; using the hook session instead");
+        return Ok(Some(uuid::Uuid::new_v4().to_string()));
+    }
+    let minted = uuid::Uuid::new_v4().to_string();
+    create_hook_session(db, &minted, &hook.user_id).await?;
+    let saved: Option<i32> = sqlx::query_scalar(
+        "UPDATE hooks SET session_id = $2::uuid WHERE id = $1::uuid AND session_id IS NULL RETURNING 1",
+    )
+    .bind(&hook.id)
+    .bind(&minted)
+    .fetch_optional(db)
+    .await?;
+    if saved.is_some() {
+        return Ok(Some(minted));
+    }
+    if let Err(err) = sqlx::query("DELETE FROM sessions WHERE id = $1::uuid")
+        .bind(&minted)
+        .execute(db)
+        .await
+    {
+        tracing::warn!(%err, hook_id = %hook.id, "Could not drop the session of a lost hook session mint");
+    }
+    Ok(stored_session(db, &hook.id).await?.flatten())
+}
+
+/// `resolveAgentScope`: the session's workspace, else the user's default.
+async fn workspace(
+    db: &PgPool,
+    session: Option<&str>,
+    user: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT coalesce((SELECT workspace_id FROM sessions WHERE id = $1::uuid),
+                         (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1))::text",
+    )
+    .bind(session)
+    .bind(user)
+    .fetch_one(db)
+    .await
+}
+
+// ── spawn_agent ─────────────────────────────────────────────────────────
+
+/// JavaScript `Number(v)`.
+fn js_number(v: Option<&Value>) -> f64 {
+    match v {
+        Some(Value::Null) => 0.0,
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(Value::String(s)) => js::string_to_number(s).unwrap_or(f64::NAN),
+        None | Some(_) => f64::NAN,
+    }
+}
+
+/// `renderAwayDigest(collectAwayDigest(backgroundUserPrincipal(user), since))`
+/// through the digest route; `None` when it cannot be built (fail-soft).
+async fn away_digest(
+    state: &Arc<AppState>,
+    user: &str,
+    hours: f64,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    #[allow(clippy::cast_possible_truncation)]
+    let since = now - chrono::Duration::milliseconds((hours * 3_600_000.0) as i64);
+    let principal = crate::pipeline::Principal {
+        user: Some(crate::pipeline::User {
+            id: user.to_owned(),
+            username: user.to_owned(),
+            is_admin: false,
+            scopes: Vec::new(),
+            credential: crate::pipeline::Credential::ApiToken,
+            actor_user_id: None,
+        }),
+        workspace: None,
+    };
+    let query = format!(
+        "since={}",
+        since.to_rfc3339_opts(SecondsFormat::Millis, true)
+    );
+    match crate::routes::digest::away(
+        axum::extract::State(Arc::clone(state)),
+        axum::Extension(principal),
+        axum::extract::RawQuery(Some(query)),
+    )
+    .await
+    {
+        Ok(reply) => reply
+            .body()
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        Err(err) => {
+            tracing::warn!(
+                ?err,
+                "away digest unavailable for this hook run; proceeding without it"
+            );
+            None
+        }
+    }
+}
+
+/// `executeSpawnAgent` for a schedule (or a manually fired) hook.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn spawn_agent(
+    db: &PgPool,
+    config: &Value,
+    ctx: &Value,
+    now: DateTime<Utc>,
+) -> ActionResult {
+    let Some((hook, trigger)) = current() else {
+        return failed("spawn_agent runs only for a stored hook");
+    };
+    // The heartbeat tick runs a role heartbeat itself (crate::cron::heartbeat);
+    // anything else that reaches here is refused before it mints a session.
+    if trigger == "heartbeat" {
+        let role = hook
+            .trigger_config
+            .get("role")
+            .and_then(Value::as_str)
+            .is_some_and(|r| !js::trim(r).is_empty());
+        return failed(if role {
+            "A role heartbeat runs only from the heartbeat schedule, after its gate"
+        } else {
+            "Personal heartbeat checks run in the background, not as chat or General turns"
+        });
+    }
+    // An event's text (a webhook payload, a message, an agent or tool
+    // result) reaches the prompt only fenced as untrusted, with the flow
+    // guard's taint: not ported, so such a spawn fails closed.
+    if ["webhook", "message", "agent", "tool"]
+        .iter()
+        .any(|k| ctx.get(*k).is_some())
+    {
+        return failed(format!(
+            "spawn_agent on a {trigger} event does not run in the Rust backend yet: untrusted event fencing is not ported"
+        ));
+    }
+    let orchestrated = truthy(config.get("orchestrated"));
+    let read_only = config.get("readOnly") == Some(&Value::Bool(true));
+    if read_only && !orchestrated {
+        return failed(
+            "A read-only hook runs through the root agent: set \"orchestrated\": true (Route through rootAgent).",
+        );
+    }
+    if read_only {
+        return failed(
+            "Read-only hook turns (readOnly) do not run in the Rust backend yet: the read-only tool gate is not ported",
+        );
+    }
+    if config
+        .get("threadKey")
+        .and_then(Value::as_str)
+        .is_some_and(|k| !js::trim(k).is_empty())
+    {
+        return failed("Thread sessions (threadKey) do not run in the Rust backend yet");
+    }
+    let Some(state) = state() else {
+        return failed("agent runtime not ready");
+    };
+    let Some(host) = state.agents.get().cloned() else {
+        return failed("agent runtime not ready");
+    };
+    let session = match hook_session(db, &hook).await {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            return failed(format!(
+                "Hook {} was deleted before its first run started",
+                hook.id
+            ));
+        }
+        Err(e) => return failed(e.to_string()),
+    };
+    if config.get("projectPath").is_some() {
+        return failed("Hook project folders (projectPath) do not run in the Rust backend yet");
+    }
+    let user = hook.user_id.clone();
+    let mut prompt = match template(config, "agentPrompt", "", ctx, now) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let hours = js_number(config.get("awayDigestHours"));
+    if hours.is_finite()
+        && hours > 0.0
+        && let Some(digest) = away_digest(&state, &user, hours, now).await
+    {
+        prompt = format!("{digest}\n\n{prompt}");
+    }
+    // A schedule context carries no message: the turn runs on the prompt.
+    let message = prompt.clone();
+
+    if orchestrated {
+        let turn = host
+            .service
+            .handle_message(
+                &session,
+                &user,
+                &message,
+                MessageOptions {
+                    channel: Some("hook".into()),
+                    ..MessageOptions::default()
+                },
+            )
+            .await;
+        let r = match turn {
+            Ok(r) => r,
+            Err(cancelled) => {
+                tracing::info!(hook_id = %hook.id, session_id = %session, "Queued hook turn dropped by stop");
+                halt(Halt::DroppedByStop);
+                return ActionResult {
+                    success: false,
+                    data: Some(json!({ "droppedByStop": true })),
+                    error: Some(cancelled.reason),
+                };
+            }
+        };
+        let slice = |s: &str| s[..js::utf16_to_byte(s, 1000)].to_owned();
+        if r.not_started {
+            tracing::warn!(hook_id = %hook.id, session_id = %session, error = %r.response, "Orchestrated hook turn refused before any agent started");
+            halt(Halt::NotStarted);
+            return ActionResult {
+                success: false,
+                data: Some(json!({ "orchestrated": true })),
+                error: Some(slice(&r.response)),
+            };
+        }
+        if (truthy(config.get("notifyRoot")) || truthy(config.get("notifyOwner")))
+            && !r.response.is_empty()
+        {
+            tokio::spawn(notify_owner_with_result(
+                db.clone(),
+                user.clone(),
+                r.response.clone(),
+            ));
+        }
+        let outcome = r.outcome.map(octipus_agent::root_turn::TurnOutcome::as_str);
+        let failed_turn = matches!(outcome, Some("failed" | "cancelled"));
+        let mut data = Map::new();
+        if let Some(id) = &r.agent_id {
+            data.insert("agentId".into(), id.clone().into());
+        }
+        data.insert("response".into(), r.response.clone().into());
+        data.insert("orchestrated".into(), true.into());
+        data.insert("outcome".into(), outcome.map_or(Value::Null, Value::from));
+        return ActionResult {
+            success: !failed_turn,
+            error: failed_turn.then(|| {
+                let text = if r.response.is_empty() {
+                    format!("The agent turn {}", outcome.unwrap_or_default())
+                } else {
+                    r.response.clone()
+                };
+                slice(&text)
+            }),
+            data: Some(Value::Object(data)),
+        };
+    }
+
+    // Direct spawn: a General worker with the prompt as its system prompt.
+    let ws = match workspace(db, Some(&session), &user).await {
+        Ok(w) => w,
+        Err(e) => return failed(e.to_string()),
+    };
+    let topic = config
+        .get("agentTopic")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("general")
+        .to_owned();
+    let registry = ModelRegistry::new(db.clone());
+    let who = Requester {
+        user_id: Some(&user),
+        in_space: false,
+        space_role: None,
+        sponsor: None,
+    };
+    let row = match config
+        .get("agentModel")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+    {
+        Some(name) => resolve_by_name(&registry, &|_| false, who, &user, name).await,
+        None => resolve_by_topic(&registry, &|_| false, who, &topic, false, true).await,
+    };
+    let row = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => return failed(format!("No model bound to topic '{topic}'")),
+        Err(e) => return failed(e.to_string()),
+    };
+    let spec = crate::agent_host::WorkerSpec {
+        session_id: session.clone(),
+        user_id: user.clone(),
+        workspace_id: ws,
+        topic,
+        row,
+        system_prompt: Some(prompt),
+    };
+    let handle = match host.spawn_worker(spec).await {
+        Ok(h) => h,
+        Err(e) => {
+            // ponytail: every spawn refusal counts as the capacity refusal
+            // (`isCapacityRefusal`); the concurrency cap is the one in Rust.
+            tracing::warn!(hook_id = %hook.id, session_id = %session, err = %e, "Hook spawn refused before any agent started");
+            halt(Halt::NotStarted);
+            return failed(e);
+        }
+    };
+    let agent_id = handle.id();
+    if !message.is_empty() {
+        host.run_worker(Arc::clone(&handle), message).await;
+        if truthy(config.get("notifyOwner")) {
+            let (db, manager) = (db.clone(), host.manager().clone());
+            let id = agent_id.clone();
+            tokio::spawn(async move {
+                if let Some(result) = completed_result(&manager, &id).await {
+                    notify_owner_with_result(db, user, result).await;
+                }
+            });
+        }
+    }
+    ActionResult {
+        success: true,
+        data: Some(json!({ "agentId": agent_id })),
+        error: None,
+    }
+}
+
+/// The `complete` event's result of `agent_id` once it ends (30 min at most).
+async fn completed_result(
+    manager: &octipus_agent::agent_manager::AgentManager,
+    agent_id: &str,
+) -> Option<String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_mins(30);
+    while tokio::time::Instant::now() < deadline {
+        for e in manager.events(agent_id, 0) {
+            if e.event.kind == octipus_agent::agent_manager::AgentEventKind::Complete {
+                return e
+                    .event
+                    .data
+                    .get("result")
+                    .and_then(Value::as_str)
+                    .filter(|r| !r.is_empty())
+                    .map(str::to_owned);
+            }
+            if matches!(
+                e.event.kind,
+                octipus_agent::agent_manager::AgentEventKind::Error
+            ) {
+                return None;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    None
+}
+
+// ── execute_tool ────────────────────────────────────────────────────────
+
+/// `executeTool`: the tool function as the hook owner, unattended, in the
+/// hook's session when it is the owner's.
+pub(crate) async fn execute_tool(
+    db: &PgPool,
+    config: &Value,
+    ctx: &Value,
+    now: DateTime<Utc>,
+) -> ActionResult {
+    let (Some(tool), Some(action)) = (config.get("toolId"), config.get("toolAction")) else {
+        return failed("Tool ID and action required");
+    };
+    if !truthy(Some(tool)) || !truthy(Some(action)) {
+        return failed("Tool ID and action required");
+    }
+    let (tool, action) = (js_str(tool), js_str(action));
+    let Some((hook, _)) = current() else {
+        return failed("execute_tool runs only for a stored hook");
+    };
+    let Some(state) = state() else {
+        return failed("tool runtime not ready");
+    };
+    let Some(native) = state.native.as_ref() else {
+        return failed("tool runtime not ready");
+    };
+    if let Some(owner) = crate::routes::modules::modules()
+        .iter()
+        .find(|m| m.tools.contains(&tool))
+        && !crate::routes::tool_registry::enabled_modules(native)
+            .await
+            .contains(owner.id.as_str())
+    {
+        return failed(format!(
+            "The {} module is switched off on this install, so its tools are not available. Do not retry; an admin turns it on in Settings → Modules.",
+            owner.title
+        ));
+    }
+    let mut params = Map::new();
+    if let Some(Value::Object(p)) = config.get("toolParams") {
+        for (k, v) in p {
+            let v = match v {
+                Value::String(s) => interpolate(s, ctx, now).into(),
+                v => v.clone(),
+            };
+            params.insert(k.clone(), v);
+        }
+    }
+    let own = match stored_session(db, &hook.id).await {
+        Ok(Some(Some(s))) => match owns(db, &s, &hook.user_id).await {
+            Ok(true) => Some(s),
+            Ok(false) => None,
+            Err(e) => return failed(e.to_string()),
+        },
+        Ok(_) => None,
+        Err(e) => return failed(e.to_string()),
+    };
+    let ws = match workspace(db, own.as_deref(), &hook.user_id).await {
+        Ok(w) => w,
+        Err(e) => return failed(e.to_string()),
+    };
+    let Some(settings) = native.settings().current().await else {
+        return failed("settings unavailable");
+    };
+    let turn = crate::turn_tools::Turn {
+        agent: crate::turn_tools::AgentRef::Fixed(format!("hook-{}", uuid::Uuid::new_v4())),
+        user_id: hook.user_id.clone(),
+        session_id: own.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        workspace_id: ws,
+        role: "general".into(),
+        root: false,
+        topic: Some("hook".into()),
+        model_name: Some("default".into()),
+        funding: Some("own".into()),
+        trigger: "schedule".into(),
+    };
+    if crate::routes::tools::trusted_extensions(native, &settings.service) {
+        return failed(format!(
+            "Tool \"{tool}__{action}\" refused: {}.",
+            crate::routes::tools::EXTENSION_HOOKS_REFUSAL
+        ));
+    }
+    match crate::turn_tools::direct_call(&state, native, &settings, turn, &tool, &action, params)
+        .await
+    {
+        Err(e) => failed(e),
+        Ok(None) if crate::routes::tool_registry::get(&tool).is_none() => {
+            failed(format!("Tool not found: {tool}"))
+        }
+        Ok(None) => failed(format!("Tool not found: {tool}.{action}")),
+        Ok(Some(Ok(result))) => ActionResult {
+            success: true,
+            data: Some(result).filter(|r| !r.is_null()),
+            error: None,
+        },
+        Ok(Some(Err(e))) => failed(e.message()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notify_targets_parse_like_node() {
+        assert_eq!(
+            parse_channel_target(" telegram : 42 "),
+            Some(("telegram".into(), "42".into()))
+        );
+        assert_eq!(parse_channel_target(":42"), None);
+        assert_eq!(parse_channel_target("telegram:"), None);
+        let c = json!({"notifyChannels": ["slack:C1", "bad", 7], "channelType": "telegram", "channelId": 9});
+        assert_eq!(
+            explicit_targets(&c),
+            [
+                ("slack".to_owned(), "C1".to_owned()),
+                ("telegram".to_owned(), "9".to_owned())
+            ]
+        );
+        assert!(explicit_targets(&json!({"channelType": "telegram", "channelId": ""})).is_empty());
+    }
+
+    #[test]
+    fn digest_hours_follow_js_number() {
+        assert!((js_number(Some(&json!("24"))) - 24.0).abs() < f64::EPSILON);
+        assert!((js_number(Some(&json!(true))) - 1.0).abs() < f64::EPSILON);
+        assert!(js_number(Some(&json!("x"))).is_nan());
+        assert!(js_number(None).is_nan());
+        assert!(js_number(Some(&json!(null))).abs() < f64::EPSILON);
+    }
+}

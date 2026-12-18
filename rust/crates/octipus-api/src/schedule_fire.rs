@@ -5,19 +5,17 @@
 //!
 //! Ported: the trigger match, `conditions`, the run gates (cooldown, max
 //! executions, deactivated owner) with their `skipped` rows, the run
-//! reservation, the `hook_executions` row, `lastError` and the once-per-streak
-//! `schedule_failed` notification.
+//! reservation and its hand-back for a run that never started, the
+//! `hook_executions` row, `lastError`, the once-per-streak `schedule_failed`
+//! notification and `retryNotStartedHook`.
 //!
-//! Actions run natively ([`is_native`]): `webhook` (`executeWebhook` through
-//! the SSRF guard of [`crate::ssrf`]), `n8n_workflow` (`executeN8NWorkflow`),
-//! and a `notify` without any channel (its configuration error). Every other
-//! action (delivery to channels, agent turns, tools) is not run: the run is
-//! logged as an error naming the action, and the owner is told. The cron
-//! owner switch refuses to start while an enabled schedule hook needs such an
-//! action ([`crate::cron::non_native_hooks`]). A schedule `watch` (only valid
-//! on an orchestrated `spawn_agent`), `notStarted` with
-//! `retryNotStartedHook`, and `droppedByStop` only arise in a `spawn_agent`
-//! run, so they come with that action (plan item 3k).
+//! Every action `executeAction` knows runs natively ([`is_native`]):
+//! `webhook` (`executeWebhook` through the SSRF guard of [`crate::ssrf`]),
+//! `n8n_workflow` (`executeN8NWorkflow`), and through
+//! [`crate::schedule_actions`] the module gate, `notify`, `spawn_agent` and
+//! `execute_tool`. Only an action name Node does not know is refused
+//! ([`crate::cron::non_native_hooks`]). A schedule `watch` is not probed:
+//! the run always goes ahead, as Node does when its unchanged check fails.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use octipus_core::config::Env;
@@ -27,6 +25,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::cron::{Claimed, DueHook, truthy};
+use crate::schedule_actions::{self, Halt};
 use crate::ssrf;
 
 /// `NOT_STARTED_PREFIX` (src/core/cron-runner.ts).
@@ -51,67 +50,36 @@ pub struct ActionResult {
 }
 
 fn failed(error: &str) -> ActionResult {
-    ActionResult {
-        success: false,
-        data: None,
-        error: Some(error.to_owned()),
-    }
+    schedule_actions::failed(error)
 }
 
-/// The result of `executeAction` when Rust can produce it without a
-/// subsystem that is still Node's; `None` when the action does not run here.
-#[must_use]
-pub fn native_action(action: &str, config: &Value) -> Option<ActionResult> {
-    let Value::Object(c) = config else {
-        return None;
-    };
-    // A module automation first asks the module registry (not ported).
-    if c.get("module").is_some_and(Value::is_string) {
-        return None;
-    }
-    match action {
-        "webhook" if !truthy(c.get("webhookUrl")) => Some(failed("Webhook URL not configured")),
-        "notify"
-            if !(truthy(c.get("notifyOwner"))
-                || c.get("notifyChannels")
-                    .and_then(Value::as_array)
-                    .is_some_and(|a| !a.is_empty())
-                || truthy(c.get("channelType")) && truthy(c.get("channelId"))) =>
-        {
-            Some(failed(
-                "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
-            ))
-        }
-        _ => None,
-    }
-}
+/// The actions `executeAction` knows.
+pub const ACTIONS: [&str; 5] = [
+    "notify",
+    "spawn_agent",
+    "webhook",
+    "n8n_workflow",
+    "execute_tool",
+];
 
-/// Whether Rust runs this action on a `schedule` hook: [`native_action`]'s
-/// configuration errors, `webhook` and `n8n_workflow`. A module automation
-/// never (the module registry is not ported). A `spawn_agent` on a
-/// `heartbeat` hook runs natively through [`crate::cron::heartbeat`]
-/// ([`is_native_heartbeat`]); a scheduled `spawn_agent` (a General or
-/// orchestrated turn) does not yet.
+/// Whether Rust runs this action: every action Node's `executeAction`
+/// knows, whatever its configuration (a bad one fails the run with Node's
+/// error); an unknown name is Node's `Unknown action type` too, but nothing
+/// would ever run it, so the cron switch refuses it.
 #[must_use]
-pub fn is_native(action: &str, config: &Value) -> bool {
-    let Value::Object(c) = config else {
-        return false;
-    };
-    if c.get("module").is_some_and(Value::is_string) {
-        return false;
-    }
-    native_action(action, config).is_some() || matches!(action, "webhook" | "n8n_workflow")
+pub fn is_native(action: &str, _config: &Value) -> bool {
+    ACTIONS.contains(&action)
 }
 
 /// Whether the heartbeat tick runs this `heartbeat` hook's action:
-/// `spawn_agent` (the gated role turn or task dispatch) and every action
-/// [`is_native`] runs.
+/// `spawn_agent` (the gated role turn or task dispatch, [`crate::cron::heartbeat`])
+/// and every action [`is_native`] runs.
 #[must_use]
 pub fn is_native_heartbeat(action: &str, config: &Value) -> bool {
-    action == "spawn_agent" && config.get("module").is_none_or(|m| !m.is_string())
-        || is_native(action, config)
+    is_native(action, config)
 }
 
+/// `executeAction(hook, context)` for the hook [`run_hook_with`] runs.
 pub(crate) async fn execute_action(
     db: &PgPool,
     env: &Env,
@@ -120,23 +88,34 @@ pub(crate) async fn execute_action(
     ctx: &Value,
     now: DateTime<Utc>,
 ) -> ActionResult {
-    if let Some(r) = native_action(action, config) {
+    if let Some(r) = schedule_actions::module_off(db, env, config).await {
         return r;
     }
-    if !is_native(action, config) {
-        return failed(&format!(
-            "The {action} action does not run in the Rust backend yet (docs/plans/rust-port-plan.md, item 3d-2)"
-        ));
-    }
-    if action == "webhook" {
-        webhook(config, ctx, now).await
-    } else {
-        n8n_workflow(db, env, config, ctx).await
+    let hook = schedule_actions::current().map(|(h, _)| h);
+    // Boxed: the agent and tool runtimes make large futures, and every
+    // caller up to the cron and webhook tasks would carry them inline.
+    match action {
+        "notify" => {
+            Box::pin(schedule_actions::notify(
+                db,
+                hook.as_ref(),
+                config,
+                ctx,
+                now,
+            ))
+            .await
+        }
+        "spawn_agent" => Box::pin(schedule_actions::spawn_agent(db, config, ctx, now)).await,
+        "webhook" if !truthy(config.get("webhookUrl")) => failed("Webhook URL not configured"),
+        "webhook" => Box::pin(webhook(config, ctx, now)).await,
+        "n8n_workflow" => Box::pin(n8n_workflow(db, env, config, ctx)).await,
+        "execute_tool" => Box::pin(schedule_actions::execute_tool(db, config, ctx, now)).await,
+        _ => failed(&format!("Unknown action type: {action}")),
     }
 }
 
 /// `String(value)` for a JSON value.
-fn js_str(v: &Value) -> String {
+pub(crate) fn js_str(v: &Value) -> String {
     match v {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
@@ -713,20 +692,39 @@ async fn record_skip(
 }
 
 /// `reserveRun`: count one run only while cooldown and max executions still
-/// allow it, decided by the database.
-async fn reserve_run(db: &PgPool, hook_id: &str) -> Result<bool, sqlx::Error> {
-    let row: Option<i32> = sqlx::query_scalar(
+/// allow it, decided by the database. The stamped `last_executed_at` (epoch
+/// ms), `None` when not reserved.
+async fn reserve_run(db: &PgPool, hook_id: &str) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
         "UPDATE hooks SET execution_count = execution_count + 1, last_executed_at = now()
           WHERE id = $1::uuid
             AND (max_executions IS NULL OR max_executions <= 0 OR execution_count < max_executions)
             AND (cooldown_ms IS NULL OR cooldown_ms <= 0 OR last_executed_at IS NULL
                  OR last_executed_at <= now() - cooldown_ms * interval '1 millisecond')
-         RETURNING 1",
+         RETURNING floor(extract(epoch FROM last_executed_at) * 1000)::bigint",
     )
     .bind(hook_id)
     .fetch_optional(db)
-    .await?;
-    Ok(row.is_some())
+    .await
+}
+
+/// `unreserveRun`: hand the reservation of a run that never started back;
+/// `last_executed_at` is restored only while it is still this run's stamp.
+async fn unreserve_run(db: &PgPool, hook: &DueHook, reserved_ms: i64) {
+    let undone = sqlx::query(
+        "UPDATE hooks SET execution_count = GREATEST(execution_count - 1, 0),
+                last_executed_at = CASE WHEN floor(extract(epoch FROM last_executed_at) * 1000)::bigint = $2
+                    THEN timestamptz 'epoch' + $3::bigint * interval '1 millisecond' ELSE last_executed_at END
+          WHERE id = $1::uuid",
+    )
+    .bind(&hook.id)
+    .bind(reserved_ms)
+    .bind(hook.last_executed_at_ms)
+    .execute(db)
+    .await;
+    if let Err(err) = undone {
+        tracing::warn!(%err, hook_id = %hook.id, "Could not hand back the run reservation of a hook run that never started");
+    }
 }
 
 fn now_ms() -> i64 {
@@ -749,7 +747,21 @@ pub async fn run_hook(
     ctx: &Value,
     now: DateTime<Utc>,
 ) -> Result<Option<ActionResult>, sqlx::Error> {
-    run_hook_with(db, hook, fire, ctx, || {
+    Ok(run_hook_halt(db, env, hook, fire, ctx, now)
+        .await?
+        .map(|(r, _)| r))
+}
+
+/// [`run_hook`] with whether the action never started or was dropped.
+async fn run_hook_halt(
+    db: &PgPool,
+    env: &Env,
+    hook: &DueHook,
+    fire: Fire<'_>,
+    ctx: &Value,
+    now: DateTime<Utc>,
+) -> Result<Option<(ActionResult, Halt)>, sqlx::Error> {
+    run_hook_inner(db, hook, fire, ctx, || {
         execute_action(db, env, &hook.action, &hook.action_config, ctx, now)
     })
     .await
@@ -771,6 +783,21 @@ pub async fn run_hook_with<F>(
 where
     F: Future<Output = ActionResult>,
 {
+    Ok(run_hook_inner(db, hook, fire, ctx, action)
+        .await?
+        .map(|(r, _)| r))
+}
+
+async fn run_hook_inner<F>(
+    db: &PgPool,
+    hook: &DueHook,
+    fire: Fire<'_>,
+    ctx: &Value,
+    action: impl FnOnce() -> F,
+) -> Result<Option<(ActionResult, Halt)>, sqlx::Error>
+where
+    F: Future<Output = ActionResult>,
+{
     let started = now_ms();
     if !conditions_pass(&hook.conditions, ctx) {
         return Ok(None);
@@ -789,25 +816,43 @@ where
         tracing::info!(hook_id = %hook.id, user_id = %hook.user_id, "Hook skipped: owner is deactivated");
         return Ok(None);
     }
-    if !fire.manual_test && !reserve_run(db, &hook.id).await? {
+    let reserved = if fire.manual_test {
+        None
+    } else if let Some(at) = reserve_run(db, &hook.id).await? {
+        Some(at)
+    } else {
         tracing::debug!(hook_id = %hook.id, "Hook run not reserved (cooldown or max executions)");
         record_skip(db, hook, fire, "not_reserved", json!({}), started, &logged).await;
         return Ok(None);
+    };
+    let (result, halt) =
+        schedule_actions::scoped(hook, fire.trigger_type, Box::pin(action())).await;
+    // Refused before any work started, or dropped by `/stop`: the
+    // reservation is handed back, so a retry is not skipped by a cooldown or
+    // max executions this run never used.
+    if halt != Halt::Ran
+        && let Some(at) = reserved
+    {
+        unreserve_run(db, hook, at).await;
     }
-    let result = action().await;
+    let status = match (result.success, halt) {
+        (true, _) => "success",
+        (false, Halt::DroppedByStop) => "skipped",
+        (false, _) => "error",
+    };
     log_execution(
         db,
         hook,
         fire,
-        if result.success { "success" } else { "error" },
+        status,
         result.data.as_ref(),
-        result.error.as_deref(),
+        result.error.as_deref().filter(|e| !e.is_empty()),
         now_ms() - started,
         &logged,
     )
     .await;
     tracing::info!(hook_id = %hook.id, hook_name = %hook.name, success = result.success, "Hook executed");
-    Ok(Some(result))
+    Ok(Some((result, halt)))
 }
 
 /// `sanitizeContext`: what a `hook_executions` row keeps of the context.
@@ -1056,17 +1101,119 @@ fn js_slice(s: &str, n: usize) -> &str {
 
 /// `NotificationService.notify` as far as it writes: the stored row. The live
 /// push to Node's WebSocket clients is the gateway's (plan item 3j).
-async fn notify_failed(db: &PgPool, hook: &DueHook, failure: &str) -> Result<(), sqlx::Error> {
+async fn notification(
+    db: &PgPool,
+    hook: &DueHook,
+    title: &str,
+    body: &str,
+    metadata: &Value,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO notifications (user_id, workspace_id, type, title, body, metadata)
          VALUES ($1::uuid, NULL, 'schedule_failed', $2, $3, $4::jsonb) ON CONFLICT DO NOTHING",
     )
     .bind(&hook.user_id)
-    .bind(format!("Scheduled task \"{}\" failed", hook.name))
-    .bind(js_slice(failure, 280))
-    .bind(json!({ "hookId": hook.id }).to_string())
+    .bind(title)
+    .bind(body)
+    .bind(metadata.to_string())
     .execute(db)
     .await?;
+    Ok(())
+}
+
+async fn notify_failed(db: &PgPool, hook: &DueHook, failure: &str) -> Result<(), sqlx::Error> {
+    notification(
+        db,
+        hook,
+        &format!("Scheduled task \"{}\" failed", hook.name),
+        js_slice(failure, 280),
+        &json!({ "hookId": hook.id }),
+    )
+    .await
+}
+
+/// `ONE_SHOT_RETRY_WINDOW_MS`: 24 hours.
+const ONE_SHOT_RETRY_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// `retryNotStartedHook`: a scheduled run refused before it started. A
+/// one-shot (already disabled by its claim) is re-enabled with a backed-off
+/// retry time for up to a day after it was due; otherwise the refusal is
+/// recorded as a not-started marker, and the owner is told once per streak
+/// (a recurring hook) or when a one-shot gives up.
+async fn retry_not_started(
+    db: &PgPool,
+    hook: &DueHook,
+    error: &str,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let tc = &hook.trigger_config;
+    let scheduled_at = tc.get("scheduledAt").and_then(Value::as_str);
+    let one_shot = scheduled_at.is_some_and(|s| !s.is_empty()) && !truthy(tc.get("cronExpression"));
+    let now_ms = now.timestamp_millis();
+    let due = scheduled_at
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map_or(now_ms, |d| d.timestamp_millis());
+    let late = (now_ms - due).max(0);
+    let retry_at = (one_shot && late < ONE_SHOT_RETRY_WINDOW_MS)
+        .then(|| now_ms + late.clamp(60_000, 3_600_000));
+    let iso = |ms: i64| {
+        DateTime::<Utc>::from_timestamp_millis(ms)
+            .unwrap_or_default()
+            .to_rfc3339_opts(SecondsFormat::Millis, true)
+    };
+    let last_error = match retry_at {
+        Some(at) => format!("{NOT_STARTED_PREFIX}{error}. Retrying at {}.", iso(at)),
+        None => format!("{NOT_STARTED_PREFIX}{error}"),
+    };
+    let at = "timestamptz 'epoch' + $3::bigint * interval '1 millisecond'";
+    if let Some(retry) = retry_at {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE hooks SET is_enabled = true, next_run_at = timestamptz 'epoch' + $4::bigint * interval '1 millisecond',
+                    last_error = $2, updated_at = {at}
+              WHERE id = $1::uuid AND is_enabled = false AND next_run_at IS NULL"
+        )))
+        .bind(&hook.id)
+        .bind(&last_error)
+        .bind(now_ms)
+        .bind(retry)
+        .execute(db)
+        .await?;
+    } else {
+        let first: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "UPDATE hooks SET last_error = $2, updated_at = {at} WHERE id = $1::uuid AND last_error IS NULL RETURNING 1"
+        )))
+        .bind(&hook.id)
+        .bind(&last_error)
+        .bind(now_ms)
+        .fetch_optional(db)
+        .await?;
+        if first.is_none() {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE hooks SET last_error = $2, updated_at = {at} WHERE id = $1::uuid"
+            )))
+            .bind(&hook.id)
+            .bind(&last_error)
+            .bind(now_ms)
+            .execute(db)
+            .await?;
+        }
+        if one_shot || first.is_some() {
+            let what = if one_shot {
+                "It was retried for 24 hours after its time and will not run."
+            } else {
+                "This run was skipped; the schedule runs again at its next time."
+            };
+            notification(
+                db,
+                hook,
+                &format!("Scheduled task \"{}\" did not start", hook.name),
+                &format!("{} {what}", js_slice(error, 200)),
+                &json!({ "hookId": hook.id, "notStarted": true }),
+            )
+            .await?;
+        }
+    }
+    tracing::warn!(hook_id = %hook.id, name = %hook.name, error, retry_at = ?retry_at.map(iso), "Scheduled hook refused before it started");
     Ok(())
 }
 
@@ -1112,14 +1259,31 @@ pub async fn fire_claimed(
 ) -> Outcome {
     let hook = &claimed.hook;
     let ctx = schedule_context(hook, now);
-    let failure = match run_hook(db, env, hook, SCHEDULE, &ctx, now).await {
+    let failure = match run_hook_halt(db, env, hook, SCHEDULE, &ctx, now).await {
         Ok(None) => {
             tracing::info!(hook_id = %hook.id, name = %hook.name, "Scheduled hook not run (cooldown, max executions, conditions or owner)");
             clear_last_error(db, &hook.id).await;
             return Outcome::NotRun;
         }
-        Ok(Some(r)) if r.success => None,
-        Ok(Some(r)) => Some(
+        Ok(Some((r, Halt::NotStarted))) => {
+            // Refused before any work (agent cap): recorded and retried, not
+            // a failure of the schedule itself.
+            let error = r
+                .error
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| "Refused before it started".into());
+            if let Err(err) = retry_not_started(db, hook, &error, Utc::now()).await {
+                tracing::error!(%err, hook_id = %hook.id, "Could not record the refused scheduled hook");
+            }
+            return Outcome::NotRun;
+        }
+        Ok(Some((_, Halt::DroppedByStop))) => {
+            // A user's /stop dropped it from the session queue: nothing ran.
+            clear_last_error(db, &hook.id).await;
+            return Outcome::NotRun;
+        }
+        Ok(Some((r, _))) if r.success => None,
+        Ok(Some((r, _))) => Some(
             r.error
                 .filter(|e| !e.is_empty())
                 .unwrap_or_else(|| "The action did not succeed".into()),
@@ -1216,41 +1380,55 @@ mod tests {
     }
 
     #[test]
-    fn native_actions_are_the_config_errors_only() {
-        assert_eq!(
-            native_action("webhook", &json!({"webhookUrl": ""}))
-                .and_then(|r| r.error)
-                .as_deref(),
-            Some("Webhook URL not configured")
-        );
-        assert!(native_action("webhook", &json!({"webhookUrl": "https://x"})).is_none());
-        assert!(native_action("notify", &json!({})).is_some());
-        assert!(native_action("notify", &json!({"notifyChannels": "telegram:1"})).is_some());
-        assert!(native_action("notify", &json!({"notifyOwner": true})).is_none());
-        assert!(native_action("notify", &json!({"notifyChannels": ["x"]})).is_none());
-        assert!(native_action("notify", &json!({"channelType": "t", "channelId": "1"})).is_none());
-        assert!(native_action("notify", &json!({"channelType": "t"})).is_some());
-        assert!(native_action("notify", &json!({"module": "mail"})).is_none());
-        assert!(native_action("notify", &Value::Null).is_none());
-        for a in ["spawn_agent", "execute_tool", "n8n_workflow"] {
-            assert!(native_action(a, &json!({})).is_none(), "{a}");
+    fn every_action_node_knows_runs_natively() {
+        for a in ACTIONS {
+            assert!(is_native(a, &json!({})), "{a}");
+            assert!(is_native(a, &json!({"module": "mail"})), "{a}");
+            assert!(is_native(a, &Value::Null), "{a}");
+            assert!(is_native_heartbeat(a, &json!({})), "{a}");
+        }
+        for a in ["execute_skill", "", "Notify"] {
+            assert!(!is_native(a, &json!({})), "{a}");
         }
     }
 
-    #[test]
-    fn webhook_and_n8n_run_natively() {
-        assert!(is_native("webhook", &json!({"webhookUrl": "https://x"})));
-        assert!(is_native("webhook", &json!({})));
-        assert!(is_native("n8n_workflow", &json!({})));
-        assert!(is_native("notify", &json!({})));
-        assert!(!is_native("notify", &json!({"notifyOwner": true})));
-        assert!(!is_native(
-            "webhook",
-            &json!({"module": "mail", "webhookUrl": "https://x"})
-        ));
-        assert!(!is_native("webhook", &Value::Null));
-        assert!(!is_native("spawn_agent", &json!({})));
-        assert!(!is_native("execute_tool", &json!({})));
+    #[tokio::test]
+    async fn config_errors_carry_node_messages() {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://u:p@127.0.0.1:1/x")
+            .unwrap();
+        let env = Env::new();
+        let now = Utc::now();
+        let run = |action: &'static str, config: Value| {
+            let (db, env) = (db.clone(), env.clone());
+            async move {
+                execute_action(&db, &env, action, &config, &json!({}), now)
+                    .await
+                    .error
+            }
+        };
+        assert_eq!(
+            run("webhook", json!({"webhookUrl": ""})).await.as_deref(),
+            Some("Webhook URL not configured")
+        );
+        assert_eq!(
+            run("execute_tool", json!({"toolId": "notes"}))
+                .await
+                .as_deref(),
+            Some("Tool ID and action required")
+        );
+        assert_eq!(
+            run("notify", json!({"notifyMessage": 5})).await.as_deref(),
+            Some("template.replace is not a function")
+        );
+        assert_eq!(
+            run("notify", json!({})).await.as_deref(),
+            Some("Notify hook has no owner")
+        );
+        assert_eq!(
+            run("execute_skill", json!({})).await.as_deref(),
+            Some("Unknown action type: execute_skill")
+        );
     }
 
     #[test]
