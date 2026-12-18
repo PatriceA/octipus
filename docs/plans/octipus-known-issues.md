@@ -797,3 +797,23 @@ Without them, stale knowledge, agent history, logs and trajectories grow without
 - **File-index abstracts.** Node's `EmbeddingService.generateAbstracts` (`src/core/rag/embeddings.ts:1309`) summarises each indexed chunk of 200 characters or more with the model bound to topic `background` (skipped when unbound or a CLI model). In Rust, `turn_tools.rs` builds the `FileIndexer` with `summarize: None`, and `note_embed.rs` (`file_indexer`, `index_source`) passes a summarizer that always fails. Long chunks written by `index_file`/`index_directory` and by note/document indexing therefore keep no L0 abstract, so search hits show content prefixes instead of abstracts. `octipus_rag::generate_abstracts` is ported and tested; only the background-topic completion is missing.
 
 Fix in Rust: a native decision call over the `decision` topic model wired into `Knowledge::with_relevance` (and the two `install_host.rs` hooks), and a background-topic completion passed as `summarize` in `turn_tools.rs` and `note_embed.rs`. Pin both with a controlled fake model: a two-hit search that drops the confident-irrelevant hit, and an indexed long chunk that receives the model's abstract while a short chunk keeps its own first 150 characters. Known issue #69 (notes long-chunk abstracts) shares the summarizer and closes with it.
+
+## 83. The credential-boundary check refuses text that only mentions a vault or secret placeholder
+
+**Symptom.** On 17 Dec 2026 at 20:20 UTC pipeline `1b1a42d5` paused with "Policy enforcement requires repair: Vault interpolation is disabled in general tool arguments and persisted content". R1 (`61804377`) had finished its work and gate; its final stage report merely described tests that use the vault and secret placeholder syntax. A few minutes later the same check refused a coordinator `update_pipeline_items` call because the new item detail warned the agent, in prose, not to write that syntax. No credential was involved in either case.
+
+**Root cause.** `assertNoCredentialTemplates` in `src/security/credential-boundary.ts` walks every string of a tool call or persisted value and refuses on any regex match of the placeholder prefixes, whether or not the text would ever be interpolated or passed to a tool. The refusal does not say which field matched.
+
+**Rust requirement.** Refuse placeholder syntax only where the text would be interpolated or handed to a tool as an argument. Stage reports, plan item details, acceptance criteria and notes may quote the syntax. A refusal names the field that matched.
+
+**Regression test.** A stage report that quotes the placeholder syntax in a code span is stored and the run continues. A plan item update whose detail quotes it succeeds. A shell tool argument containing it is still refused, and the refusal names the argument.
+
+## 84. A QA escalation offers no rework option, and "Abort" only pauses the run
+
+**Symptom.** On 18 Dec 2026 R1 (`61804377`) exhausted its QA retries with all gates green and two small, already-diagnosed gateway gaps. The escalation offered only "Continue Anyway" (merge a failing item) or "Abort Pipeline". At 01:37 UTC it was answered with Abort, but the run went to `paused` with the item still pending and its lane blocked at QA, not `failed`. The coordinator had to move the two gaps to new items, narrow R1's acceptance and resume the lane so QA could run again.
+
+**Root cause.** `escalateQaFailure` in `src/core/agent/pipeline-manager.ts` (around line 4750) offers two outcomes only, and the Abort path pauses the lane instead of ending the run.
+
+**Rust requirement.** The escalation offers a third choice, "rework with these findings", which sends the QA findings back to Implementation with one extra retry. "Abort" fails the run as its label says, or the label is changed to describe what it does.
+
+**Regression test.** An item whose QA fails on the last retry: choosing rework starts Implementation with the QA findings and one more QA attempt is allowed. Choosing Abort leaves the run `failed`.
