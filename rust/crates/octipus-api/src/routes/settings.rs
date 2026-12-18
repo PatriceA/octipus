@@ -220,6 +220,12 @@ impl Ctx<'_> {
         if let Some(v) = self.snap.service.get(key) {
             return Ok(v.clone());
         }
+        self.stored(key).await
+    }
+
+    /// The stored row, else the registry default or `null`: what Node's
+    /// `get` reads at boot, before the environment is layered on.
+    pub(crate) async fn stored(&self, key: &str) -> Result<Value, Failure> {
         // ponytail: skips Node's 60 s miss memo and shared-cache read; both
         // only differ for a row written behind the service's back.
         let row: Option<(String, String)> =
@@ -478,62 +484,7 @@ impl Ctx<'_> {
         description: &str,
     ) -> Result<Result<(), String>, Failure> {
         let keys = self.native.vault_keys().await?;
-        let tags = || Some(SECRET_TAGS.map(String::from).to_vec());
-        let existing: Option<(String, String)> = sqlx::query_as(
-            "SELECT id::text, credential_type::text FROM vault
-             WHERE name = $1 AND user_id = 'system' AND scope = 'system' AND is_active LIMIT 1",
-        )
-        .bind(name)
-        .fetch_optional(self.db)
-        .await?;
-        if let Some((id, kind)) = existing {
-            if kind == "login" {
-                return Ok(Err(
-                    "Use Login settings to change a login username or password".into(),
-                ));
-            }
-            let row = VaultKeyRow {
-                scope: "system",
-                user_id: "system",
-                workspace_id: None,
-            };
-            let ct = if value.is_empty() {
-                None
-            } else {
-                Some(vault::sealed(&keys, row, value, true)?)
-            };
-            vault::update_row(
-                self.db,
-                "system",
-                &id,
-                ct,
-                Some(description),
-                [tags(), None, None],
-                vault::Expiry::Unset,
-            )
-            .await?;
-            return Ok(Ok(()));
-        }
-        let owner = vault::Owner {
-            user: "system",
-            scope: "system",
-            workspace: None,
-        };
-        let stored = vault::store(
-            self.db,
-            &keys,
-            owner,
-            name,
-            value,
-            "api_key",
-            Some(description),
-            [tags(), None, None],
-            vault::Expiry::Unset,
-        )
-        .await?;
-        Ok(stored
-            .map(|_| ())
-            .ok_or_else(|| "A vault entry with this name already exists in this scope".into()))
+        set_system_secret(self.db, &keys, name, value, description, &SECRET_TAGS).await
     }
 
     /// `SettingsService.set` after its checks: the row, the shared cache key,
@@ -914,6 +865,76 @@ pub(crate) async fn setup_complete(
     let _ = c.set(SETUP_KEY, Value::from(now), user).await?;
     c.settle().await;
     Ok(Reply::ok(json!({ "success": true })))
+}
+
+/// `vault.setSystemSecret(name, value, { description, tags })`: update the
+/// active system row of that name (the value re-sealed only when not empty),
+/// else store a new `api_key`. `Ok(Err(text))` is what the vault throws for a
+/// Login.
+pub(crate) async fn set_system_secret(
+    db: &PgPool,
+    keys: &octipus_security::vault::VaultKeys,
+    name: &str,
+    value: &str,
+    description: &str,
+    tags: &[&str],
+) -> Result<Result<(), String>, Failure> {
+    let tags = || Some(tags.iter().map(|t| (*t).to_owned()).collect());
+    let existing: Option<(String, String)> = sqlx::query_as(
+        "SELECT id::text, credential_type::text FROM vault
+             WHERE name = $1 AND user_id = 'system' AND scope = 'system' AND is_active LIMIT 1",
+    )
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    if let Some((id, kind)) = existing {
+        if kind == "login" {
+            return Ok(Err(
+                "Use Login settings to change a login username or password".into(),
+            ));
+        }
+        let row = VaultKeyRow {
+            scope: "system",
+            user_id: "system",
+            workspace_id: None,
+        };
+        let ct = if value.is_empty() {
+            None
+        } else {
+            Some(vault::sealed(keys, row, value, true)?)
+        };
+        vault::update_row(
+            db,
+            "system",
+            &id,
+            ct,
+            Some(description),
+            [tags(), None, None],
+            vault::Expiry::Unset,
+        )
+        .await?;
+        return Ok(Ok(()));
+    }
+    let owner = vault::Owner {
+        user: "system",
+        scope: "system",
+        workspace: None,
+    };
+    let stored = vault::store(
+        db,
+        keys,
+        owner,
+        name,
+        value,
+        "api_key",
+        Some(description),
+        [tags(), None, None],
+        vault::Expiry::Unset,
+    )
+    .await?;
+    Ok(stored
+        .map(|_| ())
+        .ok_or_else(|| "A vault entry with this name already exists in this scope".into()))
 }
 
 #[cfg(test)]

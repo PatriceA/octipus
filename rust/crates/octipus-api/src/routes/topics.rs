@@ -103,7 +103,7 @@ const TOPICS: [(&str, &str, &str, &str); 12] = [
 ];
 
 /// `SINGLE_MODEL_CHAT_TOPICS`: the text and background lanes.
-const SINGLE_MODEL_CHAT_TOPICS: [&str; 5] =
+pub(crate) const SINGLE_MODEL_CHAT_TOPICS: [&str; 5] =
     ["build", "everyday", "verify", "research", "background"];
 
 /// The topics whose effective model `GET /api/topics` reports, with their
@@ -618,6 +618,7 @@ pub(crate) async fn set_binding(
     if let Some(refusal) = lane_refusal(&state, topic, &wanted, &models).await {
         return Ok(refusal);
     }
+    let embedding_was_on = topic == "embedding" && super::knowledge::embedding_on(db).await?;
     let mut changed = false;
     for m in &models {
         let mut roles = roles_of(m);
@@ -653,6 +654,9 @@ pub(crate) async fn set_binding(
     }
     if changed {
         capabilities_changed(db).await?;
+        if topic == "embedding" {
+            super::knowledge::self_check_if_embedding_turned_on(&state, embedding_was_on).await;
+        }
     }
     Ok(Reply::ok(json!({
         "topic": topic,

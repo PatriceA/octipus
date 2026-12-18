@@ -487,3 +487,64 @@ async fn mcp_bootstrap_token_is_kept_or_rotated_like_node() {
     .await;
     assert_eq!(rows, "1|2");
 }
+
+/// First boot (`src/index.ts`): `migrateEnvToDb` moves set registry
+/// variables into `settings`, `bootstrapDefaultModel` seeds one default row
+/// bound to every text topic with its key in the system vault, the voice lane
+/// migration and the artifact token secret leave their rows (no SDK sidecar
+/// in the test's directory); a second boot
+/// changes none of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_boot_writes_settings_and_the_bootstrap_model_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let env = HashMap::from(
+        [
+            ("MASTER_KEY", "test-only-master-key-0123456789abcdef"),
+            ("BOOTSTRAP_PROVIDER", " custom-openai "),
+            ("BOOTSTRAP_MODEL", "fake-model"),
+            ("BOOTSTRAP_API_KEY", "fake-key"),
+            ("BOOTSTRAP_BASE_URL", "http://127.0.0.1:9/v1"),
+            ("RATE_LIMIT_MAX", "1000000"),
+            ("LOG_LEVEL", "warn"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned())),
+    );
+    let st = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env)),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join("mcp-token");
+    for _ in 0..2 {
+        boot_workers::boot(&st, true, &token).await;
+    }
+    let model = one(
+        &pool,
+        "SELECT string_agg(name || '|' || provider || '|' || model_id || '|' || coalesce(endpoint, '') || '|'
+           || coalesce(api_key_ref, '') || '|' || array_to_string(topics, ',') || '|' || (topic_roles->>'build')
+           || '|' || is_enabled || '|' || is_default, ',') FROM model_config",
+    )
+    .await;
+    assert_eq!(
+        model,
+        "custom-openai fake-model|custom-openai|fake-model|http://127.0.0.1:9/v1|custom-openai_api_key|build,everyday,verify,research,background|primary|true|true"
+    );
+    let vault = one(
+        &pool,
+        "SELECT string_agg(name || '|' || array_to_string(tags, ','), ',') FROM vault WHERE scope = 'system'",
+    )
+    .await;
+    assert_eq!(vault, "custom-openai_api_key|bootstrap,custom-openai");
+    let settings = one(
+        &pool,
+        "SELECT string_agg(key || '=' || CASE WHEN key LIKE '\\_system.%' OR key LIKE 'artifacts.%' THEN '*' ELSE value END
+           || '@' || updated_by, ',' ORDER BY key COLLATE \"C\") FROM settings",
+    )
+    .await;
+    assert_eq!(
+        settings,
+        "_system.envMigrated=*@system,_system.voiceLanesMigrated=*@system,api.rateLimitMax=1000000@system,\
+         artifacts.tokenSecret=*@system:bootstrap,logging.level=warn@system"
+    );
+}
