@@ -2725,6 +2725,7 @@ dependencies = [
  "calamine",
  "cfb",
  "chrono",
+ "flate2",
  "futures-util",
  "hmac 0.12.1",
  "html5ever",

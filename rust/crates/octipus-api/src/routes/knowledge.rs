@@ -1446,7 +1446,7 @@ pub(crate) async fn cleanup(
     let space = matches!(principal.workspace, Some(Workspace::Shared { .. }));
     let details = Map::from_iter([("dryRun".into(), json!(dry))]);
     let scope = scope_or_reply!(write_scope(db, &principal, install, "cleanup", details).await);
-    match cleanup_rows(db, scope, space, age, length, dry).await {
+    match cleanup_rows(db, scope, space, age, length, dry, "manual").await {
         Ok(result) => Ok(Reply::ok(result)),
         Err(err) => {
             tracing::error!(%err, "Knowledge cleanup failed");
@@ -1462,13 +1462,15 @@ pub(crate) async fn cleanup(
 
 /// Classify against one snapshot. Dry runs count overlaps like Node's passes,
 /// while a live run counts each row in the first pass that would remove it.
-async fn cleanup_rows(
+/// `triggered_by` is the audit row's (`manual`, or the cron's `scheduled`).
+pub(crate) async fn cleanup_rows(
     db: &PgPool,
     (user, workspace, install): Scope,
     space: bool,
     age: f64,
     length: f64,
     dry: bool,
+    triggered_by: &str,
 ) -> Result<Value, sqlx::Error> {
     let start = Instant::now();
     let result: String = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -1514,14 +1516,15 @@ async fn cleanup_rows(
     .fetch_one(db).await?;
     if let Err(err) = sqlx::query(
         "INSERT INTO cleanup_audit_log (user_id, workspace_id, dry_run, max_age_days, min_content_length,
-            orphaned_documents, stale_agent_outputs, short_entries, total_removed, total_before, total_after, duration_ms)
+            orphaned_documents, stale_agent_outputs, short_entries, total_removed, total_before, total_after, duration_ms, triggered_by)
          VALUES ($1::uuid, $2::uuid, $3, $4::text::integer, $5::text::integer,
                 ($6::text::jsonb ->> 'orphanedDocuments')::integer, ($6::text::jsonb ->> 'staleAgentOutputs')::integer, ($6::text::jsonb ->> 'shortEntries')::integer,
-                ($6::text::jsonb ->> 'total')::integer, ($6::text::jsonb ->> 'before')::integer, ($6::text::jsonb ->> 'after')::integer, $7)"
+                ($6::text::jsonb ->> 'total')::integer, ($6::text::jsonb ->> 'before')::integer, ($6::text::jsonb ->> 'after')::integer, $7, $8)"
     )
     .bind((!install && !space).then_some(user)).bind(workspace).bind(dry)
     .bind(age.to_string()).bind(length.to_string()).bind(&result)
     .bind(i32::try_from(start.elapsed().as_millis()).unwrap_or(i32::MAX))
+    .bind(triggered_by)
     .execute(db).await {
         tracing::warn!(%err, "Failed to write cleanup audit log");
     }
