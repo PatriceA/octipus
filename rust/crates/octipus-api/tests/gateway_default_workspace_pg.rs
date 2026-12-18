@@ -9,7 +9,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use octipus_api::pipeline::Native;
@@ -22,6 +22,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 const FRESH: &str = "66666666-6666-4666-8666-666666666666";
 const CLAIMED: &str = "77777777-7777-4777-8777-777777777777";
+const LEGACY: &str = "88888888-8888-4888-8888-888888888888";
 const SIGN_INS: usize = 8;
 
 async fn seed_user(pool: &PgPool, id: &str, token: &str) {
@@ -92,6 +93,16 @@ async fn gateway_sign_in_creates_the_missing_default_workspace() {
     let (pg, _, pool) = common::start_pg().await;
     seed_user(&pool, FRESH, "no-default-user").await;
     seed_user(&pool, CLAIMED, "claimed-dir-user").await;
+    seed_user(&pool, LEGACY, "legacy-default-user").await;
+    let legacy_id: String = sqlx::query_scalar(
+        "INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+         VALUES ($1::uuid, 'default', 'Legacy', 'legacy-files', false, 'personal')
+         RETURNING id::text",
+    )
+    .bind(LEGACY)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     // Another workspace already holds the `default` files dir: the new
     // default keeps its files under its id.
     sqlx::query(
@@ -122,10 +133,19 @@ async fn gateway_sign_in_creates_the_missing_default_workspace() {
         .unwrap();
     });
 
+    let rejected = sign_in(addr, "missing-session").await;
+    assert_eq!(rejected["type"], "auth_error", "{rejected}");
+    assert!(workspaces(&pool, FRESH).await.is_empty());
+
     // Concurrent first sign-ins all succeed and leave one default.
+    let started = Instant::now();
     let answers =
         futures_util::future::join_all((0..SIGN_INS).map(|_| sign_in(addr, "no-default-user")))
             .await;
+    eprintln!(
+        "{SIGN_INS} concurrent first sign-ins took {:?}",
+        started.elapsed()
+    );
     for a in &answers {
         assert_eq!(a["type"], "auth_ok", "{a}");
         assert_eq!(a["userId"], FRESH, "{a}");
@@ -158,6 +178,19 @@ async fn gateway_sign_in_creates_the_missing_default_workspace() {
             files_dir.as_str()
         ),
         ("default", "Default", true, id.as_str())
+    );
+
+    let promoted = sign_in(addr, "legacy-default-user").await;
+    assert_eq!(promoted["type"], "auth_ok", "{promoted}");
+    assert_eq!(
+        workspaces(&pool, LEGACY).await,
+        vec![(
+            legacy_id,
+            "default".to_owned(),
+            "Legacy".to_owned(),
+            true,
+            "legacy-files".to_owned(),
+        )]
     );
 
     server.abort();
