@@ -1,4 +1,5 @@
-import { expect, type Page, test } from './fixtures/auth';
+import { randomUUID } from 'node:crypto';
+import { FULLSTACK, expect, type Page, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 
 /**
@@ -42,6 +43,18 @@ function doc(page: Page): Promise<string> {
 }
 
 async function openBlank(page: Page, body = 'Fuzz\n'): Promise<void> {
+  if (FULLSTACK) {
+    const response = await page.request.post('/api/notes', {
+      headers: { Authorization: `Bearer ${FULLSTACK.token}` },
+      data: { title: 'Fuzz', slug: `preview-${randomUUID()}`, body, createOnly: true },
+    });
+    await expect(response).toBeOK();
+    const { note } = await response.json() as { note: { id: string } };
+    await page.goto(`/notes?note=${encodeURIComponent(note.id)}`);
+    await expect(page.locator('.cm-content')).toBeVisible();
+    return;
+  }
+
   const note = { id: 'fz', title: 'Fuzz', slug: 'fuzz', body, bodySha256: 'a'.repeat(64), noteKind: 'note', tags: [], pinned: false, frontmatter: {}, archivedAt: null, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z' };
   await page.route(/\/api\/notes(\/|\?|$)/, (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/api\/notes/, '') || '/';
