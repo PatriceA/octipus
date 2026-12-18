@@ -940,8 +940,9 @@ pub(crate) async fn messages(
             } else {
                 vec![id.clone()]
             };
+            // Cast the parameter so Postgres can use the session-history index.
             let filter = format!(
-                "{VISIBLE} AND m.session_id::text = ANY($1) AND {MESSAGE_SCOPE} AND ($5::text[] IS NULL OR m.role::text = ANY($5))"
+                "{VISIBLE} AND m.session_id = ANY($1::text[]::uuid[]) AND {MESSAGE_SCOPE} AND ($5::text[] IS NULL OR m.role::text = ANY($5))"
             );
             let bind = |sql: String| {
                 sqlx::query_scalar::<_, String>(AssertSqlSafe(sql))
@@ -962,7 +963,7 @@ pub(crate) async fn messages(
                 let rows = bind(format!(
                     "SELECT {} FROM messages m JOIN sessions s ON s.id = m.session_id WHERE {filter}
                        AND ($6::uuid IS NULL OR (m.created_at, m.id) <
-                         (SELECT c.created_at, c.id FROM messages c WHERE c.id = $6::uuid AND c.session_id::text = ANY($1)))
+                         (SELECT c.created_at, c.id FROM messages c WHERE c.id = $6::uuid AND c.session_id = ANY($1::text[]::uuid[])))
                      ORDER BY m.created_at DESC, m.id DESC LIMIT $7",
                     message_json("m")
                 ))
@@ -994,7 +995,7 @@ pub(crate) async fn messages(
             let total = if aggregate {
                 let n: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
                     "SELECT count(*) FROM messages m JOIN sessions s ON s.id = m.session_id
-                     WHERE {VISIBLE} AND m.session_id::text = ANY($1) AND {MESSAGE_SCOPE} AND $5::text IS NULL"
+                     WHERE {VISIBLE} AND m.session_id = ANY($1::text[]::uuid[]) AND {MESSAGE_SCOPE} AND $5::text IS NULL"
                 )))
                 .bind(ids.clone())
                 .bind(user.id.clone())
