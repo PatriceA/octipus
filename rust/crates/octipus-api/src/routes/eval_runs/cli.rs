@@ -91,8 +91,8 @@ Options:
   --suite, -s <name>      Run a specific suite (matched by filename). A name
                           that is a decision set in eval/decisions/ runs that set.
   --tag, -t <tag>         Filter tests by tag (can be repeated)
-  --model, -m <model>     Accepted; this runner makes no model calls
-  --grader, -g <model>    Accepted; this runner makes no model calls
+  --model, -m <model>     Model for reply assertions (default: the database default)
+  --grader, -g <model>    Model for LLM-graded assertions (default: --model)
   --concurrency, -c <n>   Accepted; unit tests run one at a time
   --integration, -i       Not available natively (needs live model turns)
   --detailed, -d          Show all assertion details (not just failures)
@@ -107,9 +107,9 @@ Options:
   --admit, --gate [path]  Not available natively (they grade --integration runs)
   --help, -h              Show this help message
 
-Tests that need a model reply, a route, tools, memories or end state are
-reported as setup errors: only the classifier runs here. The red-team suite
-is never run.
+Unit mode classifies each input and asks the model for the reply when an
+assertion reads it. Tests that need a route, tools, memories or end state are
+reported as setup errors. The red-team suite is never run.
 ";
 
 /// The CLI with Ctrl-C cancellation.
@@ -123,6 +123,7 @@ pub async fn main(args: Vec<String>, cwd: &Path, database_url: Option<&str>) -> 
     }
 }
 
+#[allow(clippy::too_many_lines)] // `main` of eval/runner.ts
 async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
     match args.first().map(String::as_str) {
         Some("decisions") => return decisions::cli(&args[1..], cwd, database_url).await,
@@ -178,9 +179,37 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
     }
     let repeat = o.repeat.unwrap_or(1);
     let k = o.k.unwrap_or(repeat);
+    // The model registry and the vault need the database (Node inits both
+    // in unit mode); only opened when a suite asks the model.
+    let install = if loaded.iter().any(|s| suites::needs_model(s, &o.tags)) {
+        let Some(url) = database_url else {
+            eprintln!("Database init failed: DATABASE_URL is not set");
+            return 2;
+        };
+        match suites::llm::Install::connect(url).await {
+            Ok(i) => Some(i),
+            Err(e) => {
+                eprintln!("Database init failed: {e}");
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
+    let models = suites::Models {
+        llm: install.as_ref().map(|i| i as &dyn suites::llm::Llm),
+        model: o.model.as_deref(),
+        grader: o.grader.as_deref(),
+    };
     let mut results = vec![];
     for s in &loaded {
-        results.push(suites::run_suite(s, &o.tags, repeat, k));
+        match suites::run_suite(s, &o.tags, repeat, k, models).await {
+            Ok(r) => results.push(r),
+            Err(e) => {
+                eprintln!("Eval runner failed: Error: {e}");
+                return 2;
+            }
+        }
         // Let a Ctrl-C between suites through.
         tokio::task::yield_now().await;
     }
@@ -222,7 +251,7 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
 fn unsupported(o: &Opts) -> Option<i32> {
     if o.integration {
         eprintln!(
-            "--integration is not available in the native eval runner: it drives live model turns through a running backend, and this runner makes no provider calls."
+            "--integration is not available in the native eval runner: it drives live agent turns through a running backend."
         );
         return Some(2);
     }
@@ -245,7 +274,7 @@ fn print_header(o: &Opts, dir: &Path) {
         println!("  Filtering tags: {}", o.tags.join(", "));
     }
     if let Some(m) = &o.model {
-        println!("  Model override: {m} (unused: no model calls)");
+        println!("  Model override: {m}");
     }
     println!("  Mode: unit (direct classifier import)");
     println!();

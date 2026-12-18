@@ -11,13 +11,14 @@
 //! plan-item / pipeline status transitions and the retry / repair / loop
 //! counters, written to the same tables Node writes.
 //!
-//! Not ported here (owned by later plan items, see
-//! `docs/handoffs/16953043.md`): run events, gateway events, chat messages,
-//! notification delivery and the work-plan projection, replay review on
-//! resume, the resume watchdog, partial-output persistence, approval-wait
-//! resume and the workspace-snapshot ledger of `assertStageEvidence`
-//! (`c9764a53`); permission profiles, environment auto-approval, overnight
-//! escalation and companion budgets (`baab996b`).
+//! Not ported yet, tracked as known issue #57
+//! (docs/plans/octipus-known-issues.md; per-feature status in
+//! `docs/handoffs/61804377.md`, "Walker features"): the `pipeline_event`
+//! session messages, partial-output persistence (`savePartial`), the resume
+//! watchdog and the action-recovery replay review on resume. The production
+//! effects (`octipus-api` `pipeline_effects.rs`) also keep the trait
+//! defaults of [`PipelineEffects::notify`], `verify_command`,
+//! `run_evidence_hooks`, `qa_decision`, `lanes` and `post_merge_gates`.
 
 // Prompts are assembled the way Node concatenates them; `Option<Option<_>>`
 // in the row updates is "leave / clear / set", as drizzle's partial `set`.
@@ -106,6 +107,11 @@ pub struct StageSpec {
     /// `readOnly`: the stage may not change files, so passing evidence still
     /// holds after it (while its snapshot could see the workspace).
     pub read_only: bool,
+    /// `runsCommands`: the stage's purpose is to execute; its worker must
+    /// hold the shell tool (`toolsetGaps`).
+    pub runs_commands: bool,
+    /// `skillIds`: skills the stage loads in full.
+    pub skill_ids: Vec<String>,
 }
 
 /// One `StageTemplate.humanFields` entry. Advisory: the answer is text either
@@ -356,6 +362,8 @@ pub struct StageRun {
     /// effect judges the stage as not declaring `runsCommands`, since the
     /// command it declares was executed for it.
     pub framework_verified: bool,
+    /// The stage's template declaration: role tools, purpose, read-only.
+    pub spec: StageSpec,
 }
 
 /// One evidence-hook visit, for [`PipelineEffects::run_evidence_hooks`].
@@ -1571,6 +1579,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
         })
         .await
+    }
+
+    /// The live walk's cancellation (`signals.get(pipelineId)`), for an
+    /// effect that waits on its behalf.
+    #[must_use]
+    pub fn cancellation(&self, pipeline_id: &str) -> Option<CancellationToken> {
+        lock(&self.controllers).get(pipeline_id).cloned()
     }
 
     /// `reconcileInterrupted`: boot sweep turning runs a dead process left
@@ -3233,6 +3248,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             keep_free_slots: usize::from(lane),
             verification_only,
             framework_verified,
+            spec: spec.clone(),
         };
         let mut recheck_corrected = false;
         // One attempt may run the worker more than once: after a recorded

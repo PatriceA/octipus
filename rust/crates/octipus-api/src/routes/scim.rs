@@ -325,6 +325,7 @@ pub(crate) async fn list_users(
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {} FROM users u INNER JOIN org_members m
            ON (m.user_id = u.id AND m.org_id = $1::uuid AND u.kind = 'local')
+         ORDER BY m.joined_at, m.user_id
          LIMIT $2 OFFSET $3",
         user_json("u")
     )))

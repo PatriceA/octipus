@@ -76,7 +76,6 @@ impl Storage for Store {
             let c = super::settings::ctx(&self.0).await.map_err(|e| text(&e))?;
             let refused: Arc<Mutex<Option<ConfigError>>> = Arc::default();
             let keep = Arc::clone(&refused);
-            // ponytail: Node passes no user (updated_by NULL); the settings helper writes ''.
             let saved = c
                 .update(SETTING, "", move |old| {
                     change(old).map_err(|e| {

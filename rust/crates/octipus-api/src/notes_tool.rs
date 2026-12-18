@@ -8,16 +8,13 @@
 //! because that service does; it implements `octipus_tools::ToolGroup` like
 //! every other group.
 //!
-//! Not served by Rust yet, refused as `ToolNotExecutedError` before anything
-//! is written (each waits for the dependency named in its refusal):
-//! - every call in a shared space (Yjs `DocHub`, edit proposals: 4e + 3j);
-//! - a write whose old or new body carries a to-do marker (`^todo-`: the
-//!   note's to-dos follow its ticks, a task write, 3j);
-//! - `capture_note` with a date other than `YYYY-MM-DD` or RFC 3339;
-//! - `write_meeting_note`,
-//!   `import_calendar_meetings` (meetings ingest, calendar providers),
-//!   `export_canvas` (knowledge-graph traversal, 3e-5d) and `sync_vault`
-//!   (vault sync).
+//! A write whose body carries to-do markers saves like the route's: the
+//! markers normalized and the to-dos of the lines it ticks reconciled.
+//!
+//! `write_meeting_note` is Node's `ingestMeeting` (src/core/knowledge/meetings.ts);
+//! `export_canvas` reads the canvas route's projection ([`crate::routes::graph::canvas`]),
+//! so it needs the front's state ([`Notes::with_state`]); `sync_vault`
+//! answers Node's disabled refusal (see [`Notes::sync_vault`]).
 //!
 //! Deliberate fix (known issue #10): a database error answers
 //! `Note query failed.` and an id Postgres cannot read as a uuid answers as
@@ -32,11 +29,14 @@ use serde_json::{Map, Value, json};
 // The dynamic SQL interpolates only constants of the notes routes.
 use sqlx::{AssertSqlSafe, PgPool};
 
+use std::sync::Arc;
+
+use crate::AppState;
 use crate::pipeline::Failure;
 use crate::routes::knowledge::embedding_on;
-use crate::routes::notes::{PERSONAL, ROW_JSON, day_exists, day_shape, rows};
+use crate::routes::notes::{PERSONAL, ROW_JSON, rows};
 use crate::routes::notes_write::{
-    Captured, K_PERSONAL, MARKER, Refused, SaveInput, Scope, archive, capture_line, linked_tasks,
+    Captured, K_PERSONAL, Refused, SaveInput, Scope, archive, capture_line, linked_tasks,
     note_by_id, resolve_slug, save, text, today,
 };
 
@@ -64,6 +64,8 @@ const QUERY_FAILED: &str = "Note query failed.";
 pub struct Notes {
     db: PgPool,
     handlers: Vec<Handler>,
+    /// The front the graph reads (`export_canvas`) and space turns go through.
+    state: Option<Arc<AppState>>,
 }
 
 impl Notes {
@@ -72,7 +74,15 @@ impl Notes {
         Self {
             db,
             handlers: handlers(),
+            state: None,
         }
+    }
+
+    /// The group reading the front's graph and space notes.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<AppState>) -> Self {
+        self.state = Some(state);
+        self
     }
 }
 
@@ -468,26 +478,11 @@ fn agent_of(ctx: &ToolContext) -> Option<&str> {
     (!ctx.role.is_empty() && !ctx.root).then_some(ctx.agent_id.as_str())
 }
 
-/// `normalizeDay` for the shapes Rust reads: `YYYY-MM-DD` (the day must
-/// exist) and RFC 3339 (its UTC day). Node also reads every other string
-/// `new Date` parses.
+/// `normalizeDay`: the route's reading ([`notes_write::normalize_day`]),
+/// its refusal thrown.
 fn normalize_day(day: &str) -> Result<String, ToolError> {
-    if day_shape(day) {
-        if day_exists(day) {
-            return Ok(day.to_owned());
-        }
-        return Err(ToolError::Failed(format!(
-            "Invalid date for daily note: {day}"
-        )));
-    }
-    chrono::DateTime::parse_from_rfc3339(day)
-        .map(|d| d.with_timezone(&chrono::Utc).format("%Y-%m-%d").to_string())
-        .map_err(|_| {
-            not_ported(
-                "capture_note with a date other than YYYY-MM-DD or RFC 3339",
-                "a port of `new Date` parsing",
-            )
-        })
+    crate::routes::notes_write::normalize_day(Some(day))
+        .ok_or_else(|| ToolError::Failed(format!("Invalid date for daily note: {day}")))
 }
 
 /// `ToolPolicyRefusalError` from `assertNoCredentialTemplates` in `save`.
@@ -495,11 +490,172 @@ fn credentials_refused() -> ToolError {
     ToolError::NotExecuted(CREDENTIAL_REFUSAL.into())
 }
 
-fn markers_refused() -> ToolError {
-    not_ported(
-        "a note write whose body carries to-do markers (^todo-)",
-        "the to-do reconciliation of item 3j",
+// ── meetings (src/core/knowledge/meetings.ts) ────────────────────────────
+
+/// One attendee as `parseAttendees` reads it: `(name, email)`.
+type Attendee = (Option<String>, Option<String>);
+
+/// `parseAttendees`: a bare name, an address, or `Name <email>`.
+fn parse_attendees(raw: Option<&Value>) -> Vec<Attendee> {
+    let Some(Value::Array(items)) = raw else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for entry in items {
+        let text = js::trim(&if entry.is_null() {
+            String::new()
+        } else {
+            js_string(entry)
+        })
+        .to_owned();
+        if text.is_empty() {
+            continue;
+        }
+        if let Some((name, email)) = angled(&text) {
+            let name = js::trim(name);
+            let name = (!name.is_empty()).then(|| strip_quote(name));
+            out.push((name, Some(js::trim(email).to_owned())));
+            continue;
+        }
+        out.push(if text.contains('@') && !text.contains(' ') {
+            (None, Some(text))
+        } else {
+            (Some(text), None)
+        });
+    }
+    out
+}
+
+/// `/^(.*?)\s*<([^>]+)>$/`: the earliest `<` after which only non-`>`
+/// characters run to the closing `>`.
+fn angled(text: &str) -> Option<(&str, &str)> {
+    let inner = text.strip_suffix('>')?;
+    let floor = inner.rfind('>').map_or(0, |i| i + 1);
+    let lt = floor + inner[floor..].find('<')?;
+    let email = &inner[lt + 1..];
+    (!email.is_empty()).then(|| (inner[..lt].trim_end(), email))
+}
+
+/// `.replace(/^["']|["']$/g, '')`.
+fn strip_quote(s: &str) -> String {
+    let s = s.strip_prefix(['"', '\'']).unwrap_or(s);
+    s.strip_suffix(['"', '\'']).unwrap_or(s).to_owned()
+}
+
+/// `attendeeName`.
+fn attendee_name((name, email): &Attendee) -> String {
+    if let Some(name) = name.as_deref().map(js::trim).filter(|n| !n.is_empty()) {
+        return name.to_owned();
+    }
+    match email.as_deref().map(js::trim).filter(|e| !e.is_empty()) {
+        Some(email) => email.split('@').next().unwrap_or_default().to_owned(),
+        None => "unknown".to_owned(),
+    }
+}
+
+/// `meetingSlug`.
+fn meeting_slug(title: &str, at: &str) -> String {
+    let day = &at[..js::utf16_to_byte(at, 10)];
+    let base = slugify(title);
+    let base = if base.is_empty() { "meeting" } else { &base };
+    let slug = format!("meeting-{day}-{base}");
+    slug[..js::utf16_to_byte(&slug, 120)].to_owned()
+}
+
+/// `renderMeetingNote`.
+fn render_meeting(at: &str, names: &[String], source: Option<&str>, body: Option<&str>) -> String {
+    let mut lines = vec![format!("**When:** {at}")];
+    if !names.is_empty() {
+        let attendees: Vec<String> = names.iter().map(|n| format!("[[{n}]]")).collect();
+        lines.push(format!("**Attendees:** {}", attendees.join(", ")));
+    }
+    if let Some(source) = source.filter(|s| !s.is_empty()) {
+        lines.push(format!("**Source:** {source}"));
+    }
+    lines.push(String::new());
+    let body = js::trim(body.unwrap_or_default());
+    lines.push(if body.is_empty() {
+        "_No notes recorded._".to_owned()
+    } else {
+        body.to_owned()
+    });
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+/// `new Date().toISOString()`.
+fn now_iso() -> String {
+    chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
+/// `new Date(raw).toISOString()`, its `RangeError` thrown.
+fn iso_of(raw: &str) -> Result<String, ToolError> {
+    let invalid = || ToolError::Failed("Invalid time value".into());
+    let ms = crate::routes::spaces::parse_js_date(raw).ok_or_else(invalid)?;
+    // A JS time value is a whole number of milliseconds.
+    #[allow(clippy::cast_possible_truncation)]
+    let at = chrono::DateTime::from_timestamp_millis(ms as i64).ok_or_else(invalid)?;
+    Ok(at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+}
+
+/// `findAttendeeProfile`: an `email` fact, else the exact name, among the
+/// user's profiles newest first; a partial name never binds.
+async fn attendee_profile(db: &PgPool, user: &str, (name, email): &Attendee) -> Option<String> {
+    let lower = |s: &Option<String>| {
+        s.as_deref()
+            .map(|s| js::trim(s).to_lowercase())
+            .filter(|s| !s.is_empty())
+    };
+    let (name, email) = (lower(name), lower(email));
+    let profiles: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id::text, name, facts::text FROM profiles WHERE user_id = $1::uuid ORDER BY updated_at DESC",
     )
+    .bind(user)
+    .fetch_all(db)
+    .await
+    .ok()?;
+    let profiles: Vec<(String, String, Option<Value>)> = profiles
+        .into_iter()
+        .map(|(id, name, facts)| (id, name, facts.and_then(|f| serde_json::from_str(&f).ok())))
+        .collect();
+    if let Some(email) = &email {
+        let has_email = |facts: &Option<Value>| {
+            facts
+                .as_ref()
+                .and_then(Value::as_array)
+                .is_some_and(|facts| {
+                    facts.iter().any(|f| {
+                        f.get("key")
+                            .and_then(Value::as_str)
+                            .is_some_and(|k| k.to_lowercase() == "email")
+                            && js::trim(&js_string(f.get("value").unwrap_or(&Value::Null)))
+                                .to_lowercase()
+                                == *email
+                    })
+                })
+        };
+        if let Some((id, _, _)) = profiles.iter().find(|p| has_email(&p.2)) {
+            return Some(id.clone());
+        }
+    }
+    let name = name?;
+    profiles
+        .into_iter()
+        .find(|p| js::trim(&p.1).to_lowercase() == name)
+        .map(|p| p.0)
+}
+
+/// `isModuleOn(id)` of the install's settings.
+async fn module_on(db: &PgPool, id: &str) -> bool {
+    match crate::pipeline::settings::Settings::load(db, &octipus_core::config::Env::new()).await {
+        Ok(s) => crate::routes::tool_registry::modules_on(&s.modules_enabled).contains(id),
+        Err(e) => {
+            tracing::warn!(error = %e, "notes tool: settings read failed");
+            false
+        }
+    }
 }
 
 // ── handlers ─────────────────────────────────────────────────────────────
@@ -589,9 +745,6 @@ impl Notes {
             Some(Value::Array(items)) => items.iter().map(js_string).collect(),
             _ => vec![],
         };
-        if body.is_some_and(|b| b.contains(MARKER)) {
-            return Err(markers_refused());
-        }
         let s = Scope {
             user,
             ws: ctx.workspace_id.as_deref(),
@@ -607,7 +760,6 @@ impl Notes {
                 note_kind: note_kind.as_deref(),
                 tags,
                 created_by_agent_id: agent_of(ctx),
-                refuse_markers: true,
                 ..SaveInput::default()
             },
         )
@@ -627,13 +779,12 @@ impl Notes {
                 "links": { "added": saved.links.0, "removed": saved.links.1 },
             })),
             Ok(Err(Refused::NotFound)) => Err(not_found()),
-            Ok(Err(Refused::Markers)) => Err(markers_refused()),
             Ok(Err(Refused::Credentials)) => Err(credentials_refused()),
             Ok(Err(Refused::Duplicate)) => Err(ToolError::Failed(
                 "A note with this slug already exists".into(),
             )),
-            // Neither `createOnly` nor `ifSha256` is asked for here.
-            Ok(Err(Refused::Exists { .. } | Refused::Stale(_))) => {
+            // Neither `createOnly`, `ifSha256` nor `refuse_markers` is asked for here.
+            Ok(Err(Refused::Exists { .. } | Refused::Stale(_) | Refused::Markers)) => {
                 Err(ToolError::Failed(QUERY_FAILED.into()))
             }
             Err(e) if bad_uuid(&e) => Err(not_found()),
@@ -751,9 +902,6 @@ impl Notes {
     ) -> Result<Value, ToolError> {
         let user = user(ctx)?;
         let line = args.get("text").map(js_string).unwrap_or_default();
-        if line.contains(MARKER) {
-            return Err(markers_refused());
-        }
         let day = match truthy_text(args, "date") {
             Some(day) => normalize_day(&day)?,
             None => today(),
@@ -762,7 +910,7 @@ impl Notes {
             user,
             ws: ctx.workspace_id.as_deref(),
         };
-        match capture_line(&self.db, s, &day, &line, true)
+        match capture_line(&self.db, s, &day, &line, false)
             .await
             .map_err(|e| failed(&e))?
         {
@@ -772,7 +920,6 @@ impl Notes {
             Captured::Archived { slug, .. } => Err(ToolError::Failed(format!(
                 "The note at {slug} is archived: restore it, or start a fresh one"
             ))),
-            Captured::Refused(Refused::Markers) => Err(markers_refused()),
             Captured::Refused(Refused::Credentials) => Err(credentials_refused()),
             Captured::Refused(_) => Err(ToolError::Failed(format!(
                 "Daily note daily/{day} could not take the capture"
@@ -863,13 +1010,230 @@ impl Notes {
         Ok(json!({ "notes": notes }))
     }
 
+    /// `write_meeting_note`: `ingestMeeting` in the user's personal notes of
+    /// the agent's workspace, with an `attended` edge per attendee (bound to
+    /// their profile, else a ghost that binds when one is created).
+    async fn write_meeting_note(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        if ctx.user_id.is_empty() {
+            return Err(ToolError::Failed(
+                "write_meeting_note requires an authenticated user context".into(),
+            ));
+        }
+        let user = ctx.user_id.as_str();
+        let title = args
+            .get("title")
+            .map_or_else(|| "undefined".to_owned(), js_string);
+        let at = match args.get("at").and_then(Value::as_str) {
+            Some(at) if !js::trim(at).is_empty() => iso_of(at)?,
+            _ => now_iso(),
+        };
+        let attendees = parse_attendees(args.get("attendees"));
+        let source = match args.get("source") {
+            Some(Value::String(s)) => s.clone(),
+            _ => "pasted".to_owned(),
+        };
+        let names: Vec<String> = attendees.iter().map(attendee_name).collect();
+        let slug = meeting_slug(&title, &at);
+        let mut tags = vec!["meeting".to_owned()];
+        if !source.is_empty() {
+            tags.push(format!("source/{}", slugify(&source)));
+        }
+        let body = render_meeting(
+            &at,
+            &names,
+            Some(&source),
+            args.get("body").and_then(Value::as_str),
+        );
+        let mut frontmatter = Map::new();
+        frontmatter.insert("meetingAt".into(), at.clone().into());
+        frontmatter.insert(
+            "attendees".into(),
+            attendees
+                .iter()
+                .zip(&names)
+                .map(|(a, name)| json!({ "name": name, "email": a.1 }))
+                .collect(),
+        );
+        if !source.is_empty() {
+            frontmatter.insert("source".into(), source.clone().into());
+        }
+        let ws = ctx.workspace_id.as_deref();
+        let saved = save(
+            &self.db,
+            Scope { user, ws },
+            SaveInput {
+                slug: Some(&slug),
+                title: &title,
+                body: Some(&body),
+                note_kind: Some("meeting"),
+                note_date: Some(&at[..js::utf16_to_byte(&at, 10)]),
+                tags,
+                frontmatter: Some(frontmatter),
+                created_by_agent_id: agent_of(ctx),
+                ..SaveInput::default()
+            },
+        )
+        .await;
+        let saved = match saved {
+            Ok(Ok(saved)) => saved,
+            Ok(Err(Refused::Credentials)) => return Err(credentials_refused()),
+            Ok(Err(Refused::Duplicate)) => {
+                return Err(ToolError::Failed(
+                    "A note with this slug already exists".into(),
+                ));
+            }
+            Ok(Err(_)) => return Err(ToolError::Failed(QUERY_FAILED.into())),
+            Err(e) => return Err(failed(&e)),
+        };
+        let note_id = text(&saved.note, "id").to_owned();
+        let recorded = self
+            .link_meeting_attendees(Scope { user, ws }, &note_id, &attendees, &names)
+            .await;
+        let mut out = json!({
+            "noteId": note_id,
+            "slug": text(&saved.note, "slug"),
+            "created": saved.created,
+            "indexed": saved.indexed,
+            "attendees": recorded,
+        });
+        if recorded.iter().any(|a| a["profileId"].is_null()) && module_on(&self.db, "people").await
+        {
+            out["hint"] = "Some attendees have no profile yet. Create one with profiles.create_profile and the meeting links to it automatically.".into();
+        }
+        Ok(out)
+    }
+
+    async fn link_meeting_attendees(
+        &self,
+        scope: Scope<'_>,
+        note_id: &str,
+        attendees: &[Attendee],
+        names: &[String],
+    ) -> Vec<Value> {
+        let mut recorded = Vec::new();
+        for (attendee, name) in attendees.iter().zip(names) {
+            let to_ref = slugify(name);
+            if to_ref.is_empty() {
+                continue;
+            }
+            let profile = attendee_profile(&self.db, scope.user, attendee).await;
+            let linked = sqlx::query(
+                "INSERT INTO knowledge_links (user_id, workspace_id, from_type, from_id, to_type, to_id, to_ref, link_type, label, origin)
+                 VALUES ($1::uuid, $2::uuid, 'note', $3::uuid, $4, $5::uuid, $6, 'attended', $7, 'agent')
+                 ON CONFLICT (user_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
+                   label = EXCLUDED.label, origin = EXCLUDED.origin, confidence = NULL,
+                   to_id = COALESCE(EXCLUDED.to_id, knowledge_links.to_id),
+                   to_type = COALESCE(EXCLUDED.to_type, knowledge_links.to_type),
+                   updated_at = now()",
+            )
+            .bind(scope.user)
+            .bind(scope.ws)
+            .bind(note_id)
+            .bind(profile.as_ref().map(|_| "profile"))
+            .bind(&profile)
+            .bind(&to_ref)
+            .bind(name)
+            .execute(&self.db)
+            .await;
+            match linked {
+                Ok(_) => {
+                    recorded.push(json!({ "ref": to_ref, "name": name, "profileId": profile }));
+                }
+                // One bad attendee must not lose the meeting note that already saved.
+                Err(e) => {
+                    tracing::warn!(error = %e, note = note_id, attendee = name, "meetings: failed to link attendee");
+                }
+            }
+        }
+        recorded
+    }
+
+    /// `export_canvas`: `CanvasBuilder.fromNeighbourhood(userId, entry, hops)`,
+    /// the projection `GET /api/graph/canvas` answers.
+    async fn export_canvas(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        if ctx.in_space || ctx.space.is_some() {
+            return Err(ToolError::Failed(
+                "export_canvas is not available in a shared space: the graph walk is per user."
+                    .into(),
+            ));
+        }
+        let user = user(ctx)?;
+        let Some(state) = &self.state else {
+            return Err(ToolError::Failed(
+                "export_canvas needs the front's state, which this notes tool was built without"
+                    .into(),
+            ));
+        };
+        // `Math.min(5, Math.max(1, hops || 1))`: the walk runs `depth < hops`,
+        // so a fraction walks one ring more.
+        // ponytail: a non-numeric hops walks 1 ring (Node: NaN walks none); add when a model sends one.
+        let hops = args
+            .get("hops")
+            .filter(|v| js::truthy(v))
+            .and_then(js_number)
+            .unwrap_or(1.0)
+            .clamp(1.0, 5.0)
+            .ceil();
+        let query = format!(
+            "entryType={}&entryId={}&hops={hops}",
+            js::encode_uri_component(&args.get("entry_type").map(js_string).unwrap_or_default()),
+            js::encode_uri_component(&args.get("entry_id").map(js_string).unwrap_or_default()),
+        );
+        let principal = crate::pipeline::Principal {
+            user: Some(crate::pipeline::User {
+                id: user.to_owned(),
+                username: String::new(),
+                is_admin: false,
+                scopes: Vec::new(),
+                credential: crate::pipeline::Credential::ApiToken,
+                actor_user_id: None,
+            }),
+            workspace: None,
+        };
+        match crate::routes::graph::canvas(
+            axum::extract::State(Arc::clone(state)),
+            axum::Extension(principal),
+            axum::extract::RawQuery(Some(query)),
+        )
+        .await
+        {
+            Ok(reply) => Ok(reply.body().clone()),
+            // The walk's own refusal (`maxNodes`) is Node's message.
+            Err(Failure::Internal(m)) if m.starts_with("Knowledge graph traversal exceeded") => {
+                Err(ToolError::Failed(m))
+            }
+            Err(e) => Err(failed(&e)),
+        }
+    }
+
+    /// `sync_vault`: Node reads `getConfig().vaultSync`, which no setting key
+    /// feeds (`SETTINGS_REGISTRY` has none, and the runtime config is built
+    /// from registry keys only), so it is always the schema default
+    /// `{ enabled: false }` and every call is refused.
+    // ponytail: refusal only; port VaultSync (src/core/knowledge/vault.ts) when Node gains a vaultSync setting.
+    #[allow(clippy::unused_self)]
+    fn sync_vault(&self) -> ToolError {
+        ToolError::Failed(
+            "Vault sync is disabled. Enable vaultSync in config and set a path first.".into(),
+        )
+    }
+
     async fn run_async(
         &self,
         name: &str,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        if ctx.in_space {
+        // Neither reads a space's notes: Node answers them the same in a space.
+        if ctx.in_space && !matches!(name, "export_canvas" | "sync_vault") {
             return Err(not_ported(
                 &format!("{name} in a shared space"),
                 "the Yjs DocHub and edit proposals (4e, 3j)",
@@ -884,22 +1248,13 @@ impl Notes {
             "query_notes" => self.query_notes(args, ctx).await,
             "search_notes" => self.search_notes(args, ctx).await,
             "suggest_links" => self.suggest_links(args, ctx).await,
-            "write_meeting_note" => Err(not_ported(
-                name,
-                "a port of the meetings ingest (src/core/knowledge/meetings.ts)",
-            )),
+            "write_meeting_note" => self.write_meeting_note(args, ctx).await,
             "import_calendar_meetings" => Err(not_ported(
                 name,
                 "the calendar providers (src/core/calendar/import-meetings.ts)",
             )),
-            "export_canvas" => Err(not_ported(
-                name,
-                "the knowledge-graph traversal (item 3e-5d)",
-            )),
-            "sync_vault" => Err(not_ported(
-                name,
-                "a port of the vault sync (src/core/knowledge/vault.ts)",
-            )),
+            "export_canvas" => self.export_canvas(args, ctx).await,
+            "sync_vault" => Err(self.sync_vault()),
             _ => Ok(json!({ "error": format!("Tool '{ID}__{name}' not found") })),
         }
     }
@@ -995,7 +1350,7 @@ mod tests {
         );
         assert!(matches!(
             normalize_day("Dec 2, 2026"),
-            Err(ToolError::NotExecuted(_))
+            Err(ToolError::Failed(_))
         ));
     }
 

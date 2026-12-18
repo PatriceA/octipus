@@ -15,10 +15,21 @@
 //!   protection levels and the workspace;
 //! - `tasks` (space turns through the front), `data` with `csv_query` on the
 //!   embedded scratch database ([`AppState::with_scratch_dsn`]), and
-//!   `filesystem`.
+//!   `filesystem`;
+//! - `notes`, `profiles`, `plan`, `scheduling`, `task_state`, `docker`,
+//!   `messaging`, `mail`, `google-workspace`, `microsoft365` and `monitor`
+//!   (probing the others).
+//!
+//! A group of a module that is off is not built (`isToolOn`). Every call
+//! runs the enabled in-process plugins' `tool:before`/`tool:after` hooks
+//! around the middleware ([`with_hooks`], Node's `executeWithMiddleware`).
 //!
 //! A name no group here serves keeps answering that it is not available
-//! ([`octipus_agent::service::executed_tools`]).
+//! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
+//! port yet: `artifacts`, `artifacts_toolbox`, `audio`, `browser-ext`,
+//! `cases`, `companion`, `connections`, `documents`, `email-processor`,
+//! `inline-ui`, `mcp_admin`, `plugin-dev`, `protection`, `records`,
+//! `repo_registry`, `skill-distill`, `visual`, `voice`.
 //!
 //! Public for the crate's integration tests only.
 
@@ -27,6 +38,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use octipus_agent::service::ToolExecutor;
 use octipus_models::embed::{EmbedContext, NO_EMBEDDING_MODEL, embed};
 use octipus_models::image_lane::bound_to;
+use octipus_plugins::in_process::Before;
 use octipus_rag::EmbeddingModel;
 use octipus_tools::egress_policy::{self, EgressPolicy};
 use octipus_tools::format::model_text;
@@ -37,18 +49,24 @@ use octipus_tools::mcp_client::{
     bridge,
     dispatch::{META_TOOLS, TurnAuthorization, meta_tools},
 };
-use octipus_tools::middleware::{Caller, dispatch};
+use octipus_tools::messaging::MessagingHost;
+use octipus_tools::middleware::{Caller, DispatchError, dispatch};
 use octipus_tools::permissions::Rules;
 use octipus_tools::session_level::SessionLevels;
 use octipus_tools::{
-    Browser, BrowserConfig, Data, Filesystem, Git, Github, ImageGen, Knowledge, ToolContext,
-    ToolError, ToolGroup, Vision, WebSearch, WebSearchConfig, WorkspaceConfig,
+    Browser, BrowserConfig, Data, Docker, DockerConfig, EmailProcessor, Filesystem, Git, Github,
+    GoogleWorkspace, ImageGen, Knowledge, Messaging, Microsoft365, Monitor, Plan, Profiles,
+    Scheduling, TaskState, ToolContext, ToolError, ToolGroup, Vision, WebSearch, WebSearchConfig,
+    WorkspaceConfig,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
 use crate::install_host::InstallHost;
+
+#[path = "tool_hosts/mod.rs"]
+mod tool_hosts;
 use crate::routes::tasks::tool::Tasks;
 
 /// Whose agent runs the calls.
@@ -298,31 +316,369 @@ async fn build_groups(
         Arc::new(vision),
         Arc::new(knowledge(db.clone(), &host, turn, &workspace, protection_on).await),
         Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
-    ];
-    // `data` reads its connections from the vault: none without a master key.
-    match native.vault_keys().await {
-        Ok(keys) => groups.push(Arc::new(Data::new(
-            crate::data_host::VaultDataHost::new(db.clone(), keys),
+        Arc::new(crate::notes_tool::Notes::new(db.clone())),
+        Arc::new(Profiles::new(db.clone())),
+        Arc::new(Plan::new(db.clone())),
+        Arc::new(Scheduling::new(db.clone())),
+        Arc::new(TaskState::new(db.clone())),
+        Arc::new(Docker::new(
+            db.clone(),
+            DockerConfig {
+                isolation_enforced: service
+                    .get("security.dockerIsolation")
+                    .and_then(Value::as_str)
+                    == Some("enforce"),
+                workspace: workspace.clone(),
+            },
+        )),
+        Arc::new(Messaging::new(
+            ApiMessaging {
+                state: Arc::downgrade(state),
+                db: db.clone(),
+            },
             workspace.clone(),
-            state.scratch_dsn().map(|s| s.expose().to_owned()),
-        ))),
-        Err(err) => tracing::warn!(?err, "data tools unavailable: the vault cannot be opened"),
+        )),
+    ];
+    match crate::routes::mail::tool_mail(state, &db).await {
+        Ok(mail) => groups.push(Arc::new(mail)),
+        Err(err) => tracing::warn!(?err, "mail tools unavailable"),
     }
+    groups.extend(vault_groups(state, native, &db, &workspace).await);
+    groups.push(Arc::new(tool_hosts::protection::Protection::new(
+        db.clone(),
+    )));
+    groups.push(Arc::new(tool_hosts::inline_ui::InlineUi::new()));
+    // `isToolOn`: an off module's groups are in no turn and no direct call.
+    let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
+    groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
+    // `monitor` probes the registry's other tools (`tool`/`browser` sources).
+    groups.push(Arc::new(Monitor::new(db, groups.clone())));
+    groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
     Ok(groups)
 }
 
-/// Select a registered native group for a scoped direct API call.
-pub(crate) async fn direct_group(
+/// `data`, the OAuth groups and `email-processor` (which reads through
+/// the OAuth groups' own `execute`). `data` and the OAuth groups read the
+/// vault: none without a master key, and `email-processor` then finds no
+/// provider, as Node's `registry.get` misses.
+async fn vault_groups(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    db: &PgPool,
+    workspace: &WorkspaceConfig,
+) -> Vec<Arc<dyn ToolGroup>> {
+    let mut groups: Vec<Arc<dyn ToolGroup>> = Vec::new();
+    let mut mailboxes = (None, None);
+    match native.vault_keys().await {
+        Ok(keys) => {
+            groups.push(Arc::new(Data::new(
+                crate::data_host::VaultDataHost::new(db.clone(), Arc::clone(&keys)),
+                workspace.clone(),
+                state.scratch_dsn().map(|s| s.expose().to_owned()),
+            )));
+            let oauth = || crate::oauth::OAuthManager::new(db.clone(), Arc::clone(&keys));
+            let google: Arc<dyn ToolGroup> = Arc::new(GoogleWorkspace::new(oauth()));
+            let microsoft: Arc<dyn ToolGroup> = Arc::new(Microsoft365::new(oauth()));
+            groups.push(Arc::clone(&google));
+            groups.push(Arc::clone(&microsoft));
+            mailboxes = (Some(google), Some(microsoft));
+        }
+        Err(err) => tracing::warn!(
+            ?err,
+            "data and OAuth tools unavailable: the vault cannot be opened"
+        ),
+    }
+    groups.push(Arc::new(EmailProcessor::new(
+        mailboxes.0,
+        mailboxes.1,
+        tool_hosts::email::ApiEmail {
+            state: Arc::downgrade(state),
+            db: db.clone(),
+        },
+    )));
+    groups
+}
+
+/// The channel side of the `messaging` group: the registry, the target
+/// check and the adapters of `routes::channels`, and the web chat bridge.
+struct ApiMessaging {
+    state: std::sync::Weak<AppState>,
+    db: PgPool,
+}
+
+/// `IN_APP_CHANNELS`.
+const IN_APP: [&str; 2] = ["webchat", "api"];
+/// `CHAT_INBOX_RESOURCE`.
+const CHAT_INBOX: &str = "chat:inbox";
+
+impl MessagingHost for ApiMessaging {
+    fn channels(&self) -> Vec<Value> {
+        match crate::routes::channels::registry::rows() {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn available(&self, kind: &str) -> bool {
+        crate::routes::channels::registry::get(kind).is_some_and(|c| c.connected())
+    }
+
+    async fn allowed(
+        &self,
+        user: &str,
+        kind: &str,
+        target: &str,
+    ) -> Result<Result<(), String>, String> {
+        if IN_APP.contains(&kind) && !target.is_empty() && target == user {
+            return Ok(Ok(()));
+        }
+        // An in-app target that is not the caller is refused with the same
+        // `not_allowed` message as any other.
+        let checked = crate::routes::channels::delivery::allowed(&self.db, user, kind, target)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(checked.map(|_| ()).map_err(|(_, message)| message))
+    }
+
+    async fn send(&self, user: &str, kind: &str, target: &str, text: &str) -> Result<(), String> {
+        if IN_APP.contains(&kind) {
+            // `webChatChannel.sendToUser`: only a connection showing the chat page counts.
+            let state = self.state.upgrade().ok_or("server is shutting down")?;
+            let gw = state
+                .gateway()
+                .filter(|gw| {
+                    gw.connections_by_user(user)
+                        .iter()
+                        .any(|c| c.resources.contains(CHAT_INBOX))
+                })
+                .ok_or_else(|| format!("No open chat page for user: {user}"))?;
+            gw.hub().publish_event(octipus_agent::hub::NewEvent::new(
+                "chat.message",
+                "webchat",
+                Some(user),
+                None,
+                json!({
+                    "role": "assistant",
+                    "content": text,
+                    "proactive": true,
+                    "messageId": uuid::Uuid::new_v4().to_string(),
+                    "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                }),
+            ));
+            return Ok(());
+        }
+        let msg = crate::routes::channels::registry::Outbound::text(text);
+        crate::routes::channels::delivery::deliver(&self.db, user, kind, target, &msg)
+            .await
+            .map(|_| ())
+            .map_err(|(_, message)| message)
+    }
+
+    async fn owner_targets(&self, user: &str) -> Result<Vec<(String, String)>, String> {
+        // ponytail: verified `channel_identities` rows only, as
+        // `delivery::allowed` decides ownership; the legacy JSON bindings
+        // join when that check reads them.
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT channel_type, external_id FROM channel_identities
+             WHERE user_id::text = $1 AND verified_at IS NOT NULL AND channel_type = ANY($2)",
+        )
+        .bind(user)
+        .bind(
+            crate::routes::channels::delivery::EXTERNAL
+                .map(str::to_owned)
+                .to_vec(),
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
+    async fn user_admin(&self, id: &str) -> Result<Option<bool>, String> {
+        sqlx::query_scalar::<_, bool>("SELECT is_admin FROM users WHERE id::text = $1")
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn local_users(&self) -> Result<Vec<(String, String, Value)>, String> {
+        sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+            "SELECT id::text, username, channel_bindings::text FROM users WHERE kind = 'local'",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(id, name, b)| {
+                    let bindings = b.and_then(|t| serde_json::from_str(&t).ok());
+                    (
+                        id,
+                        name.unwrap_or_default(),
+                        bindings.unwrap_or(Value::Null),
+                    )
+                })
+                .collect()
+        })
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// The hook runtime when an enabled in-process (wasm) package may hold
+/// `tool:before`/`tool:after` (Node's `hooks.has`): `None` costs one query.
+/// A package not yet seen by the runtime's sync is synced first, so the
+/// first call after an enable cannot slip past its hooks.
+async fn hook_runtime(
+    state: &Arc<AppState>,
+    db: &PgPool,
+) -> Result<Option<Arc<crate::plugin_runtime::PluginRuntime>>, String> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM plugin_packages WHERE enabled AND manifest->>'runtime' = 'in-process'
+           AND manifest->>'entry' LIKE '%.wasm'",
+    )
+    .fetch_all(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let rt = state.plugins().await.map_err(|f| f.to_string())?;
+    let known = rt.servers.servers();
+    if names.iter().any(|n| {
+        let id = octipus_plugins::registry::server_id(n);
+        !known.iter().any(|s| s.id == id)
+    }) {
+        rt.servers
+            .sync_with(&rt.svc)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(Some(rt))
+}
+
+/// `executeWithMiddleware`'s hook path around `run` (the permission check,
+/// approval and handler): the `tool:before` waterfall may rewrite the
+/// arguments, deny or answer; `tool:after` may replace a successful result
+/// and withholds it when it fails; on any other outcome it only observes.
+async fn with_hooks<F, Fut>(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    group: &str,
+    name: &str,
+    args: Map<String, Value>,
+    run: F,
+) -> Result<Value, DispatchError>
+where
+    F: FnOnce(Map<String, Value>) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, DispatchError>>,
+{
+    let Some(rt) = hook_runtime(state, db)
+        .await
+        .map_err(DispatchError::Failed)?
+    else {
+        return run(args).await;
+    };
+    let tool = format!("{group}__{name}");
+    let observe = |args: Map<String, Value>, status: &'static str| {
+        let (rt, tool) = (Arc::clone(&rt), tool.clone());
+        async move {
+            if let Err(err) = rt
+                .servers
+                .tool_after(&rt.svc, &tool, &Value::Object(args), status, None)
+                .await
+            {
+                tracing::warn!(%err, tool, "tool:after hook failed");
+            }
+        }
+    };
+    let answered = |args: Map<String, Value>, result: Value| {
+        let (rt, tool) = (Arc::clone(&rt), tool.clone());
+        async move {
+            match rt
+                .servers
+                .tool_after(
+                    &rt.svc,
+                    &tool,
+                    &Value::Object(args),
+                    "success",
+                    Some(result.clone()),
+                )
+                .await
+            {
+                Ok(next) => next.unwrap_or(result),
+                Err(err) => {
+                    tracing::error!(%err, tool, "tool:after hook failed — result withheld");
+                    json!({ "error": format!("{err}. {group}.{name} ran, but its result was withheld because the hook failed; check the outcome before running it again.") })
+                }
+            }
+        }
+    };
+    let before = rt
+        .servers
+        .tool_before(&rt.svc, &tool, Value::Object(args.clone()))
+        .await
+        .map_err(|e| DispatchError::Failed(e.to_string()))?;
+    let args = match before {
+        Before::Proceed => args,
+        Before::Rewrite(Value::Object(next)) => next,
+        Before::Rewrite(_) => {
+            return Err(DispatchError::Failed(format!(
+                "tool:before must leave {group}.{name} arguments an object"
+            )));
+        }
+        Before::Deny(reason) => {
+            observe(args, "denied").await;
+            return Err(DispatchError::Failed(format!(
+                "Tool {group}.{name} denied by policy: {reason}"
+            )));
+        }
+        Before::Answer(result) => return Ok(answered(args, result).await),
+    };
+    match run(args.clone()).await {
+        Ok(result) => Ok(answered(args, result).await),
+        Err(err) => {
+            observe(args, "error").await;
+            Err(err)
+        }
+    }
+}
+
+/// One direct `POST /api/tools/{id}/tools/{name}/execute` call
+/// (src/api/routes/tools.ts): `None` when Node's `findTool` finds nothing
+/// (unknown group or function, or a module that is off).
+pub(crate) async fn direct_call(
     state: &Arc<AppState>,
     native: &crate::pipeline::Native,
     settings: &crate::pipeline::settings::Settings,
-    turn: &Turn,
+    turn: Turn,
     id: &str,
-) -> Result<Option<Arc<dyn ToolGroup>>, String> {
-    Ok(build_groups(state, native, settings, turn)
+    name: &str,
+    args: Map<String, Value>,
+) -> Result<Option<Result<Value, DispatchError>>, String> {
+    let runtime = build_runtime(state, native, settings, turn, false).await?;
+    let Some(group) = runtime
+        .groups
+        .iter()
+        .find(|g| g.id() == id && g.handlers().iter().any(|h| h.name == name))
+        .cloned()
+    else {
+        return Ok(None);
+    };
+    Ok(Some(runtime.direct(state, &group, name, args).await))
+}
+
+/// Whether `findTool('<id>__<name>')` finds a function (on, registered).
+pub(crate) async fn direct_exists(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    settings: &crate::pipeline::settings::Settings,
+    turn: Turn,
+    id: &str,
+    name: &str,
+) -> Result<bool, String> {
+    Ok(build_groups(state, native, settings, &turn)
         .await?
-        .into_iter()
-        .find(|g| g.id() == id))
+        .iter()
+        .any(|g| g.id() == id && g.handlers().iter().any(|h| h.name == name)))
 }
 
 /// The turn's tool executor.
@@ -348,13 +704,11 @@ pub(crate) async fn executor_with_mode(
         .await
         .ok_or("settings unavailable")?;
     let service = &settings.service;
-    // Execution environments are resolved by Tools::environment on
-    // every call. JavaScript extension hooks still require Node.
-    let refusal = if crate::routes::tools::node_hooks(native, service).await {
-        Some("extension hooks guard this install's tools, and native turns do not run them yet")
-    } else {
-        None
-    };
+    // Execution environments are resolved by Tools::environment on every
+    // call, in-process plugin hooks by `with_hooks`. A trusted JavaScript
+    // extension's `octi.hook` never runs here (D14): refused, not skipped.
+    let refusal = crate::routes::tools::trusted_extensions(native, service)
+        .then_some(crate::routes::tools::EXTENSION_HOOKS_REFUSAL);
     if let Some(reason) = refusal {
         return Ok(Arc::new(move |name: &str, _args: Value| {
             if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
@@ -441,11 +795,8 @@ pub(crate) async fn artifact_value(
         .current()
         .await
         .ok_or("settings unavailable")?;
-    if crate::routes::tools::node_hooks(native, &settings.service).await {
-        return Err(
-            "extension hooks guard this install's tools, and native turns do not run them yet"
-                .into(),
-        );
+    if crate::routes::tools::trusted_extensions(native, &settings.service) {
+        return Err(crate::routes::tools::EXTENSION_HOOKS_REFUSAL.into());
     }
     let synthetic = format!("artifact-refresh:{owner}");
     let turn = Turn {
@@ -722,6 +1073,83 @@ impl Tools {
             .map_err(|error| model_text(&Err(ToolError::Failed(error))))
     }
 
+    /// The direct API call's `buildAgentContext` (`attended: false`,
+    /// `metadata.source: mcp-bridge`, no flow guard) with the account's
+    /// execution environment resolved as for a turn.
+    async fn direct(
+        &self,
+        state: &Arc<AppState>,
+        group: &Arc<dyn ToolGroup>,
+        name: &str,
+        args: Map<String, Value>,
+    ) -> Result<Value, DispatchError> {
+        let t = &self.turn;
+        let agent_id = self.agent_id();
+        let selected = self
+            .environment(group.id(), &agent_id)
+            .await
+            .map_err(DispatchError::Failed)?;
+        let mut metadata = Map::new();
+        metadata.insert("source".into(), Value::from("mcp-bridge"));
+        metadata.insert("isSystemUser".into(), Value::Bool(t.user_id == "system"));
+        let caller = Caller {
+            agent_id: agent_id.clone(),
+            user_id: t.user_id.clone(),
+            session_id: t.session_id.clone(),
+            workspace_id: t.workspace_id.clone(),
+            role: t.role.clone(),
+            root: t.root,
+            attended: Some(false),
+            trigger: t.trigger.clone(),
+            metadata,
+            // No session: no companion grant can apply.
+            companion_maintenance: None,
+            // Node's `/api/tools` runs `BaseTool` alone: no flow guard.
+            flow: None,
+            environment: selected.as_ref().map(|s| s.policy.clone()),
+            environment_now: Some(self.environment_lookup()),
+            space: None,
+        };
+        let ctx = self.context(agent_id, selected);
+        with_hooks(state, &self.db, group.id(), name, args, |args| async move {
+            dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await
+        })
+        .await
+    }
+
+    /// The handlers' `ToolContext` of one call.
+    fn context(&self, agent_id: String, selected: Option<Selected>) -> ToolContext {
+        let t = &self.turn;
+        ToolContext {
+            agent_id,
+            user_id: t.user_id.clone(),
+            session_id: t.session_id.clone(),
+            topic: t.topic.clone(),
+            role: t.role.clone(),
+            root: t.root,
+            workspace_segment: self.segment.clone(),
+            workspace_id: t.workspace_id.clone(),
+            funding: t.funding.clone(),
+            model_name: t.model_name.clone(),
+            // The spawn chain's roles (`egressRoleChain`): a root or REST
+            // worker has no ancestors.
+            egress_role_chain: Vec::new(),
+            remote_trigger: t.trigger == "remote",
+            // A personal turn has no federated audience.
+            audience_federated: false,
+            account_authority: selected
+                .as_ref()
+                .is_some_and(|s| s.policy.account && t.trigger != "remote"),
+            host_services: selected.as_ref().is_some_and(|s| {
+                s.environment.backend == octipus_tools::environment::Backend::Host
+                    && s.policy.host_services
+            }),
+            project_path: selected.as_ref().and_then(|s| s.project_path.clone()),
+            environment: selected.map(|s| s.environment),
+            ..ToolContext::default()
+        }
+    }
+
     async fn call_raw(
         &self,
         group: Option<&Arc<dyn ToolGroup>>,
@@ -755,38 +1183,21 @@ impl Tools {
             // A native turn is personal: a space turn keeps the no-scope denial.
             space: None,
         };
-        let ctx = ToolContext {
-            agent_id,
-            user_id: t.user_id.clone(),
-            session_id: t.session_id.clone(),
-            topic: t.topic.clone(),
-            role: t.role.clone(),
-            root: t.root,
-            workspace_segment: self.segment.clone(),
-            workspace_id: t.workspace_id.clone(),
-            funding: t.funding.clone(),
-            model_name: t.model_name.clone(),
-            // The spawn chain's roles (`egressRoleChain`): a root or REST
-            // worker has no ancestors.
-            egress_role_chain: Vec::new(),
-            remote_trigger: t.trigger == "remote",
-            // A personal turn has no federated audience.
-            audience_federated: false,
-            account_authority: selected
-                .as_ref()
-                .is_some_and(|s| s.policy.account && t.trigger != "remote"),
-            host_services: selected.as_ref().is_some_and(|s| {
-                s.environment.backend == octipus_tools::environment::Backend::Host
-                    && s.policy.host_services
-            }),
-            project_path: selected.as_ref().and_then(|s| s.project_path.clone()),
-            environment: selected.map(|s| s.environment),
-            ..ToolContext::default()
-        };
+        let ctx = self.context(agent_id, selected);
         if let Some(group) = group {
-            return dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx)
-                .await
-                .map_err(|error| error.message().to_owned());
+            let state = self.state.upgrade().ok_or("server is shutting down")?;
+            return with_hooks(
+                &state,
+                &self.db,
+                group.id(),
+                name,
+                args,
+                |args| async move {
+                    dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await
+                },
+            )
+            .await
+            .map_err(|error| error.message().to_owned());
         }
         let authorization = TurnAuthorization {
             db: &self.db,
@@ -804,29 +1215,43 @@ impl Tools {
 mod tests {
     use super::*;
 
-    /// Only an entry of this account in this (or every) workspace refuses.
-    /// `toolOffMessage` (base-tool.ts): a tool of a module that is off runs
-    /// for nobody. No group a native turn builds belongs to a module, so the
-    /// gate holds vacuously; a module-owned group added here must gate its
-    /// calls on `tool_registry::is_tool_on` first.
+    /// `toolOffMessage` / `isToolOn`: `build_groups` drops the groups of a
+    /// module that is off, so a turn or a direct call never reaches them.
     #[test]
-    fn no_native_turn_group_belongs_to_a_module() {
-        let off = crate::routes::tool_registry::modules_on(&[]);
+    fn module_groups_are_gated_and_core_groups_are_not() {
+        use crate::routes::tool_registry::{is_tool_on, modules_on};
+        let off = modules_on(&[]);
         for id in [
             "filesystem",
             "shell",
             "git",
             "github",
             "browser",
+            "websearch",
             "imagegen",
             "vision",
             "knowledge",
             "tasks",
             "data",
+            "notes",
+            "plan",
+            "scheduling",
+            "task_state",
+            "docker",
+            "monitor",
+            "google-workspace",
+            "microsoft365",
         ] {
-            assert!(crate::routes::tool_registry::is_tool_on(id, &off), "{id}");
+            assert!(is_tool_on(id, &off), "{id}");
         }
-        assert!(!crate::routes::tool_registry::is_tool_on("mail", &off));
+        for (id, module) in [
+            ("mail", "mail"),
+            ("profiles", "people"),
+            ("messaging", "channels"),
+        ] {
+            assert!(!is_tool_on(id, &off), "{id}");
+            assert!(is_tool_on(id, &modules_on(&[module.to_owned()])), "{id}");
+        }
     }
 
     /// The registry attaches a judge only under an active policy.

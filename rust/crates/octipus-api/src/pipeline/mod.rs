@@ -59,10 +59,6 @@ pub struct Native {
     vault: tokio::sync::OnceCell<Arc<VaultKeys>>,
     /// The mounted-skill snapshot and usage ticks (Node's skill registry).
     skills: crate::routes::skill_registry::Registry,
-    /// Set when this front's live document hub owns space notes (`notes`
-    /// and `gateway` dark): their revisions, merge, proposals and deletes
-    /// are served here ([`crate::routes::notes::node_scope`]).
-    pub(crate) space_notes: std::sync::OnceLock<()>,
 }
 
 impl Native {
@@ -80,7 +76,6 @@ impl Native {
             quotas: QuotaCache::default(),
             vault: tokio::sync::OnceCell::new(),
             skills: crate::routes::skill_registry::Registry::default(),
-            space_notes: std::sync::OnceLock::new(),
         }
     }
 
@@ -128,7 +123,7 @@ impl Native {
 
     /// Node answered a write the front proxied. Node's own caches already
     /// show it; catch up before the client sees the answer.
-    pub(crate) async fn after_node_write(&self, path: &str, status: StatusCode) {
+    pub(crate) async fn after_write(&self, path: &str, status: StatusCode) {
         // Node rescanned its mounted skills; rescan the front's copy too.
         // Elysia's loose paths: one trailing slash reaches the same route.
         let route = path.strip_suffix('/').unwrap_or(path);
@@ -309,12 +304,6 @@ fn refusal((status, body): guards::Refusal) -> Response {
     Reply::status(status, body).into_response()
 }
 
-/// What the before-steps decided.
-enum Flow {
-    Respond(Response),
-    Delegate(Request),
-}
-
 /// Request facts every step reads.
 struct Facts {
     method: Method,
@@ -342,7 +331,7 @@ impl Facts {
 /// The middleware around every native `/api` route.
 #[allow(clippy::too_many_lines)] // Node's hook order, read top to bottom
 pub(crate) async fn node_pipeline(
-    State((state, allow_proxy)): State<(Arc<AppState>, bool)>,
+    State(state): State<Arc<AppState>>,
     req: Request,
     next: Next,
 ) -> Response {
@@ -364,8 +353,7 @@ pub(crate) async fn node_pipeline(
         if crate::routes::health::probe_wait(method, path).is_some() {
             return next.run(req).await;
         }
-        let allow_proxy = allow_proxy && !crate::routes::health::node_free(path);
-        return delegate(state, req, allow_proxy).await;
+        return unavailable();
     };
     let started = Instant::now();
     let facts = Facts::from_request(&req);
@@ -394,7 +382,7 @@ pub(crate) async fn node_pipeline(
             // only in the database is unknown here, so it answers only on
             // the app's own `PUBLIC_URL` host until the snapshot loads.
             if facts.path.starts_with("/api/metrics") && !on_app_host(native, &req) {
-                return delegate(state, req, false).await;
+                return unavailable();
             }
             return after(
                 native,
@@ -406,8 +394,7 @@ pub(crate) async fn node_pipeline(
                 next.run(req).await,
             );
         }
-        let allow_proxy = allow_proxy && !crate::routes::health::node_free(&facts.path);
-        return delegate(state, req, allow_proxy).await;
+        return unavailable();
     };
     let artifact = on_artifact_host(native.settings.env(), &settings, &req);
     if blocked_artifact_request(native.settings.env(), &settings, &req) {
@@ -421,11 +408,8 @@ pub(crate) async fn node_pipeline(
     } else {
         facts
     };
-    // A route group keeps some requests with Node; decided before any step.
-    let req = match crate::routes::hand_over(native, req).await {
-        Ok(req) => req,
-        Err(req) => return delegate(state, req, allow_proxy).await,
-    };
+    // Route groups that read their body up front (Node's body parsing).
+    let req = crate::routes::read_group_body(req).await;
     let mut principal = Principal::ANONYMOUS;
     let mut extra: Vec<(HeaderName, String)> = vec![];
     let mut res = if guards::is_non_canonical_path(&facts.path) {
@@ -445,8 +429,7 @@ pub(crate) async fn node_pipeline(
         )
         .await
         {
-            Ok(Flow::Delegate(req)) => return delegate(state, req, allow_proxy).await,
-            Ok(Flow::Respond(res)) => res,
+            Ok(res) => res,
             Err(failure) => failure.into_response(),
         }
     };
@@ -608,10 +591,9 @@ async fn preflight(state: &AppState, req: Request) -> Response {
     after_headers(&settings, &facts, extra, res)
 }
 
-async fn delegate(state: Arc<AppState>, req: Request, allow_proxy: bool) -> Response {
-    if allow_proxy {
-        return crate::proxy_fallback(State(state), req).await;
-    }
+/// No request context (no database, settings still loading, a scrape off
+/// the app host): Rust refuses; nothing is handed to another process (D14).
+fn unavailable() -> Response {
     let principal_unavailable = json!({"error": "Request context unavailable. Try again shortly."});
     json_response(StatusCode::SERVICE_UNAVAILABLE, &principal_unavailable)
 }
@@ -624,7 +606,7 @@ async fn before(
     extra: &mut Vec<(HeaderName, String)>,
     mut req: Request,
     next: Next,
-) -> Result<Flow, Failure> {
+) -> Result<Response, Failure> {
     let cfg = auth::SessionConfig {
         #[allow(clippy::cast_possible_truncation)] // milliseconds of a configured age
         index_ttl_secs: (settings.session_max_age_ms.max(settings.mobile_session_max_age_ms) / 1000.0) as i64,
@@ -651,20 +633,17 @@ async fn before(
             }
         }
     }
-    if crate::routes::notes::node_scope(native, &facts.method, &facts.path, principal) {
-        return Ok(Flow::Delegate(req));
-    }
     if let Some(off) = guards::module_off(&facts.path, &settings.modules_enabled) {
-        return Ok(Flow::Respond(refusal(off)));
+        return Ok(refusal(off));
     }
     if unresolved {
-        return Ok(Flow::Respond(refusal((
+        return Ok(refusal((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({ "error": "Workspace unavailable. Try again shortly." }),
-        ))));
+        )));
     }
     if let Some(limited) = rate_limit(native, settings, facts, principal, extra).await? {
-        return Ok(Flow::Respond(refusal(limited)));
+        return Ok(refusal(limited));
     }
     // The configured Teams adapter authenticates Bot Framework requests
     // with its own issuer, audience, signature, and service URL checks.
@@ -674,20 +653,20 @@ async fn before(
     if !teams_callback
         && let Some(refused) = guards::auth_guard(&facts.method, &facts.path, principal)
     {
-        return Ok(Flow::Respond(refusal(refused)));
+        return Ok(refusal(refused));
     }
     if denied && (facts.path.starts_with("/api/") || facts.path.starts_with("/v1/")) {
-        return Ok(Flow::Respond(refusal((
+        return Ok(refusal((
             StatusCode::NOT_FOUND,
             json!({ "error": "Space not found", "code": "workspace_denied" }),
-        ))));
+        )));
     }
     let addr = client_ip::parse_trusted(&settings.trusted_proxies)
         .ok()
         .and_then(|list| client_ip::client_ip(&facts.headers, facts.peer, &list));
     req.extensions_mut().insert(ClientAddr(addr));
     req.extensions_mut().insert(principal.clone());
-    Ok(Flow::Respond(next.run(req).await))
+    Ok(next.run(req).await)
 }
 
 /// `String(n)` for the integral and simple decimal values the limits hold.

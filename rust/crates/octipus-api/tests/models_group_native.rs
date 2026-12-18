@@ -276,6 +276,18 @@ async fn chunk_b_groups_answer_without_node() {
     assert_eq!(s, StatusCode::OK, "{b}");
     assert!(b["count"].as_u64().unwrap() > 2, "{b}");
     let rows = g("/api/capabilities", A).await.1;
+    let voice = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["toolId"] == "voice")
+        .expect("probe includes voice");
+    assert_eq!(voice["available"], false);
+    assert_eq!(voice["degraded"], false);
+    assert_eq!(
+        voice["reason"],
+        "No telephony provider configured (voice.telephonyProvider)"
+    );
     assert!(
         rows.as_array()
             .unwrap()
@@ -415,6 +427,24 @@ async fn chunk_b_groups_answer_without_node() {
     let (s, b) = g("/api/health/models", A).await;
     assert_eq!(s, StatusCode::OK, "{b}");
     assert!(b["providers"].is_array());
+    octipus_db::kv::set(
+        &pool,
+        "health:all",
+        &json!([{"provider":"cached-provider","status":"healthy","models":[],
+                 "lastChecked":"2026-01-01T00:00:00.000Z"}])
+        .to_string(),
+        30,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        g("/api/health/models", A).await,
+        (
+            StatusCode::OK,
+            json!({"providers":[{"provider":"cached-provider","status":"healthy",
+            "models":0,"lastChecked":"2026-01-01T00:00:00.000Z"}]})
+        )
+    );
 
     for path in ["/api/health/detailed/", "/api/health/models/"] {
         assert_eq!(g(path, None).await.0, StatusCode::UNAUTHORIZED, "{path}");

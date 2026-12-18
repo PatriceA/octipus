@@ -643,6 +643,8 @@ work. Phase 2+ endpoints need scenarios before they move native.
 - **Upstream flakes:** the calendar rate-limit isolation (`7ad419d1`) and
   notes archive ordering (`d0a7d185`) are tracked and not hidden.
 - **D6 (Rust plugin runtime):** still open and out of scope.
+- **Later accepted deviations:** see "Item #30 (R1 61804377): accepted
+  conformance deviations" at the end of this plan (D-R1-1 to D-R1-3).
 
 Next: Phase 2 per section 5, with each endpoint moved native only after its
 scenario coverage exists and its compare is zero-diff.
@@ -12202,3 +12204,32 @@ operation is not in a native group (coverage gate exit 0). Proxy table and
 native-route registry unchanged. No new deviations. No push, no GitHub
 action. Containers created by the parity and conformance runs were removed by
 their fixtures.
+
+## Item #30 (R1 61804377): accepted conformance deviations — 2026-12-17
+
+Coordinator decision, 17 Dec 2026 20:30 UTC: Node bugs are fixed in Rust and
+are not reproduced, and Node is deleted in 6ab. The three differences the
+final Rust differential run `20261217T200912Z-2092838-26468` still shows
+against the Node baseline are accepted deliberate deviations. They are the
+reviewed list that section 1 point 2 refers to and that
+`conformance/README.md` means by "accepted deviation recorded in the plan".
+
+| Id | Recordings | Node (baseline) | Rust | Pinned by | `octipus-known-issues.md` |
+|---|---|---|---|---|---|
+| D-R1-1 | `46-documents-native` `$.http[10]`, `$.http[11]` | Raw document download returns a `{path, size}` object, not the file | File bytes | `chunk_d_native.rs::chunk_d_routes_stay_native` | entry 78 |
+| D-R1-2 | `44-channels-native`, `45-mcp-native`, `46-documents-native` `$.db.audit_log` row status and digest | Audit row records 200 for the unconfigured Teams callback's 503 | Audit row records 503 | `chunk_d_native.rs::unconfigured_teams_callback_audits_the_status_it_sends` | entry 79 |
+| D-R1-3 | `48-models-recording` to `58-health-native` `$.db.capabilities` digest (rows listed in 48) | `mcp` capability path `<repo>/mcp-server/dist/index.js` | Path of the native `octipus-mcp` executable | `capabilities::tests::mcp_capability_records_the_native_executable_path` | entry 79 |
+
+These three explain all 14 differing recordings of that run. Per-recording
+mapping and the capability digest check are in `docs/handoffs/61804377.md`.
+The committed baseline and the Node reference are unchanged. No compare
+normalisation rule hides the differences, so a strict compare keeps
+reporting them. The local reference patch that would have changed Node was
+deleted unapplied.
+
+D-R1-4 (recorded in the R1 QA follow-up) is outside the recordings: channel
+unbind decodes `externalId` once, and Node decodes it a second time
+(`channel-bindings.ts:80`). It is pinned by
+`tests/r1_channel_unbind.rs::unbind_decodes_the_external_id_once` and is
+`octipus-known-issues.md` entry 80. No recording uses a `%` escape, so it adds
+no compare difference.

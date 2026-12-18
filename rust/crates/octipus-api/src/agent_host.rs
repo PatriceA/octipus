@@ -71,7 +71,7 @@ pub(crate) struct AgentSettings {
     pub(crate) max_iterations: usize,
     pub(crate) context_window: usize,
     pub(crate) token_budget: u64,
-    root: String,
+    pub(crate) root: String,
     pub(crate) modules_on: Vec<String>,
 }
 
@@ -262,7 +262,12 @@ fn install_root(root: &str) -> PathBuf {
 
 /// `WorkspaceFS.forPrincipal`'s root of a user's personal turn:
 /// `<root>/users/<user>/workspaces/<filesDir>/files`.
-async fn workspace_root(db: &PgPool, root: &str, user: &str, ws: Option<&str>) -> PathBuf {
+pub(crate) async fn workspace_root(
+    db: &PgPool,
+    root: &str,
+    user: &str,
+    ws: Option<&str>,
+) -> PathBuf {
     let segment = match ws {
         Some(ws) => sqlx::query_scalar::<_, String>(
             "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2",
@@ -620,7 +625,26 @@ pub(crate) struct AgentHost {
     workers: Mutex<HashMap<String, Worker>>,
     /// Swarm parents and call graphs (`spawn_child`, `collect_children`).
     pub(crate) swarm: crate::swarm_host::Swarm,
+    /// The process's pipeline walker (`getPipelineManager`).
+    pub(crate) pipelines: Arc<pipeline_effects::Pipelines>,
     _persistence: Option<AgentPersistence>,
+}
+
+/// The production `PipelineEffects` and the pipeline manager over them.
+#[path = "pipeline_effects.rs"]
+pub(crate) mod pipeline_effects;
+
+impl AgentHost {
+    /// `reconcileInterrupted` at boot: runs a dead process left `running`
+    /// or `awaiting_approval` become resumable `paused` ones. Called once by
+    /// the boot sequence, after the host is set.
+    pub(crate) async fn reconcile_pipelines(&self) {
+        match self.pipelines.reconcile_interrupted().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(count = n, "Interrupted pipelines paused for resume"),
+            Err(err) => tracing::error!(%err, "Could not reconcile interrupted pipelines"),
+        }
+    }
 }
 
 /// The process's agent manager, once the host is built.
@@ -1006,6 +1030,7 @@ impl AgentHost {
                 }
             })
         });
+        let pipelines = pipeline_effects::manager(state, db.clone());
         Arc::new(Self {
             service: Arc::new(
                 AgentService::new(runner, Arc::clone(&store), factory)
@@ -1038,6 +1063,7 @@ impl AgentHost {
             db,
             workers: Mutex::default(),
             swarm: crate::swarm_host::Swarm::default(),
+            pipelines,
             _persistence: persistence,
         })
     }

@@ -14,18 +14,17 @@
 //! `Invalid body: <path> <message>` (the surface's own `onError`).
 //!
 //! Not ported here (each named, none handed to Node):
-//! - the router's circuit breaker, rate limiter and thinking budget: no Rust
-//!   route has a process-wide breaker yet; the provider is called directly
-//!   as every other native completion does (`KeyedProvider`);
+//! - the router's thinking budget. (`config.rateLimit` overrides need no
+//!   port: Node's runtime config never sets `rateLimit`, see `LIMITS`.)
 //! - spend budgets (`budgetErrorBody`, 429): `InstallHost` refuses nothing
 //!   here yet;
-//! - a raw model id with no row goes to the `LiteLLM` proxy only (Node also
-//!   tries each provider's `supportsModel` name heuristic first);
+//! - a raw id `getProvider` gives to `cli`, `vertex`, `voyage`, `local-audio`
+//!   or `typesafe` is refused: those providers have no Rust client here;
 //! - the agent turn's token count (`metadata.tokens`) and the inline-UI text
 //!   fallback: Rust's `MessageResult` carries neither yet (same gap as
 //!   `/api/chat`).
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::Extension;
@@ -35,16 +34,21 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::stream;
 use octipus_agent::service::MessageOptions;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_models::registry::{
+    KeyVault, ModelConfigRow, ModelRegistry, UsageCall, provider_api_key, resolve_model_key,
+};
 use octipus_models::resolve::{Requester, is_registered_model, resolve_by_name};
 use octipus_models::{
-    ChunkStream, ClassifiedError, Completion, Message, Provider, Request, Role, StreamChunk, Usage,
+    BreakerRegistry, ChunkStream, ClassifiedError, Completion, CustomEndpoint, Dialect, Message,
+    Provider, RateLimitManager, Request, Role, StreamChunk, Usage, complete_guarded,
+    request_priority, stream_guarded,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
 use crate::AppState;
+use crate::install_host::InstallHost;
 use crate::pipeline::{Failure, Principal, Reply};
 use crate::routes::agents::host;
 use crate::routes::sessions::has_chat_scope;
@@ -512,28 +516,324 @@ fn max_tokens(n: f64) -> u32 {
     n.clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
-/// The row's provider, or the `LiteLLM` proxy for a raw id with no row.
-async fn provider(state: &AppState, row: Option<&ModelConfigRow>) -> Result<Provider, String> {
-    if let Some(row) = row {
-        let sp = crate::routes::voice::speech::Speech::new(state).map_err(|e| format!("{e:?}"))?;
-        crate::routes::voice::reply::provider_for(&sp, row).await
+/// Node's process-wide `getCircuitBreakerRegistry()` / `getRateLimitManager()`
+/// for this surface's provider calls.
+// ponytail: owned here until the router has one shared pair (then AppState).
+// Provider defaults only, as in Node: `ProviderRouter` applies
+// `config.rateLimit` when set, but the runtime loader fills config from
+// `SETTINGS_REGISTRY` alone (no `rateLimit.*` key) and the settings API
+// refuses unknown keys, so it is never set.
+static BREAKERS: LazyLock<Arc<BreakerRegistry>> = LazyLock::new(Arc::default);
+static LIMITS: LazyLock<RateLimitManager> = LazyLock::new(RateLimitManager::default);
+
+/// `CLI_TOOLS[].modelPatterns` (cli-provider.ts).
+const CLI_PATTERNS: &[&str] = &[
+    "cli/claude",
+    "cli/claude-code",
+    "cli/antigravity",
+    "cli/agy",
+    "cli/gemini",
+    "cli/gemini-cli",
+    "cli/codex",
+    "cli/codex-cli",
+    "cli/vibe",
+    "cli/mistral-vibe",
+    "cli/muse",
+    "cli/glm",
+    "cli/glm-code",
+    "cli/zai",
+    "cli/kimi",
+    "cli/kimi-code",
+    "cli/moonshot",
+    "cli/grok-build",
+    "cli/grok",
+];
+const MISTRAL: &[&str] = &[
+    "mistral-",
+    "magistral-",
+    "codestral-",
+    "ministral-",
+    "devstral-",
+    "pixtral-",
+    "voxtral-",
+    "open-mistral-",
+    "open-mixtral-",
+];
+/// Ollama's `CLOUD_PREFIXES` beyond the Mistral families.
+const CLOUD: &[&str] = &[
+    "gpt-",
+    "claude-",
+    "gemini-",
+    "deepseek-",
+    "dall-e-",
+    "chatgpt-",
+    "cli/",
+    "text-embedding-",
+    "whisper-",
+    "tts-",
+    "voyage-",
+    "grok-",
+    "xai/",
+    "glm-",
+    "zai/",
+    "kimi-",
+    "moonshot-",
+    "muse-",
+];
+
+/// `ProviderRouter.getProvider(model)`: the first provider, in registration
+/// order, whose `supportsModel` claims a raw model id; `litellm` (when
+/// configured) takes the rest, else none does.
+fn provider_for_id(model: &str, ollama: bool, litellm: bool) -> Option<&'static str> {
+    let l = model.to_lowercase();
+    let any = |ps: &[&str]| ps.iter().any(|p| l.starts_with(p));
+    let o_series = l.starts_with('o') && l.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
+    let cli = CLI_PATTERNS
+        .iter()
+        .any(|p| model == *p || model.starts_with(&format!("{p}/")));
+    let slug = l.contains('/') && !l.starts_with("cli/");
+    let muse =
+        l.starts_with("muse-") && !l.starts_with("muse-image-") && !l.starts_with("muse-voice-");
+    Some(if cli {
+        "cli"
+    } else if ollama && !any(CLOUD) && !any(MISTRAL) && !o_series && !slug {
+        "ollama"
+    } else if l == "chatgpt-4o-latest"
+        || l == "dall-e-3"
+        || o_series
+        || any(&["gpt-", "text-embedding-"])
+    {
+        "openai"
+    } else if l.starts_with("claude-") {
+        "anthropic"
+    } else if l.starts_with("gemini-") {
+        "gemini"
+    } else if any(&["grok-", "xai/"]) {
+        "grok"
+    } else if any(&["vertex/", "vertex_ai/"]) {
+        "vertex"
+    } else if l.starts_with("deepseek-") {
+        "deepseek"
+    } else if any(MISTRAL) {
+        "mistral"
+    } else if any(&["glm-", "zai/"]) {
+        "zai"
+    } else if any(&["kimi-", "moonshot-"]) {
+        "moonshot"
+    } else if muse {
+        "meta"
+    } else if model.contains('/') && !model.starts_with('/') && !model.contains("://") {
+        "openrouter"
+    } else if model.starts_with("voyage-") {
+        "voyage"
+    } else if ["whisper.cpp:", "faster-whisper:", "kokoro:", "piper:"]
+        .iter()
+        .any(|p| model.starts_with(p))
+    {
+        "local-audio"
+    } else if model.starts_with("jev-") || model.starts_with("typesafe-ai/") {
+        "typesafe"
+    } else if litellm {
+        "litellm"
     } else {
-        {
-            let env = state
-                .native
-                .as_ref()
-                .map(|n| n.settings().env().clone())
-                .unwrap_or_default();
-            let url = env
-                .get("LITELLM_URL")
-                .filter(|u| !u.is_empty())
-                .ok_or("No provider available for this model")?;
-            let key = env
-                .get("LITELLM_API_KEY")
-                .filter(|k| !k.is_empty())
-                .cloned();
-            Provider::new("litellm", octipus_models::Dialect::OpenAi, url.clone(), key)
-                .map_err(|e| e.to_string())
+        return None;
+    })
+}
+
+/// `resolveRateLimitKey`: the breaker and rate-limit lane of a call.
+fn lane_of(provider: &str) -> &str {
+    // ponytail: extension rows (`ext:<name>:<id>`) and CLI buckets do not
+    // reach this surface's providers; the lane is the provider's name.
+    provider
+}
+
+/// `ProviderRouter.complete`: the breaker and rate limiter of the call's
+/// lane; only a litellm-bound call falls back to the proxy
+/// (`canFallbackToLiteLLM`).
+async fn complete_call(client: &Provider, req: &Request) -> Result<Completion, ClassifiedError> {
+    let proxy = (client.name() == "litellm").then_some(client);
+    let lane = lane_of(client.name());
+    complete_guarded(
+        &BREAKERS,
+        &LIMITS,
+        lane,
+        client,
+        proxy,
+        req,
+        request_priority(None, None),
+    )
+    .await
+}
+
+/// `ProviderRouter.stream`, guarded as [`complete_call`].
+async fn stream_call(client: &Provider, req: &Request) -> Result<ChunkStream, ClassifiedError> {
+    let proxy = (client.name() == "litellm").then_some(client);
+    let lane = lane_of(client.name());
+    stream_guarded(
+        &BREAKERS,
+        &LIMITS,
+        lane,
+        client,
+        proxy,
+        req,
+        request_priority(None, None),
+    )
+    .await
+}
+
+/// The install's `config` reads this surface needs: env and `ollama.url`.
+async fn install_config(state: &AppState) -> (octipus_core::config::Env, Option<String>) {
+    let Some(n) = state.native.as_ref() else {
+        return (octipus_core::config::Env::default(), None);
+    };
+    let env = n.settings().env().clone();
+    let ollama = n
+        .settings()
+        .current()
+        .await
+        .and_then(|s| {
+            s.service
+                .get("ollama.url")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| env.get("OLLAMA_URL").cloned())
+        .filter(|u| !u.is_empty());
+    (env, ollama)
+}
+
+/// The provider for a raw id with no row (`getProvider`), on the install's keys.
+async fn provider_by_id<V: KeyVault>(
+    vault: &V,
+    env: &octipus_core::config::Env,
+    ollama: Option<&str>,
+    model: &str,
+) -> Result<Provider, String> {
+    let litellm = env.get("LITELLM_URL").filter(|u| !u.is_empty());
+    let name = provider_for_id(model, ollama.is_some(), litellm.is_some())
+        .ok_or("No provider available for this model")?;
+    if name == "litellm" {
+        let key = env
+            .get("LITELLM_API_KEY")
+            .filter(|k| !k.is_empty())
+            .cloned();
+        return Provider::new(
+            "litellm",
+            Dialect::OpenAi,
+            litellm.cloned().unwrap_or_default(),
+            key,
+        )
+        .map_err(|e| e.to_string());
+    }
+    let (dialect, default) = Provider::preset(name).ok_or_else(|| {
+        format!("The {name} provider cannot serve /v1/chat/completions in this process yet.")
+    })?;
+    let base = if name == "ollama" {
+        ollama.unwrap_or(default)
+    } else {
+        default
+    };
+    let key = provider_api_key(vault, name, None, |v| env.get(v).cloned()).await;
+    Provider::new(name, dialect, base, key).map_err(|e| e.to_string())
+}
+
+/// `personalEndpointFetch`'s check, per request: https only, and every
+/// address the host resolves to now is public.
+async fn guard_personal_endpoint<R, F>(
+    url: &str,
+    resolve: &R,
+) -> Result<(String, Vec<std::net::IpAddr>), String>
+where
+    R: Fn(String) -> F,
+    F: std::future::Future<Output = std::io::Result<Vec<std::net::IpAddr>>>,
+{
+    let parsed = reqwest::Url::parse(url).map_err(|_| "Invalid URL".to_owned())?;
+    if parsed.scheme() != "https" {
+        return Err("URL blocked (SSRF guard): a personal endpoint must use https".into());
+    }
+    let host = parsed.host_str().ok_or_else(|| "Invalid URL".to_owned())?;
+    octipus_models::ssrf::validate_external_url(url, resolve)
+        .await
+        .map(|addresses| (host.to_owned(), addresses))
+        .map_err(|reason| format!("URL blocked (SSRF guard): {reason}"))
+}
+
+/// A personal row's provider (`instrumented.ts` + `BaseCustomProvider`): the
+/// key from the row OWNER's vault only (`resolveModelKey`, never the system
+/// vault or an env key), and a custom endpoint through the SSRF guard.
+async fn personal_provider<V, R, F>(
+    vault: &V,
+    row: &ModelConfigRow,
+    user: &str,
+    resolve: &R,
+) -> Result<Provider, String>
+where
+    V: KeyVault,
+    R: Fn(String) -> F,
+    F: std::future::Future<Output = std::io::Result<Vec<std::net::IpAddr>>>,
+{
+    let key = resolve_model_key(vault, row, Some(user), None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let endpoint = row.endpoint.as_deref().filter(|e| !e.is_empty());
+    let custom = match row.provider.as_str() {
+        "custom-openai" => Some(Dialect::OpenAi),
+        "custom-anthropic" => Some(Dialect::Anthropic),
+        _ => None,
+    };
+    let (dialect, base, pinned) = if let Some(d) = custom {
+        let url = endpoint.ok_or_else(|| {
+            format!(
+                "Custom provider: model '{}' has no endpoint configured",
+                row.name
+            )
+        })?;
+        (d, url, Some(guard_personal_endpoint(url, resolve).await?))
+    } else {
+        let (d, default) = Provider::preset(&row.provider).ok_or_else(|| {
+            format!(
+                "The {} provider cannot serve /v1/chat/completions in this process yet.",
+                row.provider
+            )
+        })?;
+        (d, endpoint.unwrap_or(default), None)
+    };
+    let provider =
+        Provider::new(row.provider.clone(), dialect, base, key).map_err(|e| e.to_string())?;
+    let provider = match pinned {
+        Some((host, addresses)) => provider
+            .with_pinned_transport(&host, &addresses)
+            .map_err(|e| e.to_string())?,
+        None => provider,
+    };
+    Ok(match (custom, row.metadata.get("customProvider")) {
+        (Some(_), Some(c)) => provider.with_custom(CustomEndpoint::from_metadata(c)),
+        _ => provider,
+    })
+}
+
+/// The call's provider: an install row's, a personal row's (owner's key,
+/// guarded endpoint), or the one `getProvider` picks for a raw id.
+async fn provider(
+    state: &AppState,
+    row: Option<&ModelConfigRow>,
+    user: &str,
+    model: &str,
+) -> Result<Provider, String> {
+    match row {
+        Some(row) if row.owner_user_id.is_none() => {
+            let sp =
+                crate::routes::voice::speech::Speech::new(state).map_err(|e| format!("{e:?}"))?;
+            crate::routes::voice::reply::provider_for(&sp, row).await
+        }
+        Some(row) => {
+            let vault = InstallHost::load(state).await?;
+            personal_provider(&vault, row, user, &octipus_models::ssrf::system_resolve).await
+        }
+        None => {
+            let vault = InstallHost::load(state).await?;
+            let (env, ollama) = install_config(state).await;
+            provider_by_id(&vault, &env, ollama.as_deref(), model).await
         }
     }
 }
@@ -600,7 +900,7 @@ async fn passthrough(
         user_id: Some(user.to_owned()),
         ..Request::default()
     };
-    let client = provider(state, row.as_ref()).await?;
+    let client = provider(state, row.as_ref(), user, model).await?;
     let usage = UsageLog {
         db,
         user: user.to_owned(),
@@ -614,7 +914,7 @@ async fn passthrough(
     if b.stream {
         let (streaming, stall) = stream_settings(state).await;
         if streaming && STREAM_IS_COMPLETE.contains(&client.name()) {
-            let mut chunks = client.stream(&req).await.map_err(|e| e.message)?;
+            let mut chunks = stream_call(&client, &req).await.map_err(|e| e.message)?;
             // Read to the first chunk before any byte goes out: a refusal gets
             // its status and envelope from this one attempt.
             let first = match chunks.next().await {
@@ -631,8 +931,7 @@ async fn passthrough(
             }));
         }
     }
-    let done: Completion = client
-        .complete(&req)
+    let done: Completion = complete_call(&client, &req)
         .await
         .map_err(|e: ClassifiedError| e.message)?;
     usage.log(&done.usage, &done.model).await;
@@ -780,12 +1079,21 @@ async fn run_pump(mut p: Pump, tx: mpsc::Sender<Bytes>) {
     let mut next = p.first.take().map(Ok);
     let mut failed: Option<String> = None;
     while !gone {
-        let chunk = match next.take() {
-            Some(c) => c,
-            None => match p.chunks.next().await {
-                Some(c) => c,
-                None => break,
-            },
+        let chunk = if let Some(c) = next.take() {
+            c
+        } else {
+            // `openai-token-stream.ts`: a client that leaves while the
+            // provider is silent aborts the provider call there and then.
+            tokio::select! {
+                c = p.chunks.next() => match c {
+                    Some(c) => c,
+                    None => break,
+                },
+                () = tx.closed() => {
+                    gone = true;
+                    break;
+                }
+            }
         };
         let chunk = match chunk {
             Ok(c) => c,
@@ -864,8 +1172,375 @@ pub(crate) fn mount() -> Vec<(
 
 #[cfg(test)]
 mod tests {
-    use super::{check, chunk_text};
-    use serde_json::json;
+    use super::*;
+    use std::net::IpAddr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Owner-keyed fixture vault: `system` and `owner-1` both hold `k`.
+    struct Vault;
+    impl KeyVault for Vault {
+        async fn get_by_name(&self, owner: &str, name: &str) -> Result<Option<String>, String> {
+            Ok((name == "k").then(|| format!("{owner}-key")))
+        }
+    }
+
+    fn row(provider: &str, endpoint: &str, owner: Option<&str>) -> ModelConfigRow {
+        ModelConfigRow {
+            id: "id".into(),
+            name: "mine".into(),
+            provider: provider.into(),
+            model_id: "m".into(),
+            endpoint: Some(endpoint.into()),
+            api_key_ref: Some("k".into()),
+            org_id: None,
+            owner_user_id: owner.map(str::to_owned),
+            max_tokens: 0,
+            context_window: 0,
+            supports_vision: false,
+            supports_audio_input: false,
+            supports_tools: false,
+            supports_streaming: true,
+            default_temperature: None,
+            default_top_p: None,
+            default_max_tokens: None,
+            topics: None,
+            priority: 0,
+            topic_roles: Value::Null,
+            cost_per_input_token: 0.0,
+            cost_per_output_token: 0.0,
+            is_enabled: true,
+            is_default: false,
+            metadata: json!({}),
+        }
+    }
+
+    fn req() -> Request {
+        Request {
+            model: "m".into(),
+            messages: vec![Message::user("hi")],
+            ..Request::default()
+        }
+    }
+
+    /// One HTTP/1.1 server on loopback: each connection's request head is
+    /// handed to `reply`, which writes the answer.
+    async fn serve<F>(reply: F) -> (String, Arc<AtomicUsize>)
+    where
+        F: Fn(String, tokio::net::TcpStream) -> tokio::task::JoinHandle<()> + Send + Sync + 'static,
+    {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = Arc::clone(&hits);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = l.accept().await {
+                h.fetch_add(1, Ordering::SeqCst);
+                let mut buf = vec![0_u8; 16 * 1024];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                reply(String::from_utf8_lossy(&buf[..n]).into_owned(), sock);
+            }
+        });
+        (url, hits)
+    }
+
+    const OK_BODY: &str = r#"{"id":"x","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#;
+
+    /// M3: a personal row's key comes from its OWNER's vault (never the
+    /// system vault), for its owner only; a personal custom endpoint must be
+    /// https and resolve, on every request, to public addresses only.
+    #[tokio::test]
+    async fn personal_rows_use_the_owner_key_and_a_guarded_endpoint() {
+        let (seen_tx, mut seen) = mpsc::unbounded_channel::<String>();
+        let (url, _) = serve(move |head, mut sock| {
+            let seen_tx = seen_tx.clone();
+            tokio::spawn(async move {
+                let _ = seen_tx.send(head);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{OK_BODY}",
+                    OK_BODY.len()
+                );
+                let _ = sock.write_all(answer.as_bytes()).await;
+            })
+        })
+        .await;
+        let public = |_h: String| async { Ok(vec!["93.184.216.34".parse::<IpAddr>().unwrap()]) };
+
+        // A personal direct-provider row: the owner's key goes out.
+        let p = personal_provider(
+            &Vault,
+            &row("openai", &url, Some("owner-1")),
+            "owner-1",
+            &public,
+        )
+        .await
+        .unwrap();
+        p.complete(&req()).await.unwrap();
+        let head = seen.recv().await.unwrap().to_lowercase();
+        assert!(head.contains("authorization: bearer owner-1-key"), "{head}");
+        assert!(!head.contains("system-key"), "{head}");
+
+        // Another user's personal row is refused before any request.
+        let err = personal_provider(
+            &Vault,
+            &row("openai", &url, Some("owner-1")),
+            "intruder",
+            &public,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(err, "Model 'mine' is another user's personal model");
+
+        // Custom endpoints: https only, private answers blocked, resolved each time.
+        let custom = |e: &str| row("custom-openai", e, Some("owner-1"));
+        let err = personal_provider(&Vault, &custom(&url), "owner-1", &public)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            err,
+            "URL blocked (SSRF guard): a personal endpoint must use https"
+        );
+        let err = personal_provider(&Vault, &custom("https://127.0.0.1/v1"), "owner-1", &public)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            err,
+            "URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range"
+        );
+        let lookups = AtomicUsize::new(0);
+        let rebinding = |_h: String| {
+            let n = lookups.fetch_add(1, Ordering::SeqCst);
+            async move {
+                Ok(vec![
+                    if n == 0 { "93.184.216.34" } else { "10.0.0.5" }
+                        .parse::<IpAddr>()
+                        .unwrap(),
+                ])
+            }
+        };
+        let ep = custom("https://models.example.com/v1");
+        assert!(
+            personal_provider(&Vault, &ep, "owner-1", &rebinding)
+                .await
+                .is_ok()
+        );
+        let err = personal_provider(&Vault, &ep, "owner-1", &rebinding)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            err,
+            "URL blocked (SSRF guard): IP 10.0.0.5 is in a private/reserved range"
+        );
+        assert_eq!(lookups.load(Ordering::SeqCst), 2);
+    }
+
+    /// M4: a raw id goes to the provider `getProvider` picks, not only to
+    /// `LiteLLM`; with none it is refused.
+    #[tokio::test]
+    async fn raw_ids_follow_get_provider() {
+        let pick = |m: &str| provider_for_id(m, true, true);
+        assert_eq!(pick("cli/claude"), Some("cli"));
+        assert_eq!(pick("llama3.1:8b"), Some("ollama"));
+        assert_eq!(provider_for_id("llama3.1:8b", false, true), Some("litellm"));
+        assert_eq!(pick("gpt-4o"), Some("openai"));
+        assert_eq!(pick("o3-mini"), Some("openai"));
+        assert_eq!(pick("claude-sonnet-4"), Some("anthropic"));
+        assert_eq!(pick("gemini-2.5-pro"), Some("gemini"));
+        assert_eq!(pick("xai/grok-4"), Some("grok"));
+        assert_eq!(pick("deepseek-chat"), Some("deepseek"));
+        assert_eq!(pick("codestral-latest"), Some("mistral"));
+        assert_eq!(pick("glm-4.6"), Some("zai"));
+        assert_eq!(pick("kimi-k2"), Some("moonshot"));
+        assert_eq!(pick("muse-1"), Some("meta"));
+        assert_eq!(pick("muse-image-1"), Some("litellm"));
+        assert_eq!(pick("meta-llama/llama-4"), Some("openrouter"));
+        assert_eq!(pick("cli/unknown"), Some("openrouter"));
+        assert_eq!(provider_for_id("my-model", false, false), None);
+
+        let mut env = octipus_core::config::Env::new();
+        env.insert("ANTHROPIC_API_KEY".into(), "env-anthropic".into());
+        let p = provider_by_id(&Vault, &env, None, "claude-sonnet-4")
+            .await
+            .unwrap();
+        assert_eq!(p.name(), "anthropic");
+        let p = provider_by_id(&Vault, &env, Some("http://ollama:11434"), "llama3")
+            .await
+            .unwrap();
+        assert_eq!(p.name(), "ollama");
+        let err = provider_by_id(&Vault, &env, None, "my-model")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err, "No provider available for this model");
+    }
+
+    /// M4: the call runs behind the lane's circuit breaker: once it opens,
+    /// no further request reaches the provider.
+    #[tokio::test]
+    async fn failing_provider_opens_the_breaker() {
+        let (url, hits) = serve(|_, mut sock| {
+            tokio::spawn(async move {
+                let body = r#"{"error":{"message":"down"}}"#;
+                let answer = format!(
+                    "HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(answer.as_bytes()).await;
+            })
+        })
+        .await;
+        let client = Provider::new("deepseek", Dialect::OpenAi, url, Some("k".into())).unwrap();
+        let mut open = None;
+        for _ in 0..12 {
+            let err = complete_call(&client, &req()).await.err().unwrap();
+            if err.message.contains("Circuit") {
+                open = Some(err.message);
+                break;
+            }
+        }
+        assert!(open.is_some(), "the breaker never opened");
+        let before = hits.load(Ordering::SeqCst);
+        let err = complete_call(&client, &req()).await.err().unwrap();
+        assert!(err.message.contains("Circuit"), "{}", err.message);
+        assert_eq!(hits.load(Ordering::SeqCst), before);
+    }
+
+    /// M5: a client that leaves while the provider is silent drops the
+    /// provider call at once (`openai-token-stream.ts` aborts on disconnect),
+    /// both before the first token and after some tokens went out.
+    #[tokio::test]
+    async fn client_disconnect_aborts_a_silent_provider() {
+        for tokens in [0_usize, 2] {
+            client_leaves_after(tokens).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn client_disconnect_aborts_provider_before_headers() {
+        let (ready_tx, ready) = tokio::sync::oneshot::channel();
+        let (closed_tx, closed) = tokio::sync::oneshot::channel();
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let provider_url = format!("http://{}", upstream.local_addr().unwrap());
+        let provider_task = tokio::spawn(async move {
+            let (mut socket, _) = upstream.accept().await.unwrap();
+            let mut buf = [0_u8; 4096];
+            assert_ne!(socket.read(&mut buf).await.unwrap(), 0);
+            ready_tx.send(()).unwrap();
+            // Hold the response headers until the downstream connection closes.
+            loop {
+                match socket.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => break,
+                    Err(err) => panic!("upstream socket read failed: {err}"),
+                }
+            }
+            closed_tx.send(()).unwrap();
+        });
+
+        let provider = Provider::new("grok", Dialect::OpenAi, provider_url, None).unwrap();
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::post(move || async move {
+                stream_call(&provider, &req()).await.unwrap();
+                StatusCode::OK
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mut downstream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        downstream
+            .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        let bound = Duration::from_secs(5);
+        let started = tokio::time::timeout(bound, ready).await;
+        drop(downstream);
+        let disconnected = tokio::time::timeout(bound, closed).await;
+        server.abort();
+        provider_task.abort();
+        let _ = server.await;
+        let _ = provider_task.await;
+        started.expect("provider received the request").unwrap();
+        disconnected
+            .expect("client disconnect cancels the request before provider headers")
+            .unwrap();
+    }
+
+    async fn client_leaves_after(tokens: usize) {
+        let (closed_tx, closed) = tokio::sync::oneshot::channel::<()>();
+        let closed_tx = std::sync::Mutex::new(Some(closed_tx));
+        let (url, _) = serve(move |_, mut sock| {
+            let tx = closed_tx.lock().unwrap().take();
+            tokio::spawn(async move {
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n";
+                let _ = sock.write_all(head.as_bytes()).await;
+                for i in 0..tokens {
+                    let data = format!(
+                        "data: {{\"id\":\"x\",\"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"t{i}\"}}}}]}}\n\n"
+                    );
+                    let _ = sock
+                        .write_all(format!("{:x}\r\n{data}\r\n", data.len()).as_bytes())
+                        .await;
+                }
+                let mut buf = [0_u8; 64];
+                // The provider stays silent; EOF means the caller let go.
+                while sock.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+                if let Some(tx) = tx {
+                    let _ = tx.send(());
+                }
+            })
+        })
+        .await;
+        let client = Provider::new("grok", Dialect::OpenAi, url, Some("k".into())).unwrap();
+        let chunks = client.stream(&req()).await.unwrap();
+        let db = sqlx::PgPool::connect_lazy("postgres://x@127.0.0.1:1/x").unwrap();
+        let (tx, mut rx) = mpsc::channel::<Bytes>(1);
+        let pump = tokio::spawn(run_pump(
+            Pump {
+                id: "chatcmpl-1".into(),
+                model: "grok-4".into(),
+                chunks,
+                first: None,
+                stall: Duration::from_mins(1),
+                usage: UsageLog {
+                    db,
+                    user: "u".into(),
+                    model: "grok-4".into(),
+                    provider: "grok".into(),
+                    by_model_id: true,
+                    funding: None,
+                },
+            },
+            tx,
+        ));
+        assert!(rx.recv().await.is_some(), "the role frame");
+        for i in 0..tokens {
+            let frame = rx.recv().await.expect("a token frame");
+            assert!(
+                String::from_utf8_lossy(&frame).contains(&format!("t{i}")),
+                "token {i}"
+            );
+        }
+        drop(rx);
+        tokio::time::timeout(Duration::from_secs(5), closed)
+            .await
+            .unwrap_or_else(|_| {
+                panic!("the provider call outlived its client after {tokens} tokens")
+            })
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), pump)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 
     #[test]
     fn schema_reports_typebox_first_error() {

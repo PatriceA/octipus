@@ -11,7 +11,8 @@
 //!
 //! The calls Rust refuses on purpose (unported dependencies, known issue
 //! #10) are checked by `rust_refuses_what_it_does_not_serve` and
-//! `rust_fixes_node_defects`.
+//! `rust_fixes_node_defects`; the ones it once refused and now serves, live
+//! against Node, by `ported_calls_match_node`.
 //!
 //! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
 //! comparison also needs the repository's `node_modules`.
@@ -28,7 +29,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+use octipus_api::AppState;
 use octipus_api::notes_tool::Notes;
+use octipus_api::pipeline::Native;
+use octipus_core::config::Env;
 use octipus_tools::{ToolContext, ToolError, ToolGroup, call};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -246,62 +250,107 @@ fn refused() -> Vec<(Value, &'static str)> {
     let a = || ctx(U1, Some(WS1), false);
     let space = json!({ "userId": U1, "workspaceId": WS1, "role": "general", "root": false, "space": true });
     vec![
-        // The old body has a to-do marker: Node reconciles the to-dos (3j).
         (
-            op(
-                a(),
-                "write_note",
-                json!({ "id": N5, "title": "m", "body": "no marker" }),
-            ),
-            "notes: a note write whose body carries to-do markers",
-        ),
-        (
-            op(
-                a(),
-                "write_note",
-                json!({ "title": "New", "body": "- [ ] x ^todo-abcdef99" }),
-            ),
-            "notes: a note write whose body carries to-do markers",
-        ),
-        (
-            op(
-                a(),
-                "capture_note",
-                json!({ "text": "x ^todo-abcdef99", "date": "2020-01-03" }),
-            ),
-            "notes: a note write whose body carries to-do markers",
-        ),
-        (
-            op(
-                a(),
-                "capture_note",
-                json!({ "text": "x", "date": "Jan 3, 2020" }),
-            ),
-            "notes: capture_note with a date other than",
-        ),
-        (
-            op(space.clone(), "read_note", json!({ "id": N1 })),
+            op(space, "read_note", json!({ "id": N1 })),
             "notes: read_note in a shared space",
-        ),
-        (
-            op(a(), "write_meeting_note", json!({ "title": "Sync" })),
-            "notes: write_meeting_note is not served",
         ),
         (
             op(a(), "import_calendar_meetings", json!({})),
             "notes: import_calendar_meetings is not served",
         ),
-        (
-            op(
-                a(),
-                "export_canvas",
-                json!({ "entry_type": "note", "entry_id": N1 }),
-            ),
-            "notes: export_canvas is not served",
+    ]
+}
+
+/// Profiles the meeting calls bind attendees to (one by an `email` fact,
+/// one by exact name), on both sides.
+const MEETING_SEED: &str = r#"
+INSERT INTO profiles (id, user_id, name, facts, updated_at) VALUES
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb1', '11111111-1111-4111-8111-111111111111', 'Countess',
+   '[{"key": "Email", "value": " ADA@x.dev "}]', '2020-01-01'),
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb2', '11111111-1111-4111-8111-111111111111', ' Carol ', '[]', '2020-01-02'),
+  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb3', '22222222-2222-4222-8222-222222222222', 'Bob', '[]', '2020-01-03');
+"#;
+
+/// Calls Rust once refused and now serves as Node does: to-do marker
+/// writes, meeting notes, the canvas and the vault sync refusal.
+fn ported() -> Vec<Value> {
+    let a = || ctx(U1, Some(WS1), false);
+    let space = json!({ "userId": U1, "workspaceId": WS1, "role": "general", "root": false, "space": true });
+    vec![
+        // The old body has a to-do marker: the to-dos are reconciled.
+        op(
+            a(),
+            "write_note",
+            json!({ "id": N5, "title": "m", "body": "no marker" }),
         ),
-        (
-            op(a(), "sync_vault", json!({ "direction": "export" })),
-            "notes: sync_vault is not served",
+        op(
+            a(),
+            "write_note",
+            json!({ "title": "New", "body": "- [ ] x ^todo-abcdef99" }),
+        ),
+        op(
+            a(),
+            "capture_note",
+            json!({ "text": "x ^todo-abcdef99", "date": "2020-01-03" }),
+        ),
+        op(
+            a(),
+            "write_meeting_note",
+            json!({
+                "title": "Weekly sync",
+                "at": "2020-03-04T10:00:00+02:00",
+                "body": "  Agreed X  ",
+                "attendees": ["Ada Lovelace <ada@x.dev>", "bob@x.dev", "Carol", "  ", null, "\"Dee\" <dee@x.dev>", "Eve Smith", "Bob"],
+                "source": "Transcript File",
+            }),
+        ),
+        // The same title and day: the same note, updated.
+        op(
+            a(),
+            "write_meeting_note",
+            json!({ "title": "Weekly sync", "at": "2020-03-04T23:00:00Z", "attendees": ["Carol"] }),
+        ),
+        op(
+            ctx(U1, None, true),
+            "write_meeting_note",
+            json!({ "title": "!!!", "at": "2020-03-05", "attendees": "Ada", "source": "" }),
+        ),
+        op(
+            a(),
+            "write_meeting_note",
+            json!({ "title": "Bad", "at": "not a date" }),
+        ),
+        op(
+            ctx("", None, false),
+            "write_meeting_note",
+            json!({ "title": "x" }),
+        ),
+        op(a(), "write_meeting_note", json!({})),
+        op(
+            a(),
+            "export_canvas",
+            json!({ "entry_type": "note", "entry_id": N1 }),
+        ),
+        op(
+            a(),
+            "export_canvas",
+            json!({ "entry_type": "note", "entry_id": N2, "hops": 2 }),
+        ),
+        op(
+            a(),
+            "export_canvas",
+            json!({ "entry_type": "profile", "entry_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee9", "hops": 1.5 }),
+        ),
+        op(
+            space,
+            "export_canvas",
+            json!({ "entry_type": "note", "entry_id": N1 }),
+        ),
+        op(a(), "sync_vault", json!({ "direction": "export" })),
+        op(
+            a(),
+            "sync_vault",
+            json!({ "direction": "import", "force": true }),
         ),
     ]
 }
@@ -405,7 +454,11 @@ fn node(url: &str, ops: &[Value]) -> Vec<Value> {
 }
 
 async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
-    let group: Arc<dyn ToolGroup> = Arc::new(Notes::new(db.clone()));
+    // The front's state: `export_canvas` reads the graph route through it.
+    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        .unwrap()
+        .with_native(Native::new(db.clone(), Env::default()));
+    let group: Arc<dyn ToolGroup> = Arc::new(Notes::new(db.clone()).with_state(Arc::new(state)));
     let mut answers = Vec::new();
     for op in ops {
         let c = &op["ctx"];
@@ -619,6 +672,61 @@ async fn rust_refuses_what_it_does_not_serve() {
     )
     .await;
     assert!(found[0]["result"]["results"].is_array(), "{}", found[0]);
+}
+
+/// What Rust once refused (to-do marker writes, meeting notes, the
+/// canvas, the vault sync) answers and writes as Node does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ported_calls_match_node() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (node_url, rust_url) = databases(&url, pool).await;
+    let ops = ported();
+    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    for db in [&node_db, &rust_db] {
+        sqlx::raw_sql(MEETING_SEED).execute(db).await.unwrap();
+    }
+    let got = snapshot(node(&node_url, &ops), rows(&node_db).await);
+    let rust_got = snapshot(rust(&rust_db, &ops).await, rows(&rust_db).await);
+    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
+    for (i, op) in ops.iter().enumerate() {
+        assert_eq!(
+            rust_got["answers"][i], got["answers"][i],
+            "op {i} differs from Node: {op}"
+        );
+    }
+    for table in ["notes", "links", "backlog", "embeddings"] {
+        assert_eq!(
+            rust_got["rows"][table], got["rows"][table],
+            "the {table} rows differ"
+        );
+    }
+    // The calls did what they say: a bound attendee, a ghost, an update,
+    // a canvas, and the refusals.
+    let answers = &got["answers"];
+    let meeting = answers[3]["result"].to_string();
+    assert!(
+        meeting.contains("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb1")
+            && meeting.contains("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeb2")
+            && meeting.contains("\"profileId\":null"),
+        "{meeting}"
+    );
+    assert_eq!(
+        answers[4]["result"]["created"],
+        json!(false),
+        "{}",
+        answers[4]
+    );
+    assert!(answers[9]["result"]["nodes"].is_array(), "{}", answers[9]);
+    assert_eq!(answers[6], json!({ "error": "Invalid time value" }));
+    assert_eq!(
+        answers[12],
+        json!({ "error": "export_canvas is not available in a shared space: the graph walk is per user." })
+    );
+    assert_eq!(
+        answers[13],
+        json!({ "error": "Vault sync is disabled. Enable vaultSync in config and set a path first." })
+    );
 }
 
 /// Known issue #10: no SQL in an answer, and nothing written.

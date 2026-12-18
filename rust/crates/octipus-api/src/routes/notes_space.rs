@@ -1,14 +1,14 @@
-//! `/api/notes` in a space under the dark switch (3j-3b-8e), when both
-//! `notes` and `gateway` are dark (the live document hub is this front's):
+//! `/api/notes` in a space, over this front's live document hub:
 //! revisions (list, one, restore), the editor's merge, edit proposals (list,
-//! accept, reject) and archive/delete. src/api/routes/notes.ts over
+//! accept, reject) and archive/delete here; the other routes read the
+//! space's notes through [`Space::rule`] and write a note's text through
+//! [`write_text`] ([`super::notes_write`]). src/api/routes/notes.ts over
 //! `NoteService.writeSpaceBody` / `archive` / `remove`
 //! (src/core/knowledge/notes.ts), `edit-proposals.ts` and
 //! `live-documents.ts`.
 //!
 //! A write normalizes its to-do markers and reconciles the to-dos whose
-//! lines it ticked ([`note_lines::reconcile`]), as `writeSpaceBody`. Node
-//! keeps ([`super::notes::node_scope`]) every other request in a space.
+//! lines it ticked ([`note_lines::reconcile`]), as `writeSpaceBody`.
 
 use std::sync::Arc;
 
@@ -31,16 +31,75 @@ use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 
 /// The request's space note scope (`noteRepos(principal).noteScope`).
+#[derive(Clone)]
 pub(crate) struct Space {
-    ws: String,
-    user: String,
-    role: String,
-    archived: bool,
+    pub(crate) ws: String,
+    pub(crate) user: String,
+    pub(crate) role: String,
+    pub(crate) archived: bool,
     /// A guest's folders (slug form); None for a member.
-    folders: Option<Vec<String>>,
+    pub(crate) folders: Option<Vec<String>>,
+}
+
+/// A SQL string literal (standard conforming strings).
+fn literal(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
 }
 
 impl Space {
+    /// `owner(scope)` over `n` with `$2` the space: its notes, a guest's
+    /// folders only (spelled in as literals, slug form).
+    pub(crate) fn rule(&self) -> String {
+        let base = "n.workspace_id = $2::uuid";
+        match &self.folders {
+            None => base.to_owned(),
+            Some(f) if f.is_empty() => format!("{base} AND FALSE"),
+            Some(f) => {
+                let any: Vec<String> = f
+                    .iter()
+                    .map(|f| {
+                        let l = literal(f);
+                        format!("(n.slug = {l} OR starts_with(n.slug, {l} || '/'))")
+                    })
+                    .collect();
+                format!("{base} AND ({})", any.join(" OR "))
+            }
+        }
+    }
+
+    /// `linkScope` over `k` with `$2` the space: its edges; a guest's only
+    /// between notes of their folders, and their notes' unresolved links.
+    pub(crate) fn link_rule(&self) -> String {
+        let base = "k.workspace_id = $2::uuid";
+        if self.folders.is_none() {
+            return base.to_owned();
+        }
+        let mine = format!("(SELECT n.id FROM notes n WHERE {})", self.rule());
+        format!(
+            "{base} AND k.from_type = 'note' AND k.from_id IN {mine}
+             AND (k.to_id IS NULL OR (k.to_type = 'note' AND k.to_id IN {mine}))"
+        )
+    }
+
+    /// `assertNoteAccess(scope, action)` as its `SpaceError` reply.
+    pub(crate) fn refused(&self, action: &str) -> Option<Reply> {
+        match access(self, action) {
+            Ok(()) => None,
+            Err(r) => Some(done(Err(r)).unwrap_or_else(|f| {
+                tracing::error!(?f, "space note access check failed");
+                Reply::status(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "error": "Internal server error" }),
+                )
+            })),
+        }
+    }
+
+    /// `can(role, 'write') && !archived`: a reader who may write.
+    pub(crate) fn may_write(&self) -> bool {
+        access(self, "write").is_ok()
+    }
+
     /// `memberPrincipal(user, ws)`: the member acting in the space.
     fn principal(&self) -> Principal {
         Principal {
@@ -64,24 +123,6 @@ impl Space {
 /// `n.slug` in the scope's folders, `$2` the folder list (null: everyone's).
 const IN_FOLDERS: &str = "($2::text[] IS NULL OR EXISTS (SELECT 1 FROM unnest($2::text[]) f
      WHERE n.slug = f OR starts_with(n.slug, f || '/')))";
-
-/// Space requests these routes answer, when the hub is this front's.
-#[must_use]
-pub(crate) fn serves(method: &axum::http::Method, rest: &str) -> bool {
-    use axum::http::Method;
-    let parts: Vec<&str> = rest.split('/').skip(1).collect();
-    match (method, parts.as_slice()) {
-        (&Method::GET, ["proposals"] | [_, "revisions"] | [_, "revisions", _])
-        | (
-            &Method::POST,
-            ["proposals", _, "accept" | "reject"]
-            | [_, "revisions", _, "restore"]
-            | [_, "merge" | "todos"],
-        ) => true,
-        (&Method::DELETE, [id]) => !id.is_empty() && *id != "proposals",
-        _ => false,
-    }
-}
 
 fn not_authenticated() -> Reply {
     Reply::status(
@@ -274,11 +315,11 @@ pub(crate) async fn federation_propose(
 }
 
 /// What a space body write did (`SpaceBodyWriteResult`).
-struct Written {
-    changed: bool,
-    merged: bool,
-    sha256: String,
-    revision_id: Option<String>,
+pub(crate) struct Written {
+    pub(crate) changed: bool,
+    pub(crate) merged: bool,
+    pub(crate) sha256: String,
+    pub(crate) revision_id: Option<String>,
 }
 
 /// A write refused by the hub, or a space refusal / failure.
@@ -1358,6 +1399,137 @@ impl LineWriter {
         }
         Ok(false)
     }
+}
+
+// ── the other note routes' space side ────────────────────────────────────
+
+/// The space note scope of `p` (`noteRepos(principal).noteScope` of a
+/// space principal); None for a personal request.
+pub(crate) async fn of(state: &AppState, p: &Principal) -> Result<Option<Space>, Failure> {
+    if !in_space(p) {
+        return Ok(None);
+    }
+    let failed = |r: Refusal| match r {
+        Refusal::Fail(f) => f,
+        Refusal::Space(code, message) => Failure::internal(format!("{code}: {message}")),
+        Refusal::Reply(_) => Failure::internal("space note scope"),
+    };
+    let sp = Sp::new(state).await.map_err(failed)?;
+    scope(&sp, p).await.map_err(failed)
+}
+
+/// `withLive`: a space note open in an editor reads as its live text.
+pub(crate) async fn with_live(state: &AppState, note: &mut Value) {
+    let Some(docs) = crate::collab_host::docs(state).await else {
+        return;
+    };
+    let Some(id) = note.get("id").and_then(Value::as_str).map(str::to_owned) else {
+        return;
+    };
+    if let Some(live) = docs.read_live(&id).await {
+        note["body"] = json!(live.text);
+        note["bodySha256"] = json!(live.sha256);
+    }
+}
+
+/// `writeSpaceBody(scope, id, { base, next, origin })`: the writer's change
+/// merged into the live or stored text, or the refusal's reply
+/// (`liveWriteError`: 400 `base_required`, 409 `stale`, 413 `too_large`,
+/// a role's `SpaceError`).
+pub(crate) async fn write_text(
+    state: &AppState,
+    s: &Space,
+    id: &str,
+    (base_sha, base_text): (&str, Option<&str>),
+    next: &str,
+    origin: &Origin,
+) -> Result<Result<Written, Reply>, Failure> {
+    let Some(docs) = crate::collab_host::docs(state).await else {
+        return Err(Failure::internal(
+            "space note write without a live document hub",
+        ));
+    };
+    let sp = match Sp::new(state).await {
+        Ok(sp) => sp,
+        Err(r) => return done(Err(r)).map(Err),
+    };
+    match write_body(&sp, &docs, s, id, base_sha, base_text, next, None, origin).await {
+        Ok(w) => Ok(Ok(w)),
+        Err(e) => done(refused(e)).map(Err),
+    }
+}
+
+/// `hub.exclusive(id, open => open ? hub.appendLocked(...) : null)`: the
+/// line appended at the end of an open note's live text; None when the
+/// note is closed (the caller saves it instead).
+pub(crate) async fn append_open(
+    state: &AppState,
+    id: &str,
+    line: &str,
+    origin: &Origin,
+) -> Result<Result<Option<(String, String)>, Reply>, Failure> {
+    let Some(docs) = crate::collab_host::docs(state).await else {
+        return Ok(Ok(None));
+    };
+    let line = line.to_owned();
+    match docs
+        .append_with(
+            id,
+            move |current| {
+                if current.is_empty() || current.ends_with('\n') {
+                    line
+                } else {
+                    format!("\n{line}")
+                }
+            },
+            origin,
+        )
+        .await
+    {
+        Ok(w) => Ok(Ok(w.map(|w| (w.text, w.sha256)))),
+        Err(e) => done(refused(WriteError::Hub(e))).map(Err),
+    }
+}
+
+/// The space note lines `s` writes through this front's hub (none without one).
+pub(crate) async fn lines_of(state: &AppState, s: &Space) -> Option<LineWriter> {
+    let docs = crate::collab_host::docs(state).await?;
+    let sp = Sp::new(state).await.ok()?;
+    Some(LineWriter {
+        docs,
+        max: max_bytes(&sp),
+        space: s.clone(),
+    })
+}
+
+/// `spaces.noteMaxBytes` of the request's settings.
+pub(crate) async fn note_max_bytes(state: &AppState) -> Result<usize, Failure> {
+    match Sp::new(state).await {
+        Ok(sp) => Ok(max_bytes(&sp)),
+        Err(Refusal::Fail(f)) => Err(f),
+        Err(_) => Err(Failure::internal("space settings")),
+    }
+}
+
+/// `NoteTooLargeError` as `liveWriteError` answers it.
+pub(crate) fn too_large(bytes: usize, max_bytes: usize) -> Reply {
+    let e = hub::Error::TooLarge { bytes, max_bytes };
+    Reply::status(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        json!({ "error": e.to_string(), "code": "too_large" }),
+    )
+}
+
+/// `StaleWriteError('missing_base')` as `liveWriteError` answers it.
+pub(crate) fn base_required(current: &str) -> Reply {
+    let e = hub::Error::Stale {
+        reason: "missing_base",
+        sha256: current.to_owned(),
+    };
+    Reply::status(
+        StatusCode::BAD_REQUEST,
+        json!({ "error": e.to_string(), "code": "base_required", "currentSha256": current }),
+    )
 }
 
 /// Is this request a space request these routes answer?

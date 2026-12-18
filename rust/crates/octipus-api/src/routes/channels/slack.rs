@@ -1,12 +1,12 @@
 //! The Slack adapter (src/channels/slack/index.ts): Socket Mode for direct
-//! messages and the `/link` command, `chat.postMessage` (one `mrkdwn`
-//! section) for sends.
+//! messages, channel (group) messages and reactions ([`group`]) and the
+//! `/link` command, `chat.postMessage` (one `mrkdwn` section) for sends.
 //!
-//! Not ported (row f3d28736): channel (group) messages and reactions,
-//! files in and out, and `sendPrivate`. A channel message is ignored.
+//! Not ported (row f3d28736): files in and out, and `sendPrivate`.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -21,6 +21,9 @@ use super::inbound::{self, Inbound};
 use super::registry::{Channel, Outbound};
 use crate::AppState;
 
+#[path = "slack_group.rs"]
+mod group;
+
 const WELCOME: &str =
     "Welcome! Type `link` to get a link code, then enter it in the web UI to connect your account.";
 
@@ -32,6 +35,20 @@ pub(crate) struct Slack {
     stopped: AtomicBool,
     http: reqwest::Client,
     state: Weak<AppState>,
+    /// `auth.test`: the bot's user id and bot id, learned once connected.
+    me: OnceLock<(String, Option<String>)>,
+    /// Display names looked up so far (`users.info` is rate limited).
+    names: Mutex<HashMap<String, String>>,
+    /// Channels in listen or proactive mode (their transcript is kept).
+    listening: Mutex<HashSet<String>>,
+}
+
+/// A 1:1 direct message (no `channel_type`, or `im`); everything else is a
+/// group conversation.
+fn is_direct(ev: &Value) -> bool {
+    ev.get("channel_type")
+        .and_then(Value::as_str)
+        .is_none_or(|t| t == "im")
 }
 
 /// `<@U123>` mentions removed, then trimmed.
@@ -60,7 +77,61 @@ impl Slack {
                 .build()
                 .unwrap_or_default(),
             state,
+            me: OnceLock::new(),
+            names: Mutex::default(),
+            listening: Mutex::default(),
         })
+    }
+
+    fn me(&self) -> Option<(String, Option<String>)> {
+        self.me.get().cloned()
+    }
+
+    fn cached_name(&self, user: &str) -> Option<String> {
+        self.names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(user)
+            .cloned()
+    }
+
+    fn listen(&self, chat: &str) {
+        self.listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(chat.to_owned());
+    }
+
+    /// Stops keeping `chat`'s transcript; `true` when it was kept.
+    fn unlisten(&self, chat: &str) -> bool {
+        self.listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(chat)
+    }
+
+    /// `loadBotIdentity`: without the bot's id no channel message counts as a
+    /// mention, so group channels stay silent — said loudly.
+    async fn load_identity(&self) {
+        if self.me.get().is_some() {
+            return;
+        }
+        match self.api(&self.bot_token, "auth.test", &json!({})).await {
+            Ok(v) => {
+                if let Some(u) = v.get("user_id").and_then(Value::as_str) {
+                    let bot = v.get("bot_id").and_then(Value::as_str).map(str::to_owned);
+                    let _ = self.me.set((u.to_owned(), bot));
+                } else {
+                    tracing::error!(
+                        "Slack auth.test returned no user_id — group channels will not respond to mentions"
+                    );
+                }
+            }
+            Err(err) => tracing::error!(
+                %err,
+                "Slack auth.test failed — group channels will not respond to mentions"
+            ),
+        }
     }
 
     async fn api(&self, token: &str, method: &str, body: &Value) -> Result<Value, String> {
@@ -86,20 +157,30 @@ impl Slack {
     }
 
     async fn user_name(&self, user: &str) -> String {
-        match self
+        if let Some(name) = self.cached_name(user) {
+            return name;
+        }
+        let found = match self
             .api(&self.bot_token, "users.info", &json!({ "user": user }))
             .await
         {
-            Ok(v) => ["/user/real_name", "/user/name"]
-                .iter()
-                .find_map(|p| {
-                    v.pointer(p)
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                })
-                .unwrap_or(user)
-                .to_owned(),
-            Err(_) => user.to_owned(),
+            Ok(v) => ["/user/real_name", "/user/name"].iter().find_map(|p| {
+                v.pointer(p)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            }),
+            Err(_) => None,
+        };
+        match found {
+            Some(name) => {
+                self.names
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(user.to_owned(), name.clone());
+                name
+            }
+            None => user.to_owned(),
         }
     }
 
@@ -132,13 +213,18 @@ impl Slack {
         }
     }
 
-    /// One `message` event of a direct chat (`app.message` + `handleMessage`).
+    /// One `message` event (`app.message` + `handleMessage`): channels,
+    /// private channels and group DMs follow the group-channel rules; only
+    /// 1:1 DMs take the direct path.
     async fn message(self: Arc<Self>, ev: Value) {
         let s = |k: &str| ev.get(k).and_then(Value::as_str).map(str::to_owned);
         if ev.get("bot_id").is_some() || s("subtype").as_deref() == Some("bot_message") {
             return;
         }
-        if s("channel_type").is_some_and(|t| t != "im") {
+        if !is_direct(&ev) {
+            if let Some(state) = self.state.upgrade() {
+                group::handle(self, state, ev).await;
+            }
             return;
         }
         let (Some(user), Some(channel)) = (s("user"), s("channel")) else {
@@ -194,10 +280,19 @@ impl Slack {
         let payload = frame.get("payload").cloned().unwrap_or(Value::Null);
         match frame.get("type").and_then(Value::as_str) {
             Some("events_api") => {
-                if payload.pointer("/event/type").and_then(Value::as_str) == Some("message") {
-                    let me = Arc::clone(self);
-                    let ev = payload.get("event").cloned().unwrap_or(Value::Null);
-                    tokio::spawn(async move { me.message(ev).await });
+                let me = Arc::clone(self);
+                let ev = payload.get("event").cloned().unwrap_or(Value::Null);
+                match ev.get("type").and_then(Value::as_str) {
+                    Some("message") => {
+                        tokio::spawn(async move { me.message(ev).await });
+                    }
+                    Some(kind @ ("reaction_added" | "reaction_removed")) => {
+                        let removed = kind == "reaction_removed";
+                        if let Some(state) = me.state.upgrade() {
+                            tokio::spawn(group::reaction(me, state, ev, removed));
+                        }
+                    }
+                    _ => {}
                 }
                 Some(json!({ "envelope_id": id }))
             }
@@ -258,6 +353,7 @@ impl Slack {
             };
             self.connected.store(true, Ordering::Release);
             tracing::info!("Slack app started in socket mode");
+            self.load_identity().await;
             backoff = Duration::from_secs(1);
             while let Some(Ok(frame)) = ws.next().await {
                 if self.stopped.load(Ordering::Acquire) {
@@ -321,6 +417,19 @@ impl Channel for Slack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// M6: channel, private-channel and group-DM posts reach the group rules
+    /// instead of being dropped; only 1:1 DMs take the direct path.
+    #[test]
+    fn channel_messages_take_the_group_path() {
+        for t in ["channel", "group", "mpim"] {
+            let ev = json!({ "channel_type": t, "channel": "C1", "user": "U7", "ts": "1.0", "text": "<@UB> hi" });
+            assert!(!is_direct(&ev), "{t}");
+            assert!(group::to_inbound(&ev, Some("UB")).is_some_and(|i| i.mentioned));
+        }
+        assert!(is_direct(&json!({ "channel_type": "im" })));
+        assert!(is_direct(&json!({})));
+    }
 
     #[test]
     fn mentions_are_stripped() {

@@ -95,10 +95,12 @@ async fn call(
 }
 
 async fn stored(pool: &PgPool) -> Value {
-    let raw: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'mcp.servers'")
-        .fetch_one(pool)
-        .await
-        .unwrap();
+    let (raw, updated_by): (String, Option<String>) =
+        sqlx::query_as("SELECT value, updated_by FROM settings WHERE key = 'mcp.servers'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(updated_by, None);
     serde_json::from_str(&raw).unwrap()
 }
 

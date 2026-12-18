@@ -154,16 +154,8 @@ fn view(text: Option<String>) -> Result<Option<Value>, Failure> {
     })
 }
 
-/// `refused`: a path refusal 400, the unique path 409, anything else 500.
+/// Node's write queries wrap constraint errors before the route sees them.
 fn refused(err: &sqlx::Error) -> Refusal {
-    if let sqlx::Error::Database(d) = err
-        && d.code().as_deref() == Some("23505")
-    {
-        return status(
-            StatusCode::CONFLICT,
-            "This directory is already a scan folder",
-        );
-    }
     tracing::error!(%err, "scan-folders: request failed");
     status(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -832,6 +824,10 @@ async fn scan_files(
                 n.failed += 1;
                 let e = format!("A file could not be filed: {message}");
                 error = Some(e[..js::utf16_to_byte(&e, 300)].to_owned());
+            }
+            // A failed stale-claim recovery records no failure key: the
+            // unchanged source is retried next tick.
+            if document.is_none() && !claim.recovering {
                 let _ = sqlx::query(
                     "INSERT INTO scan_folder_files (folder_id, key, name, error)
                      VALUES ($1::uuid, $2, $3, $4) ON CONFLICT DO NOTHING",
@@ -860,6 +856,8 @@ struct Claim {
     row: Option<String>,
     /// The document it became.
     document: Option<String>,
+    /// A stale claim's recovery failed; the claim is released, not failed.
+    recovering: bool,
 }
 
 struct Ctx<'a> {
@@ -868,6 +866,168 @@ struct Ctx<'a> {
     folder: &'a Folder,
     principal: &'a Principal,
     max: u64,
+}
+
+/// How long a content claim may stay without its document before a later
+/// sweep takes it over (a run that crashed between claim and ingestion).
+const PENDING_STALE_MINUTES: i32 = 15;
+
+/// A content key's claim: this run's to file (new, or a stale pending one
+/// taken over), filed before (a document recorded), or pending elsewhere.
+#[derive(Debug, PartialEq)]
+enum ContentClaim {
+    Mine(String),
+    /// A stale pending claim: its run may have ingested the document and
+    /// crashed before recording it (see [`orphan_document`]).
+    TakenOver(String),
+    Done,
+    Pending,
+}
+
+/// Claim `key` in the folder. A row without its document is pending: only a
+/// row with one counts as filed, so a crash between claim and ingestion no
+/// longer reads as "filed before" and unlinks a never-ingested source.
+// Deviation from Node (sweep.ts:163), which treats any existing row as filed.
+async fn claim_content(
+    db: &PgPool,
+    folder: &str,
+    key: &str,
+    name: &str,
+) -> Result<ContentClaim, sqlx::Error> {
+    let row: Option<String> = sqlx::query_scalar(
+        "INSERT INTO scan_folder_files (folder_id, key, name) VALUES ($1::uuid, $2, $3)
+         ON CONFLICT DO NOTHING RETURNING id::text",
+    )
+    .bind(folder)
+    .bind(key)
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    if let Some(row) = row {
+        return Ok(ContentClaim::Mine(row));
+    }
+    let stale: Option<String> = sqlx::query_scalar(
+        "UPDATE scan_folder_files SET filed_at = now(), name = $3
+          WHERE folder_id = $1::uuid AND key = $2 AND document_id IS NULL
+            AND filed_at < now() - make_interval(mins => $4)
+         RETURNING id::text",
+    )
+    .bind(folder)
+    .bind(key)
+    .bind(name)
+    .bind(PENDING_STALE_MINUTES)
+    .fetch_optional(db)
+    .await?;
+    if let Some(row) = stale {
+        tracing::warn!(
+            folder_id = folder,
+            "scan folder: taking over a stale pending claim"
+        );
+        return Ok(ContentClaim::TakenOver(row));
+    }
+    let done: Option<bool> = sqlx::query_scalar(
+        "SELECT document_id IS NOT NULL FROM scan_folder_files WHERE folder_id = $1::uuid AND key = $2",
+    )
+    .bind(folder)
+    .bind(key)
+    .fetch_optional(db)
+    .await?;
+    Ok(if done == Some(true) {
+        ContentClaim::Done
+    } else {
+        ContentClaim::Pending
+    })
+}
+
+/// The document a crashed run ingested for this content but never recorded
+/// on its claim: same folder and size, stored bytes hashing to `key`, and no
+/// claim pointing at it. Adopting it keeps a retry from filing it twice.
+async fn orphan_document(
+    db: &PgPool,
+    folder: &str,
+    key: &str,
+    size: usize,
+) -> Result<Option<String>, sqlx::Error> {
+    let candidates: Vec<(String, String)> = sqlx::query_as(
+        "SELECT d.id::text, d.storage_path FROM documents d
+          WHERE d.metadata->>'source' = 'scan_folder' AND d.metadata->>'scanFolderId' = $1
+            AND d.size = $2
+            AND NOT EXISTS (SELECT 1 FROM scan_folder_files f WHERE f.document_id = d.id)
+          ORDER BY d.created_at",
+    )
+    .bind(folder)
+    .bind(i32::try_from(size).unwrap_or(i32::MAX))
+    .fetch_all(db)
+    .await?;
+    for (id, path) in candidates {
+        match tokio::fs::read(&path).await {
+            Ok(bytes) if format!("sha256:{:x}", Sha256::digest(&bytes)) == key => {
+                return Ok(Some(id));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::debug!(%err, document_id = id, "scan folder: orphan candidate unreadable");
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Adopts the orphan of a taken-over claim, if there is one. Its processing
+/// job is ensured before the claim records it, and only when no job for the
+/// document exists yet, so a recovery repeated after any crash or error
+/// queues it exactly once.
+async fn adopt_orphan(
+    c: &Ctx<'_>,
+    row: &str,
+    key: &str,
+    size: usize,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(doc_id) = orphan_document(c.db, &c.folder.id, key, size).await? else {
+        return Ok(None);
+    };
+    tracing::warn!(
+        folder_id = c.folder.id,
+        document_id = doc_id,
+        "scan folder: adopting the document a crashed run ingested"
+    );
+    let queued = sqlx::query(
+        "INSERT INTO background_jobs (kind, status, user_id, workspace_id, title, payload)
+         SELECT 'document', 'queued', d.user_id::uuid, d.workspace_id, d.original_name,
+                jsonb_build_object('documentId', d.id::text)
+           FROM documents d
+          WHERE d.id = $1::uuid AND d.status = 'queued'
+            AND NOT EXISTS (SELECT 1 FROM background_jobs j
+                             WHERE j.kind = 'document' AND j.payload->>'documentId' = d.id::text)",
+    )
+    .bind(&doc_id)
+    .execute(c.db)
+    .await?;
+    if queued.rows_affected() > 0 {
+        super::documents_worker::kick();
+    }
+    sqlx::query("UPDATE scan_folder_files SET document_id = $2::uuid WHERE id = $1::uuid")
+        .bind(row)
+        .bind(&doc_id)
+        .execute(c.db)
+        .await?;
+    Ok(Some(doc_id))
+}
+
+/// Makes a taken-over claim stale again, so the next tick retries its
+/// recovery instead of waiting [`PENDING_STALE_MINUTES`].
+async fn release_claim(db: &PgPool, row: &str) {
+    if let Err(err) = sqlx::query(
+        "UPDATE scan_folder_files SET filed_at = now() - make_interval(mins => $2 + 1)
+          WHERE id = $1::uuid AND document_id IS NULL",
+    )
+    .bind(row)
+    .bind(PENDING_STALE_MINUTES)
+    .execute(db)
+    .await
+    {
+        tracing::warn!(%err, "scan folder: could not release a stale claim; it retries once stale");
+    }
 }
 
 /// One settled file: read, claimed by its content, ingested, removed.
@@ -880,16 +1040,35 @@ async fn file_one(
 ) -> Result<bool, String> {
     let (bytes, dev, ino) = read_regular(path, c.max)?;
     let key = format!("sha256:{:x}", Sha256::digest(&bytes));
-    claim.row = sqlx::query_scalar::<_, String>(
-        "INSERT INTO scan_folder_files (folder_id, key, name) VALUES ($1::uuid, $2, $3)
-         ON CONFLICT DO NOTHING RETURNING id::text",
+    match claim_content(
+        c.db,
+        &c.folder.id,
+        &key,
+        &name[..js::utf16_to_byte(name, 255)],
     )
-    .bind(&c.folder.id)
-    .bind(&key)
-    .bind(&name[..js::utf16_to_byte(name, 255)])
-    .fetch_optional(c.db)
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?
+    {
+        ContentClaim::Mine(row) => claim.row = Some(row),
+        ContentClaim::TakenOver(row) => match adopt_orphan(c, &row, &key, bytes.len()).await {
+            Ok(Some(doc_id)) => {
+                claim.row = Some(row);
+                claim.document = Some(doc_id);
+                remove_if_unchanged(path, dev, ino)?;
+                return Ok(true);
+            }
+            Ok(None) => claim.row = Some(row),
+            Err(err) => {
+                release_claim(c.db, &row).await;
+                claim.recovering = true;
+                return Err(err.to_string());
+            }
+        },
+        ContentClaim::Done => {}
+        // Another run is filing it, or crashed less than
+        // `PENDING_STALE_MINUTES` ago: the source stays until it is filed.
+        ContentClaim::Pending => return Ok(false),
+    }
     let mut filed = false;
     if let Some(row) = &claim.row {
         let input = IngestInput {
@@ -922,7 +1101,13 @@ async fn file_one(
         }
         filed = true;
     }
-    // Filed now or before: remove it if it still is the file read.
+    // Filed now or before (its document recorded).
+    remove_if_unchanged(path, dev, ino)?;
+    Ok(filed)
+}
+
+/// Removes the source if it still is the file read.
+fn remove_if_unchanged(path: &FsPath, dev: u64, ino: u64) -> Result<(), String> {
     if let Ok(now) = std::fs::symlink_metadata(path)
         && now.is_file()
         && now.dev() == dev
@@ -930,7 +1115,7 @@ async fn file_one(
     {
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
     }
-    Ok(filed)
+    Ok(())
 }
 
 /// `scanDueFolders`: the cron tick's sweep over enabled folders outside

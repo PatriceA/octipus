@@ -305,7 +305,11 @@ fn write_manifest(dir: &Path, m: &Manifest) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Write `bytes` readable by the owner only (0600).
+///
+/// # Errors
+/// The filesystem error.
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, bytes)?;
     chmod(path, 0o600)
 }
@@ -320,7 +324,11 @@ fn chmod(_: &Path, _: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-fn mkdir_private(dir: &Path) -> std::io::Result<()> {
+/// Create `dir` (and its parents) for the owner only (0700).
+///
+/// # Errors
+/// The filesystem error.
+pub fn mkdir_private(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     chmod(dir, 0o700)
 }
@@ -560,10 +568,23 @@ pub async fn run_backup(
     s: &Settings,
     now: DateTime<Utc>,
 ) -> RunStatus {
+    run_backup_as(db, database_url, keys, s, now, "manual").await
+}
+
+/// `runBackup(reason)`: [`run_backup`] with the reason (`manual` or
+/// `scheduled`) the status and the manifest record.
+pub async fn run_backup_as(
+    db: &PgPool,
+    database_url: &str,
+    keys: &VaultKeys,
+    s: &Settings,
+    now: DateTime<Utc>,
+    reason: &str,
+) -> RunStatus {
     let started = std::time::Instant::now();
     let id = backup_id(now);
     let partial = s.root.join(format!("{id}.partial"));
-    let result = write_backup(db, database_url, keys, s, now, &id, &partial).await;
+    let result = write_backup(db, database_url, keys, s, now, &id, &partial, reason).await;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let status = match result {
         Ok(()) => {
@@ -574,7 +595,7 @@ pub async fn run_backup(
                 id: Some(id),
                 error: None,
                 duration_ms,
-                reason: "manual".into(),
+                reason: reason.into(),
             }
         }
         Err(err) => {
@@ -590,7 +611,7 @@ pub async fn run_backup(
                 id: None,
                 error: Some(error),
                 duration_ms,
-                reason: "manual".into(),
+                reason: reason.into(),
             }
         }
     };
@@ -601,6 +622,7 @@ pub async fn run_backup(
     status
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn write_backup(
     db: &PgPool,
     database_url: &str,
@@ -609,6 +631,7 @@ async fn write_backup(
     now: DateTime<Utc>,
     id: &str,
     partial: &Path,
+    reason: &str,
 ) -> anyhow::Result<()> {
     mkdir_private(&s.root)?;
     if s.root.join(id).exists() {
@@ -631,7 +654,7 @@ async fn write_backup(
         format: 1,
         id: id.into(),
         created_at: iso(now),
-        reason: "manual".into(),
+        reason: reason.into(),
         octipus_version: s.version.clone(),
         storage_mode: s.storage_mode.into(),
         database,

@@ -227,23 +227,216 @@ impl CronOwner {
     }
 }
 
-/// `processCronTick`'s sweeps that this process does not run: each has an
-/// owner in the plan's proxy table and stops when Node runs with
-/// `OCTIPUS_BACKGROUND_WORKERS=off`. Logged when Rust owns the topic.
+/// `processCronTick`'s sweeps that this process does not run yet: tracked
+/// as known issue #81 (docs/plans/octipus-known-issues.md). Logged when
+/// Rust owns the topic.
 pub const SWEEPS_NOT_RUN: &[&str] = &[
-    "session cleanup",
     "knowledge cleanup",
     "agent history cleanup",
     "trajectory compress",
     "log and media cache prune",
-    "heartbeats",
     "plugin schedules, update check and revocations",
-    "scheduled backup",
     "channel and room listen ticks",
 ];
 
+pub use crate::routes::backups::set_application_dsn;
+
+#[path = "heartbeat.rs"]
+pub mod heartbeat;
+
+/// The parts of `processCronTick` that read the install's live settings, so
+/// they need the front's state rather than [`run_loop`]'s pool: once per
+/// tick from the process that owns the cron topic. First the hourly session
+/// cleanup ([`cleanup_sessions`], awaited like Node). The daily backup
+/// (`maybeRunScheduledBackup`, src/core/cron-runner.ts:689), not awaited,
+/// as Node; it guards against a second run itself. Then the heartbeats
+/// (`maybeRunHeartbeats`, [`heartbeat`]): their turns are handed off, the
+/// gate is awaited.
+pub async fn state_tick(state: &Arc<crate::AppState>) {
+    maybe_cleanup_sessions(state, Utc::now()).await;
+    match crate::routes::backups::maybe_run_scheduled(state, Utc::now()).await {
+        Ok(true) => tracing::info!("Scheduled backup started"),
+        Ok(false) => {}
+        Err(err) => tracing::error!(%err, "Scheduled backup check failed"),
+    }
+    if let Err(err) = heartbeat::maybe_run(state, Utc::now(), &heartbeat::Live::new(state)).await {
+        tracing::error!(%err, "Heartbeat tick failed");
+    }
+}
+
+/// `SESSION_CLEANUP_INTERVAL_MS`: hourly.
+const SESSION_CLEANUP_EVERY_MS: i64 = 3_600_000;
+/// `lastSessionCleanup` (epoch ms): 0, so the first tick after boot sweeps.
+static LAST_SESSION_CLEANUP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// `deleteExpired`'s default batch; the next hourly sweep takes the rest.
+const SESSION_DELETE_BATCH: i64 = 500;
+/// `notActivelySupervised` (src/db/repositories/session-repository.ts):
+/// no open companion goal owns the session.
+const NOT_SUPERVISED: &str = "NOT EXISTS (SELECT 1 FROM companion_session_links l JOIN companion_goals g ON g.id = l.goal_id \
+     WHERE l.session_id = s.id AND l.active AND l.ownership = 'owner' AND g.state NOT IN ('completed', 'cancelled') \
+     AND g.user_id = s.user_id AND g.workspace_id = s.workspace_id)";
+
+/// `maybeCleanupSessions`: [`cleanup_sessions`] when an hour has passed
+/// since the last one; its failure is logged.
+async fn maybe_cleanup_sessions(state: &crate::AppState, now: DateTime<Utc>) {
+    let ms = now.timestamp_millis();
+    let last = LAST_SESSION_CLEANUP.load(std::sync::atomic::Ordering::SeqCst);
+    if ms - last < SESSION_CLEANUP_EVERY_MS
+        || LAST_SESSION_CLEANUP
+            .compare_exchange(
+                last,
+                ms,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_err()
+    {
+        return;
+    }
+    if let Err(err) = cleanup_sessions(state, now).await {
+        tracing::error!(%err, "Session cleanup failed");
+    }
+}
+
+/// The session cleanup of the cron tick (`maybeCleanupSessions`,
+/// src/core/cron-runner.ts:138): archive active, unpinned, unsupervised
+/// webchat sessions idle for 7 days (`cleanupOldWebchatSessions`), then,
+/// when `sessions.retentionDays` is above 0, delete sessions idle past it
+/// (`deleteExpired`): never a pinned or supervised one, one with a running
+/// agent, a pending monitor or open channel work. Each candidate is locked,
+/// checked again and deleted in one transaction that also holds settings
+/// writes off until commit. An unreadable or invalid
+/// retention policy deletes nothing. Returns `(archived, deleted)`.
+///
+/// # Errors
+/// The database error; a native-less state sweeps nothing.
+pub async fn cleanup_sessions(
+    state: &crate::AppState,
+    now: DateTime<Utc>,
+) -> Result<(usize, usize), sqlx::Error> {
+    let Ok(db) = state.db() else {
+        return Ok((0, 0));
+    };
+    let archived: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE sessions s SET status = 'completed', completed_at = $1::timestamptz, updated_at = $1::timestamptz \
+          WHERE s.status = 'active' AND s.channel_type = 'webchat' AND s.pinned = false \
+            AND {NOT_SUPERVISED} AND s.updated_at < $1::timestamptz - interval '7 days' RETURNING s.id::text"
+    )))
+    .bind(now.to_rfc3339())
+    .fetch_all(db)
+    .await?;
+    if !archived.is_empty() {
+        tracing::info!(
+            archived = archived.len(),
+            "Session cleanup: archived old webchat sessions"
+        );
+        crate::routes::sessions::sessions_removed(state, &archived);
+    }
+
+    // The policy is read from the database, not the settings snapshot: a
+    // warm snapshot outlives a settings outage, and deletion must not.
+    let Some(env) = state.native.as_ref().map(|n| n.settings().env()) else {
+        return Ok((archived.len(), 0));
+    };
+    let Some(retention_days) = stored_retention_days(db, env).await else {
+        // Fail closed: an unreadable or invalid policy deletes nothing.
+        tracing::warn!(
+            "Session cleanup: sessions.retentionDays unavailable or invalid; no session deleted"
+        );
+        return Ok((archived.len(), 0));
+    };
+    let mut deleted = 0;
+    if retention_days > 0 {
+        let cutoff = now - chrono::Duration::days(retention_days);
+        let expired = format!(
+            "s.pinned = false AND {NOT_SUPERVISED} AND s.updated_at < $1::timestamptz \
+             AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.status = 'running') \
+             AND NOT EXISTS (SELECT 1 FROM monitors m WHERE m.session_id = s.id AND m.status IN ('armed', 'paused', 'ready', 'delivering')) \
+             AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.source = 'channel' AND t.status IN ('open', 'in_progress') AND t.source_ref->>'sessionId' = s.id::text)"
+        );
+        let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT s.id::text FROM sessions s WHERE {expired} ORDER BY s.updated_at LIMIT $2"
+        )))
+        .bind(cutoff.to_rfc3339())
+        .bind(SESSION_DELETE_BATCH)
+        .fetch_all(db)
+        .await?;
+        // The recheck locks the row and deletes in the same transaction: a
+        // pin or resume committed meanwhile is seen (Postgres rechecks the
+        // locked row's new version), one started later waits for the delete.
+        // ponytail: agents/monitors/tasks have no FK to sessions, so a row
+        // inserted there after the recheck is not blocked (Node's window too).
+        let recheck = format!(
+            "SELECT s.id::text FROM sessions s WHERE {expired} AND s.id = $2::uuid FOR UPDATE OF s"
+        );
+        for id in ids {
+            let mut tx = db.begin().await?;
+            let still: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(recheck.clone()))
+                .bind(cutoff.to_rfc3339())
+                .bind(&id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if still.is_none() {
+                continue;
+            }
+            // The policy must still be readable and unchanged at delete time,
+            // and stay so until commit: SHARE blocks every settings INSERT,
+            // UPDATE and DELETE (first insertion of the policy row included)
+            // until this delete commits, and waits for writers in flight.
+            // ponytail: table lock, held one session delete long; a per-key
+            // advisory lock taken by every settings writer if that ever bites.
+            sqlx::query("LOCK TABLE settings IN SHARE MODE")
+                .execute(&mut *tx)
+                .await?;
+            if stored_retention_days(&mut *tx, env).await != Some(retention_days) {
+                tracing::warn!(
+                    "Session cleanup: sessions.retentionDays changed or unreadable; sweep stopped"
+                );
+                break;
+            }
+            if !crate::routes::sessions::delete_in(&mut tx, &id).await? {
+                continue;
+            }
+            tx.commit().await?;
+            crate::routes::sessions::sessions_removed(state, std::slice::from_ref(&id));
+            deleted += 1;
+        }
+        if deleted > 0 {
+            tracing::info!(
+                deleted,
+                retention_days,
+                "Session cleanup: deleted sessions past retention"
+            );
+        }
+    }
+    Ok((archived.len(), deleted))
+}
+
+/// `sessions.retentionDays` as stored now (row, else registry variable or
+/// default), validated by [`retention_days`]; `None` when the settings table
+/// cannot be read.
+async fn stored_retention_days<'e>(db: impl sqlx::PgExecutor<'e>, env: &Env) -> Option<i64> {
+    const KEY: &str = "sessions.retentionDays";
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT key, value, value_type FROM settings WHERE key = $1")
+            .bind(KEY)
+            .fetch_all(db)
+            .await
+            .map_err(|err| tracing::warn!(%err, "Session cleanup: settings unreadable"))
+            .ok()?;
+    let settings = crate::pipeline::settings::Settings::resolve(&rows, env);
+    retention_days(settings.service.get(KEY))
+}
+
+/// `sessions.retentionDays` as Node's config schema accepts it
+/// (`z.number().int().min(0).max(3650)`); `None` for an unreadable
+/// settings snapshot or any other value.
+fn retention_days(v: Option<&Value>) -> Option<i64> {
+    v?.as_i64().filter(|d| (0..=3650).contains(d))
+}
+
 /// Node's `tasks:queue` task types without a Rust handler
-/// ([`crate::task_queue`]): with Node's workers off they wait in the queue.
+/// ([`crate::task_queue`]): they wait in the queue. Known issue #81.
 pub const TASK_TYPES_NOT_RUN: &[&str] = &[
     "artifact:cleanup",
     "artifact:refresh",
@@ -390,6 +583,38 @@ pub async fn run_loop(db: PgPool, env: Arc<Env>, every: Duration) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    #[allow(clippy::expect_used, clippy::unwrap_used)]
+    async fn session_cleanup_without_native_state_is_a_noop() {
+        let state = crate::AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .expect("local test state");
+        assert!(matches!(
+            cleanup_sessions(&state, Utc::now()).await,
+            Ok((0, 0))
+        ));
+    }
+
+    #[test]
+    fn retention_policy_fails_closed() {
+        use serde_json::json;
+        assert_eq!(retention_days(Some(&json!(14))), Some(14));
+        assert_eq!(retention_days(Some(&json!(0))), Some(0));
+        assert_eq!(retention_days(Some(&json!(3650))), Some(3650));
+        for bad in [
+            json!(-1),
+            json!(3651),
+            json!(1.5),
+            json!("14"),
+            json!(null),
+            json!(false),
+            json!([14]),
+            json!({"days": 14}),
+        ] {
+            assert_eq!(retention_days(Some(&bad)), None, "{bad}");
+        }
+        assert_eq!(retention_days(None), None);
+    }
 
     #[test]
     fn owner_switch_is_explicit() {

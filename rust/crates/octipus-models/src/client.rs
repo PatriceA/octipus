@@ -305,6 +305,31 @@ impl Provider {
         })
     }
 
+    /// Set the transport for a personal endpoint to use the addresses vetted by the caller.
+    /// IP-literal endpoints pass an empty address list and connect directly.
+    ///
+    /// # Errors
+    /// The HTTP client cannot be constructed.
+    pub fn with_pinned_transport(
+        mut self,
+        host: &str,
+        addresses: &[std::net::IpAddr],
+    ) -> Result<Self, ClassifiedError> {
+        let sockets: Vec<_> = addresses
+            .iter()
+            .map(|&address| std::net::SocketAddr::new(address, 0))
+            .collect();
+        let mut builder = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none());
+        if !sockets.is_empty() {
+            builder = builder.resolve_to_addrs(host, &sockets);
+        }
+        self.http = builder.build().map_err(|e| transport(e, &self.name))?;
+        Ok(self)
+    }
+
     /// Ollama's keep-alive and pinned context window (Node's `config.ollama`).
     #[must_use]
     pub fn with_ollama(mut self, options: OllamaOptions) -> Self {
@@ -1133,6 +1158,41 @@ fn finish_collected(
 #[cfg(test)]
 mod tests {
     use super::sse_data;
+
+    #[tokio::test]
+    async fn pinned_transport_uses_checked_address_and_returns_redirect() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let host = "provider.fixture.invalid";
+        let base = format!("http://{host}:{}", address.port());
+        let provider = super::Provider::new("fixture", super::Dialect::OpenAi, &base, None)
+            .unwrap()
+            .with_pinned_transport(host, &[address.ip()])
+            .unwrap();
+
+        let serve = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 5];
+            socket.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request, b"GET /");
+            socket
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        };
+        let request = provider.http.get(base).send();
+        let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(request, serve)
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.unwrap().status(), reqwest::StatusCode::FOUND);
+    }
 
     #[test]
     fn sse_payload_joins_data_lines() {

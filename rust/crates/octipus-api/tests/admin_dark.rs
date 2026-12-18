@@ -191,6 +191,28 @@ async fn dark_scim_boundaries_isolate_tenants_and_replayed_changes() {
         );
     }
 
+    // Pagination uses membership order even when user IDs sort differently.
+    exec(
+        &pool,
+        &format!(
+            "UPDATE org_members SET joined_at = now() - interval '1 day'
+             WHERE org_id = '{ORG}' AND user_id = '{CAROL}'"
+        ),
+    )
+    .await;
+    for (offset, id) in [(1, CAROL), (2, ALICE)] {
+        let (status, page) = call(
+            &app,
+            "GET",
+            &format!("{users}?startIndex={offset}&count=1"),
+            TOKEN,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["Resources"][0]["id"], id);
+    }
+
     // A real account outside this org is hidden exactly like an unknown id.
     for id in [ADMIN, UNKNOWN] {
         for method in ["GET", "PATCH", "DELETE"] {
@@ -302,7 +324,7 @@ async fn dark_scim_deprovisions_through_the_lifecycle_and_stays_with_node_withou
         .await;
         assert_eq!(
             st,
-            StatusCode::BAD_GATEWAY,
+            StatusCode::NOT_FOUND,
             "{method} {path} without the switch"
         );
     }
@@ -787,7 +809,7 @@ async fn dark_admin_user_writes_reconnect_sockets_and_stay_with_node_without_the
         .await;
         assert_eq!(
             st,
-            StatusCode::BAD_GATEWAY,
+            StatusCode::NOT_FOUND,
             "{method} {path} without the switch"
         );
     }
@@ -1364,7 +1386,7 @@ async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_sw
         let (st, _) = call(&off, method, path, "root", body).await;
         assert_eq!(
             st,
-            StatusCode::BAD_GATEWAY,
+            StatusCode::NOT_FOUND,
             "{method} {path} without the switch"
         );
     }
@@ -1890,6 +1912,106 @@ async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_sw
     assert_eq!(st, StatusCode::OK);
     assert_eq!(list["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(list["sessions"][0]["ipAddress"], json!("127.0.0.1"));
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn native_impersonation_protects_preferences_and_audits_both_users() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    session(&pool, "root", ADMIN).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE users SET preferences = '{{
+                \"timezone\": \"Europe/Berlin\", \"timezoneSource\": \"user\", \"distillNudge\": true
+             }}' WHERE id = '{CAROL}'"
+        ),
+    )
+    .await;
+    let (app, _) = app(&pool, &["admin", "auth"]);
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/admin/impersonate/{CAROL}"),
+        "root",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, me) = call(&app, "GET", "/api/auth/me", "root", None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["id"], CAROL);
+    assert_eq!(me["isAdmin"], false);
+    assert_eq!(me["actorUserId"], ADMIN);
+    assert_eq!(me["actorUsername"], "admin");
+
+    for (path, body) in [
+        (
+            "/api/auth/timezone",
+            json!({ "timezone": "UTC", "source": "user" }),
+        ),
+        ("/api/auth/distill-nudge", json!({ "enabled": false })),
+    ] {
+        let (status, response) = call(&app, "PUT", path, "root", Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            response,
+            json!({ "error": "Not available while acting as another user." })
+        );
+    }
+
+    let preferences: String =
+        sqlx::query_scalar("SELECT preferences::text FROM users WHERE id = $1::uuid")
+            .bind(CAROL)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let preferences: Value = serde_json::from_str(&preferences).unwrap();
+    assert_eq!(preferences["timezone"], "Europe/Berlin");
+    assert_eq!(preferences["distillNudge"], true);
+
+    let audit = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let rows: Vec<(String, i32, bool)> = sqlx::query_as(
+                "SELECT user_id, (details->>'status')::int, details ? 'mirroredFromTarget'
+                 FROM audit_log
+                 WHERE action = 'api_request' AND details->>'path' = '/api/auth/timezone'
+                   AND details->'impersonate'->>'actorUserId' = $1
+                   AND details->'impersonate'->>'targetUserId' = $2
+                 ORDER BY user_id",
+            )
+            .bind(ADMIN)
+            .bind(CAROL)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            if rows.len() == 2 {
+                break rows;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        audit,
+        [
+            (CAROL.to_owned(), 403, false),
+            (ADMIN.to_owned(), 403, true)
+        ]
+    );
+
+    let (status, _) = call(&app, "POST", "/api/admin/impersonate/stop", "root", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, me) = call(&app, "GET", "/api/auth/me", "root", None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["id"], ADMIN);
+    assert_eq!(me["actorUserId"], Value::Null);
+    assert_eq!(me["actorUsername"], Value::Null);
+
     pool.close().await;
     drop(pg);
 }

@@ -832,7 +832,21 @@ async fn checked(
 }
 
 /// Run the handler on the blocking pool (file I/O is synchronous).
+/// What a handler's own calls of another group's registered `execute`
+/// ([`nested_dispatch`]) run under: the outer call's dispatch.
+#[derive(Clone)]
+struct Nest {
+    db: PgPool,
+    rules: Rules,
+    caller: Caller,
+}
+
+thread_local! {
+    static NEST: std::cell::RefCell<Option<Nest>> = const { std::cell::RefCell::new(None) };
+}
+
 async fn run_handler(
+    nest: Nest,
     group: &Arc<dyn ToolGroup>,
     name: &str,
     args: &Map<String, Value>,
@@ -844,9 +858,44 @@ async fn run_handler(
         ctx.clone(),
         name.to_owned(),
     );
-    tokio::task::spawn_blocking(move || group.run(&name, &args, &ctx))
+    tokio::task::spawn_blocking(move || {
+        NEST.with(|n| *n.borrow_mut() = Some(nest));
+        let result = group.run(&name, &args, &ctx);
+        NEST.with(|n| *n.borrow_mut() = None);
+        result
+    })
+    .await
+    .unwrap_or_else(|e| Err(ToolError::Failed(e.to_string())))
+}
+
+/// `registry.get(id).getTool(name).execute(args, context)` from inside a
+/// handler: the whole middleware again, as the outer call's caller. Only
+/// valid on the thread a dispatched handler runs on.
+///
+/// # Errors
+/// What the nested dispatch throws (its kind kept as far as [`ToolError`]
+/// has one), or no dispatch is in progress on this thread.
+pub async fn nested_dispatch(
+    group: &Arc<dyn ToolGroup>,
+    name: &str,
+    args: &Map<String, Value>,
+    ctx: &ToolContext,
+) -> Result<Value, ToolError> {
+    let Some(nest) = NEST.with(|n| n.borrow().clone()) else {
+        return Err(ToolError::Failed(format!(
+            "{}.{name} called outside a tool dispatch",
+            group.id()
+        )));
+    };
+    // ponytail: approval-blocked and recovery-review kinds become plain
+    // failures here; carry DispatchError through ToolError if a caller
+    // must tell them apart.
+    dispatch(&nest.db, &nest.rules, group, name, args, &nest.caller, ctx)
         .await
-        .unwrap_or_else(|e| Err(ToolError::Failed(e.to_string())))
+        .map_err(|e| match e {
+            DispatchError::NotExecuted(m) => ToolError::NotExecuted(m),
+            other => ToolError::Failed(other.message().to_owned()),
+        })
 }
 
 const CHANGED: &str =
@@ -1006,7 +1055,12 @@ pub async fn dispatch(
             // the live environment's (see `stale` below).
             return match caller.with_environment_now().await {
                 Ok(now) if now.environment == caller.environment => {
-                    run_handler(group, name, args, ctx)
+                    let nest = Nest {
+                        db: db.clone(),
+                        rules: rules.clone(),
+                        caller: now,
+                    };
+                    run_handler(nest, group, name, args, ctx)
                         .await
                         .map_err(DispatchError::from)
                 }
@@ -1079,7 +1133,12 @@ pub async fn dispatch(
         };
         match recheck {
             Ok(_) if holds => {
-                let result = run_handler(group, name, args, ctx).await;
+                let nest = Nest {
+                    db: db.clone(),
+                    rules: rules.clone(),
+                    caller: caller.clone(),
+                };
+                let result = run_handler(nest, group, name, args, ctx).await;
                 let status = match &result {
                     Ok(v) if recovery::uncertain_result(group.id(), v) => Outcome::Uncertain,
                     Ok(_) => Outcome::Completed,

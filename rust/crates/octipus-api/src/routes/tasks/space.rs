@@ -9,17 +9,13 @@
 //! The note links are written here too (`linkNote`, `unlinkNote`, a to-do
 //! made with a link, in the space's note scope), and the tick of a to-do's
 //! note line goes through this front's live document hub
-//! ([`crate::routes::notes_space::LineWriter`]) once it owns the space's
-//! notes. While Node owns them, a line tick is Node's, called as the caller
-//! ([`node_heal`]): Rust cannot merge into a document Node holds open. A
-//! note made for a to-do is new, so no document holds it: it is saved here
+//! ([`crate::routes::notes_space::LineWriter`]); without a hub the tick is
+//! owed and made when the note is next read ([`super::note_lines::heal_space`]).
+//! A note made for a to-do is new, so no document holds it: it is saved here
 //! ([`crate::routes::notes_write::create_in_space`]).
-//! Node keeps in a space ([`super::node_scope`]) only the reads and the
-//! quick-add parse.
 
 use std::collections::HashSet;
 
-use axum::http::Method;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -28,7 +24,6 @@ use crate::AppState;
 use crate::gateway::Gateway;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Workspace};
-use crate::proxy::Caller;
 use crate::routes::notes_space::LineWriter;
 use crate::routes::rooms::event_message;
 use crate::routes::spaces::{self, Membership, Read, Refusal, Sp};
@@ -48,7 +43,7 @@ pub(super) struct SpaceScope {
     hosts: bool,
     /// None for a member.
     guest: Option<Guest>,
-    /// The space's note lines, when this front's hub owns its notes.
+    /// The space's note lines, through this front's live document hub.
     lines: Option<LineWriter>,
 }
 
@@ -94,18 +89,7 @@ impl SpaceScope {
         } else {
             None
         };
-        // The hub writes space notes only once it owns them (`space_notes`:
-        // notes and gateway dark); before, Node's hub may hold them open.
-        let owns = state
-            .native
-            .as_ref()
-            .is_some_and(|n| n.space_notes.get().is_some());
-        let docs = if owns {
-            crate::collab_host::docs(state).await
-        } else {
-            None
-        };
-        let lines = docs.map(|docs| {
+        let lines = crate::collab_host::docs(state).await.map(|docs| {
             let folders = guest.as_ref().map(|g| g.folders.clone());
             LineWriter::new(&sp, docs, (id, &user.id, role, *archived), folders)
         });
@@ -150,7 +134,7 @@ impl SpaceScope {
         self.guest.as_ref().map(|g| g.folders.as_slice())
     }
 
-    /// Where the to-dos' note lines are written; None while Node's hub owns them.
+    /// Where the to-dos' note lines are written; None without a live document hub.
     pub(super) fn lines(&self) -> Option<&LineWriter> {
         self.lines.as_ref()
     }
@@ -370,41 +354,13 @@ async fn task_changed(
     Ok(())
 }
 
-/// `syncNoteLines` while Node owns the space's notes: the ticks this
-/// write owed its note lines (`pending_checked`, set by
-/// [`super::note_lines::sync`] without a writer) are made by Node as the
-/// caller opening each note (`GET /api/notes/{id}` runs `healNoteLines`
-/// through Node's live hub). Never fails the write: a tick Node could not
-/// make stays owed, as in Node.
-pub(super) async fn node_heal(state: &AppState, caller: &Caller, db: &PgPool, task: &str) {
-    let notes: Vec<String> = match sqlx::query_scalar(
-        "SELECT note_id::text FROM task_note_links
-          WHERE task_id = $1::uuid AND anchor IS NOT NULL AND pending_checked IS NOT NULL",
-    )
-    .bind(task)
-    .fetch_all(db)
-    .await
-    {
-        Ok(notes) => notes,
-        Err(err) => {
-            tracing::warn!(%err, task_id = task, "The owed note lines of a to-do were not read");
-            return;
-        }
-    };
-    for note in notes {
-        match state
-            .upstream
-            .call(caller, Method::GET, &format!("/api/notes/{note}"), None)
-            .await
-        {
-            Ok((status, _)) if status.is_success() => {}
-            Ok((status, _)) => {
-                tracing::warn!(%status, task_id = task, note_id = note, "Node did not open the note: its line tick stays owed");
-            }
-            Err(err) => {
-                tracing::warn!(%err, task_id = task, note_id = note, "Node did not open the note: its line tick stays owed");
-            }
-        }
+/// The `TaskRepo` rule of `p`'s space over `t` (`$1` user, `$2` the
+/// space): every member's tasks, a guest's of their rooms. Refused for a
+/// personal principal (a wiring bug).
+pub(crate) async fn space_task_rule(state: &AppState, p: &Principal) -> Result<String, Failure> {
+    match SpaceScope::of(state, p).await? {
+        Some(space) => Ok(space.rows("t")),
+        None => Err(Failure::internal("space task rule without a space")),
     }
 }
 

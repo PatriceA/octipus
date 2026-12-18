@@ -1,0 +1,510 @@
+//! R1 (D14): `POST /api/pipelines` and `/resume` walk natively. A two-stage
+//! template runs on a fake OpenAI-compatible model: the builder writes a
+//! file through its role's tools; the read-only auditor is never offered a
+//! file-changing handler, its attempt to write is refused and nothing lands
+//! on disk. A live run is stopped (its worker cancelled) and resumed to the
+//! end. The Node upstream is `127.0.0.1:1`.
+//! Needs Docker; the container carries `octipus-rust-test=1` and is removed
+//! on drop.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+mod common;
+
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{ConnectInfo, Request};
+use axum::http::StatusCode;
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, router};
+use octipus_security::tokens::session_cache_key;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const WS: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+
+/// Chat calls answer the first scripted entry whose `when` is in the last
+/// message (then "done"); `delay_ms` holds that reply.
+struct Fake {
+    root: String,
+    chats: Arc<Mutex<Vec<Value>>>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl Fake {
+    async fn start(script: Vec<Value>) -> Self {
+        use axum::response::IntoResponse;
+        let chats: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let script = Arc::new(Mutex::new(VecDeque::from(script)));
+        let rec = Arc::clone(&chats);
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let (rec, script) = (Arc::clone(&rec), Arc::clone(&script));
+                async move {
+                    rec.lock().unwrap().push(body.clone());
+                    let last = body["messages"]
+                        .as_array()
+                        .and_then(|m| m.last())
+                        .map(Value::to_string)
+                        .unwrap_or_default();
+                    let msg = {
+                        let mut script = script.lock().unwrap();
+                        script
+                            .iter()
+                            .position(|e| e["when"].as_str().is_some_and(|w| last.contains(w)))
+                            .and_then(|i| script.remove(i))
+                    }
+                    .unwrap_or_else(|| json!({"content": "done"}));
+                    if let Some(ms) = msg["delay_ms"].as_u64() {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                    }
+                    let calls = msg.get("tool_calls").cloned();
+                    let finish = if calls.is_some() { "tool_calls" } else { "stop" };
+                    let usage = json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
+                    let model = body["model"].clone();
+                    if body["stream"] == json!(true) {
+                        let chunk = |delta: Value, finish: Value| {
+                            json!({"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": model,
+                                   "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+                        };
+                        let mut delta = json!({"role": "assistant", "content": msg["content"]});
+                        if let Some(c) = &calls {
+                            let indexed: Vec<Value> = c
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .enumerate()
+                                .map(|(i, t)| {
+                                    let mut t = t.clone();
+                                    t["index"] = json!(i);
+                                    t
+                                })
+                                .collect();
+                            delta["tool_calls"] = json!(indexed);
+                        }
+                        let mut tail = chunk(json!({}), Value::Null);
+                        tail["choices"] = json!([]);
+                        tail["usage"] = usage;
+                        let body: String = [chunk(delta, Value::Null), chunk(json!({}), json!(finish)), tail]
+                            .iter()
+                            .map(|c| format!("data: {c}\n\n"))
+                            .chain(std::iter::once("data: [DONE]\n\n".to_owned()))
+                            .collect();
+                        ([("content-type", "text/event-stream")], body).into_response()
+                    } else {
+                        let mut message = json!({"role": "assistant", "content": msg["content"]});
+                        if let Some(c) = calls {
+                            message["tool_calls"] = c;
+                        }
+                        axum::Json(json!({"id": "c1", "object": "chat.completion", "created": 0, "model": model,
+                            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+                            "usage": usage}))
+                        .into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = format!("http://{}", listener.local_addr().unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+        });
+        Self {
+            root,
+            chats,
+            stop: Some(stop),
+        }
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+async fn exec(pool: &PgPool, sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Alice, her workspace, token and workspace root, the default model on
+/// `fake`, a writing role and a read-only one (both holding `filesystem`),
+/// and the two-stage template.
+async fn seed(pool: &PgPool, fake: &Fake, root: &std::path::Path) {
+    exec(
+        pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false);
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{WS}', '{ALICE}', 'default', 'Default', 'default', true, 'personal');
+             INSERT INTO roles (role, tool_ids, default_topic, system_prompt_template, read_only) VALUES
+               ('walk-builder', '[\"filesystem\"]', 'coding', 'You build.', false),
+               ('walk-auditor', '[\"filesystem\"]', 'coding', 'You audit.', true)
+             ON CONFLICT (role) DO UPDATE SET tool_ids = EXCLUDED.tool_ids, read_only = EXCLUDED.read_only;
+             INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
+               ('walk-test', 'Build then audit', false, '[
+                 {{\"name\": \"Build\", \"role\": \"walk-builder\", \"promptTemplate\": \"build it\", \"producesArtifacts\": true}},
+                 {{\"name\": \"Audit\", \"role\": \"walk-auditor\", \"promptTemplate\": \"audit it\", \"readOnly\": true}}
+               ]'::jsonb);"
+        ),
+    )
+    .await;
+    let now = chrono::Utc::now();
+    let iso =
+        |d: chrono::DateTime<chrono::Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let value = json!({
+        "userId": ALICE, "username": "alice", "isAdmin": false, "createdAt": iso(now),
+        "expiresAt": iso(now + chrono::Duration::hours(1)), "lastActivityAt": iso(now),
+    });
+    sqlx::query(
+        "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')",
+    )
+    .bind(session_cache_key("alice"))
+    .bind(value.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('workspace.rootPath', $1, 'string', 'test')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(root.to_string_lossy().as_ref())
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
+         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true)",
+    )
+    .bind(format!("{}/v1", fake.root))
+    .bind(
+        json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+               "dataPolicy": {"hosting": "cloud"}})
+        .to_string(),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn state(pool: &PgPool) -> Arc<AppState> {
+    Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "pipelines".into()])
+            .with_native(Native::new(
+                pool.clone(),
+                HashMap::from([(
+                    "MASTER_KEY".to_owned(),
+                    "test-only-master-key-0123456789abcdef".to_owned(),
+                )]),
+            )),
+    )
+}
+
+async fn request(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", "Bearer alice")
+        .header("content-type", "application/json")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+fn call(id: &str, name: &str, args: &Value) -> Value {
+    json!({"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}})
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| {
+            let p = e.path();
+            if p.is_dir() { walk(&p) } else { vec![p] }
+        })
+        .collect()
+}
+
+async fn status_of(pool: &PgPool, id: &str) -> String {
+    sqlx::query_scalar("SELECT status::text FROM pipelines WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Polls until the run's status is one of `want`.
+async fn wait_for(pool: &PgPool, id: &str, want: &[&str]) -> String {
+    for _ in 0..600 {
+        let s = status_of(pool, id).await;
+        if want.contains(&s.as_str()) {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let row: String = sqlx::query_scalar(
+        "SELECT json_build_object('status', status, 'summary', summary, 'metadata', metadata)::text
+           FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    panic!("pipeline never reached {want:?}: {row}");
+}
+
+/// The declared tool names and the tool results of the chat calls whose
+/// messages contain `marker`.
+fn stage_calls(chats: &[Value], marker: &str) -> (Vec<String>, Vec<String>) {
+    let mine: Vec<&Value> = chats
+        .iter()
+        .filter(|c| c["messages"].to_string().contains(marker))
+        .collect();
+    assert!(!mine.is_empty(), "no model call for {marker}");
+    let tools = mine[0]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+        .collect();
+    let results = mine
+        .iter()
+        .flat_map(|c| c["messages"].as_array().cloned().unwrap_or_default())
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].to_string())
+        .collect();
+    (tools, results)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn create_walks_both_stages_and_the_read_only_stage_cannot_write() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "build it", "content": "", "tool_calls": [
+            call("w1", "filesystem__write_file", &json!({"path": "built.txt", "content": "built"})),
+        ]}),
+        json!({"when": "audit it", "content": "", "tool_calls": [
+            call("w2", "filesystem__write_file", &json!({"path": "audit.txt", "content": "tampered"})),
+        ]}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(state(&pool));
+
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "walk-test", "description": "Make a file"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["status"], "running");
+    assert_eq!(body["template"], "walk-test");
+    let id = body["pipelineId"].as_str().unwrap().to_owned();
+    assert!(body["sessionId"].is_string());
+
+    assert_eq!(
+        wait_for(&pool, &id, &["completed", "failed", "paused", "stopped"]).await,
+        "completed"
+    );
+    let nodes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, status::text FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(&id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        nodes,
+        [
+            ("Build".into(), "completed".into()),
+            ("Audit".into(), "completed".into())
+        ]
+    );
+    // Without a project the write lands in the session's output directory.
+    let found = walk(root.path());
+    let built: Vec<_> = found.iter().filter(|p| p.ends_with("built.txt")).collect();
+    assert_eq!(built.len(), 1, "{found:?}");
+    assert_eq!(std::fs::read_to_string(built[0]).unwrap(), "built");
+    assert!(
+        !found.iter().any(|p| p.ends_with("audit.txt")),
+        "a read-only stage wrote: {found:?}"
+    );
+    let chats = fake.chats.lock().unwrap().clone();
+
+    let (builder_tools, _) = stage_calls(&chats, "build it");
+    assert!(
+        builder_tools.contains(&"filesystem__write_file".to_owned()),
+        "{builder_tools:?}"
+    );
+    let (auditor_tools, auditor_results) = stage_calls(&chats, "audit it");
+    assert!(
+        auditor_tools.contains(&"filesystem__read_file".to_owned()),
+        "{auditor_tools:?}"
+    );
+    for t in &auditor_tools {
+        assert!(
+            !matches!(
+                t.as_str(),
+                "filesystem__write_file"
+                    | "filesystem__edit_file"
+                    | "filesystem__append_file"
+                    | "filesystem__delete_file"
+                    | "filesystem__copy_file"
+                    | "filesystem__move_file"
+                    | "filesystem__create_directory"
+            ),
+            "read-only stage holds {t}"
+        );
+        // Never more than the role's own group (plus the worker globals).
+        assert!(
+            t.starts_with("filesystem__")
+                || matches!(
+                    t.as_str(),
+                    "read_skill_resource"
+                        | "run_skill_script"
+                        | "update_skill"
+                        | "list_skills"
+                        | "get_skill"
+                        | "run_test_container"
+                ),
+            "unexpected tool {t}"
+        );
+    }
+    assert_eq!(auditor_results.len(), 1, "{auditor_results:?}");
+    assert!(
+        !auditor_results[0].contains("tampered"),
+        "{auditor_results:?}"
+    );
+
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_cancels_the_live_stage_and_resume_finishes_the_run() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    // The builder's first model call hangs until the run is stopped.
+    let fake = Fake::start(vec![
+        json!({"when": "build it", "delay_ms": 30_000, "content": "late"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    // The resumed builder writes, as its contract declares.
+    exec(&pool, "UPDATE pipeline_templates SET steps = jsonb_set(steps, '{0,producesArtifacts}', 'false') WHERE name = 'walk-test'").await;
+    let app = router(state(&pool));
+
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "walk-test", "description": "Stop me"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["pipelineId"].as_str().unwrap().to_owned();
+    // The stage worker is live once the model has been called.
+    for _ in 0..200 {
+        if !fake.chats.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        !fake.chats.lock().unwrap().is_empty(),
+        "the stage never called the model"
+    );
+
+    let started = std::time::Instant::now();
+    let (status, body) = request(&app, "POST", &format!("/api/pipelines/{id}/stop"), None).await;
+    assert_eq!((status, &body), (StatusCode::OK, &json!({"stopped": true})));
+    assert_eq!(wait_for(&pool, &id, &["stopped"]).await, "stopped");
+    // The worker was cancelled, not waited out (the reply is held 30 s).
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pipeline_nodes WHERE pipeline_id = $1::uuid AND status = 'running'",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0);
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+
+    // As in Node, a resume that lands while the stopped walker is still
+    // unwinding is refused in the background (`already being walked`); the
+    // answer is the same, so ask again until the run moves.
+    for _ in 0..20 {
+        let (status, body) = request(
+            &app,
+            "POST",
+            &format!("/api/pipelines/{id}/resume"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(
+            (status, &body),
+            (StatusCode::OK, &json!({"resuming": true, "fromSeq": null}))
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if status_of(&pool, &id).await != "stopped" {
+            break;
+        }
+    }
+    assert_eq!(
+        wait_for(&pool, &id, &["completed", "failed", "paused"]).await,
+        "completed"
+    );
+
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

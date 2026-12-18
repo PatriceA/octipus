@@ -263,6 +263,11 @@ async fn chunk_d_routes_stay_native() {
     let (st, v) = c.call("GET", "/api/documents", None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["documents"][0]["protectionLevel"], 2);
+    let (unbounded_status, unbounded) = c.call("GET", "/api/documents?limit=abc", None).await;
+    assert_eq!(
+        (unbounded_status, &unbounded["documents"]),
+        (StatusCode::OK, &v["documents"])
+    );
     assert_eq!(
         v["queue"],
         json!({ "queueLength": 1, "isProcessing": false })
@@ -274,17 +279,34 @@ async fn chunk_d_routes_stay_native() {
         stored.starts_with(docs.path().to_str().unwrap()),
         "{stored}"
     );
-    let (st, _, body) = c
-        .send(
-            c.http
-                .get(format!("{}/api/documents/{id}/raw?download=1", c.base))
-                .bearer_auth("alice"),
+    for (query, disposition) in [
+        ("", "inline"),
+        ("?download=1", "attachment"),
+        ("?download=0", "inline"),
+    ] {
+        let response = c
+            .http
+            .get(format!("{}/api/documents/{id}/raw{query}", c.base))
+            .bearer_auth("alice")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{query}");
+        assert_eq!(response.headers()["content-type"], "text/plain");
+        assert_eq!(
+            response.headers()["content-disposition"],
+            format!("{disposition}; filename=\"note.txt\"; filename*=UTF-8''note.txt")
+        );
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"hello world");
+    }
+    let (st, _) = c
+        .call(
+            "GET",
+            "/api/documents/00000000-0000-4000-8000-000000000000/raw",
+            None,
         )
         .await;
-    assert_eq!(
-        (st, body.as_slice()),
-        (StatusCode::OK, b"hello world".as_slice())
-    );
+    assert_eq!(st, StatusCode::NOT_FOUND);
     let (st, v) = c
         .call("POST", &format!("/api/documents/{id}/cancel"), None)
         .await;
@@ -347,10 +369,16 @@ async fn chunk_d_routes_stay_native() {
         "{v}"
     );
     let fid = v["id"].as_str().unwrap().to_owned();
-    let (st, _) = c
+    let (st, duplicate) = c
         .call("POST", "/api/scan-folders", Some(json!({ "path": dir })))
         .await;
-    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(
+        (st, duplicate),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "The scan folder could not be changed"})
+        )
+    );
     let (st, v) = c.call("GET", "/api/scan-folders", None).await;
     assert_eq!((st, v.as_array().map(Vec::len)), (StatusCode::OK, Some(1)));
     std::fs::write(folder.path().join("fresh.txt"), b"not settled").unwrap();
@@ -387,6 +415,53 @@ async fn chunk_d_routes_stay_native() {
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
+    drop(pg);
+}
+
+/// Accepted conformance deviation (R1, known issue #79): Node's Teams route
+/// returns a bare 503 `Response` without `set.status`, so its audit row says
+/// 200. Rust records the status it actually sends.
+#[tokio::test]
+async fn unconfigured_teams_callback_audits_the_status_it_sends() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let docs = tempfile::tempdir().unwrap();
+    seed(&pool, docs.path().to_str().unwrap()).await;
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category)
+         VALUES ('multiuser.auditShadow', 'true', 'boolean', 'multiuser')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let upstream = node_stub(Arc::clone(&hits)).await;
+    let c = Client {
+        base: serve(&pool, &upstream).await,
+        http: reqwest::Client::new(),
+    };
+
+    let (st, _) = c
+        .call("POST", "/api/channels/teams/webhook", Some(json!({})))
+        .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    // The audit insert is asynchronous.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let status = loop {
+        let row: Option<String> = sqlx::query_scalar(
+            "SELECT details->>'status' FROM audit_log
+              WHERE action = 'api_request' AND details->>'path' = '/api/channels/teams/webhook'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        if let Some(s) = row {
+            break s;
+        }
+        assert!(std::time::Instant::now() < deadline, "no audit row");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(status, "503");
     assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
     drop(pg);
 }

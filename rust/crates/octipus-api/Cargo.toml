@@ -11,6 +11,7 @@ publish.workspace = true
 calamine = { version = "0.39", default-features = false, features = ["chrono"] }
 quick-xml = "0.41"
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
+cfb = "0.16"
 mail-parser = { version = "0.11", features = ["full_encoding"] }
 octipus-cli = { path = "../octipus-cli" }
 octipus-core.workspace = true

@@ -1,19 +1,16 @@
-//! `POST /api/tools/{filesystem,shell}/tools/:toolName/execute`
-//! (src/api/routes/tools.ts): a filesystem or shell function run directly
-//! over the API, through the tool middleware of
-//! [`octipus_tools::middleware::dispatch`]. Every other tool id and every
-//! other `/api/tools` route stays with Node.
+//! `POST /api/tools/{toolId}/tools/{toolName}/execute`
+//! (src/api/routes/tools.ts): any registered tool function run directly over
+//! the API. The groups are the ones a native turn builds
+//! ([`crate::turn_tools::direct_call`]), run through the tool middleware of
+//! [`octipus_tools::middleware::dispatch`] with the account's execution
+//! environment and the in-process plugins' `tool:before`/`tool:after` hooks.
 //!
-//! Requests Node answers instead (decided before the pipeline): an
-//! `Idempotency-Key` (the replay store is Node's), a body that is not plain
-//! JSON, a percent escape in the path, any install with execution
-//! environments configured (they change the workspace root, the approval
-//! route and the handlers; not ported), and any install where Node may run
-//! `tool:before`/`tool:after` subscribers besides the run log (their deny,
-//! rewrite and redaction are not ported; see [`node_hooks`]). For `shell`
-//! also: an active egress policy that does not parse. An active policy and
-//! approved kubeconfigs (`security.cliKubeconfigs`) run natively (see
-//! [`shell`]; scenario `shell-native`).
+//! As Node: 401 without a user, 403 for a non-admin outside the general
+//! agent's tools, then 200 `{error:"Tool '<id>__<name>' not found"}` for an
+//! unknown or off tool, then the call. A trusted JavaScript extension
+//! (`extensions.trusted`, `OCTIPUS_TRUSTED_EXTENSIONS`) may hold `octi.hook`
+//! on the dispatch, and this server never runs JavaScript (D14): such an
+//! install's calls fail closed with [`EXTENSION_HOOKS_REFUSAL`].
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,11 +21,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::IntoResponse;
 use octipus_tools::egress_policy::{self, EgressPolicy};
-use octipus_tools::middleware::{Caller, DispatchError, dispatch};
-use octipus_tools::permissions::Rules;
+use octipus_tools::middleware::DispatchError;
 use octipus_tools::shell::kubeconfig::CliKubeconfig;
 use octipus_tools::shell::sandbox::{CliRuntime, SandboxMode};
-use octipus_tools::{Filesystem, Shell, ShellConfig, ToolContext, ToolGroup, WorkspaceConfig};
+use octipus_tools::{Shell, ShellConfig, WorkspaceConfig};
 use serde_json::{Map, Value, json};
 
 use super::notes::body_object;
@@ -44,33 +40,24 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     matches!(parts.as_slice(), ["", group, "tools", name, "execute"] if !group.is_empty() && !name.is_empty())
 }
 
-/// Whether Node may hold extension hooks on the tool dispatch: a trusted
-/// extension (`extensions.trusted`, `OCTIPUS_TRUSTED_EXTENSIONS`; only a
-/// trusted one may `octi.hook`) or an enabled in-process plugin. A failed
-/// lookup counts as hooked.
-// ponytail: any trusted path or enabled in-process row hands the route to
-// Node, hook or not; read the hook registry once hooks run natively (32fc2637).
-pub(crate) async fn node_hooks(
+/// Why a call is refused while a trusted JavaScript extension is configured.
+pub(crate) const EXTENSION_HOOKS_REFUSAL: &str = "trusted JavaScript extension hooks may guard this install's tools, and this server does not run JavaScript; move them to an in-process plugin";
+
+/// A trusted JavaScript extension is configured (`extensions.trusted`,
+/// `OCTIPUS_TRUSTED_EXTENSIONS`; only a trusted one may `octi.hook`).
+pub(crate) fn trusted_extensions(
     native: &Native,
     service: &std::collections::HashMap<String, Value>,
 ) -> bool {
     let trusted_setting = service
         .get("extensions.trusted")
         .is_some_and(|t| t.as_array().is_none_or(|a| !a.is_empty()));
-    let trusted_env = native
-        .settings()
-        .env()
-        .get("OCTIPUS_TRUSTED_EXTENSIONS")
-        .is_some_and(|v| v.split(',').any(|s| !s.trim().is_empty()));
-    if trusted_setting || trusted_env {
-        return true;
-    }
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM plugin_packages WHERE enabled AND manifest->>'runtime' = 'in-process')",
-    )
-    .fetch_one(&native.db)
-    .await
-    .unwrap_or(true)
+    trusted_setting
+        || native
+            .settings()
+            .env()
+            .get("OCTIPUS_TRUSTED_EXTENSIONS")
+            .is_some_and(|v| v.split(',').any(|s| !s.trim().is_empty()))
 }
 
 /// `workspace.*` of the runtime config.
@@ -126,7 +113,7 @@ fn shell_config(service: &std::collections::HashMap<String, Value>) -> ShellConf
 /// The shell group as an agent turn gets it: under the install's egress
 /// policy (`security.egressPolicy`, judged as tool `shell`) and with the
 /// approved kubeconfigs (`security.cliKubeconfigs`). A policy that does not
-/// parse leaves the group plain; `to_node` hands such installs to Node.
+/// parse leaves the group plain, as Node's `getEgressPolicy` falls back.
 pub(crate) fn shell(
     service: &std::collections::HashMap<String, Value>,
     db: &sqlx::PgPool,
@@ -225,7 +212,6 @@ pub(crate) async fn execute(
     .await
 }
 
-#[allow(clippy::too_many_lines)]
 async fn execute_group(
     state: &Arc<AppState>,
     principal: &Principal,
@@ -260,114 +246,55 @@ async fn execute_group(
         .current()
         .await
         .ok_or_else(|| Failure::internal("settings unavailable"))?;
-    let policy = settings.service.get("security.egressPolicy");
-    let policy_unreadable = policy.is_some_and(|p| {
-        super::settings_host::egress_policy_active(p)
-            && serde_json::from_value::<EgressPolicy>(p.clone()).is_err()
-    });
-    let environment_grants = settings
-        .service
-        .get("security.executionEnvironments")
-        .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()));
-    if policy_unreadable || environment_grants || node_hooks(native, &settings.service).await {
-        return Ok(Reply::status(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"Direct tool policy unavailable"}),
-        ));
-    }
     let workspace_id = match &principal.workspace {
         Some(Workspace::Personal { id }) => Some(id.clone()),
         _ => None,
     };
-    let group: Option<Arc<dyn ToolGroup>> = match id {
-        "filesystem" => Some(Arc::new(Filesystem::new(workspace_config(
-            &settings.service,
-        )))),
-        "shell" => Some(Arc::new(shell(&settings.service, &native.db))),
-        _ => {
-            let turn = crate::turn_tools::Turn {
-                agent: crate::turn_tools::AgentRef::Fixed(format!("api-{}", now_base36())),
-                user_id: user.id.clone(),
-                session_id: String::new(),
-                workspace_id: workspace_id.clone(),
-                role: "general".into(),
-                root: false,
-                topic: Some("api".into()),
-                model_name: Some("api".into()),
-                funding: Some("own".into()),
-                trigger: "user".into(),
-            };
-            crate::turn_tools::direct_group(state, native, &settings, &turn, id)
-                .await
-                .map_err(Failure::internal)?
-        }
-    };
-    let not_found = || Reply::ok(json!({"error":format!("Tool '{id}__{name}' not found")}));
-    let Some(group) = group else {
-        return Ok(not_found());
-    };
-    if !group.handlers().iter().any(|h| h.name == name) {
-        return Ok(not_found());
-    }
-    // `workspaceSegment`: the personal workspace's stored `files_dir`.
-    let segment = match &principal.workspace {
-        Some(Workspace::Personal { id }) => {
-            sqlx::query_scalar::<_, String>(
-                "SELECT files_dir FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid",
-            )
-            .bind(id)
-            .bind(&user.id)
-            .fetch_optional(&native.db)
-            .await?
-        }
-        _ => None,
-    };
-    let mut metadata = Map::new();
-    metadata.insert("source".into(), Value::from("mcp-bridge"));
-    metadata.insert("isSystemUser".into(), Value::Bool(user.id == "system"));
-    let caller = Caller {
-        agent_id: format!("api-{}", now_base36()),
+    let agent = format!("api-{}", now_base36());
+    let turn = crate::turn_tools::Turn {
+        agent: crate::turn_tools::AgentRef::Fixed(agent.clone()),
         user_id: user.id.clone(),
         session_id: String::new(),
-        workspace_id: workspace_id.clone(),
+        workspace_id,
         role: "general".into(),
         root: false,
-        attended: Some(false),
-        trigger: "user".into(),
-        metadata,
-        // No session: no companion grant can apply.
-        companion_maintenance: None,
-        // Node's `/api/tools` runs `BaseTool` alone: no flow guard.
-        flow: None,
-        environment: None,
-        environment_now: None,
-        space: None,
-    };
-    let ctx = ToolContext {
-        agent_id: caller.agent_id.clone(),
-        user_id: user.id.clone(),
-        session_id: String::new(),
         topic: Some("api".into()),
-        role: "general".into(),
-        project_path: None,
-        workspace_segment: segment,
-        workspace_id,
-        ..ToolContext::default()
+        model_name: Some("api".into()),
+        funding: Some("own".into()),
+        trigger: "user".into(),
     };
-    let rules = Rules::from_setting(Some(&settings.permission_rules));
-    match dispatch(&native.db, &rules, &group, name, args, &caller, &ctx).await {
-        Ok(result) => Ok(Reply::ok(json!({ "result": result }))),
-        Err(err) => {
-            let (status, code) = match err {
-                DispatchError::ApprovalBlocked(_) => (StatusCode::CONFLICT, "approval_required"),
-                _ => (StatusCode::BAD_REQUEST, "tool_execution_failed"),
-            };
-            Ok(Reply::status(
-                status,
-                json!({ "error": format!("Tool execution failed: {}", err.message()), "code": code }),
-            ))
+    let not_found = || Reply::ok(json!({"error":format!("Tool '{id}__{name}' not found")}));
+    let failed = |message: &str, status, code| {
+        Reply::status(
+            status,
+            json!({ "error": format!("Tool execution failed: {message}"), "code": code }),
+        )
+    };
+    // `findTool` first: an unknown tool is answered before anything runs.
+    let outcome = if trusted_extensions(native, &settings.service) {
+        // Refused, but only once the tool is known to exist (Node checks
+        // the registry before the dispatch's hooks run).
+        crate::turn_tools::direct_exists(state, native, &settings, turn, id, name)
+            .await
+            .map_err(Failure::internal)?
+            .then(|| Err(DispatchError::NotExecuted(EXTENSION_HOOKS_REFUSAL.into())))
+    } else {
+        crate::turn_tools::direct_call(state, native, &settings, turn, id, name, args.clone())
+            .await
+            .map_err(Failure::internal)?
+    };
+    Ok(match outcome {
+        None => not_found(),
+        Some(Ok(result)) => Reply::ok(json!({ "result": result })),
+        Some(Err(DispatchError::ApprovalBlocked(m))) => {
+            failed(&m, StatusCode::CONFLICT, "approval_required")
         }
-    }
+        Some(Err(err)) => failed(
+            err.message(),
+            StatusCode::BAD_REQUEST,
+            "tool_execution_failed",
+        ),
+    })
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::routing::post;
 use octipus_core::config::Env;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 use super::delivery::{self, Flushed};
 use super::registry;
@@ -110,14 +110,21 @@ async fn seed(db: &PgPool) {
     }
 }
 
-#[tokio::test]
-async fn public_group_turn_uses_only_public_context_and_requires_current_link() {
-    use super::group::{Dispatch, GroupInbound, Member, run_turn};
-    use super::group_store::{Join, join, resolve_session};
-    use axum::response::IntoResponse as _;
+/// A public group turn's world: the native app on `db`, a fake Telegram
+/// Bot API (`sent`) and a model endpoint that answers "Public answer"
+/// (`requested`).
+struct Rig {
+    state: Arc<AppState>,
+    channel: Arc<dyn super::registry::Channel>,
+    sent: Calls,
+    requested: Arc<Mutex<Vec<Value>>>,
+    serving: tokio::task::JoinHandle<()>,
+    bot: tokio::task::JoinHandle<()>,
+}
 
-    let (pg, _, db) = common::start_pg().await;
-    seed(&db).await;
+async fn rig(db: &PgPool) -> Rig {
+    use axum::response::IntoResponse as _;
+    let db = db.clone();
     let (bot_api, sent, bot) = fake_telegram().await;
     let requested = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&requested);
@@ -180,6 +187,31 @@ async fn public_group_turn_uses_only_public_context_and_requires_current_link() 
         Some(bot_api),
         Arc::downgrade(&state),
     );
+    Rig {
+        state,
+        channel,
+        sent,
+        requested,
+        serving,
+        bot,
+    }
+}
+
+#[tokio::test]
+async fn public_group_turn_uses_only_public_context_and_requires_current_link() {
+    use super::group::{Dispatch, GroupInbound, Member, run_turn};
+    use super::group_store::{Join, join, resolve_session};
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    let Rig {
+        state,
+        channel,
+        sent,
+        requested,
+        serving,
+        bot,
+    } = rig(&db).await;
     let Join::Enrolled(group) = join(&db, "telegram", "-420042", None, USER).await.unwrap() else {
         panic!("group was not enrolled");
     };
@@ -254,6 +286,130 @@ async fn public_group_turn_uses_only_public_context_and_requires_current_link() 
         .unwrap();
     run_turn(&state, &channel, dispatch).await;
     assert_eq!(requested.lock().unwrap().len(), prior);
+    serving.abort();
+    bot.abort();
+    drop(pg);
+}
+
+/// M7: a turn in a channel bound to a space is a room turn (`handleBridgedTurn`):
+/// the member's message lands in the thread's room, the room's answer comes
+/// back to the thread, and a second message of the thread reuses the room.
+#[tokio::test]
+async fn bound_channel_turns_run_in_the_threads_room() {
+    use super::group::{Dispatch, GroupInbound, Member, run_turn};
+    use super::group_store::{Join, join, resolve_bridged_room};
+
+    const SPACE: &str = "33333333-3333-4333-8333-333333333333";
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+           VALUES ('{USER}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{USER}', 'owner');"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let Rig {
+        state,
+        channel,
+        sent,
+        requested,
+        serving,
+        bot,
+    } = rig(&db).await;
+    let Join::Enrolled(mut group) = join(&db, "telegram", "-420043", Some("Crew"), USER)
+        .await
+        .unwrap()
+    else {
+        panic!("group was not enrolled");
+    };
+    sqlx::query("UPDATE group_channels SET workspace_id = $2::uuid WHERE id = $1::uuid")
+        .bind(&group.id)
+        .bind(SPACE)
+        .execute(&db)
+        .await
+        .unwrap();
+    group.workspace_id = Some(SPACE.into());
+    let thread = super::MAIN_THREAD;
+    let dispatch = Dispatch {
+        member: Member {
+            id: USER.to_owned(),
+            username: "u".into(),
+            is_active: true,
+            is_admin: false,
+        },
+        user_name: "Anna".into(),
+        text: "Bridged question".into(),
+        thread: thread.to_owned(),
+        group: group.clone(),
+        context: String::new(),
+        message: GroupInbound {
+            user: "42".into(),
+            channel: "-420043".into(),
+            message: "12".into(),
+            reply_thread: thread.to_owned(),
+            mentioned: true,
+            ..GroupInbound::default()
+        },
+        take: None,
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_mins(1),
+        run_turn(&state, &channel, dispatch),
+    )
+    .await
+    .expect("the bridged turn ended");
+
+    let room = resolve_bridged_room(&db, &group, thread, None)
+        .await
+        .unwrap();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT role::text, content FROM messages WHERE session_id = $1::uuid ORDER BY created_at",
+    )
+    .bind(&room)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("user".to_owned(), "Bridged question".to_owned()),
+            ("assistant".to_owned(), "Public answer".to_owned())
+        ],
+        "the member's post and the room's answer"
+    );
+    let ws: Option<String> =
+        sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id = $1::uuid")
+            .bind(&room)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(ws.as_deref(), Some(SPACE));
+    assert!(
+        requested
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c["messages"].to_string().contains("Bridged question"))
+    );
+    {
+        let sent = sent.lock().unwrap();
+        assert!(
+            sent.iter().any(|(method, body)| method == "sendMessage"
+                && body["chat_id"] == -420_043
+                && body["text"] == "Public answer"
+                && body["reply_to_message_id"] == 12),
+            "{sent:?}"
+        );
+        assert!(
+            !sent.iter().any(|(_, body)| body["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("Sorry"))),
+            "{sent:?}"
+        );
+    }
     serving.abort();
     bot.abort();
     drop(pg);

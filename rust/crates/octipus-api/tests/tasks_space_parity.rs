@@ -178,7 +178,11 @@ async fn space_note_line_status_patch_matches_node() {
     )
     .unwrap()
     .with_native(Native::new(pool.clone(), Env::default()))
-    .with_dark_groups(vec!["tasks".to_owned()]);
+    .with_dark_groups(
+        ["gateway", "notes", "spaces", "tasks"]
+            .map(str::to_owned)
+            .to_vec(),
+    );
     let app = router(Arc::new(state_));
 
     // Validation must reject the entire patch before either the task or its

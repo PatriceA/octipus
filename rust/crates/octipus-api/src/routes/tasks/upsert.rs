@@ -22,11 +22,8 @@
 //! `task.changed` to its subscribers and `notifyAssigned`.
 //!
 //! In a space the note links are the space's (`sameScope`), after the
-//! role's `can('write')`.
-//!
-//! Node keeps in a space ([`super::node_scope`]) a link that makes a new
-//! note (a space note save), and the status of a note line's to-do while
-//! the space's live notes are Node's.
+//! role's `can('write')`; a link that makes a new note saves it in the
+//! space ([`notes_write::create_in_space`]).
 
 use std::sync::Arc;
 
@@ -48,7 +45,6 @@ use super::{STATUSES, not_found, quick_parse, scope, with_linked_notes};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
-use crate::proxy::Caller;
 use crate::routes::notes::body_object;
 use crate::routes::notes_write::{self, Refused, SaveInput};
 use crate::routes::spaces::{self, Refusal};
@@ -708,7 +704,6 @@ fn check_patch(b: &Map<String, Value>) -> Result<(), Failure> {
 pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
-    caller: Option<Extension<Caller>>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
@@ -734,19 +729,7 @@ pub(crate) async fn update(
     }
     note_zone(s.db, s.user, tz).await;
     Ok(match update_task(&s, &id, &b, &existing).await {
-        Ok(Some(reply)) => {
-            // The note lines this status change owed while Node owns the
-            // space's notes: Node makes them before the reply, as its
-            // `syncNoteLines` does.
-            if let (Some(space), Some(Extension(caller))) = (space.as_ref(), &caller)
-                && space.lines().is_none()
-                && b.contains_key("status")
-                && let Some(task) = str_of(&existing, "id")
-            {
-                super::space::node_heal(&state, caller, s.db, task).await;
-            }
-            reply
-        }
+        Ok(Some(reply)) => reply,
         Ok(None) => not_found(),
         Err(t) => caught(t),
     })
@@ -1005,6 +988,22 @@ pub(crate) async fn role_agents(
         }
         return Ok(Reply::ok(json!({ "role": role, "enabled": false })));
     }
+    let registry = match super::super::roles::registry(db).await {
+        Ok(registry) => registry,
+        Err(err) => {
+            tracing::error!(%err, user_id = user.id, role, "tasks: role registry lookup failed");
+            return Ok(toggle_failed());
+        }
+    };
+    if !registry
+        .iter()
+        .any(|entry| entry.loaded() && entry.role == role)
+    {
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("Unknown role \"{role}\"") }),
+        ));
+    }
     // `Some(None)`: the agent works its tasks itself; `None`: left as it is.
     let template = match template_ref {
         None => None,
@@ -1020,14 +1019,6 @@ pub(crate) async fn role_agents(
         },
     };
     let turned_on = async {
-        // `ROLE_CONFIGS`: the built-in roles and the operator roles loaded.
-        let known = super::super::roles::registry(db)
-            .await?
-            .into_iter()
-            .any(|e| e.loaded() && e.role == role);
-        if !known {
-            return Err(Failure::internal(format!("Unknown role \"{role}\"")));
-        }
         let hook = ensure_role_hook(db, &user.id, role).await?;
         if let Some(t) = &template {
             set_role_template(db, &user.id, role, t.as_deref()).await?;

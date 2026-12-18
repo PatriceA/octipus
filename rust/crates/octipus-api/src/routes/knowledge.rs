@@ -1087,18 +1087,28 @@ pub(crate) async fn list(
             .push_bind(octipus_models::js::number_to_string(offset))
             .push("::text::bigint");
     }
+    let entries_sql = entries.sql().as_str().to_owned();
     let (entries, total): (Vec<String>, i32) = match tokio::try_join!(
         entries.build_query_scalar().fetch_all(db),
         total.build_query_scalar().fetch_one(db)
     ) {
         Ok(page) => page,
         Err(err) => {
-            let message = err
-                .as_database_error()
-                .map_or_else(|| err.to_string(), |database| database.message().to_owned());
+            tracing::error!(%err, "Knowledge list failed");
+            let scope_ids: Vec<&str> = match &scope {
+                KnowledgeScope::Personal {
+                    user_id,
+                    workspace_id,
+                } => std::iter::once(user_id.as_str())
+                    .chain(workspace_id.as_deref())
+                    .collect(),
+                KnowledgeScope::Space { workspace_id, .. } => vec![workspace_id],
+                KnowledgeScope::Install => Vec::new(),
+            };
+            let params = scope_ids.join(",");
             return Ok(Reply::status(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":format!("Failed to list knowledge entries: {message}")}),
+                json!({"error":format!("Failed to list knowledge entries: Failed query: {entries_sql}\nparams: {params}")}),
             ));
         }
     };

@@ -571,3 +571,229 @@ Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 **Rust requirement.** The status tool keeps the short form but offers a way to fetch the full text of one stage output or item result by id (a parameter or a separate tool), paged if long.
 
 **Regression test.** A stage output of 20 kB: status shows the clipped form, and the full-text fetch returns all of it unchanged.
+
+## 54. Space-note live refresh and task reconciliation
+
+**R1 sources** `e9093200`, `c3cfbba2`, `730fa9b3`, `772f08d8`.
+
+The native space note and task routes landed in `5aa10210`. Pin typed to-do ticks, owed reconciliation and ghost-link updates through live saves and refresh. Compare Rust `collab_host.rs`, `routes/notes_space.rs` and `routes/tasks/` with `src/core/knowledge/live-documents.ts` and `notes.ts` against Postgres. The HTTP route flip does not verify these side effects.
+
+## 55. Room leave, reconnect and federation notices
+
+**R1 sources** `2aed5b5b`, `c3cfbba2`, `958d67e0`, `231a0630`.
+
+Verify room leave before subsequent resource delivery, federation notice and leave tombstone ordering, and `remote.link` reconnect after the peer restarts. Add socket tests under `conformance/src/gateway-scenario.ts` and `remote-link-scenario.ts` against Node `src/core/gateway/room-handlers.ts` and `src/core/federation/`. An isolated pass and the document-leave regression cover different conditions.
+
+## 56. Browser hidden selectors and CLI approval timeout
+
+**R1 sources** `cd7b586e`.
+
+Pin the hidden-selector timeout under load in `octipus-tools/tests/browser_parity.rs` and one cancellation per expired approval in `cli_tool_bridge_parity.rs`. Match Node’s browser tool under `src/tools/browser/` and the CLI bridge under `src/core/cli-agent-bridge*`. The prior QA result recorded no fix.
+
+## 57. Production pipeline effects and foreach recovery
+
+**R1 sources** `42bdb916`, `a74ffbe4`, `c7c2a124`, `16953043`, `21e44c50`, `c9764a53`. The per-feature table is in `docs/handoffs/61804377.md`, "Walker features". It lists the landed walker features with their tests: approval-wait and foreach resume, stop/pause/interrupted recovery, read-only evidence, auto-approval, companion budgets, coordinator criterion and the work-plan projection. These are not part of this issue.
+
+What remains, each to be fixed in Rust with a regression test on both the serial and the lane path (AGENTS.md "Pipeline walker"):
+
+- **Production effects keep trait defaults.** `rust/crates/octipus-api/src/pipeline_effects.rs` implements only `run_stage`, `ask`, `workspace_head`, `stage_model` and `pipeline_autonomy` of `PipelineEffects` (`rust/crates/octipus-agent/src/pipeline_walk.rs`). The other effects keep their trait defaults:
+  - `notify` is a no-op, so the overnight summary, budget, completion and failure notices are never delivered (Node `getNotificationService().notify`, `src/core/agent/pipeline-manager.ts:1357,1660,2377,3934`).
+  - `verify_command` has no runner, so a QA stage with a `verifyCommand` and the `shell` tool reports `ENVIRONMENT BLOCKED` and pauses the run (Node `runStageVerifyCommand`).
+  - `evidence_hooks_configured` and `run_evidence_hooks` ignore `agent.evidenceHooks` (Node `runStageEvidence`).
+  - `qa_decision` always returns `None`, so no decision model is used (Node `applyDecisionQaVerdict`).
+  - `lanes` is `None`, so `maxParallelItems` never runs lanes; `post_merge_gates` is always `Ok` (Node `src/core/agent/pipeline-lanes.ts`).
+- **Walker effects not ported.**
+  - The `pipeline_event` session messages (`pipeline-manager.ts:1165,2363,3535,3812,4356-4773`).
+  - Partial-output persistence (`savePartial`, `:3515-3797`).
+  - The resume watchdog (`resumeWatchdogs`, `:2550-2580`).
+  - The action-recovery replay review on resume (`actionRecovery.reviewPipeline`, `:2679`, `src/core/action-recovery`).
+
+The walker logic for notices, verify commands, evidence hooks, the decision model and lanes is already pinned with test effects (`pipeline_walk_parity.rs`, `pipeline_lanes.rs`, `overnight_summary_parity.rs`). The fix wires real effects into the production implementation and adds the four missing walker effects.
+
+## 58. Calendar web test uses the host locale
+
+**R1 sources** `f8ee11fa`.
+
+Pin locale for the calendar assertion in `tests/web/calendar.spec.ts` and run Playwright with both locale settings against the reference web flow. The parked change had no successor commit.
+
+## 59. Vault conformance seed failure lacks diagnostics
+
+**R1 sources** `69358502`.
+
+Preserve safe `psql` stderr from `conformance/src/db.ts` and reproduce the intermittent seed failure in `39-vault`. Pin useful diagnostics without leaking values. This concerns the shared Node/Rust harness.
+
+## 60. MCP discovery contract text is stale
+
+**R1 sources** `e55d56a3`.
+
+Check discovery text in `contract/mcp-tools.json` against `mcp-server/src` and the Rust MCP tool catalog. Run the existing contract check and keep captured behavioral baselines intact. The parked metadata finding had no identified corrective commit.
+
+## 61. Gateway conformance can record an extra agent
+
+**R1 sources** `e088eef1`, `5d1366fd`.
+
+Diagnose the extra agent and audit row or late frame in `40-gateway-native` against `src/core/gateway/` with repeated seeded recordings. Preserve all rows and frames. The failure was intermittent and the documented fix for deferred document awareness covers a different condition.
+
+## 62. Biome schema versions drift from the installed CLI
+
+**R1 sources** `b5d08674`.
+
+Align root and conformance Biome schemas with the installed version and verify both lint runs without version diagnostics. The dependency audit portion was resolved separately.
+
+## 63. Gate subprocesses and containers need lane-wide isolation
+
+**R1 sources** `744a4828`, `f39df516`, `94105dc7`, `00893955`, `e491b9ae`, `6b9df8ce`, `3437be9a`.
+
+Extend known issue #44 for killed Node/PublicNet fixtures and verify lane-scoped test mounts, cross-lane database test pressure, Docker arguments before the subcommand and path-length-independent workspace prompts. Relevant code is `rust/scripts/gate-run.sh`, `rust/.config/nextest.toml`, `tests/common/mod.rs` and the registered `run_test_container` binding. The Node peer is the resource under test as well as a shared conformance reference. Current controls cover only some invocation and teardown paths.
+
+## 64. Partial Node migration fixture fails at pg_dump
+
+**R1 sources** `92c6ac99`, `0997c405`.
+
+Diagnose `rust_completes_a_database_partially_migrated_by_node` in `octipus-db/tests/migrate_pg.rs` with the fixture Node migrations under `drizzle/`. Preserve the source copy, require a real dump and check restored data. Historical logs do not establish the failure cause.
+
+## 65. Native tool scopes, hooks and execution environments
+
+**R1 sources** `43887d76`, `c7c2a124`, `2318598d`, `6345a944`.
+
+Pin real WASM before/after dispatch, environment selection for direct execute, member/guest/revoked shared-space callers and scorers, and propagated egress spawn roles. Rust paths include `turn_tools.rs`, `routes/tools.rs`, `agent_host.rs`, `scorers.rs` and `middleware.rs`; compare `src/tools/base-tool.ts` and `src/security/approval-route.ts`. Legacy trusted JavaScript requires a native migration path under D14. Hook wiring and isolated approval tests leave runtime coverage gaps.
+
+## 66. Companion, swarm, learning and background agent lifecycle
+
+**R1 sources** `8e0fd770`, `74afb27c`, `1b7061c9`, `6b9df8ce`.
+
+Verify native companion dispatcher, observation and stop, swarm boot cleanup, post-turn memory extraction, `remember_this`, queued learning and work-plan meta tools. Compare `companion.rs`, `octipus-agent/src/persistence/`, `background.rs` and `task_queue.rs` with Node `src/core/companion/`, `src/core/swarm/`, `src/core/memory/`, `src/core/learning/` and `src/core/agent/meta-tools.ts`. Library and CRUD evidence leaves these production call sites open.
+
+## 67. Plugin host capabilities still refuse supported requests
+
+**R1 sources** `2318598d`, `43887d76`, `977b51f7`.
+
+Finish native contribution binding, protected connected-inbox operations, collector execution, spend admission, approved CLI model lanes and remote pseudonymization. Cover install-host browser Login, document decisions and sandbox/in-process/remote isolation. Rust owners are `plugin_runtime.rs`, `routes/plugin_host/` and `install_host.rs`; use Node `src/plugins/packages/`, `src/models/cost-tracker.ts` and `src/channels/` references. Current handlers expose partial coverage or explicit refusal.
+
+## 68. Channel adapter and addressed room-turn parity
+
+**R1 sources** `f3d28736`, `231a0630`, N1 M6–M7.
+
+Pin Slack and Teams thread replies, bound-room and browser-originated relay, entitlement revocation, listen mode, Telegram/WhatsApp media, interaction and delivery callbacks. Compare `routes/channels/` and `routes/rooms_queue.rs` with `src/channels/` and `src/core/rooms/queue.ts`. Group bridge coverage had mixed results and the remaining adapter paths are distinct.
+
+## 69. Notes tool and background embedding gaps
+
+**R1 sources** `29c7ff8e`, `872c410d`, `e90fc75b`.
+
+Native indexing, search and suggestions have evidence in `2e9eb047`. Pin long-chunk abstracts and fuzzy ghost binding with a controlled model, shared-space notes tools, workspace-less principals and calendar meeting import. Compare `notes_tool.rs`, `note_embed.rs` and `routes/notes_write.rs` with `src/tools/notes/`, `src/core/knowledge/link-resolver.ts` and `src/core/calendar/import-meetings.ts`. The embedding transfer and dirty meeting-note work do not cover these paths.
+
+## 70. Credential diagnostics and egress address-family semantics
+
+**R1 sources** `1ada30c0`, `6345a944`, `5d1366fd`.
+
+Pin workspace and expired SQL credential selection, redact short credentials without corrupting unrelated diagnostics, and validate IPv4/IPv6 matching and the address used by guarded egress. Compare `octipus-tools/src/data/`, `octipus-security/src/credential_redaction.rs` and egress policy with `src/security/credential-redaction.ts`, `getForAgent` and `src/shared/egress-policy.ts`. Historical parity intentionally carried these reference behaviors.
+
+## 71. Load-sensitive gate checks still need recurrence evidence
+
+**R1 sources** `1ada30c0`, `8d719102`.
+
+Recheck walker capacity waits, memory access-row tracking and Docker deadlines under workshop-level parallel load. Relevant Rust tests are `pipeline_lanes.rs`, `memory_parity.rs` and `docker_parity.rs`; the memory peer exercises `src/core/memory/` and Docker behavior matches `src/tools/docker/`. Confirm that the later Chromium network-change fix stabilizes the redirect check as well.
+
+## 72. Embedded Postgres bundle review and PGlite upgrade
+
+**R1 sources** `9ad3da88`.
+
+Review redistributed Postgres components and demonstrate a Node-free upgrade on an isolated PGlite data copy through `pglite_import.rs` and the Rust operations CLI. `scripts/update.mjs` is the reference path. A shipped native database process does not eliminate the import command’s legacy runtime dependency.
+
+## 73. Local engine behavior deviations
+
+**R1 sources** `250b0191`, `1d8b8145`.
+
+Pin graceful stop, cross-filesystem install, remove locking, error text and regex compatibility in `local_engine/{process,install}.rs` against `src/core/capabilities/local-engine/`. These differences were recorded during route bring-up and need a regression or a documented accepted disposition.
+
+## 74. OpenAI-compatible request transport and provider behavior
+
+**Status** Fixed in R1 (61804377). M3 was fixed in `35f4f113`; M4 and M5 are closed by the R1 QA follow-up, see `docs/handoffs/61804377.md`, "QA follow-up: N1 M2, M4 and M5 closed". `config.rateLimit` is never set by Node's runtime config, so provider defaults are parity. Cancellation is pinned before and after the first tokens by `openai_compat::tests::client_disconnect_aborts_a_silent_provider`. The known-issues gate has nothing left to change here.
+
+**R1 sources** N1 M3–M5, `67921d0e`.
+
+Commit `35f4f113` pins personal custom provider addresses and stops redirects. Continue with configured limits, the raw-provider routing matrix and cancellation coverage across phases of a silent stream. Compare `routes/openai_compat.rs` and `octipus-models` with `src/api/routes/openai-compat.ts`, provider routing and `src/models/providers/custom/base-custom-provider.ts`.
+
+## 75. Scan-folder ingestion can outlive an incomplete claim
+
+**Status** Fixed in R1 (61804377). A stale claim taken over now adopts the orphan document its crashed run ingested (same folder, same size, same stored-content hash, no claim pointing at it) instead of filing the content again. Adoption writes the document's processing job when its run crashed before the job, and never a second one, before the claim records the document. A database error during that recovery releases the claim and records no failure key, so the next sweep retries the unchanged source. Pinned by `tests/r1_review_scan_folders.rs::only_completed_claims_unlink_and_stale_pending_ones_are_taken_over` and `::adoption_queues_one_job_and_a_failed_recovery_is_retried`. The known-issues gate has nothing left to change here.
+
+**R1 sources** N1 M2, `67921d0e`.
+
+Make ingestion and document association atomic or retry-idempotent when a process exits between those writes. Test in Postgres against `routes/scan_folders.rs` and the behavior of Node’s scan-folder sweep. `7ff0844f` protects the source while a claim is pending and leaves this second window open.
+
+## 76. Native scheduled module actions and eval workflow gaps
+
+**R1 sources** N1 M1/M10, `30decff0`.
+
+Pin due native heartbeat once per slot, module automation and ordinary scheduled spawns. Verify eval route model and grader failure handling and the `--integration`, `--gate` and `--admit` paths. Compare `cron.rs`, `schedule_fire.rs`, `routes/eval_runs/` with `src/core/cron-runner.ts` and `src/core/eval/runner.ts`. The new heartbeat and LLM paths do not exercise all workflow modes.
+
+## 77. Native room routing, companion settings and extension funding coverage
+
+**R1 sources** `231a0630`, `67921d0e`.
+
+Verify request-shape errors and fully native replies against `src/api/app.ts` and Node space, room and companion routes. Pin `ext/` sponsor models under the real extension provider, room inline UI and permission checks, and companion session activation. `78d8c6ca` removed per-request hand-overs and added regression entry points; extension-model support and full integrated parity remain unverified.
+
+## 78. Document download response differs from the Node recording
+
+**Status** Accepted deliberate conformance deviation D-R1-1 (coordinator decision 17 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**R1 source** `46-documents-native`. Final Rust compare `20261217T200912Z-2092838-26468`, `$.http[10]` and `$.http[11]`.
+
+The Node route in `src/api/routes/documents.ts` returns the object from `src/utils/fs-file.ts`. The two recorded raw GET responses therefore contain `path` and `size` under a `text/plain` content type, and the file itself is never sent. That is a Node bug: the unchanged web routes use this endpoint for images and downloads. The Rust route in `rust/crates/octipus-api/src/routes/documents.rs` returns the file bytes. `tests/chunk_d_native.rs::chunk_d_routes_stay_native` pins the bytes.
+
+The Node reference and the committed baseline stay unchanged, and no normalisation rule hides the difference. Node is deleted in 6ab. The deviation is listed in `docs/plans/rust-port-plan.md`, "Item #30 (R1 61804377): accepted conformance deviations".
+
+## 79. Native recordings and the Node reference differ on audit and runtime representation
+
+**Status** Accepted deliberate conformance deviations D-R1-2 and D-R1-3 (coordinator decision 17 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**R1 sources** `44-channels-native` to `46-documents-native` (audit) and `48-models-recording` to `58-health-native` (capabilities). Final Rust compare `20261217T200912Z-2092838-26468`.
+
+- **D-R1-2, Teams callback audit status.**
+  - The unconfigured `POST /api/channels/teams/webhook` answers 503 on both backends.
+  - Node (`src/api/routes/teams-webhook.ts`) returns a bare `Response` without `set.status`. `src/api/middleware/audit-shadow.ts` records `set.status ?? 200`, so its audit row says 200 for a 503. That is a Node bug.
+  - Rust records the status it sends (`pipeline::explicit`).
+  - Pinned by `tests/chunk_d_native.rs::unconfigured_teams_callback_audits_the_status_it_sends`.
+  - Because the audit snapshot is cumulative, the same row and the `audit_log` digest differ in recordings 44, 45 and 46.
+- **D-R1-3, MCP capability executable path.**
+  - Both backends report the `mcp` capability as available.
+  - Node records `<repo>/mcp-server/dist/index.js`. Rust records the native `octipus-mcp` executable it found, preferring the one next to its own binary and then `PATH`.
+  - Pinned by `routes::capabilities::tests::mcp_capability_records_the_native_executable_path`.
+  - Substituting Node's path into the Rust rows reproduces the baseline digest `8fd2d9533402e326` exactly, so nothing else differs.
+  - The cumulative capability digest makes recordings 48 to 58 differ.
+
+The Node reference and the committed baseline stay unchanged, and no normalisation rule hides these differences; the strict compare keeps reporting them. Node is deleted in 6ab. Both deviations are listed in `docs/plans/rust-port-plan.md`, "Item #30 (R1 61804377): accepted conformance deviations".
+
+## 80. Channel unbind decodes `externalId` once; Node decodes twice
+
+**Status** Accepted deliberate deviation D-R1-4 (Node bug, not reproduced; coordinator rule of 17 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**R1 source** `677673fe` handoff, "Deviations".
+
+`DELETE /api/auth/channel-bindings/{channelType}/{externalId}` in `src/api/routes/channel-bindings.ts:80` runs `decodeURIComponent` on the value Elysia has already decoded. An external id that itself contains a `%` escape therefore unbinds a different chat: `a%41b`, sent as `a%2541b`, unbinds `aAb`. A bare `%` makes the second decode throw. `rust/crates/octipus-api/src/routes/auth_rest.rs` `unbind` uses the router's single decode and unbinds exactly the id the client sent. Pinned by `tests/r1_channel_unbind.rs::unbind_decodes_the_external_id_once`. No conformance recording exercises such an id, so the differential compare does not show the deviation.
+
+## 81. The native cron tick skips several of Node's sweeps
+
+**R1 source** QA of `61804377` at `d55cb25f`. That QA found the session retention sweep missing. It is now fixed in R1 (`cron::cleanup_sessions`, `tests/r1_session_retention.rs`). The rest of the same list had no disposition.
+
+With Rust owning the cron topic, `rust/crates/octipus-api/src/cron.rs` (`run_loop`, `state_tick`, `lib.rs` `sweep_modules`) does not run these parts of Node's `processCronTick` (`src/core/cron-runner.ts`). They are listed in `cron::SWEEPS_NOT_RUN` and `cron::TASK_TYPES_NOT_RUN`:
+
+- Weekly knowledge cleanup: `maybeCleanupKnowledge`, `getEmbeddingService().cleanup` with `maxAgeDays: 30, minContentLength: 50`.
+- Weekly agent history cleanup: `maybeCleanupAgents`, `agentRepository.deleteCompletedBefore`, window from `retention_policies` purpose `agent_history`, default 14 days.
+- Daily trajectory compression: `maybeCompressTrajectories`, `compressTrajectoryForDate`.
+- Daily log and media cache prune: `maybePruneLogs`.
+- Plugin schedules, the daily update check and revocation catch-up: `runDuePluginSchedules`, `maybeRunUpdateCheck`, `maybeRunRevocationTick` in `src/plugins/packages/`.
+- Channel and room listen ticks: `runListenTick`, `roomListenDeps`.
+- The `tasks:queue` task types `artifact:cleanup`, `artifact:refresh` and `artifact:agent-refresh`, which have no handler in `rust/crates/octipus-api/src/task_queue.rs`.
+
+Without them, stale knowledge, agent history, logs and trajectories grow without bound on a Rust-only install, and plugin schedules and listen modes never fire. Each sweep is to be ported into the cron owner's tick with Node's interval and a Postgres regression test, and removed from `SWEEPS_NOT_RUN`.
+
+## 82. Production knowledge tools run without relevance filtering and file-index abstracts
+
+**R1 source** QA of `61804377` at `fbf688b2`. The R1 audit rows for `76d00f06` and `d4a58670` claimed the knowledge group landed, but the handoffs `3a8d8bb2` (row 76d00f06, items (2)–(6)), `11a4c485` ("`filterRelevance` keeps every hit") and `a32da77c` ("no `with_relevance` … no abstract summarizer") left two production paths unwired.
+
+- **Relevance filtering.** `search_knowledge` in Node calls `filterRelevance` (`src/tools/knowledge/relevance.ts`, `src/tools/knowledge/index.ts:174`): with two or more hits it asks the decision model (`decide`, site `knowledge.relevance`, one `noul` question per passage of `(abstract || content).slice(0, 1500)`) and drops a hit only on a `noul` answer below 0.2. `rust/crates/octipus-api/src/turn_tools.rs` (`knowledge`) builds the group without `Knowledge::with_relevance`, so every hit is kept even when a decision model is bound. The filter logic itself is ported and unit-tested (`octipus-tools/src/knowledge.rs`, `relevance_drops_only_confident_noul_answers_below_the_threshold`); what is missing is a native `decide` (`src/models/decision.ts`). `install_host.rs` likewise answers `decision_model_bound` with `false` and `decide_page_state` with `None`.
+- **File-index abstracts.** Node's `EmbeddingService.generateAbstracts` (`src/core/rag/embeddings.ts:1309`) summarises each indexed chunk of 200 characters or more with the model bound to topic `background` (skipped when unbound or a CLI model). In Rust, `turn_tools.rs` builds the `FileIndexer` with `summarize: None`, and `note_embed.rs` (`file_indexer`, `index_source`) passes a summarizer that always fails. Long chunks written by `index_file`/`index_directory` and by note/document indexing therefore keep no L0 abstract, so search hits show content prefixes instead of abstracts. `octipus_rag::generate_abstracts` is ported and tested; only the background-topic completion is missing.
+
+Fix in Rust: a native decision call over the `decision` topic model wired into `Knowledge::with_relevance` (and the two `install_host.rs` hooks), and a background-topic completion passed as `summarize` in `turn_tools.rs` and `note_embed.rs`. Pin both with a controlled fake model: a two-hit search that drops the confident-irrelevant hit, and an indexed long chunk that receives the model's abstract while a short chunk keeps its own first 150 characters. Known issue #69 (notes long-chunk abstracts) shares the summarizer and closes with it.

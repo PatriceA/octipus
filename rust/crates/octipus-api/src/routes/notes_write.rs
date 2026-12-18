@@ -11,6 +11,12 @@
 //! lines it ticked ([`note_lines::reconcile`]); a write carrying a
 //! credential template is Node's policy refusal (500); a capture day is
 //! read as `normalizeDay` reads it ([`normalize_day`]).
+//!
+//! In a space ([`super::notes::Area`]) each route works on the space's
+//! notes as Node's `SpaceNoteRepo`: the role is checked before a write, a
+//! note's text is written through the live document hub
+//! ([`super::notes_space::write_text`]) with a revision, and a note open in
+//! an editor reads as its live text.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,13 +36,15 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, QueryBuilder};
 
 use super::knowledge::embedding_on;
 use super::notes::{
-    OWNER, PERSONAL, PERSONAL_SLUG, ROW_JSON, body_object, by_slug, day_exists, day_shape, opt_str,
-    personal, rows, utf16_len,
+    Area, OWNER, PERSONAL, PERSONAL_SLUG, ROW_JSON, area_or_reply, body_object, by_slug,
+    by_slug_in, day_exists, day_shape, opt_str, personal, rows, utf16_len,
 };
+use super::notes_space::{self, Space};
 use super::notifications::query_map;
 use super::tasks::note_lines;
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
+use octipus_collab::hub::{Origin, RevisionKind};
 
 /// A to-do marker's prefix (src/shared/note-todos.ts).
 pub(crate) const MARKER: &str = "^todo-";
@@ -232,11 +240,21 @@ pub(crate) async fn note_by_id(
     s: Scope<'_>,
     id: &str,
 ) -> Result<Option<Value>, Failure> {
+    note_in(db, PERSONAL, (s.user, s.ws), id).await
+}
+
+/// [`note_by_id`] under `rule` ([`Area::rule`]).
+pub(crate) async fn note_in(
+    db: &PgPool,
+    rule: &str,
+    (user, ws): (&str, Option<&str>),
+    id: &str,
+) -> Result<Option<Value>, Failure> {
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ROW_JSON} FROM notes n WHERE n.id = $3::uuid AND {PERSONAL} LIMIT 1"
+        "SELECT {ROW_JSON} FROM notes n WHERE n.id = $3::uuid AND {rule} LIMIT 1"
     )))
-    .bind(s.user)
-    .bind(s.ws)
+    .bind(user)
+    .bind(ws)
     .bind(id)
     .fetch_optional(db)
     .await?;
@@ -249,14 +267,24 @@ pub(crate) async fn notes_by_ids(
     s: Scope<'_>,
     ids: &[String],
 ) -> Result<Vec<Value>, Failure> {
+    notes_in(db, PERSONAL, (s.user, s.ws), ids).await
+}
+
+/// [`notes_by_ids`] under `rule`.
+async fn notes_in(
+    db: &PgPool,
+    rule: &str,
+    (user, ws): (&str, Option<&str>),
+    ids: &[String],
+) -> Result<Vec<Value>, Failure> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ROW_JSON} FROM notes n WHERE {PERSONAL} AND n.id = ANY($3::uuid[])"
+        "SELECT {ROW_JSON} FROM notes n WHERE {rule} AND n.id = ANY($3::uuid[])"
     )))
-    .bind(s.user)
-    .bind(s.ws)
+    .bind(user)
+    .bind(ws)
     .bind(ids)
     .fetch_all(db)
     .await?;
@@ -269,16 +297,26 @@ pub(crate) async fn resolve_slug(
     s: Scope<'_>,
     slug: &str,
 ) -> Result<Option<Value>, Failure> {
-    if let Some(note) = by_slug(db, s.user, s.ws, slug).await? {
+    resolve_slug_in(db, PERSONAL_SLUG, (s.user, s.ws), slug).await
+}
+
+/// [`resolve_slug`] under `rule` ([`Area::slug_rule`]).
+async fn resolve_slug_in(
+    db: &PgPool,
+    rule: &str,
+    (user, ws): (&str, Option<&str>),
+    slug: &str,
+) -> Result<Option<Value>, Failure> {
+    if let Some(note) = by_slug_in(db, rule, (user, ws), slug).await? {
         return Ok(Some(note));
     }
     let text: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ROW_JSON} FROM notes n WHERE {PERSONAL_SLUG} AND n.archived_at IS NULL
+        "SELECT {ROW_JSON} FROM notes n WHERE {rule} AND n.archived_at IS NULL
            AND (n.frontmatter -> 'movedFrom') @> $3::jsonb
          ORDER BY n.workspace_id IS NULL, n.created_at, n.id LIMIT 1"
     )))
-    .bind(s.user)
-    .bind(s.ws)
+    .bind(user)
+    .bind(ws)
     .bind(json!([slug]).to_string())
     .fetch_optional(db)
     .await?;
@@ -292,12 +330,23 @@ async fn release_moved_from(
     slug: &str,
     keep: &str,
 ) -> Result<(), Failure> {
+    release_moved_from_in(db, PERSONAL, (s.user, s.ws), slug, keep).await
+}
+
+/// [`release_moved_from`] under `rule`.
+async fn release_moved_from_in(
+    db: &PgPool,
+    rule: &str,
+    (user, ws): (&str, Option<&str>),
+    slug: &str,
+    keep: &str,
+) -> Result<(), Failure> {
     sqlx::query(AssertSqlSafe(format!(
         "UPDATE notes n SET frontmatter = jsonb_set(n.frontmatter, '{{movedFrom}}'::text[], (n.frontmatter -> 'movedFrom') - $3::text)
-         WHERE {PERSONAL} AND (n.frontmatter -> 'movedFrom') @> $4::jsonb AND n.id <> $5::uuid"
+         WHERE {rule} AND (n.frontmatter -> 'movedFrom') @> $4::jsonb AND n.id <> $5::uuid"
     )))
-    .bind(s.user)
-    .bind(s.ws)
+    .bind(user)
+    .bind(ws)
     .bind(slug)
     .bind(json!([slug]).to_string())
     .bind(keep)
@@ -444,7 +493,7 @@ async fn resolve_to(
 
 /// `relink` (step 2 of `save`): the note's edges, the ghosts waiting for its
 /// slug, and its outgoing links to notes that exist. The similarity guess
-/// for the rest needs an embedding model: none here ([`to_node`]).
+/// for the rest (`resolveGhostRefs`) is not made here.
 async fn relink(
     db: &PgPool,
     s: Scope<'_>,
@@ -1299,10 +1348,35 @@ pub(crate) async fn save_route(
         Some(Value::Object(m)) => Some(m.clone()),
         Some(_) => return Err(invalid()),
     };
-    opt_sha(&b, "baseSha256")?;
+    let base_sha = opt_sha(&b, "baseSha256")?;
     let if_sha = opt_sha(&b, "ifSha256")?;
     let create_only = opt_bool(&b, "createOnly")?.unwrap_or(false);
-    let s = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    if let Some(space) = &area.space {
+        let input = SaveInput {
+            id: id.filter(|v| !v.is_empty()),
+            slug: slug.filter(|v| !v.is_empty()),
+            title,
+            body,
+            note_kind,
+            tags,
+            frontmatter,
+            create_only,
+            defer_index: true,
+            ..SaveInput::default()
+        };
+        return Ok(
+            match save_space(&state, space, input, (base_sha, None)).await? {
+                SpaceSaved::Note(v) => Reply::ok(v),
+                SpaceSaved::Exists { id, slug } => exists(&id, &slug),
+                SpaceSaved::Reply(r) => r,
+            },
+        );
+    }
+    let s = Scope {
+        user: &area.user,
+        ws: area.ws.as_deref(),
+    };
     let saved = save_with(
         state.db()?,
         s,
@@ -1336,9 +1410,9 @@ pub(crate) async fn save_route(
             StatusCode::CONFLICT,
             json!({ "error": "A note with this slug already exists" }),
         ),
-        // Not asked for here: marked bodies went to Node ([`to_node`]).
+        // `refuse_markers` is the agent tool's; the route never asks for it.
         Err(Refused::Markers) => return Err(Failure::internal("to-do markers")),
-        // Node rethrows `ToolPolicyRefusalError` (500); template bodies went to Node.
+        // Node rethrows `ToolPolicyRefusalError`: 500 `Internal server error`.
         Err(Refused::Credentials) => return Err(Failure::internal("credential templates")),
     })
 }
@@ -1355,11 +1429,18 @@ pub(crate) async fn capture(
         return Err(invalid());
     };
     let date = opt_str(&b, "date")?;
-    let s = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let s = Scope {
+        user: &area.user,
+        ws: area.ws.as_deref(),
+    };
     let db = state.db()?;
     let Some(day) = normalize_day(date) else {
         return Ok(invalid_date(date.unwrap_or_default()));
     };
+    if let Some(space) = &area.space {
+        return capture_space(&state, space, &day, line).await;
+    }
     match capture_line(db, s, &day, line, false).await? {
         Captured::Note(note) => Ok(Reply::ok(json!({
             "id": text(&note, "id"),
@@ -1441,10 +1522,17 @@ pub(crate) async fn daily_post(
     };
     let restore = opt_bool(&b, "restore")?.unwrap_or(false);
     let fresh = opt_bool(&b, "fresh")?.unwrap_or(false);
-    let s = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let s = Scope {
+        user: &area.user,
+        ws: area.ws.as_deref(),
+    };
     let db = state.db()?;
     if !day_exists(day) {
         return Ok(invalid_date(day));
+    }
+    if let Some(space) = &area.space {
+        return daily_post_space(&state, space, day, (restore, fresh)).await;
     }
     let slug = format!("daily/{day}");
     let found = by_slug(db, s.user, s.ws, &slug).await?;
@@ -1533,7 +1621,6 @@ pub(crate) async fn remove(
     let hard = query_map(raw.as_deref())
         .get("hard")
         .is_some_and(|h| h == "true");
-    // Here only when this front's hub owns space notes (`notes::node_scope`).
     if super::notes_space::in_space(&principal) {
         return super::notes_space::remove(&state, &principal, &id, hard).await;
     }
@@ -1590,7 +1677,14 @@ pub(crate) async fn restore(
     Extension(principal): Extension<Principal>,
     Path(id): Path<String>,
 ) -> Result<Reply, Failure> {
-    let s = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    if let Some(space) = &area.space {
+        return restore_space(&state, space, &id).await;
+    }
+    let s = Scope {
+        user: &area.user,
+        ws: area.ws.as_deref(),
+    };
     let db = state.db()?;
     let ok = match note_by_id(db, s, &id).await? {
         None => false,
@@ -1618,17 +1712,18 @@ pub(crate) async fn move_note(
     if !(1..=300).contains(&utf16_len(input)) {
         return Err(invalid());
     }
-    let s = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    if let Some(space) = &area.space {
+        return move_space(&state, space, &id, input).await;
+    }
+    let s = Scope {
+        user: &area.user,
+        ws: area.ws.as_deref(),
+    };
     let db = state.db()?;
     let slug = slugify(input);
     if slug.is_empty() {
-        return Ok(Reply::status(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": format!("Not a usable note slug: {}", Value::String(input.clone())),
-                "code": "invalid_slug",
-            }),
-        ));
+        return Ok(invalid_slug(input));
     }
     let Some(note) = note_by_id(db, s, &id).await? else {
         return Ok(not_found());
@@ -1734,18 +1829,39 @@ pub(crate) async fn one(
     Extension(principal): Extension<Principal>,
     Path(id): Path<String>,
 ) -> Result<Reply, Failure> {
-    let s = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let s = Scope {
+        user: &area.user,
+        ws: area.ws.as_deref(),
+    };
     let db = state.db()?;
-    // Ticks the note's lines are owed by their to-dos are made first.
-    note_lines::heal(db, s, &id).await;
-    let Some(note) = note_by_id(db, s, &id).await? else {
+    let rule = area.rule();
+    // Ticks the note's lines are owed by their to-dos are made first, by a
+    // reader who may write.
+    match &area.space {
+        None => note_lines::heal(db, s, &id).await,
+        Some(space) if space.may_write() => {
+            if let Some(lines) = notes_space::lines_of(&state, space).await {
+                note_lines::heal_space(db, &lines, &id).await;
+            }
+        }
+        Some(_) => {}
+    }
+    let Some(mut note) = note_in(db, &rule, (s.user, s.ws), &id).await? else {
         return Ok(not_found());
     };
+    // A space note open in an editor reads as its live text (§7.3).
+    if area.space.is_some() {
+        notes_space::with_live(&state, &mut note).await;
+    }
     let nid = text(&note, "id");
+    let link_rule = area.space.as_ref().map_or_else(
+        || format!("{K_PERSONAL} AND (k.workspace_id = $2::uuid OR k.workspace_id IS NULL)"),
+        Space::link_rule,
+    );
     let edges = |side: &str| {
         AssertSqlSafe(format!(
-            "SELECT {EDGE_COLUMNS} FROM knowledge_links k WHERE {K_PERSONAL} AND {side}
-               AND (k.workspace_id = $2::uuid OR k.workspace_id IS NULL)"
+            "SELECT {EDGE_COLUMNS} FROM knowledge_links k WHERE {link_rule} AND {side}"
         ))
     };
     let backlinks: Vec<EdgeRow> =
@@ -1785,7 +1901,7 @@ pub(crate) async fn one(
             ids.push(to.clone());
         }
     }
-    let titles: HashMap<String, (Value, Value)> = notes_by_ids(db, s, &ids)
+    let titles: HashMap<String, (Value, Value)> = notes_in(db, &rule, (s.user, s.ws), &ids)
         .await?
         .into_iter()
         .map(|n| {
@@ -1830,7 +1946,12 @@ pub(crate) async fn one(
         })
         .collect();
     let admin = principal.user.as_ref().is_some_and(|u| u.is_admin);
-    let linked = linked_tasks(db, admin, s, nid).await?;
+    let linked = if area.space.is_some() {
+        let rows = super::tasks::space::space_task_rule(&state, &principal).await?;
+        linked_tasks_in(db, &rows, s, nid, false).await?
+    } else {
+        linked_tasks(db, admin, s, nid).await?
+    };
     let Value::Object(mut out) = note else {
         return Err(Failure::internal("note row is not an object"));
     };
@@ -1848,6 +1969,21 @@ pub(crate) async fn linked_tasks(
     s: Scope<'_>,
     note: &str,
 ) -> Result<Vec<Value>, Failure> {
+    let personal = "($4 OR t.user_id = $1::uuid)
+           AND ($2::uuid IS NULL OR t.workspace_id = $2::uuid OR t.workspace_id IS NULL)
+           AND (t.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = t.workspace_id AND pw.kind = 'personal'))";
+    linked_tasks_in(db, personal, s, note, admin).await
+}
+
+/// [`linked_tasks`] reaching the to-dos `rule` (over `t`, `$1` user, `$2`
+/// workspace, `$4` admin) reaches: a space's `TaskRepo.findByIds`.
+async fn linked_tasks_in(
+    db: &PgPool,
+    rule: &str,
+    s: Scope<'_>,
+    note: &str,
+    admin: bool,
+) -> Result<Vec<Value>, Failure> {
     let mut links: Vec<(String, Option<String>, i64)> = sqlx::query_as(
         "SELECT task_id::text, anchor, (extract(epoch FROM date_trunc('milliseconds', created_at)) * 1000)::bigint
          FROM task_note_links WHERE note_id = $1::uuid",
@@ -1860,15 +1996,13 @@ pub(crate) async fn linked_tasks(
     }
     links.sort_by_key(|l| l.2);
     let ids: Vec<&str> = links.iter().map(|l| l.0.as_str()).collect();
-    let tasks: Vec<(String, String)> = sqlx::query_as(
+    let tasks: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT t.id::text, json_build_object('id', t.id, 'title', t.title, 'status', t.status,
            'dueAt', to_char(t.due_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
            'completedAt', to_char(t.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
            'repeating', t.repeat IS NOT NULL AND t.repeat <> 'null'::jsonb)::text
-         FROM tasks t WHERE t.id = ANY($3::uuid[]) AND ($4 OR t.user_id = $1::uuid)
-           AND ($2::uuid IS NULL OR t.workspace_id = $2::uuid OR t.workspace_id IS NULL)
-           AND (t.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = t.workspace_id AND pw.kind = 'personal'))",
-    )
+         FROM tasks t WHERE t.id = ANY($3::uuid[]) AND {rule}"
+    )))
     .bind(s.user)
     .bind(s.ws)
     .bind(&ids)
@@ -1897,17 +2031,671 @@ pub(crate) async fn suggestions(
     Extension(principal): Extension<Principal>,
     Path(id): Path<String>,
 ) -> Result<Reply, Failure> {
-    let s = scope_or_reply!(principal);
+    let area = area_or_reply!(state, principal);
+    let s = Scope {
+        user: &area.user,
+        ws: area.ws.as_deref(),
+    };
     let db = state.db()?;
-    let Some(note) = note_by_id(db, s, &id).await? else {
+    let Some(note) = note_in(db, &area.rule(), (s.user, s.ws), &id).await? else {
         return Ok(not_found());
     };
-    let suggestions = if embedding_on(db).await? {
-        crate::note_embed::suggest(db, s, &note, 5).await?
-    } else {
+    let suggestions = if !embedding_on(db).await? {
         vec![]
+    } else if let Some(space) = &area.space {
+        suggest_space(db, space, &note, 5).await?
+    } else {
+        crate::note_embed::suggest(db, s, &note, 5).await?
     };
     Ok(Reply::ok(json!({ "suggestions": suggestions })))
+}
+
+// ── the space side ───────────────────────────────────────────────────────
+
+/// What [`save_space`] did.
+pub(crate) enum SpaceSaved {
+    /// `SaveNoteResult` as the route answers it (`note` the saved note).
+    Note(Value),
+    /// `NoteExistsError` (create-only).
+    Exists { id: String, slug: String },
+    /// A refusal the route answers as it is (`SpaceError`, `liveWriteError`, 404, 409).
+    Reply(Reply),
+}
+
+/// The member's own write (`origin: { kind: 'external', userId }`).
+fn member_origin(s: &Space) -> Origin {
+    Origin {
+        user_id: s.user.clone(),
+        kind: RevisionKind::External,
+        on_behalf_of_user_id: None,
+        restored_from: None,
+    }
+}
+
+fn at(s: &Space) -> (&str, Option<&str>) {
+    (s.user.as_str(), Some(s.ws.as_str()))
+}
+
+/// `NoteService.save` in a space: the role checked, the body's line
+/// endings normalized and its size bounded, a body write to an existing note
+/// merged through the hub from the writer's base (`baseSha256`, or the
+/// `baseBody` it read), a new note created with its first revision; then
+/// the edges in the space's link scope and a deferred re-index.
+// One pipeline, kept in Node's order.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn save_space(
+    state: &AppState,
+    s: &Space,
+    input: SaveInput<'_>,
+    (base_sha, base_body): (Option<&str>, Option<&str>),
+) -> Result<SpaceSaved, Failure> {
+    let db = state.db()?;
+    let hit = |t: &str| carries_template(&Value::String(t.to_owned()));
+    if hit(input.title)
+        || input.body.is_some_and(hit)
+        || input.tags.iter().any(|t| hit(t))
+        || input
+            .frontmatter
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|(k, v)| hit(k) || carries_template(v)))
+    {
+        return Err(Failure::internal("credential templates"));
+    }
+    let frontmatter = input.frontmatter.map(|mut m| {
+        m.remove("movedFrom");
+        m
+    });
+    if let Some(refused) = s.refused("write") {
+        return Ok(SpaceSaved::Reply(refused));
+    }
+    let max = notes_space::note_max_bytes(state).await?;
+    let mut body = input
+        .body
+        .unwrap_or_default()
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    if body.len() > max {
+        return Ok(SpaceSaved::Reply(notes_space::too_large(body.len(), max)));
+    }
+    let desired = match (input.slug, input.id) {
+        (Some(slug), _) => Some(slugify(slug)),
+        (None, Some(_)) => None,
+        (None, None) => Some(slugify(input.title)),
+    };
+    let rule = s.rule();
+    let existing = if let Some(id) = input.id {
+        match note_in(db, &rule, at(s), id).await? {
+            Some(note) => Some(note),
+            None => return Ok(SpaceSaved::Reply(not_found())),
+        }
+    } else if let Some(slug) = desired.as_deref().filter(|d| !d.is_empty()) {
+        by_slug_in(db, &rule, at(s), slug).await?
+    } else {
+        None
+    };
+    if let Some(e) = existing.as_ref().filter(|_| input.create_only) {
+        return Ok(SpaceSaved::Exists {
+            id: text(e, "id").to_owned(),
+            slug: text(e, "slug").to_owned(),
+        });
+    }
+    if input.body.is_some() && body.contains(MARKER) {
+        let known = match &existing {
+            Some(e) => note_lines::anchors_of(db, text(e, "id")).await?,
+            None => HashSet::new(),
+        };
+        body = note_lines::normalize_markers(&body, &known);
+    }
+    let (mut merged, mut changed) = (false, false);
+    if let Some(e) = &existing {
+        if input.body.is_none() {
+            // A metadata-only save: the stored text stays.
+            body = text(e, "body").to_owned();
+        } else {
+            // No base: the text cannot be told apart from a revert of what
+            // others wrote since its read.
+            let Some(base) = base_sha
+                .map(str::to_owned)
+                .or_else(|| base_body.map(sha256_hex))
+            else {
+                return Ok(SpaceSaved::Reply(notes_space::base_required(text(
+                    e,
+                    "bodySha256",
+                ))));
+            };
+            let id = text(e, "id");
+            let origin = member_origin(s);
+            match notes_space::write_text(state, s, id, (&base, base_body), &body, &origin).await? {
+                Ok(w) => (merged, changed) = (w.merged, w.changed),
+                Err(reply) => return Ok(SpaceSaved::Reply(reply)),
+            }
+            // `write.note.body`: the text as written (the live one when open).
+            let mut now = note_in(db, &rule, at(s), id)
+                .await?
+                .ok_or_else(|| Failure::internal(format!("Note {id} vanished during update")))?;
+            notes_space::with_live(state, &mut now).await;
+            body = text(&now, "body").to_owned();
+        }
+    }
+    let p = patterns()?;
+    let (links, parsed_tags) = parse_links(p, strip_frontmatter(p, &body));
+    let mut tags: Vec<String> = vec![];
+    for tag in input.tags.into_iter().chain(parsed_tags) {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    let (note, created) = if let Some(e) = existing {
+        let id = text(&e, "id");
+        let kind = input.note_kind.unwrap_or(text(&e, "noteKind"));
+        let frontmatter = frontmatter.map(|mut m| {
+            let moved = moved_from(&e);
+            if !moved.is_empty() {
+                m.insert("movedFrom".into(), json!(moved));
+            }
+            Value::Object(m).to_string()
+        });
+        // The body was written above, under the note's lock.
+        let updated: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "UPDATE notes n SET title = $3, frontmatter = coalesce($4::jsonb, n.frontmatter),
+               tags = $5::text[], note_kind = $6, note_date = coalesce($7::date, n.note_date),
+               updated_at = date_trunc('milliseconds', clock_timestamp())
+             WHERE n.id = $8::uuid AND {rule} RETURNING {ROW_JSON}"
+        )))
+        .bind(&s.user)
+        .bind(&s.ws)
+        .bind(input.title)
+        .bind(frontmatter)
+        .bind(&tags)
+        .bind(kind)
+        .bind(input.note_date)
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+        let Some(updated) = updated else {
+            return Err(Failure::internal(format!(
+                "Note {id} vanished during update"
+            )));
+        };
+        let mut note = rows(&[updated])?.pop().unwrap_or(Value::Null);
+        if !changed && purpose(text(&e, "noteKind")) == purpose(text(&note, "noteKind")) {
+            let indexed = js_trim(&body).is_empty() || {
+                let n: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM embeddings e WHERE e.purpose = $1 AND e.source_id = $2
+                       AND e.workspace_id = $3::uuid",
+                )
+                .bind(purpose(text(&note, "noteKind")))
+                .bind(format!("note:{id}"))
+                .bind(&s.ws)
+                .fetch_one(db)
+                .await?;
+                n > 0
+            };
+            notes_space::with_live(state, &mut note).await;
+            return Ok(SpaceSaved::Note(json!({
+                "note": note,
+                "created": false,
+                "indexed": indexed,
+                "links": { "added": 0, "removed": 0 },
+                "merged": merged,
+            })));
+        }
+        (note, false)
+    } else {
+        let sha = sha256_hex(&body);
+        let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter,
+               tags, note_kind, note_date, created_by_agent_id)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11)
+             RETURNING {ROW_JSON}"
+        )))
+        .bind(&s.user)
+        .bind(&s.ws)
+        .bind(desired.unwrap_or_else(|| slugify(input.title)))
+        .bind(input.title)
+        .bind(&body)
+        .bind(&sha)
+        .bind(Value::Object(frontmatter.unwrap_or_default()).to_string())
+        .bind(&tags)
+        .bind(input.note_kind.unwrap_or("note"))
+        .bind(input.note_date)
+        .bind(input.created_by_agent_id)
+        .fetch_one(db)
+        .await;
+        let note = match inserted {
+            Ok(row) => rows(&[row])?.pop().unwrap_or(Value::Null),
+            Err(err) if is_unique_violation(&err) => {
+                return Ok(SpaceSaved::Reply(Reply::status(
+                    StatusCode::CONFLICT,
+                    json!({ "error": "A note with this slug already exists" }),
+                )));
+            }
+            Err(err) => return Err(err.into()),
+        };
+        sqlx::query(
+            "INSERT INTO note_revisions (note_id, workspace_id, body, body_sha256, authors, origin)
+             VALUES ($1::uuid, $2::uuid, $3, $4, ARRAY[$5::uuid], 'external')",
+        )
+        .bind(text(&note, "id"))
+        .bind(&s.ws)
+        .bind(&body)
+        .bind(&sha)
+        .bind(&s.user)
+        .execute(db)
+        .await?;
+        (note, true)
+    };
+    // `relink` in the space's link scope.
+    let counts = sync_wikilinks(db, &note, &links, &tags, input.created_by_agent_id).await?;
+    let (id, slug) = (text(&note, "id").to_owned(), text(&note, "slug").to_owned());
+    resolve_to(db, (K_SPACE, &s.ws), &slug, &id).await?;
+    let mut refs: Vec<&str> = vec![];
+    for link in &links {
+        if !refs.contains(&link.r#ref.as_str()) && link.r#ref != slug {
+            refs.push(&link.r#ref);
+        }
+    }
+    for r in refs {
+        if let Some(target) = resolve_slug_in(db, &rule, at(s), r).await? {
+            resolve_to(db, (K_SPACE, &s.ws), r, text(&target, "id")).await?;
+        }
+    }
+    schedule_reindex(db, &note);
+    let mut note = note;
+    notes_space::with_live(state, &mut note).await;
+    Ok(SpaceSaved::Note(json!({
+        "note": note,
+        "created": created,
+        "indexed": false,
+        "indexQueued": true,
+        "links": { "added": counts.0, "removed": counts.1 },
+        "merged": merged,
+    })))
+}
+
+fn id_slug(note: &Value) -> Reply {
+    Reply::ok(json!({ "id": text(note, "id"), "slug": text(note, "slug") }))
+}
+
+/// `getOrCreateDaily` in a space: the day's note, else one made from the
+/// template (create-only: a note written meanwhile is kept).
+async fn daily_in_space(
+    state: &AppState,
+    s: &Space,
+    day: &str,
+) -> Result<Result<Value, Reply>, Failure> {
+    let db = state.db()?;
+    let slug = format!("daily/{day}");
+    if let Some(note) = by_slug_in(db, &s.rule(), at(s), &slug).await? {
+        return Ok(Ok(note));
+    }
+    let template = daily_template(day);
+    let input = SaveInput {
+        slug: Some(&slug),
+        title: day,
+        body: Some(&template),
+        note_kind: Some("daily"),
+        note_date: Some(day),
+        create_only: true,
+        ..SaveInput::default()
+    };
+    match save_space(state, s, input, (None, None)).await? {
+        SpaceSaved::Note(v) => Ok(Ok(v["note"].clone())),
+        SpaceSaved::Exists { id, .. } => note_in(db, &s.rule(), at(s), &id)
+            .await?
+            .map(Ok)
+            .ok_or_else(|| {
+                Failure::internal(format!("Daily note {slug} vanished while opening it"))
+            }),
+        SpaceSaved::Reply(r) => Ok(Err(r)),
+    }
+}
+
+/// `NoteService.capture` in a space: a day without a note gets one with the
+/// line in it; an open daily note takes the line at the end of its live
+/// text; a closed one is saved from the text just read.
+async fn capture_space(
+    state: &AppState,
+    s: &Space,
+    day: &str,
+    line: &str,
+) -> Result<Reply, Failure> {
+    if let Some(refused) = s.refused("write") {
+        return Ok(refused);
+    }
+    let db = state.db()?;
+    let rule = s.rule();
+    let time = chrono::Utc::now().format("%H:%M").to_string();
+    let slug = format!("daily/{day}");
+    let mut found = by_slug_in(db, &rule, at(s), &slug).await?;
+    if let Some(f) = found.as_ref().filter(|f| !f["archivedAt"].is_null()) {
+        return Ok(archived(text(f, "id"), &slug));
+    }
+    if found.is_none() {
+        let template = daily_template(day);
+        let body = format!(
+            "{}\n- {time} {line}\n",
+            template.trim_end_matches(super::notes::js_ws)
+        );
+        let input = SaveInput {
+            slug: Some(&slug),
+            title: day,
+            body: Some(&body),
+            note_kind: Some("daily"),
+            note_date: Some(day),
+            create_only: true,
+            ..SaveInput::default()
+        };
+        match save_space(state, s, input, (None, None)).await? {
+            SpaceSaved::Note(v) => return Ok(id_slug(&v["note"])),
+            SpaceSaved::Reply(r) => return Ok(r),
+            // Someone created the day's note meanwhile: the line goes into it.
+            SpaceSaved::Exists { id, .. } => {
+                found = note_in(db, &rule, at(s), &id).await?;
+                if found.is_none() {
+                    return Err(Failure::internal(format!(
+                        "Daily note {slug} vanished while capturing"
+                    )));
+                }
+            }
+        }
+    }
+    let Some(mut daily) = found else {
+        return Err(Failure::internal(format!(
+            "Daily note {slug} vanished while capturing"
+        )));
+    };
+    let id = text(&daily, "id").to_owned();
+    // An open daily note: appended at the end of the live text.
+    match notes_space::append_open(state, &id, &format!("- {time} {line}\n"), &member_origin(s))
+        .await?
+    {
+        Err(reply) => return Ok(reply),
+        Ok(Some(_)) => return Ok(id_slug(&daily)),
+        Ok(None) => {}
+    }
+    notes_space::with_live(state, &mut daily).await;
+    if !daily["archivedAt"].is_null() {
+        return Ok(archived(&id, text(&daily, "slug")));
+    }
+    let read = text(&daily, "body").to_owned();
+    let body = format!(
+        "{}\n- {time} {line}\n",
+        read.trim_end_matches(super::notes::js_ws)
+    );
+    let input = SaveInput {
+        id: Some(&id),
+        title: text(&daily, "title"),
+        body: Some(&body),
+        note_kind: Some("daily"),
+        note_date: Some(day),
+        ..SaveInput::default()
+    };
+    let base = text(&daily, "bodySha256").to_owned();
+    match save_space(state, s, input, (Some(&base), Some(&read))).await? {
+        SpaceSaved::Note(v) => Ok(id_slug(&v["note"])),
+        SpaceSaved::Reply(r) => Ok(r),
+        SpaceSaved::Exists { .. } => Err(Failure::internal("capture saved as create-only")),
+    }
+}
+
+/// `POST /api/notes/daily` in a space.
+async fn daily_post_space(
+    state: &AppState,
+    s: &Space,
+    day: &str,
+    (restore, fresh): (bool, bool),
+) -> Result<Reply, Failure> {
+    let db = state.db()?;
+    let rule = s.rule();
+    let slug = format!("daily/{day}");
+    if let Some(note) = by_slug_in(db, &rule, at(s), &slug)
+        .await?
+        .filter(|n| !n["archivedAt"].is_null())
+    {
+        let id = text(&note, "id");
+        if restore {
+            if let Some(refused) = s.refused("write") {
+                return Ok(refused);
+            }
+            unarchive_in(db, &rule, at(s), id).await?;
+            let mut now = note_in(db, &rule, at(s), id)
+                .await?
+                .unwrap_or_else(|| note.clone());
+            notes_space::with_live(state, &mut now).await;
+            return Ok(Reply::ok(json!({ "note": now, "restored": true })));
+        }
+        if fresh {
+            if let Some(refused) = s.refused("write") {
+                return Ok(refused);
+            }
+            let aside = format!(
+                "{slug}-archived-{}",
+                base36(chrono::Utc::now().timestamp_millis())
+            );
+            let moved = sqlx::query(AssertSqlSafe(format!(
+                "UPDATE notes n SET slug = $4, updated_at = date_trunc('milliseconds', clock_timestamp())
+                 WHERE n.id = $3::uuid AND {rule}"
+            )))
+            .bind(&s.user)
+            .bind(&s.ws)
+            .bind(id)
+            .bind(&aside)
+            .execute(db)
+            .await?;
+            if moved.rows_affected() == 0 {
+                return Err(Failure::internal(format!(
+                    "Daily note {id} vanished while starting a fresh one"
+                )));
+            }
+            return Ok(match daily_in_space(state, s, day).await? {
+                Ok(note) => Reply::ok(json!({ "note": note, "fresh": true })),
+                Err(reply) => reply,
+            });
+        }
+        return Ok(Reply::status(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "The day's note is archived: restore it, or start a fresh one",
+                "code": "archived",
+                "id": id,
+            }),
+        ));
+    }
+    Ok(match daily_in_space(state, s, day).await? {
+        Ok(note) => Reply::ok(json!({ "note": note })),
+        Err(reply) => reply,
+    })
+}
+
+/// `SpaceNoteRepo.unarchive` under `rule`.
+async fn unarchive_in(
+    db: &PgPool,
+    rule: &str,
+    (user, ws): (&str, Option<&str>),
+    id: &str,
+) -> Result<bool, Failure> {
+    let done = sqlx::query(AssertSqlSafe(format!(
+        "UPDATE notes n SET archived_at = NULL, updated_at = date_trunc('milliseconds', clock_timestamp()),
+           frontmatter = CASE WHEN n.note_kind = 'lesson' THEN n.frontmatter - 'archivedBy' - 'mergedInto' ELSE n.frontmatter END
+         WHERE n.id = $3::uuid AND {rule} AND n.archived_at IS NOT NULL"
+    )))
+    .bind(user)
+    .bind(ws)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// `NoteService.restore` in a space.
+async fn restore_space(state: &AppState, s: &Space, id: &str) -> Result<Reply, Failure> {
+    if let Some(refused) = s.refused("write") {
+        return Ok(refused);
+    }
+    let db = state.db()?;
+    let rule = s.rule();
+    let ok = match note_in(db, &rule, at(s), id).await? {
+        None => false,
+        Some(note) if note["archivedAt"].is_null() => true,
+        Some(_) => unarchive_in(db, &rule, at(s), id).await?,
+    };
+    if !ok {
+        return Ok(not_found());
+    }
+    Ok(Reply::ok(json!({ "restored": true })))
+}
+
+/// `NoteService.move` in a space.
+async fn move_space(state: &AppState, s: &Space, id: &str, input: &str) -> Result<Reply, Failure> {
+    if let Some(refused) = s.refused("write") {
+        return Ok(refused);
+    }
+    let db = state.db()?;
+    let rule = s.rule();
+    let slug = slugify(input);
+    if slug.is_empty() {
+        return Ok(invalid_slug(input));
+    }
+    let Some(mut note) = note_in(db, &rule, at(s), id).await? else {
+        return Ok(not_found());
+    };
+    let old = text(&note, "slug").to_owned();
+    if old == slug {
+        notes_space::with_live(state, &mut note).await;
+        return Ok(Reply::ok(json!({ "note": note })));
+    }
+    if let Some(taken) = by_slug_in(db, &rule, at(s), &slug).await?
+        && text(&taken, "id") != id
+    {
+        return Ok(exists(text(&taken, "id"), &slug));
+    }
+    let mut moved: Vec<String> = vec![];
+    for alias in moved_from(&note).into_iter().chain([old.clone()]) {
+        if alias != slug && !moved.contains(&alias) {
+            moved.push(alias);
+        }
+    }
+    let mut frontmatter = note["frontmatter"].as_object().cloned().unwrap_or_default();
+    frontmatter.insert("movedFrom".into(), json!(moved));
+    let updated: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "UPDATE notes n SET slug = $4, frontmatter = $5::jsonb,
+           updated_at = date_trunc('milliseconds', clock_timestamp())
+         WHERE n.id = $3::uuid AND {rule} RETURNING {ROW_JSON}"
+    )))
+    .bind(&s.user)
+    .bind(&s.ws)
+    .bind(id)
+    .bind(&slug)
+    .bind(Value::Object(frontmatter).to_string())
+    .fetch_optional(db)
+    .await;
+    let updated = match updated {
+        Ok(Some(row)) => row,
+        Ok(None) => return Err(Failure::internal(format!("Note {id} vanished during move"))),
+        Err(err) if is_unique_violation(&err) => {
+            return Ok(Reply::status(
+                StatusCode::CONFLICT,
+                json!({ "error": "A note with this slug already exists", "code": "exists" }),
+            ));
+        }
+        Err(err) => return Err(err.into()),
+    };
+    release_moved_from_in(db, &rule, at(s), &old, id).await?;
+    release_moved_from_in(db, &rule, at(s), &slug, id).await?;
+    resolve_to(db, (K_SPACE, &s.ws), &slug, id).await?;
+    let mut note = rows(&[updated])?.pop().unwrap_or(Value::Null);
+    notes_space::with_live(state, &mut note).await;
+    Ok(Reply::ok(json!({ "note": note })))
+}
+
+fn invalid_slug(input: &str) -> Reply {
+    Reply::status(
+        StatusCode::BAD_REQUEST,
+        json!({
+            "error": format!("Not a usable note slug: {}", Value::String(input.to_owned())),
+            "code": "invalid_slug",
+        }),
+    )
+}
+
+/// `suggestForNote` in a space: the space's knowledge (a guest's folders).
+async fn suggest_space(
+    db: &PgPool,
+    s: &Space,
+    note: &Value,
+    limit: usize,
+) -> Result<Vec<Value>, Failure> {
+    let id = text(note, "id");
+    let linked: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT k.to_id::text FROM knowledge_links k WHERE {}
+           AND k.from_type = 'note' AND k.from_id = $3::uuid AND k.to_id IS NOT NULL",
+        s.link_rule()
+    )))
+    .bind(&s.user)
+    .bind(&s.ws)
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let mut excluded: HashSet<String> = linked.into_iter().collect();
+    excluded.insert(id.to_owned());
+    let units: Vec<u16> = format!("{}\n{}", text(note, "title"), text(note, "body"))
+        .encode_utf16()
+        .take(2000)
+        .collect();
+    let query = String::from_utf16_lossy(&units);
+    // ponytail: a guest's file chunks match no files root here (notes only,
+    // which their folders bound below); pass the space's files root if a
+    // guest's suggestions should name files.
+    let knowledge = octipus_rag::KnowledgeScope::Space {
+        workspace_id: s.ws.clone(),
+        guest: s
+            .folders
+            .clone()
+            .map(|folders| octipus_rag::GuestKnowledge {
+                folders,
+                files_root: String::new(),
+            }),
+    };
+    let limit_i = i64::try_from(limit.saturating_mul(4)).unwrap_or(i64::MAX);
+    let hits = match crate::note_embed::hybrid(db, &knowledge, &query, limit_i, 0.3, true).await {
+        Ok(hits) => hits,
+        Err(err) => {
+            tracing::warn!(%err, note_id = id, "Link suggestions unavailable (no embedding model?)");
+            return Ok(vec![]);
+        }
+    };
+    let note_of = |source: &str| {
+        source
+            .strip_prefix("note:")
+            .filter(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+            .map(str::to_owned)
+    };
+    let ids: Vec<String> = hits.iter().filter_map(|h| note_of(&h.source_id)).collect();
+    let visible: HashSet<String> = notes_in(db, &s.rule(), at(s), &ids)
+        .await?
+        .iter()
+        .map(|n| text(n, "id").to_owned())
+        .collect();
+    let mut out = vec![];
+    for hit in &hits {
+        let Some(nid) = note_of(&hit.source_id) else {
+            continue;
+        };
+        if !visible.contains(&nid) || !excluded.insert(nid.clone()) {
+            continue;
+        }
+        let mut item = json!({ "type": "note", "id": nid });
+        if let Some(title) = hit.metadata.get("title").filter(|t| !t.is_null()) {
+            item["title"] = title.clone();
+        }
+        item["similarity"] = json!(crate::note_embed::round3(hit.similarity));
+        out.push(item);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

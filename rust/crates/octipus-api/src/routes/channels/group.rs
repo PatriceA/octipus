@@ -105,7 +105,6 @@ pub(crate) enum Outcome {
 pub(crate) struct ContextQuery {
     pub(crate) channel: String,
     pub(crate) message: String,
-    #[expect(dead_code, reason = "Slack and Teams read thread history by it")]
     pub(crate) thread: Option<String>,
     pub(crate) reply_thread: String,
     pub(crate) label: Option<String>,
@@ -556,13 +555,6 @@ async fn take_of<D: GroupDeps + ?Sized>(
 }
 
 /// `handleGroupReaction`: a take-reaction takes that message on.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Slack and Teams reactions call this; Telegram has none"
-    )
-)]
 pub(crate) async fn handle_reaction<D: GroupDeps + ?Sized>(
     user: &str,
     chat: &str,
@@ -650,13 +642,6 @@ pub(crate) async fn handle_reaction<D: GroupDeps + ?Sized>(
 }
 
 /// `handleGroupFeedback`: a ✅ / ❌ on one of the bot's messages, recorded.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Slack and Teams reactions call this; Telegram has none"
-    )
-)]
 pub(crate) async fn handle_feedback<D: GroupDeps + ?Sized>(
     user: &str,
     chat: &str,
@@ -861,13 +846,15 @@ async fn dispatch_active(state: &AppState, kind: &str, d: &Dispatch) -> Result<b
             JOIN users owner ON owner.id = g.owner_user_id AND owner.is_active
             JOIN users member ON member.id = $5::uuid AND member.is_active
             WHERE g.id = $1::uuid AND g.channel_type = $2 AND g.channel_id = $3
-              AND g.owner_user_id = $4::uuid AND g.workspace_id IS NULL)",
+              AND g.owner_user_id = $4::uuid
+              AND g.workspace_id IS NOT DISTINCT FROM $6::uuid)",
     )
     .bind(&d.group.id)
     .bind(kind)
     .bind(&d.group.channel_id)
     .bind(&d.group.owner_user_id)
     .bind(&d.member.id)
+    .bind(&d.group.workspace_id)
     .fetch_one(db)
     .await
     .map_err(|error| error.to_string())
@@ -880,14 +867,14 @@ async fn public_reply(
 ) -> Result<Option<String>, String> {
     use octipus_agent::root_turn::TurnOutcome;
 
-    if d.group.workspace_id.is_some() {
-        return Err("The channel is bound to a workspace room".into());
-    }
     if !dispatch_active(state, channel.kind(), d).await? {
         return Ok(None);
     }
     if d.take.is_some() {
         return Ok(Some("Open Octipus to take this on as a task.".into()));
+    }
+    if d.group.workspace_id.is_some() {
+        return bridged_reply(state, d).await;
     }
     let host = state
         .agents
@@ -924,6 +911,91 @@ async fn public_reply(
             Ok((!reply.trim().is_empty()).then(|| without_mentions(&reply)))
         }
     }
+}
+
+/// How long a bridged turn's answer is waited for in the room.
+const BRIDGED_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_mins(15);
+
+/// `handleBridgedTurn` (group-bridge.ts): in a channel bound to a space the
+/// member's message is posted in the thread's room as them and queued as a
+/// room turn; the room's answer to it is relayed back to the thread.
+async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<String>, String> {
+    use crate::pipeline::auth::{Credential, Principal, User};
+    use axum::extract::{Path, State};
+
+    let db = state.db().map_err(|error| error.to_string())?;
+    // Their access is read again here (D5); the hint went out before dispatch.
+    let access = group_store::bridge_access(db, &d.group, &d.member.id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if access != group_store::Access::Ok {
+        tracing::info!(group_id = %d.group.id, user = %d.member.id, "Bridged turn refused: no access to the space");
+        return Ok(None);
+    }
+    let ws = d.group.workspace_id.clone().unwrap_or_default();
+    let title = utf16_prefix(&d.text, 60).replace('\n', " ");
+    let room =
+        group_store::resolve_bridged_room(db, &d.group, &d.thread, Some(title.trim())).await?;
+    let principal = Principal {
+        user: Some(User {
+            id: d.member.id.clone(),
+            username: d.member.username.clone(),
+            is_admin: d.member.is_admin,
+            scopes: Vec::new(),
+            credential: Credential::Session { user_agent: None },
+            actor_user_id: None,
+        }),
+        workspace: None,
+    };
+    let content = if d.text.is_empty() {
+        "(attachment)"
+    } else {
+        d.text.as_str()
+    };
+    let body = serde_json::json!({ "content": content, "addressed": true }).to_string();
+    let posted = crate::routes::rooms::post(
+        State(Arc::clone(state)),
+        axum::Extension(principal),
+        Path((ws, room.clone())),
+        axum::body::Bytes::from(body),
+    )
+    .await
+    .map_err(|f| format!("{f:?}"))?;
+    let posted = posted.body();
+    let Some(post_id) = posted.get("messageId").and_then(serde_json::Value::as_str) else {
+        let why = posted
+            .get("error")
+            .map_or_else(|| posted.to_string(), ToString::to_string);
+        tracing::info!(%why, group_id = %d.group.id, "Bridged turn refused by the space");
+        return Ok(None);
+    };
+    if let Some(why) = posted.get("notQueued") {
+        tracing::info!(%why, group_id = %d.group.id, "Bridged turn not queued");
+        return Ok(None);
+    }
+    // ponytail: the room's answer is polled for (1 s, up to 15 min) and
+    // relayed here; Node relays every room row as it is created
+    // (`relayRoomMessage`), web posts included — that needs a hook on room
+    // message inserts (rooms.rs / rooms_queue.rs).
+    let deadline = tokio::time::Instant::now() + BRIDGED_ANSWER_WAIT;
+    while tokio::time::Instant::now() < deadline {
+        let answer: Option<String> = sqlx::query_scalar(
+            "SELECT content FROM messages WHERE session_id = $1::uuid AND role = 'assistant'
+               AND metadata->>'replyTo' = $2 ORDER BY created_at LIMIT 1",
+        )
+        .bind(&room)
+        .bind(post_id)
+        .fetch_optional(db)
+        .await
+        .map_err(|error| error.to_string())?;
+        if let Some(text) = answer {
+            let reply = super::inbound::for_channel(&text);
+            return Ok((!reply.trim().is_empty()).then(|| without_mentions(&reply)));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    tracing::warn!(group_id = %d.group.id, room, "Bridged turn: no answer in the room before the wait ended");
+    Ok(None)
 }
 
 fn without_mentions(text: &str) -> String {

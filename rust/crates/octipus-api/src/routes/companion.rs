@@ -6,8 +6,8 @@
 //!
 //! Node's dispatcher and observation loop find queued actions and goal
 //! events by polling the tables (src/core/companion/dispatcher.ts,
-//! observation.ts), so rows written here reach them. What stays with Node
-//! ([`to_node`]): settings that enable Companion or name the supervisor model.
+//! observation.ts), so rows written here reach them. Bodies are read as
+//! Node's `parseBody` reads them ([`node_body`]).
 
 // One handler per repository method, kept in Node's order; `p`/`s`/`g`/`b`
 // follow the repository's own names (principal, scope, goal, body).
@@ -48,34 +48,6 @@ const LIVE_GOAL_STATES: [&str; 5] = ["queued", "active", "waiting", "needs_decis
 /// Whether the front buffers the body (`rest` follows `/api/companion`).
 pub(crate) fn reads_body(method: &Method, _rest: &str) -> bool {
     matches!(*method, Method::POST | Method::PUT | Method::PATCH)
-}
-
-/// Whether Node answers (see module docs); also a percent escape in the path
-/// and a body that is not plain JSON.
-pub(crate) fn to_node(method: &Method, rest: &str, headers: &HeaderMap, body: &[u8]) -> bool {
-    if rest.contains('%') {
-        return true;
-    }
-    if !reads_body(method, rest) {
-        return false;
-    }
-    let Some(json) = super::settings::json_body(headers, body) else {
-        return true;
-    };
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    let parts: Vec<&str> = rest.split('/').skip(1).collect();
-    match (method.as_str(), parts.as_slice()) {
-        ("PUT", ["settings"]) => {
-            let s = json.get("settings");
-            let named = s
-                .and_then(|s| s.get("modelName"))
-                .and_then(Value::as_str)
-                .is_some_and(|m| !js::trim(m).is_empty());
-            let enabled = s.and_then(|s| s.get("enabled")) == Some(&Value::Bool(true));
-            named || enabled
-        }
-        _ => false,
-    }
 }
 
 // ── errors ───────────────────────────────────────────────────────────────
@@ -191,10 +163,40 @@ fn check_id(id: &str) -> Result<(), Failure> {
     }
 }
 
-fn body(bytes: &Bytes) -> Result<Value, Failure> {
-    serde_json::from_slice(bytes)
-        .map(js::normalize)
-        .map_err(|_| invalid())
+/// The body as Node's `parseBody` gives it: `None` (`undefined`) when empty,
+/// form-encoded as an object of strings, JSON when the type names json or the
+/// text starts `{`/`[` and parses, else the text itself.
+// ponytail: a multipart body is read as text where Node builds an object of
+// its parts; port the form-data branch when a client sends one here.
+fn node_body(headers: &HeaderMap, bytes: &[u8]) -> Option<Value> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let ty = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(bytes);
+    if ty.contains("application/x-www-form-urlencoded") {
+        return Some(Value::Object(
+            url::form_urlencoded::parse(text.as_bytes())
+                .map(|(k, v)| (k.into_owned(), Value::String(v.into_owned())))
+                .collect(),
+        ));
+    }
+    if (ty.contains("json") || text.starts_with('{') || text.starts_with('['))
+        && let Ok(v) = serde_json::from_str(&text)
+    {
+        return Some(js::normalize(v));
+    }
+    Some(Value::String(text.into_owned()))
+}
+
+/// A `t.Object` body: anything but an object is the route schema's 422.
+fn object_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, Failure> {
+    node_body(headers, bytes)
+        .filter(Value::is_object)
+        .ok_or_else(invalid)
 }
 
 /// `t.Object({...})` member: present (also for `t.Unknown`), else 422.
@@ -804,20 +806,28 @@ pub(crate) async fn get_settings(
     )
 }
 
-/// `PUT /companion/settings` (`saveSettings` without a model: see module docs).
+/// `PUT /companion/settings` (`CompanionService.saveSettings`).
 pub(crate) async fn put_settings(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let b = body(&bytes)?;
+    let b = object_body(&headers, &bytes)?;
     let expected = revision(&b, "expectedRevision")?;
     let input = member(&b, "settings")?.clone();
     done(async {
         let s = scope(&p, true)?;
-        let data = settings_schema(Some(&input)).map_err(|i| zod(&i))?;
-        no_templates(&data)?;
+        let mut data = settings_schema(Some(&input)).map_err(|i| zod(&i))?;
         let db = state.db().map_err(|error| internal(&error.to_string()))?;
+        // `CompanionService.saveSettings`: a supervisor needs a model that can drive it.
+        if data.get("enabled") == Some(&Value::Bool(true))
+            || !js::trim(st(&data, "modelName")).is_empty()
+        {
+            let name = controller_model(db, &s.user, st(&data, "modelName")).await?;
+            data["modelName"] = name.into();
+        }
+        no_templates(&data)?;
         if !super::rooms::known_time_zone(db, st(&data, "timezone")).await? {
             return Err(fail("conflict", "Choose a valid timezone"));
         }
@@ -858,8 +868,23 @@ pub(crate) async fn put_settings(
             .get("supervisorSessionId")
             .cloned()
             .unwrap_or(Value::Null);
-        // A model name is Node's, so only the existing supervisor session can change.
-        if let Some(sid) = session_id.as_str() {
+        let mut session_id = session_id;
+        if !js::trim(&model).is_empty() && session_id.is_null() {
+            let sid: String = sqlx::query_scalar(
+                "INSERT INTO sessions (id, user_id, workspace_id, title, channel_type, channel_id, pinned, context)
+                 VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'Companion project coordination', 'webchat',
+                   'companion-controller:' || $3, true, jsonb_build_object('companionSupervisor',
+                   jsonb_build_object('modelName', $4::text)))
+                 RETURNING id::text",
+            )
+            .bind(&s.user)
+            .bind(&s.ws)
+            .bind(&settings_id)
+            .bind(&model)
+            .fetch_one(&mut *tx)
+            .await?;
+            session_id = sid.into();
+        } else if let Some(sid) = session_id.as_str() {
             sqlx::query(
                 "UPDATE sessions SET status = CASE WHEN $4 THEN 'active' ELSE status END,
                    context = jsonb_set(coalesce(context, '{}'::jsonb) - 'companionOwnerPause',
@@ -921,6 +946,50 @@ pub(crate) async fn put_settings(
     .await)
 }
 
+/// `resolveModel({ userId, name })` that passes `isCompanionControllerModel`:
+/// its row name, else the conflict Node answers.
+async fn controller_model(db: &sqlx::PgPool, user: &str, name: &str) -> R<String> {
+    let registry = octipus_models::registry::ModelRegistry::new(db.clone());
+    let who = octipus_models::resolve::Requester {
+        user_id: Some(user),
+        in_space: false,
+        space_role: None,
+        sponsor: None,
+    };
+    let row =
+        octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, user, name).await?;
+    match row {
+        Some(r) if is_controller_model(&r) => Ok(r.name),
+        _ => Err(fail(
+            "conflict",
+            "Choose an API or local text model with tools for the supervisor. Project sessions use your topic routing.",
+        )),
+    }
+}
+
+// ASCII-only `/i`, as JS without `u` folds.
+static NOT_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?i-u)ocr|embed|whisper|tts\b|-tts|kokoro|piper|transcribe").ok()
+});
+static REASONER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i-u)reasoner|thinking").ok());
+
+/// `isCompanionControllerModel` (with `canServeText`).
+fn is_controller_model(r: &octipus_models::registry::ModelConfigRow) -> bool {
+    let text_topic = |t: &str| {
+        let kind_text = ["build", "everyday", "verify", "research", "background"];
+        kind_text.contains(&octipus_models::resolve::canonical_topic(t))
+    };
+    let mut topics: Vec<&str> = r.topics.iter().flatten().map(String::as_str).collect();
+    if let Some(m) = r.topic_roles.as_object() {
+        topics.extend(m.keys().map(String::as_str));
+    }
+    let hit = |re: &Option<Regex>| re.as_ref().is_none_or(|re| re.is_match(&r.model_id));
+    let serves_text =
+        !hit(&NOT_TEXT) && (topics.is_empty() || topics.iter().any(|t| text_topic(t)));
+    r.provider != "cli" && r.supports_tools && serves_text && !hit(&REASONER)
+}
+
 /// `GET /companion/goals`: up to 50, most important and newest first.
 pub(crate) async fn list_goals(
     State(state): State<Arc<AppState>>,
@@ -956,12 +1025,13 @@ pub(crate) async fn list_goals(
 pub(crate) async fn create_goal(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let b = body(&bytes)?;
+    let b = node_body(&headers, &bytes);
     done(async {
         let s = scope(&p, true)?;
-        let mut data = create_schema(Some(&b)).map_err(|i| zod(&i))?;
+        let mut data = create_schema(b.as_ref()).map_err(|i| zod(&i))?;
         let at = now_iso();
         let mut texts = vec![data["request"].clone(), data["outcome"].clone()];
         texts.extend(
@@ -1197,13 +1267,14 @@ pub(crate) async fn update_goal(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
-    let b = body(&bytes)?;
+    let b = node_body(&headers, &bytes);
     done(async {
         let s = scope(&p, true)?;
-        let data = update_schema(Some(&b)).map_err(|i| zod(&i))?;
+        let data = update_schema(b.as_ref()).map_err(|i| zod(&i))?;
         no_templates(&data)?;
         let mut tx = begin(&state, &s).await?;
         if let Some(deps) = data.get("dependencies").and_then(Value::as_array) {
@@ -1435,13 +1506,14 @@ pub(crate) async fn adopt(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
-    let b = body(&bytes)?;
+    let b = node_body(&headers, &bytes);
     done(async {
         let s = scope(&p, true)?;
-        let data = adopt_schema(Some(&b)).map_err(|i| zod(&i))?;
+        let data = adopt_schema(b.as_ref()).map_err(|i| zod(&i))?;
         no_templates(&data)?;
         let mut tx = begin(&state, &s).await?;
         let g = goal(&mut tx, &s, &id, true).await?;
@@ -1570,10 +1642,11 @@ pub(crate) async fn authorize(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
-    let b = body(&bytes)?;
+    let b = object_body(&headers, &bytes)?;
     let expected = revision(&b, "expectedRevision")?;
     let profile = member(&b, "profile")?;
     done(
@@ -1608,17 +1681,133 @@ pub(crate) async fn authorize(
     )
 }
 
+/// The strict pipeline permission profile used by Companion authorization.
+fn permission_profile(profile: &Value) -> Result<Value, Vec<Issue>> {
+    static HOST: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?i-u)^[a-z0-9.-]+$").ok());
+    static PROJECT: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?i-u)^[a-z0-9_-]+$").ok());
+
+    let empty = || json!([]);
+    z::object(
+        Some(profile),
+        &[
+            (
+                "executionScope",
+                Field::Default(
+                    |v| z::enumeration(v, &["commands", "run"]),
+                    || "commands".into(),
+                ),
+            ),
+            ("repoPath", Field::Required(|v| z::string(v, &[S::Min(1)]))),
+            (
+                "repoPaths",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            Some(30),
+                            |x| z::string(x, &[S::Min(1)]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "allowTimedOutCommands",
+                Field::Default(z::boolean, || false.into()),
+            ),
+            (
+                "commands",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            Some(100),
+                            |x| z::string(x, &[S::Min(1)]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "publicHosts",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            Some(30),
+                            |x| z::string(x, &[S::Regex(&HOST, "/^[a-z0-9.-]+$/i")]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "packageManagers",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            None,
+                            |x| z::enumeration(x, &["npm", "pnpm", "yarn", "go"]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            (
+                "dockerProjects",
+                Field::Default(
+                    |v| {
+                        z::array(
+                            v,
+                            None,
+                            None,
+                            |x| z::string(x, &[S::Regex(&PROJECT, "/^[a-z0-9_-]+$/i")]),
+                            z::no_refine,
+                        )
+                    },
+                    empty,
+                ),
+            ),
+            ("hostServices", Field::Default(z::boolean, || false.into())),
+            (
+                "rememberDecisions",
+                Field::Default(z::boolean, || true.into()),
+            ),
+            ("overnight", Field::Default(z::boolean, || false.into())),
+            (
+                "autoApproveGates",
+                Field::Default(z::boolean, || true.into()),
+            ),
+            (
+                "allowCheckpointReplay",
+                Field::Default(z::boolean, || false.into()),
+            ),
+        ],
+        |_| vec![],
+    )
+    .result()
+}
+
 async fn execution_policy(state: &AppState, scope: &Scope, profile: &Value) -> R<Value> {
-    if !super::pipelines::profile_valid(profile) {
-        return Err(fail("invalid_input", "Invalid run permission profile"));
-    }
+    let mut profile = permission_profile(profile).map_err(|issues| zod(&issues))?;
     if profile["executionScope"] != "run" {
         return Err(fail(
             "conflict",
             "Companion delegation uses repository run scope",
         ));
     }
-    no_templates(profile)?;
+    no_templates(&profile)?;
     let fs = owner_files(state, scope).await?;
     let resolve = |path: &Value| {
         path.as_str()
@@ -1631,7 +1820,6 @@ async fn execution_policy(state: &AppState, scope: &Scope, profile: &Value) -> R
                 )
             })
     };
-    let mut profile = super::pipelines::complete_profile(profile);
     profile["repoPath"] = resolve(&profile["repoPath"])?;
     let repos: R<Vec<Value>> = profile["repoPaths"]
         .as_array()
@@ -1654,10 +1842,11 @@ pub(crate) async fn incident_decision(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
-    let b = body(&bytes)?;
+    let b = object_body(&headers, &bytes)?;
     let incident_id = member(&b, "incidentId")?
         .as_str()
         .filter(|i| i.len() == 36 && i.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
@@ -1976,13 +2165,14 @@ pub(crate) async fn start_session(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
-    let b = body(&bytes)?;
+    let b = node_body(&headers, &bytes);
     done(async {
         let s = scope(&p, true)?;
-        let data = start_schema(Some(&b)).map_err(|i| zod(&i))?;
+        let data = start_schema(b.as_ref()).map_err(|i| zod(&i))?;
         no_templates(&data)?;
         let project_path = match data.get("projectPath").and_then(Value::as_str) {
             Some(path) => {
@@ -2139,16 +2329,17 @@ pub(crate) async fn message(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
-    let b = body(&bytes)?;
-    done(queue_message(&state, &p, &id, &b).await)
+    let b = node_body(&headers, &bytes);
+    done(queue_message(&state, &p, &id, b.as_ref()).await)
 }
 
-async fn queue_message(state: &AppState, p: &Principal, id: &str, b: &Value) -> R<Value> {
+async fn queue_message(state: &AppState, p: &Principal, id: &str, b: Option<&Value>) -> R<Value> {
     let s = scope(p, true)?;
-    let data = message_schema(Some(b)).map_err(|i| zod(&i))?;
+    let data = message_schema(b).map_err(|i| zod(&i))?;
     no_templates(&data)?;
     let target = st(&data, "sessionId").to_owned();
     let incident_in = data.get("incidentId").and_then(Value::as_str);
@@ -2387,10 +2578,11 @@ pub(crate) async fn control(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
-    let b = body(&bytes)?;
+    let b = object_body(&headers, &bytes)?;
     let session_id = member(&b, "sessionId")?
         .as_str()
         .filter(|s| route_uuid(s))
@@ -2474,110 +2666,6 @@ async fn pause_owned_session(state: &AppState, scope: &Scope, session: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn handover_keeps_node_owned_side_effects_and_native_empty_values() {
-        let mut headers = HeaderMap::new();
-        headers.insert("content-type", "application/json".parse().unwrap());
-        let cases = [
-            (
-                Method::PUT,
-                "/settings",
-                json!({"settings":{"enabled":true}}),
-                true,
-            ),
-            (
-                Method::PUT,
-                "/settings/",
-                json!({"settings":{"modelName":" m "}}),
-                true,
-            ),
-            (
-                Method::PUT,
-                "/settings",
-                json!({"settings":{"modelName":" \t "}}),
-                false,
-            ),
-            (
-                Method::PUT,
-                "/settings",
-                json!({"settings":{"enabled":false}}),
-                false,
-            ),
-            (
-                Method::PUT,
-                "/settings",
-                json!({"settings":{"timezone":"utc"}}),
-                false,
-            ),
-            (
-                Method::PUT,
-                "/settings",
-                json!({"settings":{"timezone":"+01:00"}}),
-                false,
-            ),
-            (Method::POST, "/goals", json!({"attachments":[]}), false),
-            (Method::POST, "/goals", json!({"attachments":[{}]}), false),
-            (Method::POST, "/goals", json!({"attachments":null}), false),
-            (Method::PATCH, "/goals/id", json!({"priority":1}), false),
-            (Method::PATCH, "/goals/id", json!({"evidence":null}), false),
-            (Method::PATCH, "/goals/id", json!({"evidence":[]}), false),
-            (
-                Method::PUT,
-                "/goals/id/authorization",
-                json!({"profile":null}),
-                false,
-            ),
-            (
-                Method::PUT,
-                "/goals/id/authorization",
-                json!({"profile":{}}),
-                false,
-            ),
-            (Method::POST, "/goals/id/sessions", json!({}), false),
-            (
-                Method::POST,
-                "/goals/id/sessions",
-                json!({"projectPath":null}),
-                false,
-            ),
-            (
-                Method::POST,
-                "/goals/id/sessions",
-                json!({"projectPath":""}),
-                false,
-            ),
-            (
-                Method::POST,
-                "/goals/id/control",
-                json!({"state":"paused"}),
-                false,
-            ),
-            (
-                Method::POST,
-                "/goals/id/control",
-                json!({"state":"active"}),
-                false,
-            ),
-            (
-                Method::POST,
-                "/goals/id/messages",
-                json!({"state":"paused"}),
-                false,
-            ),
-        ];
-        for (method, rest, body, expected) in cases {
-            assert_eq!(
-                to_node(&method, rest, &headers, body.to_string().as_bytes()),
-                expected,
-                "{method} {rest}: {body}"
-            );
-        }
-        assert!(to_node(&Method::GET, "/goals/%61", &headers, b""));
-        assert!(!to_node(&Method::GET, "/goals/id", &headers, b"not json"));
-        assert!(to_node(&Method::POST, "/goals", &HeaderMap::new(), b"{}"));
-        assert!(to_node(&Method::POST, "/goals", &headers, b"{"));
-    }
 
     #[test]
     fn settings_limits_defaults_and_invalid_types() {

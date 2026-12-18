@@ -247,8 +247,8 @@ fn quota_json() -> String {
 /// The front's per-user rate-limit cap cache (`QuotaManager`'s `quotaCache`).
 async fn forget_quota(state: &AppState, path: &str) {
     if let Some(native) = state.native.as_ref() {
-        // `after_node_write` drops the cached caps on any quota path.
-        native.after_node_write(path, StatusCode::OK).await;
+        // `after_write` drops the cached caps on any quota path.
+        native.after_write(path, StatusCode::OK).await;
     }
 }
 
@@ -1219,8 +1219,7 @@ fn reason(bytes: &Bytes) -> Result<Option<String>, Failure> {
 }
 
 /// `POST /api/admin/impersonate/{userId}`: `ImpersonationManager.start`.
-/// The admin's next requests carry the same token; the pipeline then hands
-/// them to Node, which owns the identity swap.
+/// The pipeline resolves subsequent requests with the same token as the target.
 #[allow(clippy::too_many_lines)] // one step per Node check
 pub(crate) async fn impersonate(
     State(state): State<Arc<AppState>>,

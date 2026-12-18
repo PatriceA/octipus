@@ -175,12 +175,10 @@ async fn registered_routes_handle_missing_settings_snapshot() {
                 | "/voice"
                 | "/voice/media/{provider}"
         );
-        let want = if socket {
+        if socket {
             assert_eq!(res.status(), StatusCode::NOT_FOUND, "{r:?}");
-            None
         } else if matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host")) {
             assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
-            None
         } else if public_probe {
             let status = if r.path.trim_end_matches('/') == "/api/health/ready" {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -192,23 +190,25 @@ async fn registered_routes_handle_missing_settings_snapshot() {
                 StatusCode::OK
             };
             assert_eq!(res.status(), status, "{r:?}");
-            None
         } else if r
             .group
             .is_some_and(|g| g.starts_with("health:") || g == "metrics")
         {
             // The signed-in health routes wait for the snapshot, never Node.
             assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
-            None
-        } else {
-            r.group.map(|_| RouteKind::Proxied)
-        };
-        assert_eq!(res.extensions().get::<RouteKind>().copied(), want, "{r:?}");
+        } else if r.group.is_some() {
+            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{r:?}");
+        }
+        assert_ne!(
+            res.extensions().get::<RouteKind>(),
+            Some(&RouteKind::Proxied),
+            "{r:?}"
+        );
     }
 }
 
 #[tokio::test]
-async fn native_api_routes_are_proxied_without_a_database() {
+async fn native_api_routes_report_unavailable_without_a_database() {
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let res = router(Arc::new(state))
         .oneshot(
@@ -218,14 +218,12 @@ async fn native_api_routes_are_proxied_without_a_database() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        res.extensions().get::<RouteKind>(),
-        Some(&RouteKind::Proxied)
-    );
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(res.extensions().get::<RouteKind>(), None);
 }
 
 #[tokio::test]
-async fn unregistered_backend_path_is_proxied() {
+async fn unregistered_backend_path_stays_in_rust_without_a_database() {
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let res = router(Arc::new(state))
         .oneshot(
@@ -235,16 +233,12 @@ async fn unregistered_backend_path_is_proxied() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        res.extensions().get::<RouteKind>(),
-        Some(&RouteKind::Proxied)
-    );
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(res.extensions().get::<RouteKind>(), None);
 }
 
 #[tokio::test]
-async fn undeclared_method_on_native_path_is_proxied() {
-    // Registered plugin, health and metrics paths serve every method in Rust
-    // (D14). Other groups still proxy undeclared methods to Node.
+async fn undeclared_method_on_native_path_stays_in_rust() {
     let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
     let app = router(Arc::new(state));
     let table = native_route_table();
@@ -266,31 +260,10 @@ async fn undeclared_method_on_native_path_is_proxied() {
                 )
                 .await
                 .unwrap();
-            let plugin = matches!(r.group, Some("plugins" | "plugin-packages" | "plugin-host"));
-            let health_or_metrics = r
-                .group
-                .is_some_and(|g| g == "metrics" || g.starts_with("health:"));
-            // Every `/api` or `/v1` preflight is native, mounted or not (D14).
-            let preflight =
-                method == "OPTIONS" && (r.path.starts_with("/api/") || r.path.starts_with("/v1/"));
-            let socket_head = method == "HEAD"
-                && matches!(
-                    r.path,
-                    "/gateway"
-                        | "/ws/browser-bridge"
-                        | "/federation"
-                        | "/voice"
-                        | "/voice/media/{provider}"
-                );
-            let expected = if plugin || health_or_metrics || preflight || socket_head {
-                None // no `Proxied`/`Static` mark: answered by a native route
-            } else {
-                Some(&RouteKind::Proxied)
-            };
-            assert_eq!(
+            assert_ne!(
                 res.extensions().get::<RouteKind>(),
-                expected,
-                "{method} {} went to the wrong side ({})",
+                Some(&RouteKind::Proxied),
+                "{method} {} was handed to Node ({})",
                 r.path,
                 res.status()
             );
