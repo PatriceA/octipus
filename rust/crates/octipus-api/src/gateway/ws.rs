@@ -153,9 +153,10 @@ async fn run_gateway(
                 }
                 Some(Ok(_)) => {}
                 Some(Err(err)) => {
-                    // Over `maxFrameBytes` (or a protocol error): 1009 as Bun's maxPayload.
+                    // Over `maxFrameBytes` (or a protocol error): 1009 with an empty
+                    // reason, as Node's `ws` (`receiverOnError` closes with the code only).
                     tracing::debug!(%err, connection_id = id, "Gateway WS read failed");
-                    let _ = tx.send(Outbound::Close(1009, "Message too big".into()));
+                    let _ = tx.send(Outbound::Close(1009, String::new()));
                     code = Some(1009);
                     break;
                 }

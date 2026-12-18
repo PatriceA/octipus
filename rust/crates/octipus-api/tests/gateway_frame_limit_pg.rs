@@ -1,10 +1,11 @@
 //! The dark `/gateway` listener takes its frame limit from the saved
 //! `gateway.maxFrameBytes` row, as Node's listener does at start
 //! (src/api/gateway-ws.ts): `auth_ok` tells it, a frame at the limit passes,
-//! one byte over closes the socket with 1009 (Bun's `maxPayload`). The limit
-//! is fixed at start (`resolve_gateway_limits`), so a space note read over
-//! HTTP before any socket builds the live document hub with it too, and an
-//! invalid limit refuses the start as Node's boot checks do.
+//! one byte over closes the socket with 1009 and an empty reason (Node `ws`
+//! `maxPayload`). The limit is fixed at start (`resolve_gateway_limits`), so
+//! a space note read over HTTP before any socket builds the live document
+//! hub with it too, and an invalid limit refuses the start as Node's boot
+//! checks do.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -75,7 +76,9 @@ async fn next_text(ws: &mut Ws) -> Option<Value> {
         {
             Some(Ok(Message::Text(t))) => return Some(serde_json::from_str(&t).unwrap()),
             Some(Ok(Message::Close(f))) => {
-                assert_eq!(f.map(|f| u16::from(f.code)), Some(1009));
+                // Node's `ws` closes an oversized frame with 1009 and no reason.
+                let f = f.expect("close frame");
+                assert_eq!((u16::from(f.code), f.reason.as_str()), (1009, ""));
                 return None;
             }
             Some(Ok(_)) => {}
