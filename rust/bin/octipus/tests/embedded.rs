@@ -5,9 +5,6 @@
 // Test-only helpers outside #[test] fns panic on setup failure by design.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../../crates/octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -184,7 +181,7 @@ fn import_refuses_missing_or_non_pglite_sources_without_changes() {
 }
 
 #[test]
-fn import_missing_node_rolls_back_original_and_stops_cluster() {
+fn import_failure_rolls_back_original_and_stops_cluster() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data with spaces");
     let _cluster = Cluster(data.clone());
@@ -192,16 +189,14 @@ fn import_missing_node_rolls_back_original_and_stops_cluster() {
     fs::write(data.join("PG_VERSION"), "18\n").unwrap();
     fs::write(data.join("nested empty/keep.bin"), [0, 255, 10]).unwrap();
     let before = tree(&data);
+    // PG_VERSION without a cluster: the copy has no pg_control to correct.
     let out = octipus(&data, tmp.path())
-        .args(["import-pglite", "--node"])
-        .arg(tmp.path().join("missing-node"))
-        .arg("--node-install")
-        .arg(node_reference())
+        .arg("import-pglite")
         .output()
         .unwrap();
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
-    assert!(error.contains("cannot run"), "{error}");
+    assert!(error.contains("pg_control"), "{error}");
     assert!(error.contains("DATA_DIR is unchanged"), "{error}");
     assert_eq!(tree(&data), before);
     assert!(data.join("nested empty").is_dir());
@@ -254,59 +249,28 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-fn node_ready() -> bool {
-    let pglite = node_reference().join("node_modules/@electric-sql/pglite/package.json");
-    let node = Command::new("node").arg("--version").output();
-    pglite.is_file() && node.is_ok_and(|o| o.status.success())
-}
-
 #[test]
 #[allow(clippy::too_many_lines)] // one end-to-end scenario
 fn import_pglite_keeps_every_row() {
-    assert!(
-        node_ready(),
-        "PGlite upgrade acceptance test requires node and node_modules/@electric-sql/pglite"
-    );
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let _cluster = Cluster(data.clone());
-    // A PGlite directory as Node's embedded mode leaves it: migrated, with rows.
-    let secret = "s".repeat(40);
-    ok(
-        &Command::new(node_reference().join("node_modules/.bin/tsx"))
-            .args(["--import", "./scripts/md-loader.mjs", "scripts/migrate.ts"])
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", tmp.path())
-            .env("ENV_FILE", "/dev/null")
-            .env("STORAGE_MODE", "embedded")
-            .env("DATA_DIR", &data)
-            .env("LOG_LEVEL", "error")
-            .env("MASTER_KEY", &secret)
-            .env("JWT_SECRET", &secret)
-            .env("SESSION_SECRET", &secret)
-            .current_dir(node_reference())
-            .output()
-            .unwrap(),
-    );
-    let rows = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pglite_rows.sql");
-    ok(&Command::new("node")
-        .args(["--input-type=module", "-e"])
-        .arg(format!(
-            "import {{ readFileSync }} from 'node:fs'; import {{ PGlite }} from '@electric-sql/pglite'; \
-             import {{ vector }} from '@electric-sql/pglite-pgvector'; \
-             const db = await PGlite.create({{ dataDir: {data:?}, extensions: {{ vector }} }}); \
-             await db.exec(readFileSync({rows:?}, 'utf8')); await db.close();"
-        ))
-        .current_dir(node_reference())
+    // A PGlite directory as Node's embedded mode leaves it, migrated and with
+    // rows: generated once with Node (tests/fixtures/make-pglite-fixture.sh),
+    // so this test runs no Node.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pglite_data.tar.xz");
+    ok(&Command::new("tar")
+        .arg("-xJf")
+        .arg(&fixture)
+        .arg("-C")
+        .arg(tmp.path())
         .output()
         .unwrap());
     let before = tree(&data);
 
     let started = std::time::Instant::now();
     let log = ok(&octipus(&data, tmp.path())
-        .args(["import-pglite", "--node-install"])
-        .arg(node_reference())
+        .arg("import-pglite")
         .output()
         .unwrap());
     assert!(log.contains("PGlite data verified"), "{log}");
@@ -361,6 +325,9 @@ fn import_pglite_keeps_every_row() {
     let sql = "SELECT username || ' ' || preferences::text || ' ' || created_at FROM users; \
                SELECT name FROM organizations; SELECT role FROM org_members; \
                SELECT vector_dims(embedding) || ' ' || content_tsv::text || ' ' || array_to_string(section_path, '/') FROM embeddings; \
+               SELECT seq || ' ' || score || ' ' || payload || ' ' || created_at FROM kv_queue ORDER BY seq; \
+               SELECT nextval(pg_get_serial_sequence('kv_queue', 'seq')); \
+               SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'kv_queue'::regclass ORDER BY adnum; \
                SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'octipus'; \
                SELECT rolbypassrls FROM pg_roles WHERE rolname = 'octipus'; \
                SELECT extversion FROM pg_extension WHERE extname = 'vector';";
@@ -380,6 +347,12 @@ fn import_pglite_keeps_every_row() {
             "Acme Größe ✓",
             "owner",
             "1024 'hallo':1 'welt':2 'ünïcödé':3 Intro/Teil 2",
+            "1 -9007199254740993 first 2026-01-02 03:04:05+00",
+            "2 9223372036854775807 second 2026-01-02 03:04:06+00",
+            "3",
+            "gen_random_uuid()",
+            "nextval('kv_queue_seq_seq'::regclass)",
+            "now()",
             "0",
             "f",
             "0.8.7",

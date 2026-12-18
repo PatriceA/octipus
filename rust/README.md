@@ -105,20 +105,23 @@ a machine therefore needs the network, `curl` and `tar` with xz support. Only `x
 is pinned; other targets, and `OCTIPUS_PG_BUNDLE=off`, build without the bundle
 and embedded mode then refuses to start.
 
-**Upgrading a Node embedded install.** A PGlite directory is a wasm32 cluster
-that no native server opens, so `serve` refuses a `DATA_DIR` holding one. Run
-once, with the old Node install still present:
+**Upgrading a Node embedded install.** A PGlite directory is a Postgres 18
+cluster compiled for wasm32: its 8-byte types (`int8`, `float8`,
+`timestamptz`, ...) are passed by reference, so `serve` refuses a `DATA_DIR`
+holding one. Run once:
 
 ```sh
-STORAGE_MODE=embedded DATA_DIR=… octipus import-pglite --node-install /path/to/old/octipus
+STORAGE_MODE=embedded DATA_DIR=… octipus import-pglite
 ```
 
-It renames `DATA_DIR` to `DATA_DIR.pglite-backup-<unix time>` (kept
-untouched), dumps a copy through the old install's PGlite
-(`bin/octipus/src/pglite_bridge.mjs`, the only Node code the upgrade runs) with
-the bundled `pg_dump`, restores it into a fresh embedded cluster as `octipus`,
-and checks every table's row count and content digest against the source. Any
-failure moves the original back.
+It needs nothing of the old Node install. It renames `DATA_DIR` to
+`DATA_DIR.pglite-backup-<unix time>` (kept untouched) and works on a scratch
+copy: it marks the copy's `pg_control` as 64-bit, corrects `pg_type`,
+`pg_attribute` and the constants of stored expressions in single-user mode,
+serves the copy with the bundled `postgres` on a private Unix socket and dumps
+it with the bundled `pg_dump`. It then restores the dump into a fresh embedded
+cluster as `octipus` and checks every table's row count and content digest
+against the source. Any failure moves the original back.
 
 ### Serving
 

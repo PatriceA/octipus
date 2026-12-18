@@ -13,6 +13,11 @@
 #    with the token Node issued (same JWT_SECRET); recreate the container and
 #    read the file again (it lives on the volume, not in the container).
 #
+# This covers an external-database install. A Node embedded (PGlite)
+# DATA_DIR is converted natively by `octipus import-pglite`, tested by
+# rust/bin/octipus/tests/embedded.rs; Node runs here only as the old install
+# being upgraded, from the frozen reference, never from the Rust side.
+#
 # Containers, networks and volumes are removed on exit.
 #
 #   rust/scripts/upgrade-from-node.sh     exit 0 = upgrade keeps the data
@@ -28,8 +33,6 @@
 set -euo pipefail
 # shellcheck source=install-lib.sh
 source "$(dirname "$0")/install-lib.sh" octipus-upgrade
-
-[[ -x "$repo/node_modules/.bin/tsx" ]] || fail "$repo/node_modules/.bin/tsx missing: run npm ci in $repo"
 
 build_image
 check_no_node
