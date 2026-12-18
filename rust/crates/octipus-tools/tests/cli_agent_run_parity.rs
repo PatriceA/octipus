@@ -1132,6 +1132,7 @@ fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value
     numbered(r"run-[A-Za-z0-9]{6}", "RUN", &mut text);
     if fingerprints {
         numbered(r#""fingerprint":"([0-9a-f]{16})""#, "FP", &mut text);
+        text = machine_free(&text);
     }
     // Elapsed child time sits at any JSON escape depth: the collected-children
     // list is re-embedded in request bodies and spawn stdin (`runningMs\\\":1`).
@@ -1162,11 +1163,24 @@ fn assert_same(expected: &[Value], got: &[Value], what: &str) {
 }
 
 fn recorded() -> Vec<Value> {
-    serde_json::from_str(
-        &fs::read_to_string(fixture())
-            .expect("fixtures/cli-agent-run.json (record with RECORD_CLI_AGENT_RUN_FIXTURE=1)"),
-    )
+    serde_json::from_str(&machine_free(&fs::read_to_string(fixture()).expect(
+        "fixtures/cli-agent-run.json (record with RECORD_CLI_AGENT_RUN_FIXTURE=1)",
+    )))
     .unwrap()
+}
+
+/// The system prompt names the bridge paths (the Node reference's
+/// `mcp-server/dist`), so its length and the token counts derived from it vary
+/// with the checkout's path. The fixture masks them; the live Node comparison
+/// (`rust_run_matches_node`) still checks them exactly.
+fn machine_free(text: &str) -> String {
+    let text = Regex::new(r"<\d+ chars — see sections above>")
+        .unwrap()
+        .replace_all(text, "<N chars — see sections above>");
+    Regex::new(r#"("(?:totalTokens|inputTokens|billableTokens)"):\s*\d+"#)
+        .unwrap()
+        .replace_all(&text, "${1}:0")
+        .into_owned()
 }
 
 fn temp_root() -> (tempfile::TempDir, PathBuf, Paths) {
