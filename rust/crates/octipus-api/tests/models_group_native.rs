@@ -540,6 +540,7 @@ async fn chunk_b2_models_answer_without_node() {
     // ── list / one / v1 ──
     let (s, b) = g("/api/models".into(), M).await;
     assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(g("/api/models/".into(), M).await, (s, b.clone()));
     let m2 = b["models"]
         .as_array()
         .unwrap()

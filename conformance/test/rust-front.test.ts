@@ -33,12 +33,16 @@ async function groupGone(pgid: number) {
 // Execute the real supervisor with disposable child executables. No database,
 // model, production environment file, or built Rust binary is needed. A fake
 // Node (`node_modules/.bin/tsx`) is planted only to prove it is never started.
-function fixture(binary = true, lifeline = false, { resist = false, embedded = false, exitMs = 5000 } = {}) {
+function fixture(binary = true, lifeline = false, { resist = false, embedded = false, exitMs = 5000, migrationExit = 0 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rust front lifecycle '));
   const childSource = (role: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const role = ${JSON.stringify(role)};
+if (role === 'front' && process.argv[2] === 'migrate') {
+  fs.writeFileSync(path.join(process.cwd(), 'front.migrated'), 'migrate');
+  process.exit(${migrationExit});
+}
 process.on('SIGTERM', () => {
   fs.writeFileSync(path.join(process.cwd(), role + (${resist} ? '.ignored' : '.stopped')), 'SIGTERM');
   if (!${resist}) process.exit(0);
@@ -109,12 +113,22 @@ describe('Rust-front start helper lifecycle', () => {
     } finally { await f.close(); }
   });
 
+  it('returns a migration failure before starting the server', { timeout: 10000 }, async () => {
+    const f = fixture(true, true, { migrationExit: 24 });
+    try {
+      assert.equal(await f.exited, 24);
+      assert.match(f.output(), /octipus migrate exited with status 24/);
+      assert.equal(existsSync(join(f.root, 'front.ready')), false);
+    } finally { await f.close(); }
+  });
+
   for (const embedded of [false, true]) {
     for (const [signal, status] of [['SIGUSR1', 23], ['SIGUSR2', 0]] as const) {
       it(`starts only the Rust binary${embedded ? ' (embedded)' : ''} and returns its exit ${status}`, { timeout: 10000 }, async () => {
         const f = fixture(true, true, { embedded });
         try {
           await f.waitFor('front.ready');
+          assert.equal(readFileSync(join(f.root, 'front.migrated'), 'utf8'), 'migrate');
           const front = f.ready('front');
           assert.equal(front.host, '0.0.0.0');
           assert.equal(front.port, '1');

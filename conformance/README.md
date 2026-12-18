@@ -318,11 +318,12 @@ stubs against a real backend:
 
 1. `startStack` (`src/run.ts`, shared with `record`) starts a throwaway
    Postgres, the fake provider and the backend with the recording
-   environment. `BACKEND=rust` builds the release front and runs
-   `scripts/start-rust-front.sh` (front + Node), exactly as
+   environment. `BACKEND=rust` builds the release binaries and runs migrations
+   before starting the Rust backend via `scripts/start-rust-front.sh`, as with
    `CONFORMANCE_TARGET=rust`.
 2. `src/fullstack.ts` registers a real user (`fullstack_user`, the first
-   account on the fresh database) and starts `playwright test` from the
+   account on the fresh database), adds a model backed by the fake provider,
+   and starts `playwright test` from the
    repository root with `E2E_FULLSTACK_API_PORT`, `E2E_FULLSTACK_TOKEN` and
    `E2E_FULLSTACK_USER`. Extra arguments are passed to Playwright
    (`npm run fullstack -- --workers=12 --reporter=dot`).

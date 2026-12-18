@@ -53,6 +53,17 @@ stop() {
 trap 'stop; exit 143' TERM
 trap 'stop; exit 130' INT
 
+# The disposable database has no schema on first start. Apply migrations
+# before serving, as the Rust Docker entrypoint does.
+"$front" migrate 3<&- &
+front_pid=$!
+wait "$front_pid" || {
+  status=$?
+  echo "start-rust-front: octipus migrate exited with status $status" >&2
+  exit "$status"
+}
+front_pid=
+
 # FRONT_METRICS_TOKEN (set by the runner) enables the front's /metrics only;
 # /api/metrics stays off.
 OCTIPUS_FRONT_METRICS_TOKEN="${FRONT_METRICS_TOKEN:-}" "$front" serve 3<&- &

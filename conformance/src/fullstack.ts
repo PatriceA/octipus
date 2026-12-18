@@ -77,6 +77,18 @@ async function main(): Promise<number> {
       console.log(`stub-drift.md: ${checks.filter((c) => c.verdict === 'drift').length} drifted of ${checks.length}`);
       return 0;
     }
+    // Screens such as Eval need a configured model before their picker renders.
+    const model = await fetch(`${stack.backend.origin}/api/models`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'fullstack-fixture',
+        provider: 'custom-openai',
+        modelId: 'fake-model',
+        endpoint: `${stack.provider.url}/v1`,
+      }),
+    });
+    if (!model.ok) throw new Error(`full-stack model setup failed: ${model.status} ${await model.text()}`);
     child = spawn(resolve(REPO, 'node_modules/.bin/playwright'), ['test', ...process.argv.slice(2)], {
       cwd: REPO,
       stdio: 'inherit',

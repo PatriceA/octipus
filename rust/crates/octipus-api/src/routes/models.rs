@@ -87,6 +87,8 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (r("DELETE", "/api/models/{name}"), delete(remove)),
         (r("POST", "/api/models/{name}/default"), post(set_default)),
         (r("GET", "/api/models"), get(admin::list)),
+        // The Eval page requests the trailing-slash URL exposed by Node.
+        (r("GET", "/api/models/"), get(admin::list)),
         (r("POST", "/api/models"), post(write::register)),
         (r("PATCH", "/api/models/{name}"), patch(write::update)),
         (r("GET", "/api/models/{name}"), get(admin::get_one)),
