@@ -127,7 +127,7 @@ impl Host {
 }
 
 /// `federationVisits()`.
-pub(crate) fn host_frame_limit(s: &crate::pipeline::settings::Settings) -> usize {
+fn host_frame_limit(s: &crate::pipeline::settings::Settings) -> usize {
     s.service
         .get("gateway.maxFrameBytes")
         .and_then(Value::as_u64)

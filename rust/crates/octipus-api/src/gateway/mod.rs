@@ -329,12 +329,6 @@ impl Gateway {
         *self.frame_limit.get_or_init(|| max)
     }
 
-    /// Whether [`Self::fix_max_frame_bytes`] has run.
-    #[must_use]
-    pub fn max_frame_bytes_fixed(&self) -> bool {
-        self.frame_limit.get().is_some()
-    }
-
     #[must_use]
     pub fn user_changes(&self) -> &Arc<UserChanges> {
         &self.changes
@@ -395,6 +389,35 @@ fn iso(ms: i64) -> String {
 
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone`: `TZ`, else the zone
 /// `/etc/localtime` links to, else `UTC`.
+/// Node's boot checks on the saved limits: `gateway.maxFrameBytes` is an
+/// integer from 16 KiB to 64 MiB (config schema), and a full `doc.sync` of
+/// the largest note fits one frame (`assertDocLimits`). Absent values take
+/// their defaults.
+pub(crate) fn checked_frame_limit(
+    max_frame: Option<&Value>,
+    note_max: Option<&Value>,
+) -> Result<usize, String> {
+    const MIN: u64 = 16_384;
+    const MAX: u64 = 64 * 1024 * 1024;
+    let cap = match max_frame {
+        None => 262_144,
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (MIN..=MAX).contains(n))
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                format!("gateway.maxFrameBytes ({v}) must be an integer from {MIN} to {MAX}")
+            })?,
+    };
+    let note = note_max.and_then(Value::as_f64).unwrap_or(114_688.0);
+    if note > f64::from(cap) / 2.0 {
+        return Err(format!(
+            "spaces.noteMaxBytes ({note}) must be at most half of gateway.maxFrameBytes ({cap}): a full doc.sync carries the note base64-encoded with Yjs overhead in one frame"
+        ));
+    }
+    Ok(cap as usize)
+}
+
 pub(crate) fn server_timezone() -> String {
     if let Ok(tz) = std::env::var("TZ") {
         let tz = tz.trim_start_matches(':');
@@ -429,12 +452,42 @@ mod tests {
             },
         );
 
-        assert!(!gateway.max_frame_bytes_fixed());
         assert_eq!(gateway.max_frame_bytes(), Some(262_144));
         assert_eq!(gateway.fix_max_frame_bytes(245_760), 245_760);
-        assert!(gateway.max_frame_bytes_fixed());
         assert_eq!(gateway.fix_max_frame_bytes(196_608), 245_760);
         assert_eq!(gateway.max_frame_bytes(), Some(245_760));
+    }
+
+    #[test]
+    fn frame_limit_is_checked_as_node_checks_it_at_boot() {
+        let n = |v: f64| Some(serde_json::json!(v));
+        let i = |v: u64| Some(serde_json::json!(v));
+        assert_eq!(checked_frame_limit(None, None), Ok(262_144));
+        assert_eq!(
+            checked_frame_limit(i(16_384).as_ref(), i(8_192).as_ref()),
+            Ok(16_384)
+        );
+        assert_eq!(
+            checked_frame_limit(i(67_108_864).as_ref(), None),
+            Ok(67_108_864)
+        );
+        for bad in [
+            i(16_383),
+            i(67_108_865),
+            i(0),
+            n(245_760.5),
+            Some(serde_json::json!("x")),
+        ] {
+            let err = checked_frame_limit(bad.as_ref(), None).unwrap_err();
+            assert!(err.starts_with("gateway.maxFrameBytes ("), "{err}");
+        }
+        // The note must fit half a frame, at the boundary too.
+        assert_eq!(
+            checked_frame_limit(i(262_144).as_ref(), i(131_072).as_ref()),
+            Ok(262_144)
+        );
+        let err = checked_frame_limit(None, i(131_073).as_ref()).unwrap_err();
+        assert!(err.starts_with("spaces.noteMaxBytes (131073) must be at most half of gateway.maxFrameBytes (262144)"), "{err}");
     }
 
     #[test]

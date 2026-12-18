@@ -2138,6 +2138,33 @@ pub fn start_background(state: &Arc<AppState>) {
     }
 }
 
+/// Fix the dark gateway's frame limit from the saved settings before the
+/// front serves anything, as Node's `setupGatewayWebSocket` does at boot:
+/// `auth_ok`, the socket and the live document hub (built on the first space
+/// note request, HTTP or socket) then all see the same value. An invalid
+/// limit refuses the start, as in Node. Without a settings snapshot (database
+/// down) the router's `GATEWAY_MAX_FRAME_BYTES` value stays.
+///
+/// # Errors
+///
+/// The message of Node's boot check when `gateway.maxFrameBytes` is out of
+/// range or `spaces.noteMaxBytes` is over half of it.
+pub async fn resolve_gateway_limits(state: &AppState) -> Result<(), String> {
+    let (Some(gw), Some(native)) = (state.gateway.get(), state.native.as_ref()) else {
+        return Ok(());
+    };
+    let Some(settings) = native.settings().current().await else {
+        tracing::warn!("Settings unavailable at start: gateway frame limit from the environment");
+        return Ok(());
+    };
+    let max = gateway::checked_frame_limit(
+        settings.service.get("gateway.maxFrameBytes"),
+        settings.service.get("spaces.noteMaxBytes"),
+    )?;
+    gw.fix_max_frame_bytes(max);
+    Ok(())
+}
+
 /// Shutdown counterpart of [`start_background`] (`disconnectAll`).
 pub async fn stop_background() {
     routes::local_engine::stop().await;

@@ -1,7 +1,10 @@
 //! The dark `/gateway` listener takes its frame limit from the saved
 //! `gateway.maxFrameBytes` row, as Node's listener does at start
 //! (src/api/gateway-ws.ts): `auth_ok` tells it, a frame at the limit passes,
-//! one byte over closes the socket with 1009 (Bun's `maxPayload`).
+//! one byte over closes the socket with 1009 (Bun's `maxPayload`). The limit
+//! is fixed at start (`resolve_gateway_limits`), so a space note read over
+//! HTTP before any socket builds the live document hub with it too, and an
+//! invalid limit refuses the start as Node's boot checks do.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -12,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use octipus_api::pipeline::Native;
-use octipus_api::{AppState, router};
+use octipus_api::{AppState, resolve_gateway_limits, router};
 use octipus_core::config::Env;
 use octipus_security::tokens::session_cache_key;
 use serde_json::{Value, json};
@@ -112,7 +115,9 @@ async fn gateway_enforces_the_saved_max_frame_bytes() {
         .unwrap()
         .with_native(Native::new(pool.clone(), env))
         .with_dark_groups(vec!["gateway".to_owned()]);
-    let app = router(Arc::new(state));
+    let state = Arc::new(state);
+    let app = router(Arc::clone(&state));
+    resolve_gateway_limits(&state).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -158,6 +163,126 @@ async fn gateway_enforces_the_saved_max_frame_bytes() {
 
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
+    pool.close().await;
+    drop(pg);
+}
+
+const SPACE: &str = "5bace000-0000-4000-8000-000000000001";
+/// Valid with the saved 1 MiB limit, over half of the 262 144 fallback.
+const BIG_LIMIT: usize = 1_048_576;
+const NOTE_MAX: usize = 300_000;
+
+async fn save(pool: &PgPool, key: &str, category: &str, value: usize) {
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, 'number', $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(key)
+    .bind(value.to_string())
+    .bind(category)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn native_state(pool: &PgPool) -> Arc<AppState> {
+    Arc::new(
+        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), Env::default()))
+            .with_dark_groups(vec!["gateway".to_owned(), "notes".to_owned()]),
+    )
+}
+
+#[tokio::test]
+async fn space_note_read_before_any_socket_uses_the_saved_limit() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool).await;
+    save(&pool, "gateway.maxFrameBytes", "gateway", BIG_LIMIT).await;
+    save(&pool, "spaces.noteMaxBytes", "spaces", NOTE_MAX).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{USER}', 'editor');"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = native_state(&pool);
+    let app = router(Arc::clone(&state));
+    resolve_gateway_limits(&state).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    // First request of the process: a space note route, which builds the
+    // live document hub. With the fallback limit the hub refuses the note
+    // size and the route fails with 500; with the saved one it answers.
+    let missing = "0badc0de-0000-4000-8000-000000000001";
+    let res = reqwest::Client::new()
+        .get(format!("http://{addr}/api/notes/{missing}/revisions"))
+        .bearer_auth(TOKEN)
+        .header("x-octipus-workspace", SPACE)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 404, "{:?}", res.text().await);
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    let auth = json!({"type": "auth", "method": "session_token",
+        "credentials": {"token": TOKEN}, "clientType": "webchat"});
+    ws.send(Message::Text(auth.to_string().into()))
+        .await
+        .unwrap();
+    let ok = until(&mut ws, "auth_ok").await;
+    assert_eq!(ok["maxFrameBytes"], json!(BIG_LIMIT), "{ok}");
+
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn invalid_saved_limits_refuse_the_start() {
+    let (pg, _, pool) = common::start_pg().await;
+    seed(&pool).await;
+    for (key, category, value, message) in [
+        (
+            "gateway.maxFrameBytes",
+            "gateway",
+            16_383,
+            "gateway.maxFrameBytes (16383) must be an integer from 16384 to 67108864",
+        ),
+        (
+            "gateway.maxFrameBytes",
+            "gateway",
+            67_108_865,
+            "gateway.maxFrameBytes (67108865) must be an integer from 16384 to 67108864",
+        ),
+        (
+            "spaces.noteMaxBytes",
+            "spaces",
+            122_881,
+            "spaces.noteMaxBytes (122881) must be at most half of gateway.maxFrameBytes (245760)",
+        ),
+    ] {
+        // Each start reads its own snapshot; the last row resets the cap.
+        save(&pool, "gateway.maxFrameBytes", "gateway", SAVED_LIMIT).await;
+        save(&pool, key, category, value).await;
+        let state = native_state(&pool);
+        let _app = router(Arc::clone(&state));
+        let err = resolve_gateway_limits(&state).await.unwrap_err();
+        assert!(err.starts_with(message), "{err}");
+    }
     pool.close().await;
     drop(pg);
 }
