@@ -14,19 +14,21 @@ COST = {"cost_log_rows": "1", "cost_total": "0", "cost_tokens": "0"}
 
 
 def write_run(root: Path, rust_ms: int = 20, rows: dict | None = None, kv: dict | None = None,
-              rust_shape: str = "o{a}") -> Path:
+              rust_shape: str = "o{a}", rust_statuses: tuple = (), kv_before: dict | None = None) -> Path:
     rows = rows or {}
-    before = {**COST, "jobs": {}, "rows": {t: 100 for t in rows}, "kv": {}}
+    kv_before = kv_before or {}
+    before = {**COST, "jobs": {}, "rows": {t: 100 for t in rows}, "kv": kv_before}
     after = {k: {**COST, "jobs": {}, "rows": {t: 100 + d[i] for t, d in rows.items()},
-                 "kv": {p: d[i] for p, d in (kv or {}).items()}} for i, k in enumerate(("node", "rust"))}
+                 "kv": {p: kv_before.get(p, 0) + d[i] for p, d in (kv or {}).items()}} for i, k in enumerate(("node", "rust"))}
     (root / "meta.json").write_text(json.dumps(
         {"run_id": "t", "driver_exits": {"node": 0, "rust": 0}, "before": before, "after": after}))
-    for kind, ms, shape in (("node", 20, "o{a}"), ("rust", rust_ms, rust_shape)):
+    for kind, ms, shape, extra in (("node", 20, "o{a}", ()), ("rust", rust_ms, rust_shape, rust_statuses)):
         d = root / kind
         d.mkdir()
         (d / "driver.json").write_text(json.dumps({"alive_at_end": True}))
+        statuses = [200] * (30 - len(extra)) + list(extra)
         (d / "requests.jsonl").write_text("".join(
-            json.dumps({"op": "/api/x", "status": 200, "ms": ms, "shape": shape}) + "\n" for _ in range(30)))
+            json.dumps({"op": "/api/x", "status": c, "ms": ms, "shape": shape}) + "\n" for c in statuses))
     return root
 
 
@@ -40,6 +42,13 @@ class Verdict(unittest.TestCase):
 
     def test_shape_difference_is_red(self):
         self.assertEqual(self.verdict(rust_shape="o{b}")["verdict"], "red")
+
+    def test_minority_status_code_on_one_side_is_red(self):
+        for codes in ((404,), (403, 403), (500,)):
+            with self.subTest(codes=codes):
+                r = self.verdict(rust_statuses=codes)
+                self.assertEqual(r["verdict"], "red")
+                self.assertEqual(r["status_diffs"][0]["op"], "/api/x")
 
     def test_route_latency_regression_is_red(self):
         r = self.verdict(rust_ms=400)
@@ -75,6 +84,16 @@ class Verdict(unittest.TestCase):
         self.assertEqual(self.verdict(rows=rows, kv=ok)["verdict"], "green")
         self.assertEqual(self.verdict(rows=rows, kv={**ok, "vault:key": (1, 0)})["verdict"], "red")
         self.assertEqual(self.verdict(rows=rows, kv={**ok, "session:cc": (1, 0)})["verdict"], "red")
+
+    def test_kv_store_rejects_offsetting_drift_on_existing_session_keys(self):
+        rows = {"kv_store": (1, 1)}
+        new_keys = {"session:new1": (1, 0), "session:new2": (0, 1)}
+        self.assertEqual(self.verdict(rows=rows, kv=new_keys)["verdict"], "green")
+        # Rust drops a session that existed before the soak; a new Rust key hides it in the totals.
+        drift = {"session:old": (0, -1), "session:new1": (1, 0), "session:new2": (0, 2)}
+        r = self.verdict(rows=rows, kv=drift, kv_before={"session:old": 1})
+        self.assertEqual(r["verdict"], "red")
+        self.assertIn("session:old", r["unexpected_row_deltas"]["kv_store"]["kv_unexplained"])
 
     def test_kv_store_rejects_empty_or_incomplete_prefix_evidence(self):
         for kv in ({}, {"health:provider": (1, 0)}, {"health:provider": (3, 0)}):

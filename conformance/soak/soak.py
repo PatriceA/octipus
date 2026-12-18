@@ -20,11 +20,13 @@ Usage (from the repository root):
   conformance/soak/soak.py report DIR                                 # rebuild report.json/report.md
 
 Exit status of ``run``/``report``: 0 when the comparison is green (see ``verdict``), 1 otherwise.
-Green needs: both drivers completed; no status, shape or Rust-only 5xx difference; unchanged cost
+Green needs: both drivers completed; the same set of status codes per route on both sides; no
+shape or Rust-only 5xx difference; unchanged cost
 rows; no route whose Rust p95 latency regresses (``latency_regressions``); and every row-count
 delta difference either equal or listed in ``ACCEPTED_ROW_DELTAS`` with the same direction on both
 sides. A ``kv_store`` difference is accepted only when its key-prefix breakdown is recorded and
-explained (``ACCEPTED_KV_PREFIXES``, ``session:*`` totals equal).
+explained (``ACCEPTED_KV_PREFIXES``, ``session:*`` totals equal, and no ``session:`` key that existed
+before the soak drifting on one side only).
 Output stays in DIR (outside the repository); it holds response metadata, never response bodies.
 """
 
@@ -396,10 +398,12 @@ def latency_regressions(n_ops: dict, r_ops: dict) -> list[dict]:
     return out
 
 
-def unexplained_kv(kv: dict) -> dict:
+def unexplained_kv(kv: dict, before: dict) -> dict:
+    # New session keys are random per side and may offset; a key present before the soak may not drift.
     sessions = [v for p, v in kv.items() if p.startswith("session:")]
     bad = {p: v for p, v in kv.items()
-           if not p.startswith("session:")
+           if (p.startswith("session:") and p in before)
+           or not p.startswith("session:")
            and not (p.startswith(ACCEPTED_KV_PREFIXES) and v["rust_delta"] == 0 and v["node_delta"] > 0)}
     if sum(v["node_delta"] for v in sessions) != sum(v["rust_delta"] for v in sessions):
         bad["session:*"] = {"node_delta": sum(v["node_delta"] for v in sessions),
@@ -407,7 +411,7 @@ def unexplained_kv(kv: dict) -> dict:
     return bad
 
 
-def unexpected_rows(rows: dict, kv: dict, kv_recorded: bool) -> dict:
+def unexpected_rows(rows: dict, kv: dict, kv_recorded: bool, kv_before: dict) -> dict:
     bad = {}
     for t, v in rows.items():
         dn, dr = v["node_delta"], v["rust_delta"]
@@ -417,16 +421,15 @@ def unexpected_rows(rows: dict, kv: dict, kv_recorded: bool) -> dict:
             prefix_difference = sum(p["node_delta"] - p["rust_delta"] for p in kv.values())
             if not kv_recorded:
                 bad[t] = {**v, "kv_unexplained": "no key-prefix record"}
-            elif unexplained := unexplained_kv(kv):
+            elif unexplained := unexplained_kv(kv, kv_before):
                 bad[t] = {**v, "kv_unexplained": unexplained}
             elif prefix_difference != dn - dr:
                 bad[t] = {**v, "kv_unexplained": "key-prefix difference does not match row difference",
                           "kv_prefix_difference": prefix_difference}
+    # Equal kv_store row totals can hide prefix drift that offsets between keys.
+    if "kv_store" not in rows and kv and (unexplained := unexplained_kv(kv, kv_before)):
+        bad["kv_store"] = {"node_delta": 0, "rust_delta": 0, "kv_unexplained": unexplained}
     return bad
-
-
-def dominant(statuses: dict) -> str:
-    return max(statuses, key=lambda s: statuses[s])
 
 
 def compare(out: Path) -> dict:
@@ -439,7 +442,8 @@ def compare(out: Path) -> dict:
         if not a or not b:
             status_diffs.append({"op": op, "node": a and a["statuses"], "rust": b and b["statuses"]})
             continue
-        if dominant(a["statuses"]) != dominant(b["statuses"]):
+        # Any status code seen on one side only counts, not just a different majority code.
+        if set(a["statuses"]) != set(b["statuses"]):
             status_diffs.append({"op": op, "node": a["statuses"], "rust": b["statuses"]})
         elif a["shapes"] != b["shapes"]:
             shape_diffs.append({"op": op, "node": a["shapes"], "rust": b["shapes"]})
@@ -468,7 +472,7 @@ def compare(out: Path) -> dict:
         for kind, result in s.items()
     )
     kv_recorded = all("kv" in m for m in (meta["before"], meta["after"]["node"], meta["after"]["rust"]))
-    bad_rows = unexpected_rows(rows, kv, kv_recorded)
+    bad_rows = unexpected_rows(rows, kv, kv_recorded, kv_before)
     slow = latency_regressions(n_ops, r_ops)
     green = (completed and not status_diffs and not rust_5xx and not shape_diffs and not bad_rows and not slow
              and all(v["node"] == v["rust"] == v["before"] for v in cost.values()))
