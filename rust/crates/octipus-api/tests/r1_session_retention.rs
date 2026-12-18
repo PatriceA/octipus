@@ -308,6 +308,107 @@ async fn retention_stops_when_the_policy_changes_after_candidate_selection() {
     assert!(status(&pool, &second).await.is_none());
 }
 
+/// Review of 3d76d617: a policy write after the sweep's final policy read
+/// waits for the delete to commit, the first insertion of the policy row
+/// included; it never lands between the read and the delete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retention_holds_policy_writes_off_until_the_delete_commits() {
+    use std::time::Duration;
+
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed_user(&pool).await;
+    let st = state(&pool);
+    let id = session(&pool, "telegram", 30, false).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO messages (session_id, role, content) VALUES ('{id}', 'user', 'x')"),
+    )
+    .await;
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM settings WHERE key = 'sessions.retentionDays' AND $1 <> ''",
+            &id
+        )
+        .await,
+        0,
+        "no policy row: the default 14 applies"
+    );
+
+    // Park the sweep after its final policy read: its message delete waits.
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM messages WHERE session_id = $1::uuid FOR UPDATE")
+        .bind(&id)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let sweep = tokio::spawn({
+        let st = Arc::clone(&st);
+        async move { cron::cleanup_sessions(&st, chrono::Utc::now()).await }
+    });
+    wait_for_lock_wait(&pool, "%DELETE FROM messages%").await;
+
+    let mut writer = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO settings (key, value, value_type, category)
+                 VALUES ('sessions.retentionDays', '0', 'number', 'sessions')",
+            )
+            .execute(&pool)
+            .await
+        }
+    });
+    tokio::select! {
+        done = &mut writer => panic!("policy write landed between the read and the delete: {done:?}"),
+        () = wait_for_lock_wait(&pool, "%INSERT INTO settings%") => {}
+    }
+    assert!(!sweep.is_finished());
+
+    hold.rollback().await.unwrap();
+    assert_eq!(sweep.await.unwrap().unwrap(), (0, 1));
+    tokio::time::timeout(Duration::from_secs(10), writer)
+        .await
+        .expect("policy write still blocked after the delete committed")
+        .unwrap()
+        .unwrap();
+    assert!(status(&pool, &id).await.is_none());
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM settings WHERE key = 'sessions.retentionDays' AND value = '0' AND $1 <> ''",
+            &id
+        )
+        .await,
+        1
+    );
+}
+
+/// Waits until a backend running a query matching `like` waits on a lock.
+async fn wait_for_lock_wait(pool: &PgPool, like: &str) {
+    use std::time::Duration;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   AND query LIKE $1)",
+            )
+            .bind(like)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no backend waited on a lock for {like}"));
+}
+
 /// Review of 761089f1: a pin committed while the sweep waits on the session
 /// row is honoured; the eligibility recheck and the delete share one lock.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

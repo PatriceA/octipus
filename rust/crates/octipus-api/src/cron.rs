@@ -304,7 +304,8 @@ async fn maybe_cleanup_sessions(state: &crate::AppState, now: DateTime<Utc>) {
 /// when `sessions.retentionDays` is above 0, delete sessions idle past it
 /// (`deleteExpired`): never a pinned or supervised one, one with a running
 /// agent, a pending monitor or open channel work. Each candidate is locked,
-/// checked again and deleted in one transaction. An unreadable or invalid
+/// checked again and deleted in one transaction that also holds settings
+/// writes off until commit. An unreadable or invalid
 /// retention policy deletes nothing. Returns `(archived, deleted)`.
 ///
 /// # Errors
@@ -378,7 +379,15 @@ pub async fn cleanup_sessions(
             if still.is_none() {
                 continue;
             }
-            // The policy must still be readable and unchanged at delete time.
+            // The policy must still be readable and unchanged at delete time,
+            // and stay so until commit: SHARE blocks every settings INSERT,
+            // UPDATE and DELETE (first insertion of the policy row included)
+            // until this delete commits, and waits for writers in flight.
+            // ponytail: table lock, held one session delete long; a per-key
+            // advisory lock taken by every settings writer if that ever bites.
+            sqlx::query("LOCK TABLE settings IN SHARE MODE")
+                .execute(&mut *tx)
+                .await?;
             if stored_retention_days(&mut *tx, env).await != Some(retention_days) {
                 tracing::warn!(
                     "Session cleanup: sessions.retentionDays changed or unreadable; sweep stopped"
