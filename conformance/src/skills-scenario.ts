@@ -19,6 +19,7 @@
  * them (aliases, pins, topics, personal removal), then unmounts and reloads
  * again, so later scenarios see no mounted skill.
  */
+import './work-root.ts';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
