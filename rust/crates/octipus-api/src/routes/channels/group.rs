@@ -1092,6 +1092,26 @@ pub(crate) fn messages(kind: &str, chat: &str, thread: &str) -> Vec<Buffered> {
         .unwrap_or_default()
 }
 
+/// `groupThreads`: every recorded thread of a chat with messages of the
+/// last day, least recently written first (Node's `Map` order).
+pub(crate) fn threads_of(kind: &str, chat: &str) -> Vec<(String, Vec<Buffered>)> {
+    let prefix = buffer_key(kind, chat, "");
+    let cut = cutoff(now_ms());
+    let b = BUFFER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut out: Vec<(u64, String, Vec<Buffered>)> =
+        b.0.iter()
+            .filter_map(|(k, (l, tick))| {
+                let thread = k.strip_prefix(&prefix)?;
+                let list: Vec<Buffered> = l.iter().filter(|m| m.at >= cut).cloned().collect();
+                (!list.is_empty()).then(|| (*tick, thread.to_owned(), list))
+            })
+            .collect();
+    out.sort_by_key(|(tick, _, _)| *tick);
+    out.into_iter().map(|(_, t, l)| (t, l)).collect()
+}
+
 /// `findGroupMessage`.
 pub(crate) fn find_message(kind: &str, chat: &str, thread: &str, id: &str) -> Option<Buffered> {
     messages(kind, chat, thread)

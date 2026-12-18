@@ -495,7 +495,6 @@ pub(crate) async fn feedback(
 }
 
 /// `recentGroupFeedback`: ✅ / ❌ since `since` (ISO), what slows listen.
-#[expect(dead_code, reason = "listen mode (group-listen.ts) is not ported yet")]
 pub(crate) async fn recent_feedback(db: &PgPool, group: &str, since: &str) -> Res<(i64, i64)> {
     sqlx::query_as(
         "SELECT count(*) FILTER (WHERE value = 1), count(*) FILTER (WHERE value = -1)
@@ -508,7 +507,6 @@ pub(crate) async fn recent_feedback(db: &PgPool, group: &str, since: &str) -> Re
 }
 
 /// `listUnpromptedGroupChannels`: enrolments that may post unprompted.
-#[expect(dead_code, reason = "listen mode (group-listen.ts) is not ported yet")]
 pub(crate) async fn list_unprompted(db: &PgPool) -> Res<Vec<GroupChannel>> {
     let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {} FROM group_channels g WHERE g.mode <> 'mention'",
@@ -521,7 +519,6 @@ pub(crate) async fn list_unprompted(db: &PgPool) -> Res<Vec<GroupChannel>> {
 
 /// `claimUnpromptedSlot`: one conditional UPDATE, so of two processes only
 /// one wins. `day` is the channel-local `YYYY-MM-DD`.
-#[expect(dead_code, reason = "listen mode (group-listen.ts) is not ported yet")]
 pub(crate) async fn claim_unprompted_slot(
     db: &PgPool,
     group: &GroupChannel,

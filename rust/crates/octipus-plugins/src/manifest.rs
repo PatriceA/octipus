@@ -356,6 +356,23 @@ pub fn validate_record_data(
 /// The reason `expr` is not a valid five-field cron expression, or `None`.
 #[must_use]
 pub fn cron_problem(expr: &str) -> Option<String> {
+    parse_cron(expr).err()
+}
+
+/// `CronSpec`: the values of each field (bit `v` set: `v` matches; a day
+/// of week 7 is 0), and whether the day fields were `*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CronSpec {
+    sets: [u64; 5],
+    dom_any: bool,
+    dow_any: bool,
+}
+
+/// `parseCron`: the spec, or the reason it is not one.
+///
+/// # Errors
+/// The reason, worded as Node's.
+pub fn parse_cron(expr: &str) -> Result<CronSpec, String> {
     const FIELDS: [(u32, u32, &str); 5] = [
         (0, 59, "minute"),
         (0, 23, "hour"),
@@ -371,12 +388,13 @@ pub fn cron_problem(expr: &str) -> Option<String> {
         .collect();
     // `split(/\s+/)` of a trimmed text: an empty text is one empty part.
     if parts.len() != 5 {
-        return Some("five fields: minute hour day-of-month month day-of-week".to_owned());
+        return Err("five fields: minute hour day-of-month month day-of-week".to_owned());
     }
-    for (text, (min, max, name)) in parts.iter().zip(FIELDS) {
+    let mut sets = [0_u64; 5];
+    for (i, (text, (min, max, name))) in parts.iter().zip(FIELDS).enumerate() {
         for part in text.split(',') {
             let Some(c) = PART.captures(part) else {
-                return Some(format!(
+                return Err(format!(
                     "{name}: \"{part}\" is not a number, range, step or *"
                 ));
             };
@@ -387,14 +405,45 @@ pub fn cron_problem(expr: &str) -> Option<String> {
                 hi = num(3).unwrap_or(if num(4).is_some() { max } else { lo });
             }
             if lo < min || hi > max || lo > hi {
-                return Some(format!("{name}: \"{part}\" is outside {min}-{max}"));
+                return Err(format!("{name}: \"{part}\" is outside {min}-{max}"));
             }
-            if num(4).is_some_and(|step| step < 1) {
-                return Some(format!("{name}: a step is at least 1"));
+            let step = num(4).unwrap_or(1);
+            if step < 1 {
+                return Err(format!("{name}: a step is at least 1"));
+            }
+            for v in (lo..=hi).step_by(step as usize) {
+                let v = if name == "day of week" && v == 7 {
+                    0
+                } else {
+                    v
+                };
+                sets[i] |= 1 << v;
             }
         }
     }
-    None
+    Ok(CronSpec {
+        sets,
+        dom_any: parts[2] == "*",
+        dow_any: parts[4] == "*",
+    })
+}
+
+/// `cronMatches`: whether the minute starting at `at` (UTC) is one the spec
+/// fires on. As in cron, when both day fields are restricted either matches.
+#[must_use]
+pub fn cron_matches(spec: &CronSpec, at: chrono::DateTime<chrono::Utc>) -> bool {
+    use chrono::{Datelike, Timelike};
+    let has = |i: usize, v: u32| spec.sets[i] & (1 << v) != 0;
+    if !has(0, at.minute()) || !has(1, at.hour()) || !has(3, at.month()) {
+        return false;
+    }
+    let dom = has(2, at.day());
+    let dow = has(4, at.weekday().num_days_from_sunday());
+    if spec.dom_any || spec.dow_any {
+        dom && dow
+    } else {
+        dom || dow
+    }
 }
 
 // ── Role ids (core/agent/role-rules.ts) ──────────────────────────────────────
@@ -1849,6 +1898,14 @@ mod tests {
     fn schema_builds_and_cron_reads_like_node() {
         LazyLock::force(&MANIFEST);
         assert_eq!(cron_problem("1-5/2 0 * * 7"), None);
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().to_utc();
+        let spec = parse_cron("*/15 9 * * 1-5").unwrap();
+        assert!(cron_matches(&spec, at("2026-12-18T09:30:00Z"))); // a Friday
+        assert!(!cron_matches(&spec, at("2026-12-19T09:30:00Z"))); // Saturday
+        assert!(!cron_matches(&spec, at("2026-12-18T09:31:00Z")));
+        let either = parse_cron("0 0 1 * 7").unwrap();
+        assert!(cron_matches(&either, at("2026-12-20T00:00:00Z"))); // a Sunday, not the 1st
+        assert!(cron_matches(&either, at("2027-01-01T00:00:00Z"))); // the 1st, a Friday
         assert_eq!(
             cron_problem("*/0 * * * *").as_deref(),
             Some("minute: a step is at least 1")

@@ -53,6 +53,18 @@ const SDK_SHA_FILE: &str = "web/public/octipus-artifact-client.sha256.txt";
 static LIMITS: LazyLock<RateLimiter> = LazyLock::new(RateLimiter::default);
 /// artifact id → when this process last wrote its view (`viewPersistedAt`).
 static VIEWS: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Mutex::default);
+/// artifact id → its last view in this process (`lastViewedAt`), what the
+/// refresh wake-gate reads.
+static LAST_VIEWED: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Mutex::default);
+
+/// `getLastViewMs`: this process's last view of the artifact, epoch ms.
+pub(crate) fn last_view_ms(artifact_id: &str) -> Option<i64> {
+    LAST_VIEWED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(artifact_id)
+        .copied()
+}
 
 /// The routes the cutover groups mount for `prefix` (`/a` or
 /// `/__artifacts__/a`), behind the pipeline.
@@ -276,8 +288,17 @@ fn sdk_available() -> bool {
 
 /// `recordArtifactView`: `artifacts.last_viewed_at`, at most hourly per
 /// artifact from this process; not awaited by the page.
-fn record_view(db: &PgPool, artifact_id: &str) {
+pub(crate) fn record_view(db: &PgPool, artifact_id: &str) {
     let now = chrono::Utc::now().timestamp_millis();
+    {
+        let mut last = LAST_VIEWED.lock().unwrap_or_else(PoisonError::into_inner);
+        // ponytail: clears all past the bound, where Node drops the oldest;
+        // the dropped ones idle until their next view, as Node's oldest does.
+        if last.len() >= MAX_TRACKED_VIEWS && !last.contains_key(artifact_id) {
+            last.clear();
+        }
+        last.insert(artifact_id.to_owned(), now);
+    }
     {
         let mut views = VIEWS.lock().unwrap_or_else(PoisonError::into_inner);
         if views

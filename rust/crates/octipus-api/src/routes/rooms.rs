@@ -189,6 +189,56 @@ pub(crate) async fn room_workspace_for(
         .map(|a| a.room.workspace_id))
 }
 
+/// Whether `user` may still ask the agent in the room (`roomAccess` and
+/// `can(role, 'run_agent')`), for the listen gate (`authorMayAsk`).
+pub(crate) async fn may_ask_agent(state: &AppState, user: &str, room_id: &str) -> Out<bool> {
+    let sp = Sp::new(state).await?;
+    let mut c = sp.db.acquire().await?;
+    Ok(room_access(&mut c, sp.hosts(), user, room_id)
+        .await?
+        .is_some_and(|a| can(Some(&a.role), "run_agent")))
+}
+
+/// `handleRoomListen`: a proactive room's positive probe queues the turn
+/// that answers `question` as the member who asked it. `None`: the member
+/// may no longer ask here, or the question is not theirs in this room.
+pub(crate) async fn listen_turn(
+    state: &Arc<AppState>,
+    room_id: &str,
+    requester: &str,
+    question: &str,
+) -> Out<Option<usize>> {
+    let sp = Sp::new(state).await?;
+    let mut c = sp.db.acquire().await?;
+    match room_access(&mut c, sp.hosts(), requester, room_id).await? {
+        Some(a) if can(Some(&a.role), "run_agent") => {}
+        _ => return Ok(None),
+    }
+    let posted: Option<bool> = sqlx::query_scalar(
+        "SELECT role = 'user' AND author_user_id::text = $3 FROM messages WHERE id::text = $1 AND session_id::text = $2",
+    )
+    .bind(question)
+    .bind(room_id)
+    .bind(requester)
+    .fetch_optional(&mut *c)
+    .await?;
+    if posted != Some(true) {
+        return Ok(None);
+    }
+    let name = super::spaces::display_names(&mut c, &[requester.to_owned()])
+        .await?
+        .into_iter()
+        .next()
+        .map_or_else(|| "A member".to_owned(), |(_, n)| n);
+    let req = queue::Request {
+        requester_id: requester.to_owned(),
+        requester_name: name,
+        message_id: question.to_owned(),
+        enqueued_at: chrono::Utc::now(),
+    };
+    Ok(queue::enqueue(state, room_id, req).ok())
+}
+
 /// `requireRoom`: `not_found` for a stranger, a missing room and a room of
 /// another space alike.
 async fn require_room(sp: &Sp<'_>, user: &str, ws: &str, room_id: &str) -> Out<Access> {
