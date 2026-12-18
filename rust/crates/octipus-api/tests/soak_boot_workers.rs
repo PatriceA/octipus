@@ -548,3 +548,51 @@ async fn first_boot_writes_settings_and_the_bootstrap_model_like_node() {
          artifacts.tokenSecret=*@system:bootstrap,logging.level=warn@system"
     );
 }
+
+/// The first-boot artifact signing key is stored, but never published on
+/// `settings:changed` nor put in the shared `kv_store` cache: the event
+/// names only the key, so listeners re-read the row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn artifact_signing_key_is_stored_but_never_published_or_cached() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let mut sub = octipus_db::pubsub::Subscriber::connect(&pool)
+        .await
+        .unwrap();
+    sub.subscribe("settings:changed").await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    boot_workers::boot(&state(&pool), true, &dir.path().join("mcp-token")).await;
+
+    let secret = one(
+        &pool,
+        "SELECT value FROM settings WHERE key = 'artifacts.tokenSecret'",
+    )
+    .await;
+    assert_eq!(secret.len(), 64);
+    assert!(secret.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    let mut events = Vec::new();
+    while let Ok(Ok((_, message))) =
+        tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await
+    {
+        events.push(message);
+    }
+    assert!(
+        events.iter().all(|e| !e.to_string().contains(&secret)),
+        "{events:?}"
+    );
+    let key_events: Vec<_> = events
+        .iter()
+        .filter(|e| e["key"] == "artifacts.tokenSecret")
+        .collect();
+    assert_eq!(
+        key_events,
+        [&serde_json::json!({"key": "artifacts.tokenSecret", "updatedBy": "system:bootstrap"})]
+    );
+    let cached: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM kv_store WHERE strpos(value, $1) > 0")
+            .bind(&secret)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(cached, 0);
+}

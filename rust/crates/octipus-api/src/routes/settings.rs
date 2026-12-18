@@ -5,7 +5,9 @@
 //! A write does what `SettingsService.set` does: the `settings` row, the
 //! shared cache key `settings:<key>` (60 s), then `settings:changed` with
 //! `{key, value, oldValue, updatedBy}`, which Node's subscriber applies like
-//! its own write (`localCache`, hot-reload handlers). The front then waits
+//! its own write (`localCache`, hot-reload handlers). A secret key
+//! (`artifacts.tokenSecret`, …) is not cached and its event is `{key,
+//! updatedBy}` only: a listener reloads the row instead. The front then waits
 //! for its own listener ([`Live::settle`](crate::pipeline::settings::Live)),
 //! so the next native read sees the write, as Node's `localCache` does.
 //!
@@ -524,6 +526,12 @@ impl Ctx<'_> {
         .execute(self.db)
         .await;
         if let Err(sqlx::Error::Database(_)) = &written {
+            // A secret never reaches an error text (logged as `Request error`).
+            let text = if is_secret {
+                "[redacted]"
+            } else {
+                text.as_str()
+            };
             // Drizzle's DrizzleQueryError text for the statement Node ran.
             let exists: bool =
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM settings WHERE key = $1)")
@@ -549,6 +557,9 @@ impl Ctx<'_> {
     }
 
     /// The shared cache key, then `settings:changed` (both `set` and `update`).
+    /// A secret key is never cached or published: its cache key is dropped
+    /// and the event names only the key, so listeners re-read the row
+    /// (`pipeline::settings`).
     async fn publish(
         &self,
         key: &str,
@@ -557,8 +568,14 @@ impl Ctx<'_> {
         old: &Value,
         user_id: Option<&str>,
     ) -> Result<(), Failure> {
-        kv::set(self.db, &format!("settings:{key}"), text, CACHE_TTL_SECS).await?;
-        let mut event = json!({ "key": key, "value": value, "oldValue": old });
+        let cache = format!("settings:{key}");
+        let mut event = if self.reg.def(key).is_some_and(|d| d.is_secret) {
+            kv::delete(self.db, &cache).await?;
+            json!({ "key": key })
+        } else {
+            kv::set(self.db, &cache, text, CACHE_TTL_SECS).await?;
+            json!({ "key": key, "value": value, "oldValue": old })
+        };
         if let Some(user_id) = user_id {
             event["updatedBy"] = Value::from(user_id);
         }

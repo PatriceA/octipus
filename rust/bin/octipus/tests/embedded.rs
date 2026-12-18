@@ -159,7 +159,7 @@ fn embedded_start_imports_a_pglite_dir_and_keeps_it_on_failure() {
     assert!(!out.status.success());
     assert!(error.contains("DATA_DIR is unchanged"), "{error}");
     assert_eq!(tree(&data), before);
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    assert_eq!(entries(tmp.path()).len(), 1);
 }
 
 /// A directory left by a killed import: `postgres/` and the bundle, as
@@ -201,12 +201,7 @@ fn import_resumes_an_interrupted_activation() {
         ok(&out);
         assert_eq!(tree(&data), imported, "moved_aside={moved_aside}");
         assert_eq!(tree(&backup), original, "moved_aside={moved_aside}");
-        let mut left: Vec<_> = fs::read_dir(tmp.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["data", "data.pglite-backup-1"]);
+        assert_eq!(entries(tmp.path()), ["data", "data.pglite-backup-1"]);
     }
 }
 
@@ -239,11 +234,7 @@ fn import_discards_a_partial_marker_and_imports_again() {
             );
             assert!(!marker.exists(), "{partial:?} #{attempt}");
             assert_eq!(tree(&data), original, "{partial:?} #{attempt}");
-            let left: Vec<_> = fs::read_dir(tmp.path())
-                .unwrap()
-                .map(|e| e.unwrap().file_name().into_string().unwrap())
-                .collect();
-            assert_eq!(left, ["data"], "{partial:?} #{attempt}");
+            assert_eq!(entries(tmp.path()), ["data"], "{partial:?} #{attempt}");
         }
     }
 }
@@ -259,7 +250,7 @@ fn import_refuses_missing_or_non_pglite_sources_without_changes() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("holds no PGlite database"));
     assert!(!data.exists());
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert_eq!(entries(tmp.path()).len(), 0);
 
     fs::create_dir(&data).unwrap();
     fs::write(data.join("keep.bin"), [0, 255, 10]).unwrap();
@@ -271,7 +262,7 @@ fn import_refuses_missing_or_non_pglite_sources_without_changes() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("holds no PGlite database"));
     assert_eq!(tree(&data), before);
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    assert_eq!(entries(tmp.path()).len(), 1);
 }
 
 #[test]
@@ -298,7 +289,7 @@ fn import_failure_rolls_back_original_and_stops_cluster() {
     assert!(data.join("nested empty").is_dir());
     // Staging and scratch must be gone, and the fresh native cluster must
     // have stopped before its directory was removed during rollback.
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    assert_eq!(entries(tmp.path()).len(), 1);
 }
 
 #[test]
@@ -322,7 +313,145 @@ fn import_rejects_symlink_without_modifying_source_or_target() {
     assert_eq!(fs::read_link(data.join("link")).unwrap(), target);
     assert_eq!(fs::read(&target).unwrap(), b"untouched");
     assert_eq!(fs::read_to_string(data.join("PG_VERSION")).unwrap(), "18\n");
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+    assert_eq!(entries(tmp.path()).len(), 2);
+}
+
+/// The PGlite fixture (`tests/fixtures/make-pglite-fixture.sh`), unpacked
+/// as `<dir>/data`.
+fn unpack_fixture(dir: &Path) -> PathBuf {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pglite_data.tar.xz");
+    ok(&Command::new("tar")
+        .arg("-xJf")
+        .arg(&fixture)
+        .arg("-C")
+        .arg(dir)
+        .output()
+        .unwrap());
+    dir.join("data")
+}
+
+/// Two overlapping imports of one `DATA_DIR`: the per-directory lock lets
+/// one convert while the other waits, then sees the finished import and
+/// succeeds without touching it.
+#[test]
+fn overlapping_imports_convert_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = unpack_fixture(tmp.path());
+    let _cluster = Cluster(data.clone());
+    let before = tree(&data);
+    let runs: Vec<_> = (0..2)
+        .map(|_| {
+            octipus(&data, tmp.path())
+                .arg("import-pglite")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let logs: Vec<String> = runs
+        .into_iter()
+        .map(|c| ok(&c.wait_with_output().unwrap()))
+        .collect();
+    let converted = logs
+        .iter()
+        .filter(|l| l.contains("PGlite data verified"))
+        .count();
+    assert_eq!(converted, 1, "{logs:#?}");
+    assert!(
+        logs.iter()
+            .any(|l| l.contains("already imported by another process")),
+        "{logs:#?}"
+    );
+    let left = entries(tmp.path());
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left[1].starts_with("data.pglite-backup-"), "{left:?}");
+    assert!(
+        tree(&tmp.path().join(&left[1])) == before,
+        "the PGlite original changed"
+    );
+    // The imported cluster serves the migrated data: nothing left to apply.
+    assert_eq!(
+        applied(&ok(&octipus(&data, tmp.path())
+            .arg("migrate")
+            .output()
+            .unwrap())),
+        0
+    );
+}
+
+/// A `DATA_DIR` the Node backend still runs on is refused, unchanged; a
+/// `postmaster.pid` left by a killed Node is not.
+#[test]
+fn import_refuses_a_live_legacy_writer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let _cluster = Cluster(data.clone());
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+    // What PGlite 0.5 writes while open (its PID is always -42).
+    fs::write(
+        data.join("postmaster.pid"),
+        "-42\n/pglite/data\n1797635693\n5432\n\n\n 38752293         1\n",
+    )
+    .unwrap();
+    let before = tree(&data);
+    // A stand-in writer holding a relation file open, as PGlite does.
+    let mut writer = Command::new("sh")
+        .args(["-c", r#"exec 3<"$1"; exec sleep 60"#, "sh"])
+        .arg(data.join("PG_VERSION"))
+        .spawn()
+        .unwrap();
+    let holds = || {
+        fs::read_dir(format!("/proc/{}/fd", writer.id()))
+            .unwrap()
+            .any(|fd| fs::read_link(fd.unwrap().path()).is_ok_and(|t| t.starts_with(&data)))
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !holds() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "writer never opened its file"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    for command in ["migrate", "import-pglite"] {
+        let out = octipus(&data, tmp.path()).arg(command).output().unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{command}: {error}");
+        assert!(
+            error.contains("stop the old Octipus process first"),
+            "{command}: {error}"
+        );
+        assert!(
+            error.contains(&writer.id().to_string()),
+            "{command}: {error}"
+        );
+        assert_eq!(tree(&data), before, "{command}");
+        assert_eq!(entries(tmp.path()), ["data"], "{command}");
+    }
+    writer.kill().unwrap();
+    writer.wait().unwrap();
+    // Stale lock file: the import goes ahead (and fails later on this
+    // stand-in, which has no pg_control).
+    let out = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("pg_control"), "{error}");
+    assert_eq!(tree(&data), before);
+}
+
+/// Names in `dir`, without the import lock file (kept by design).
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| !n.ends_with(".pglite-import.lock"))
+        .collect();
+    names.sort();
+    names
 }
 
 /// Every file under `dir`, by relative path.
@@ -354,14 +483,7 @@ fn import_pglite_keeps_every_row() {
     // A PGlite directory as Node's embedded mode leaves it, migrated and with
     // rows: generated once with Node (tests/fixtures/make-pglite-fixture.sh),
     // so this test runs no Node.
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pglite_data.tar.xz");
-    ok(&Command::new("tar")
-        .arg("-xJf")
-        .arg(&fixture)
-        .arg("-C")
-        .arg(tmp.path())
-        .output()
-        .unwrap());
+    unpack_fixture(tmp.path());
     let before = tree(&data);
 
     // Simulate an interrupted older upgrade with a foreign marker and a

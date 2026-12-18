@@ -39,11 +39,17 @@
 
 set -euo pipefail
 umask 077
-# The admin account lives in shell variables, out of the environment: Git,
-# Cargo and build scripts must not inherit it; only `octipus setup` gets it.
+# Every OCTIPUS_SETUP_* value (admin account, provider API key, database URL)
+# moves out of the environment into shell variables: Git, Cargo, build
+# scripts and the backend must not inherit them; only `octipus setup` gets them.
 admin_user="${OCTIPUS_SETUP_ADMIN_USER:-}"
 admin_pass="${OCTIPUS_SETUP_ADMIN_PASS:-}"
-unset OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS
+storage="${OCTIPUS_SETUP_STORAGE:-}"
+setup_env=()
+for v in $(compgen -e | grep '^OCTIPUS_SETUP_' || true); do
+  case "$v" in OCTIPUS_SETUP_ADMIN_USER|OCTIPUS_SETUP_ADMIN_PASS|OCTIPUS_SETUP_STORAGE) ;; *) setup_env+=("$v=${!v}") ;; esac
+  unset "$v"
+done
 
 REPO_URL="${OCTIPUS_REPO:-https://github.com/PatriceA/octipus.git}"
 INSTALL_DIR="${OCTIPUS_INSTALL_DIR:-$HOME/.octipus/app}"
@@ -88,6 +94,16 @@ case "$(uname -s)" in
 esac
 ok "Platform: $OS"
 
+# Embedded storage needs the Postgres bundle, pinned for Linux x86_64 only
+# (rust/bin/octipus/build.rs PINS). Refuse it here, before anything is built
+# or written, rather than at migration.
+[ "$QUICK" = 1 ] && storage="${storage:-embedded}"
+if [ "$storage" = embedded ] && [ "$SKIP_SETUP" = 0 ] && ! { [ "$OS" = linux ] && [ "$(uname -m)" = x86_64 ]; }; then
+  err "Embedded storage (--quick) is available on Linux x86_64 only, not $OS $(uname -m)."
+  err 'Use an external PostgreSQL with pgvector: OCTIPUS_SETUP_STORAGE=external OCTIPUS_SETUP_DATABASE_URL=postgresql://..., or the Docker image (docs/INSTALLATION.md).'
+  exit 1
+fi
+
 for tool in git curl cargo; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     [ "$tool" = cargo ] && err "Rust toolchain not found. Install it from https://rustup.rs and re-run." \
@@ -109,7 +125,7 @@ if [ "$SKIP_SETUP" = 0 ] && [ -z "$admin_user$admin_pass" ]; then
   printf 'Admin password: '; IFS= read -rs admin_pass <&3; echo
   exec 3<&-
 fi
-[ "$QUICK" = 1 ] && export OCTIPUS_SETUP_STORAGE=embedded
+[ -z "$storage" ] || setup_env+=("OCTIPUS_SETUP_STORAGE=$storage")
 
 # ─── Clone or update ───────────────────────────────────────────────────────
 if [ -d "$INSTALL_DIR/.git" ]; then
@@ -182,10 +198,22 @@ if [ -n "$WANT_DESKTOP" ]; then
   ok "Desktop dependencies installed"
 fi
 
+# ─── Stop a running backend ────────────────────────────────────────────────
+# It holds the database: an embedded one (the Node backend's PGlite data
+# directory included) must not be migrated or imported under a live writer.
+# `octipus stop` stops this checkout's backend and supervisor, Node or Rust.
+pid=$(cat "$HOME/.octipus/backend.pid" 2>/dev/null || true)
+if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  say "Stopping the running backend (PID $pid) before migrating..."
+  "$OCTIPUS_BIN" stop
+  START=1
+fi
+
 # ─── Setup: .env, migrations, seeds, admin ─────────────────────────────────
 if [ "$SKIP_SETUP" = 0 ]; then
   say "Running setup (storage, secrets, migrations, admin)..."
-  OCTIPUS_SETUP_ADMIN_USER="$admin_user" OCTIPUS_SETUP_ADMIN_PASS="$admin_pass" \
+  env ${setup_env[@]+"${setup_env[@]}"} \
+    OCTIPUS_SETUP_ADMIN_USER="$admin_user" OCTIPUS_SETUP_ADMIN_PASS="$admin_pass" \
     "$OCTIPUS_BIN" setup --non-interactive
 elif [ -f .env ]; then
   say "Applying migrations and seeds..."

@@ -52,14 +52,40 @@ const TABLES_SQL: &str = "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_c
 /// The database PGlite keeps everything in, and its bootstrap superuser.
 const PGLITE_DB: &str = "postgres";
 
+/// How long a process waits for another one's import before giving up.
+const LOCK_WAIT: Duration = Duration::from_mins(30);
+
 /// Convert the PGlite cluster in `data_dir`, or finish an interrupted
-/// activation; returns the backup's path.
+/// activation; returns the backup's path, or `None` when another process
+/// finished the import while this one waited for the lock.
+///
+/// Import and recovery hold an exclusive lock on the sibling
+/// `.<DATA_DIR name>.pglite-import.lock`, so overlapping `serve`, `migrate`
+/// and `import-pglite` runs never share the staging directory or the marker.
 ///
 /// # Errors
-/// When `data_dir` is no PGlite cluster or any step fails; `data_dir` is then
-/// as before.
-pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
+/// When `data_dir` is no PGlite cluster, the old Node backend still runs on
+/// it, or any step fails; `data_dir` is then as before.
+pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<Option<PathBuf>> {
+    let (_, marker) = staging_paths(data_dir);
+    anyhow::ensure!(
+        embedded::is_pglite(data_dir) || marker.is_file(),
+        "DATA_DIR {} holds no PGlite database (no PG_VERSION file)",
+        data_dir.display()
+    );
+    let _lock = lock(data_dir).await?;
+    // Re-checked under the lock: a process that held it may have finished.
+    if !embedded::is_pglite(data_dir) && !marker.is_file() && data_dir.join("postgres").is_dir() {
+        return Ok(None);
+    }
+    run_locked(data_dir, port).await.map(Some)
+}
+
+async fn run_locked(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     let (staging, marker) = staging_paths(data_dir);
+    if embedded::is_pglite(data_dir) {
+        refuse_live_writer(data_dir)?;
+    }
     if marker.is_file() {
         if let Some(backup) = read_marker(data_dir, &marker) {
             return activate(data_dir, &staging, &marker, &backup, false);
@@ -113,7 +139,109 @@ pub async fn run(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     let mut name = data_dir.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".pglite-backup-{secs}"));
     let backup = parent(data_dir).join(name);
+    // The Node backend may have been started while the copy was converted.
+    if let Err(err) = refuse_live_writer(data_dir) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(err.context("PGlite import stopped; DATA_DIR is unchanged"));
+    }
     activate(data_dir, &staging, &marker, &backup, true)
+}
+
+/// The exclusive advisory lock for `data_dir`'s import, held until the file
+/// is dropped. Waits up to [`LOCK_WAIT`] for another process. The file is
+/// never removed: a waiter would hold the removed inode while a newcomer
+/// locks a fresh one.
+async fn lock(data_dir: &Path) -> anyhow::Result<std::fs::File> {
+    let name = data_dir.file_name().unwrap_or_default().to_string_lossy();
+    let path = parent(data_dir).join(format!(".{name}.pglite-import.lock"));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    let started = std::time::Instant::now();
+    let mut waited = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("cannot lock {}", path.display()));
+            }
+        }
+        if !waited {
+            waited = true;
+            tracing::info!(lock = %path.display(), "waiting for another process importing the PGlite database");
+        }
+        anyhow::ensure!(
+            started.elapsed() < LOCK_WAIT,
+            "another Octipus process has held {} for {} minutes while importing the PGlite database in {}; let it finish or stop it, then retry",
+            path.display(),
+            LOCK_WAIT.as_secs() / 60,
+            data_dir.display()
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Refuse while the Node backend still runs on `data_dir`. PGlite writes
+/// `postmaster.pid` with the fake PID -42, removes it on a clean close and
+/// keeps relation files open while running. So with that file present, any
+/// other process holding a file under `data_dir` open is a live writer, as is
+/// a live positive PID in it; without either, a killed process left it.
+fn refuse_live_writer(data_dir: &Path) -> anyhow::Result<()> {
+    let pid_file = data_dir.join("postmaster.pid");
+    if !pid_file.exists() {
+        return Ok(());
+    }
+    // ponytail: Linux `/proc` (WSL2 and Docker included); processes of other
+    // users are invisible. Elsewhere the lock file must go by hand.
+    anyhow::ensure!(
+        Path::new("/proc/self/fd").is_dir(),
+        "{} exists and running processes cannot be inspected here; stop the old Octipus process first, or remove that file if none runs",
+        pid_file.display()
+    );
+    let me = std::process::id();
+    let mut pids = holders(data_dir, me);
+    let first = std::fs::read(&pid_file).ok().and_then(|b| {
+        String::from_utf8_lossy(&b)
+            .lines()
+            .next()
+            .and_then(|l| l.trim().parse::<u32>().ok())
+    });
+    pids.extend(first.filter(|&p| p != me && Path::new("/proc").join(p.to_string()).exists()));
+    pids.sort_unstable();
+    pids.dedup();
+    if pids.is_empty() {
+        return Ok(());
+    }
+    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+    anyhow::bail!(
+        "the old Octipus backend is still running on DATA_DIR {} (process {}); stop the old Octipus process first, then retry",
+        data_dir.display(),
+        pids.join(", ")
+    )
+}
+
+/// Processes other than `me` with a file under `data_dir` open.
+fn holders(data_dir: &Path, me: u32) -> Vec<u32> {
+    let Ok(dir) = data_dir.canonicalize() else {
+        return Vec::new();
+    };
+    let Ok(procs) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    procs
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|&pid| pid != me)
+        .filter(|pid| {
+            std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|fds| {
+                fds.filter_map(Result::ok)
+                    .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| t.starts_with(&dir)))
+            })
+        })
+        .collect()
 }
 
 /// [`run`] when `data_dir` holds a PGlite cluster or an unfinished
@@ -127,12 +255,18 @@ pub async fn upgrade_if_needed(data_dir: &Path, port: u16) -> anyhow::Result<()>
         return Ok(());
     }
     tracing::info!(data_dir = %data_dir.display(), "importing the Node backend's PGlite database");
-    let backup = run(data_dir, port).await?;
-    tracing::info!(
-        data_dir = %data_dir.display(),
-        backup = %backup.display(),
-        "PGlite database imported. The backup can be removed once verified."
-    );
+    if let Some(backup) = run(data_dir, port).await? {
+        tracing::info!(
+            data_dir = %data_dir.display(),
+            backup = %backup.display(),
+            "PGlite database imported. The backup can be removed once verified."
+        );
+    } else {
+        tracing::info!(
+            data_dir = %data_dir.display(),
+            "PGlite database already imported by another process"
+        );
+    }
     Ok(())
 }
 

@@ -860,3 +860,11 @@ Before the cutover Node booted the conformance stack, so its own probe wrote the
 
 **Deliberate deviation.** This is a platform change against Node, not a defect to reproduce. A native Windows port would be a separate plan item.
 
+
+## 90. A secret setting's `settings:changed` event carries no value
+
+**Symptom.** Node's generic settings write publishes every change, including secret settings such as the artifact JWT signing key `artifacts.tokenSecret`, as a `settings:changed` PostgreSQL notification with `value` and `oldValue`, and caches the raw value in the shared `kv_store` cache. Any database role that can `LISTEN` or read the cache sees the secret; a failed write can also put it into a logged SQL error. The first-boot bootstrap of the signing key goes through that path.
+
+**Rust behaviour.** For a key the settings registry marks `isSecret`, `rust/crates/octipus-api/src/routes/settings.rs` publishes only `{"key", "updatedBy"}`, deletes the cache entry `settings:<key>` instead of writing it, and redacts the value in a write error. The settings listener in `rust/crates/octipus-api/src/pipeline/settings.rs` reloads its snapshot from the `settings` table when an event has no value. Stored rows are unchanged (same format and upsert), so existing keys keep working. Test: `tests/soak_boot_workers.rs::artifact_signing_key_is_stored_but_never_published_or_cached`.
+
+**Deliberate deviation.** A Node subscriber on the same database would no longer receive secret values; after the cutover there is none.

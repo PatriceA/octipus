@@ -12,7 +12,7 @@ set -o pipefail 2>/dev/null || true
 #                                   backend, MCP server and web UI even if current)
 #   octi stop                       Stop all Octipus processes
 #   octi tui                        Terminal chat against a running backend
-#   octi open                       Web UI in the browser (starts it if needed)
+#   octi open [--dev]               Web UI served by the backend (--dev: Node dev server)
 #   octi desktop [opts]             Desktop app (thin client)
 #   octi edit                       TUI editor
 #   octi status                     Show running state
@@ -414,14 +414,8 @@ exec_tui_client() {
 
 cmd_open() {
   init_state_dir
-  # Opening a browser at a port with nothing behind it is a dead tab and a
-  # puzzle. Since `octi start` no longer brings the web UI up by itself, this
-  # is where a terminal user asks for it — so start it if it is not there.
-  if check_service "localhost" "$WEB_PORT"; then
-    open_browser "http://localhost:$WEB_PORT"
-    log_info "Opening http://localhost:$WEB_PORT"
-    return 0
-  fi
+  local dev=false
+  [[ "${1:-}" == --dev ]] && dev=true
 
   if ! curl -sf "http://localhost:$API_PORT/api/health" >/dev/null 2>&1; then
     log_error "Backend is not running on port $API_PORT"
@@ -429,8 +423,27 @@ cmd_open() {
     return 1
   fi
 
-  log_step "Web UI is not running — starting it..."
-  LAUNCH_DEV=false
+  # The Rust backend serves the installed web app (web/dist) on its own port.
+  # The Node web server is a development tool only: `octi open --dev`.
+  if [[ "$dev" == false ]]; then
+    if curl -sf "http://localhost:$API_PORT/" 2>/dev/null | grep -qi '<html'; then
+      open_browser "http://localhost:$API_PORT"
+      log_info "Opening http://localhost:$API_PORT"
+      return 0
+    fi
+    log_error "The backend on port $API_PORT serves no web app (web/dist is missing)"
+    log_hint "Install a built web app: OCTIPUS_WEB_DIST=<dir or .tar.gz> scripts/install.sh --skip-setup"
+    log_hint "Or run the development server: octi open --dev"
+    return 1
+  fi
+
+  if check_service "localhost" "$WEB_PORT"; then
+    open_browser "http://localhost:$WEB_PORT"
+    log_info "Opening http://localhost:$WEB_PORT"
+    return 0
+  fi
+  log_step "Web development server is not running — starting it..."
+  LAUNCH_DEV=true
   start_web
   echo ""
   echo -e "  Web UI:    ${CYAN}http://localhost:$WEB_PORT${NC}"
@@ -608,7 +621,7 @@ cmd_help() {
   echo ""
   echo -e "  ${BOLD}Clients${NC} ${DIM}— attach to a backend that is already running:${NC}"
   echo -e "    tui              Terminal chat — pins to the current directory as project"
-  echo -e "    open             Web UI in the browser — starts it if it is not up"
+  echo -e "    open [--dev]     Web UI served by the backend (--dev: development server)"
   echo -e "    desktop [opts]   Desktop app, in the background"
   echo -e "                     ${DIM}--foreground/-f attach · --stop quit · --build make a bundle${NC}"
   echo -e "    edit             TUI editor — pins to the current directory as project"
@@ -846,7 +859,7 @@ main() {
     plugin|plugins) run_backend_cli plugin "$@" ;;
     tui)     cmd_tui "$@" ;;
     edit)    cmd_edit "$@" ;;
-    open|web|webui) cmd_open ;;
+    open|web|webui) cmd_open "$@" ;;
     desktop) cmd_desktop "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
     help|--help|-h) cmd_help ;;

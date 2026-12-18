@@ -368,16 +368,20 @@ impl Task {
         });
     }
 
-    fn on_message(&self, channel: &str, message: &Value) {
+    /// `true`: the event carried no value (a secret key's invalidation),
+    /// so the snapshot must be reloaded from the rows.
+    fn on_message(&self, channel: &str, message: &Value) -> bool {
         if channel == pubsub::channel_identifier(CHANNEL) {
             // Node's handler ignores an event without a key.
             let Some(key) = message.get("key").and_then(Value::as_str) else {
-                return;
+                return false;
             };
             if key.is_empty() {
-                return;
+                return false;
             }
-            let value = message.get("value").unwrap_or(&Value::Null);
+            let Some(value) = message.get("value") else {
+                return true;
+            };
             self.snapshot.send_modify(|s| {
                 if let Snapshot::Ready(cur) = s {
                     let mut next = Settings::clone(cur);
@@ -390,6 +394,7 @@ impl Task {
         {
             self.pass(seq);
         }
+        false
     }
 }
 
@@ -461,7 +466,7 @@ async fn run(task: Task) {
         };
         match received {
             Ok(Some((channel, message))) => {
-                task.on_message(&channel, &message);
+                stale |= task.on_message(&channel, &message);
                 sub = Some(current);
             }
             // Reconnected; what was published meanwhile is lost.
@@ -884,6 +889,11 @@ mod tests {
         task.on_message(&settings, &event);
         task.on_message(&settings, &serde_json::json!({ "key": "", "value": 1 }));
         task.on_message(&settings, &serde_json::json!({ "value": 1 }));
+        // A secret's invalidation carries no value: reload, change nothing.
+        assert!(task.on_message(
+            &settings,
+            &serde_json::json!({ "key": "api.rateLimitMax", "updatedBy": "system" })
+        ));
         let Snapshot::Ready(s) = &*rx.borrow() else {
             panic!("a served snapshot survives an outage");
         };

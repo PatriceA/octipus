@@ -5,6 +5,10 @@
 # migrations and seeds, and start it again if it was running. On an embedded
 # install left by the Node backend, `octipus migrate` first imports its PGlite
 # DATA_DIR natively (verified, original kept as DATA_DIR.pglite-backup-<time>).
+# This is also the upgrade from a running Node installation: the Node CLI's
+# own `octi update` cannot build the Rust backend, so run this script directly
+# (bash ~/.octipus/app/scripts/update.sh); it stops the Node backend and its
+# supervisor, imports the data, relinks octi and starts the Rust backend.
 #
 #   scripts/update.sh [--dry-run]     --dry-run prints the steps, changes nothing
 #
@@ -57,6 +61,10 @@ for b in octipus octipus-mcp; do
     run mv -f "$bin_dir/$b.new" "$bin_dir/$b"
   fi
 done
+# A Node-era install linked octi to its built dist/octi (the Node CLI); the
+# launcher is bin/octi now.
+link=$(readlink "$bin_dir/octi" 2>/dev/null || true)
+case "$link" in "$root"/bin/octi|'') ;; "$root"/*) run ln -sfn "$root/bin/octi" "$bin_dir/octi" ;; esac
 run "$octipus" migrate
 run "$octipus" seed
 [ "$was_running" = 0 ] || run "$octipus" start

@@ -763,7 +763,9 @@ async fn run(project: &Path, env: &Env, args: &[String]) -> anyhow::Result<i32> 
         "  Open the web app: the setup guide on the home page sets Octipus up for what you do"
     );
     println!("  (coding agents, your mailbox, a chat, separate areas of work).");
-    println!("  octi start web     # backend + web UI (localhost:3007 by default)");
+    println!(
+        "  octi start web     # backend, then the web app it serves (localhost:3005 by default)"
+    );
     println!("  octi tui           # terminal chat");
     println!("  octi capabilities  # install optional tools (browser, MCP, …)\n");
     Ok(0)
@@ -783,6 +785,10 @@ fn fresh_config(env: &Env, default_data: String) -> anyhow::Result<(Bootstrap, S
     let storage_mode = setup_var(env, "STORAGE")
         .unwrap_or(DEFAULT_STORAGE)
         .to_owned();
+    // Before anything is written: an empty bundle would fail only at migrate.
+    if let Some(msg) = unsupported_storage(&storage_mode, DEFAULT_STORAGE == "embedded") {
+        bail!(msg);
+    }
     let cfg = Bootstrap {
         database_url: if storage_mode == "external" {
             setup_var(env, "DATABASE_URL")
@@ -802,6 +808,30 @@ fn fresh_config(env: &Env, default_data: String) -> anyhow::Result<(Bootstrap, S
         session_secret: secure_key()?,
     };
     Ok((cfg, secrets))
+}
+
+/// Why `mode` cannot run on this build, if it cannot (`embedded_ok`: the
+/// binary carries the Postgres bundle).
+fn unsupported_storage(mode: &str, embedded_ok: bool) -> Option<String> {
+    (mode == "embedded" && !embedded_ok).then(|| {
+        format!(
+            "Embedded storage is not available on {} {}: this build carries no Postgres bundle. \
+             Set OCTIPUS_SETUP_STORAGE=external and OCTIPUS_SETUP_DATABASE_URL to a PostgreSQL with pgvector.",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )
+    })
+}
+
+/// The setup inputs (`OCTIPUS_SETUP_*`: admin account, provider API key,
+/// database URL) stay with setup; `migrate`, `seed` and `serve` get only the
+/// settings passed explicitly.
+fn strip_setup_env(c: &mut std::process::Command, keys: impl Iterator<Item = std::ffi::OsString>) {
+    for k in keys {
+        if k.to_string_lossy().starts_with("OCTIPUS_SETUP_") {
+            c.env_remove(k);
+        }
+    }
 }
 
 /// `bootBackend`: this binary's `migrate` and `seed` (Node's boot did both;
@@ -828,6 +858,7 @@ async fn boot_backend(
                 ("SESSION_SECRET", s.session_secret.as_str()),
             ])
             .stdin(std::process::Stdio::null());
+        strip_setup_env(&mut c, std::env::vars_os().map(|(k, _)| k));
         c
     };
     for sub in ["migrate", "seed"] {
@@ -894,5 +925,33 @@ mod tests {
         assert_eq!(existing_secrets(&text), Some(s));
         assert!(text.ends_with("API_PORT=3005\n"));
         assert_eq!(existing_secrets("MASTER_KEY=a\nJWT_SECRET=b\n"), None);
+    }
+
+    #[test]
+    fn embedded_storage_is_refused_without_a_bundle() {
+        assert!(
+            unsupported_storage("embedded", false)
+                .is_some_and(|m| m.contains("OCTIPUS_SETUP_STORAGE=external"))
+        );
+        assert_eq!(unsupported_storage("embedded", true), None);
+        assert_eq!(unsupported_storage("external", false), None);
+    }
+
+    #[test]
+    fn backend_children_do_not_inherit_setup_secrets() {
+        let mut c = std::process::Command::new("true");
+        let keys = [
+            "OCTIPUS_SETUP_ADMIN_PASS",
+            "OCTIPUS_SETUP_API_KEY",
+            "OCTIPUS_SETUP_DATABASE_URL",
+            "PATH",
+        ];
+        strip_setup_env(&mut c, keys.iter().map(std::ffi::OsString::from));
+        let removed: Vec<_> = c
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_owned())
+            .collect();
+        assert_eq!(removed, &keys[..3]);
     }
 }

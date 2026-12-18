@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/insta
 
 On Windows, run the command above inside WSL2 (`wsl --install`), or use the Docker setup in [docs/INSTALLATION.md](docs/INSTALLATION.md); the backend does not run natively on Windows.
 
-Quick start uses embedded storage with default paths and ports, asks for an admin account and one model provider, then runs `octi start web` and opens **http://localhost:3007**. Drop `--quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
+Quick start uses embedded storage (Linux x86_64; elsewhere set an external PostgreSQL, see the installation guide) with default paths and ports, asks for an admin account, then starts the backend, which serves the web app on **http://localhost:3005**. Drop `--quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
 
 For Docker without host Node/npm, clone this repository and run `bash scripts/install-docker.sh`; keep the checked-in `.env.docker` template available because Compose loads it into the app container. The web UI is **http://localhost:3017**.
 

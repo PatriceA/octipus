@@ -427,7 +427,7 @@ fn print_ready(ctx: &Ctx) {
     println!();
     println!("  {BOLD}Attach a client:{NC}");
     println!("    octi tui       Terminal chat, pinned to the current directory");
-    println!("    octi open      Web UI in the browser (starts it if needed)");
+    println!("    octi open      Web UI this backend serves, in the browser");
     println!("    octi desktop   Desktop app");
     println!();
     println!("  octi stop      Stop everything");

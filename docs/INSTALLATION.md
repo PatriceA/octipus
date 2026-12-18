@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/insta
 
 Windows: install WSL2 (`wsl --install`), open its Linux shell and run the command above; the web app opens in the Windows browser. Alternatively use Docker (see Docker below). `scripts/install.ps1` only prints these instructions.
 
-`--quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. Existing embedded installations of the Node backend are converted automatically: the first `octi update`, `octi start` or re-run of the installer imports the PGlite data directory into the bundled Postgres, verifies every table, and keeps the original next to it as `<DATA_DIR>.pglite-backup-<time>`.
+`--quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. Embedded storage needs the bundled PostgreSQL, which is built for Linux x86_64 only; on other platforms (macOS, ARM Linux) the installer stops before building and asks for `OCTIPUS_SETUP_STORAGE=external` with `OCTIPUS_SETUP_DATABASE_URL`, or use Docker. Existing Node installations are upgraded as described in [Upgrading from the Node backend](#upgrading-from-the-node-backend).
 
 The installer clones `main` into `~/.octipus/app`, or fast-forwards an existing clone, and compiles `octipus` and `octipus-mcp` with `cargo build --release --locked`. The first build takes several minutes. It copies both binaries and the `octi` launcher into `~/.local/bin`, installs the prebuilt web app when `OCTIPUS_WEB_DIST` names one, and runs `octipus setup --non-interactive`. Setup writes `.env` (secrets, storage, host and port), applies the database migrations and system seeds, starts the backend temporarily, creates the administrator and the provider settings, and stops it again. This is a source installation of the current development branch, not a pinned release binary.
 
@@ -67,7 +67,17 @@ Keep these overrides until the parent dependencies support safe versions themsel
 
 ## Updates
 
-`octi update` updates a clean Git-checkout installation from its upstream branch: it fast-forwards, rebuilds `octipus` and `octipus-mcp`, replaces the copies the installer put on PATH, stops a running backend, applies migrations and seeds, and starts the backend again if it was running. `octi update --dry-run` prints the steps without changing anything. It refuses a checkout with local changes or without an upstream. The script is `scripts/update.sh`; it uses no Node.js.
+`octi update` (on an installation that already runs the Rust backend) updates a clean Git-checkout installation from its upstream branch: it fast-forwards, rebuilds `octipus` and `octipus-mcp`, replaces the copies the installer put on PATH, stops a running backend, applies migrations and seeds, and starts the backend again if it was running. `octi update --dry-run` prints the steps without changing anything. It refuses a checkout with local changes or without an upstream. The script is `scripts/update.sh`; it uses no Node.js.
+
+### Upgrading from the Node backend
+
+An installation made before the Rust backend has the Node `octi` (linked to the checkout's `dist/octi`), whose `octi update` cannot build the Rust backend: it pulls the new code and then stops at an npm error. Run the Rust updater directly instead, also after such a stopped `octi update`:
+
+```bash
+bash ~/.octipus/app/scripts/update.sh
+```
+
+It fast-forwards and builds the backend while the Node backend keeps running, then stops the Node backend and its supervisor, imports an embedded PGlite data directory into the bundled Postgres (every table is verified; the original stays next to it as `<DATA_DIR>.pglite-backup-<time>`), applies migrations and seeds, relinks `octi` to `bin/octi`, and starts the Rust backend if the Node one was running. The import refuses to run while another process still holds the PGlite directory. Rerunning the installer with `--skip-setup` does the same and also stops a running backend first.
 
 Rerunning the installer with `--skip-setup` / `-SkipSetup` is equivalent and also refreshes the web app from `OCTIPUS_WEB_DIST`.
 

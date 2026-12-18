@@ -64,6 +64,15 @@ class Harness(unittest.TestCase):
             text=True, capture_output=True, timeout=30, check=False,
         )
 
+    def live_backend(self):
+        """A running backend (Node or Rust) as bin/octi tracks it: ~/.octipus/backend.pid."""
+        proc = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        state = self.dir / "home" / ".octipus"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "backend.pid").write_text(str(proc.pid))
+
     def lines(self):
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
@@ -108,6 +117,43 @@ class InstallShTests(Harness):
         calls = self.lines()
         self.assertFalse([c for c in calls if c.startswith("leak")], calls)
         self.assertIn("octipus setup --non-interactive admin:fixture-pass", calls)
+
+    def test_no_setup_secret_reaches_build_or_backend_children(self):
+        # API key and database URL too, and the backend's migrate/seed/serve.
+        leak = 'env | grep -q "^OCTIPUS_SETUP_" && printf "leak %s %s\\n" "$(basename "$0")" "$1" >> "$CALLS"\n'
+        fake = self.dir / "fake-bin"
+        fake.write_text('#!/bin/sh\n' + leak + 'printf "%s %s\\n" "$(basename "$0")" "$*" >> "$CALLS"\n')
+        fake.chmod(0o755)
+        self.tool("git", '#!/bin/sh\n' + leak + 'printf "git %s\\n" "$*" >> "$CALLS"\n')
+        self.tool("cargo", '#!/bin/sh\n' + leak + 'printf "cargo %s\\n" "$*" >> "$CALLS"\n'
+                  'mkdir -p "$CARGO_TARGET_DIR/release"\n'
+                  f'for b in octipus octipus-mcp; do cp "{fake}" "$CARGO_TARGET_DIR/release/$b"; done\n')
+        (self.app / "bin" / "octi").write_text(fake.read_text())
+        (self.app / ".env").write_text("STORAGE_MODE=embedded\n")
+        r = self.run_script([str(INSTALL), "--non-interactive", "--start"], OCTIPUS_SETUP_API_KEY="sk-fixture",
+                            OCTIPUS_SETUP_DATABASE_URL="postgresql://u:secret@h/db")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        leaks = [c for c in self.lines() if c.startswith("leak")]
+        self.assertEqual(leaks, ["leak octipus setup"], self.lines())
+
+    def test_running_backend_is_stopped_before_migrating_and_restarted(self):
+        (self.app / ".env").write_text("STORAGE_MODE=embedded\n")
+        self.live_backend()
+        r = self.run_script([str(INSTALL), "--skip-setup"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = [c for c in self.lines() if c.startswith(("octipus ", "octi "))]
+        self.assertEqual(calls, ["octipus stop", "octipus migrate", "octipus seed", "octi start"])
+
+    def test_quick_refuses_embedded_storage_off_linux_x86_64(self):
+        self.tool("uname", '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n')
+        r = self.run_script([str(INSTALL), "--quick"], CI="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Linux x86_64 only", r.stderr)
+        self.assertEqual(self.lines(), [])
+        (self.app / ".env").write_text("STORAGE_MODE=external\n")
+        r = self.run_script([str(INSTALL), "--quick"], CI="1", OCTIPUS_SETUP_STORAGE="external")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("octipus setup --non-interactive", self.lines())
 
     def test_build_failure_stops_before_setup(self):
         r = self.run_script([str(INSTALL), "--non-interactive"], FAIL_STEP="build")
@@ -216,6 +262,25 @@ class UpdateShTests(Harness):
         self.assertFalse((self.dir / "bin" / "octipus-mcp").exists())
         self.assertIn("octi start", r.stdout)
 
+    def test_upgrade_from_a_running_node_install(self):
+        # Node era: octi linked to the built dist/octi, the backend running
+        # under its supervisor (backend.pid), no octipus copies on PATH.
+        root, _ = self.checkout()
+        (self.dir / "bin").mkdir()
+        os.symlink(root / "dist" / "octi", self.dir / "bin" / "octi")
+        self.live_backend()
+        r = self.run_script([str(root / "scripts" / "update.sh")])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.lines(), [
+            "cargo build --release --locked --bin octipus --bin octipus-mcp",
+            "octipus stop",
+            "octipus migrate",
+            "octipus seed",
+            "octipus start",
+        ])
+        self.assertEqual(os.readlink(self.dir / "bin" / "octi"), str(root / "bin" / "octi"))
+        self.assert_no_node()
+
     def test_failed_migration_fails_the_update(self):
         root, _ = self.checkout()
         r = self.run_script([str(root / "scripts" / "update.sh")], FAIL_STEP="migrate")
@@ -229,6 +294,42 @@ class UpdateShTests(Harness):
         r = self.run_script([str(self.dir / "snap" / "scripts" / "update.sh"), "--dry-run"])
         self.assertEqual(r.returncode, 1)
         self.assertIn("original installer", r.stderr)
+
+
+class LauncherWebTests(Harness):
+    """`octi start web` / `octi open` open the web app the Rust backend serves."""
+
+    def serve(self, with_web):
+        import functools, http.server, threading
+        root = self.dir / "www"
+        (root / "api").mkdir(parents=True)
+        (root / "api" / "health").write_text("{}")
+        if with_web:
+            (root / "index.html").write_text("<!doctype html><html></html>")
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            log_message = lambda *a: None
+            # Like the backend without web/dist: no index, a 404.
+            list_directory = lambda self, path: self.send_error(404)
+        handler = functools.partial(Handler, directory=str(root))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return str(server.server_address[1])
+
+    def test_open_uses_the_backend_port_without_node(self):
+        port = self.serve(with_web=True)
+        r = self.run_script([str(ROOT / "bin" / "octi"), "open"], API_PORT=port, OCTI_NO_BROWSER="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"Opening http://localhost:{port}", r.stdout + r.stderr)
+        self.assert_no_node()
+
+    def test_open_without_web_dist_points_to_install_not_node(self):
+        port = self.serve(with_web=False)
+        r = self.run_script([str(ROOT / "bin" / "octi"), "open"], API_PORT=port, OCTI_NO_BROWSER="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("octi open --dev", r.stdout + r.stderr)
+        self.assert_no_node()
 
 
 class NoNodeTests(unittest.TestCase):

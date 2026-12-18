@@ -128,12 +128,18 @@ async fn main() -> anyhow::Result<()> {
                 StorageMode::Embedded { port } => port,
                 StorageMode::External => 0,
             };
-            let backup = pglite_import::run(&data_dir, port).await?;
-            tracing::info!(
-                data_dir = %data_dir.display(),
-                backup = %backup.display(),
-                "PGlite database imported; start with STORAGE_MODE=embedded. The backup can be removed once verified."
-            );
+            if let Some(backup) = pglite_import::run(&data_dir, port).await? {
+                tracing::info!(
+                    data_dir = %data_dir.display(),
+                    backup = %backup.display(),
+                    "PGlite database imported; start with STORAGE_MODE=embedded. The backup can be removed once verified."
+                );
+            } else {
+                tracing::info!(
+                    data_dir = %data_dir.display(),
+                    "PGlite database already imported by another process"
+                );
+            }
             Ok(())
         }
     }
