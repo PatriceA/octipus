@@ -15,6 +15,71 @@ permissions:
   contents: read
 
 jobs:
+  # The backend is the Rust workspace under rust/ (cutover 6b). These are the
+  # gates AGENTS.md requires on every commit. The parity tests run their Node
+  # side from the frozen reference worktree (conformance/scripts/node-reference.sh),
+  # which checks out a pinned commit, hence the full history.
+  rust:
+    name: Rust backend (fmt · clippy · deny · nextest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Node (frozen reference only)
+        uses: ./.github/actions/node-setup
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install cargo-nextest and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-deny
+
+      - name: Prepare the frozen Node reference
+        run: bash conformance/scripts/node-reference.sh
+
+      - name: Format
+        run: cargo fmt --all --check
+        working-directory: rust
+
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+        working-directory: rust
+
+      - name: Dependency audit
+        run: cargo deny check
+        working-directory: rust
+
+      - name: Test
+        run: cargo nextest run --workspace --no-fail-fast
+        working-directory: rust
+
+  # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,
+  # health, web, a native route group, and no node/npm in the image.
+  rust-image:
+    name: Rust image (fresh install · no Node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fresh install
+        run: rust/scripts/install-fresh.sh
+
   clients:
     name: TypeScript clients (typecheck · lint · test)
     runs-on: ubuntu-latest
