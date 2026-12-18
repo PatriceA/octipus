@@ -1,23 +1,41 @@
 #!/usr/bin/env bash
-# Octipus one-shot installer.
+# Octipus one-shot installer (Rust backend, no Node.js — AGENTS.md D14).
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash
 #
 # What it does:
-#   1. Detects platform + verifies prerequisites (git, node).
-#   2. Clones the repo into ~/.octipus/app (skips if present).
-#   3. Installs locked backend, web, and MCP dependencies; builds and audits them.
-#   4. (--desktop) Installs the Rust toolchain + Tauri system libs.
-#   5. Runs `npm run setup` (interactive — picks Ollama / LiteLLM / direct provider).
-#   6. Prints the next-step command.
+#   1. Checks prerequisites: git, curl and the Rust toolchain (cargo).
+#   2. Clones the repo into ~/.octipus/app, or fast-forwards an existing clone.
+#   3. Builds the backend binaries `octipus` and `octipus-mcp` with
+#      `cargo build --release --locked` (as rust/Dockerfile does; the embedded
+#      Postgres bundle of STORAGE_MODE=embedded, decision D1, comes with it).
+#   4. Installs the prebuilt web app (OCTIPUS_WEB_DIST: a directory or a
+#      .tar.gz path/URL holding the built `web/dist`); the backend serves it
+#      on its own port.
+#   5. Puts `octi`, `octipus` and `octipus-mcp` on PATH.
+#   6. Runs `octipus setup --non-interactive` (writes .env, migrates, seeds,
+#      creates the admin); with --skip-setup on an existing .env it runs
+#      `octipus migrate` and `octipus seed` instead.
 #
 # Flags (pass after `bash -s --` when piping through curl):
-#   --desktop   Also install desktop-app deps (Rust + Tauri system libraries).
-#               Equivalent: OCTIPUS_DESKTOP=1. Off by default to keep server
-#               installs lean.
+#   --quick            Embedded storage with defaults; asks only for the admin
+#                      account, then starts Octipus.
+#   --non-interactive  Never prompt: OCTIPUS_SETUP_ADMIN_USER/PASS must be set.
+#   --skip-setup       Build and link only.
+#   --start            Start the backend after setup (`octi start`).
+#   --desktop          Also install the desktop client's build dependencies
+#                      (Tauri system libraries). Optional client, not backend.
 #
-# Idempotent: re-running pulls the latest main, re-installs deps, re-runs setup.
+# Storage: embedded by default. For an external Postgres set
+# OCTIPUS_SETUP_STORAGE=external and OCTIPUS_SETUP_DATABASE_URL.
+#
+# Clients: the terminal (`octi tui`, `octi edit`) and desktop clients are
+# separate and optional; they need Node.js as clients and are not installed
+# here. The backend, this installer and the updater use no Node.js.
+#
+# Idempotent: re-running fast-forwards, rebuilds and re-runs setup, which
+# reuses the existing .env.
 
 set -euo pipefail
 umask 077
@@ -25,104 +43,72 @@ umask 077
 REPO_URL="${OCTIPUS_REPO:-https://github.com/PatriceA/octipus.git}"
 INSTALL_DIR="${OCTIPUS_INSTALL_DIR:-$HOME/.octipus/app}"
 BRANCH="${OCTIPUS_BRANCH:-main}"
+TARGET_BIN_DIR="${OCTIPUS_BIN_DIR:-$HOME/.local/bin}"
 
-# ─── Args ──────────────────────────────────────────────────────────────────
 WANT_DESKTOP="${OCTIPUS_DESKTOP:-}"
-SETUP_ARGS=()
+NON_INTERACTIVE=0
+QUICK=0
 SKIP_SETUP=0
-START_WEB=0
+START=0
 for arg in "$@"; do
   case "$arg" in
     --desktop) WANT_DESKTOP=1 ;;
-    --non-interactive) SETUP_ARGS+=(--non-interactive) ;;
-    # Quick: embedded storage with defaults, five prompts, ends with the web UI
-    # running and the browser open. The wizard starts the stack itself.
-    --quick) SETUP_ARGS+=(--quick) ;;
+    --non-interactive) NON_INTERACTIVE=1 ;;
+    --quick) QUICK=1; START=1 ;;
     --skip-setup) SKIP_SETUP=1 ;;
-    --start) START_WEB=1 ;;
+    --start) START=1 ;;
     --help|-h)
       echo 'Usage: install.sh [--quick] [--desktop] [--non-interactive] [--skip-setup] [--start]'
-      echo 'Requires Git, curl, Node.js >=24.22.1 and npm. --quick asks five questions and starts the web UI; --start starts it after the full wizard.'
+      echo 'Requires Git, curl and the Rust toolchain (https://rustup.rs). No Node.js.'
       exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
+[ -n "${CI:-}" ] && NON_INTERACTIVE=1
 
-# ─── Colors ────────────────────────────────────────────────────────────────
 if [ -t 1 ]; then
-  BOLD="\033[1m"; GREEN="\033[32m"; YELLOW="\033[33m"; RED="\033[31m"; DIM="\033[2m"; NC="\033[0m"
+  BOLD="\033[1m"; GREEN="\033[32m"; YELLOW="\033[33m"; RED="\033[31m"; NC="\033[0m"
 else
-  BOLD=""; GREEN=""; YELLOW=""; RED=""; DIM=""; NC=""
+  BOLD=""; GREEN=""; YELLOW=""; RED=""; NC=""
 fi
-
 say() { printf "${BOLD}%s${NC}\n" "$1"; }
 ok()  { printf "${GREEN}✓${NC} %s\n" "$1"; }
 warn(){ printf "${YELLOW}!${NC} %s\n" "$1"; }
 err() { printf "${RED}✗${NC} %s\n" "$1" 1>&2; }
 
-# ─── Banner ────────────────────────────────────────────────────────────────
-cat <<'EOF'
-
-  ╔═══════════════════════════════════════════════════════════╗
-  ║                                                           ║
-  ║   Octipus — installing.                                   ║
-  ║   One nervous system, eight arms.                         ║
-  ║                                                           ║
-  ╚═══════════════════════════════════════════════════════════╝
-
-EOF
-
-# ─── Detect platform ───────────────────────────────────────────────────────
 case "$(uname -s)" in
   Linux*)  OS=linux ;;
   Darwin*) OS=darwin ;;
-  *)
-    err "Unsupported platform: $(uname -s)"
-    err "Windows users: run scripts/install.ps1 in PowerShell instead."
-    exit 1
-    ;;
+  *) err "Unsupported platform: $(uname -s). Windows: run scripts/install.ps1."; exit 1 ;;
 esac
 ok "Platform: $OS"
 
-# ─── Check git ────────────────────────────────────────────────────────────
-if ! command -v git >/dev/null 2>&1; then
-  err "git not found. Install it first (apt/brew/dnf install git)."
-  exit 1
-fi
-ok "git: $(git --version | head -1)"
-
-# ─── Check node ────────────────────────────────────────────────────────────
-if ! command -v node >/dev/null 2>&1; then
-  err "Node.js not found. Install Node 24.22.1 or newer (or 26.12.1+) from https://nodejs.org and re-run."
-  exit 1
-fi
-# 24.22.1 / 26.12.1: the October 2026 security release (Brotli, TLS, DNS fixes);
-# 24.19 already had the crypto API and the module-loader fix. Node 25 is
-# end-of-life. Fail before dependency installation on unsupported versions.
-if node -e "const [a,b,c]=process.versions.node.split('.').map(Number);const m={24:[22,1],26:[12,1]}[a];process.exit(a>26||(m&&(b>m[0]||(b===m[0]&&c>=m[1])))?0:1)"; then
-  ok "node: $(node --version)"
-else
-  err "Node $(node --version) is not supported — Octipus needs 24.22.1 or newer, or 26.12.1 or newer (the October 2026 Node security release)."
-  exit 1
-fi
-
-for tool in npm curl; do
-  command -v "$tool" >/dev/null 2>&1 || { err "$tool is required. Install it and retry."; exit 1; }
-done
-NON_INTERACTIVE_SETUP=0
-case " ${SETUP_ARGS[*]:-} " in *" --non-interactive "*) NON_INTERACTIVE_SETUP=1 ;; esac
-[ -n "${CI:-}" ] && NON_INTERACTIVE_SETUP=1
-if [ "$SKIP_SETUP" = 0 ] && [ "$NON_INTERACTIVE_SETUP" = 0 ]; then
-  # curl | bash occupies stdin. Give the wizard its own terminal descriptor.
-  if ! { exec 3</dev/tty; } 2>/dev/null; then
-    err 'No terminal available. Use --non-interactive with OCTIPUS_SETUP_ADMIN_USER/PASS, or --skip-setup.'
+for tool in git curl cargo; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    [ "$tool" = cargo ] && err "Rust toolchain not found. Install it from https://rustup.rs and re-run." \
+      || err "$tool is required. Install it and retry."
     exit 1
   fi
+done
+ok "cargo: $(cargo --version)"
+
+# Admin account for setup: from OCTIPUS_SETUP_ADMIN_USER/PASS, else asked on
+# the terminal (curl | bash occupies stdin, so read /dev/tty).
+if [ "$SKIP_SETUP" = 0 ] && [ -z "${OCTIPUS_SETUP_ADMIN_USER:-}${OCTIPUS_SETUP_ADMIN_PASS:-}" ]; then
+  if [ "$NON_INTERACTIVE" = 1 ] || ! { exec 3</dev/tty; } 2>/dev/null; then
+    err 'Set OCTIPUS_SETUP_ADMIN_USER and OCTIPUS_SETUP_ADMIN_PASS, or use --skip-setup.'
+    exit 1
+  fi
+  printf 'Admin username: '; IFS= read -r OCTIPUS_SETUP_ADMIN_USER <&3
+  printf 'Admin password: '; IFS= read -rs OCTIPUS_SETUP_ADMIN_PASS <&3; echo
+  exec 3<&-
+  export OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS
 fi
+[ "$QUICK" = 1 ] && export OCTIPUS_SETUP_STORAGE=embedded
 
 # ─── Clone or update ───────────────────────────────────────────────────────
 if [ -d "$INSTALL_DIR/.git" ]; then
-  if [ -n "$(git -C "$INSTALL_DIR" status --porcelain)" ]; then
+  if [ -n "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no)" ]; then
     err 'Existing checkout has local changes. Commit or stash them before updating.'
     exit 1
   fi
@@ -138,70 +124,75 @@ fi
 cd "$INSTALL_DIR"
 ok "Repository ready at $INSTALL_DIR"
 
-# ─── Restore secrets from a prior `octi uninstall` ──────────────────────────
-# A non-purge uninstall keeps your data and stashes the old .env (which holds
-# MASTER_KEY) so the vault stays decryptable. Restore it into the fresh clone
-# unless one already exists.
+# A non-purge `octi uninstall` stashes the old .env (MASTER_KEY): restore it
+# so the vault stays decryptable.
 BACKUP_ENV="$HOME/.octipus/.env.uninstall-backup"
-if [ -f "$BACKUP_ENV" ] && [ ! -f "$INSTALL_DIR/.env" ]; then
-  cp "$BACKUP_ENV" "$INSTALL_DIR/.env"
-  chmod 600 "$INSTALL_DIR/.env" 2>/dev/null || true
+if [ -f "$BACKUP_ENV" ] && [ ! -f .env ]; then
+  cp "$BACKUP_ENV" .env
+  chmod 600 .env
   ok "Restored secrets from previous install ($BACKUP_ENV)"
 fi
 
-# ─── Install deps ──────────────────────────────────────────────────────────
-say "Installing backend dependencies..."
-npm ci --include=dev
-ok "Backend dependencies installed"
+# ─── Backend binaries ──────────────────────────────────────────────────────
+say "Building the backend (cargo build --release; the first build takes a while)..."
+(cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)
+RELEASE_DIR="${CARGO_TARGET_DIR:-$INSTALL_DIR/rust/target}/release"
+case "$RELEASE_DIR" in /*) ;; *) RELEASE_DIR="$INSTALL_DIR/rust/$RELEASE_DIR" ;; esac
+mkdir -p "$TARGET_BIN_DIR"
+for b in octipus octipus-mcp; do
+  install -m 755 "$RELEASE_DIR/$b" "$TARGET_BIN_DIR/$b.new"
+  mv -f "$TARGET_BIN_DIR/$b.new" "$TARGET_BIN_DIR/$b"
+done
+ln -sf "$INSTALL_DIR/bin/octi" "$TARGET_BIN_DIR/octi"
+ORIG_PATH=$PATH
+export PATH="$TARGET_BIN_DIR:$PATH"
+# bin/octi prefers the checkout's build; point it at the installed copy.
+export OCTIPUS_BIN="$TARGET_BIN_DIR/octipus"
+ok "octi, octipus and octipus-mcp installed in $TARGET_BIN_DIR"
 
-if [ -d "$INSTALL_DIR/web" ]; then
-  say "Installing web dependencies..."
-  (cd "$INSTALL_DIR/web" && npm ci --include=dev)
-  ok "Web dependencies installed"
+# ─── Web app (prebuilt) ────────────────────────────────────────────────────
+if [ -n "${OCTIPUS_WEB_DIST:-}" ]; then
+  rm -rf web/dist.new && mkdir -p web/dist.new
+  case "$OCTIPUS_WEB_DIST" in
+    http://*|https://*) curl -fsSL "$OCTIPUS_WEB_DIST" | tar -xz -C web/dist.new ;;
+    *.tar.gz|*.tgz) tar -xzf "$OCTIPUS_WEB_DIST" -C web/dist.new ;;
+    *) cp -R "$OCTIPUS_WEB_DIST/." web/dist.new/ ;;
+  esac
+  # Accept a tarball that wraps the files in one `dist/` directory.
+  src=web/dist.new
+  [ -f "$src/index.html" ] || src=web/dist.new/dist
+  [ -f "$src/index.html" ] || { rm -rf web/dist.new; err "OCTIPUS_WEB_DIST has no index.html"; exit 1; }
+  rm -rf web/dist && mv "$src" web/dist && rm -rf web/dist.new
+  ok "Web app installed in $INSTALL_DIR/web/dist"
+elif [ -f web/dist/index.html ]; then
+  ok "Web app: $INSTALL_DIR/web/dist"
+else
+  warn "No prebuilt web app: the backend serves the API only. Set OCTIPUS_WEB_DIST to a built web/dist (directory or .tar.gz) and re-run."
 fi
 
-# ─── Desktop deps (opt-in) ─────────────────────────────────────────────────
-# The Tauri desktop app needs the Rust toolchain + system libraries that the
-# server/headless install deliberately skips. Only run when --desktop is set.
+# ─── Desktop client build dependencies (opt-in) ────────────────────────────
 if [ -n "$WANT_DESKTOP" ]; then
-  echo ""
-  say "Installing desktop dependencies (Rust + Tauri system libraries)..."
-  bash "$INSTALL_DIR/scripts/install-desktop-deps.sh"
+  say "Installing desktop client dependencies (Tauri system libraries)..."
+  bash scripts/install-desktop-deps.sh
   ok "Desktop dependencies installed"
 fi
 
-# Build all installed surfaces now so the first start doesn't hide build failures.
-say "Building backend, CLI, and web UI..."
-npm run build
-npm run build:cli
-npm --prefix web run build
-npm --prefix mcp-server ci --include=dev
-npm --prefix mcp-server run build
-say "Auditing backend, web, and MCP dependencies..."
-npm run audit:all || warn "Dependency audit needs attention. Review the reports above; rerun npm run audit:all from the checkout."
-
-TARGET_BIN_DIR="${OCTIPUS_BIN_DIR:-$HOME/.local/bin}"
-mkdir -p "$TARGET_BIN_DIR"
-ln -sf "$INSTALL_DIR/dist/octi" "$TARGET_BIN_DIR/octi"
-export PATH="$TARGET_BIN_DIR:$PATH"
-ok "octi linked at $TARGET_BIN_DIR/octi"
-echo "For future terminals, add this directory to PATH in your shell profile:"
-printf '  export PATH="%s:$PATH"\n' "$TARGET_BIN_DIR"
-
+# ─── Setup: .env, migrations, seeds, admin ─────────────────────────────────
 if [ "$SKIP_SETUP" = 0 ]; then
-  say "Launching setup (storage, secrets, admin, provider, optional tools)..."
-  if [ "$NON_INTERACTIVE_SETUP" = 1 ]; then
-    "$TARGET_BIN_DIR/octi" setup --non-interactive
-  else
-    "$TARGET_BIN_DIR/octi" setup ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"} <&3
-  fi
+  say "Running setup (storage, secrets, migrations, admin)..."
+  "$OCTIPUS_BIN" setup --non-interactive
+elif [ -f .env ]; then
+  say "Applying migrations and seeds..."
+  "$OCTIPUS_BIN" migrate
+  "$OCTIPUS_BIN" seed
 fi
-case " ${SETUP_ARGS[*]:-} " in *" --quick "*) START_WEB=0 ;; esac   # quick setup already started it
-if [ "$START_WEB" = 1 ]; then
+if [ "$START" = 1 ]; then
   [ -f .env ] || { err 'Run setup before starting Octipus.'; exit 1; }
-  "$TARGET_BIN_DIR/octi" start web
+  "$TARGET_BIN_DIR/octi" start
 fi
+
 ok "Installation complete."
 printf 'Checkout: %s\nCLI: %s/octi\n' "$INSTALL_DIR" "$TARGET_BIN_DIR"
-echo 'Next: octi start web (API :3005, web :3007 by default), then log in with your setup account.'
-echo 'Use octi doctor, octi status, octi logs, octi stop; octi tui opens terminal chat.'
+case ":$ORIG_PATH:" in *":$TARGET_BIN_DIR:"*) ;; *) printf 'Add to PATH: export PATH="%s:$PATH"\n' "$TARGET_BIN_DIR" ;; esac
+echo 'Next: octi start, then open http://localhost:3005 (the backend serves the web app) and log in.'
+echo 'Use octi doctor, octi status, octi logs, octi stop, octi update.'

@@ -353,7 +353,9 @@ async function main(): Promise<void> {
 
   switch (cmd) {
     case 'update':
-      process.exit(await runInherit(process.execPath, [join(projectOrDie(), 'scripts', 'update.mjs'), ...rest], projectOrDie()));
+      process.exit(await (process.platform === 'win32'
+        ? runInherit('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(projectOrDie(), 'scripts', 'update.ps1'), ...rest], projectOrDie())
+        : runInherit('bash', [join(projectOrDie(), 'scripts', 'update.sh'), ...rest], projectOrDie())));
     case 'help':
     case '--help':
     case '-h':
