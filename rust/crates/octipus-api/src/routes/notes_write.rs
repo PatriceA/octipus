@@ -539,7 +539,7 @@ pub(crate) async fn delete_edges(db: &PgPool, id: &str) -> Result<(), Failure> {
 // ── index ────────────────────────────────────────────────────────────────
 
 /// `notePurposeFor`.
-fn purpose(kind: &str) -> &'static str {
+pub(crate) fn purpose(kind: &str) -> &'static str {
     if kind == "lesson" { "lesson" } else { "note" }
 }
 

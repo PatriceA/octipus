@@ -49,14 +49,14 @@ Reply with ONLY a JSON object: {"verdict": "merged" | "unchanged" | "distinct", 
 
 /// `ConsolidationReport`.
 #[derive(Default)]
-struct Report {
-    merged: usize,
-    expired: usize,
-    promoted: usize,
-    embedded: usize,
-    degraded: usize,
-    notes_merged: usize,
-    notes_archived: usize,
+pub(crate) struct Report {
+    pub(crate) merged: usize,
+    pub(crate) expired: usize,
+    pub(crate) promoted: usize,
+    pub(crate) embedded: usize,
+    pub(crate) degraded: usize,
+    pub(crate) notes_merged: usize,
+    pub(crate) notes_archived: usize,
 }
 
 /// `POST /api/skills/proposals/consolidate`.
@@ -87,7 +87,7 @@ pub(crate) async fn consolidate_route(
 
 /// `consolidateProposals(userId)`.
 #[allow(clippy::too_many_lines)] // Node's six steps, in order
-async fn consolidate(state: &Arc<AppState>, user: &str) -> Result<Report, Failure> {
+pub(crate) async fn consolidate(state: &Arc<AppState>, user: &str) -> Result<Report, Failure> {
     let db = state.db()?;
     let duplicate = learning(state, "duplicateSimilarity", 0.85).await;
     let related = learning(state, "relatedSimilarity", 0.70).await;

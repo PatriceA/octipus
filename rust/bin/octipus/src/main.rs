@@ -330,6 +330,11 @@ async fn serve_on(
     let web_dist = web_dist_dir(config.web_dist_dir)?;
     let mut state = octipus_api::AppState::new(config.metrics_token, &upstream, web_dist.clone())?
         .with_env(env.clone());
+    // Node's `clearStaleRoleTurnLeases` clears every lease when one process
+    // owns the database by nature (embedded) or by declaration.
+    let all_leases =
+        scratch.is_some() || env.get("OCTIPUS_SINGLE_PROCESS").map(String::as_str) == Some("1");
+    let mcp_token = mcp_token_path(&env);
     if let Some(scratch) = scratch {
         state = state.with_scratch_dsn(scratch);
     }
@@ -371,6 +376,10 @@ async fn serve_on(
     );
     // Only after the bind succeeded: a failed start must not consume due slots.
     let queue_pool = cron_pool.as_ref().map(|(pool, _)| pool.clone());
+    // Node's boot one-shots, before the cron loop, documents and channels.
+    if cron_pool.is_some() {
+        octipus_api::boot_workers::boot(&state, all_leases, &mcp_token).await;
+    }
     let cron = cron_pool.map(start_cron);
     let sweep = cron.as_ref().map(|_| {
         let state = Arc::clone(&state);
@@ -386,6 +395,11 @@ async fn serve_on(
         })
     });
     octipus_api::start_background(&state);
+    let owned = if cron.is_some() {
+        octipus_api::boot_workers::start(&state)
+    } else {
+        Vec::new()
+    };
     let queue = queue_pool.map(|pool| start_task_queue(&state, pool));
     axum::serve(
         listener,
@@ -412,6 +426,9 @@ async fn serve_on(
     if let Some(task) = queue {
         task.abort();
     }
+    for task in owned {
+        task.abort();
+    }
     octipus_api::stop_background().await;
     // What members typed into open space notes is saved before exit.
     octipus_api::flush_documents(&state).await;
@@ -420,12 +437,25 @@ async fn serve_on(
     Ok(())
 }
 
+/// `~/.octipus/mcp-token` (`ensureMcpBootstrapToken`).
+fn mcp_token_path(env: &Env) -> PathBuf {
+    env.get("HOME")
+        .map_or_else(PathBuf::new, PathBuf::from)
+        .join(".octipus")
+        .join("mcp-token")
+}
+
 /// Preflight for the cron topic (`OCTIPUS_CRON_OWNER=rust`, plan item 3d-2),
 /// run before binding. Every action Node's `executeAction` knows runs
 /// natively; refuses only while an enabled schedule hook names an action no
 /// backend knows (Node fails it as `Unknown action type`), so the stored
 /// rows get fixed before the switch.
+/// Node's boot also seeds the system data first, before the role registry
+/// loads; a failed step is logged and the boot goes on.
 async fn check_cron(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+    for (step, err) in octipus_db::seed::seed(pool).await {
+        tracing::error!(step, %err, "System-data seed failed — continuing boot");
+    }
     let blocked = octipus_api::cron::non_native_hooks(pool).await?;
     if !blocked.is_empty() {
         let list: Vec<String> = blocked

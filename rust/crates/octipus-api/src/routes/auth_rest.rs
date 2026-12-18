@@ -33,7 +33,7 @@ use crate::pipeline::{ClientAddr, Failure, Native, Principal, Reply};
 const KNOWN_SCOPES: [&str; 4] = ["api:chat", "api:read", "api:write", "api:admin"];
 
 /// `DISPLAY_PREFIX_LEN`.
-const DISPLAY_PREFIX_LEN: usize = 12;
+pub(crate) const DISPLAY_PREFIX_LEN: usize = 12;
 
 fn error(status: StatusCode, message: &str) -> Reply {
     Reply::status(status, json!({ "error": message }))
@@ -100,7 +100,7 @@ fn one(text: Option<String>) -> Result<Option<Value>, Failure> {
 }
 
 /// `auditRepository.log` of a user's own change.
-async fn audit(
+pub(crate) async fn audit(
     db: &PgPool,
     user: &str,
     action: &str,
