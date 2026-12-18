@@ -231,10 +231,6 @@ impl CronOwner {
 /// as known issue #81 (docs/plans/octipus-known-issues.md). Logged when
 /// Rust owns the topic.
 pub const SWEEPS_NOT_RUN: &[&str] = &[
-    "knowledge cleanup",
-    "agent history cleanup",
-    "trajectory compress",
-    "log and media cache prune",
     "plugin schedules, update check and revocations",
     "channel and room listen ticks",
 ];
@@ -244,16 +240,22 @@ pub use crate::routes::backups::set_application_dsn;
 #[path = "heartbeat.rs"]
 pub mod heartbeat;
 
+#[path = "cron_sweeps.rs"]
+pub mod sweeps;
+
 /// The parts of `processCronTick` that read the install's live settings, so
 /// they need the front's state rather than [`run_loop`]'s pool: once per
 /// tick from the process that owns the cron topic. First the hourly session
-/// cleanup ([`cleanup_sessions`], awaited like Node). The daily backup
+/// cleanup ([`cleanup_sessions`], awaited like Node), then the retention
+/// sweeps ([`sweeps::tick`]: knowledge, agent history, trajectories, logs and
+/// media cache, in Node's order and intervals). The daily backup
 /// (`maybeRunScheduledBackup`, src/core/cron-runner.ts:689), not awaited,
 /// as Node; it guards against a second run itself. Then the heartbeats
 /// (`maybeRunHeartbeats`, [`heartbeat`]): their turns are handed off, the
 /// gate is awaited.
 pub async fn state_tick(state: &Arc<crate::AppState>) {
     maybe_cleanup_sessions(state, Utc::now()).await;
+    sweeps::tick(state, Utc::now()).await;
     match crate::routes::backups::maybe_run_scheduled(state, Utc::now()).await {
         Ok(true) => tracing::info!("Scheduled backup started"),
         Ok(false) => {}
@@ -279,18 +281,11 @@ const NOT_SUPERVISED: &str = "NOT EXISTS (SELECT 1 FROM companion_session_links 
 /// `maybeCleanupSessions`: [`cleanup_sessions`] when an hour has passed
 /// since the last one; its failure is logged.
 async fn maybe_cleanup_sessions(state: &crate::AppState, now: DateTime<Utc>) {
-    let ms = now.timestamp_millis();
-    let last = LAST_SESSION_CLEANUP.load(std::sync::atomic::Ordering::SeqCst);
-    if ms - last < SESSION_CLEANUP_EVERY_MS
-        || LAST_SESSION_CLEANUP
-            .compare_exchange(
-                last,
-                ms,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            )
-            .is_err()
-    {
+    if !sweeps::due(
+        &LAST_SESSION_CLEANUP,
+        now.timestamp_millis(),
+        SESSION_CLEANUP_EVERY_MS,
+    ) {
         return;
     }
     if let Err(err) = cleanup_sessions(state, now).await {
