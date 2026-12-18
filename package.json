@@ -35,8 +35,6 @@
   },
   "dependencies": {
     "@earendil-works/pi-tui": "1.8.0",
-    "@electric-sql/pglite": "0.5.4",
-    "@electric-sql/pglite-pgvector": "0.0.5",
     "chalk": "6.0.1",
     "domhandler": "^6.0.1",
     "htmlparser2": "^12.0.0",
