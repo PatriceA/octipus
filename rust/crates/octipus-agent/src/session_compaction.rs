@@ -733,7 +733,7 @@ impl SessionCompactor {
         }
         let latest: Option<String> = sqlx::query_scalar(
             "SELECT id::text FROM agents
-              WHERE session_id = $1::uuid AND user_id = $2::uuid AND parent_agent_id IS NULL
+              WHERE session_id = $1::uuid AND user_id = $2 AND parent_agent_id IS NULL
                 AND coalesce(metadata->>'companionBriefing', 'false') <> 'true'
                 AND (metadata->>'root' = 'true'
                      OR (NOT (coalesce(metadata, '{}'::jsonb) ? 'root') AND role IN ('general', 'orchestrator')))

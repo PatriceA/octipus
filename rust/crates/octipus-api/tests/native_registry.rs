@@ -137,7 +137,7 @@ fn native_state() -> AppState {
         .acquire_timeout(std::time::Duration::from_millis(200))
         .connect_lazy("postgres://x@127.0.0.1:1/x")
         .unwrap();
-    AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool, Env::new()))
 }
@@ -209,7 +209,7 @@ async fn registered_routes_handle_missing_settings_snapshot() {
 
 #[tokio::test]
 async fn native_api_routes_report_unavailable_without_a_database() {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+    let state = AppState::new(None, None).unwrap();
     let res = router(Arc::new(state))
         .oneshot(
             Request::get("/api/notifications")
@@ -224,7 +224,7 @@ async fn native_api_routes_report_unavailable_without_a_database() {
 
 #[tokio::test]
 async fn unregistered_backend_path_stays_in_rust_without_a_database() {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+    let state = AppState::new(None, None).unwrap();
     let res = router(Arc::new(state))
         .oneshot(
             Request::get("/api/no-such-group")
@@ -239,7 +239,7 @@ async fn unregistered_backend_path_stays_in_rust_without_a_database() {
 
 #[tokio::test]
 async fn undeclared_method_on_native_path_stays_in_rust() {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+    let state = AppState::new(None, None).unwrap();
     let app = router(Arc::new(state));
     let table = native_route_table();
     for r in &table {

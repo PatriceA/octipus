@@ -10,6 +10,9 @@
 //! needs the repository's `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,16 +27,12 @@ use octipus_tools::shell::{
 };
 use serde_json::{Map, Value, json};
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
-
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shell.jsonl")
 }
 
 fn have_node() -> bool {
-    repo_root().join("node_modules/.bin/tsx").exists()
+    node_reference().join("node_modules/.bin/tsx").exists()
 }
 
 /// The pre-spawn refusal; a prepared command meets Node's cwd refusal next.
@@ -245,7 +244,7 @@ fn host_dependent(op: &Value) -> bool {
 /// Runs Node's shell suites with the recorder and turns the inputs into
 /// ops, first-seen order.
 fn record_corpus() -> Vec<Value> {
-    let root = repo_root();
+    let root = node_reference();
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("corpus.jsonl");
     // Exit status ignored: suites that need bubblewrap fail on hosts
@@ -291,7 +290,7 @@ fn record_corpus() -> Vec<Value> {
 }
 
 fn node(ops: &[Value]) -> Vec<Value> {
-    let root = repo_root();
+    let root = node_reference();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("ops.json");
     std::fs::write(&file, Value::Array(ops.to_vec()).to_string()).unwrap();

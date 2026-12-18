@@ -448,7 +448,7 @@ fn cases() -> Vec<Value> {
 // ── sides ────────────────────────────────────────────────────────────────
 
 async fn node(url: &str, fake_root: &str, cases: &[Value]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let out = tokio::process::Command::new(root.join("node_modules/.bin/tsx"))
         .arg("--import")

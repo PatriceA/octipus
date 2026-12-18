@@ -103,7 +103,7 @@ const FORM: &str = "application/x-www-form-urlencoded";
 async fn pipelines_stop_bodies_and_paths_stay_native() {
     let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), Env::default()));
     let app = router(Arc::new(state));

@@ -1,9 +1,9 @@
 # Octipus Rust backend
 
-Cargo workspace for the Rust port of the Node backend. The port follows
-`docs/plans/rust-port-plan.md`: a Rust front owns the public port and forwards
-everything it does not serve itself to the Node backend (strangler proxy),
-while `conformance/` proves parity against the recorded Node baseline.
+Cargo workspace of the Octipus backend, ported from the former Node backend
+(`docs/plans/rust-port-plan.md`). `conformance/` proves parity against the
+frozen Node reference (`conformance/scripts/node-reference.sh`), which exists
+only as a test reference.
 
 ## Layout
 
@@ -11,7 +11,7 @@ while `conformance/` proves parity against the recorded Node baseline.
 | --- | --- |
 | `crates/octipus-core` | Configuration (same env names and `.env` rules as Node), shared error types, and failure classification (`FailoverReason` / `RecoveryAction`, port of `src/core/errors/classification.ts`) |
 | `crates/octipus-db` | Postgres pool, the migration runner over `src/db/migrations`, the `kv_store` / `kv_queue` / `LISTEN`/`NOTIFY` storage shared with Node (`kv`, `queue`, `pubsub`), and the system-data seeds (`seed`, data in `contract/seeds.json`) |
-| `crates/octipus-api` | The HTTP front: native routes, strangler proxy to Node (HTTP + WebSocket), `web/dist` |
+| `crates/octipus-api` | The HTTP server: native routes, WebSocket gateway, `web/dist` |
 | `crates/octipus-mcp` | Binary `octipus-mcp`, the port of `mcp-server/`: stdio and HTTP+SSE transports, backend auth, module/capability gating, compact toolset, run-scoped agent bridge. Tool definitions come from `contract/mcp-tools.json` |
 | `crates/octipus-models` | Model provider clients in three wire dialects (OpenAI-compatible, Anthropic Messages, Ollama native): whole and streamed completions, tool-call assembly, usage normalisation, classified errors |
 | `crates/octipus-agent` | The agent loop (port of `src/core/agent-worker.ts` and the modules it calls): root `general`-role turn, tool loop, compaction, input/output guards, failure streak, mid-run steering, role prompt composition from the same `roles/<role>/prompt{,.lite}.md` files (`insta` snapshots in `tests/snapshots`). Not wired to routes yet |
@@ -23,7 +23,7 @@ while `conformance/` proves parity against the recorded Node baseline.
 
 ```sh
 cd rust
-OCTIPUS_UPSTREAM_URL=http://127.0.0.1:3001 cargo run -- serve
+cargo run -- serve
 ```
 
 Migrations (run from the repository root, where `src/db/migrations` lives):
@@ -47,18 +47,16 @@ is therefore waited out, and nothing is ever applied twice. A long-running
 transaction of a serving Node app can delay it the same way. See `crates/octipus-db/src/migrate.rs` for the exact
 differences from Node. A caller waits for a pooled connection without limit, as
 with postgres-js; `DB_CONNECTION_TIMEOUT` bounds opening the first connection.
-`octipus serve` does not migrate: until phase 7 the Node backend migrates on
-its own start and owns the schema.
+`octipus serve` does not migrate; the container entrypoint
+(`docker/entrypoint.sh`) runs `octipus migrate` and `octipus seed` first.
 
 `octipus seed` applies the seeds Node's boot runs (preset pipeline
 templates, skills, skill-topic assignments, roles; src/index.ts order) with
 Node's idempotent rules: missing rows are inserted, untouched shipped content
 is refreshed, user edits are kept. A failing step is logged and the others
-still run; the command then exits non-zero. `octipus serve` does not seed:
-until cutover Node seeds on its own start. The data is `contract/seeds.json`,
-regenerated from the Node code by `npx tsx --import ./scripts/md-loader.mjs
-contract/scripts/capture.ts seeds`; parity is checked by `npm run seeds` in
-`conformance/`.
+still run; the command then exits non-zero. The data is
+`contract/seeds.json`, captured from the former Node code; parity is checked by
+`npm run seeds` in `conformance/`.
 
 The migration guard also treats sessions with redacted activity (different
 login roles without activity visibility) or disabled `track_activities` as
@@ -76,9 +74,8 @@ Variables that exist only on the Rust side:
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `OCTIPUS_UPSTREAM_URL` | yes | `http://` origin of the Node backend (no path) |
 | `WEB_DIST_DIR` | no | Directory of the built web app; must exist when set. Unset: `web/dist` if it exists, else no static serving |
-| `OCTIPUS_CRON_OWNER` | no | `node` (default) or `rust`. With `rust`, `octipus serve` runs the schedule-hook cron loop (`crates/octipus-api/src/cron.rs`) and Node must run with `OCTIPUS_BACKGROUND_WORKERS=off`, which also stops Node's other cron sweeps. Needs `DATABASE_URL`; refuses to start while an enabled schedule hook uses an action Rust cannot run yet (`webhook` and `n8n_workflow` run natively; n8n reads the `n8n.url` setting or `N8N_URL`, and the `n8n_api_key` system secret or `N8N_API_KEY`). It also LISTENs on `octipus_task_wakeups` and marks role heartbeats for wakeups relayed from Node (`crates/octipus-api/src/task_wakeups.rs`). No `tasks:queue` consumer starts (`task_queue.rs` has no handler for Node's task types yet), so those tasks stay queued. Any other value is an error |
+| `OCTIPUS_CRON_OWNER` | no | Unset: `octipus serve` runs the schedule-hook cron loop, the task-wakeup listener and the `tasks:queue` consumer whenever it has a database. `rust` requires a database; `off` leaves them to another process on the same database. Any other value, including the retired `node`, is an error |
 | `EMBEDDED_DB_PORT` | no | `STORAGE_MODE=embedded` only: loopback port of the bundled Postgres; unset or `0` picks a free port per start |
 
 ### Embedded mode (`STORAGE_MODE=embedded`, decision D1)
@@ -123,57 +120,29 @@ the bundled `pg_dump`, restores it into a fresh embedded cluster as `octipus`,
 and checks every table's row count and content digest against the source. Any
 failure moves the original back.
 
-### Strangler front
+### Serving
 
-`octipus serve` owns the public port (`API_HOST:API_PORT`). Run Node on an
-internal port and point `OCTIPUS_UPSTREAM_URL` at it. Routing lives in one
-table, `crates/octipus-api/src/lib.rs`:
+`octipus serve` owns the public port (`API_HOST:API_PORT`). Routing lives in
+one table, `crates/octipus-api/src/lib.rs`:
 
-| Route kind | Requests | Answered by |
-| --- | --- | --- |
-| `native` | `GET /health`, `GET /metrics`, and the contract route groups listed in `crates/octipus-api/native-routes.json` (needs `DATABASE_URL`; without it they are proxied) | Rust |
-| `static` | `GET`/`HEAD` outside the backend prefixes, file present in the web dist (extensionless path: `index.html`) | Rust |
-| `proxied` | everything else, every WebSocket upgrade, and the rest of `/api`, `/v1`, `/a`, `/__artifacts__`, `/octipus-artifact-client.js`, `/gateway`, `/federation`, `/ws` | Node |
+| Route kind | Requests |
+| --- | --- |
+| `native` | `GET /health`, `GET /metrics`, and the contract route groups listed in `crates/octipus-api/native-routes.json` (need `DATABASE_URL`) |
+| `static` | `GET`/`HEAD` outside the backend prefixes, file present in the web dist (extensionless path: `index.html`) |
 
-Native contract routes run behind `crates/octipus-api/src/pipeline/`, a port of
-Node's request pipeline (src/api/server.ts, src/api/http/app.ts): session,
-API-token and cookie auth, workspace/space resolution, module guard, rate
-limits, auth guard, error and validation shapes, CORS and security headers,
-audit shadow. Requests that need Node state Rust does not own yet (artifact
-host configured, admin impersonation, user without a default workspace) are
-handed to Node unchanged before any counter moves.
+Anything else answers `503`. Native contract routes run behind
+`crates/octipus-api/src/pipeline/`: session, API-token and cookie auth,
+workspace/space resolution, module guard, rate limits, auth guard, error and
+validation shapes, CORS and security headers, audit shadow.
 
-Proxy behaviour:
+Top-level endpoints (outside the app's `/api/*`):
 
-- Request and response bodies stream (SSE, uploads); only the TCP connect to
-  Node has a deadline (5 s). Node unreachable → `502 {"error":"upstream unavailable"}`
-  and `upstream_errors_total{kind="connect"}`.
-- Method, path and query bytes, status and all end-to-end headers (multiple
-  `Set-Cookie`, duplicates, `Host`) pass unchanged; hop-by-hop headers
-  (RFC 9110 §7.6.1 and those named in `Connection`) are dropped.
-- WebSocket upgrades are forwarded with their handshake headers; after Node's
-  `101` the connection becomes a byte tunnel, so frames, pings and close codes
-  pass untouched. A non-`101` answer is returned as is.
-- `X-Forwarded-For` and `X-Real-IP` are **replaced** by the TCP peer,
-  `X-Forwarded-Host` is set to the original `Host`, and `http` is appended to
-  `X-Forwarded-Proto`.
-
-**Operators must add the front's address (`127.0.0.1` when both run on one
-host) to Node's `security.trustedProxies`.** Node honours forwarded headers
-only from trusted peers (`src/security/client-ip.ts`); without the entry every
-client shares the front's address, i.e. one rate-limit and login-lockout
-bucket. The front is meant to be the edge: forwarded client addresses from a
-proxy in front of it are not kept.
-
-Endpoints served by Rust (top level, so they never shadow Node's `/api/*`):
-
-- `GET /health` – always `200 {"status":"ok","upstream":"up"|"down"}`; the
-  upstream is probed at `/api/health/live` with a 2 s timeout.
-- `GET /metrics` – Prometheus text, gated like Node's `/api/metrics`: `404`
-  while `METRICS_TOKEN` is unset, `401` unless the token is sent as
-  `Authorization: Bearer <token>` or `?token=<token>`. Series:
+- `GET /health` – always `200 {"status":"ok"}`.
+- `GET /metrics` – Prometheus text: `404` while neither
+  `OCTIPUS_FRONT_METRICS_TOKEN` nor `METRICS_TOKEN` is set, `401` unless the
+  token is sent as `Authorization: Bearer <token>` or `?token=<token>`. Series:
   `http_requests_total{route_kind,status}`,
-  `http_request_duration_seconds{route_kind}`, `upstream_errors_total{kind}`.
+  `http_request_duration_seconds{route_kind}`.
 
 Logging uses `LOG_LEVEL` (pino names; `fatal` maps to `error`, `silent` turns
 logging off) and `LOG_FORMAT` (`pretty`, anything else is JSON; unset means
@@ -191,7 +160,8 @@ cargo test
 cargo deny check   # cargo install cargo-deny --locked
 ```
 
-`cargo test` needs Docker and the repository's `node_modules` (`npm ci`):
+`cargo test` needs Docker and the frozen Node reference
+(`conformance/scripts/node-reference.sh`):
 `crates/octipus-db/tests/migrate_pg.rs` starts throwaway
 `pgvector/pgvector:pg18` containers (label `octipus-rust-test=1`, removed after
 each test) and compares Rust-, Node- and mixed-migrated databases with

@@ -21,7 +21,7 @@ function fixture(target = 'node') {
   const events: string[] = [];
   const reachedStartup = new Error('test stopped startup before mutation');
   const context = createContext({
-    REPO: root, target, NODE_START: 'node-reference',
+    REPO: join(root, 'product tree without node'), NODE_REF: root, target, NODE_START: 'node-reference',
     join, existsSync: (path: string) => {
       assert.equal(path, entry, 'probe must check the exact MCP entry point');
       events.push('probe');

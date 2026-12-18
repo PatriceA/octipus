@@ -112,7 +112,7 @@ async fn email_answers_without_node() {
         .into_iter()
         .collect();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     ));

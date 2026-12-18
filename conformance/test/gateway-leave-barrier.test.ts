@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { describe, it, type TestContext } from 'node:test';
 import * as Y from 'yjs';
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import { TestRunner } from '../../scripts/e2e/runner.ts';
-import { GatewayWSClient, type WsFrame } from '../../scripts/e2e/ws-client.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
+import { GatewayWSClient, type WsFrame } from '../node-reference/scripts/e2e/ws-client.ts';
 import { testGatewayNative } from '../src/gateway-scenario.ts';
 
 const scenario = 'live document: join, update, awareness, save, proposals, status, leave, close';

@@ -28,7 +28,7 @@ fn app(pool: &PgPool, dark: bool) -> Router {
         vec![]
     };
     router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(groups)
             .with_native(Native::new(pool.clone(), Env::default())),

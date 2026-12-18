@@ -21,8 +21,13 @@ use super::media::{
 };
 use super::reply::ReplyPiece;
 
-pub(super) fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
+/// The frozen Node reference (conformance/scripts/node-reference.sh): env
+/// `OCTIPUS_NODE_REFERENCE` or `<repo>/conformance/node-reference`.
+pub(super) fn node_reference() -> PathBuf {
+    std::env::var_os("OCTIPUS_NODE_REFERENCE").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/node-reference"),
+        PathBuf::from,
+    )
 }
 
 /// Run `script` (an ES module) with Node's `tsx`, `input` on stdin; its stdout as JSON.
@@ -30,7 +35,7 @@ pub(super) fn node(script: &str, input: &Value) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("parity.mts");
     std::fs::write(&file, script).unwrap();
-    let root = repo().canonicalize().unwrap();
+    let root = node_reference().canonicalize().unwrap();
     let mut child = Command::new(root.join("node_modules/.bin/tsx"))
         .arg(&file)
         .arg(&root)

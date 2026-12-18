@@ -2,7 +2,9 @@
 //! a Node source changes and the copy does not follow.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 
 use octipus_agent::prompt::{
     OUTPUT_FORMATTING_RULES, SECURITY_PREAMBLE, UNTRUSTED_CONTENT_GUIDANCE, VAULT_USAGE_GUIDANCE,
@@ -11,9 +13,7 @@ use octipus_agent::prompt::{
 /// The value of `export const <name> = `...`;` in `file` (escapes and the
 /// one interpolation these literals use resolved).
 fn literal(file: &str, name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join(file);
+    let path = node_reference().join(file);
     let src = std::fs::read_to_string(&path).unwrap();
     let needle = format!("export const {name} = `");
     let start = src.find(&needle).unwrap() + needle.len();

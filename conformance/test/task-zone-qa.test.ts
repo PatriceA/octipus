@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isValidTimezone, localDateTimeIn, rankTasks } from '../../src/core/tasks/rank.ts';
+import { isValidTimezone, localDateTimeIn, rankTasks } from '../node-reference/src/core/tasks/rank.ts';
 
 describe('QA: task timezone and ranking reference boundaries', () => {
   // Keep these outputs aligned with qa_task_parse_dst_utf16_and_preference_guards

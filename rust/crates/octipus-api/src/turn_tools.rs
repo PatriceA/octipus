@@ -1067,9 +1067,16 @@ impl Tools {
             let args = args.as_object().cloned().unwrap_or_default();
             return self.ask_user_approval(&self.agent_id(), &args).await;
         }
-        self.call_raw(group, name, args)
-            .await
-            .map(|value| model_text(&Ok(value)))
+        let out = self.call_raw(group, name, args).await;
+        if let (Ok(_), Some(group)) = (&out, group) {
+            crate::context_turns::note_tool_use(
+                &self.turn.session_id,
+                group.id(),
+                name,
+                Some(&self.agent_id()),
+            );
+        }
+        out.map(|value| model_text(&Ok(value)))
             .map_err(|error| model_text(&Err(ToolError::Failed(error))))
     }
 

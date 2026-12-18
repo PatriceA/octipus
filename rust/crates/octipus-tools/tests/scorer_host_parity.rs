@@ -375,7 +375,7 @@ fn unbind(answers: Vec<Value>, world: &Path) -> Vec<Value> {
 }
 
 fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("ops.json");
     std::fs::write(&file, Value::Array(ops.to_vec()).to_string()).unwrap();
@@ -572,7 +572,9 @@ async fn rust_matches_node() {
     let ops = bind(&ops(), &world);
     let ours = unbind(rust(&pool, &ops).await, &world);
     assert_eq!(ours.len(), ops.len());
-    let have_node = common::repo().join("node_modules/.bin/tsx").exists();
+    let have_node = common::node_reference()
+        .join("node_modules/.bin/tsx")
+        .exists();
     let recording = std::env::var_os("RECORD_SCORER_HOST_FIXTURE").is_some();
     if !recording {
         // The recorded answers hold once src/ is gone.

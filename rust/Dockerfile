@@ -1,5 +1,4 @@
-# Octipus with the Rust backend (plan §5 Phase 5). Node is used only to build
-# the web bundle; the runtime image has no node, npm or node_modules
+# Octipus with the Rust backend. Node is used only to build the web bundle; the runtime image has no node, npm or node_modules
 # (rust/scripts/install-fresh.sh checks that).
 #
 # Build from the repository root:
@@ -39,8 +38,8 @@ COPY rust/bin/ rust/bin/
 COPY rust/plugins/ rust/plugins/
 # build.rs downloads and pins the Postgres + pgvector bundle of
 # STORAGE_MODE=embedded (decision D1); curl and xz come with this image.
-RUN cd rust && cargo build --release --locked --bin octipus \
-    && cp target/release/octipus /usr/local/bin/octipus
+RUN cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp \
+    && cp target/release/octipus target/release/octipus-mcp /usr/local/bin/
 
 # ---- Runtime ----
 FROM debian:bookworm-slim
@@ -80,6 +79,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
 
 COPY --from=build /usr/local/bin/octipus /usr/local/bin/octipus
+COPY --from=build /usr/local/bin/octipus-mcp /usr/local/bin/octipus-mcp
 COPY --from=web /app/web/dist ./web/dist
 # `octipus migrate` reads the SQL files and the Drizzle journal from here.
 COPY src/db/migrations/ src/db/migrations/
@@ -94,10 +94,6 @@ ENV UV_CACHE_DIR=/data/models/uv/cache \
     OCTIPUS_VOICES_DIR=/data/voices \
     OCTIPUS_MODELS_DIR=/data/models
 
-# OCTIPUS_UPSTREAM_URL: until the cutover removes the proxy (plan Phase 6),
-# `octipus serve` forwards every route group that is not native yet to a Node
-# backend here. Nothing listens on the default, so those routes answer 502;
-# point it at a Node backend to keep them.
 ENV NODE_ENV=production \
     API_HOST=0.0.0.0 \
     API_PORT=3005 \
@@ -105,8 +101,7 @@ ENV NODE_ENV=production \
     WEB_DIST_DIR=/app/web/dist \
     WORKSPACE_PATH=/data/workspace \
     DOCUMENTS_PATH=/data/documents \
-    LOG_FORMAT=json \
-    OCTIPUS_UPSTREAM_URL=http://127.0.0.1:9
+    LOG_FORMAT=json
 
 # Same uid as the Node image's `node` user, so volumes written by a Node
 # install stay writable after the upgrade.

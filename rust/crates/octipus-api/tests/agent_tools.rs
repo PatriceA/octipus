@@ -284,7 +284,7 @@ fn state(pool: &PgPool) -> Arc<AppState> {
 
 fn state_with_env(pool: &PgPool, env: HashMap<String, String>) -> Arc<AppState> {
     Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["agents".into(), "chat".into()])
             .with_native(Native::new(pool.clone(), env)),
@@ -461,7 +461,7 @@ async fn pipeline_owner_updates_a_paused_profile_inside_the_session_root() {
     )
     .bind(CHAT).bind(ALICE).bind(WS_A).fetch_one(&pool).await.unwrap();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env())),
     ));
@@ -520,7 +520,7 @@ async fn repo_scan_indexes_curated_sources_and_removes_an_emptied_guide() {
     .unwrap();
     std::fs::write(repo.join("main.js"), "const internalCode = 1;").unwrap();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env())),
     ));
@@ -561,7 +561,7 @@ async fn recurring_task_rejects_an_unowned_channel_target() {
     let fake = Fake::start(Vec::new()).await;
     seed(&pool, &fake, root.path()).await;
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env())),
     ));
@@ -603,7 +603,7 @@ async fn companion_owner_can_authorize_start_and_pause_a_project_session() {
     let brief = repo.join("brief.md");
     std::fs::write(&brief, "Local project brief").unwrap();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env())),
     ));
@@ -1577,7 +1577,7 @@ async fn notes_index_and_suggest_with_the_bound_embedder() {
     seed(&pool, &fake, root.path()).await;
     // The production front: every cutover group, notes among them.
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env())),
     ));

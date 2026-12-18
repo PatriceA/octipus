@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { fakeEmbedder } from '../../src/test-helpers/fake-embedding.ts';
+import { fakeEmbedder } from '../node-reference/src/test-helpers/fake-embedding.ts';
 import { maskClocks } from './normalize.ts';
 
 export type Api = 'openai' | 'anthropic' | 'ollama' | 'ollama-generate';

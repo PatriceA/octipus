@@ -7,6 +7,9 @@
 //! `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::BTreeMap;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -21,10 +24,6 @@ const SESSION: &str = "abcdef12-3456-4789-8abc-def012345678";
 
 /// The tests share `/tmp/assistant-…` names; run them one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/filesystem.json")
@@ -637,7 +636,7 @@ fn ops() -> Vec<Value> {
 }
 
 fn node(world: &World, ops: &[Value]) -> Vec<Value> {
-    let root = repo_root();
+    let root = node_reference();
     let home = tempfile::tempdir().unwrap();
     let ops = Value::Array(ops.iter().map(|o| world.subst(o)).collect());
     let out = Command::new(root.join("node_modules/.bin/tsx"))

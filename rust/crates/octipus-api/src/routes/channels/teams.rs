@@ -900,7 +900,7 @@ mod tests {
             .connect_lazy("postgres://x@127.0.0.1:1/x")
             .unwrap();
         Arc::new(
-            AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+            AppState::new(None, None)
                 .unwrap()
                 .with_native(crate::pipeline::Native::new(
                     pool,

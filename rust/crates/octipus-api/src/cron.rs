@@ -5,15 +5,12 @@
 //! compare-and-set on `next_run_at` (millisecond precision, as Node compares
 //! the value it read into a JS `Date`): the claim moves `next_run_at` on, or
 //! clears it and disables a one-shot, before anything runs. Only the instance
-//! whose `UPDATE` matches gets the hook, so two consumers, Rust or Node,
-//! never run the same due slot twice.
+//! whose `UPDATE` matches gets the hook, so two consumers never run the same
+//! due slot twice.
 //!
-//! Topic ownership (docs/plans/rust-port-plan.md, items 3d and 3d-2): one
-//! process consumes the cron topic. [`CronOwner`] is the switch
-//! (`OCTIPUS_CRON_OWNER`, default `node`). With `rust`, `octipus serve` runs
-//! [`run_loop`], and the Node backend must run with
-//! `OCTIPUS_BACKGROUND_WORKERS=off`, which stops its whole cron tick (every
-//! sweep, not only the schedule hooks; owners in the plan's proxy table).
+//! [`CronOwner`] (`OCTIPUS_CRON_OWNER`, default `rust`) decides whether
+//! `octipus serve` runs [`run_loop`]; `off` leaves the topic to another
+//! process on the same database.
 //! Claimed hooks are fired by [`crate::schedule_fire`]; each tick also runs
 //! the follow-up sweep ([`crate::reminders`]) and, once a day, the memory
 //! repair ([`octipus_memory::repair`]) and the vector index ensure
@@ -205,55 +202,67 @@ pub async fn claim_due(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<Claimed>, 
 /// Who consumes the cron topic (`OCTIPUS_CRON_OWNER`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CronOwner {
-    /// The Node backend's cron loop (default). Rust runs none.
-    Node,
-    /// This process; Node must run with `OCTIPUS_BACKGROUND_WORKERS=off`.
+    /// Unset: this process when it has a database, else none.
+    Default,
+    /// `rust`: this process; a database is required.
     Rust,
+    /// `off`: another process on the same database.
+    Off,
 }
 
 impl CronOwner {
-    /// `OCTIPUS_CRON_OWNER`: unset or `node`, or `rust`.
+    /// `OCTIPUS_CRON_OWNER`: unset, `rust` or `off`.
     ///
     /// # Errors
-    /// Any other value, so a typo never leaves the topic without an owner.
+    /// Any other value (the retired `node` too), so a typo or a pre-cutover
+    /// setting never leaves the topic without an owner.
     pub fn parse(value: Option<&str>) -> Result<Self, String> {
         match value.map(str::trim) {
-            None | Some("" | "node") => Ok(Self::Node),
+            None | Some("") => Ok(Self::Default),
             Some("rust") => Ok(Self::Rust),
+            Some("off") => Ok(Self::Off),
             Some(other) => Err(format!(
-                "OCTIPUS_CRON_OWNER must be node or rust, not {other:?}"
+                "OCTIPUS_CRON_OWNER must be rust or off, not {other:?}"
             )),
         }
     }
 }
-
-/// `processCronTick`'s sweeps that this process does not run yet: tracked
-/// as known issue #81 (docs/plans/octipus-known-issues.md). Logged when
-/// Rust owns the topic.
-pub const SWEEPS_NOT_RUN: &[&str] = &[
-    "knowledge cleanup",
-    "agent history cleanup",
-    "trajectory compress",
-    "log and media cache prune",
-    "plugin schedules, update check and revocations",
-    "channel and room listen ticks",
-];
 
 pub use crate::routes::backups::set_application_dsn;
 
 #[path = "heartbeat.rs"]
 pub mod heartbeat;
 
+#[path = "cron_sweeps.rs"]
+pub mod sweeps;
+
 /// The parts of `processCronTick` that read the install's live settings, so
 /// they need the front's state rather than [`run_loop`]'s pool: once per
 /// tick from the process that owns the cron topic. First the hourly session
-/// cleanup ([`cleanup_sessions`], awaited like Node). The daily backup
+/// cleanup ([`cleanup_sessions`], awaited like Node), then the retention
+/// sweeps ([`sweeps::tick`]: knowledge, agent history, trajectories, logs and
+/// media cache, in Node's order and intervals). The daily backup
 /// (`maybeRunScheduledBackup`, src/core/cron-runner.ts:689), not awaited,
 /// as Node; it guards against a second run itself. Then the heartbeats
 /// (`maybeRunHeartbeats`, [`heartbeat`]): their turns are handed off, the
 /// gate is awaited.
 pub async fn state_tick(state: &Arc<crate::AppState>) {
     maybe_cleanup_sessions(state, Utc::now()).await;
+    sweeps::tick(state, Utc::now()).await;
+    // Plugin schedules and marketplace ticks, then the listen ticks: spawned,
+    // not awaited, as Node fires them from `processCronTick`.
+    let now = Utc::now();
+    drop(crate::plugin_ticks::run_due_plugin_schedules(state, now).await);
+    let market = Arc::clone(state);
+    tokio::spawn(async move {
+        crate::plugin_ticks::maybe_run_update_check(&market, now).await;
+        crate::plugin_ticks::maybe_run_revocation_tick(&market, now).await;
+    });
+    let listen = Arc::clone(state);
+    tokio::spawn(async move {
+        crate::listen_tick::run_channel_listen_tick(&listen, now).await;
+        crate::listen_tick::run_room_listen_tick(&listen, now).await;
+    });
     match crate::routes::backups::maybe_run_scheduled(state, Utc::now()).await {
         Ok(true) => tracing::info!("Scheduled backup started"),
         Ok(false) => {}
@@ -279,18 +288,11 @@ const NOT_SUPERVISED: &str = "NOT EXISTS (SELECT 1 FROM companion_session_links 
 /// `maybeCleanupSessions`: [`cleanup_sessions`] when an hour has passed
 /// since the last one; its failure is logged.
 async fn maybe_cleanup_sessions(state: &crate::AppState, now: DateTime<Utc>) {
-    let ms = now.timestamp_millis();
-    let last = LAST_SESSION_CLEANUP.load(std::sync::atomic::Ordering::SeqCst);
-    if ms - last < SESSION_CLEANUP_EVERY_MS
-        || LAST_SESSION_CLEANUP
-            .compare_exchange(
-                last,
-                ms,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            )
-            .is_err()
-    {
+    if !sweeps::due(
+        &LAST_SESSION_CLEANUP,
+        now.timestamp_millis(),
+        SESSION_CLEANUP_EVERY_MS,
+    ) {
         return;
     }
     if let Err(err) = cleanup_sessions(state, now).await {
@@ -435,14 +437,6 @@ fn retention_days(v: Option<&Value>) -> Option<i64> {
     v?.as_i64().filter(|d| (0..=3650).contains(d))
 }
 
-/// Node's `tasks:queue` task types without a Rust handler
-/// ([`crate::task_queue`]): they wait in the queue. Known issue #81.
-pub const TASK_TYPES_NOT_RUN: &[&str] = &[
-    "artifact:cleanup",
-    "artifact:refresh",
-    "artifact:agent-refresh",
-];
-
 /// The enabled `schedule` hooks whose action Rust cannot run yet
 /// ([`is_native`]), as `(id, action)`.
 ///
@@ -560,7 +554,10 @@ fn maybe_ensure_vector_indexes(db: &PgPool, last: &mut Option<tokio::time::Insta
 /// ([`crate::reminders::sweep`], not awaited) and the schedule hooks: a tick
 /// now, then every `every` (Node: 60 s). Runs until the task is dropped.
 pub async fn run_loop(db: PgPool, env: Arc<Env>, every: Duration) {
-    tracing::info!(every_s = every.as_secs(), sweeps_not_run = ?SWEEPS_NOT_RUN, "Starting cron loop (memory repair, vector index ensure, follow-ups and schedule hooks)");
+    tracing::info!(
+        every_s = every.as_secs(),
+        "Starting cron loop (memory repair, vector index ensure, follow-ups and schedule hooks)"
+    );
     let mut interval = tokio::time::interval(every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_repair = None;
@@ -587,8 +584,7 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::expect_used, clippy::unwrap_used)]
     async fn session_cleanup_without_native_state_is_a_noop() {
-        let state = crate::AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .expect("local test state");
+        let state = crate::AppState::new(None, None).expect("local test state");
         assert!(matches!(
             cleanup_sessions(&state, Utc::now()).await,
             Ok((0, 0))
@@ -618,10 +614,15 @@ mod tests {
 
     #[test]
     fn owner_switch_is_explicit() {
-        assert_eq!(CronOwner::parse(None), Ok(CronOwner::Node));
-        assert_eq!(CronOwner::parse(Some("")), Ok(CronOwner::Node));
-        assert_eq!(CronOwner::parse(Some("node")), Ok(CronOwner::Node));
+        assert_eq!(CronOwner::parse(None), Ok(CronOwner::Default));
+        assert_eq!(CronOwner::parse(Some("")), Ok(CronOwner::Default));
+        assert_eq!(CronOwner::parse(Some(" \t")), Ok(CronOwner::Default));
         assert_eq!(CronOwner::parse(Some(" rust ")), Ok(CronOwner::Rust));
+        assert_eq!(CronOwner::parse(Some("off")), Ok(CronOwner::Off));
+        assert_eq!(
+            CronOwner::parse(Some(" node ")),
+            Err("OCTIPUS_CRON_OWNER must be rust or off, not \"node\"".to_owned())
+        );
         assert!(CronOwner::parse(Some("Rust")).is_err());
         assert!(CronOwner::parse(Some("on")).is_err());
     }

@@ -9,7 +9,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+mod node_reference;
 mod reaper;
+pub use node_reference::{in_node_reference, node_reference};
 pub use reaper::Reaper;
 
 pub const IMAGE: &str = "pgvector/pgvector:pg18";
@@ -119,14 +121,15 @@ impl Drop for Pg {
     }
 }
 
-/// `<repo>/node_modules/.bin/tsx` running `script` against `url` with the
-/// test-only environment Node's config insists on (as contract/scripts/lib.ts).
+/// The Node reference's `tsx` running `script` (a repository path is run from
+/// the reference, [`in_node_reference`]) against `url` with the test-only
+/// environment Node's config insists on (as contract/scripts/lib.ts).
 pub fn node_command(url: &str, script: &Path) -> Command {
-    let root = repo_root();
+    let root = node_reference();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     cmd.arg("--import")
         .arg(root.join("scripts/md-loader.mjs"))
-        .arg(script)
+        .arg(in_node_reference(script))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", std::env::var_os("HOME").unwrap_or_default())

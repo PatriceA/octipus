@@ -175,7 +175,7 @@ async fn rig(db: &PgPool) -> Rig {
     .await
     .unwrap();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["chat".into()])
             .with_native(Native::new(db.clone(), Env::new())),
@@ -561,7 +561,7 @@ async fn telegram_direct_messages_link_and_welcome() {
     let (pg, _url, db) = common::start_pg().await;
     let (base, calls, server) = fake_telegram().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );
@@ -699,7 +699,7 @@ async fn telegram_group_enrolment_takeover_move_and_leave() {
     .unwrap();
     let (base, calls, server) = fake_telegram().await;
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );
@@ -797,5 +797,59 @@ async fn telegram_group_enrolment_takeover_move_and_leave() {
         ["Octipus left this channel. I'll stay quiet here until someone types `@octi_bot join`."]
     );
     server.abort();
+    drop(pg);
+}
+
+/// Soak on the database copy (item 2e2e9836): a vault-backed secret is never
+/// read from the stored setting, as `loadRuntimeConfig` does; with the vault
+/// unreadable it falls through to the environment. Other settings prefer the
+/// stored value over the environment.
+#[tokio::test]
+async fn a_secret_channel_setting_never_comes_from_the_settings_table() {
+    let (pg, _, db) = common::start_pg().await;
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category, is_secret) VALUES
+           ('telegram.botToken', 'stored-token', 'string', 'channels', true),
+           ('teams.appId', 'stored-app', 'string', 'channels', false)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let state = |env: &[(&str, &str)]| {
+        Arc::new(
+            AppState::new(None, None)
+                .unwrap()
+                .with_env(
+                    env.iter()
+                        .map(|(k, v)| ((*k).into(), (*v).into()))
+                        .collect(),
+                )
+                .with_native(Native::new(db.clone(), Env::new())),
+        )
+    };
+    let token = |s: Arc<AppState>| async move {
+        super::credential(
+            &s,
+            "telegram.botToken",
+            "TELEGRAM_BOT_TOKEN",
+            Some("telegram_bot_token"),
+        )
+        .await
+    };
+    assert_eq!(token(state(&[])).await, None);
+    assert_eq!(
+        token(state(&[("TELEGRAM_BOT_TOKEN", "env-token")]))
+            .await
+            .as_deref(),
+        Some("env-token")
+    );
+    let app = super::credential(
+        &state(&[("TEAMS_APP_ID", "env-app")]),
+        "teams.appId",
+        "TEAMS_APP_ID",
+        None,
+    )
+    .await;
+    assert_eq!(app.as_deref(), Some("stored-app"));
     drop(pg);
 }

@@ -418,7 +418,7 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
 }
 
 fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let out = Command::new(root.join("node_modules/.bin/tsx"))
         .arg("--import")
@@ -455,7 +455,7 @@ fn node(url: &str, ops: &[Value]) -> Vec<Value> {
 
 async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
     // The front's state: `export_canvas` reads the graph route through it.
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(db.clone(), Env::default()));
     let group: Arc<dyn ToolGroup> = Arc::new(Notes::new(db.clone()).with_state(Arc::new(state)));

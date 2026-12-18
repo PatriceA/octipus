@@ -13,6 +13,9 @@
     clippy::needless_pass_by_value
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -23,10 +26,6 @@ use octipus_tools::{ToolContext, ToolError, ToolGroup, Voice, call};
 use serde_json::{Map, Value, json};
 
 static SERIAL: Mutex<()> = Mutex::new(());
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/voice.json")
@@ -431,14 +430,15 @@ fn node(ops: &[Value]) -> Value {
     let ops_file = d.path().join("ops.json");
     let out_file = d.path().join("node-answers.json");
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(repo_root().join("node_modules/.bin/vitest"))
+    let root = node_reference();
+    let out = Command::new(root.join("node_modules/.bin/vitest"))
         .args([
             "run",
             "-c",
             "rust/crates/octipus-tools/tests/voice.vitest.config.ts",
             "--reporter=dot",
         ])
-        .current_dir(repo_root())
+        .current_dir(&root)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", d.path())

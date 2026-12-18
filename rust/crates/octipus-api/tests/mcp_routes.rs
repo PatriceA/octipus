@@ -144,7 +144,7 @@ async fn mcp_routes_are_native() {
     session(&pool, "alice-token", ALICE, false).await;
     let env: Env = [("MCP_AUTO_START".to_owned(), "true".to_owned())].into();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     );

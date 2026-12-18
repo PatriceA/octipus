@@ -1450,9 +1450,9 @@ fn boot_id() -> &'static str {
     ID.get_or_init(|| uuid::Uuid::new_v4().to_string())
 }
 
-/// `newLeaseToken`: `<instance>|<boot>|<random>`.
-fn lease_token() -> String {
-    let explicit = std::env::var("OCTIPUS_INSTANCE_ID")
+/// `leaseInstanceId`: the explicit, stable `OCTIPUS_INSTANCE_ID`, or none.
+fn lease_instance_id() -> Option<String> {
+    std::env::var("OCTIPUS_INSTANCE_ID")
         .ok()
         .map(|i| {
             i.trim()
@@ -1460,8 +1460,12 @@ fn lease_token() -> String {
                 .trim_start_matches('~')
                 .to_owned()
         })
-        .filter(|i| !i.is_empty());
-    let instance = explicit.unwrap_or_else(|| {
+        .filter(|i| !i.is_empty())
+}
+
+/// `newLeaseToken`: `<instance>|<boot>|<random>`.
+fn lease_token() -> String {
+    let instance = lease_instance_id().unwrap_or_else(|| {
         format!(
             "~host:{}",
             std::env::var("HOSTNAME")
@@ -1492,6 +1496,39 @@ async fn lease_ms(state: &AppState) -> i64 {
 #[must_use]
 pub fn renew_every_ms(ttl_ms: i64) -> i64 {
     (ttl_ms / 3).clamp(60_000, 600_000)
+}
+
+/// `clearStaleRoleTurnLeases` at boot, before the cron loop can claim: the
+/// role heartbeat leases left by turns that died with a previous run. `all`
+/// (embedded Postgres, or `OCTIPUS_SINGLE_PROCESS=1`) clears every lease;
+/// otherwise only this `OCTIPUS_INSTANCE_ID`'s leases from other boots, and
+/// none without one (they lapse by TTL). Returns the number cleared.
+///
+/// # Errors
+///
+/// The update failed (Node's caller logs it; the leases lapse on their own).
+pub async fn clear_stale_role_turn_leases(db: &PgPool, all: bool) -> Result<u64, sqlx::Error> {
+    let instance = lease_instance_id();
+    if !all && instance.is_none() {
+        return Ok(0);
+    }
+    let ids: Vec<String> = sqlx::query_scalar(
+        "UPDATE hooks SET trigger_config = trigger_config - 'heartbeatInFlightUntil' - 'heartbeatInFlightToken'
+          WHERE trigger = 'heartbeat' AND CASE WHEN $1
+            THEN (trigger_config->>'heartbeatInFlightToken') IS NOT NULL OR (trigger_config->>'heartbeatInFlightUntil') IS NOT NULL
+            ELSE split_part(trigger_config->>'heartbeatInFlightToken', '|', 1) = $2
+             AND split_part(trigger_config->>'heartbeatInFlightToken', '|', 2) <> $3 END
+         RETURNING id::text",
+    )
+    .bind(all)
+    .bind(instance.as_deref())
+    .bind(boot_id())
+    .fetch_all(db)
+    .await?;
+    if !ids.is_empty() {
+        tracing::info!(hook_ids = ?ids, all, "Cleared stale role heartbeat leases from a previous run");
+    }
+    Ok(ids.len() as u64)
 }
 
 async fn claim_lease(db: &PgPool, hook: &str, ttl_ms: i64) -> Result<Option<String>, sqlx::Error> {
@@ -2225,6 +2262,48 @@ async fn run_worker(
         Ok(None) => return refused(format!("No model bound to topic '{topic}'")),
         Err(e) => return refused(e.to_string()),
     };
+    // The hook runs its owner's task: the context hooks run against it as
+    // for any agent start (channel `heartbeat`), before the model is
+    // settled; a passage that raises the session to a local-only level puts
+    // the worker on a local model or refuses with the reason.
+    let hooks = crate::context_turns::context_for_agent_start(
+        state,
+        crate::context_turns::Start {
+            event: "worker_start",
+            user_id: user.into(),
+            workspace_id: workspace.clone(),
+            session_id: session.into(),
+            query: task.into(),
+            role: Some(role.into()),
+            channel: Some("heartbeat".into()),
+            access_on_start: true,
+        },
+    )
+    .await;
+    let pending = crate::context_turns::Pending::new(db, hooks.turn);
+    let row = match crate::routes::voice::speech::Speech::new(state) {
+        Ok(sp) => {
+            crate::gateway::handlers::compaction::local_row_instead(
+                state,
+                &sp,
+                row,
+                session,
+                true,
+                Some(user),
+            )
+            .await
+        }
+        Err(e) => Err(e.to_string()),
+    };
+    let row = match row {
+        Ok(r) => r,
+        Err(e) => return refused(e),
+    };
+    let task = if hooks.text.is_empty() {
+        task.to_owned()
+    } else {
+        format!("{}\n\n{task}", hooks.text.trim())
+    };
     let settings = AgentSettings::read(state).await;
     let caps = capabilities(state, db).await;
     let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
@@ -2323,12 +2402,17 @@ async fn run_worker(
             }
         })
     }));
+    pending.bind(&handle.id());
     handle.start();
     let outcome = tokio::select! {
         biased;
         () = cancel.cancelled() => Err(AgentError::Stopped),
-        r = agent.run(task) => r,
+        r = agent.run(&task) => r,
     };
+    match &outcome {
+        Ok(out) => pending.finish(Some(handle.id()), Some(out.text.clone()), "success"),
+        Err(_) => pending.finish(Some(handle.id()), None, "error"),
+    }
     match outcome {
         Ok(out) => {
             handle.complete(&out.text);

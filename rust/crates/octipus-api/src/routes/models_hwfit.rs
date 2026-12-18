@@ -25,11 +25,8 @@ struct Catalog {
     models: Vec<Value>,
 }
 
-static CATALOG: LazyLock<Result<Catalog, serde_json::Error>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../../../src/capabilities/hwfit/catalog.json"
-    ))
-});
+static CATALOG: LazyLock<Result<Catalog, serde_json::Error>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("hwfit/catalog.json")));
 
 fn catalog() -> Result<&'static [Value], Failure> {
     CATALOG

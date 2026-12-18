@@ -13,8 +13,8 @@
  * Runs after settings-native; last, so its writes change no earlier
  * recording.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { BOB_TOKEN } from './notifications-scenario.ts';
 
 type Body = Record<string, unknown>;

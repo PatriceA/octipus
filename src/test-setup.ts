@@ -33,8 +33,6 @@ aroundAll(async runSuite => {
   try { await runSuite(); }
   finally { releaseFileScratch(); }
 });
-const pgliteTemplate = inject('pgliteTemplate');
-if (pgliteTemplate) process.env.OCTIPUS_PGLITE_TEMPLATE = pgliteTemplate;
 
 const rand = (bytes: number) => randomBytes(bytes).toString('hex');
 

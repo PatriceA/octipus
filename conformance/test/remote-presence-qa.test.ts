@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
 import { WebSocketServer } from 'ws';
-import { GatewayWSClient, type WsFrame } from '../../scripts/e2e/ws-client.ts';
+import { GatewayWSClient, type WsFrame } from '../node-reference/scripts/e2e/ws-client.ts';
 import { diff } from '../src/compare.ts';
 import { canonicalWsFrames, normalize } from '../src/normalize.ts';
 import { checkPresenceIdentity } from '../src/remote-link-scenario.ts';

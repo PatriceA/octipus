@@ -1,8 +1,7 @@
 //! N1 chunk (d): the caller's group channels, the channel webhooks,
 //! documents, scan folders and media public links served by Rust over real
 //! HTTP against a throwaway Postgres migrated with the repository's SQL
-//! migrations. The upstream is a stub that counts every request, so a Node
-//! hand-over shows up as a hit. Needs Docker; the container carries
+//! migrations. Needs Docker; the container carries
 //! `octipus-rust-test=1` and is removed at the end of the test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
@@ -10,9 +9,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::Router;
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
@@ -28,22 +25,8 @@ const SPACE: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 const GROUP: &str = "cccccccc-0000-4000-8000-00000000000c";
 const BOB_GROUP: &str = "dddddddd-0000-4000-8000-00000000000d";
 
-async fn node_stub(hits: Arc<AtomicUsize>) -> String {
-    let app = Router::new().fallback(move || {
-        let hits = Arc::clone(&hits);
-        async move {
-            hits.fetch_add(1, Ordering::SeqCst);
-            (StatusCode::IM_A_TEAPOT, "node")
-        }
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    url
-}
-
-async fn serve(pool: &PgPool, upstream: &str) -> String {
-    let state = AppState::new(None, &upstream.parse().unwrap(), None)
+async fn serve(pool: &PgPool) -> String {
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), Env::new()));
     let app = router(Arc::new(state));
@@ -125,10 +108,8 @@ async fn chunk_d_routes_stay_native() {
     let (pg, _url, pool) = common::start_pg().await;
     let docs = tempfile::tempdir().unwrap();
     seed(&pool, docs.path().to_str().unwrap()).await;
-    let hits = Arc::new(AtomicUsize::new(0));
-    let upstream = node_stub(Arc::clone(&hits)).await;
     let c = Client {
-        base: serve(&pool, &upstream).await,
+        base: serve(&pool).await,
         http: reqwest::Client::new(),
     };
 
@@ -415,7 +396,6 @@ async fn chunk_d_routes_stay_native() {
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
-    assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
     drop(pg);
 }
 
@@ -434,10 +414,8 @@ async fn unconfigured_teams_callback_audits_the_status_it_sends() {
     .execute(&pool)
     .await
     .unwrap();
-    let hits = Arc::new(AtomicUsize::new(0));
-    let upstream = node_stub(Arc::clone(&hits)).await;
     let c = Client {
-        base: serve(&pool, &upstream).await,
+        base: serve(&pool).await,
         http: reqwest::Client::new(),
     };
 
@@ -462,6 +440,5 @@ async fn unconfigured_teams_callback_audits_the_status_it_sends() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
     assert_eq!(status, "503");
-    assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
     drop(pg);
 }

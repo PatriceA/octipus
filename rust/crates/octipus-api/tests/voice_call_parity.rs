@@ -329,18 +329,14 @@ async fn seed(pool: &PgPool, fake: SocketAddr, streaming: bool) {
     }
 }
 
-async fn rust_front(pool: &PgPool, node_port: u16) -> SocketAddr {
+async fn rust_front(pool: &PgPool) -> SocketAddr {
     let mut env = Env::new();
     env.insert("MASTER_KEY".into(), MASTER_KEY.into());
     let state = Arc::new(
-        AppState::new(
-            None,
-            &format!("http://127.0.0.1:{node_port}").parse().unwrap(),
-            None,
-        )
-        .unwrap()
-        .with_dark_groups(vec!["voice".into(), "gateway".into()])
-        .with_native(Native::new(pool.clone(), env)),
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["voice".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), env)),
     );
     let app = router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -733,7 +729,7 @@ async fn run(fake_port: u16) {
                 assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
             }
         }
-        let rust = format!("http://{}", rust_front(&pool, node.port).await);
+        let rust = format!("http://{}", rust_front(&pool).await);
         drain(&seen);
         let (n, r) = if streaming {
             let n = streamed_call(&node_base, &signer, &seen).await;

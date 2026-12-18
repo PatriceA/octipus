@@ -91,7 +91,7 @@ async fn marker_saves_capture_days_due_today_and_roles_are_native() {
     .await
     .unwrap();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );

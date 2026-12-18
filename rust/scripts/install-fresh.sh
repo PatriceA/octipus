@@ -15,6 +15,8 @@ source "$(dirname "$0")/install-lib.sh" octipus-fresh
 
 build_image
 check_no_node
+docker run --rm "${label_args[@]}" --entrypoint /bin/sh "$image" -ec 'command -v octipus-mcp' \
+  || fail "native octipus-mcp is missing from $image"
 
 log "starting $project"
 compose_up

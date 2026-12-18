@@ -206,7 +206,7 @@ async fn seed(pool: &PgPool, fake: &Fake, root: &std::path::Path) {
 
 fn state(pool: &PgPool) -> Arc<AppState> {
     Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["agents".into(), "chat".into(), "pipelines".into()])
             .with_native(Native::new(

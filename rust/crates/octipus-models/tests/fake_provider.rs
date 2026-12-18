@@ -5,6 +5,9 @@
 //! `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::{in_node_reference, node_reference};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -59,9 +62,11 @@ struct Fake {
 
 impl Fake {
     async fn start() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = node_reference();
         let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-provider-peer.ts"))
+            .arg(in_node_reference(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-provider-peer.ts"),
+            ))
             .arg(script().to_string())
             .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
             .stdin(Stdio::piped())

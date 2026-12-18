@@ -1,5 +1,5 @@
 /** Item 29fc6113: Node's cron mail sweep and the mail-recording scenario's team account.
- * Run from conformance/: tsx --tsconfig ../tsconfig.json --import ../scripts/md-loader.mjs --test test/mail-sweep.integration.ts
+ * Run from conformance/: tsx --tsconfig tsconfig.json --import ./node-reference/scripts/md-loader.mjs --test test/mail-sweep.integration.ts
  * Kept outside *.test.ts so the unit-only harness lane stays container-free.
  *
  * A never-synced mail account is due for the sweep of Node's cron tick (every 60 s), so the tick changes its row in

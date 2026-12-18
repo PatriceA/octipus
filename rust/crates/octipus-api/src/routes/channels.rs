@@ -49,31 +49,39 @@ fn external_enabled(env: &octipus_core::config::Env) -> bool {
         .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off"))
 }
 
-/// A channel setting: the system vault entry, the environment variable,
-/// then the stored setting (`settings-registry.ts`).
+/// A channel setting as `loadRuntimeConfig` (src/config/runtime-loader.ts)
+/// resolves it: a secret with a vault name is the system vault entry, never
+/// the stored setting (a vault miss or error falls through to the
+/// environment); any other setting is the stored value, then the
+/// environment variable.
 async fn credential(state: &AppState, key: &str, env: &str, vault: Option<&str>) -> Option<String> {
     let native = state.native.as_ref()?;
-    if let Some(name) = vault
-        && let Ok(keys) = native.vault_keys().await
-        && let Ok(Some(v)) = super::vault::get_by_name(&native.db, &keys, "system", name).await
-        && !v.is_empty()
-    {
-        return Some(v);
+    let from_env = || state.env().get(env).filter(|v| !v.is_empty()).cloned();
+    if let Some(name) = vault {
+        if let Ok(keys) = native.vault_keys().await
+            && let Ok(Some(v)) = super::vault::get_by_name(&native.db, &keys, "system", name).await
+            && !v.is_empty()
+        {
+            return Some(v);
+        }
+        return from_env();
     }
-    if let Some(v) = state.env().get(env).filter(|v| !v.is_empty()) {
-        return Some(v.clone());
-    }
-    let snap = native.settings().current().await?;
-    match snap.service.get(key)? {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Array(a) => Some(
-            a.iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
-        _ => None,
-    }
+    let stored =
+        native
+            .settings()
+            .current()
+            .await
+            .and_then(|snap| match snap.service.get(key)? {
+                Value::String(s) if !s.is_empty() => Some(s.clone()),
+                Value::Array(a) => Some(
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                _ => None,
+            });
+    stored.or_else(from_env)
 }
 
 /// Boot (`initializeChannels` + `startDeliveryQueue`, src/index.ts): the

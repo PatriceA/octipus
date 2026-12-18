@@ -143,7 +143,7 @@ async fn gateway_enforces_the_saved_max_frame_bytes() {
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool).await;
     let env = Env::from([("GATEWAY_MAX_FRAME_BYTES".into(), ENV_LIMIT.to_string())]);
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), env))
         .with_dark_groups(vec!["gateway".to_owned()]);
@@ -198,7 +198,7 @@ async fn save(pool: &PgPool, key: &str, category: &str, value: usize) {
 
 fn native_state(pool: &PgPool) -> Arc<AppState> {
     Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), Env::default()))
             .with_dark_groups(vec!["gateway".to_owned(), "notes".to_owned()]),

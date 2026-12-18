@@ -4,8 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { discoverCliRuntimes } from '../../src/security/cli-runtimes.ts';
-import { runtimePath } from '../../src/security/runtime-path.ts';
+import { discoverCliRuntimes } from '../node-reference/src/security/cli-runtimes.ts';
+import { runtimePath } from '../node-reference/src/security/runtime-path.ts';
 import { FIXTURE_TOOLS, findExecutable, HOST_TOOLS, pinExecutables, SYSTEM_PATH, wrapperScript } from '../src/executables.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'conformance-executables-'));

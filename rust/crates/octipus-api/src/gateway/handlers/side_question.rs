@@ -60,11 +60,64 @@ impl SideQuestion for DirectSide {
 
 impl DirectSide {
     /// `directResponse(content, sessionId, userId, selector, 'simple', [], hooks.text)`.
-    // ponytail: no context hooks, profile block, response cache or space
+    // ponytail: no profile block, response cache or space
     // rules; the model is the general lane's, not `selectByComplexity('simple')`'s
     // cheaper pick. Add them when side questions run in spaces or with hooks.
     async fn direct(&self, sid: &str, user: &str, content: &str) -> Result<String, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
+        // Typed by the user: the context hooks run against it as for a turn,
+        // before the model is chosen. The side question makes no tool calls:
+        // its record counts none of the running root turn's.
+        let hooks = crate::context_turns::context_for_agent_start(
+            &state,
+            crate::context_turns::Start {
+                event: "turn_start",
+                user_id: user.to_owned(),
+                workspace_id: sqlx::query_scalar::<_, Option<String>>(
+                    "SELECT workspace_id::text FROM sessions WHERE id::text = $1",
+                )
+                .bind(sid)
+                .fetch_optional(&self.db)
+                .await
+                .ok()
+                .flatten()
+                .flatten(),
+                session_id: sid.to_owned(),
+                query: content.to_owned(),
+                role: Some("general".into()),
+                channel: None,
+                access_on_start: false,
+            },
+        )
+        .await;
+        let mut turn = hooks.turn;
+        if let Some(t) = &mut turn {
+            let key = format!("side-question:{}", t.id());
+            t.bind(&self.db, &key);
+        }
+        let done = self.reply(&state, sid, user, content, &hooks.text).await;
+        if let Some(t) = turn {
+            let (response, outcome) = match &done {
+                Ok((text, "success")) => (Some(text.clone()), "success"),
+                Ok((_, ended)) => (None, *ended),
+                Err(_) => (None, "failed"),
+            };
+            t.finish_later(&self.db, None, response, outcome);
+        }
+        done.map(|(text, _)| text)
+    }
+
+    /// The reply and how it ended (`success`, `cleared`, `failed`), with the
+    /// hooks' block after the system prompt (`extraSystemContext`).
+    async fn reply(
+        &self,
+        state: &Arc<AppState>,
+        sid: &str,
+        user: &str,
+        content: &str,
+        hooks: &str,
+    ) -> Result<(String, &'static str), String> {
+        let state = Arc::clone(state);
         let store = PgChatStore(self.db.clone());
         let session = store.session(sid).await?.ok_or("Session not found")?;
         let generation = generation_of(&session.context);
@@ -95,7 +148,7 @@ impl DirectSide {
             )
             .await?;
         if saved.is_none() {
-            return Ok(CLEARED.into());
+            return Ok((CLEARED.into(), "cleared"));
         }
         store.increment_message_count(sid, 0).await?;
         let mut sources = Vec::new();
@@ -106,10 +159,11 @@ impl DirectSide {
         messages.insert(
             0,
             Message::system(format!(
-                "You are {persona}. Answer this side question briefly; the main task keeps running.{selected}"
+                "You are {persona}. Answer this side question briefly; the main task keeps running.{selected}{hooks}"
             )),
         );
         messages.push(Message::user(format!("{prompt_context}\n\n{content}")));
+        let mut ended = "success";
         let reply = match self.complete(&state, sid, user, messages).await {
             Ok(text) => {
                 let show = session.metadata.get("showSources") != Some(&Value::Bool(false));
@@ -120,6 +174,7 @@ impl DirectSide {
                 }
             }
             Err((model, err)) => {
+                ended = "failed";
                 tracing::error!(%err, %model, "Direct response failed");
                 format!(
                     "Sorry, I'm having trouble connecting to the language model ({model}). Please check that the model provider is running and configured correctly."
@@ -139,10 +194,10 @@ impl DirectSide {
             )
             .await?;
         if stored.is_none() {
-            return Ok(CLEARED.into());
+            return Ok((CLEARED.into(), "cleared"));
         }
         store.increment_message_count(sid, 0).await?;
-        Ok(reply)
+        Ok((reply, ended))
     }
 
     /// The call and its `cost_log` row (no agent, no iteration).

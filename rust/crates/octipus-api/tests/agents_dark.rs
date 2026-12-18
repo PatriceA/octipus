@@ -40,7 +40,7 @@ const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
 const SPACE_CHAT: &str = "cccccccc-0000-4000-8000-000000000002";
 
 fn app(pool: &PgPool, groups: &[&str]) -> Router {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect())
         .with_native(Native::new(pool.clone(), Env::default()));
@@ -804,7 +804,7 @@ fn swarm_peer(url: &str, ops: &[(&str, String, &str)]) -> Vec<Value> {
         .iter()
         .map(|(m, p, u)| json!({ "method": m, "path": p, "user": users(u) }))
         .collect();
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let out = std::process::Command::new(root.join("node_modules/.bin/tsx"))
         .arg("--import")

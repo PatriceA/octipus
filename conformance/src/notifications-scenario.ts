@@ -10,9 +10,9 @@
  * for a second user.
  * Runs last: the agent flows before it never file notifications.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import { fixtures } from '../../scripts/e2e/fixtures.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { seedSql } from './db.ts';
 
 const OTHER_USER = '0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c';

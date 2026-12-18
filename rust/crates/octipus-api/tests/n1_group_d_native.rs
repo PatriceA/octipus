@@ -118,17 +118,15 @@ async fn group_d_auth_and_personal_scope_without_node() {
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool, OWNER, "group-d-owner", true).await;
     seed(&pool, OTHER, "group-d-other", false).await;
-    let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
-            .unwrap()
-            .with_native(Native::new(
-                pool.clone(),
-                Env::from([(
-                    "MODULES_ENABLED".to_owned(),
-                    "channels,scan-folders".to_owned(),
-                )]),
-            )),
-    ));
+    let app = router(Arc::new(AppState::new(None, None).unwrap().with_native(
+        Native::new(
+            pool.clone(),
+            Env::from([(
+                "MODULES_ENABLED".to_owned(),
+                "channels,scan-folders".to_owned(),
+            )]),
+        ),
+    )));
 
     for path in [
         "/api/me/group-channels",

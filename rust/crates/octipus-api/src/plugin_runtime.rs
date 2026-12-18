@@ -322,7 +322,7 @@ impl PluginVault for ApiVault {
 /// Where contributions bind on this front.
 ///
 /// Roles bind only while the installer is an active admin
-/// (`isAdminInDatabase`). Commands, schedules, events and context are refused
+/// (`isAdminInDatabase`). Schedules bind to [`crate::plugin_ticks`]. Commands, events and context are refused
 /// with a binding problem until the native command registry, scheduler, event
 /// bus and turn context take them (owner: the N1 all-native item, see
 /// docs/handoffs/292b58ab.md); the package card shows the problem.
@@ -341,9 +341,8 @@ impl ContributionBinder for ApiBinder {
         Box::pin(async { Err(NOT_BOUND.to_owned()) })
     }
 
-    fn bind_schedule(&self, pkg: &str, _decl: &Value, _installed_by: Option<&str>) -> Disposer {
-        tracing::warn!(pkg, "{NOT_BOUND}: schedule");
-        Box::new(|| {})
+    fn bind_schedule(&self, pkg: &str, decl: &Value, installed_by: Option<&str>) -> Disposer {
+        crate::plugin_ticks::bind_schedule(pkg, decl, installed_by)
     }
 
     fn bind_event<'a>(

@@ -5,8 +5,8 @@
 //! [`MAX_RUNTIME`], whose page lands as a new version only when it parses,
 //! its script builds and the artifact did not change meanwhile.
 //!
-//! The scheduled attempts (`artifact:agent-refresh` tasks) are not run here
-//! (`cron::TASK_TYPES_NOT_RUN`).
+//! The scheduled attempts (`artifact:agent-refresh` tasks) are consumed by
+//! [`crate::task_queue`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,7 +71,8 @@ impl Drop for Slot {
 
 /// `StartAgentRefresh` without `started`'s promise (the run goes on).
 pub(super) enum Start {
-    Started,
+    /// The run goes on; the handle resolves when it is recorded (`done`).
+    Started(tokio::task::JoinHandle<()>),
     Busy,
     Capacity,
     Refused(String),
@@ -86,6 +87,10 @@ struct RefreshRow {
     session: Option<String>,
     last_version: Option<String>,
     last_hash: Option<String>,
+    /// `trigger === 'schedule'`: a failed or refused attempt adds to the
+    /// schedule's failure streak.
+    #[sqlx(skip)]
+    schedule: bool,
 }
 
 async fn refresh_row(db: &PgPool, artifact: &str) -> Result<Option<RefreshRow>, sqlx::Error> {
@@ -99,18 +104,20 @@ async fn refresh_row(db: &PgPool, artifact: &str) -> Result<Option<RefreshRow>, 
     .await
 }
 
-/// `startAgentRefresh(artifact.id, 'user')`.
+/// `startAgentRefresh(artifact.id, trigger)`; `schedule`: the trigger is
+/// the schedule, not the owner.
 ///
 /// # Errors
 /// A database failure before the claim (Node's thrown error).
 pub(super) async fn start(
     state: &Arc<AppState>,
     artifact: &Artifact,
+    schedule: bool,
 ) -> Result<Start, sqlx::Error> {
     let db = state
         .db()
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-    let Some(row) = refresh_row(db, &artifact.id).await? else {
+    let Some(mut row) = refresh_row(db, &artifact.id).await? else {
         return Ok(Start::Unavailable(
             "This artifact has no refresh instruction",
         ));
@@ -121,6 +128,8 @@ pub(super) async fn start(
     else {
         return Ok(Start::Unavailable("Artifact not found"));
     };
+    row.schedule = schedule;
+    let trigger = if schedule { "schedule" } else { "user" };
     let Some(slot) = Slot::take() else {
         return Ok(Start::Capacity);
     };
@@ -149,27 +158,54 @@ pub(super) async fn start(
         Err(message) => {
             let error = format!("Could not check whether the refresh may run: {message}");
             tracing::error!(artifact_id = %artifact.id, %error, "artifact.agent_refresh.precheck_failed");
-            finish(db, &artifact.id, &started, "failed", Some(&error), None).await;
+            finish(
+                db,
+                &artifact.id,
+                &started,
+                "failed",
+                Some(&error),
+                None,
+                schedule,
+            )
+            .await;
             return Ok(Start::Refused(error));
         }
     };
     if let Some(refusal) = refusal {
-        finish(db, &artifact.id, &started, "refused", Some(&refusal), None).await;
-        tracing::info!(artifact_id = %artifact.id, trigger = "user", %refusal, "artifact.agent_refresh.refused");
+        finish(
+            db,
+            &artifact.id,
+            &started,
+            "refused",
+            Some(&refusal),
+            None,
+            schedule,
+        )
+        .await;
+        tracing::info!(artifact_id = %artifact.id, trigger, %refusal, "artifact.agent_refresh.refused");
         return Ok(Start::Refused(refusal));
     }
     let state = Arc::clone(state);
     let db = db.clone();
-    tokio::spawn(async move {
+    let done = tokio::spawn(async move {
         let _slot = slot;
         if let Err(e) = run_claimed(&state, &db, &row, &current, &started).await {
             // Recording itself failed; release the claim so the next request can run.
             let error = format!("Refresh failed: {e}");
             tracing::error!(artifact_id = %current.id, %error, "artifact.agent_refresh.crashed");
-            finish(&db, &current.id, &started, "failed", Some(&error), None).await;
+            finish(
+                &db,
+                &current.id,
+                &started,
+                "failed",
+                Some(&error),
+                None,
+                schedule,
+            )
+            .await;
         }
     });
-    Ok(Start::Started)
+    Ok(Start::Started(done))
 }
 
 /// `refusalOf`: why the refresh may not start now (`Ok(None)`: it may).
@@ -300,13 +336,15 @@ async fn finish(
     outcome: &str,
     error: Option<&str>,
     landed: Option<(&str, &str)>,
+    counts_as_failure: bool,
 ) {
     let written = sqlx::query(
         "UPDATE artifact_agent_refresh SET run_started_at = NULL, last_outcome = $3, last_error = $4,
             last_success_at = CASE WHEN $3 = 'success' THEN now() ELSE last_success_at END,
             last_page_hash = COALESCE($5, last_page_hash),
             last_version_id = COALESCE($6::uuid, last_version_id),
-            consecutive_failures = CASE WHEN $3 = 'success' THEN 0 ELSE consecutive_failures END,
+            consecutive_failures = CASE WHEN $3 = 'success' THEN 0
+              WHEN $7 THEN consecutive_failures + 1 ELSE consecutive_failures END,
             updated_at = now()
           WHERE artifact_id = $1::uuid AND date_trunc('milliseconds', run_started_at) = $2::timestamptz",
     )
@@ -316,6 +354,7 @@ async fn finish(
     .bind(error)
     .bind(landed.map(|l| l.0))
     .bind(landed.map(|l| l.1))
+    .bind(counts_as_failure)
     .execute(db)
     .await;
     if let Err(err) = written {
@@ -333,9 +372,19 @@ async fn run_claimed(
     started: &str,
 ) -> Result<(), String> {
     let done = |outcome: &'static str, error: Option<String>| async move {
-        finish(db, &artifact.id, started, outcome, error.as_deref(), None).await;
+        finish(
+            db,
+            &artifact.id,
+            started,
+            outcome,
+            error.as_deref(),
+            None,
+            row.schedule,
+        )
+        .await;
         let log = error.as_deref().unwrap_or_default();
-        tracing::warn!(artifact_id = %artifact.id, trigger = "user", outcome, error = log, "artifact.agent_refresh.finished");
+        let trigger = if row.schedule { "schedule" } else { "user" };
+        tracing::warn!(artifact_id = %artifact.id, trigger, outcome, error = log, "artifact.agent_refresh.finished");
         Ok(())
     };
     let worker: std::sync::Mutex<Option<String>> = std::sync::Mutex::default();
@@ -381,8 +430,18 @@ async fn run_claimed(
                 );
             }
             let landed = (!unchanged).then_some((hash.as_str(), version.as_str()));
-            finish(db, &artifact.id, started, "success", None, landed).await;
-            tracing::info!(artifact_id = %artifact.id, trigger = "user", outcome = "success", version_id = version, unchanged, "artifact.agent_refresh.finished");
+            finish(
+                db,
+                &artifact.id,
+                started,
+                "success",
+                None,
+                landed,
+                row.schedule,
+            )
+            .await;
+            let trigger = if row.schedule { "schedule" } else { "user" };
+            tracing::info!(artifact_id = %artifact.id, trigger, outcome = "success", version_id = version, unchanged, "artifact.agent_refresh.finished");
             Ok(())
         }
     }
@@ -732,7 +791,7 @@ async fn run_agent(
             topic: Some(handle.context().topic),
             model_name: Some(model.name.clone()),
             funding: Some("own".into()),
-            trigger: "user".into(),
+            trigger: if row.schedule { "schedule" } else { "user" }.into(),
         },
     )
     .await;

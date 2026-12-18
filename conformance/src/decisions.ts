@@ -19,8 +19,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { BasisCheck, DecisionReport } from '../../src/eval/decisions.ts';
+import type { BasisCheck, DecisionReport } from '../node-reference/src/eval/decisions.ts';
 import { startDatabase } from './db.ts';
+import { NODE_REF } from './node-reference.ts';
 
 const REPO = resolve(import.meta.dirname, '../..');
 const SETS = join(REPO, 'eval/decisions');
@@ -48,9 +49,9 @@ export function diffBaselines(reports: DecisionReport[], dir = BASELINES): strin
 }
 
 function runNode(): DecisionReport[] {
-  // This process's tsx exports `--tsconfig ../tsconfig.json` as TSX_TSCONFIG_PATH; relative to the root it misses.
+  // This process's tsx exports `--tsconfig tsconfig.json` as TSX_TSCONFIG_PATH; the reference uses its own.
   const { TSX_TSCONFIG_PATH: _, ...env } = process.env;
-  const run = spawnSync('npm', ['run', '--silent', 'eval:decisions', '--', '--json'], { cwd: REPO, env, encoding: 'utf8', maxBuffer: 1 << 26 });
+  const run = spawnSync('npm', ['run', '--silent', 'eval:decisions', '--', '--json'], { cwd: NODE_REF, env, encoding: 'utf8', maxBuffer: 1 << 26 });
   if (run.status !== 0) throw new Error(`npm run eval:decisions exited ${run.status}\n${run.stderr}${run.stdout}`);
   return JSON.parse(run.stdout) as DecisionReport[];
 }
@@ -96,9 +97,9 @@ async function runRust(): Promise<DecisionReport[]> {
       STORAGE_MODE: 'external', DATABASE_URL: db.url, SKIP_MIGRATIONS: 'true', LOG_LEVEL: 'error',
       MASTER_KEY: `decisions-master-${randomUUID()}`, JWT_SECRET: `decisions-jwt-${randomUUID()}`, SESSION_SECRET: `decisions-session-${randomUUID()}`,
     });
-    const decisions = await import('../../src/eval/decisions.ts');
-    const { initializeDb, getDb, closeDb } = await import('../../src/db/postgres.ts');
-    const { users } = await import('../../src/db/schema/users.ts');
+    const decisions = await import('../node-reference/src/eval/decisions.ts');
+    const { initializeDb, getDb, closeDb } = await import('../node-reference/src/db/postgres.ts');
+    const { users } = await import('../node-reference/src/db/schema/users.ts');
     await initializeDb();
     try {
       const userId = randomUUID();

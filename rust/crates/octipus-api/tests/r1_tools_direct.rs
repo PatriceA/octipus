@@ -96,7 +96,7 @@ fn app(pool: &PgPool, env: &[(&str, &str)]) -> Router {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), env));
     router(Arc::new(state))

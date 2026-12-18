@@ -4,7 +4,7 @@
  *   BACKEND=node|rust tsx src/fullstack.ts [playwright args…]
  *
  * Starts the backend under test exactly as a conformance recording does (`startStack`: throwaway Postgres,
- * fake provider, fixed environment; `rust` = the Rust front over Node), registers a real user, then runs the
+ * fake provider, fixed environment), registers a real user, then runs the
  * Playwright project `fullstack` from the repository root: the existing tests/web specs with every `/api/**`
  * stub and the `/gateway` socket stub disabled (tests/web/fixtures/auth.ts), minus the specs listed in
  * fullstack-excluded.json. Exits with Playwright's exit code; the stack is always torn down.
@@ -77,6 +77,18 @@ async function main(): Promise<number> {
       console.log(`stub-drift.md: ${checks.filter((c) => c.verdict === 'drift').length} drifted of ${checks.length}`);
       return 0;
     }
+    // Screens such as Eval need a configured model before their picker renders.
+    const model = await fetch(`${stack.backend.origin}/api/models`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'fullstack-fixture',
+        provider: 'custom-openai',
+        modelId: 'fake-model',
+        endpoint: `${stack.provider.url}/v1`,
+      }),
+    });
+    if (!model.ok) throw new Error(`full-stack model setup failed: ${model.status} ${await model.text()}`);
     child = spawn(resolve(REPO, 'node_modules/.bin/playwright'), ['test', ...process.argv.slice(2)], {
       cwd: REPO,
       stdio: 'inherit',

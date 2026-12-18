@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { scheduledSlot } from '../../src/core/backup/service.ts';
+import { scheduledSlot } from '../node-reference/src/core/backup/service.ts';
 import { pinScheduledBackup } from '../src/run.ts';
 
 // A run crossing backup.hour:00 must not start a second scheduled backup (docs/handoffs/9ea112cc.md).

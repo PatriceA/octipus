@@ -195,8 +195,9 @@ export interface NormalizeContext {
  * Literal per-run values (temp work dir, repository checkout path, ports of the backend / fake provider / database)
  * → fixed placeholders. They vary by run or machine and are not behaviour; an origin is replaced before its host.
  */
-export function runReplacements(run: { work: string; repo: string; providerUrl: string; backendOrigin: string; port: number; dbUrl: string }): Array<[string, string]> {
-  return [[run.work, '<work>'], [run.repo, '<repo>'], [run.providerUrl, '<provider>'], [run.backendOrigin, '<backend>'], [`127.0.0.1:${run.port}`, '<backend-host>'], [run.dbUrl, '<db>'], [`${userInfo().username}@${hostname()}`, '<account>']];
+export function runReplacements(run: { work: string; ref?: string; repo: string; providerUrl: string; backendOrigin: string; port: number; dbUrl: string }): Array<[string, string]> {
+  // The Node reference lives inside the repo; its root stands for the repo the baseline was recorded in.
+  return [[run.work, '<work>'], ...(run.ref ? [[run.ref, '<repo>'] as [string, string]] : []), [run.repo, '<repo>'], [run.providerUrl, '<provider>'], [run.backendOrigin, '<backend>'], [`127.0.0.1:${run.port}`, '<backend-host>'], [run.dbUrl, '<db>'], [`${userInfo().username}@${hostname()}`, '<account>']];
 }
 
 const CLOCK_PATTERNS = RULES.patterns.filter((p) => p.name === 'long-date' || p.name === 'http-date');

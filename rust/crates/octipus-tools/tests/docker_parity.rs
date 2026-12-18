@@ -624,7 +624,7 @@ fn isolated(cmd: &mut Command, w: &World) {
 }
 
 fn node(w: &World, url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     isolated(&mut cmd, w);
     let out = cmd

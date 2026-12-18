@@ -394,9 +394,18 @@ mod tests {
         }
     }
 
+    /// The frozen Node reference (conformance/scripts/node-reference.sh), the
+    /// stand-in for an old Node install.
+    fn node_install() -> std::path::PathBuf {
+        std::env::var_os("OCTIPUS_NODE_REFERENCE").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/node-reference"),
+            std::path::PathBuf::from,
+        )
+    }
+
     fn node_ready() -> bool {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        repo.join("node_modules/@electric-sql/pglite/package.json")
+        node_install()
+            .join("node_modules/@electric-sql/pglite/package.json")
             .is_file()
             && std::process::Command::new("node")
                 .arg("--version")
@@ -441,7 +450,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let node = NodeSource {
             node: "node".into(),
-            install: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+            install: node_install(),
         };
         let mut bridge = Bridge::start(&node, &tmp.path().join("pglite"))
             .await

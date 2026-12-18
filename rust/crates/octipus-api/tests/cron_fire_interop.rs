@@ -1017,16 +1017,14 @@ async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
     assert!(!log.contains("Starting cron loop"), "{log}");
     assert!(!log.contains("Processing due scheduled hooks"), "{log}");
 
-    // A hook whose action is not native blocks the switch.
+    // Every action Node knows runs natively (soak 2e2e9836): a scheduled
+    // spawn no longer blocks the switch.
     sqlx::query("UPDATE hooks SET action = 'spawn_agent', is_enabled = true WHERE id = $1::uuid")
         .bind(id(1))
         .execute(&db)
         .await
         .unwrap();
-    assert_eq!(
-        cron::non_native_hooks(&db).await.unwrap(),
-        [(id(1), "spawn_agent".to_owned())]
-    );
+    assert!(cron::non_native_hooks(&db).await.unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

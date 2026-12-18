@@ -945,7 +945,7 @@ mod tests {
             s.waiting = vec![req("a", "1"), req("a", "2"), req("b", "3")];
         }
         assert_eq!(snapshot(&room)["queued"].as_array().unwrap().len(), 3);
-        let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None).unwrap();
+        let state = AppState::new(None, None).unwrap();
         assert!(!cancel_queued(&state, &room, "3", "a", false));
         assert!(cancel_queued(&state, &room, "3", "a", true));
         assert!(!stop_turn(&state, &room, "1"));

@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 async fn front(dist: Option<PathBuf>) -> (SocketAddr, JoinHandle<std::io::Result<()>>) {
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), dist).unwrap();
+    let state = AppState::new(None, dist).unwrap();
     let app = router(Arc::new(state));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

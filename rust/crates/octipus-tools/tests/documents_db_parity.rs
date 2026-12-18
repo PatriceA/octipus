@@ -397,7 +397,7 @@ impl octipus_tools::documents::DocumentsHost for Shared {
 }
 
 fn node(url: &str, root: &Path, protection_on: bool, ops: &[Value]) -> Vec<Value> {
-    let repo = common::repo();
+    let repo = common::node_reference();
     let d = tempfile::tempdir().unwrap();
     let (ops_file, searches_file, out_file) = (
         d.path().join("ops.json"),

@@ -118,7 +118,7 @@ export default defineConfig({
     // Files clean their own fixtures after teardown; the run root and shared
     // template are removed after all projects finish.
     // The CLI suites need the built tool bridge (cli-bridge-build.ts).
-    globalSetup: ['./src/test-helpers/tmp-cleanup.ts', './src/test-helpers/cli-bridge-build.ts', './src/test-helpers/pglite-template.ts'],
+    globalSetup: ['./src/test-helpers/tmp-cleanup.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['lcov'],

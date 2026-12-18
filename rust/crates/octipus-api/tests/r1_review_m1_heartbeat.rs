@@ -126,7 +126,7 @@ async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
 
 fn state(pool: &PgPool) -> Arc<AppState> {
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_dark_groups(vec!["agents".into(), "chat".into()])
             .with_native(Native::new(

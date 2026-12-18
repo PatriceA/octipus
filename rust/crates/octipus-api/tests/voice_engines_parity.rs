@@ -266,18 +266,14 @@ async fn seed(pool: &PgPool, fake: SocketAddr) {
 }
 
 /// The Rust front with `voice` and `gateway` dark, on a real socket.
-async fn rust_front(pool: &PgPool, node_port: u16) -> (SocketAddr, Arc<AppState>) {
+async fn rust_front(pool: &PgPool) -> (SocketAddr, Arc<AppState>) {
     let mut env = Env::new();
     env.insert("MASTER_KEY".into(), MASTER_KEY.into());
     let state = Arc::new(
-        AppState::new(
-            None,
-            &format!("http://127.0.0.1:{node_port}").parse().unwrap(),
-            None,
-        )
-        .unwrap()
-        .with_dark_groups(vec!["voice".into(), "gateway".into()])
-        .with_native(Native::new(pool.clone(), env)),
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["voice".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), env)),
     );
     let app = router(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -451,7 +447,7 @@ async fn dark_voice_engines_answer_like_node() {
         let r = call(&node_base, "POST", "/api/vault", Some(json!({ "name": name, "value": value, "credentialType": "api_key", "systemLevel": true }))).await;
         assert_eq!(r["status"], 200, "{r}");
     }
-    let (rust, _) = rust_front(&pool, node.port).await;
+    let (rust, _) = rust_front(&pool).await;
     let rust_base = format!("http://{rust}");
     let wav = base64::engine::general_purpose::STANDARD.encode(b"RIFF....WAVEfake-clip");
 
@@ -612,7 +608,7 @@ async fn deactivation_closes_an_open_dictation() {
     let (fake, _seen) = fake_server().await;
     seed(&pool, fake).await;
     // No Node: `/voice` is dark, so nothing is proxied.
-    let (rust, state) = rust_front(&pool, 9).await;
+    let (rust, state) = rust_front(&pool).await;
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{rust}/voice?token={TOKEN}"))
         .await
         .unwrap();

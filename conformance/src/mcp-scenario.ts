@@ -23,12 +23,13 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { recordMcp, unrecordedFetch } from './recorder.ts';
+import { NODE_REF } from './node-reference.ts';
 
 const REPO = resolve(import.meta.dirname, '../..');
-const NODE_ENTRY = resolve(REPO, 'mcp-server/dist/index.js');
+const NODE_ENTRY = resolve(NODE_REF, 'mcp-server/dist/index.js');
 const CONTRACT = resolve(REPO, 'contract/mcp-tools.json');
 const NO_SUCH_ID = '00000000-0000-4000-8000-000000000000';
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -208,7 +209,7 @@ export async function testMcpTools(runner: TestRunner, client: APIClient): Promi
 }
 
 async function callEveryTool(runner: TestRunner): Promise<void> {
-  const { fixtures, BASE_URL } = await import('../../scripts/e2e/fixtures.ts');
+  const { fixtures, BASE_URL } = await import('../node-reference/scripts/e2e/fixtures.ts');
   if (!fixtures.authToken) throw new Error('mcp-tools needs the session token of the auth scenario');
   if (!fixtures.chatSessionId) throw new Error('mcp-tools needs the session of the chat scenario');
   const backendOrigin = new URL(BASE_URL).origin;

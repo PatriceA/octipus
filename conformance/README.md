@@ -42,9 +42,9 @@ comparison gate.
 | Variable | Meaning |
 |---|---|
 | `CONFORMANCE_TARGET` | `node` (default) or any other name, e.g. `rust`. Names the output directory and the work dir. `baseline` refuses anything but `node`. |
-| `CONFORMANCE_START_CMD` | Shell command that starts the backend under test, run with the repository root as cwd. Required for targets other than `node` and `rust`. It receives the backend environment (`API_PORT`, `API_HOST`, `DATABASE_URL`, `ENV_FILE`, `MASTER_KEY`, …) and must answer `GET /api/health/ready` on `API_PORT` within 180 s. `rust` defaults to `scripts/start-rust-front.sh` after `cargo build --release --bin octipus`: Node on a free loopback port, the front (`octipus serve`) on `API_PORT` with `OCTIPUS_UPSTREAM_URL` pointing at it; if either exits, the script stops the other. |
+| `CONFORMANCE_START_CMD` | Shell command that starts the backend under test, run with the repository root as cwd. Required for targets other than `node` and `rust`. It receives the backend environment (`API_PORT`, `API_HOST`, `DATABASE_URL`, `ENV_FILE`, `MASTER_KEY`, …) and must answer `GET /api/health/ready` on `API_PORT` within 180 s. The Rust target builds `octipus` and its sibling `octipus-mcp`, then starts `octipus serve` via `scripts/start-rust-front.sh`. |
 | `CONFORMANCE_ONLY` | Comma-separated scenario names to run. Scenarios share state (the auth token, sessions), so a subset must include the scenarios it depends on (at least `auth`, `model-setup`). |
-| `CONFORMANCE_STORAGE` | `embedded` (with `CONFORMANCE_TARGET=rust` only): the front runs with `STORAGE_MODE=embedded` and a fixed `EMBEDDED_DB_PORT`, owns the bundled Postgres (plan item 4g), and Node behind it uses that server as its external database. No docker database is started for the backend under test; snapshots and seed SQL run the bundled `psql` as its superuser (`DATA_DIR/postgres.json`). Compared against the same baseline. |
+| `CONFORMANCE_STORAGE` | For the Rust target, `embedded` runs the backend with the bundled Postgres and a fixed `EMBEDDED_DB_PORT` (plan item 4g). Snapshots and seed SQL use the bundled `psql` as its superuser (`DATA_DIR/postgres.json`). The comparison uses the same baseline. |
 | `CONFORMANCE_KEEP` | `1` keeps the temporary work dir (home, workspace, data) after the run. |
 | `CONFORMANCE_PG_IMAGE` | Postgres image, default `pgvector/pgvector:pg18`. |
 
@@ -318,11 +318,12 @@ stubs against a real backend:
 
 1. `startStack` (`src/run.ts`, shared with `record`) starts a throwaway
    Postgres, the fake provider and the backend with the recording
-   environment. `BACKEND=rust` builds the release front and runs
-   `scripts/start-rust-front.sh` (front + Node), exactly as
+   environment. `BACKEND=rust` builds the release binaries and runs migrations
+   before starting the Rust backend via `scripts/start-rust-front.sh`, as with
    `CONFORMANCE_TARGET=rust`.
 2. `src/fullstack.ts` registers a real user (`fullstack_user`, the first
-   account on the fresh database) and starts `playwright test` from the
+   account on the fresh database), adds a model backed by the fake provider,
+   and starts `playwright test` from the
    repository root with `E2E_FULLSTACK_API_PORT`, `E2E_FULLSTACK_TOKEN` and
    `E2E_FULLSTACK_USER`. Extra arguments are passed to Playwright
    (`npm run fullstack -- --workers=12 --reporter=dot`).

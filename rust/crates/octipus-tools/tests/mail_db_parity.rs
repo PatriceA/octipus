@@ -473,7 +473,7 @@ impl Drop for Fake {
 // ── Running both sides ─────────────────────────────────────────────
 
 fn node(url: &str, d: &Path, ops: &[Value]) -> Vec<Value> {
-    let repo = common::repo();
+    let repo = common::node_reference();
     let (ops_file, out_file) = (d.join("node-ops.json"), d.join("node-out.json"));
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
     let out = Command::new(repo.join("node_modules/.bin/vitest"))
@@ -734,8 +734,12 @@ async fn rust_matches_node_rows_and_receipts() {
     let d = tempfile::tempdir().unwrap();
     let ops = ops();
 
-    let live = common::repo().join("node_modules/.bin/vitest").exists()
-        && common::repo().join("src/tools/mail/index.ts").exists();
+    let live = common::node_reference()
+        .join("node_modules/.bin/vitest")
+        .exists()
+        && common::node_reference()
+            .join("src/tools/mail/index.ts")
+            .exists();
     let want = if live {
         let fake = Fake::start(d.path(), "node");
         let (node_url, node_db) = database(&url, &admin, "node_side", &fake).await;

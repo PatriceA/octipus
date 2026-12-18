@@ -2,8 +2,7 @@
 //! Node's `SpaceNoteRepo` / `NoteService` serve it (src/api/routes/notes.ts,
 //! src/core/knowledge/notes.ts), over real HTTP against a throwaway Postgres
 //! migrated with the repository's SQL migrations, with the live document hub
-//! of the Rust gateway. The upstream is a stub that counts every request, so
-//! a fallback to Node shows up as a hit. Needs Docker; the container carries
+//! of the Rust gateway. Needs Docker; the container carries
 //! `octipus-rust-test=1` and is removed at the end of the test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
@@ -11,9 +10,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::Router;
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
@@ -28,22 +25,8 @@ const GUEST: &str = "33333333-3333-4333-8333-333333333333";
 const WS_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const SPACE: &str = "5bace000-0000-4000-8000-000000000001";
 
-async fn node_stub(hits: Arc<AtomicUsize>) -> String {
-    let app = Router::new().fallback(move || {
-        let hits = Arc::clone(&hits);
-        async move {
-            hits.fetch_add(1, Ordering::SeqCst);
-            (StatusCode::IM_A_TEAPOT, "node")
-        }
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    url
-}
-
-async fn serve(pool: &PgPool, upstream: &str) -> String {
-    let state = AppState::new(None, &upstream.parse().unwrap(), None)
+async fn serve(pool: &PgPool) -> String {
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), Env::default()))
         .with_dark_groups(
@@ -161,11 +144,9 @@ fn sha(text: &str) -> String {
 async fn space_notes_are_served_natively_as_node_serves_them() {
     let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
-    let hits = Arc::new(AtomicUsize::new(0));
-    let upstream = node_stub(Arc::clone(&hits)).await;
     let c = Client {
         http: reqwest::Client::new(),
-        base: serve(&pool, &upstream).await,
+        base: serve(&pool).await,
     };
 
     // Create: the member writes into the space, with its first revision.
@@ -440,6 +421,4 @@ async fn space_notes_are_served_natively_as_node_serves_them() {
             json!({ "error": "Invalid request data" })
         )
     );
-
-    assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
 }

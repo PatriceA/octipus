@@ -27,7 +27,7 @@ fn command() -> Command {
 }
 
 #[test]
-fn cli_reports_missing_upstream_and_all_invalid_fields() {
+fn cli_reports_all_invalid_fields() {
     let result = command()
         .args(["serve"])
         .env("API_PORT", "0")
@@ -36,18 +36,17 @@ fn cli_reports_missing_upstream_and_all_invalid_fields() {
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
     let stderr = String::from_utf8(result.stderr).unwrap();
-    for field in ["API_PORT", "DB_POOL_SIZE", "OCTIPUS_UPSTREAM_URL"] {
+    for field in ["API_PORT", "DB_POOL_SIZE"] {
         assert!(stderr.contains(field), "{stderr}");
     }
 }
 
 #[test]
-fn migrate_requires_database_url_but_not_upstream() {
+fn migrate_requires_database_url() {
     let result = command().arg("migrate").output().unwrap();
     assert_eq!(result.status.code(), Some(1));
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert!(stderr.contains("DATABASE_URL"), "{stderr}");
-    assert!(!stderr.contains("OCTIPUS_UPSTREAM_URL"), "{stderr}");
 
     // Journal problems are reported before any connection is attempted
     // (port 1 would refuse it).
@@ -129,7 +128,6 @@ fn migrate_resolves_default_and_custom_directories_from_the_process_cwd() {
         // Finding the journal but not its SQL proves the selected directory
         // was used, before any database connection is attempted.
         assert!(stderr.contains("missing_sql.sql"), "{path}: {stderr}");
-        assert!(!stderr.contains("OCTIPUS_UPSTREAM_URL"), "{stderr}");
     }
 }
 
@@ -138,15 +136,10 @@ fn migrate_resolves_default_and_custom_directories_from_the_process_cwd() {
 #[test]
 fn serve_fails_loud_without_listening_when_port_is_taken() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
-    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
     let result = command()
         .arg("serve")
         .env("API_HOST", "127.0.0.1")
         .env("API_PORT", taken.local_addr().unwrap().port().to_string())
-        .env(
-            "OCTIPUS_UPSTREAM_URL",
-            format!("http://{}", upstream.local_addr().unwrap()),
-        )
         .env("LOG_FORMAT", "json")
         .output()
         .unwrap();
@@ -166,7 +159,6 @@ fn serve_rejects_a_web_dist_dir_that_is_not_a_directory() {
         let result = command()
             .arg("serve")
             // Rejected before binding, so the default port is never touched.
-            .env("OCTIPUS_UPSTREAM_URL", "http://127.0.0.1:1")
             .env("WEB_DIST_DIR", &dir)
             .output()
             .unwrap();
@@ -182,13 +174,12 @@ fn serve_rejects_a_web_dist_dir_that_is_not_a_directory() {
 #[test]
 fn serve_takes_the_cron_topic_only_when_told_and_able() {
     for (owner, message) in [
-        ("on", "OCTIPUS_CRON_OWNER must be node or rust"),
+        ("node", "OCTIPUS_CRON_OWNER must be rust or off"),
         ("rust", "OCTIPUS_CRON_OWNER=rust needs DATABASE_URL"),
     ] {
         let result = command()
             .arg("serve")
             // Rejected before binding, so the default port is never touched.
-            .env("OCTIPUS_UPSTREAM_URL", "http://127.0.0.1:1")
             .env("OCTIPUS_CRON_OWNER", owner)
             .output()
             .unwrap();
@@ -206,7 +197,7 @@ fn serve_takes_the_cron_topic_only_when_told_and_able() {
 /// binds it. Connecting by polling would then reach that foreign listener, so
 /// readiness comes from the child's own log line, and a lost bind race (the
 /// child exits before listening) is retried on a new port.
-fn start_server(upstream: &TcpListener) -> (Server, SocketAddr, Receiver<String>) {
+fn start_server() -> (Server, SocketAddr, Receiver<String>) {
     for _ in 0..5 {
         let addr = TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -217,10 +208,6 @@ fn start_server(upstream: &TcpListener) -> (Server, SocketAddr, Receiver<String>
                 .arg("serve")
                 .env("API_HOST", "127.0.0.1")
                 .env("API_PORT", addr.port().to_string())
-                .env(
-                    "OCTIPUS_UPSTREAM_URL",
-                    format!("http://{}", upstream.local_addr().unwrap()),
-                )
                 .env("LOG_FORMAT", "json")
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -267,9 +254,7 @@ fn start_server(upstream: &TcpListener) -> (Server, SocketAddr, Receiver<String>
 #[test]
 fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
     for signal in ["-TERM", "-INT"] {
-        // Hold an unserved upstream socket: metrics requests must never probe it.
-        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
-        let (mut server, addr, logs) = start_server(&upstream);
+        let (mut server, addr, logs) = start_server();
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut stream = TcpStream::connect(addr).unwrap();
         stream
@@ -283,8 +268,6 @@ fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
         drop(stream);
 
-        // Start a health request, then signal. Graceful shutdown must let the
-        // in-flight two-second probe finish before the process exits.
         let mut health = TcpStream::connect(addr).unwrap();
         health
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -292,18 +275,10 @@ fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
         health
             .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             .unwrap();
-        // Accept confirms the health handler has begun probing upstream.
-        upstream.set_nonblocking(true).unwrap();
-        let accepted = loop {
-            match upstream.accept() {
-                Ok((socket, _)) => break socket,
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "health probe never connected");
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(err) => panic!("upstream accept: {err}"),
-            }
-        };
+        let mut response = String::new();
+        health.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(response.ends_with(r#"{"status":"ok"}"#), "{response}");
         assert!(
             Command::new("kill")
                 .args([signal, &server.0.id().to_string()])
@@ -311,11 +286,6 @@ fn serve_exposes_health_and_drains_on_sigterm_and_sigint() {
                 .unwrap()
                 .success()
         );
-        let mut response = String::new();
-        health.read_to_string(&mut response).unwrap();
-        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-        assert!(response.contains("\"upstream\":\"down\""), "{response}");
-        drop(accepted);
         loop {
             if let Some(status) = server.0.try_wait().unwrap() {
                 assert!(status.success(), "shutdown: {status}");

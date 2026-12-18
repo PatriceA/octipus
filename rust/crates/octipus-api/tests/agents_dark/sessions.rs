@@ -90,6 +90,50 @@ async fn cursor_pages_preserve_ties_visibility_and_session_boundaries() {
 }
 
 #[tokio::test]
+async fn channel_history_counts_siblings_and_accepts_a_sibling_cursor() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let sibling = "cccccccc-0000-4000-8000-000000000003";
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET channel_type = 'telegram' WHERE id = '{CHAT}';
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, status)
+             VALUES ('{sibling}', '{ALICE}', '{WS_A}', 'telegram', 'c1', 'chat', 'completed');
+             INSERT INTO messages (id, session_id, role, content, created_at) VALUES
+               ('{M1}', '{CHAT}', 'user', 'first', '2026-01-01T00:00:00Z'),
+               ('{M2}', '{sibling}', 'assistant', 'second', '2026-01-02T00:00:00Z');"
+        ),
+    )
+    .await;
+    let app = app(&pool, &["sessions"]);
+    let path = format!("/api/sessions/{CHAT}/messages");
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("{path}?limit=1&offset=1"),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["aggregated"], true);
+    assert_eq!(body["messages"][0]["id"], M2);
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("{path}?page=true&before={M2}"),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(body["messages"][0]["id"], M1);
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn concurrent_model_controls_allow_one_revision_and_preserve_context() {
     let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;

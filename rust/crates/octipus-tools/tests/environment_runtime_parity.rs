@@ -21,6 +21,9 @@
     clippy::needless_pass_by_value
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -381,7 +384,7 @@ fn drain_background(answers: &Value) {
 }
 
 fn node(world: &World, ops: &[Value]) -> (Value, Value) {
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = world.d.join("ops.json");
     let out_file = world.d.join("node-answers.json");
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();

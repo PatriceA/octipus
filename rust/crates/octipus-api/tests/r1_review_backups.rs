@@ -157,7 +157,7 @@ async fn embedded_backup_dumps_the_resolved_database_and_runs_once_per_slot() {
     // What `octipus serve` hands over after it resolved the database.
     octipus_api::cron::set_application_dsn(Secret::new(url.clone()));
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     );

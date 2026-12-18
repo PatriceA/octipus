@@ -1,9 +1,6 @@
 //! P3r pass 1 (2318598d): `GET /api/plugins`, `GET /api/plugins/{name}` and
 //! `POST /api/plugins/{name}/reload` served by Rust over real HTTP against a
-//! throwaway Postgres migrated with the repository's SQL migrations. The
-//! upstream is a stub that counts every request, so a Node fallback shows up
-//! as a hit instead of a silent proxy.
-//!
+//! throwaway Postgres migrated with the repository's SQL migrations. //!
 //! The routes read `$HOME/.octipus/legacy-plugins`. The workspace forbids
 //! `unsafe` (so no `std::env::set_var`), so the test re-runs itself as a
 //! child process with `HOME` pointed at a temporary directory holding the
@@ -19,10 +16,8 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use axum::Router;
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
@@ -37,23 +32,8 @@ const ADMIN: &str = "11111111-1111-4111-8111-111111111111";
 const BOB: &str = "22222222-2222-4222-8222-222222222222";
 const REASON: &str = "In-process JavaScript plugins do not run on the Rust backend. Repackage it as a plugin package with runtime wasm (docs/PLUGIN-PACKAGES.md).";
 
-/// A Node stand-in: answers 418 and counts the requests it got.
-async fn node_stub(hits: Arc<AtomicUsize>) -> (String, tokio::task::JoinHandle<()>) {
-    let app = Router::new().fallback(move || {
-        let hits = Arc::clone(&hits);
-        async move {
-            hits.fetch_add(1, Ordering::SeqCst);
-            (StatusCode::IM_A_TEAPOT, "node")
-        }
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (url, task)
-}
-
-async fn serve(pool: &PgPool, upstream: &str) -> (String, tokio::task::JoinHandle<()>) {
-    let state = AppState::new(None, &upstream.parse().unwrap(), None)
+async fn serve(pool: &PgPool) -> (String, tokio::task::JoinHandle<()>) {
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool.clone(), Env::new()));
     let app = router(Arc::new(state));
@@ -243,7 +223,7 @@ fn run_in_isolated_home() {
     assert!(status.success(), "child test failed: {status}");
 }
 
-async fn assert_native_with_artifact_host(pool: &PgPool, upstream: &str) {
+async fn assert_native_with_artifact_host(pool: &PgPool) {
     sqlx::query(
         "INSERT INTO settings (key, value, value_type, category)
          VALUES ('artifacts.host', 'https://artifacts.example.test', 'string', 'artifacts'),
@@ -252,7 +232,7 @@ async fn assert_native_with_artifact_host(pool: &PgPool, upstream: &str) {
     .execute(pool)
     .await
     .unwrap();
-    let (base, server) = serve(pool, upstream).await;
+    let (base, server) = serve(pool).await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_mins(1))
         .build()
@@ -419,9 +399,7 @@ async fn legacy_plugins_list_read_and_reload_stay_native() {
 
     let (pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
-    let hits = Arc::new(AtomicUsize::new(0));
-    let (upstream, stub) = node_stub(Arc::clone(&hits)).await;
-    let (base, server) = serve(&pool, &upstream).await;
+    let (base, server) = serve(&pool).await;
     let c = Client {
         http: reqwest::Client::builder()
             .timeout(Duration::from_mins(1))
@@ -502,16 +480,9 @@ async fn legacy_plugins_list_read_and_reload_stay_native() {
 
     assert_all_plugin_operations_are_native(&c).await;
     assert_undeclared_methods_stay_native(&c).await;
-    assert_native_with_artifact_host(&pool, &upstream).await;
-
-    assert_eq!(
-        hits.load(Ordering::SeqCst),
-        0,
-        "a request fell back to Node"
-    );
+    assert_native_with_artifact_host(&pool).await;
 
     server.abort();
-    stub.abort();
     pool.close().await;
     drop(pg);
 }

@@ -54,7 +54,7 @@ async fn activity_redaction_counts_scoped_reads_and_rejects_foreign_sessions() {
         .unwrap();
     }
     let env: Env = [("MASTER_KEY".into(), master.into())].into();
-    let state = AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(vec!["agents".into(), "chat".into()])
         .with_native(Native::new(pool.clone(), env));

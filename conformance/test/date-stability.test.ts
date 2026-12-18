@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
-import { rankTasks } from '../../src/core/tasks/rank.ts';
+import { rankTasks } from '../node-reference/src/core/tasks/rank.ts';
 import { maskClocks, normalize, normalizeTables, relativeDay } from '../src/normalize.ts';
 import { dueIn, midnightWait } from '../src/tasks-scenario.ts';
 

@@ -363,10 +363,13 @@ pub(crate) async fn get_one(
     let Some(mut row) = find_row(state.db()?, &p, &id).await? else {
         return agent_not_found();
     };
-    if let Some(reason) = completion_reason(&row["metadata"])
-        && let Some(m) = row.as_object_mut()
-    {
-        m.insert("completionReason".into(), json!(reason));
+    if let Some(m) = row.as_object_mut() {
+        // Node's history branch (src/api/routes/agents.ts:300) has no `role`;
+        // the list (`history`) does. Found by the Phase 6 soak.
+        m.remove("role");
+        if let Some(reason) = completion_reason(&m["metadata"]) {
+            m.insert("completionReason".into(), json!(reason));
+        }
     }
     ok(row)
 }
@@ -426,7 +429,7 @@ pub(crate) async fn spawn(
     .await
 }
 
-#[allow(clippy::too_many_arguments)] // the body's fields, one each
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // the body's fields, one each
 async fn spawn_inner(
     state: &Arc<AppState>,
     db: &PgPool,
@@ -501,6 +504,28 @@ async fn spawn_inner(
         }
     };
     let h = host(state)?;
+    // The caller's own task in their own session: the context hooks run
+    // against it as for any agent start, before the spawn; their block goes
+    // before the message. A refused spawn closes their record.
+    let hooks = match &message {
+        Some(query) => {
+            crate::context_turns::context_for_agent_start(
+                state,
+                crate::context_turns::Start {
+                    event: "worker_start",
+                    user_id: user.id.clone(),
+                    workspace_id: workspace.clone(),
+                    session_id: session_id.to_owned(),
+                    query: query.clone(),
+                    role: Some("general".into()),
+                    channel: Some("api".into()),
+                    access_on_start: true,
+                },
+            )
+            .await
+        }
+        None => crate::context_turns::Outcome::default(),
+    };
     let handle = match h
         .spawn_worker(WorkerSpec {
             session_id: session_id.to_owned(),
@@ -513,17 +538,20 @@ async fn spawn_inner(
         .await
     {
         Ok(handle) => handle,
-        Err(e) => return Ok(Reply::ok(json!({ "error": e }))),
+        Err(e) => {
+            if let Some(turn) = hooks.turn {
+                turn.finish_later(db, None, None, "error");
+            }
+            return Ok(Reply::ok(json!({ "error": e })));
+        }
     };
     let ctx = handle.context();
     let reply = json!({
         "id": ctx.id, "sessionId": ctx.session_id, "topic": ctx.topic,
         "model": ctx.model, "status": handle.status(),
     });
-    // ponytail: no context hooks (`contextForAgentStart`) before the run;
-    // they come with the context-hook runtime item.
     if let Some(message) = message {
-        h.run_worker(handle, message).await;
+        h.run_worker_with(handle, message, hooks).await;
     }
     Ok(Reply::ok(reply))
 }
@@ -557,7 +585,34 @@ pub(crate) async fn message(
         // ponytail: answered busy until root agents keep their loop.
         return ok(json!({ "error": "Agent is busy" }));
     }
-    host(&state)?.run_worker(h, text).await;
+    // The owner's new task: their context hooks run against it, in the
+    // agent's session; never for an admin reaching another user's agent.
+    let hooks = if user.id == ctx.user_id {
+        crate::context_turns::context_for_agent_start(
+            &state,
+            crate::context_turns::Start {
+                event: "worker_start",
+                user_id: ctx.user_id.clone(),
+                workspace_id: ctx.workspace_id.clone(),
+                session_id: ctx.session_id.clone(),
+                query: text.clone(),
+                role: Some(ctx.role.clone()),
+                channel: Some("api".into()),
+                access_on_start: true,
+            },
+        )
+        .await
+    } else {
+        crate::context_turns::Outcome::default()
+    };
+    // The hooks took time: another message may have started the agent meanwhile.
+    if !AgentHost::may_run(&h) {
+        if let Some(turn) = hooks.turn {
+            turn.finish_later(state.db()?, Some(id), None, "error");
+        }
+        return ok(json!({ "error": "Agent is busy" }));
+    }
+    host(&state)?.run_worker_with(h, text, hooks).await;
     ok(json!({ "status": "processing" }))
 }
 

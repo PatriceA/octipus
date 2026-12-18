@@ -486,7 +486,7 @@ fn node(url: &str, ops: &[Value]) -> Vec<Value> {
 
 /// `node` with extra `--import` preloads, run before the peer.
 fn node_with(url: &str, ops: &[Value], preloads: &[&Path]) -> Vec<Value> {
-    let root = common::repo();
+    let root = common::node_reference();
     let home = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     for preload in preloads {
@@ -1628,7 +1628,7 @@ async fn space_test_group(db: &PgPool) -> Arc<dyn ToolGroup> {
         .await
         .unwrap();
     sqlx::raw_sql(SPACE_SEED).execute(db).await.unwrap();
-    let state = AppState::new(None, &"http://127.0.0.1:9".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(db.clone(), Env::default()));
     Arc::new(Tasks::new(db.clone()).with_state(Arc::new(state)))
@@ -1874,7 +1874,7 @@ async fn space_turns_match_node() {
     let got = snapshot(node_answers, rows(&node_db).await);
 
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let state = AppState::new(None, &"http://127.0.0.1:9".parse().unwrap(), None)
+    let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(rust_db.clone(), Env::default()));
     let group: Arc<dyn ToolGroup> =

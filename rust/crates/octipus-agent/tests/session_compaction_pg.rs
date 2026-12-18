@@ -532,3 +532,36 @@ async fn the_root_turn_compacts_a_session_past_the_threshold() {
     pool.close().await;
     drop(pg);
 }
+
+/// Soak on the database copy (item 2e2e9836): a session whose root CLI agent
+/// owns the vendor conversation is left to the vendor, as Node's
+/// `rootCliConversation` does. `agents.user_id` is TEXT; binding it as uuid
+/// failed with `operator does not exist: text = uuid` on every such session.
+#[tokio::test]
+async fn a_root_cli_conversation_skips_compaction_without_a_type_error() {
+    let model = fake_summarizer().await;
+    let (pg, pool) = seeded_history(&model.url).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE sessions SET context = '{{\"cliSessions\":{{\"claude\":{{\"generation\":\"\",\"ownerAgentId\":\"root-1\"}}}}}}'
+           WHERE id = '{LONG}';
+         INSERT INTO agents (id, session_id, user_id, metadata) VALUES ('root-1', '{LONG}', '{U}', '{{\"root\":\"true\"}}');"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let compactor = SessionCompactor::new(
+        pool.clone(),
+        Arc::new(Models(pool.clone(), model.url.clone())),
+    );
+    assert_eq!(
+        compactor
+            .maybe_compact_session(LONG, CompactOptions::default())
+            .await,
+        Result::Ok(false)
+    );
+    assert!(entries(&pool, LONG).await.is_empty());
+    assert_eq!(model.calls.load(Ordering::SeqCst), 0);
+    model.stop().await;
+    pool.close().await;
+    drop(pg);
+}

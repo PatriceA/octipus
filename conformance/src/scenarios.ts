@@ -13,8 +13,8 @@
  *
  * Modules are imported lazily: scripts/e2e/fixtures.ts reads API_URL at load.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 
 export type Suite = (runner: TestRunner, client: APIClient) => Promise<void>;
 
@@ -45,7 +45,7 @@ const modelSetup: Suite = async (runner, client) => {
 };
 
 const e2e = (file: string, ...fns: string[]) => async (): Promise<Suite[]> => {
-  const mod = (await import(`../../scripts/e2e/tests/${file}.ts`)) as Record<string, Suite>;
+  const mod = (await import(`../node-reference/scripts/e2e/tests/${file}.ts`)) as Record<string, Suite>;
   return fns.map((fn) => {
     if (typeof mod[fn] !== 'function') throw new Error(`scripts/e2e/tests/${file}.ts has no export ${fn}`);
     return mod[fn];

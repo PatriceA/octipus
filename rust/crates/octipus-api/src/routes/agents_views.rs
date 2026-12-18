@@ -1190,7 +1190,7 @@ async fn run_outcome(
         &sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
             "SELECT json_build_object('kind', v.kind, 'passed', v.passed, 'stage', v.stage, 'nodeId', v.node_id,
                'pipelineId', v.pipeline_id, 'detail', v.detail, 'createdAt', {})::text
-             FROM verification_evidence v WHERE v.session_id::text = $1 ORDER BY v.created_at DESC LIMIT 200",
+             FROM verification_evidence v WHERE v.session_id = NULLIF($1, '')::uuid ORDER BY v.created_at DESC LIMIT 200",
             ts("v.created_at")
         )))
         .bind(s(agent, "sessionId").unwrap_or_default())
@@ -1281,9 +1281,10 @@ pub(crate) async fn run_detail(
     let root = agent["metadata"]["root"] == json!(true);
     let session_id = s(&agent, "sessionId").unwrap_or_default();
     let session = find_scoped(db, &p, session_id).await?;
+    // Compare as uuid: a text-cast column builds JSON for every agent of the session before the top-200 sort.
     let siblings = rows(
         &sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
-            "SELECT {}::text FROM agents a WHERE a.session_id::text = $5 AND {NOT_BRIEFING} AND {}
+            "SELECT {}::text FROM agents a WHERE a.session_id = NULLIF($5, '')::uuid AND {NOT_BRIEFING} AND {}
              ORDER BY a.created_at DESC LIMIT 200",
             agent_json("a"),
             own("a")

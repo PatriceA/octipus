@@ -1,8 +1,7 @@
 //! N1 chunk (e): `/api/digest/away`, `/api/heartbeat/me`, `/api/search`,
 //! `/api/backups*` and `/api/logs/*` served by Rust
 //! over real HTTP against a throwaway Postgres migrated with the repository's
-//! SQL migrations. The upstream is a stub that counts every request, so a
-//! Node hand-over shows up as a hit. Needs Docker; the container carries
+//! SQL migrations. Needs Docker; the container carries
 //! `octipus-rust-test=1` and is removed at the end of the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -10,9 +9,7 @@ mod common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::Router;
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
@@ -24,27 +21,11 @@ use sqlx::PgPool;
 const ALICE: &str = "11111111-1111-4111-8111-111111111111";
 const WS_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 
-async fn node_stub(hits: Arc<AtomicUsize>) -> String {
-    let app = Router::new().fallback(move || {
-        let hits = Arc::clone(&hits);
-        async move {
-            hits.fetch_add(1, Ordering::SeqCst);
-            (StatusCode::IM_A_TEAPOT, "node")
-        }
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    url
-}
-
-async fn serve(pool: &PgPool, upstream: &str) -> String {
-    let state = AppState::new(None, &upstream.parse().unwrap(), None)
-        .unwrap()
-        .with_native(Native::new(
-            pool.clone(),
-            Env::from([("MODULES_ENABLED".to_owned(), "recall".to_owned())]),
-        ));
+async fn serve(pool: &PgPool) -> String {
+    let state = AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        Env::from([("MODULES_ENABLED".to_owned(), "recall".to_owned())]),
+    ));
     let app = router(Arc::new(state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -137,9 +118,7 @@ async fn search_backups_and_logs(base: &str) {
 async fn chunk_e_routes_stay_native() {
     let (pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
-    let hits = Arc::new(AtomicUsize::new(0));
-    let upstream = node_stub(Arc::clone(&hits)).await;
-    let base = serve(&pool, &upstream).await;
+    let base = serve(&pool).await;
 
     // Digest: the agent-made to-do and the unread notification of the window.
     let (st, dg) = call(&base, "GET", "/api/digest/away", None).await;
@@ -227,9 +206,7 @@ async fn chunk_e_routes_stay_native() {
 
     search_backups_and_logs(&base).await;
 
-    assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached Node");
-
-    let offline = serve(&pool, "http://127.0.0.1:1").await;
+    let offline = serve(&pool).await;
     search_backups_and_logs(&offline).await;
     let (status, digest) = call(&offline, "GET", "/api/digest/away", None).await;
     assert_eq!(status, StatusCode::OK, "{digest}");

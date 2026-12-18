@@ -2,10 +2,7 @@
 //! `.env` file as the Node backend (`src/config/bootstrap-loader.ts`,
 //! `src/config/load-env-file.ts`).
 //!
-//! Two variables exist only on the Rust side:
-//! - `OCTIPUS_UPSTREAM_URL` (required by `octipus serve`, see
-//!   [`Config::require_upstream`]): `http://` origin of the Node backend the
-//!   strangler front forwards to while the proxy exists.
+//! Variables that exist only on the Rust side:
 //! - `WEB_DIST_DIR` (optional): directory with the built web app (`web/dist`).
 //! - `EMBEDDED_DB_PORT` (optional, `STORAGE_MODE=embedded` only): loopback
 //!   port of the bundled Postgres; unset or `0` picks a free port per start.
@@ -17,8 +14,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
-
-use http::Uri;
 
 use crate::error::{ConfigError, EnvFileError, FieldError};
 
@@ -138,9 +133,6 @@ pub struct Config {
     /// `METRICS_TOKEN`; `/metrics` is disabled (404) when both are unset.
     /// `/api/metrics` reads `METRICS_TOKEN` alone, as Node's does.
     pub metrics_token: Option<Secret>,
-    /// `OCTIPUS_UPSTREAM_URL`: origin of the Node backend. Validated when set;
-    /// only the server needs it ([`Config::require_upstream`]).
-    pub upstream_url: Option<Uri>,
     /// `WEB_DIST_DIR`.
     pub web_dist_dir: Option<PathBuf>,
 }
@@ -253,20 +245,17 @@ fn parse_env_file(text: &str) -> Result<Env, EnvFileError> {
 /// A variable that is optional in general but required by the running command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Requirement {
-    /// `OCTIPUS_UPSTREAM_URL` (the strangler front).
-    Upstream,
     /// `DATABASE_URL` (commands that talk to Postgres, e.g. `octipus migrate`).
     DatabaseUrl,
 }
 
 impl Config {
-    /// Build and validate the configuration for the server, which requires
-    /// `OCTIPUS_UPSTREAM_URL`.
+    /// Build and validate the configuration for the server.
     ///
     /// # Errors
     /// [`ConfigError::Invalid`] listing every invalid variable.
     pub fn from_env(env: &Env) -> Result<Self, ConfigError> {
-        Self::from_env_requiring(env, &[Requirement::Upstream])
+        Self::from_env_requiring(env, &[])
     }
 
     /// Build and validate the configuration; `required` variables must be set.
@@ -352,13 +341,6 @@ impl Config {
         let metrics_token = r
             .secret("OCTIPUS_FRONT_METRICS_TOKEN", 0)
             .or_else(|| r.secret("METRICS_TOKEN", 0));
-        let upstream_url = r.upstream_url();
-        if required.contains(&Requirement::Upstream) && r.get(UPSTREAM_VAR).is_none() {
-            r.fail(
-                UPSTREAM_VAR,
-                "required: http:// origin of the Node backend, e.g. http://127.0.0.1:3001",
-            );
-        }
         if required.contains(&Requirement::DatabaseUrl)
             && storage == StorageMode::External
             && database.url.is_none()
@@ -377,27 +359,10 @@ impl Config {
             api,
             log: LogConfig { level, format },
             metrics_token,
-            upstream_url,
             web_dist_dir,
         })
     }
-
-    /// The Node backend origin. Always `Ok` for a configuration built with
-    /// [`Requirement::Upstream`].
-    ///
-    /// # Errors
-    /// [`ConfigError::Invalid`] naming `OCTIPUS_UPSTREAM_URL` when it is unset.
-    pub fn require_upstream(&self) -> Result<&Uri, ConfigError> {
-        self.upstream_url.as_ref().ok_or_else(|| {
-            ConfigError::Invalid(vec![FieldError {
-                var: UPSTREAM_VAR,
-                message: "required".into(),
-            }])
-        })
-    }
 }
-
-const UPSTREAM_VAR: &str = "OCTIPUS_UPSTREAM_URL";
 
 struct Reader<'a> {
     env: &'a Env,
@@ -453,44 +418,12 @@ impl<'a> Reader<'a> {
         }
         Some(Secret::new(value))
     }
-
-    fn upstream_url(&mut self) -> Option<Uri> {
-        const VAR: &str = UPSTREAM_VAR;
-        let raw = self.get(VAR)?;
-        let uri = match raw.parse::<Uri>() {
-            Ok(uri) => uri,
-            Err(err) => {
-                self.fail(VAR, format!("not a valid URL ({err})"));
-                return None;
-            }
-        };
-        // ponytail: plain http only, the Node backend sits on loopback or the
-        // internal network; add a TLS connector if it ever has to be remote.
-        let problem = if uri.scheme_str() != Some("http") {
-            Some("must use the http:// scheme")
-        } else if uri.authority().is_none() {
-            Some("must include a host")
-        } else if uri.authority().is_some_and(|a| a.as_str().contains('@')) {
-            Some("must not contain credentials")
-        } else if !matches!(uri.path(), "" | "/") || uri.query().is_some() {
-            Some("must be an origin without path or query")
-        } else {
-            None
-        };
-        if let Some(problem) = problem {
-            self.fail(VAR, problem);
-            return None;
-        }
-        Some(uri)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-
-    const UPSTREAM: (&str, &str) = ("OCTIPUS_UPSTREAM_URL", "http://127.0.0.1:3001");
 
     fn env(pairs: &[(&str, &str)]) -> Env {
         pairs
@@ -508,8 +441,8 @@ mod tests {
 
     #[test]
     fn defaults_match_node_bootstrap_loader() {
-        let c = Config::from_env(&env(&[UPSTREAM])).unwrap();
-        assert_eq!(c.database.url, None);
+        let c = Config::from_env(&Env::new()).unwrap();
+        assert!(c.database.url.is_none());
         assert_eq!(c.database.data_dir, "~/.octipus/data");
         assert_eq!(c.database.pool_size, 10);
         assert_eq!(c.database.idle_timeout, Duration::from_secs(30));
@@ -529,14 +462,12 @@ mod tests {
             }
         );
         assert_eq!(c.metrics_token, None);
-        assert_eq!(c.require_upstream().unwrap(), "http://127.0.0.1:3001");
         assert_eq!(c.web_dist_dir, None);
     }
 
     #[test]
     fn api_host_and_port_take_precedence_over_host_and_port() {
         let both = env(&[
-            UPSTREAM,
             ("API_HOST", "127.0.0.1"),
             ("HOST", "::"),
             ("API_PORT", "4000"),
@@ -553,7 +484,6 @@ mod tests {
 
         // Empty counts as unset, like Node's `||`.
         let fallback = env(&[
-            UPSTREAM,
             ("API_HOST", ""),
             ("HOST", "::"),
             ("API_PORT", ""),
@@ -572,7 +502,6 @@ mod tests {
     #[test]
     fn numeric_vars_ignore_surrounding_whitespace_like_node_parse_int() {
         let padded = env(&[
-            UPSTREAM,
             ("API_PORT", " 4000\r"),
             ("DB_POOL_SIZE", "\t20 "),
             ("DB_IDLE_TIMEOUT", " 5000"),
@@ -585,10 +514,10 @@ mod tests {
         assert_eq!(c.database.connection_timeout, Duration::from_millis(2500));
 
         // PORT fallback is trimmed too; whitespace-only is NaN in Node, an error here.
-        let c = Config::from_env(&env(&[UPSTREAM, ("PORT", " 5000 ")])).unwrap();
+        let c = Config::from_env(&env(&[("PORT", " 5000 ")])).unwrap();
         assert_eq!(c.api.port, 5000);
         assert_eq!(
-            invalid_vars(Config::from_env(&env(&[UPSTREAM, ("API_PORT", "  ")])).unwrap_err()),
+            invalid_vars(Config::from_env(&env(&[("API_PORT", "  ")])).unwrap_err()),
             ["API_PORT"]
         );
     }
@@ -610,19 +539,14 @@ mod tests {
                 "JWT_SECRET",
                 "PORT",
                 "LOG_LEVEL",
-                "OCTIPUS_UPSTREAM_URL"
             ]
         );
     }
 
     #[test]
-    fn upstream_and_database_url_are_required_only_on_demand() {
+    fn database_url_is_required_only_on_demand() {
         let c = Config::from_env_requiring(&Env::new(), &[]).unwrap();
-        assert_eq!(c.upstream_url, None);
-        assert_eq!(
-            invalid_vars(c.require_upstream().unwrap_err()),
-            ["OCTIPUS_UPSTREAM_URL"]
-        );
+        assert!(c.database.url.is_none());
         let err =
             Config::from_env_requiring(&env(&[("DB_POOL_SIZE", "0")]), &[Requirement::DatabaseUrl])
                 .unwrap_err();
@@ -640,47 +564,24 @@ mod tests {
         let embedded = ("STORAGE_MODE", "embedded");
         let c = Config::from_env_requiring(&env(&[embedded]), &[Requirement::DatabaseUrl]).unwrap();
         assert_eq!(c.storage, StorageMode::Embedded { port: 0 });
-        let c =
-            Config::from_env(&env(&[UPSTREAM, embedded, ("EMBEDDED_DB_PORT", "5544")])).unwrap();
+        let c = Config::from_env(&env(&[embedded, ("EMBEDDED_DB_PORT", "5544")])).unwrap();
         assert_eq!(c.storage, StorageMode::Embedded { port: 5544 });
         assert_eq!(
             invalid_vars(
-                Config::from_env(&env(&[UPSTREAM, embedded, ("EMBEDDED_DB_PORT", "x")]))
-                    .unwrap_err()
+                Config::from_env(&env(&[embedded, ("EMBEDDED_DB_PORT", "x")])).unwrap_err()
             ),
             ["EMBEDDED_DB_PORT"]
         );
         assert_eq!(
-            invalid_vars(Config::from_env(&env(&[UPSTREAM, ("STORAGE_MODE", "x")])).unwrap_err()),
+            invalid_vars(Config::from_env(&env(&[("STORAGE_MODE", "x")])).unwrap_err()),
             ["STORAGE_MODE"]
         );
     }
 
     #[test]
-    fn upstream_url_must_be_an_http_origin() {
-        for bad in [
-            "https://node:3001",
-            "node:3001",
-            "http://node:3001/api",
-            "http://node:3001/?a=1",
-            "not a url",
-        ] {
-            let err = Config::from_env(&env(&[("OCTIPUS_UPSTREAM_URL", bad)])).unwrap_err();
-            assert_eq!(invalid_vars(err), ["OCTIPUS_UPSTREAM_URL"], "{bad}");
-        }
-        let c = Config::from_env(&env(&[("OCTIPUS_UPSTREAM_URL", "http://node:3001/")])).unwrap();
-        let upstream = c.require_upstream().unwrap();
-        assert_eq!(upstream.authority().unwrap().as_str(), "node:3001");
-    }
-
-    #[test]
     fn log_settings_follow_pino_names() {
-        let c = Config::from_env(&env(&[
-            UPSTREAM,
-            ("LOG_LEVEL", "silent"),
-            ("LOG_FORMAT", "pretty"),
-        ]))
-        .unwrap();
+        let c =
+            Config::from_env(&env(&[("LOG_LEVEL", "silent"), ("LOG_FORMAT", "pretty")])).unwrap();
         assert_eq!(
             c.log,
             LogConfig {
@@ -688,21 +589,19 @@ mod tests {
                 format: Some(LogFormat::Pretty)
             }
         );
-        let c = Config::from_env(&env(&[UPSTREAM, ("LOG_FORMAT", "anything")])).unwrap();
+        let c = Config::from_env(&env(&[("LOG_FORMAT", "anything")])).unwrap();
         assert_eq!(c.log.format, Some(LogFormat::Json));
     }
 
     #[test]
     fn front_metrics_token_wins_over_metrics_token() {
         let both = [
-            UPSTREAM,
             ("METRICS_TOKEN", "app-token"),
             ("OCTIPUS_FRONT_METRICS_TOKEN", "front-token"),
         ];
         let c = Config::from_env(&env(&both)).unwrap();
         assert_eq!(c.metrics_token.unwrap().expose(), "front-token");
         let c = Config::from_env(&env(&[
-            UPSTREAM,
             ("METRICS_TOKEN", "app-token"),
             ("OCTIPUS_FRONT_METRICS_TOKEN", ""),
         ]))
@@ -715,7 +614,6 @@ mod tests {
         let pw = "hunter2-database-password";
         let key = "k".repeat(40);
         let e = env(&[
-            UPSTREAM,
             ("DATABASE_URL", &format!("postgres://u:{pw}@db/x")),
             ("MASTER_KEY", &key),
             ("METRICS_TOKEN", "metrics-token-value"),
@@ -728,8 +626,7 @@ mod tests {
         );
         assert_eq!(c.metrics_token.unwrap().expose(), "metrics-token-value");
 
-        let err = Config::from_env(&env(&[UPSTREAM, ("SESSION_SECRET", "too-short-secret")]))
-            .unwrap_err();
+        let err = Config::from_env(&env(&[("SESSION_SECRET", "too-short-secret")])).unwrap_err();
         assert!(!err.to_string().contains("too-short-secret"));
     }
 

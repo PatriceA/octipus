@@ -20,6 +20,7 @@ import { compareDirs } from './compare.ts';
 import { attachEmbedded, type Database, type DbState, PSQL_ENV, removeStrayContainers, snapshot, startDatabase } from './db.ts';
 import { pinExecutables, SYSTEM_PATH } from './executables.ts';
 import { type FakeProvider, type ProviderScript, startFakeProvider } from './fake-provider.ts';
+import { NODE_REF } from './node-reference.ts';
 import { canonicalWsFrames, type NormalizeContext, normalize, RULES, runReplacements, sortRows, sortUnorderedArrays } from './normalize.ts';
 import { beginRecording, endRecording, installRecorder, unrecordedFetch } from './recorder.ts';
 import { SCENARIOS } from './scenarios.ts';
@@ -34,14 +35,15 @@ if (embedded && target !== 'rust') throw new Error('CONFORMANCE_STORAGE=embedded
 // and peer installs such as the federation host) runs on the same shifted clock as the harness.
 const CLOCK_SHIFT = process.env.CONFORMANCE_CLOCK_SHIFT_MS;
 const SHIFT_IMPORT = CLOCK_SHIFT ? ` --import "${HERE}/scripts/shift-clock.mjs"` : '';
-const NODE_START = `"${REPO}/node_modules/.bin/tsx" --import "${REPO}/scripts/md-loader.mjs"${SHIFT_IMPORT} "${REPO}/src/index.ts"`;
+// Node runs only as the frozen reference (scripts/node-reference.sh), from its root as the baseline was recorded.
+const NODE_START = `cd "${NODE_REF}" && exec "${NODE_REF}/node_modules/.bin/tsx" --import "${NODE_REF}/scripts/md-loader.mjs"${SHIFT_IMPORT} "${NODE_REF}/src/index.ts"`;
 
 function startCommand(): string {
   if (process.env.CONFORMANCE_START_CMD) return process.env.CONFORMANCE_START_CMD;
   if (target === 'node') return NODE_START;
   if (target === 'rust') {
-    // The backend PATH holds no cargo, so the front is built here, with the caller's environment.
-    execFileSync('cargo', ['build', '--release', '--bin', 'octipus'], { cwd: join(REPO, 'rust'), stdio: 'inherit' });
+    // The backend PATH holds no cargo. Build both binaries here so the native MCP capability can find its sibling.
+    execFileSync('cargo', ['build', '--release', '--bin', 'octipus', '--bin', 'octipus-mcp'], { cwd: join(REPO, 'rust'), stdio: 'inherit' });
     return `"${HERE}/scripts/start-rust-front.sh"`;
   }
   throw new Error(`CONFORMANCE_TARGET=${target} needs CONFORMANCE_START_CMD (a shell command that starts the backend; it receives API_PORT, DATABASE_URL, … in its environment)`);
@@ -177,7 +179,7 @@ export const peerReplace: Array<[string, string]> = [];
 export async function startStack(label: string, extraEnv: Record<string, string> | ((port: number) => Record<string, string>) = {}, peer = false): Promise<Stack> {
   // Node's `mcp` capability probe checks this file at boot; the baseline was recorded with it present, so without it
   // every recording's `capabilities` digest differs (docs/handoffs/c3815e7e.md). Fail here instead of as a false drift.
-  if (!existsSync(join(REPO, 'mcp-server', 'dist', 'index.js'))) {
+  if (!existsSync(join(NODE_REF, 'mcp-server', 'dist', 'index.js'))) {
     throw new Error('mcp-server/dist/index.js is missing: run `npm ci --ignore-scripts && npm run build` in mcp-server/ before recording');
   }
   const command = peer ? NODE_START : startCommand();
@@ -294,7 +296,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
   try {
     stack = await startStack('conformance');
     let { work, provider, db, backend, port } = stack;
-    let replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
+    let replace = runReplacements({ work, ref: NODE_REF, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
 
     let previous = await settle(db, { replace }, provider, undefined, 6000);
     writeFileSync(join(outDir, '00-boot.json'), `${JSON.stringify({ scenario: 'boot', db: previous.tables }, null, 1)}\n`);
@@ -306,8 +308,8 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
     // Scenarios that need real directories (scan folders) make them here; recorded as `<work>`.
     process.env.CONFORMANCE_WORK = work;
     installRecorder(backend.origin);
-    const { TestRunner } = await import('../../scripts/e2e/runner.ts');
-    const { APIClient } = await import('../../scripts/e2e/client.ts');
+    const { TestRunner } = await import('../node-reference/scripts/e2e/runner.ts');
+    const { APIClient } = await import('../node-reference/scripts/e2e/client.ts');
     let client = new APIClient(process.env.API_URL);
 
     const only = process.env.CONFORMANCE_ONLY?.split(',').map((s) => s.trim());
@@ -321,7 +323,7 @@ export async function record(outDir: string): Promise<{ failedScenarios: string[
         stack = await startStack('conformance');
         ({ work, provider, db, backend, port } = stack);
         peerReplace.length = 0;
-        replace = runReplacements({ work, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
+        replace = runReplacements({ work, ref: NODE_REF, repo: REPO, providerUrl: provider.url, backendOrigin: backend.origin, port, dbUrl: db.url });
         previous = await settle(db, { replace }, provider, undefined, 6000);
         afterConcurrent = false;
         process.env.API_URL = `${backend.origin}/api`;

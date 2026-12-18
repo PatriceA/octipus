@@ -18,6 +18,9 @@
     clippy::needless_pass_by_value
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -82,10 +85,6 @@ if "comment" in argv:
     sys.exit(0)
 sys.stdout.write(json.dumps({"argv": argv}))
 "#;
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github-space.json")
@@ -161,7 +160,7 @@ fn isolated(cmd: &mut Command, d: &Path) {
         .env("LOG_LEVEL", "fatal")
         .env(
             "OCTI_PARITY_REPO",
-            std::fs::canonicalize(repo_root()).unwrap(),
+            std::fs::canonicalize(node_reference()).unwrap(),
         );
 }
 
@@ -370,7 +369,7 @@ fn answer(op: &Value) -> Value {
 
 /// Node's side and the gh runs it made.
 fn node(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = world.d.join("ops.json");
     let out_file = world.d.join("node-answers.json");
     std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
@@ -409,8 +408,8 @@ fn rust(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
     isolated(&mut cmd, &world.d);
     let out = cmd
         .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
-        // Node's peer runs from the repository root; gh inherits that cwd.
-        .current_dir(repo_root())
+        // Node's peer runs from the Node reference's root; gh inherits that cwd.
+        .current_dir(node_reference())
         .env(CHILD, &ops_file)
         .env("OCTIPUS_GITHUB_SPACE_PARITY_OUT", &out_file)
         .output()

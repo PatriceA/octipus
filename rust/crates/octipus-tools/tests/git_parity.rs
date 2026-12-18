@@ -18,6 +18,9 @@
     clippy::case_sensitive_file_extension_comparisons
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -30,10 +33,6 @@ use serde_json::{Map, Value, json};
 
 const CHILD: &str = "OCTIPUS_GIT_PARITY_CHILD";
 static SERIAL: Mutex<()> = Mutex::new(());
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/git.json")
@@ -630,7 +629,7 @@ fn ops() -> Vec<Value> {
 }
 
 fn node(world: &World, ops: &[Value]) -> Vec<Value> {
-    let root = repo_root();
+    let root = node_reference();
     let ops = Value::Array(ops.iter().map(|o| world.subst(o)).collect());
     let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
     isolated(&mut cmd, &world.d);

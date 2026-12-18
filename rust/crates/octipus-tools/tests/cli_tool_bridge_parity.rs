@@ -19,6 +19,9 @@
     clippy::large_enum_variant
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -33,10 +36,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cli-tool-bridge.json")
@@ -326,7 +325,7 @@ struct Target {
 
 impl Target {
     async fn node(options: &Value) -> Self {
-        let root = repo();
+        let root = node_reference();
         let mut child = Command::new(root.join("node_modules/.bin/tsx"))
             .arg(root.join("rust/crates/octipus-tools/tests/cli-tool-bridge-peer.ts"))
             .arg(options.to_string())

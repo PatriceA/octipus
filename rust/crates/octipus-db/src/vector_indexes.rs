@@ -162,7 +162,7 @@ async fn ensure_one(db: &PgPool, t: &Target) -> Result<Outcome, sqlx::Error> {
                 table = t.table,
                 distinct_dimensions = dims,
                 rows = n,
-                "Embedding dimension drift — HNSW skipped. Run `npx tsx scripts/check-embedding-drift.ts` for the breakdown"
+                "Embedding dimension drift — HNSW skipped. Run `octipus check-embedding-drift` for the breakdown"
             );
             return Ok(Outcome::Drift);
         }

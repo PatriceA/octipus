@@ -24,6 +24,9 @@
     clippy::format_collect
 )]
 
+#[path = "../../octipus-db/tests/common/node_reference.rs"]
+mod node_reference;
+use node_reference::node_reference;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -45,10 +48,6 @@ const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAACXBIWXMAAAPoA
 const JPEG: &str = "/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAFAAcDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCWAAqu/9k=";
 const BMP: &str = "Qk1OAAAAAAAAADYAAAAoAAAAAwAAAAIAAAABABgAAAAAABgAAAATCwAAEwsAAAAAAAAAAAAAHsgKHsgKHsgKAAAAHsgKHsgKHsgKAAAA";
 const GIF: &str = "R0lGODlhBwAFAIAAAExpccwzMyH5BAUAAAAALAAAAAAHAAUAAAIFjI+puwUAOw==";
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vision.json")
@@ -835,7 +834,7 @@ fn replace_crop_shas(s: &str, known: &HashSet<String>) -> String {
 fn node(world: &World, ops: &[Value]) -> (Value, Value, Value) {
     world.reset();
     let fake = Fake::start(&world.d, "node");
-    let root = repo_root();
+    let root = node_reference();
     let ops_file = world.d.join("ops.json");
     let out_file = world.d.join("node-answers.json");
     std::fs::write(&ops_file, Value::Array(bind(ops, &fake.url)).to_string()).unwrap();

@@ -81,7 +81,7 @@ async fn vault_answers_without_node() {
     let (pg, _, pool) = common::start_pg().await;
     seed(&pool).await;
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), Env::default())),
     ));
@@ -177,7 +177,7 @@ async fn vault_persists_streamed_form_and_rejects_an_interrupted_write() {
     .into_iter()
     .collect();
     let app = router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), env)),
     ));
@@ -287,7 +287,7 @@ async fn metadata(pool: &PgPool, id: &str) -> Value {
 
 fn native_app(pool: &PgPool) -> Router {
     router(Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(pool.clone(), Env::default())),
     ))

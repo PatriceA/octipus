@@ -937,10 +937,17 @@ async fn telephony_provider(
         {
             return Ok(Some(v));
         }
+        // Node reads the admin's vault inside its try/catch: a row no key
+        // decrypts is a warning and "no credential", not a 500.
         if let Some(a) = &admin {
-            return Ok(super::vault::get_by_name(db, &keys, a, key)
-                .await?
-                .filter(|v| !v.is_empty()));
+            match super::vault::get_by_name(db, &keys, a, key).await {
+                Ok(v) => return Ok(v.filter(|v| !v.is_empty())),
+                Err(err) => tracing::warn!(
+                    err = ?err,
+                    key,
+                    "Telephony credential lookup in the admin vault failed"
+                ),
+            }
         }
         Ok(None)
     };
@@ -1042,9 +1049,15 @@ pub(crate) async fn telephony_health(
     if let Some(r) = denied(&p) {
         return Ok(r);
     }
-    let c = ctx(&state).await?;
-    let Some(provider) = telephony_provider(&state, &c, None).await? else {
-        return Ok(Reply::ok(json!({ "configured": false, "provider": null })));
+    Ok(Reply::ok(telephony_status(&state).await?))
+}
+
+/// The body of [`telephony_health`] without the caller check (the boot
+/// capability probe).
+pub(crate) async fn telephony_status(state: &Arc<AppState>) -> Result<Value, Failure> {
+    let c = ctx(state).await?;
+    let Some(provider) = telephony_provider(state, &c, None).await? else {
+        return Ok(json!({ "configured": false, "provider": null }));
     };
     let mut out = json!({ "configured": true, "provider": provider.name() });
     if let Value::Object(h) = provider.health().await {
@@ -1052,7 +1065,7 @@ pub(crate) async fn telephony_health(
             out[k] = v;
         }
     }
-    Ok(Reply::ok(out))
+    Ok(out)
 }
 
 /// `GET /api/voice/webhook/audio/{id}`: a spoken line the carrier fetches.

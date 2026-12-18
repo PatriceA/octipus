@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { APIClient } from '../../scripts/e2e/client.ts';
-import { TestRunner } from '../../scripts/e2e/runner.ts';
+import { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { crossGroupSuite } from '../src/cross-group.ts';
 import { beginRecording, endRecording, installRecorder, unrecorded } from '../src/recorder.ts';
 

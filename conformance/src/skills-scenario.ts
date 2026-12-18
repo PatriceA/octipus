@@ -22,9 +22,9 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import { fixtures } from '../../scripts/e2e/fixtures.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { seedSql } from './db.ts';
 import { BOB, BOB_TOKEN } from './notifications-scenario.ts';
 

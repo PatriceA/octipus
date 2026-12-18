@@ -1568,23 +1568,39 @@ cmd_uninstall() {
 
 # ─── Main ─────────────────────────────────────────────────────────────────────
 
+# The backend is the Rust `octipus` binary: process control, doctor, setup
+# and plugin authoring run there (from the project directory, whose `.env`
+# it reads). This script keeps only the Node clients (TUI, web, desktop).
+# ponytail: the former Node-backend functions above (cmd_start, cmd_doctor,
+# ...) are unreachable now; prune them when this launcher is next reworked.
+run_backend_cli() {
+  local bin="${OCTIPUS_BIN:-}"
+  if [[ -z "$bin" ]]; then
+    if [[ -x "$PROJECT_DIR/rust/target/release/octipus" ]]; then
+      bin="$PROJECT_DIR/rust/target/release/octipus"
+    else
+      bin="$(command -v octipus || true)"
+    fi
+  fi
+  if [[ -z "$bin" ]]; then
+    log_error "The octipus backend binary was not found"
+    log_hint "Build it: (cd rust && cargo build --release --bin octipus), or set OCTIPUS_BIN"
+    exit 1
+  fi
+  cd "$PROJECT_DIR"
+  exec "$bin" "$@"
+}
+
 main() {
   local command="${1:-help}"
   shift || true
 
   case "$command" in
     update) node "$PROJECT_DIR/scripts/update.mjs" "$@" ;;
-    setup)   cmd_setup "$@" ;;
-    start)   cmd_start "$@" ;;
-    stop)    cmd_stop ;;
-    restart) cmd_restart "$@" ;;
+    setup|start|stop|restart|status|doctor|logs|recovery) run_backend_cli "$command" "$@" ;;
+    plugin|plugins) run_backend_cli plugin "$@" ;;
     tui)     cmd_tui "$@" ;;
     edit)    cmd_edit "$@" ;;
-    status)  cmd_status ;;
-    doctor)  cmd_doctor "$@" ;;
-    plugin|plugins) cmd_plugin "$@" ;;
-    logs)    cmd_logs "$@" ;;
-    recovery) cmd_recovery ;;
     open|web|webui) cmd_open ;;
     desktop) cmd_desktop "$@" ;;
     uninstall) cmd_uninstall "$@" ;;

@@ -123,3 +123,6 @@ logs.zip
 
 # Rust workspace build output
 /rust/target/
+
+# Frozen Node reference (conformance/scripts/node-reference.sh)
+/conformance/node-reference

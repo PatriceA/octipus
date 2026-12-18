@@ -20,9 +20,9 @@
  * No task is assigned to a role and no role agent is turned on: either would
  * start the heartbeat.
  */
-import type { APIClient } from '../../scripts/e2e/client.ts';
-import { fixtures } from '../../scripts/e2e/fixtures.ts';
-import type { TestRunner } from '../../scripts/e2e/runner.ts';
+import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
+import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
+import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { scenarioPsql, seedSql } from './db.ts';
 import { BOB, BOB_TOKEN, SPACE } from './notifications-scenario.ts';
 

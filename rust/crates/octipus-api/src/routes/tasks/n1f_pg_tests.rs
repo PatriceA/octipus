@@ -73,7 +73,7 @@ async fn todos_from_note_and_form_link_expiry_are_native() {
     .await
     .unwrap();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );
@@ -203,7 +203,7 @@ async fn consolidate_merges_expires_promotes_and_archives_lessons() {
     .await
     .unwrap();
     let state = Arc::new(
-        AppState::new(None, &"http://127.0.0.1:1".parse().unwrap(), None)
+        AppState::new(None, None)
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );

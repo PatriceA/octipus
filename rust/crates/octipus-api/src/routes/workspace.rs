@@ -684,7 +684,7 @@ async fn record_unindexed_repo(
     Ok(())
 }
 
-async fn index_repo_knowledge(
+pub(crate) async fn index_repo_knowledge(
     db: &PgPool,
     id: &str,
     user: &str,
