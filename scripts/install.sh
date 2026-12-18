@@ -194,5 +194,6 @@ fi
 ok "Installation complete."
 printf 'Checkout: %s\nCLI: %s/octi\n' "$INSTALL_DIR" "$TARGET_BIN_DIR"
 case ":$ORIG_PATH:" in *":$TARGET_BIN_DIR:"*) ;; *) printf 'Add to PATH: export PATH="%s:$PATH"\n' "$TARGET_BIN_DIR" ;; esac
-echo 'Next: octi start, then open http://localhost:3005 (the backend serves the web app) and log in.'
+port=$(grep -s '^API_PORT=' .env | cut -d= -f2 || true)
+echo "Next: octi start, then open http://localhost:${port:-3005} (the backend serves the web app) and log in."
 echo 'Use octi doctor, octi status, octi logs, octi stop, octi update.'
