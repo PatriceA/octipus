@@ -364,6 +364,16 @@ fn import_pglite_keeps_every_row() {
         .unwrap());
     let before = tree(&data);
 
+    // Simulate an interrupted older upgrade with a foreign marker and a
+    // staging directory that must be discarded before the real import.
+    let staging = tmp.path().join(".data.pglite-import");
+    let marker = tmp.path().join(".data.pglite-import.verified");
+    let foreign = tmp.path().join("elsewhere/data.pglite-backup-1");
+    fake_native(&staging);
+    fs::write(&marker, foreign.to_str().unwrap()).unwrap();
+    let temp_marker = tmp.path().join(".data.pglite-import.verified.tmp");
+    fs::write(&temp_marker, "").unwrap();
+
     let started = std::time::Instant::now();
     // The shipped upgrade path: `octi update` and a re-run installer call
     // `migrate`, which imports first.
@@ -391,8 +401,10 @@ fn import_pglite_keeps_every_row() {
         }),
         "scratch copy left behind"
     );
-    assert!(!tmp.path().join(".data.pglite-import").exists());
-    assert!(!tmp.path().join(".data.pglite-import.verified").exists());
+    assert!(!staging.exists());
+    assert!(!marker.exists());
+    assert!(!temp_marker.exists());
+    assert!(!foreign.exists());
 
     // The rows, read back from the native cluster as the superuser.
     let bin = bin_dir(&data);

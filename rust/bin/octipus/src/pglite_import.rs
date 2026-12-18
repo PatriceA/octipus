@@ -699,6 +699,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn verification_marker_requires_a_named_backup_sibling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let (_, marker) = staging_paths(&data);
+        assert_eq!(read_marker(&data, &marker), None);
+
+        let backup = tmp.path().join("data.pglite-backup-1");
+        std::fs::write(&marker, backup.to_str().unwrap()).unwrap();
+        assert_eq!(read_marker(&data, &marker), Some(backup));
+
+        let missing_suffix = tmp.path().join("data.pglite-backup-");
+        let foreign = tmp.path().join("other/data.pglite-backup-1");
+        for invalid in [
+            b"".as_slice(),
+            b"\xff",
+            missing_suffix.to_str().unwrap().as_bytes(),
+            foreign.to_str().unwrap().as_bytes(),
+        ] {
+            std::fs::write(&marker, invalid).unwrap();
+            assert_eq!(read_marker(&data, &marker), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
     fn client_tools_get_the_password_in_their_environment_not_argv() {
         let conn = Conn {
             info: "host=127.0.0.1 port=1 user=postgres dbname=octipus".into(),
