@@ -10,6 +10,8 @@ use octipus_models::js::encode_uri_component;
 use serde_json::{Map, Value};
 
 const MASK: &str = "[REDACTED_CREDENTIAL]";
+/// Shortest base64/hex form masked (see [`credential_variants`]).
+const MIN_ENCODED: usize = 8;
 
 /// Each value, its JSON-escaped body, `encodeURIComponent`, base64 and hex;
 /// unique, longest (UTF-16 length) first, ties in insertion order.
@@ -26,13 +28,16 @@ pub fn credential_variants(values: &[String]) -> Vec<String> {
             let _ = write!(s, "{b:02x}");
             s
         });
-        for v in [
-            value.clone(),
-            escaped,
-            encode_uri_component(value),
-            base64::engine::general_purpose::STANDARD.encode(value),
-            hex,
-        ] {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(value);
+        // Deviation from Node: a base64/hex form under MIN_ENCODED chars
+        // (a secret of three bytes or fewer) is not masked. "pw" as hex is
+        // "7077", which would also mask "port 7077" in an unrelated
+        // diagnostic; the value itself is still masked wherever it appears.
+        let encoded = [b64, hex].into_iter().filter(|e| e.len() >= MIN_ENCODED);
+        for v in [value.clone(), escaped, encode_uri_component(value)]
+            .into_iter()
+            .chain(encoded)
+        {
             if !out.contains(&v) {
                 out.push(v);
             }
@@ -162,6 +167,34 @@ mod tests {
         assert_eq!(
             got,
             json!({ "[REDACTED_CREDENTIAL]": ["[REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL]", 1, null], "n": 2 })
+        );
+    }
+
+    /// KI #70: a short credential is masked as written (and in JSON/URI
+    /// form) while digits or words that only equal its short hex or base64
+    /// form survive in unrelated diagnostics; longer values keep every
+    /// encoding.
+    #[test]
+    fn short_credentials_are_masked_without_corrupting_unrelated_diagnostics() {
+        let secrets = vec!["pw".to_owned(), "hunter22".to_owned()];
+        let v = credential_variants(&secrets);
+        assert!(!v.contains(&"7077".to_owned()) && !v.contains(&"cHc=".to_owned()));
+        assert!(
+            v.contains(&"68756e7465723232".to_owned()) && v.contains(&"aHVudGVyMjI=".to_owned())
+        );
+        let got = redact_credential_data(
+            &json!({
+                "error": "auth failed for pw on port 7077 (cHc= seen)",
+                "leak": "aHVudGVyMjI= 68756e7465723232 hunter22",
+            }),
+            &secrets,
+        );
+        assert_eq!(
+            got,
+            json!({
+                "error": "auth failed for [REDACTED_CREDENTIAL] on port 7077 (cHc= seen)",
+                "leak": "[REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL]",
+            })
         );
     }
 }
