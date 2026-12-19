@@ -535,3 +535,60 @@ async fn idle_stage_is_redispatched_and_nothing_to_test_returns_to_implement_iss
         }
     }
 }
+
+/// Known issue #37, serial and lane paths: a read-only stage flagged for a
+/// write keeps its verdict; once the coordinator accepts that retained
+/// verdict, resuming advances the item on it without running the stage
+/// again. (The content-based snapshot itself is pinned by
+/// `octipus-tools` `git_snapshot_counts_content_and_commits_not_ignored_output_issue34_issue37`.)
+#[tokio::test]
+async fn accepted_retained_verdict_advances_without_rerunning_the_stage_issue37() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let meta = json!({ "maxParallelItems": parallel });
+        let script: Script = Box::new(|run, n| {
+            (key_of(run) == "QA:A" && n == 1).then(|| StageResult::Failed {
+                message: "changed 1 file(s) in a read-only stage (conformance/coverage.json)"
+                    .into(),
+                tokens: 0,
+                kind: FailureKind::ReadOnly {
+                    report: QA_PASS.into(),
+                },
+            })
+        });
+        let (m, id, _dir) = rwalk(
+            &pool,
+            items,
+            meta,
+            &["Implement", "QA"],
+            Arc::default(),
+            script,
+        )
+        .await;
+        let o = outcome(&pool, &id).await;
+        let label = format!("parallel {parallel}");
+        assert_ne!(o.items["A"], "done", "{label}");
+        assert!(o.meta["readOnlyViolation"]["report"].is_string(), "{label}");
+        assert!(
+            octipus_agent::pipeline_walk::accept_retained_verdict(&pool, &id, USER)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !octipus_agent::pipeline_walk::accept_retained_verdict(&pool, &id, USER)
+                .await
+                .unwrap(),
+            "{label}: nothing left to accept"
+        );
+        m.resume(&config(), &id, &specs(&["Implement", "QA"]), None, false)
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+        assert_eq!(o.items["A"], "done", "{label}");
+        assert_eq!(m.effects().calls_of("QA:A").len(), 1, "{label}: no rerun");
+        assert_eq!(o.meta["lastRetainedVerdict"]["acceptedBy"], USER);
+        assert!(o.meta.get("retainedVerdict").is_none());
+    }
+}

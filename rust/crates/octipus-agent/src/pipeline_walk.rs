@@ -73,7 +73,9 @@ mod delivery;
 mod stage_guard;
 pub use stage_guard::ran_no_turn;
 mod resilience;
+mod retained;
 pub use resilience::{auth_remediation, classify_failure};
+pub use retained::accept_retained_verdict;
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
@@ -3326,7 +3328,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .bind(Value::Object(provider).to_string())
             .execute(db)
             .await?;
-            let result = self.effects.run_stage(stage.clone()).await;
+            let result = match self.take_retained(&run.id, cur, item_id).await? {
+                Some(retained) => retained,
+                None => self.effects.run_stage(stage.clone()).await,
+            };
             let tokens = match &result {
                 StageResult::Reply { tokens, .. }
                 | StageResult::ContractFailure { tokens, .. }
