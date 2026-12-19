@@ -117,6 +117,52 @@ async fn audit_of(pool: &PgPool, op: &str) -> Value {
 }
 
 #[tokio::test]
+async fn install_image_host_admits_unspent_budgets_and_pauses_exhausted_ones() {
+    use octipus_models::image_lane::{LaneContext, LaneError, LaneHost};
+
+    let (pg, pool) = start_pg_as("install-image-budget").await;
+    seed(&pool).await;
+    let state = AppState::new(None, None)
+        .unwrap()
+        .with_native(Native::new(pool.clone(), Env::new()));
+    let host = crate::install_host::InstallHost::load(&state)
+        .await
+        .unwrap();
+    let ctx = LaneContext {
+        user_id: Some(USER.into()),
+        workspace_id: Some(WS.into()),
+        funding: Some("own".into()),
+        ..LaneContext::default()
+    };
+    sqlx::query(
+        "INSERT INTO spend_budgets (user_id, scope_kind, period, limit_usd)
+                 VALUES ($1::uuid, 'user', 'day', 1)",
+    )
+    .bind(USER)
+    .execute(&pool)
+    .await
+    .unwrap();
+    host.check_spend(&ctx).await.unwrap();
+
+    sqlx::query("INSERT INTO cost_log (user_id, model_name, input_tokens, output_tokens, total_cost, request_type, funding)
+                 VALUES ($1::uuid, 'image', 0, 0, 1.25, 'image_generation', 'own')")
+        .bind(USER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = host.check_spend(&ctx).await.unwrap_err();
+    assert!(matches!(error, LaneError::SpendExceeded(message)
+        if message.starts_with("Spend budget exceeded for user (per day): $1.25/$1.00")));
+    let paused: bool = sqlx::query_scalar("SELECT paused_at IS NOT NULL FROM spend_budgets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(paused);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, three families
 async fn web_connections_and_model_budget_against_postgres() {
     let (_pg, pool) = start_pg_as("plugin-host-rc").await;

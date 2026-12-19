@@ -36,7 +36,7 @@ use crate::pipeline::{Failure, Native};
 use crate::plugin_runtime::PluginRuntime;
 use crate::{AppState, NativeRoute};
 
-pub(crate) use model::check_spend;
+pub(crate) use model::{check_spend, check_spend_for_role};
 pub(crate) use store::store_write_limit;
 
 /// The prefix of a host API token.

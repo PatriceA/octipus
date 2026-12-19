@@ -9,10 +9,9 @@
 //! synchronous, so the install keys they carry are read up front.
 //!
 //! Not ported here (each fails closed, never open):
-//! - spend budgets (`checkSpend`): a user with any personal budget row is
-//!   refused an image instead of being checked against it;
-//! - saved browser Logins (`getLoginAuthorized`) and the decision model
-//!   (`decide`): a Login use is refused, page-state questions go unanswered;
+//! - sponsored image budgets: spaces with an applicable budget need native
+//!   sponsor spend accounting;
+//! - saved browser Logins (`getLoginAuthorized`): a Login use is refused;
 //! - the document processor (`extractText`): text files are read as they
 //!   are, any other format is refused.
 
@@ -353,28 +352,51 @@ impl LaneHost for InstallHost {
         self.runs_on_premises(row, None)
     }
     async fn check_spend(&self, ctx: &LaneContext) -> Result<(), LaneError> {
-        let (Some(user), Some(_)) = (ctx.user_id.as_deref(), ctx.funding.as_deref()) else {
+        let (Some(user), Some(funding)) = (ctx.user_id.as_deref(), ctx.funding.as_deref()) else {
             return Ok(());
         };
         if !crate::pipeline::workspace::is_uuid(user) {
             return Ok(());
         }
-        // ponytail: any personal budget refuses (fail closed); port
-        // `checkSpend`'s per-period sums with the spend-budget enforcement.
-        let budgeted = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM spend_budgets WHERE user_id = $1::uuid
-               AND scope_kind NOT IN ('space', 'space_member'))",
-        )
-        .bind(user)
-        .fetch_one(&self.db)
-        .await
-        .unwrap_or(true);
-        if budgeted {
-            return Err(LaneError::SpendExceeded(
-                "A spend budget applies to this account; image generation under a budget is not available on this backend yet.".into(),
-            ));
+        if funding == "sponsor" {
+            let Some(space) = ctx
+                .space_id
+                .as_deref()
+                .filter(|id| crate::pipeline::workspace::is_uuid(id))
+            else {
+                return Err(LaneError::SpendExceeded(
+                    "A sponsored invocation needs its space".into(),
+                ));
+            };
+            let budgeted = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM spend_budgets WHERE scope_ref = lower($1)
+                   AND scope_kind IN ('space', 'space_member'))",
+            )
+            .bind(space)
+            .fetch_one(&self.db)
+            .await
+            .unwrap_or(true);
+            return if budgeted {
+                Err(LaneError::SpendExceeded(
+                    "Image generation under a sponsored spend budget is unavailable".into(),
+                ))
+            } else {
+                Ok(())
+            };
         }
-        Ok(())
+        let refusal = crate::routes::plugin_host::check_spend_for_role(
+            &self.db,
+            user,
+            ctx.workspace_id.as_deref(),
+            ctx.session_id.as_deref(),
+            ctx.role.as_deref(),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(?error, "Could not check the image spend budget");
+            LaneError::SpendExceeded("Could not check the image spend budget".into())
+        })?;
+        refusal.map_or(Ok(()), |message| Err(LaneError::SpendExceeded(message)))
     }
     async fn resolve_key(
         &self,
