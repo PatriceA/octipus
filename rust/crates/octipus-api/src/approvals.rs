@@ -227,6 +227,12 @@ impl Manager {
                 "agent.approval_required",
                 prompt.public(Audience::Event),
             );
+            // `startApprovalPrompts`: posted in the session's chat too.
+            crate::routes::channels::approvals::announce(
+                Arc::clone(state),
+                prompt.user.clone(),
+                prompt.public(Audience::Event),
+            );
             let notify: Result<String, sqlx::Error> = sqlx::query_scalar(
                 "INSERT INTO notifications (user_id, type, title, body, metadata)
                  VALUES ($1::uuid, 'approval_required', 'Approval Required',

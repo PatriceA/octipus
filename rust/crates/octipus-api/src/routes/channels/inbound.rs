@@ -4,9 +4,12 @@
 //! src/channels/index.ts for a direct chat: resolve the channel session,
 //! run the root agent's turn, send the channel-shaped reply.
 //!
-//! Not ported here (unfinished scope, owner row f3d28736): group channels,
-//! approval / prompt replies from a chat, attachments (images, voice,
-//! documents), reactions and the stall feedback.
+//! A reply to an approval posted in the chat answers it first
+//! (`super::approvals`).
+//!
+//! Not ported here (unfinished scope, owner row f3d28736): permission prompt
+//! replies, attachments (images, voice, documents), reactions and the stall
+//! feedback.
 
 use std::sync::Arc;
 
@@ -301,6 +304,19 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
         thread_id: None,
         reply_to: reply_to.clone(),
     };
+    let reply = super::approvals::Reply {
+        user: &msg.user,
+        kind,
+        chat: &msg.chat,
+        thread: None,
+        text: &msg.text,
+        has_attachments: false,
+    };
+    match super::approvals::try_resolve(&state, &reply).await {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
+    }
     let result: Result<Option<String>, String> = async {
         let Some(host) = state.agents.get() else {
             return Err("the agent runtime is not running in this process".into());

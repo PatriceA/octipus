@@ -1072,7 +1072,7 @@ async fn browser_posts_in_a_bound_room_are_relayed_through_the_adapter() {
             .map(|(_, body)| body["text"].as_str().unwrap_or_default().to_owned())
             .collect::<Vec<_>>()
     };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_mins(1);
     loop {
         let texts = relayed(&rig.sent.lock().unwrap());
         if texts.len() >= 2 || tokio::time::Instant::now() > deadline {
@@ -1087,6 +1087,152 @@ async fn browser_posts_in_a_bound_room_are_relayed_through_the_adapter() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// KI #68 interaction and delivery callbacks: an approval raised in a
+/// linked chat's session is posted there and a typed reply answers it; a
+/// queued `approval` delivery is dropped once nobody waits for it
+/// (`stillWanted`) and, sent on retry, is recorded so a reply in that chat
+/// answers it (`onSent`).
+#[tokio::test]
+async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_their_request() {
+    use crate::approvals::Ask;
+    use tokio_util::sync::CancellationToken;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    let ask = |question: &'static str| {
+        let state = Arc::clone(&rig.state);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68",
+                summary: "Deploy the release",
+                question,
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_mins(1),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap()
+        })
+    };
+    let texts = |sent: &Calls| {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == 42)
+            .map(|(_, b)| b["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let wait_for = |needle: &'static str| {
+        let sent = Arc::clone(&rig.sent);
+        async move {
+            for _ in 0..200 {
+                if texts(&sent).iter().any(|t| t.contains(needle)) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("{needle:?} was not sent: {:?}", texts(&sent));
+        }
+    };
+    let reply = |text: &'static str| {
+        super::inbound::route(
+            Arc::clone(&rig.state),
+            Arc::clone(&rig.channel),
+            super::inbound::Inbound {
+                chat: "42".into(),
+                user: USER.into(),
+                text: text.into(),
+                message_id: None,
+            },
+        )
+    };
+
+    // Posted with its details in the user's own chat; "yes" approves it.
+    let first = ask("Ship it?");
+    wait_for("Ship it?").await;
+    assert!(
+        texts(&rig.sent)
+            .iter()
+            .any(|t| t.contains("Approval Required") && t.contains("Deploy the release"))
+    );
+    reply("yes").await;
+    let answer = first.await.unwrap();
+    assert_eq!(answer["approved"], true, "{answer}");
+    wait_for("Approved. Continuing...").await;
+    let turns = rig.requested.lock().unwrap().len();
+    assert_eq!(turns, 0, "the reply started no agent turn");
+
+    // A queued prompt whose request stopped waiting is dropped, not sent.
+    let gone: String = sqlx::query_scalar(
+        "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, kind, meta, attempts, next_attempt_at)
+         VALUES ($1::uuid, 'telegram', '42', 'stale prompt', 'approval', $2::jsonb, 1, now() - interval '1 second')
+         RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(json!({ "requestId": answer["requestId"] }).to_string())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // A prompt for a waiting request, sent on retry, is answerable there.
+    let second = ask("Migrate the database?");
+    wait_for("Migrate the database?").await;
+    let pending: String = sqlx::query_scalar(
+        "SELECT id::text FROM agent_approvals WHERE status = 'pending' AND question = 'Migrate the database?'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // Forget the direct post: only the retried delivery records it now.
+    super::approvals::forget_all();
+    let queued: String = sqlx::query_scalar(
+        "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, kind, meta, attempts, next_attempt_at)
+         VALUES ($1::uuid, 'telegram', '42', 'retried prompt', 'approval', $2::jsonb, 1, now() - interval '1 second')
+         RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(json!({ "requestId": pending, "kind": "gate" }).to_string())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let out = delivery::flush(&db, false).await.unwrap();
+    assert_eq!(
+        out,
+        Flushed {
+            sent: 1,
+            dropped: 1,
+            ..Flushed::default()
+        }
+    );
+    assert_eq!(row(&db, &gone).await.2.as_deref(), Some("no longer wanted"));
+    assert_eq!(row(&db, &queued).await.0, "sent");
+    reply("no").await;
+    let answer = second.await.unwrap();
+    assert_eq!(answer["approved"], false, "{answer}");
+    wait_for("Declined.").await;
     rig.serving.abort();
     rig.bot.abort();
     drop(pg);

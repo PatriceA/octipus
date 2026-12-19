@@ -309,13 +309,6 @@ fn paused_text(bot: &str) -> String {
 }
 
 /// `answerHow`: how a member answers a prompt in a group chat.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the group approval prompts use it once they are ported"
-    )
-)]
 pub(crate) fn answer_how(kind: &str, thread: Option<&str>) -> &'static str {
     let in_thread = thread.is_some_and(|t| t != MAIN_THREAD);
     match kind {
@@ -794,6 +787,22 @@ async fn leave<D: GroupDeps + ?Sized>(msg: &GroupInbound, deps: &D) -> R<Outcome
 
 /// Run a linked member's public turn and send its answer to the same thread.
 pub(crate) async fn run_turn(state: &Arc<AppState>, channel: &Arc<dyn Channel>, d: Dispatch) {
+    // A yes/no reply to an approval posted in this thread (`tryResolvePromptReply`).
+    let reply = super::approvals::Reply {
+        user: &d.member.id,
+        kind: channel.kind(),
+        chat: &d.group.channel_id,
+        thread: Some(&d.thread),
+        text: &d.text,
+        has_attachments: d.message.has_files,
+    };
+    match super::approvals::try_resolve(state, &reply).await {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            tracing::warn!(%error, group_id = %d.group.id, "Could not read an approval reply");
+        }
+    }
     let response = match public_reply(state, channel, &d).await {
         Ok(Some(reply)) => reply,
         Ok(None) => return,

@@ -4,6 +4,7 @@
 //! (src/api/routes/teams-webhook.ts, whatsapp-webhook.ts) over the
 //! [`registry`].
 
+pub(crate) mod approvals;
 pub(crate) mod delivery;
 pub(crate) mod email;
 pub(crate) mod group;
