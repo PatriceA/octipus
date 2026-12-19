@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::{decisions, suites};
+use super::{decisions, gate, suites};
 
 /// Parsed options (`parseArgs`).
 #[allow(clippy::struct_excessive_bools)]
@@ -26,6 +26,7 @@ struct Opts {
     gate: Option<String>,
     admit: bool,
     help: bool,
+    base_url: Option<String>,
 }
 
 /// `count(flag, raw)`: a positive whole number, else Node's message.
@@ -52,8 +53,9 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--tag" | "-t" => o.tags.extend(next(&mut i)),
             "--model" | "-m" => o.model = next(&mut i),
             "--grader" | "-g" => o.grader = next(&mut i),
-            // Unit tests run one at a time and call no backend: read, unused.
-            "--concurrency" | "-c" | "--base-url" => drop(next(&mut i)),
+            // Tests run one at a time: read, unused.
+            "--concurrency" | "-c" => drop(next(&mut i)),
+            "--base-url" => o.base_url = next(&mut i),
             "--integration" | "-i" => o.integration = true,
             "--detailed" | "-d" => o.detailed = true,
             "--json" | "-j" => o.json_only = true,
@@ -82,7 +84,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
 }
 
 const HELP: &str = "
-Agent Evaluation Harness (native, unit mode)
+Agent Evaluation Harness (native)
 
 Usage: octipus eval [options]
        octipus eval decisions [set...] [--write-baseline] [--json]
@@ -93,8 +95,10 @@ Options:
   --tag, -t <tag>         Filter tests by tag (can be repeated)
   --model, -m <model>     Model for reply assertions (default: the database default)
   --grader, -g <model>    Model for LLM-graded assertions (default: --model)
-  --concurrency, -c <n>   Accepted; unit tests run one at a time
-  --integration, -i       Not available natively (needs live model turns)
+  --concurrency, -c <n>   Accepted; tests run one at a time
+  --integration, -i       Run each turn through a running backend's /api/chat
+                          (token: OCTIPUS_API_KEY or ~/.octipus/mcp-token)
+  --base-url <url>        Backend for --integration (default http://localhost:3005)
   --detailed, -d          Show all assertion details (not just failures)
   --json, -j              Output JSON only (no console table)
   --no-save               Don't save results to eval/results/
@@ -104,12 +108,18 @@ Options:
   --repeat, -r <n>        Attempts per test (default 1). Reports pass@1, pass@k
                           and pass^k per test.
   --k <n>                 k for pass@k / pass^k (default: --repeat)
-  --admit, --gate [path]  Not available natively (they grade --integration runs)
+  --admit                 Update the gate file from this run: a test that passed
+                          every attempt of a run of 5 or more is admitted with
+                          its fingerprint; a test with a failed attempt is removed.
+  --gate [path]           GO / NO-GO against the admitted tests (default
+                          <eval-dir>/gate.json). Exit 0 only on GO.
   --help, -h              Show this help message
 
 Unit mode classifies each input and asks the model for the reply when an
 assertion reads it. Tests that need a route, tools, memories or end state are
-reported as setup errors. The red-team suite is never run.
+reported as setup errors there; --integration observes routes and tools, and
+reports memory and end-state fixtures as setup errors. The red-team suite is
+never run.
 ";
 
 /// The CLI with Ctrl-C cancellation.
@@ -144,9 +154,17 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
     if o.suite.as_deref() == Some(suites::RED_TEAM) {
         return refuse_red_team();
     }
-    if let Some(code) = unsupported(&o) {
-        return code;
-    }
+    let integration = if o.integration {
+        match integration_of(&o) {
+            Ok(i) => Some(i),
+            Err(e) => {
+                eprintln!("Eval runner failed: {e}");
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
     let dir = o
         .eval_dir
         .as_ref()
@@ -181,7 +199,14 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
     let k = o.k.unwrap_or(repeat);
     // The model registry and the vault need the database (Node inits both
     // in unit mode); only opened when a suite asks the model.
-    let install = if loaded.iter().any(|s| suites::needs_model(s, &o.tags)) {
+    let wants_model = |s: &serde_json::Value| {
+        if o.integration {
+            suites::needs_grader(s, &o.tags)
+        } else {
+            suites::needs_model(s, &o.tags)
+        }
+    };
+    let install = if loaded.iter().any(wants_model) {
         let Some(url) = database_url else {
             eprintln!("Database init failed: DATABASE_URL is not set");
             return 2;
@@ -197,6 +222,7 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
         None
     };
     let models = suites::Models {
+        integration: integration.as_ref(),
         llm: install.as_ref().map(|i| i as &dyn suites::llm::Llm),
         model: o.model.as_deref(),
         grader: o.grader.as_deref(),
@@ -240,28 +266,102 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
         },
         None => false,
     };
-    let any_failed = results
-        .iter()
-        .any(|r| r["failed"].as_u64().unwrap_or(0) > 0)
-        || regressed;
-    i32::from(any_failed)
+    if o.gate.is_some() || o.admit {
+        return match gate_and_admit(&o, &dir, &loaded, &results, regressed) {
+            Ok(Some(code)) => code,
+            Ok(None) => i32::from(any_failed(&results, regressed)),
+            Err(e) => {
+                eprintln!("Eval runner failed: {e}");
+                2
+            }
+        };
+    }
+    i32::from(any_failed(&results, regressed))
 }
 
-/// Options this runner refuses (exit 2): they need live model turns.
-fn unsupported(o: &Opts) -> Option<i32> {
-    if o.integration {
-        eprintln!(
-            "--integration is not available in the native eval runner: it drives live agent turns through a running backend."
-        );
-        return Some(2);
+fn any_failed(results: &[serde_json::Value], regressed: bool) -> bool {
+    results
+        .iter()
+        .any(|r| r["failed"].as_u64().unwrap_or(0) > 0)
+        || regressed
+}
+
+/// The backend and token of `--integration` (`getApiToken`).
+fn integration_of(o: &Opts) -> Result<suites::Integration, String> {
+    let from_env = std::env::var("OCTIPUS_API_KEY").unwrap_or_default();
+    let token = if from_env.trim().is_empty() {
+        std::env::var_os("HOME")
+            .map(|h| Path::new(&h).join(".octipus").join("mcp-token"))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| t.trim().to_owned())
+            .unwrap_or_default()
+    } else {
+        from_env.trim().to_owned()
+    };
+    if token.is_empty() {
+        return Err("Integration mode needs an api token: set OCTIPUS_API_KEY, or start the backend so it mints ~/.octipus/mcp-token.".into());
     }
-    if o.gate.is_some() || o.admit {
-        eprintln!(
-            "--gate and --admit are not available in the native eval runner: the gate grades --integration runs, which this runner does not make."
-        );
-        return Some(2);
+    Ok(suites::Integration {
+        base_url: o
+            .base_url
+            .clone()
+            .unwrap_or_else(|| "http://localhost:3005".into()),
+        token,
+        http: reqwest::Client::new(),
+    })
+}
+
+/// `--gate` verdict against the file as it was before this run, then
+/// `--admit`. `Some(code)` when the gate decides the exit code.
+fn gate_and_admit(
+    o: &Opts,
+    dir: &Path,
+    suites: &[serde_json::Value],
+    results: &[serde_json::Value],
+    regressed: bool,
+) -> Result<Option<i32>, String> {
+    let path = match o.gate.as_deref() {
+        Some(p) if p != "default" => std::path::absolute(p).map_err(|e| e.to_string())?,
+        _ => dir.join("gate.json"),
+    };
+    let before = gate::read(&path)?;
+    let verdict = o
+        .gate
+        .as_ref()
+        .map(|_| gate::decide(&before, suites, results, dir, o.suite.as_deref(), &o.tags));
+    if let Some(v) = &verdict
+        && !o.json_only
+    {
+        println!("{}", gate::report(v));
     }
-    None
+    if o.admit {
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let (members, change) = gate::admit(&before, suites, results, dir, &today);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, gate::serialize(&members)).map_err(|e| e.to_string())?;
+        if !o.json_only {
+            let list = |v: &[String]| {
+                if v.is_empty() {
+                    "none".to_owned()
+                } else {
+                    v.join(", ")
+                }
+            };
+            println!("\nGate file: {}", path.display());
+            println!("  admitted: {}", list(&change.admitted));
+            println!("  removed: {}", list(&change.removed));
+            if !change.unproven.is_empty() {
+                println!(
+                    "  passed but fewer than {} attempts (not admitted): {}",
+                    gate::ADMISSION_ATTEMPTS,
+                    change.unproven.join(", ")
+                );
+            }
+        }
+    }
+    Ok(verdict.map(|v| i32::from(v.outcome != "GO" || regressed)))
 }
 
 /// The run's opening lines.
@@ -276,7 +376,14 @@ fn print_header(o: &Opts, dir: &Path) {
     if let Some(m) = &o.model {
         println!("  Model override: {m}");
     }
-    println!("  Mode: unit (direct classifier import)");
+    if o.integration {
+        println!(
+            "  Mode: integration ({})",
+            o.base_url.as_deref().unwrap_or("http://localhost:3005")
+        );
+    } else {
+        println!("  Mode: unit (direct classifier import)");
+    }
     println!();
 }
 
@@ -386,8 +493,17 @@ mod tests {
         assert_eq!(saved.len(), 1);
         assert_eq!(run(&["bad", "--no-save"]).await, 1);
         assert_eq!(run(&["missing", "--no-save"]).await, 1);
-        assert_eq!(run(&["-i"]).await, 2);
-        assert_eq!(run(&["--admit"]).await, 2);
+        // `--admit` from a single passing attempt proves nothing yet.
+        assert_eq!(run(&["ok", "--no-save", "--admit"]).await, 0);
+        assert_eq!(
+            std::fs::read_to_string(eval.join("gate.json")).unwrap(),
+            "{}\n"
+        );
+        assert_eq!(
+            run(&["ok", "--no-save", "--gate"]).await,
+            1,
+            "no admitted test ran: INCONCLUSIVE is not GO"
+        );
         assert_eq!(run(&["red-team"]).await, 2);
         assert_eq!(run(&["--suite", "red-team"]).await, 2);
         assert_eq!(
