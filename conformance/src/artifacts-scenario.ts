@@ -19,6 +19,10 @@
  * earlier recording changes.
  */
 
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
 import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
@@ -421,7 +425,18 @@ export async function testArtifactsRecording(runner: TestRunner, _client: APICli
   await bob('DELETE /pipelines/:id/plan/:itemId admin\'s', 'DELETE', `${P}/${PIPE_PAUSED}/plan/${item(1)}`);
   await step('DELETE /pipelines/:id/plan/:itemId pending', 'DELETE', `${P}/${PIPE_PAUSED}/plan/${item(1)}`, undefined, is(200));
   await step('GET /pipelines/:id/plan paused after edits', 'GET', `${P}/${PIPE_PAUSED}/plan`, undefined, is(200));
-  await step('PATCH /pipelines/:id/settings', 'PATCH', `${P}/${PIPE_PAUSED}/settings`, { maxParallelItems: 3 }, is(200));
+  // Lanes need the run's repository on Rust (known issue #32, an accepted deviation: Node raises the count without
+  // one and fails the lanes later). The paused run gets a disposable repository for this one raise only, set and
+  // removed outside the recording; Node never reads it, and no later response shows it.
+  const repo = mkdtempSync(join(tmpdir(), 'conf-lanes-'));
+  try {
+    execFileSync('git', ['init', '-q', repo], { stdio: 'ignore' });
+    seedSql(`UPDATE pipelines SET metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('repoPath', '${repo.replaceAll("'", "''")}') WHERE id = '${PIPE_PAUSED}'`);
+    await step('PATCH /pipelines/:id/settings', 'PATCH', `${P}/${PIPE_PAUSED}/settings`, { maxParallelItems: 3 }, is(200));
+  } finally {
+    seedSql(`UPDATE pipelines SET metadata = metadata - 'repoPath' WHERE id = '${PIPE_PAUSED}'`);
+    rmSync(repo, { recursive: true, force: true });
+  }
   await step('PATCH /pipelines/:id/settings out of range', 'PATCH', `${P}/${PIPE_PAUSED}/settings`, { maxParallelItems: 33 });
   await step('PATCH /pipelines/:id/settings not an integer', 'PATCH', `${P}/${PIPE_PAUSED}/settings`, { maxParallelItems: 1.5 });
   await bob('PATCH /pipelines/:id/settings admin\'s', 'PATCH', `${P}/${PIPE_PAUSED}/settings`, { maxParallelItems: 2 });
