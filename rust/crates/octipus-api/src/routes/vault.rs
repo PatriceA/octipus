@@ -434,6 +434,7 @@ async fn stored(
 /// origin)` for a personal caller: the Login bundle's JSON when the row of
 /// that name (workspace first) is a Login bound to exactly `origin` and its
 /// allowed tools and agents admit the caller. Read as [`get_by_name`] reads.
+#[allow(clippy::too_many_arguments)] // Node's caller fields, flattened
 pub(crate) async fn get_login_authorized(
     db: &PgPool,
     keys: &VaultKeys,

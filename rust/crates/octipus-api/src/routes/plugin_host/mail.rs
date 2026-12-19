@@ -656,33 +656,7 @@ async fn list_mail(
         {
             return Ok(Err(bad("The inbox lists by page only (limit, cursor)")));
         }
-        let limit = usize::try_from(limit).unwrap_or(25);
-        let page = inbox(
-            state,
-            a,
-            "",
-            crate::routes::email::InboxOp::List {
-                limit,
-                page_token: text(q, "cursor").filter(|c| !c.is_empty()),
-            },
-        )
-        .await?;
-        note_read(a, INBOX_LEVEL).await?;
-        let messages: Vec<Value> = page
-            .get("items")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|m| {
-                json!({
-                    "id": m["id"], "source": "inbox", "provider": page["provider"], "from": m["from"],
-                    "subject": m["subject"], "preview": m["snippet"], "date": m["receivedAt"],
-                    "unread": m["unread"], "protectionLevel": INBOX_LEVEL,
-                })
-            })
-            .collect();
-        let next = page.get("nextPageToken").cloned().unwrap_or(Value::Null);
-        return Ok(Ok(json!({"messages": messages, "next": next})));
+        return list_inbox(state, a, q, limit).await;
     }
     if let Some(r) = mail_module_refusal(native, g, "read").await? {
         return Ok(Err(r));
@@ -733,6 +707,37 @@ async fn list_mail(
         _ => Value::Null,
     };
     let messages: Vec<Value> = rows.into_iter().map(summary_of).collect();
+    Ok(Ok(json!({"messages": messages, "next": next})))
+}
+
+/// `listMail` on the connected inbox: one provider page, newest first.
+async fn list_inbox(state: &Arc<AppState>, a: &Authorized, q: &Obj, limit: i64) -> Outcome<Value> {
+    let limit = usize::try_from(limit).unwrap_or(25);
+    let page = inbox(
+        state,
+        a,
+        "",
+        crate::routes::email::InboxOp::List {
+            limit,
+            page_token: text(q, "cursor").filter(|c| !c.is_empty()),
+        },
+    )
+    .await?;
+    note_read(a, INBOX_LEVEL).await?;
+    let messages: Vec<Value> = page
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            json!({
+                "id": m["id"], "source": "inbox", "provider": page["provider"], "from": m["from"],
+                "subject": m["subject"], "preview": m["snippet"], "date": m["receivedAt"],
+                "unread": m["unread"], "protectionLevel": INBOX_LEVEL,
+            })
+        })
+        .collect();
+    let next = page.get("nextPageToken").cloned().unwrap_or(Value::Null);
     Ok(Ok(json!({"messages": messages, "next": next})))
 }
 
