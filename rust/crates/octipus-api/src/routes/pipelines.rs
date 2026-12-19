@@ -837,6 +837,11 @@ pub(crate) async fn resume_stored(state: &AppState, id: &str) -> Result<String, 
 }
 
 /// `GET /api/pipelines/{id}`: the run, its graph, its plan and the cost line.
+///
+/// Known issue #10 (accepted deviation): Node answers a malformed or unknown
+/// id with 200 `{error}` and, before its own id check, leaked the failed SQL.
+/// Here a non-UUID id is 400 and a run the caller cannot see is 404; a
+/// database error stays the generic 500 (`Failure::Internal`).
 pub(crate) async fn get_one(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -845,9 +850,15 @@ pub(crate) async fn get_one(
     done(
         async {
             let w = who(&p)?;
+            if !is_uuid(&id) {
+                return refused(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid pipeline id: expected a full UUID",
+                );
+            }
             let sp = Sp::new(&state).await?;
             let Some(pipeline) = find(sp.db, &w, &id).await? else {
-                return error("Pipeline not found");
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
             };
             let nodes: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT {} FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",

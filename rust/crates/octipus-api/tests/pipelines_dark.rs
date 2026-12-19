@@ -150,11 +150,14 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
     );
     assert_eq!(work_plan_revision(&pool).await, 1);
 
-    // Bob does not see Alice's run.
+    // Bob does not see Alice's run (404 since known issue #10).
     let (st, body) = call(&app, "GET", &p, "bob", None).await;
     assert_eq!(
         (st, body),
-        (StatusCode::OK, json!({ "error": "Pipeline not found" }))
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Pipeline not found" })
+        )
     );
 
     // Lane override: normalized touches, recorded in the run log.
@@ -578,6 +581,74 @@ async fn checkpoint_and_resume_refusals_preserve_state() {
         body["checkpoint"]["state"],
         json!({"previousOutput": "", "visits": {"n1": 1}})
     );
+    pool.close().await;
+    drop(pg);
+}
+
+/// Known issue #10: a malformed id is 400, an unknown one 404, and neither
+/// that nor a failing query ever puts SQL text in the body.
+#[tokio::test]
+async fn pipeline_lookup_rejects_malformed_ids_and_never_leaks_sql() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let no_sql = |body: &Value| {
+        let text = body.to_string().to_lowercase();
+        for leak in ["select", "failed query", "pipelines\"", "params:", "$1"] {
+            assert!(!text.contains(leak), "SQL leaked ({leak}): {body}");
+        }
+    };
+    for id in [
+        "e975a9be",
+        "not-a-uuid",
+        "cccccccc-0000-4000-8000-00000000000z",
+        "%20",
+    ] {
+        let (st, body) = call(&app, "GET", &format!("/api/pipelines/{id}"), "alice", None).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{id}: {body}");
+        assert_eq!(
+            body,
+            json!({"error": "Invalid pipeline id: expected a full UUID"})
+        );
+        no_sql(&body);
+    }
+    let unknown = "cccccccc-0000-4000-8000-0000000000ff";
+    let (st, body) = call(
+        &app,
+        "GET",
+        &format!("/api/pipelines/{unknown}"),
+        "alice",
+        None,
+    )
+    .await;
+    assert_eq!(
+        (st, &body),
+        (
+            StatusCode::NOT_FOUND,
+            &json!({"error": "Pipeline not found"})
+        )
+    );
+    // Forced database error: the table is gone, the query fails.
+    sqlx::query("ALTER TABLE pipelines RENAME TO pipelines_gone")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (st, body) = call(
+        &app,
+        "GET",
+        &format!("/api/pipelines/{PAUSED}"),
+        "alice",
+        None,
+    )
+    .await;
+    assert_eq!(
+        (st, &body),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &json!({"error": "Internal server error"})
+        )
+    );
+    no_sql(&body);
     pool.close().await;
     drop(pg);
 }
