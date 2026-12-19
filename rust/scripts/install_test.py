@@ -114,6 +114,45 @@ class InstallTests(unittest.TestCase):
         self.assert_code(result, 1)
         self.assertIn("cannot inspect", result.stderr)
 
+    def check_boot_snapshot(self, before, after):
+        baseline = self.root / "before.txt"
+        booted = self.root / "after boot.txt"
+        baseline.write_text(before)
+        booted.write_text(after)
+        return self.helper(
+            "check_boot_snapshot " + shlex.quote(str(baseline))
+            + " " + shlex.quote(str(booted))
+        )
+
+    def test_boot_snapshot_allows_runtime_writes_with_same_table_names(self):
+        result = self.check_boot_snapshot(
+            "public.capabilities 42 old\npublic.kv_queue 9 old\n",
+            "public.kv_queue 10 scheduled\npublic.capabilities 42 refreshed\n",
+        )
+        self.assert_code(result, 0)
+
+    def test_boot_snapshot_rejects_row_count_decrease(self):
+        result = self.check_boot_snapshot(
+            "public.notes 1 old\npublic.kv_queue 0 empty\n",
+            "public.notes 0 empty\npublic.kv_queue 1 seeded\n",
+        )
+        self.assert_code(result, 1)
+        self.assertIn("public.notes row count decreased from 1 to 0", result.stderr)
+
+    def test_boot_snapshot_rejects_replaced_table_at_same_cardinality(self):
+        result = self.check_boot_snapshot(
+            "public.notes 1 old\npublic.kv_queue 0 empty\n",
+            "public.kv_queue 1 seeded\npublic.replacement 1 new\n",
+        )
+        self.assert_code(result, 1)
+        self.assertIn("missing table public.notes", result.stderr)
+        self.assertIn("unexpected table public.replacement", result.stderr)
+
+    def test_boot_snapshot_rejects_empty_baseline(self):
+        result = self.check_boot_snapshot("", "public.notes 1 new\n")
+        self.assert_code(result, 1)
+        self.assertIn("empty baseline snapshot", result.stderr)
+
     def test_missing_cached_image_fails_before_start(self):
         self.executable("docker", 'printf "%s\\n" "$*" >> "$CALLS"\n[ "$1" != image ] || exit 1\n')
         result = self.helper("build_image", OCTIPUS_SKIP_BUILD="1")

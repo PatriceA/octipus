@@ -133,12 +133,9 @@ start_rust() {
 start_rust
 dc stop octipus >/dev/null 2>&1
 snapshot >"$work/booted.txt"
-# "<table> <count> <md5>" per line; print every table whose count dropped.
-lost=$(awk 'NR == FNR { n[$1] = $2; next } ($1 in n) && $2 < n[$1] { print $1, n[$1], "->", $2 }' \
-  "$work/before.txt" "$work/booted.txt")
-[[ -z "$lost" ]] || fail "boot removed rows: $lost"
-[[ $(wc -l <"$work/booted.txt") == $(wc -l <"$work/before.txt") ]] || fail "boot changed the table set"
-log "ok: boot kept every row of all $(wc -l <"$work/booted.txt") tables"
+check_boot_snapshot "$work/before.txt" "$work/booted.txt" \
+  || fail "boot changed the table set or reduced a table's row count (details above)"
+log "ok: boot preserved the table set and row counts did not decrease ($(wc -l <"$work/booted.txt") tables)"
 
 # ---- 4. Node's data served natively, with Node's session token ----
 start_rust

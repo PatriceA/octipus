@@ -74,7 +74,9 @@ log "ok: import refused while Node runs"
 log "octipus stop"
 "$bin" stop
 kill -0 "$node_pid" 2>/dev/null && fail "Node backend still running after octipus stop"
-pgrep -f "$ref/src/index.ts" >/dev/null && fail "a Node backend process survived octipus stop"
+# The differential control can run the same reference entry point concurrently.
+pgrep -g "$node_pid" -f "$ref/src/index.ts" >/dev/null \
+  && fail "a Node backend process survived octipus stop"
 log "ok: Node backend and its children stopped"
 
 log "octipus migrate (PGlite import)"
