@@ -71,6 +71,14 @@ async fn fake_telegram() -> (String, Calls, tokio::task::JoinHandle<()>) {
         Path((_bot, method)): Path<(String, String)>,
         Json(body): Json<Value>,
     ) -> Json<Value> {
+        let mut body = body;
+        // A prompt must be answerable the moment it shows (KI #68).
+        if body["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Approval Required"))
+        {
+            body["recordedAtSend"] = json!(super::approvals::any_posted());
+        }
         calls.lock().unwrap().push((method.clone(), body.clone()));
         if body["chat_id"] == 77 {
             return Json(
@@ -1243,16 +1251,6 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
             panic!("{needle:?} was not sent: {:?}", texts(&sent));
         }
     };
-    // The prompt is sent before it is recorded; a reply needs the record.
-    let wait_posted = || async {
-        for _ in 0..200 {
-            if super::approvals::any_posted() {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        panic!("the approval prompt was never recorded");
-    };
     let reply = |text: &'static str| {
         super::inbound::route(
             Arc::clone(&rig.state),
@@ -1270,11 +1268,19 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     // Posted with its details in the user's own chat; "yes" approves it.
     let first = ask("Ship it?");
     wait_for("Ship it?").await;
-    wait_posted().await;
     assert!(
         texts(&rig.sent)
             .iter()
             .any(|t| t.contains("Approval Required") && t.contains("Deploy the release"))
+    );
+    // Recorded before it reached the platform, so the reply below, sent at
+    // once, cannot land between the send and the record (KI #68).
+    assert!(
+        rig.sent.lock().unwrap().iter().any(|(_, b)| b["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Ship it?"))
+            && b["recordedAtSend"] == true),
+        "the prompt was sent before it was recorded"
     );
     reply("yes").await;
     let answer = first.await.unwrap();

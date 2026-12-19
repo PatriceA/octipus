@@ -128,6 +128,47 @@ fn record(user: &str, entry: Posted, live: &HashSet<String>) {
     prune(&mut book, live, now_ms());
 }
 
+/// Undo `record` for a prompt that did not go out.
+fn forget(user: &str, entry: &Posted) {
+    let key = chat_key(
+        user,
+        &entry.channel_type,
+        &entry.channel_id,
+        entry.thread.as_deref(),
+    );
+    let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(list) = book.get_mut(&key) {
+        list.retain(|p| p.request_id != entry.request_id);
+        if list.is_empty() {
+            book.remove(&key);
+        }
+    }
+}
+
+/// Record `entry`, then `post` it; forget it when nothing went out. Node
+/// records right after the send in the same tick; here a reply is handled
+/// on another task, so the record must exist before the prompt can be seen,
+/// or a reply typed at once finds no prompt and the approval times out.
+async fn post_recorded(
+    db: &PgPool,
+    user: &str,
+    entry: Posted,
+    post: impl Future<Output = Result<bool, String>>,
+) -> Result<(), String> {
+    let live = live(db).await.map_err(|e| e.to_string())?;
+    if !live.contains(&entry.request_id) {
+        return Ok(()); // answered in the web app meanwhile
+    }
+    record(user, entry.clone(), &live);
+    match post.await {
+        Ok(true) => Ok(()),
+        other => {
+            forget(user, &entry);
+            other.map(|_| ())
+        }
+    }
+}
+
 fn details(d: &Value) -> String {
     let mut lines = vec!["⏳ **Approval Required**".to_owned()];
     if let Some(s) = d["summary"].as_str().filter(|s| !s.is_empty()) {
@@ -229,7 +270,6 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
     let Some(chat) = chat.filter(|c| !c.is_empty() && EXTERNAL.contains(&kind.as_str())) else {
         return Ok(());
     };
-    let is_live = || async { live(db).await.is_ok_and(|l| l.contains(request)) };
     if let Some(group) = group {
         if !group_active(db, &group, &kind, &chat).await.map_err(e)? {
             tracing::info!(
@@ -239,41 +279,36 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
             );
             return Ok(());
         }
-        if post_without_details(db, user, &kind, &chat, thread.as_deref()).await? && is_live().await
-        {
+        let entry = Posted {
+            request_id: request.to_owned(),
+            channel_type: kind.clone(),
+            channel_id: chat.clone(),
+            thread: thread.clone(),
+            shared: true,
+            options: None,
+            gate,
+            closed_at: None,
+        };
+        let post = post_without_details(db, user, &kind, &chat, thread.as_deref());
+        return post_recorded(db, user, entry, post).await;
+    }
+    match delivery::allowed(db, user, &kind, &chat).await.map_err(e)? {
+        Ok(_) => post_details(db, user, &kind, &chat, data, gate).await?,
+        // A shared chat the user is talking in right now: everyone there
+        // reads it, so the prompt goes without its details.
+        Err(_) if attended(session) => {
             let entry = Posted {
                 request_id: request.to_owned(),
                 channel_type: kind.clone(),
                 channel_id: chat.clone(),
-                thread,
+                thread: None,
                 shared: true,
                 options: None,
                 gate,
                 closed_at: None,
             };
-            record(user, entry, &live(db).await.map_err(e)?);
-        }
-        return Ok(());
-    }
-    match delivery::allowed(db, user, &kind, &chat).await.map_err(e)? {
-        Ok(_) if is_live().await => post_details(db, user, &kind, &chat, data, gate).await?,
-        Ok(_) => {} // answered in the web app meanwhile
-        // A shared chat the user is talking in right now: everyone there
-        // reads it, so the prompt goes without its details.
-        Err(_) if attended(session) => {
-            if post_without_details(db, user, &kind, &chat, None).await? && is_live().await {
-                let entry = Posted {
-                    request_id: request.to_owned(),
-                    channel_type: kind.clone(),
-                    channel_id: chat.clone(),
-                    thread: None,
-                    shared: true,
-                    options: None,
-                    gate,
-                    closed_at: None,
-                };
-                record(user, entry, &live(db).await.map_err(e)?);
-            }
+            let post = post_without_details(db, user, &kind, &chat, None);
+            post_recorded(db, user, entry, post).await?;
         }
         Err((reason, _)) => {
             tracing::info!(
@@ -301,19 +336,6 @@ async fn post_details(
     let msg = Outbound::text(format!("{}\n\n{}", details(data), reply_how(data)));
     let meta = json!({ "requestId": request, "kind": if gate { "gate" } else { "question" },
         "options": data.get("options") });
-    let (sent, queued) =
-        delivery::deliver_durably(db, user, kind, chat, &msg, "approval", true, &meta).await;
-    if let Err((reason, error)) = sent {
-        let queued = queued.is_some();
-        tracing::warn!(
-            kind,
-            ?reason,
-            error,
-            queued,
-            "Approval could not be posted in chat"
-        );
-        return Ok(());
-    }
     let entry = Posted {
         request_id: request.to_owned(),
         channel_type: kind.to_owned(),
@@ -324,8 +346,24 @@ async fn post_details(
         gate,
         closed_at: None,
     };
-    record(user, entry, &live(db).await.map_err(|e| e.to_string())?);
-    Ok(())
+    // Queued on failure: recorded by `on_sent` once a retry gets it out.
+    let post = async {
+        let (sent, queued) =
+            delivery::deliver_durably(db, user, kind, chat, &msg, "approval", true, &meta).await;
+        if let Err((reason, error)) = sent {
+            let queued = queued.is_some();
+            tracing::warn!(
+                kind,
+                ?reason,
+                error,
+                queued,
+                "Approval could not be posted in chat"
+            );
+            return Ok(false);
+        }
+        Ok(true)
+    };
+    post_recorded(db, user, entry, post).await
 }
 
 /// `findGroupChannel` + `isGroupChannelActive`: the session's channel is
@@ -373,16 +411,34 @@ async fn forward_to_owner_chats(
     );
     let meta = json!({ "requestId": request, "kind": if gate { "gate" } else { "question" },
         "options": data.get("options"), "ownerChats": true });
+    // Each platform's entry is recorded before its first send (see
+    // `post_recorded`) and forgotten when no send to it went out.
+    let mut tried: Vec<Posted> = Vec::new();
     let mut platforms = Vec::new();
     for (kind, chat) in targets {
         if !EXTERNAL.contains(&kind.as_str()) {
             continue;
         }
-        if !live(db).await.map_err(e)?.contains(request) {
-            return Ok(()); // answered in the web app meanwhile
+        let live = live(db).await.map_err(e)?;
+        if !live.contains(request) {
+            break; // answered in the web app meanwhile
         }
         if !matches!(delivery::allowed(db, user, &kind, &chat).await, Ok(Ok(_))) {
             continue;
+        }
+        if !tried.iter().any(|p| p.channel_type == kind) {
+            let entry = Posted {
+                request_id: request.to_owned(),
+                channel_type: kind.clone(),
+                channel_id: OWNER_CHATS.into(),
+                thread: None,
+                shared: false,
+                options: options_of(data),
+                gate,
+                closed_at: None,
+            };
+            record(user, entry.clone(), &live);
+            tried.push(entry);
         }
         let msg = Outbound::text(content.clone());
         let (sent, queued) =
@@ -400,19 +456,11 @@ async fn forward_to_owner_chats(
             }
         }
     }
-    let live = live(db).await.map_err(e)?;
-    for kind in platforms {
-        let entry = Posted {
-            request_id: request.to_owned(),
-            channel_type: kind,
-            channel_id: OWNER_CHATS.into(),
-            thread: None,
-            shared: false,
-            options: options_of(data),
-            gate,
-            closed_at: None,
-        };
-        record(user, entry, &live);
+    for entry in tried
+        .iter()
+        .filter(|p| !platforms.contains(&p.channel_type))
+    {
+        forget(user, entry);
     }
     Ok(())
 }
@@ -672,8 +720,8 @@ async fn confirm(kind: &str, chat: &str, msg: &Outbound) {
     }
 }
 
-/// Test seam: whether any prompt is recorded yet. The send lands before its
-/// record, so a test that answers right after seeing the text waits on this.
+/// Test seam: whether any prompt is recorded. The record precedes the send,
+/// so a fake platform sees it set when the prompt reaches it.
 #[cfg(test)]
 pub(crate) fn any_posted() -> bool {
     POSTED
