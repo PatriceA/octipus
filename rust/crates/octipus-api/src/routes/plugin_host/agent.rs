@@ -274,12 +274,11 @@ async fn start(state: &Arc<AppState>, a: &Authorized, b: &Obj) -> Outcome<(Strin
             ),
         )));
     }
-    if let Some(message) = super::check_spend_for_role(
+    if let Some(message) = super::check_spend(
         &a.db,
         &g.user_id,
         Some(a.principal.workspace_id()),
-        None,
-        Some(&role),
+        g.session_id.as_deref(),
     )
     .await?
     {
