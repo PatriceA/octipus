@@ -15,7 +15,7 @@ use rmcp::model::{CallToolResult, JsonObject};
 use serde_json::{Map, Value, json};
 
 use crate::client::{ClientError, OctiClient, js_string, pick, truthy};
-use crate::tools::{error, json_text, pretty, retry_key, retry_notice, text, undefined_text};
+use crate::tools::{error, json_text, pretty, retry_key, retry_notice, text};
 
 type Res = Result<Value, ClientError>;
 /// A backend tool's result; `None` is JavaScript's `undefined` (no `result`).
@@ -100,6 +100,22 @@ fn base(value: Option<Value>, key: &str) -> Res {
     }
 }
 
+/// Node's `'response' in result ? result.response : <receipt>`: an agent
+/// still processing answers with an acceptance receipt, and `in` on a
+/// primitive throws (caught as a failed message).
+fn agent_reply(r: &Value, agent: &str) -> CallToolResult {
+    match r {
+        Value::Object(o) if o.contains_key("response") => text(js_string(o.get("response"))),
+        Value::Object(_) | Value::Array(_) => text(format!(
+            "Message accepted for agent {agent} (processing). Use octipus_get_agent_events with agent_id \"{agent}\" to inspect its progress and outcome."
+        )),
+        other => error(format!(
+            "Failed to message agent: Cannot use 'in' operator to search for 'response' in {}",
+            js_string(Some(other))
+        )),
+    }
+}
+
 /// A response read for property `key` (see [`base`]).
 fn read(result: Res, key: &str) -> Res {
     result.and_then(|v| base(Some(v), key))
@@ -167,19 +183,17 @@ pub async fn call(client: &OctiClient, name: &str, args: &JsonObject) -> Option<
             }
         }
         "octipus_send_agent_message" => {
+            let agent = id("agent_id");
             let body = json!({ "message": arg(args, "message") });
             match send(
                 client,
                 Method::POST,
-                &format!("/api/agents/{}/message", id("agent_id")),
+                &format!("/api/agents/{agent}/message"),
                 Some(body),
             )
             .await
-            .and_then(|r| base(Some(r), "response"))
             {
-                Ok(r) => r
-                    .get("response")
-                    .map_or_else(undefined_text, |v| text(js_string(Some(v)))),
+                Ok(r) => agent_reply(&r, &agent),
                 Err(e) => error(format!("Failed to message agent: {e}")),
             }
         }
@@ -1477,6 +1491,34 @@ mod tests {
         assert_eq!(
             with_inline_ui_lines(m),
             "▸ Interactive answer “a\rb” — open this conversation in the Octipus web app to use it.\r x [[octi-ui:11111111-1111-4111-8111-111111111111|t]]"
+        );
+    }
+
+    /// KI #60: the reply text of `octipus_send_agent_message` as the pinned
+    /// Node reference gives it (`mcp-server/src/tools/agents.ts`).
+    #[test]
+    fn send_agent_message_reply_matches_node() {
+        let txt = |r: &CallToolResult| {
+            (
+                r.is_error == Some(true),
+                r.content[0].as_text().unwrap().text.clone(),
+            )
+        };
+        assert_eq!(
+            txt(&agent_reply(&json!({ "response": "done" }), "a1")),
+            (false, "done".into())
+        );
+        let receipt = "Message accepted for agent a1 (processing). Use octipus_get_agent_events with agent_id \"a1\" to inspect its progress and outcome.";
+        for accepted in [json!({ "status": "processing" }), json!([])] {
+            assert_eq!(txt(&agent_reply(&accepted, "a1")), (false, receipt.into()));
+        }
+        assert_eq!(
+            txt(&agent_reply(&Value::Null, "a1")),
+            (
+                true,
+                "Failed to message agent: Cannot use 'in' operator to search for 'response' in null"
+                    .into()
+            )
         );
     }
 

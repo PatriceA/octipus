@@ -366,6 +366,43 @@ for g in false true; do
 	fi
 done
 
+# A killed test that owned a Node/PublicNet-style fixture (KI #63): resources
+# created with global docker options before the subcommand, a container
+# bind-mounting the run's TMPDIR (a Node work dir), a network and a volume, a
+# grandchild in its own process group (the Node peer), then the test process
+# SIGKILLed (nextest's terminate-after): no Drop, no reaper. The run's
+# cleanup still removes all of it, which needs the shim to have labelled them.
+cat >"$d/killed.sh" <<EOF
+set -e
+n=gate-test-flags-\$OCTIPUS_GATE_RUN
+mkdir "\$TMPDIR/work"
+docker --log-level=error create $LABELS -v "\$TMPDIR/work:/work" --name "\$n" $IMAGE >/dev/null
+docker --log-level error network create $LABELS "\$n" >/dev/null
+docker -D volume create $LABELS "\$n" >/dev/null 2>&1
+python3 -c 'import os,time; os.setpgid(0,0); time.sleep(600)' &
+echo \$! >"$d/pk"
+echo "\$TMPDIR" >"$d/pk-tmp"
+kill -KILL \$\$
+EOF
+id=$(start bash "$d/killed.sh")
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null
+check "killed fixture keeps exit 137" test $? -eq 137
+check "killed fixture cleanup ok" test "$(field "$id" cleanup)" = ok
+for kind in container network volume; do
+	check "killed fixture $kind (global options) removed" bash -c "! docker $kind inspect gate-test-flags-$id >/dev/null 2>&1"
+done
+check "killed fixture process group killed" bash -c "! kill -0 $(cat "$d/pk") 2>/dev/null"
+check "killed fixture mounted work dir removed" bash -c "! test -e \"\$(cat '$d/pk-tmp')\""
+# An unlabelled leftover (shim regression) is this test's own: remove it by name.
+docker rm -f -v "gate-test-flags-$id" >/dev/null 2>&1
+docker network rm "gate-test-flags-$id" >/dev/null 2>&1
+docker volume rm -f "gate-test-flags-$id" >/dev/null 2>&1
+
+# The shim passes global options through for any other subcommand.
+id=$(start docker --log-level error version --format '{{.Client.Version}}')
+"$GATE" wait "$id" "$WAIT_SECS" >/dev/null
+check "global options pass through" test $? -eq 0
+
 # Argument boundaries survive the NUL-delimited command record.
 id=$(start printf '%s\n' 'with spaces' '' $'two\nlines' '$(false)')
 "$GATE" wait "$id" "$WAIT_SECS" >/dev/null

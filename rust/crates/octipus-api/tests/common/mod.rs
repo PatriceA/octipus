@@ -129,6 +129,8 @@ pub struct Node {
     pub port: u16,
     pub log: PathBuf,
     _work: tempfile::TempDir,
+    /// Kills the group and removes `_work` if the test dies without `Drop`.
+    reaper: Option<Reaper>,
 }
 
 impl Node {
@@ -214,11 +216,14 @@ impl Node {
             cmd.env("OCTIPUS_BACKGROUND_WORKERS", v);
         }
         cmd.envs(extra.iter().copied());
+        let child = cmd.spawn().unwrap();
+        let reaper = Some(Reaper::arm_process_group(child.id(), work.path()));
         let mut node = Self {
-            child: cmd.spawn().unwrap(),
+            child,
             port,
             log,
             _work: work,
+            reaper,
         };
         let deadline = Instant::now() + Duration::from_mins(3);
         // Probe only once Node says it listens: until then the port may
@@ -275,6 +280,9 @@ impl Drop for Node {
         }
         let _ = Command::new("kill").args(["-KILL", "--", &group]).output();
         let _ = self.child.wait();
+        if let Some(reaper) = self.reaper.take() {
+            reaper.disarm();
+        }
     }
 }
 
@@ -284,6 +292,7 @@ impl Drop for Node {
 pub struct PublicNet {
     pub name: String,
     pub gateway: std::net::IpAddr,
+    reaper: Option<Reaper>,
 }
 
 impl PublicNet {
@@ -299,6 +308,7 @@ impl PublicNet {
                 std::process::id()
             );
             let gateway = format!("11.222.{octet}.1");
+            let reaper = Reaper::arm_network(&name);
             let mut create = Command::new("docker");
             create.args(["network", "create", "--label", "octipus-rust-test=1"]);
             if let Ok(lane) = std::env::var("OCTIPUS_LANE_ID") {
@@ -314,8 +324,10 @@ impl PublicNet {
                 return Self {
                     name,
                     gateway: gateway.parse().unwrap(),
+                    reaper: Some(reaper),
                 };
             }
+            reaper.disarm();
             assert!(err.contains("overlaps"), "docker network create: {err}");
         }
         panic!("no free 11.222.x.0/24 for a test network");
@@ -324,8 +336,17 @@ impl PublicNet {
 
 impl Drop for PublicNet {
     fn drop(&mut self) {
-        let _ = Command::new("docker")
+        let removed = Command::new("docker")
             .args(["network", "rm", &self.name])
-            .output();
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if let Some(reaper) = self.reaper.take() {
+            // Failed removal: the reaper retries it, as for a container.
+            if removed {
+                reaper.disarm();
+            } else {
+                let _ = reaper.fire();
+            }
+        }
     }
 }
