@@ -442,6 +442,7 @@ pub(crate) async fn get_login_authorized(
     name: &str,
     origin: &str,
     tool_id: &str,
+    agent_id: Option<&str>,
 ) -> Result<Option<String>, Failure> {
     if owner == "system" {
         return Ok(None);
@@ -456,7 +457,7 @@ pub(crate) async fn get_login_authorized(
         workspace_id,
     )
     .await?;
-    // No agent on this path: a row limited to agents admits none.
+    // A row limited to agents admits only a named agent among them.
     let row = row.filter(|r| {
         r.credential_type == "login"
             && r.login_origin.as_deref() == Some(origin)
@@ -464,7 +465,9 @@ pub(crate) async fn get_login_authorized(
                 .0
                 .as_ref()
                 .is_none_or(|l| l.is_empty() || l.iter().any(|t| t == tool_id))
-            && r.allowed.1.as_ref().is_none_or(Vec::is_empty)
+            && r.allowed.1.as_ref().is_none_or(|l| {
+                l.is_empty() || agent_id.is_some_and(|a| l.iter().any(|x| x == a))
+            })
     });
     read_entry_of(db, keys, owner, row, true).await
 }

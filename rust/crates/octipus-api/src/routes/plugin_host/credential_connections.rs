@@ -1153,6 +1153,7 @@ impl Secrets for Native {
                 &p.credential,
                 origin,
                 c.tool,
+                None,
             )
             .await
             .map_err(|e| e.to_string())

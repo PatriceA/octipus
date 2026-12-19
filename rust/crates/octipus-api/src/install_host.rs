@@ -11,7 +11,6 @@
 //! Not ported here (each fails closed, never open):
 //! - sponsored image budgets: spaces with an applicable budget need native
 //!   sponsor spend accounting;
-//! - saved browser Logins (`getLoginAuthorized`): a Login use is refused;
 //! - the document processor (`extractText`): text files are read as they
 //!   are, any other format is refused.
 
@@ -650,15 +649,29 @@ impl BrowserHost for InstallHost {
     }
     async fn login(
         &self,
-        _ctx: &ToolContext,
+        ctx: &ToolContext,
         name: &str,
-        _origin: &str,
+        origin: &str,
     ) -> Result<Option<SavedLogin>, String> {
-        // ponytail: saved Logins stay Node's (vault Login writes are Node's
-        // too); port `getLoginAuthorized` with them.
-        Err(format!(
-            "The saved Login \"{name}\" cannot be used on this backend yet."
-        ))
+        // `getLoginAuthorized({...context, toolId: 'browser', agentId}, name, origin)`:
+        // never in a space, only a Login bound to exactly this origin.
+        if ctx.in_space {
+            return Ok(None);
+        }
+        let keys = self.keys.as_ref().ok_or("The vault is not available")?;
+        let value = crate::routes::vault::get_login_authorized(
+            &self.db,
+            keys,
+            &ctx.user_id,
+            ctx.workspace_id.as_deref(),
+            name,
+            origin,
+            "browser",
+            Some(&ctx.agent_id).filter(|a| !a.is_empty()).map(String::as_str),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(value.and_then(|v| saved_login(&v, origin)))
     }
     async fn decision_model_bound(&self) -> bool {
         self.decision_bound().await
@@ -671,9 +684,33 @@ impl BrowserHost for InstallHost {
     }
 }
 
+/// `parseLoginRecord`, kept only when bound to `origin`.
+fn saved_login(value: &str, origin: &str) -> Option<SavedLogin> {
+    let v: Value = serde_json::from_str(value).ok()?;
+    let field = |k: &str| v.get(k).and_then(Value::as_str);
+    (field("origin") == Some(origin)).then_some(())?;
+    Some(SavedLogin {
+        username: field("username")?.to_owned(),
+        password: field("password")?.to_owned(),
+    })
+}
+
+#[cfg(test)]
+#[path = "install_host_login_tests.rs"]
+mod login_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_login_is_kept_only_for_its_own_origin() {
+        let v = r#"{"version":1,"origin":"https://a.example","username":"u","password":"p"}"#;
+        let l = saved_login(v, "https://a.example").unwrap();
+        assert_eq!((l.username.as_str(), l.password.as_str()), ("u", "p"));
+        assert!(saved_login(v, "https://b.example").is_none());
+        assert!(saved_login("not json", "https://a.example").is_none());
+    }
 
     #[test]
     fn refusal_names_the_level_like_node() {
