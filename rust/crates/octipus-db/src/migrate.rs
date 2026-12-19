@@ -500,6 +500,28 @@ mod tests {
     }
 
     #[test]
+    fn appended_sql_preserves_the_node_journal_watermark_and_file_bytes() {
+        let legacy = "SELECT 1;\r\n";
+        let next = "SELECT 2;\n";
+        let dir = write_dir(
+            r#"{"version":"7","dialect":"postgresql","entries":[
+                {"idx":213,"version":"7","when":100,"tag":"0213_legacy","breakpoints":true},
+                {"idx":214,"version":"7","when":101,"tag":"0214_rust","breakpoints":true}]}"#,
+            &[("0213_legacy.sql", legacy), ("0214_rust.sql", next)],
+        );
+        let migrations = read_migrations(dir.path()).unwrap();
+
+        assert_eq!(migrations[0].sql.as_bytes(), legacy.as_bytes());
+        assert_eq!(migrations[1].sql.as_bytes(), next.as_bytes());
+        assert_eq!(
+            tags(pending(&migrations, Some(99))),
+            ["0213_legacy", "0214_rust"]
+        );
+        assert_eq!(tags(pending(&migrations, Some(100))), ["0214_rust"]);
+        assert!(pending(&migrations, Some(101)).next().is_none());
+    }
+
+    #[test]
     fn journal_and_file_mismatches_are_errors() {
         let journal = r#"{"entries":[{"when":1,"tag":"0000_a"},{"when":2,"tag":"0001_missing"}]}"#;
         let dir = write_dir(journal, &[("0000_a.sql", "A")]);

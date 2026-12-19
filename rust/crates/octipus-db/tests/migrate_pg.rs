@@ -178,18 +178,18 @@ async fn postgres18_layout_and_not_null_contract() {
     drop(pg);
 }
 
-/// A copy of the migrations (under `<tmp>/src/db/migrations`, the path
+/// A copy of the Node reference migrations (under `<tmp>/src/db/migrations`, the path
 /// Node reads from its cwd) holding the first `n` journal entries, with
 /// `edit` applied to each file's SQL.
 fn migrations_copy(n: usize, edit: impl Fn(usize, &str) -> String) -> tempfile::TempDir {
-    let migrations = read_migrations(&migrations_dir()).unwrap();
+    let node_dir = common::node_reference().join("src/db/migrations");
+    let migrations = read_migrations(&node_dir).unwrap();
     let work = tempfile::tempdir().unwrap();
     let dir = work.path().join("src/db/migrations");
     fs::create_dir_all(dir.join("meta")).unwrap();
-    let mut journal: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(migrations_dir().join("meta/_journal.json")).unwrap(),
-    )
-    .unwrap();
+    let mut journal: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(node_dir.join("meta/_journal.json")).unwrap())
+            .unwrap();
     journal["entries"].as_array_mut().unwrap().truncate(n);
     fs::write(dir.join("meta/_journal.json"), journal.to_string()).unwrap();
     for (i, m) in migrations[..n].iter().enumerate() {
@@ -338,21 +338,61 @@ async fn fresh_database_migrated_by_rust_equals_the_contract_dump() {
 }
 
 #[tokio::test]
-async fn database_migrated_by_node_is_not_migrated_again() {
+async fn database_migrated_by_node_applies_only_rust_owned_migrations() {
     let pg = Pg::start();
-    pg.node_migrate(&common::node_reference());
-    let migrations = read_migrations(&migrations_dir()).unwrap();
+    let reference = common::node_reference();
+    pg.node_migrate(&reference);
+    let node_migrations = read_migrations(&reference.join("src/db/migrations")).unwrap();
+    let mut migrations = read_migrations(&migrations_dir()).unwrap();
     let mut conn = pg.conn().await;
     let before = journal_rows(&mut conn).await;
-    // Node's rows carry the same hashes Rust computes: the journal is shared.
-    assert_eq!(without_ids(before.clone()), expected_rows(&migrations));
-    let dump_before = pg.dump();
+    let (legacy, pending) = migrations.split_at(node_migrations.len());
+    assert_eq!(without_ids(before.clone()), expected_rows(&node_migrations));
+    assert_eq!(without_ids(before.clone()), expected_rows(legacy));
+    sqlx::query("INSERT INTO settings (key, value, category) VALUES ('phase7.fixture', 'preserve me', 'qa')")
+        .execute(&mut conn)
+        .await
+        .unwrap();
 
     let report = migrate(&mut conn, &migrations).await.unwrap();
-    assert!(report.applied.is_empty(), "{:?}", report.applied);
-    assert_eq!(journal_rows(&mut conn).await, before);
-    assert_eq!(pg.dump(), dump_before);
+    assert_eq!(report.previous, node_migrations.last().map(|m| m.when));
+    let pending_tags: Vec<_> = pending.iter().map(|m| m.tag.as_str()).collect();
+    assert_eq!(report.applied, pending_tags);
+    let after = journal_rows(&mut conn).await;
+    assert_eq!(&after[..before.len()], before);
+    assert_eq!(without_ids(after.clone()), expected_rows(&migrations));
     assert_contract_dump(&pg);
+
+    // Exercise a new SQL migration even while the production journal has no
+    // Rust-owned entries. Existing data must survive and be visible to its SQL.
+    let last = migrations.last().unwrap();
+    let next_number = last.tag.split_once('_').unwrap().0.parse::<u32>().unwrap() + 1;
+    let tag = format!("{next_number:04}_qa_copy_existing_setting");
+    let fixture = Migration::new(
+        &tag,
+        last.when + 1,
+        "CREATE TABLE phase7_fixture AS SELECT value FROM settings WHERE key = 'phase7.fixture';",
+    );
+    migrations.push(fixture);
+
+    let report = migrate(&mut conn, &migrations).await.unwrap();
+    assert_eq!(report.applied, [tag]);
+    let upgraded = journal_rows(&mut conn).await;
+    assert_eq!(&upgraded[..after.len()], after);
+    assert_eq!(without_ids(upgraded.clone()), expected_rows(&migrations));
+    for query in [
+        "SELECT value FROM settings WHERE key = 'phase7.fixture'",
+        "SELECT value FROM phase7_fixture",
+    ] {
+        let value: String = sqlx::query_scalar(query)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(value, "preserve me");
+    }
+    let again = migrate(&mut conn, &migrations).await.unwrap();
+    assert!(again.applied.is_empty());
+    assert_eq!(journal_rows(&mut conn).await, upgraded);
 }
 
 #[tokio::test]
