@@ -950,14 +950,20 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
         d.text.as_str()
     };
     let body = serde_json::json!({ "content": content, "addressed": true }).to_string();
-    let posted = crate::routes::rooms::post(
-        State(Arc::clone(state)),
-        axum::Extension(principal),
-        Path((ws, room.clone())),
-        axum::body::Bytes::from(body),
-    )
-    .await
-    .map_err(|f| format!("{f:?}"))?;
+    let bridged =
+        serde_json::json!({ "channelType": d.group.channel_type, "messageId": d.message.message });
+    let posted = crate::routes::rooms::BRIDGED
+        .scope(
+            bridged,
+            crate::routes::rooms::post(
+                State(Arc::clone(state)),
+                axum::Extension(principal),
+                Path((ws, room.clone())),
+                axum::body::Bytes::from(body),
+            ),
+        )
+        .await
+        .map_err(|f| format!("{f:?}"))?;
     let posted = posted.body();
     let Some(post_id) = posted.get("messageId").and_then(serde_json::Value::as_str) else {
         let why = posted
@@ -970,10 +976,9 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
         tracing::info!(%why, group_id = %d.group.id, "Bridged turn not queued");
         return Ok(None);
     }
-    // ponytail: the room's answer is polled for (1 s, up to 15 min) and
-    // relayed here; Node relays every room row as it is created
-    // (`relayRoomMessage`), web posts included — that needs a hook on room
-    // message inserts (rooms.rs / rooms_queue.rs).
+    // ponytail: the answer to this post is polled for (1 s, up to 15 min)
+    // and sent as a reply here, after the member's access is read again;
+    // every other room row reaches the thread through `relay`.
     let deadline = tokio::time::Instant::now() + BRIDGED_ANSWER_WAIT;
     while tokio::time::Instant::now() < deadline {
         let answer: Option<String> = sqlx::query_scalar(
@@ -995,7 +1000,7 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
     Ok(None)
 }
 
-fn without_mentions(text: &str) -> String {
+pub(crate) fn without_mentions(text: &str) -> String {
     text.replace("<@", "< @")
         .replace("<!", "< !")
         .replace("<at>", "< at>")

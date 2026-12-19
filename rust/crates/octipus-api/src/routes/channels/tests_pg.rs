@@ -1000,3 +1000,94 @@ async fn cron_tick_runs_the_channel_listen_tick_through_the_adapter() {
     db.close().await;
     drop(pg);
 }
+
+/// KI #68 browser relay (`relayRoomMessage`): a member's post in the web room
+/// of a bound thread goes out through the channel's adapter, then the room's
+/// answer to it; nothing is relayed while the channels module is off.
+#[tokio::test]
+async fn browser_posts_in_a_bound_room_are_relayed_through_the_adapter() {
+    use super::group_store::{Join, join, resolve_bridged_room};
+    use crate::pipeline::auth::{Credential, Principal, User};
+
+    const SPACE: &str = "33333333-3333-4333-8333-333333333334";
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+           VALUES ('{USER}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{USER}', 'owner');
+         INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test');"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let rig = rig(&db).await;
+    let Join::Enrolled(mut group) = join(&db, "telegram", "-420044", Some("Crew"), USER)
+        .await
+        .unwrap()
+    else {
+        panic!("group was not enrolled");
+    };
+    sqlx::query("UPDATE group_channels SET workspace_id = $2::uuid WHERE id = $1::uuid")
+        .bind(&group.id)
+        .bind(SPACE)
+        .execute(&db)
+        .await
+        .unwrap();
+    group.workspace_id = Some(SPACE.into());
+    let room = resolve_bridged_room(&db, &group, super::MAIN_THREAD, Some("Web"))
+        .await
+        .unwrap();
+    registry::register(Arc::clone(&rig.channel));
+    let principal = Principal {
+        user: Some(User {
+            id: USER.into(),
+            username: "u".into(),
+            is_admin: false,
+            scopes: Vec::new(),
+            credential: Credential::Session { user_agent: None },
+            actor_user_id: None,
+        }),
+        workspace: None,
+    };
+    let posted = crate::routes::rooms::post(
+        State(Arc::clone(&rig.state)),
+        axum::Extension(principal),
+        Path((SPACE.to_owned(), room.clone())),
+        axum::body::Bytes::from(
+            json!({ "content": "from the web Bridged question", "addressed": true }).to_string(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(
+        posted.body()["messageId"].is_string(),
+        "{:?}",
+        posted.body()
+    );
+    let relayed = |sent: &[(String, Value)]| {
+        sent.iter()
+            .filter(|(method, body)| method == "sendMessage" && body["chat_id"] == -420_044)
+            .map(|(_, body)| body["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let texts = relayed(&rig.sent.lock().unwrap());
+        if texts.len() >= 2 || tokio::time::Instant::now() > deadline {
+            assert_eq!(
+                texts,
+                [
+                    "*u* (in the web room): from the web Bridged question",
+                    "Public answer"
+                ]
+            );
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
