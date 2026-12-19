@@ -465,9 +465,10 @@ pub(crate) async fn get_login_authorized(
                 .0
                 .as_ref()
                 .is_none_or(|l| l.is_empty() || l.iter().any(|t| t == tool_id))
-            && r.allowed.1.as_ref().is_none_or(|l| {
-                l.is_empty() || agent_id.is_some_and(|a| l.iter().any(|x| x == a))
-            })
+            && r.allowed
+                .1
+                .as_ref()
+                .is_none_or(|l| l.is_empty() || agent_id.is_some_and(|a| l.iter().any(|x| x == a)))
     });
     read_entry_of(db, keys, owner, row, true).await
 }

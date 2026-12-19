@@ -667,7 +667,9 @@ impl BrowserHost for InstallHost {
             name,
             origin,
             "browser",
-            Some(&ctx.agent_id).filter(|a| !a.is_empty()).map(String::as_str),
+            Some(&ctx.agent_id)
+                .filter(|a| !a.is_empty())
+                .map(String::as_str),
         )
         .await
         .map_err(|e| e.to_string())?;

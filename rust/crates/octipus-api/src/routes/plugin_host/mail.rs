@@ -1353,7 +1353,9 @@ async fn send_mail(
             },
         )
         .await?;
-        return Ok(Ok(json!({"id": null, "source": "inbox", "provider": provider})));
+        return Ok(Ok(
+            json!({"id": null, "source": "inbox", "provider": provider}),
+        ));
     }
     let refused = match mail_module_refusal(native, g, "send").await? {
         Some(r) => Some(r),

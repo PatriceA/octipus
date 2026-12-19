@@ -59,7 +59,9 @@ async fn fake_gmail(posts: Posts) -> String {
     let app = Router::new()
         .route(
             &format!("{base}/messages"),
-            get(|| async { axum::Json(json!({"messages": [{"id": "m1"}], "nextPageToken": "p2"})) }),
+            get(|| async {
+                axum::Json(json!({"messages": [{"id": "m1"}], "nextPageToken": "p2"}))
+            }),
         )
         .route(
             &format!("{base}/messages/{{id}}"),
@@ -67,17 +69,21 @@ async fn fake_gmail(posts: Posts) -> String {
         )
         .route(
             &format!("{base}/drafts"),
-            post(|State(p): State<Posts>, axum::Json(b): axum::Json<Value>| async move {
-                p.lock().unwrap().push(("draft".into(), b));
-                axum::Json(json!({"id": "d1"}))
-            }),
+            post(
+                |State(p): State<Posts>, axum::Json(b): axum::Json<Value>| async move {
+                    p.lock().unwrap().push(("draft".into(), b));
+                    axum::Json(json!({"id": "d1"}))
+                },
+            ),
         )
         .route(
             &format!("{base}/messages/send"),
-            post(|State(p): State<Posts>, axum::Json(b): axum::Json<Value>| async move {
-                p.lock().unwrap().push(("send".into(), b));
-                axum::Json(json!({"id": "s1"}))
-            }),
+            post(
+                |State(p): State<Posts>, axum::Json(b): axum::Json<Value>| async move {
+                    p.lock().unwrap().push(("send".into(), b));
+                    axum::Json(json!({"id": "s1"}))
+                },
+            ),
         )
         .with_state(posts);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -131,7 +137,9 @@ async fn connected_inbox_lists_reads_drafts_and_sends_natively() {
     let state = Arc::new(AppState::new(None, None).unwrap().with_native(native));
     let app = mount()
         .into_iter()
-        .fold(Router::new(), |r, (route, h)| r.route(axum_path(route.path), h))
+        .fold(Router::new(), |r, (route, h)| {
+            r.route(axum_path(route.path), h)
+        })
         .with_state(state);
 
     let key = EgressKey::register("host-demo");
@@ -149,17 +157,41 @@ async fn connected_inbox_lists_reads_drafts_and_sends_natively() {
         async move { send(&app, m, p, b.as_ref(), &h, "10.9.4.1").await }
     };
 
-    let (s, list, _) = call("GET", "/api/plugin-host/mail/messages?source=inbox&limit=5", None).await;
+    let (s, list, _) = call(
+        "GET",
+        "/api/plugin-host/mail/messages?source=inbox&limit=5",
+        None,
+    )
+    .await;
     assert_eq!(s, StatusCode::OK, "{list}");
     assert_eq!(list["next"], "p2", "{list}");
     let first = &list["messages"][0];
     assert_eq!(
-        (&first["id"], &first["source"], &first["provider"], &first["subject"], &first["unread"], &first["protectionLevel"]),
-        (&json!("m1"), &json!("inbox"), &json!("google"), &json!("Hi"), &json!(true), &json!(4)),
+        (
+            &first["id"],
+            &first["source"],
+            &first["provider"],
+            &first["subject"],
+            &first["unread"],
+            &first["protectionLevel"]
+        ),
+        (
+            &json!("m1"),
+            &json!("inbox"),
+            &json!("google"),
+            &json!("Hi"),
+            &json!(true),
+            &json!(4)
+        ),
         "{list}"
     );
 
-    let (s, read, _) = call("GET", "/api/plugin-host/mail/messages/m1?source=inbox", None).await;
+    let (s, read, _) = call(
+        "GET",
+        "/api/plugin-host/mail/messages/m1?source=inbox",
+        None,
+    )
+    .await;
     assert_eq!(s, StatusCode::OK, "{read}");
     assert_eq!(read["text"], "hello body", "{read}");
     assert_eq!(read["truncated"], false);
@@ -172,7 +204,10 @@ async fn connected_inbox_lists_reads_drafts_and_sends_natively() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{reply}");
-    assert_eq!((&reply["id"], &reply["source"]), (&json!("d1"), &json!("inbox")));
+    assert_eq!(
+        (&reply["id"], &reply["source"]),
+        (&json!("d1"), &json!("inbox"))
+    );
 
     let (s, fresh, _) = call(
         "POST",
@@ -190,7 +225,10 @@ async fn connected_inbox_lists_reads_drafts_and_sends_natively() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{sent}");
-    assert_eq!(sent, json!({"id": null, "source": "inbox", "provider": "google"}));
+    assert_eq!(
+        sent,
+        json!({"id": null, "source": "inbox", "provider": "google"})
+    );
 
     let posts = posts.lock().unwrap().clone();
     let raws: Vec<(String, String)> = posts
@@ -205,8 +243,23 @@ async fn connected_inbox_lists_reads_drafts_and_sends_natively() {
         })
         .collect();
     assert_eq!(raws.len(), 3, "{raws:?}");
-    assert!(raws[0].0 == "draft" && raws[0].1.contains("To: ann@example.org") && raws[0].1.contains("Thanks!"), "{raws:?}");
-    assert!(raws[1].0 == "draft" && raws[1].1.contains("To: bob@example.org") && raws[1].1.contains("Subject: Plan"), "{raws:?}");
-    assert!(raws[2].0 == "send" && raws[2].1.contains("carol@example.org") && raws[2].1.contains("Sent body"), "{raws:?}");
+    assert!(
+        raws[0].0 == "draft"
+            && raws[0].1.contains("To: ann@example.org")
+            && raws[0].1.contains("Thanks!"),
+        "{raws:?}"
+    );
+    assert!(
+        raws[1].0 == "draft"
+            && raws[1].1.contains("To: bob@example.org")
+            && raws[1].1.contains("Subject: Plan"),
+        "{raws:?}"
+    );
+    assert!(
+        raws[2].0 == "send"
+            && raws[2].1.contains("carol@example.org")
+            && raws[2].1.contains("Sent body"),
+        "{raws:?}"
+    );
     pool.close().await;
 }

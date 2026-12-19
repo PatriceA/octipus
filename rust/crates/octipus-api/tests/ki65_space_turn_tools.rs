@@ -75,21 +75,21 @@ async fn space_turn_tools_follow_the_requesters_live_membership() {
     .execute(&pool)
     .await
     .unwrap();
-    let state = Arc::new(
-        AppState::new(None, None).unwrap().with_native(Native::new(
-            pool.clone(),
-            HashMap::from([(
-                "MASTER_KEY".to_owned(),
-                "test-only-master-key-0123456789abcdef".to_owned(),
-            )]),
-        )),
-    );
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
     let no_scope = "no space scope";
 
     // An editor's read runs in the space.
     let read = run(&state, EDITOR, "tasks__list_tasks", json!({})).await;
     assert!(
-        !read.as_ref().is_err_and(|e| e.contains(no_scope) || e.contains("refused")),
+        !read
+            .as_ref()
+            .is_err_and(|e| e.contains(no_scope) || e.contains("refused")),
         "{read:?}"
     );
 

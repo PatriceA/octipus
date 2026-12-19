@@ -61,7 +61,9 @@ async fn browser_logins_resolve_for_their_origin_tool_and_agent() {
     save("other-tool", Some(vec!["browser-ext".into()]), None).await;
     save("agent-only", None, Some(vec!["agent-7".into()])).await;
     let state = AppState::new(None, None).unwrap().with_native(native);
-    let host = crate::install_host::InstallHost::load(&state).await.unwrap();
+    let host = crate::install_host::InstallHost::load(&state)
+        .await
+        .unwrap();
     let ctx = ToolContext {
         agent_id: "agent-1".into(),
         user_id: USER.into(),
@@ -70,16 +72,39 @@ async fn browser_logins_resolve_for_their_origin_tool_and_agent() {
     let origin = "https://app.example.org";
 
     let l = host.login(&ctx, "site", origin).await.unwrap().unwrap();
-    assert_eq!((l.username.as_str(), l.password.as_str()), ("ann", "s3cret"));
+    assert_eq!(
+        (l.username.as_str(), l.password.as_str()),
+        ("ann", "s3cret")
+    );
     // Another origin, a Login limited to another tool or agent: none.
-    assert!(host.login(&ctx, "site", "https://evil.example").await.unwrap().is_none());
-    assert!(host.login(&ctx, "other-tool", origin).await.unwrap().is_none());
-    assert!(host.login(&ctx, "agent-only", origin).await.unwrap().is_none());
+    assert!(
+        host.login(&ctx, "site", "https://evil.example")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        host.login(&ctx, "other-tool", origin)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        host.login(&ctx, "agent-only", origin)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let agent7 = ToolContext {
         agent_id: "agent-7".into(),
         ..ctx.clone()
     };
-    assert!(host.login(&agent7, "agent-only", origin).await.unwrap().is_some());
+    assert!(
+        host.login(&agent7, "agent-only", origin)
+            .await
+            .unwrap()
+            .is_some()
+    );
     // Never in a space.
     let space = ToolContext {
         in_space: true,

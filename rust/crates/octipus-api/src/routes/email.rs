@@ -780,9 +780,7 @@ pub(crate) async fn plugin_inbox(
     let run = async {
         let m = Mail::of(state, user).await?;
         match op {
-            InboxOp::List { limit, page_token } => {
-                mailbox::get_inbox(&m, limit, page_token).await
-            }
+            InboxOp::List { limit, page_token } => mailbox::get_inbox(&m, limit, page_token).await,
             InboxOp::Read { id } => mailbox::read_message(&m, provider, id).await,
             InboxOp::ReplyDraft { id, body } => {
                 send::save_reply_draft(&m, provider, id, body).await
