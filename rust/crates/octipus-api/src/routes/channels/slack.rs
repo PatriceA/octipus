@@ -431,6 +431,46 @@ mod tests {
         assert!(is_direct(&json!({})));
     }
 
+    /// KI #68: a reply in a Slack thread reaches the provider as
+    /// `chat.postMessage` with the thread's `thread_ts`; a top-level send
+    /// carries none.
+    #[tokio::test]
+    async fn thread_replies_reach_chat_post_message_with_thread_ts() {
+        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+        let rec = Arc::clone(&seen);
+        let app = axum::Router::new().route(
+            "/api/{method}",
+            axum::routing::post(
+                move |axum::extract::Path(method): axum::extract::Path<String>,
+                      axum::Json(body): axum::Json<Value>| {
+                    let rec = Arc::clone(&rec);
+                    async move {
+                        rec.lock().unwrap().push((method, body));
+                        axum::Json(json!({ "ok": true, "ts": "200.0002" }))
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let slack = Slack::new("xoxb-t".into(), "xapp-t".into(), Some(base), Weak::new());
+        let reply = Outbound {
+            content: "done".into(),
+            thread_id: Some("100.0001".into()),
+            reply_to: None,
+        };
+        assert_eq!(slack.send("C1", &reply).await.unwrap(), "200.0002");
+        slack.send("C1", &Outbound::text("top")).await.unwrap();
+        server.abort();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].0, "chat.postMessage");
+        assert_eq!(seen[0].1["channel"], "C1");
+        assert_eq!(seen[0].1["thread_ts"], "100.0001");
+        assert_eq!(seen[0].1["text"], "done");
+        assert!(seen[1].1.get("thread_ts").is_none(), "{}", seen[1].1);
+    }
+
     #[test]
     fn mentions_are_stripped() {
         assert_eq!(strip_mentions(" <@U12AB> link "), "link");

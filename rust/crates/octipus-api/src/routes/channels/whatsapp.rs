@@ -336,6 +336,28 @@ impl Channel for WhatsApp {
 mod tests {
     use super::*;
 
+    /// KI #68: media is not fetched natively (row f3d28736); an image or
+    /// document arrives as its caption only, audio and video are dropped,
+    /// never forwarded as an empty turn.
+    #[test]
+    fn media_messages_carry_their_caption_only() {
+        let msg = |v: Value| message_text(&v);
+        assert_eq!(
+            msg(json!({"type": "image", "image": {"id": "m1", "caption": "receipt"}})),
+            Some("receipt".into())
+        );
+        assert_eq!(
+            msg(json!({"type": "document", "document": {"id": "m2", "caption": "contract"}})),
+            Some("contract".into())
+        );
+        assert_eq!(
+            msg(json!({"type": "image", "image": {"id": "m3"}})),
+            Some(String::new())
+        );
+        assert_eq!(msg(json!({"type": "audio", "audio": {"id": "m4"}})), None);
+        assert_eq!(msg(json!({"type": "video", "video": {"id": "m5"}})), None);
+    }
+
     fn wa(secret: Option<&str>) -> WhatsApp {
         WhatsApp {
             token: "t".into(),
