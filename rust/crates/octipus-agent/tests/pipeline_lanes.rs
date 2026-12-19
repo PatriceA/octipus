@@ -149,6 +149,12 @@ struct Item {
     defer_once: bool,
     /// The first Implement waits on this item (`waitingOnItems`, #43).
     wait_on: Option<&'static str>,
+    /// Requeued to run alone after a conflict before the run (#45); `clean`
+    /// also leaves a lane branch that merges cleanly.
+    requeued: bool,
+    clean: bool,
+    /// Implement sets `parallel: auto` on its own item (#45).
+    auto_self: bool,
 }
 
 #[derive(Default)]
@@ -279,6 +285,16 @@ impl Fx {
             }
             if let Some(t) = i.done_tokens {
                 tokens.insert(ids[i.title].clone(), json!(t));
+            }
+            if i.requeued {
+                sqlx::query("UPDATE plan_items SET lane = '{\"state\": \"queued\", \"serial\": true, \"mergeState\": \"conflict\"}' WHERE id = $1::uuid")
+                    .bind(&ids[i.title])
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+            }
+            if i.clean {
+                sh(&self.git.repo, &["branch", &GitLanes::branch(&ids[i.title]), "HEAD"]);
             }
         }
         let mut meta = self.meta.clone();
@@ -511,6 +527,19 @@ impl Fx {
                         .execute(&self.pool)
                         .await
                         .unwrap();
+                }
+                if item.auto_self {
+                    let edit = json!([{ "update": [{ "id": run.item.as_ref().unwrap().0, "parallel": "auto" }],
+                        "evidence": "the conflict is resolved" }]);
+                    sqlx::query(
+                        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{pendingItemEdits}',
+                            COALESCE(metadata->'pendingItemEdits', '[]'::jsonb) || $2::jsonb) WHERE id = $1::uuid",
+                    )
+                    .bind(&run.pipeline_id)
+                    .bind(edit.to_string())
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
                 }
                 if let Some(add) = item.queue_add {
                     let edit = json!([{ "add": [{ "title": add, "touches": [add.to_lowercase()] }],
@@ -3062,6 +3091,98 @@ async fn explicit_auto_clears_the_conflict_requeue_flag_issue45() {
     assert_eq!(
         serde_json::from_str::<Value>(&lane).unwrap(),
         json!({ "state": "queued" })
+    );
+}
+
+/// #45: `parallel: auto` set while a requeued item already runs alone
+/// applies to that running lane: the next item starts beside it.
+#[tokio::test]
+async fn auto_override_applies_to_a_running_requeued_lane_issue45() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![
+        Item {
+            requeued: true,
+            auto_self: true,
+            await_history: Some("started:T"),
+            ..item("S", lane(&["s"]))
+        },
+        item("T", lane(&["t"])),
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let h = &o.history;
+    assert!(at(h, "started:T") < at(h, "merged:S"), "T runs beside S: {h:?}");
+    let first_reason = o.meta["laneHistory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["event"] == "queued" && e["item"] == "T")
+        .and_then(|e| e["reason"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        first_reason.contains(&format!("serial item {}", item_id(&o, "S"))),
+        "{first_reason}"
+    );
+}
+
+/// #45: before a requeued lane runs alone, its branch is merged again
+/// against the current run branch; a clean merge clears the flag and the
+/// item runs beside another lane. A conflicting one shows its flag and remedy.
+#[tokio::test]
+async fn clean_merge_recheck_clears_the_requeue_flag_issue45() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![
+        Item {
+            requeued: true,
+            clean: true,
+            implement_ms: 400,
+            ..item("S", lane(&["s"]))
+        },
+        Item {
+            implement_ms: 400,
+            ..item("T", lane(&["t"]))
+        },
+        Item {
+            requeued: true,
+            ..item("U", lane(&["u"]))
+        },
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 3 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let h = &o.history;
+    assert!(h.contains(&"merge_recheck_clean:S".to_owned()), "{h:?}");
+    assert!(lane_peak(h) >= 2, "S runs as a normal lane: {h:?}");
+    assert!(at(h, "started:S") < at(h, "merged:T") && at(h, "started:T") < at(h, "merged:S"), "{h:?}");
+    // U has no branch to recheck: it keeps running alone and says why.
+    let reasons: Vec<&str> = o.meta["laneHistory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["event"] == "queued" && e["item"] == "U")
+        .filter_map(|e| e["reason"].as_str())
+        .collect();
+    assert!(
+        reasons.iter().any(|r| r.contains("plan_items.lane.serial") && r.contains("parallel: \"auto\"")),
+        "{reasons:?}"
     );
 }
 

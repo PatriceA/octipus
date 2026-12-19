@@ -5096,6 +5096,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
         // items its reservation held back at the last save.
         let mut exclusive_since: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
         let mut exclusive_shown: HashMap<String, Vec<String>> = HashMap::new();
+        // #45: the run-branch tip each requeued lane's merge was rechecked at.
+        let mut rechecked: HashMap<String, String> = HashMap::new();
         let mut out = Drained::default();
         let mut last_budget = Value::Null;
         let started = std::time::Instant::now();
@@ -5192,6 +5194,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 // #43: what a parked lane waits on goes first, then parked
                 // lanes; neither waits for a reserved opening.
                 let priority = plan.priority();
+                // #45: an override (`parallel: auto`) also applies to a lane
+                // that is already running.
+                for (iid, spec) in &mut in_lane {
+                    if let Some(fresh) = lanes.get(iid.as_str()) {
+                        spec.clone_from(fresh);
+                    }
+                }
                 for item in plan
                     .pending_in_order()
                     .into_iter()
@@ -5206,6 +5215,20 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         spec.depends_on.clone_from(d);
                     }
                     let first_class = plan.rank(item, &priority).0 < 2;
+                    // #45: a lane requeued to run alone after a conflict is
+                    // rechecked against the current tip; a clean merge clears it.
+                    let requeued = plan.lanes.get(&item.id).is_some_and(|l| l["serial"] == json!(true));
+                    let tip = lock(&ctx.green).clone();
+                    if requeued && !halting && rechecked.get(&item.id) != Some(&tip) {
+                        rechecked.insert(item.id.clone(), tip);
+                        let (git, iid) = (ctx.git.clone(), item.id.clone());
+                        if blocking(move || git.merges_cleanly(&iid)).await? == Some(true) {
+                            save_lane(db, &item.id, json!({ "serial": null, "holding": null, "mergeState": "none" })).await?;
+                            lane_event(db, id, "merge_recheck_clean", item, Some("its branch merges cleanly into the current run branch")).await?;
+                            spec.parallel = if sqlx::query_scalar::<_, String>("SELECT parallel FROM plan_items WHERE id = $1::uuid")
+                                .bind(&item.id).fetch_one(db).await? == "serial" { Parallel::Serial } else { Parallel::Auto };
+                        }
+                    }
                     let running_refs: Vec<(&str, &LaneSpec)> =
                         in_lane.iter().map(|(a, b)| (a.as_str(), b)).collect();
                     let reason = if let Some(h) = plan.hold(&item.id, now) {
@@ -5239,6 +5262,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     } else {
                         None
                     };
+                    let reason = reason.map(|r| {
+                        if requeued && spec.parallel == Parallel::Serial && r.starts_with("waiting to run alone") {
+                            format!("{r}. {REQUEUE_REMEDY}")
+                        } else {
+                            r
+                        }
+                    });
                     if let Some(r) = reason {
                         if reasons.get(&item.id) != Some(&r) {
                             reasons.insert(item.id.clone(), r.clone());
@@ -5390,7 +5420,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 let merge_state = if why.starts_with("merge conflict:") { "conflict" } else { "gate_failed" };
                                 save_lane(db, &item.id, json!({ "state": "queued", "serial": true, "walk": null, "worktree": null,
                                     "requeues": requeues, "mergeState": merge_state, "evidence": why,
-                                    "queueReason": "requeued to run alone after a failed merge" })).await?;
+                                    "queueReason": "requeued to run alone after a failed merge",
+                                    // #45: which flag holds it, and how to clear it.
+                                    "holding": { "flag": "lane.serial", "remedy": REQUEUE_REMEDY } })).await?;
                                 lane_event(db, id, "requeued_serially", &item, Some(&format!("the touches declaration was wrong: {why}"))).await?;
                                 evidence.insert(item.id.clone(), why);
                             }
@@ -5469,8 +5501,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .unwrap_or_else(|e| LaneEnd::Failed(format!("lane error: {e}")));
         if !matches!(end, LaneEnd::Blocked(_) | LaneEnd::Halted) {
             let (git, iid) = (ctx.git.clone(), item.id.clone());
+            // #45: a requeued lane keeps its branch for the merge recheck.
+            let keep_branch = matches!(end, LaneEnd::Requeue(_));
             // ponytail: a failed removal is left to the next orphan sweep.
-            let _ = blocking(move || git.remove(&iid)).await;
+            let _ = blocking(move || {
+                if keep_branch {
+                    git.remove_worktree(&iid);
+                } else {
+                    git.remove(&iid);
+                }
+            })
+            .await;
         }
         LaneDone {
             item,
@@ -6203,6 +6244,9 @@ enum Lanes {
 
 /// How often the lane scheduler looks again while it waits (slots, budget,
 /// a changed limit).
+/// #45: how a lane requeued to run alone after a failed merge is cleared.
+const REQUEUE_REMEDY: &str = "Runs alone because a failed merge requeued it (plan_items.lane.serial). Set parallel: \"auto\" on the item to clear it now; it also clears by itself once its branch merges cleanly into the current run branch.";
+
 const LANE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The run's lane count: `pipelines.max_parallel_items` (set at creation
