@@ -122,19 +122,37 @@ struct Rig {
     bot: tokio::task::JoinHandle<()>,
 }
 
+type ReplyGate = Arc<(tokio::sync::Notify, tokio::sync::Notify)>;
+
 async fn rig(db: &PgPool) -> Rig {
+    rig_with_reply_gate(db, None).await
+}
+
+async fn rig_with_reply_gate(db: &PgPool, gate: Option<ReplyGate>) -> Rig {
     use axum::response::IntoResponse as _;
     let db = db.clone();
     let (bot_api, sent, bot) = fake_telegram().await;
     let requested = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&requested);
+    let gate = Arc::new(Mutex::new(gate));
     let provider = axum::Router::new().route(
         "/v1/chat/completions",
         post(move |Json(body): Json<Value>| {
             let recorded = Arc::clone(&recorded);
+            let gate = Arc::clone(&gate);
             async move {
                 let stream = body["stream"] == json!(true);
+                let is_room_turn = body["messages"].to_string().contains("Bridged question");
                 recorded.lock().unwrap().push(body);
+                let reply_gate = if is_room_turn {
+                    gate.lock().unwrap().take()
+                } else {
+                    None
+                };
+                if let Some(gate) = reply_gate {
+                    gate.0.notify_one();
+                    gate.1.notified().await;
+                }
                 if !stream {
                     return Json(json!({"id":"group-test","object":"chat.completion",
                         "model":"group-test","created":0,"choices":[{"index":0,
@@ -296,6 +314,15 @@ async fn public_group_turn_uses_only_public_context_and_requires_current_link() 
 /// back to the thread, and a second message of the thread reuses the room.
 #[tokio::test]
 async fn bound_channel_turns_run_in_the_threads_room() {
+    run_bound_channel_turn(false).await;
+}
+
+#[tokio::test]
+async fn bound_channel_membership_revoked_mid_turn_suppresses_reply() {
+    run_bound_channel_turn(true).await;
+}
+
+async fn run_bound_channel_turn(revoke_membership: bool) {
     use super::group::{Dispatch, GroupInbound, Member, run_turn};
     use super::group_store::{Join, join, resolve_bridged_room};
 
@@ -311,6 +338,7 @@ async fn bound_channel_turns_run_in_the_threads_room() {
     .execute(&db)
     .await
     .unwrap();
+    let gate: Option<ReplyGate> = revoke_membership.then(Arc::default);
     let Rig {
         state,
         channel,
@@ -318,7 +346,7 @@ async fn bound_channel_turns_run_in_the_threads_room() {
         requested,
         serving,
         bot,
-    } = rig(&db).await;
+    } = rig_with_reply_gate(&db, gate.clone()).await;
     let Join::Enrolled(mut group) = join(&db, "telegram", "-420043", Some("Crew"), USER)
         .await
         .unwrap()
@@ -355,10 +383,22 @@ async fn bound_channel_turns_run_in_the_threads_room() {
         },
         take: None,
     };
-    tokio::time::timeout(
-        std::time::Duration::from_mins(1),
-        run_turn(&state, &channel, dispatch),
-    )
+    let turn = run_turn(&state, &channel, dispatch);
+    let revoke = async {
+        if let Some(gate) = gate {
+            gate.0.notified().await;
+            sqlx::query("DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+                .bind(SPACE)
+                .bind(USER)
+                .execute(&db)
+                .await
+                .unwrap();
+            gate.1.notify_one();
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_mins(1), async {
+        tokio::join!(turn, revoke);
+    })
     .await
     .expect("the bridged turn ended");
 
@@ -400,7 +440,8 @@ async fn bound_channel_turns_run_in_the_threads_room() {
             sent.iter().any(|(method, body)| method == "sendMessage"
                 && body["chat_id"] == -420_043
                 && body["text"] == "Public answer"
-                && body["reply_to_message_id"] == 12),
+                && body["reply_to_message_id"] == 12)
+                != revoke_membership,
             "{sent:?}"
         );
         assert!(
