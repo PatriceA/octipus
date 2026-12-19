@@ -355,6 +355,22 @@ async fn settings_boundaries_reject_without_writes_and_record_valid_overrides() 
         .await
         .unwrap();
     assert_eq!(count, 0, "invalid settings must not emit override events");
+    // #32: lanes need the run's repository; raising the count names it.
+    let repo = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .status()
+        .unwrap();
+    assert!(init.success());
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{repoPath}', to_jsonb($2::text)) WHERE id = $1::uuid",
+    )
+    .bind(PAUSED)
+    .bind(repo.path().to_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
     for max in [1, 32] {
         let (st, body) = call(
             &app,

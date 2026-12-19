@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
-use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
+use octipus_agent::pipeline_lanes::{self, GitLanes, Parallel};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
     Answer, Ask, AutonomyEnvironment, EvidenceRequest, HumanField, Notice, PipelineEffects,
@@ -191,6 +191,8 @@ struct Log {
     decision_asks: usize,
     /// QA escalations shown.
     escalations: usize,
+    /// The feedback each QA escalation carried (#39).
+    escalation_feedback: Vec<String>,
 }
 
 struct Fx {
@@ -251,6 +253,21 @@ impl Fx {
                     .await
                     .unwrap();
             }
+        }
+        // `meta.scopeDecision` (#39): the owner's partial close, by titles.
+        let d = &self.meta["scopeDecision"];
+        if d.is_object() {
+            let keep: Vec<String> = serde_json::from_value(d["keep"].clone()).unwrap();
+            octipus_agent::pipeline_scope::apply_scope_decision(
+                &self.pool,
+                pipeline,
+                &ids[d["item"].as_str().unwrap()],
+                &keep,
+                &ids[d["deferTo"].as_str().unwrap()],
+                d["decision"].as_str().unwrap(),
+            )
+            .await
+            .unwrap();
         }
         let mut tokens = serde_json::Map::new();
         for i in self.items.iter().filter(|i| !i.queued) {
@@ -705,6 +722,36 @@ impl PipelineEffects for Fx {
     }
 
     async fn run_stage(&self, run: StageRun) -> StageResult {
+        // `meta.leftovers` (#44): Implement leaves a process in its worktree
+        // and a container labelled with its lane behind.
+        // `meta.needsDeps` (#42): Implement runs the dependency-consuming
+        // command in its worktree, as a test command would.
+        if self.meta["needsDeps"] == true
+            && run.name == "Implement"
+            && let (Some(cwd), Some((_, title))) = (&run.cwd, &run.item)
+        {
+            let ok = Command::new("sh")
+                .args(["-c", "cat deps/lib.txt"])
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            DEPS.lock().unwrap().push((
+                title.clone(),
+                String::from_utf8_lossy(&ok.stdout).into_owned(),
+            ));
+        }
+        if self.meta["leftovers"] == true
+            && run.name == "Implement"
+            && let (Some(cwd), Some((item, _))) = (&run.cwd, &run.item)
+        {
+            let child = Command::new("sleep")
+                .arg("300")
+                .current_dir(cwd)
+                .spawn()
+                .unwrap();
+            let cid = labelled_container(Some(item));
+            LEFTOVERS.lock().unwrap().push((child, cid));
+        }
         self.slot(run).await
     }
 
@@ -778,9 +825,10 @@ impl PipelineEffects for Fx {
                     reason: None,
                 };
             }
-            Ask::QaEscalation { .. } => {
+            Ask::QaEscalation { verdict, .. } => {
                 let mut l = self.log.lock().unwrap();
                 l.escalations += 1;
+                l.escalation_feedback.push(verdict.feedback);
                 // `meta.qaRework`: answer the first N escalations with rework.
                 if l.escalations as u64 <= self.meta["qaRework"].as_u64().unwrap_or(0) {
                     return Answer {
@@ -885,6 +933,25 @@ impl PipelineEffects for Fx {
 
     fn lanes(&self) -> Option<GitLanes> {
         Some(self.git.clone())
+    }
+
+    /// `meta.head`: every QA attempt sees this one clean tree (#39).
+    async fn workspace_head(&self, _cwd: Option<&str>) -> Option<String> {
+        self.meta["head"].as_str().map(str::to_owned)
+    }
+
+    /// `meta.runRepository`: bind lanes the production way (#32), from the
+    /// run's own `repoPath`, validated; otherwise the fixed test checkout.
+    async fn lanes_for(&self, pipeline_id: &str) -> Option<GitLanes> {
+        if self.meta["runRepository"] != true {
+            return self.lanes();
+        }
+        let repo = pipeline_lanes::run_repository(&self.pool, pipeline_id)
+            .await
+            .unwrap()?;
+        let repo = pipeline_lanes::validate_repository(&repo).ok()?;
+        let home = self.git.root.parent().unwrap().join("home");
+        Some(pipeline_lanes::lanes_for(repo, &home, pipeline_id))
     }
 }
 
@@ -1979,6 +2046,283 @@ async fn r6_budget_reserves_running_items() {
 
 /// R8: with the default limit (1), or without touches data, items run one
 /// at a time through the serial walker: no lanes, no lane history.
+/// #32: the session's project folder is not a repository; the run names its
+/// own (`repoPath`). Two independent items run in worktrees of that
+/// repository and merge into it. A non-git folder, a folder inside the
+/// repository, or no repository at all keeps the run serial and finishing.
+#[tokio::test]
+async fn lanes_bind_to_the_run_repository_not_the_session_folder_issue32() {
+    let (_pg, pool) = migrated().await;
+    let items = || {
+        vec![
+            Item {
+                file: Some("x.txt"),
+                ..item("X", lane(&["x.txt"]))
+            },
+            Item {
+                file: Some("y.txt"),
+                ..item("Y", lane(&["y.txt"]))
+            },
+        ]
+    };
+    // The fixed checkout `repo()` returns is not what the lanes use.
+    let (_unused, decoy) = repo();
+    let (_dir, run_git) = repo();
+    let repo_dir = run_git.repo.clone();
+    let meta = json!({ "maxParallelItems": 2, "runRepository": true, "repoPath": repo_dir });
+    let (_m, id) = walk(&pool, decoy.clone(), items(), meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(lane_peak(&o.history), 2, "{:?}", o.history);
+    assert!(repo_dir.join("x.txt").exists() && repo_dir.join("y.txt").exists());
+    assert!(!decoy.repo.join("x.txt").exists());
+    assert_eq!(sh(&repo_dir, &["worktree", "list"]).lines().count(), 1);
+
+    let plain = tempfile::tempdir().unwrap();
+    let inside = repo_dir.join("sub");
+    std::fs::create_dir(&inside).unwrap();
+    for repo_path in [Some(plain.path().to_path_buf()), Some(inside), None] {
+        let mut meta = json!({ "maxParallelItems": 2, "runRepository": true });
+        if let Some(p) = &repo_path {
+            meta["repoPath"] = json!(p);
+            let why = pipeline_lanes::validate_repository(p.to_str().unwrap()).unwrap_err();
+            assert!(why.starts_with(pipeline_lanes::NEEDS_REPOSITORY), "{why}");
+        }
+        let (manager, id) = walk(&pool, decoy.clone(), items(), meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{repo_path:?}: {}", o.summary);
+        assert!(o.meta.get("laneHistory").is_none(), "{repo_path:?}");
+        assert_eq!(manager.effects().log.lock().unwrap().peak, 1);
+    }
+}
+
+/// What `meta.needsDeps` stages read from `deps/lib.txt`: (title, text).
+static DEPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// A run checkout whose `deps/` exists only there (ignored, like an
+/// installed `node_modules`): fresh worktrees lack it.
+fn repo_with_installed_deps() -> (tempfile::TempDir, GitLanes) {
+    let (dir, git) = repo();
+    std::fs::write(git.repo.join(".gitignore"), "deps/\n").unwrap();
+    sh(&git.repo, &["add", "-A"]);
+    sh(&git.repo, &["commit", "-q", "-m", "ignore deps"]);
+    std::fs::create_dir(git.repo.join("deps")).unwrap();
+    std::fs::write(git.repo.join("deps/lib.txt"), "lib v1").unwrap();
+    (dir, git)
+}
+
+fn deps_items() -> Vec<Item> {
+    vec![
+        Item {
+            file: Some("x.txt"),
+            ..item("X", lane(&["x.txt"]))
+        },
+        Item {
+            file: Some("y.txt"),
+            ..item("Y", lane(&["y.txt"]))
+        },
+    ]
+}
+
+/// #42: fresh lanes get the declared set-up before their first stage, so
+/// the dependency-consuming command passes without manual help; a missing
+/// toolchain blocks only the lanes with a repair hint and a resume after the
+/// repair runs the set-up again and finishes.
+#[tokio::test]
+async fn fresh_lanes_run_the_declared_setup_before_their_first_stage_issue42() {
+    let (_pg, pool) = migrated().await;
+    let body = ["Implement", "QA"];
+
+    // Linked shared dependency folder, plus a repair that runs in one step.
+    for repaired in [false, true] {
+        DEPS.lock().unwrap().clear();
+        let (_dir, git) = repo_with_installed_deps();
+        let setup = if repaired {
+            json!({ "command": "test -e deps/lib.txt",
+                "repair": format!("ln -s {} deps", git.repo.join("deps").display()) })
+        } else {
+            json!({ "link": ["deps"] })
+        };
+        let meta = json!({ "maxParallelItems": 2, "needsDeps": true, "laneSetup": setup });
+        let (_m, id) = walk(&pool, git, deps_items(), meta, &body).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{setup}: {}", o.summary);
+        assert_eq!(lane_peak(&o.history), 2);
+        let mut read = DEPS.lock().unwrap().clone();
+        read.sort();
+        assert_eq!(
+            read,
+            [("X".into(), "lib v1".into()), ("Y".into(), "lib v1".into())],
+            "{setup}"
+        );
+        assert_eq!(o.lanes["X"]["setup"]["state"], "done");
+    }
+
+    // A missing toolchain: the lanes block with the hint, the run does not fail.
+    DEPS.lock().unwrap().clear();
+    let (_dir, git) = repo_with_installed_deps();
+    let deps = git.repo.join("deps");
+    let meta = json!({ "maxParallelItems": 2, "needsDeps": true,
+        "laneSetup": { "command": "octipus-missing-toolchain-42 install" } });
+    let (manager, id) = walk(&pool, git, deps_items(), meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_ne!(o.status, "failed", "{}", o.summary);
+    assert!(
+        o.history.contains(&"blocked:X".to_owned()),
+        "{:?}",
+        o.history
+    );
+    let error = o.lanes["X"]["setup"]["error"].as_str().unwrap();
+    assert!(
+        error.contains("Missing toolchain") && error.contains("Repair:"),
+        "{error}"
+    );
+    assert!(
+        DEPS.lock().unwrap().is_empty(),
+        "no stage ran before the set-up"
+    );
+
+    // Repaired (the owner fixed the set-up), then resumed: set-up reruns.
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{laneSetup}', $2::jsonb) WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .bind(json!({ "command": format!("ln -s {} deps", deps.display()) }).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let mut read = DEPS.lock().unwrap().clone();
+    read.sort();
+    assert_eq!(
+        read,
+        [("X".into(), "lib v1".into()), ("Y".into(), "lib v1".into())]
+    );
+}
+
+/// What `meta.leftovers` stages left: (pid, container id).
+static LEFTOVERS: Mutex<Vec<(std::process::Child, String)>> = Mutex::new(Vec::new());
+
+/// A stopped test container, labelled `octipus.lane=<lane>` when given.
+fn labelled_container(lane: Option<&str>) -> String {
+    let label = lane.map(|l| format!("octipus.lane={l}"));
+    let mut args = vec!["create", "--label", "octipus-rust-test=1"];
+    if let Some(l) = &label {
+        args.extend(["--label", l]);
+    }
+    args.extend([common::IMAGE, "true"]);
+    common::docker(&args).trim().to_owned()
+}
+
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+        let state = s[s.rfind(')').unwrap() + 2..].split(' ').next().unwrap();
+        state != "Z" && state != "X"
+    })
+}
+
+fn container_exists(id: &str) -> bool {
+    Command::new("docker")
+        .args(["inspect", id])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// #44: a lane stage leaves a process in its worktree and a container
+/// labelled with its lane; both are gone after the stage and the removal is
+/// in the lane log, while an unrelated process and an unlabelled container
+/// stay untouched.
+#[tokio::test]
+async fn lane_stage_teardown_removes_only_the_lanes_leftovers_issue44() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut unrelated = Command::new("sleep")
+        .arg("300")
+        .current_dir(elsewhere.path())
+        .spawn()
+        .unwrap();
+    let unlabelled = labelled_container(None);
+    let items = vec![
+        Item {
+            file: Some("x.txt"),
+            ..item("X", lane(&["x.txt"]))
+        },
+        Item {
+            file: Some("y.txt"),
+            ..item("Y", lane(&["y.txt"]))
+        },
+    ];
+    let meta = json!({ "maxParallelItems": 2, "leftovers": true });
+    let (_m, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    let mut left = std::mem::take(&mut *LEFTOVERS.lock().unwrap());
+    let survived: Vec<String> = left
+        .iter()
+        .filter(|(child, cid)| running(child.id()) || container_exists(cid))
+        .map(|(child, cid)| format!("{} {cid}", child.id()))
+        .collect();
+    let survivors = (running(unrelated.id()), container_exists(&unlabelled));
+    // Clean up first so a failed assertion leaves nothing behind.
+    let _ = unrelated.kill();
+    let _ = unrelated.wait();
+    common::docker(&["rm", "-f", &unlabelled]);
+    for (child, cid) in &mut left {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = Command::new("docker")
+            .args(["rm", "-f", cid.as_str()])
+            .output();
+    }
+
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(left.len(), 2, "one leftover pair per lane");
+    assert!(
+        survived.is_empty(),
+        "lane leftovers survived their stage: {survived:?}"
+    );
+    assert_eq!(survivors, (true, true), "unrelated resources were touched");
+    for title in ["X", "Y"] {
+        let record = &o.lanes[title]["lastTeardown"];
+        assert_eq!(record["at"], "stage", "{title}: {record}");
+        assert_eq!(record["removed"]["containers"].as_array().unwrap().len(), 1);
+        assert_eq!(record["removed"]["killed"].as_array().unwrap().len(), 1);
+    }
+}
+
+/// #44: the reaper removes the leftovers of a lane this database knows as
+/// finished, and keeps those of a lane it does not know (another install's
+/// live lane) and of non-UUID lane ids.
+#[test]
+fn reaper_removes_only_known_finished_lanes_issue44() {
+    let finished = uuid::Uuid::new_v4().to_string();
+    let foreign = uuid::Uuid::new_v4().to_string();
+    let (done, live, named) = (
+        labelled_container(Some(&finished)),
+        labelled_container(Some(&foreign)),
+        labelled_container(Some("kic-not-a-uuid")),
+    );
+    let removed = octipus_agent::lane_teardown::reap_lane_leftovers(&HashSet::from([finished]));
+    let kept = (container_exists(&live), container_exists(&named));
+    let gone = !container_exists(&done);
+    for c in [&done, &live, &named] {
+        let _ = Command::new("docker").args(["rm", "-f", c]).output();
+    }
+    assert!(gone, "{removed:?}");
+    assert!(
+        removed.containers.len() == 1 && done.starts_with(&removed.containers[0]),
+        "{removed:?}"
+    );
+    assert_eq!(kept, (true, true));
+}
+
 #[tokio::test]
 async fn r8_default_limit_and_missing_touches_stay_serial() {
     let (_pg, pool) = migrated().await;
@@ -2450,6 +2794,69 @@ async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
 /// Known issue #84, serial and lane paths: "rework with these findings"
 /// sends the QA findings back to Implementation with exactly one more QA
 /// attempt; a later Abort leaves the run `failed`.
+/// #39: the owner closes A partially, deferring "broken" to B. A's
+/// acceptance is rewritten, B carries the deferred criterion, a QA failure
+/// on the same unchanged tree escalates at once instead of looping again,
+/// and the escalation names the owner decision. Serial and lane paths.
+#[tokio::test]
+async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                qa_fail: true,
+                ..item("A", lane(&["a.txt"]))
+            },
+            item("B", lane(&["b.txt"])),
+        ];
+        let decision = "Close A partially; the broken path moves to B";
+        let meta = json!({
+            "maxParallelItems": parallel, "head": "3bbb4c1",
+            "criteria": { "A": ["works", "broken"], "B": ["b works"] },
+            "scopeDecision": { "item": "A", "keep": ["works"], "deferTo": "B", "decision": decision },
+        });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        let a: (String,) =
+            sqlx::query_as("SELECT acceptance::text FROM plan_items WHERE id = $1::uuid")
+                .bind(&o.ids["A"])
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let b: (String,) =
+            sqlx::query_as("SELECT acceptance::text FROM plan_items WHERE id = $1::uuid")
+                .bind(&o.ids["B"])
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&a.0).unwrap(),
+            json!(["works"])
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&b.0).unwrap(),
+            json!(["b works", "broken"])
+        );
+        assert_eq!(
+            o.meta["scopeDecisions"][&o.ids["A"]]["deferred"],
+            json!(["broken"])
+        );
+        let log = manager.effects().log.lock().unwrap();
+        let qa_runs = log.runs.iter().filter(|r| *r == "QA:A").count();
+        // Two failures on one tree: no third loop (the retry budget allows more).
+        assert_eq!(qa_runs, 2, "parallel {parallel}: {:?}", log.runs);
+        assert_eq!(log.implement_inputs["A"].len(), 2, "parallel {parallel}");
+        assert_eq!(log.escalations, 1, "parallel {parallel}");
+        let feedback = &log.escalation_feedback[0];
+        assert!(
+            feedback.contains(decision) && feedback.contains("\"broken\""),
+            "parallel {parallel}: {feedback}"
+        );
+        assert_eq!(o.items["A"], "failed", "parallel {parallel}");
+    }
+}
+
 #[tokio::test]
 async fn qa_escalation_rework_grants_one_attempt_and_abort_fails_the_run_issue84() {
     for parallel in [1, 2] {

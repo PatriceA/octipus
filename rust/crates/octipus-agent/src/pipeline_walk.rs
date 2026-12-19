@@ -569,10 +569,25 @@ pub trait PipelineEffects: Send + Sync {
     fn workspace_head(&self, _cwd: Option<&str>) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
+    /// [`Self::workspace_head`] for run `pipeline_id`, which may know the
+    /// run's own repository when `cwd` is `None` (#32, #39).
+    fn workspace_head_for(
+        &self,
+        _pipeline_id: &str,
+        cwd: Option<&str>,
+    ) -> impl Future<Output = Option<String>> + Send {
+        self.workspace_head(cwd)
+    }
     /// The git worktrees plan-item lanes run in. Without them items run
     /// one at a time, whatever `maxParallelItems` says.
     fn lanes(&self) -> Option<GitLanes> {
         None
+    }
+    /// The worktrees of run `pipeline_id`: its own repository (#32). The
+    /// default is [`Self::lanes`].
+    fn lanes_for(&self, _pipeline_id: &str) -> impl Future<Output = Option<GitLanes>> + Send {
+        let lanes = self.lanes();
+        async move { lanes }
     }
     /// `runStageVerifyCommand`: run a QA stage's `verifyCommand` and render
     /// the result as the auditor's ground truth. Never fails: a command that
@@ -3680,7 +3695,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             let mut ledger = qa_ledger(s, cur);
             let head = self
                 .effects
-                .workspace_head(lane_env.map(|(cwd, _)| cwd))
+                .workspace_head_for(&run.id, lane_env.map(|(cwd, _)| cwd))
                 .await;
             let n = u32::try_from(ledger.len() + 1).unwrap_or(u32::MAX);
             ledger.push(attempt_from_verdict(&qa, &acceptance, n, head));
@@ -3716,11 +3731,29 @@ impl<E: PipelineEffects> PipelineManager<E> {
             NodeOutcome::QaFail
         };
         if outcome != NodeOutcome::QaPass {
-            if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)) {
+            // #39: a failure on the same clean tree and criteria as the last
+            // one escalates now; another loop would judge the same work.
+            let repeat = outcome == NodeOutcome::QaFail
+                && crate::pipeline_scope::unchanged_failure(&qa_ledger(s, cur));
+            if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)).filter(|_| !repeat)
+            {
                 s.pending_feedback.insert(next.to.clone(), verdict);
             } else if outcome == NodeOutcome::QaFail
-                && is_retry_exhausted(&run.graph, cur, &trav(s))
+                && (repeat || is_retry_exhausted(&run.graph, cur, &trav(s)))
             {
+                // #39: name the owner decision the failures conflict with.
+                let mut verdict = verdict;
+                if let Some(item) = in_loop
+                    && let Some(note) = crate::pipeline_scope::conflicting_decision(
+                        db,
+                        &run.id,
+                        &item.id,
+                        &verdict.issues,
+                    )
+                    .await?
+                {
+                    verdict.feedback = format!("{}\n\n{note}", verdict.feedback);
+                }
                 let retry = run
                     .graph
                     .edges
@@ -4899,7 +4932,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
     /// effect provides worktrees, the limit is above 1 and some open item
     /// declares `touches` (R8: otherwise the serial loop runs unchanged).
     async fn lane_mode(&self, run: &Run<'_>, head: &str) -> Result<Option<GitLanes>> {
-        let Some(git) = self.effects.lanes() else {
+        let Some(git) = self.effects.lanes_for(&run.id).await else {
             return Ok(None);
         };
         if run.body(head).iter().any(|n| n.kind == NodeKind::Foreach) {
@@ -5004,6 +5037,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let keep: Vec<String> = lane_walks(db, id).await?.into_keys().collect();
         let sweep = git.clone();
         blocking(move || sweep.reap(&keep)).await?;
+        reap_lane_leftovers(db).await;
 
         let mut running = FuturesUnordered::new();
         let mut in_lane: Vec<(String, LaneSpec)> = Vec::new();
@@ -5309,6 +5343,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .lane_work(ctx, &item, evidence, saved, &mut s, &mut unescalated)
             .await
             .unwrap_or_else(|e| LaneEnd::Failed(format!("lane error: {e}")));
+        // #44: at every lane exit, whatever the end.
+        let wt = ctx.git.path(&item.id).to_string_lossy().into_owned();
+        lane_teardown(&self.db, &item.id, &wt, "lane").await;
         if !matches!(end, LaneEnd::Blocked(_) | LaneEnd::Halted) {
             let (git, iid) = (ctx.git.clone(), item.id.clone());
             // ponytail: a failed removal is left to the next orphan sweep.
@@ -5344,6 +5381,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut created: Option<String> = None;
         if let Some(state) = resumed {
             *s = state;
+            // #42: a lane blocked by its set-up repeats it on resume.
+            if lane_of(db, &item.id).await?["setup"]["state"] == "failed"
+                && let Err(why) =
+                    lane_setup(db, &ctx.run.id, &ctx.git.repo, &item.id, &path).await?
+            {
+                return Ok(LaneEnd::Blocked(why));
+            }
         } else {
             s.current_item_id = Some(item.id.clone());
             s.cursor.clone_from(&ctx.first_body);
@@ -5363,6 +5407,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 return Ok(LaneEnd::Failed(format!("No lane worktree: {e}")));
             }
             created = Some(base);
+            // #42: the declared set-up before the fresh lane's first stage.
+            if let Err(why) = lane_setup(db, &ctx.run.id, &ctx.git.repo, &item.id, &path).await? {
+                return Ok(LaneEnd::Blocked(why));
+            }
         }
         let cwd = path.to_string_lossy().into_owned();
         let saved = lane_of(db, &item.id).await?;
@@ -5605,6 +5653,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             return Ok(Some(LaneEnd::Halted));
                         }
                     };
+                    // #44: nothing the stage started outlives it.
+                    lane_teardown(db, &item.id, cwd, "stage").await;
                     match visit {
                         StepVisit::Stopped(_) => return Ok(Some(LaneEnd::Halted)),
                         StepVisit::Failed(m) => return Ok(Some(LaneEnd::Failed(m))),
@@ -6235,6 +6285,79 @@ async fn spent_tokens(db: &PgPool, id: &str) -> Result<i64> {
 /// Merge `patch` into `plan_items.lane` (Node's `LaneState`) in one
 /// statement, stamping `updatedAt`. A `null` value removes the key, as an
 /// `undefined` field does in Node's spread-and-save.
+/// #42: `metadata.laneSetup` in the fresh worktree `path`; `Err` is the
+/// lane's block with its repair hint. The outcome is in the lane log.
+async fn lane_setup(
+    db: &PgPool,
+    pipeline: &str,
+    repo: &std::path::Path,
+    item: &str,
+    path: &std::path::Path,
+) -> Result<std::result::Result<(), String>> {
+    let setup = get_pipeline(db, pipeline)
+        .await?
+        .map(|p| p.metadata["laneSetup"].clone())
+        .unwrap_or_default();
+    if !setup.is_object() {
+        return Ok(Ok(()));
+    }
+    let (repo, wt) = (repo.to_path_buf(), path.to_path_buf());
+    let env = crate::lane_teardown::lane_env(item, &path.to_string_lossy());
+    let outcome = blocking(move || crate::lane_setup::run(&setup, &repo, &wt, &env)).await?;
+    let record = match &outcome {
+        Ok(()) => json!({ "setup": { "state": "done", "time": now_iso() } }),
+        Err(why) => json!({ "setup": { "state": "failed", "error": why, "time": now_iso() } }),
+    };
+    save_lane(db, item, record).await?;
+    Ok(outcome)
+}
+
+/// #44: tear down what a lane stage (`at` = `stage`) or the lane (`lane`)
+/// left running, and record what was removed in the lane log. Best effort.
+async fn lane_teardown(db: &PgPool, item: &str, worktree: &str, at: &str) {
+    let (iid, wt) = (item.to_owned(), std::path::PathBuf::from(worktree));
+    let Ok(removed) = blocking(move || crate::lane_teardown::teardown_lane(&iid, Some(&wt))).await
+    else {
+        return;
+    };
+    if removed.removed_anything() {
+        let record = json!({ "lastTeardown": { "at": at, "removed": removed, "time": now_iso() } });
+        if let Err(e) = save_lane(db, item, record).await {
+            tracing::warn!(error = %e, item, "Could not record a lane teardown");
+        }
+    }
+}
+
+/// #44: the reaper sweep for lane ids whose plan item this database knows
+/// and is no longer active (any run), at the start of every lane round.
+async fn reap_lane_leftovers(db: &PgPool) {
+    let Ok(ids) = blocking(crate::lane_teardown::lane_ids_in_use).await else {
+        return;
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let finished: Vec<String> = match sqlx::query_scalar(
+        "SELECT id::text FROM plan_items WHERE id::text = ANY($1)
+           AND status::text NOT IN ('pending', 'running', 'blocked')",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await
+    {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!(error = %e, "Lane reaper could not read finished items");
+            return;
+        }
+    };
+    if finished.is_empty() {
+        return;
+    }
+    let finished: HashSet<String> = finished.into_iter().collect();
+    let _ = blocking(move || crate::lane_teardown::reap_lane_leftovers(&finished)).await;
+}
+
 async fn save_lane(db: &PgPool, item: &str, patch: Value) -> Result<()> {
     let Value::Object(mut patch) = patch else {
         return Err(invalid("lane patch must be an object"));

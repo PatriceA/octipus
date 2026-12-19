@@ -71,14 +71,27 @@ impl Prompt {
         v
     }
 
-    /// The option a bare numbered reply (`"1"`) picks on an open question in
-    /// `session`, for channels that cannot render buttons (#52).
+    /// The option a bare numbered reply (`"1"`) picks on an open prompt with
+    /// options in `session`, for channels that cannot render buttons (#52).
+    /// Any kind: the agent's own `request_user_approval` asks as a `gate`.
     pub(crate) fn numbered_answer(&self, session: &str, text: &str) -> Option<String> {
-        if self.kind != "question" || self.session != session {
+        if self.session != session {
             return None;
         }
         let n: usize = text.trim().trim_end_matches('.').parse().ok()?;
         self.options.as_ref()?.get(n.checked_sub(1)?).cloned()
+    }
+
+    /// The options as plain numbered lines, the text fallback of a client
+    /// that renders no buttons (#52); a bare number reply answers it.
+    pub(crate) fn numbered_text(&self) -> Option<String> {
+        let options = self.options.as_ref().filter(|o| !o.is_empty())?;
+        let lines: Vec<String> = options
+            .iter()
+            .enumerate()
+            .map(|(n, o)| format!("{}. {o}", n + 1))
+            .collect();
+        Some(format!("{}\nReply with the number.", lines.join("\n")))
     }
 
     fn emit(&self, state: &AppState, kind: &str, body: Value) {
@@ -208,24 +221,26 @@ impl Manager {
                 "agent.approval_required",
                 prompt.public(Audience::Event),
             );
-            let notify = sqlx::query(
+            let notify: Result<String, sqlx::Error> = sqlx::query_scalar(
                 "INSERT INTO notifications (user_id, type, title, body, metadata)
                  VALUES ($1::uuid, 'approval_required', 'Approval Required',
                    CASE WHEN EXISTS (
                      SELECT 1 FROM sessions WHERE id = $4::uuid AND user_id = $1::uuid
                        AND NOT coalesce(context ? 'remoteRoom', false)
                        AND context->'contentStorageOff' IS DISTINCT FROM 'true'::jsonb
-                   ) THEN $2 || chr(10) || chr(10) || $5 ELSE $2 END, $3::jsonb)",
+                   ) THEN $2 || chr(10) || chr(10) || $5 ELSE $2 END, $3::jsonb)
+                 RETURNING body",
             )
             .bind(input.user)
             .bind(input.summary)
             .bind(json!({"requestId":prompt.id,"sessionId":input.session}).to_string())
             .bind(input.session)
             .bind(input.question)
-            .execute(db)
+            .fetch_one(db)
             .await;
-            if let Err(err) = notify {
-                tracing::warn!(%err, "Could not save an approval notification");
+            match notify {
+                Ok(body) => push(state, &prompt, body),
+                Err(err) => tracing::warn!(%err, "Could not save an approval notification"),
             }
         }
         let (detail, recorded) = tokio::select! {
@@ -466,6 +481,34 @@ pub(crate) async fn admin_visible(db: &PgPool, session: &str) -> Result<bool, Fa
     Ok(!hidden)
 }
 
+/// Paired phones get the approval as a push (#51), best effort and off the
+/// waiting path, as Node's `notify` does for `approval_*` notifications.
+fn push(state: &Arc<AppState>, prompt: &Prompt, body: String) {
+    let state = Arc::clone(state);
+    let (user, request, session) = (
+        prompt.user.clone(),
+        prompt.id.clone(),
+        prompt.session.clone(),
+    );
+    let body = match prompt.numbered_text() {
+        Some(list) => format!("{body}\n\n{list}"),
+        None => body,
+    };
+    tokio::spawn(async move {
+        let Some(native) = state.native.as_ref() else {
+            return;
+        };
+        let data = serde_json::Map::from_iter([
+            ("requestId".into(), Value::from(request)),
+            ("sessionId".into(), Value::from(session)),
+            ("kind".into(), Value::from("approval")),
+            ("type".into(), Value::from("approval_required")),
+        ]);
+        crate::routes::devices::send_to_user(native, &user, "Approval Required", &body, &data)
+            .await;
+    });
+}
+
 fn announce(state: &AppState, prompt: &Prompt, status: &str) {
     prompt.emit(
         state,
@@ -475,6 +518,10 @@ fn announce(state: &AppState, prompt: &Prompt, status: &str) {
         }),
     );
 }
+
+#[cfg(test)]
+#[path = "approvals_pg_tests.rs"]
+mod pg_tests;
 
 #[cfg(test)]
 mod numbered_tests {
@@ -502,6 +549,12 @@ mod numbered_tests {
         assert_eq!(q.numbered_answer("s", "3"), None);
         assert_eq!(q.numbered_answer("s", "one"), None);
         assert_eq!(q.numbered_answer("other", "1"), None);
-        assert_eq!(prompt("gate").numbered_answer("s", "1"), None);
+        assert_eq!(
+            prompt("gate").numbered_answer("s", "1").as_deref(),
+            Some("Left")
+        );
+        let mut bare = prompt("gate");
+        bare.options = None;
+        assert_eq!(bare.numbered_answer("s", "1"), None);
     }
 }
