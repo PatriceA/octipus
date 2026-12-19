@@ -5,8 +5,8 @@ import { useState } from 'react';
 import { AssigneeChip, CommentsThread, CommentsToggle, LeaseBadge, ReleaseClaimButton } from '@/components/tasks/work-board';
 import type { Todo } from '@/components/todos/model';
 import { dueText } from '@/components/todos/model';
-import { TASK_STATUS_TITLE, type TaskStatus, isActiveStatus } from '../../../src/core/tasks/status';
-import { waitingOn, waitingReason } from '../../../src/core/tasks/structure';
+import { TASK_STATUS_TITLE, type TaskStatus, isActiveStatus } from '../../../src/shared/tasks/status';
+import { waitingOn, waitingReason } from '../../../src/shared/tasks/structure';
 
 type Task = Todo;
 const PRIORITY = ['none', 'low', 'medium', 'high'] as const;

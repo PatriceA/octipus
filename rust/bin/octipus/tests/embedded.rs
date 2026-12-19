@@ -5,9 +5,6 @@
 // Test-only helpers outside #[test] fns panic on setup failure by design.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../../crates/octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -146,15 +143,195 @@ fn embedded_mode_starts_and_restarts_without_network() {
     assert!(!data.join("postgres.pwfile").exists());
 }
 
+/// Every embedded entry point (`migrate` here, as `octi update` and a
+/// re-run installer call it) imports a PGlite directory first; a failed
+/// import leaves it as it was and starts nothing.
 #[test]
-fn embedded_mode_refuses_a_pglite_dir() {
+fn embedded_start_imports_a_pglite_dir_and_keeps_it_on_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
+    let _cluster = Cluster(data.clone());
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+    let before = tree(&data);
     let out = octipus(&data, tmp.path()).arg("migrate").output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("import-pglite"));
+    assert!(error.contains("DATA_DIR is unchanged"), "{error}");
+    assert_eq!(tree(&data), before);
+    assert_eq!(entries(tmp.path()).len(), 1);
+}
+
+/// A directory left by a killed import: `postgres/` and the bundle, as
+/// `embedded::start` lays them out.
+fn fake_native(dir: &Path) {
+    fs::create_dir_all(dir.join("postgres")).unwrap();
+    fs::write(dir.join("postgres/PG_VERSION"), "18\n").unwrap();
+    fs::write(dir.join("postgres.credentials"), "{}").unwrap();
+}
+
+/// Resume after each persistent step following the guard's verdict.
+#[test]
+fn import_resumes_an_interrupted_activation() {
+    for (in_backup, already_activated) in [(false, false), (true, false), (true, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let staging = tmp.path().join(".data.pglite-import");
+        let backup = tmp.path().join("data.pglite-backup-1");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+        fs::write(data.join("keep.bin"), [0, 255, 10]).unwrap();
+        let original = tree(&data);
+        fake_native(&staging);
+        let imported = tree(&staging);
+        fs::write(
+            tmp.path().join(".data.pglite-import.verified"),
+            backup.to_str().unwrap(),
+        )
+        .unwrap();
+        let aside = if in_backup {
+            backup.clone()
+        } else {
+            tmp.path().join(".data.pglite-import.original")
+        };
+        fs::rename(&data, &aside).unwrap();
+        if already_activated {
+            fs::rename(&staging, &data).unwrap();
+        }
+        let out = octipus(&data, tmp.path())
+            .arg("import-pglite")
+            .output()
+            .unwrap();
+        ok(&out);
+        let state = format!("in_backup={in_backup}, already_activated={already_activated}");
+        assert_eq!(tree(&data), imported, "{state}");
+        assert_eq!(tree(&backup), original, "{state}");
+        assert_eq!(entries(tmp.path()), ["data", "data.pglite-backup-1"]);
+    }
+}
+
+/// Interrupted before the guard's verdict, after the original was moved
+/// aside (no marker yet), or with a marker an older binary wrote before its
+/// guard (`data` still PGlite): a write to the original during the
+/// conversion must not be left behind in a backup. The next run puts the
+/// written original back, drops the stale staging cluster and imports
+/// again (failing here on the stand-in, which has no `pg_control`).
+#[test]
+fn import_never_activates_staging_the_guard_did_not_pass() {
+    for legacy_marker in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let staging = tmp.path().join(".data.pglite-import");
+        let marker = tmp.path().join(".data.pglite-import.verified");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+        fake_native(&staging);
+        // The late write the interrupted guard would have caught.
+        fs::write(data.join("late.bin"), [1, 2, 3]).unwrap();
+        let written = tree(&data);
+        if legacy_marker {
+            let backup = tmp.path().join("data.pglite-backup-1");
+            fs::write(&marker, backup.to_str().unwrap()).unwrap();
+        } else {
+            fs::rename(&data, tmp.path().join(".data.pglite-import.original")).unwrap();
+        }
+        let out = octipus(&data, tmp.path())
+            .arg("import-pglite")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "legacy_marker={legacy_marker}");
+        assert!(
+            error.contains("pg_control"),
+            "legacy_marker={legacy_marker}: {error}"
+        );
+        assert_eq!(tree(&data), written, "legacy_marker={legacy_marker}");
+        assert_eq!(
+            entries(tmp.path()),
+            ["data"],
+            "legacy_marker={legacy_marker}"
+        );
+    }
+}
+
+#[test]
+fn import_preserves_both_directories_when_data_dir_was_recreated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let original = tmp.path().join(".data.pglite-import.original");
+    let staging = tmp.path().join(".data.pglite-import");
+    let pending_marker = tmp.path().join(".data.pglite-import.verified.tmp");
+    for (dir, bytes) in [(&original, b"old"), (&data, b"new")] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("PG_VERSION"), "18\n").unwrap();
+        fs::write(dir.join("keep.bin"), bytes).unwrap();
+    }
+    fake_native(&staging);
+    let backup = tmp.path().join("data.pglite-backup-1");
+    fs::write(&pending_marker, backup.to_str().unwrap()).unwrap();
+
+    let original_tree = tree(&original);
+    let new_tree = tree(&data);
+    let staging_tree = tree(&staging);
+    let out = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(error.contains("was recreated meanwhile"), "{error}");
+    assert_eq!(tree(&original), original_tree);
+    assert_eq!(tree(&data), new_tree);
+    assert_eq!(tree(&staging), staging_tree);
+    assert!(!backup.exists());
+
+    fs::rename(&data, tmp.path().join("recreated")).unwrap();
+    let retry = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&retry.stderr);
+    assert!(!retry.status.success());
+    // The recovered fixture has no pg_control. A fresh conversion must
+    // reach that error instead of promoting the abandoned staging cluster.
+    assert!(error.contains("pg_control"), "{error}");
+    assert_eq!(tree(&data), original_tree);
+    assert_eq!(tree(&tmp.path().join("recreated")), new_tree);
+    assert_eq!(entries(tmp.path()), ["data", "recreated"]);
+}
+
+#[test]
+fn import_discards_a_partial_marker_and_imports_again() {
+    // A marker cut short (empty, half a path, or a path outside the
+    // backup naming) must not block every later start.
+    for partial in ["", "/tm", "/elsewhere/data.pglite-backup-1"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let marker = tmp.path().join(".data.pglite-import.verified");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+        let original = tree(&data);
+        fake_native(&tmp.path().join(".data.pglite-import"));
+        fs::write(&marker, partial).unwrap();
+        fs::write(tmp.path().join(".data.pglite-import.verified.tmp"), "/x").unwrap();
+        for attempt in 0..2 {
+            let out = octipus(&data, tmp.path())
+                .arg("import-pglite")
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success());
+            // PG_VERSION without a cluster: the fresh import reaches the
+            // pg_control step instead of failing on the marker.
+            assert!(
+                error.contains("pg_control"),
+                "{partial:?} #{attempt}: {error}"
+            );
+            assert!(!marker.exists(), "{partial:?} #{attempt}");
+            assert_eq!(tree(&data), original, "{partial:?} #{attempt}");
+            assert_eq!(entries(tmp.path()), ["data"], "{partial:?} #{attempt}");
+        }
+    }
 }
 
 #[test]
@@ -168,7 +345,7 @@ fn import_refuses_missing_or_non_pglite_sources_without_changes() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("holds no PGlite database"));
     assert!(!data.exists());
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert_eq!(entries(tmp.path()).len(), 0);
 
     fs::create_dir(&data).unwrap();
     fs::write(data.join("keep.bin"), [0, 255, 10]).unwrap();
@@ -180,11 +357,11 @@ fn import_refuses_missing_or_non_pglite_sources_without_changes() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("holds no PGlite database"));
     assert_eq!(tree(&data), before);
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    assert_eq!(entries(tmp.path()).len(), 1);
 }
 
 #[test]
-fn import_missing_node_rolls_back_original_and_stops_cluster() {
+fn import_failure_rolls_back_original_and_stops_cluster() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data with spaces");
     let _cluster = Cluster(data.clone());
@@ -192,22 +369,22 @@ fn import_missing_node_rolls_back_original_and_stops_cluster() {
     fs::write(data.join("PG_VERSION"), "18\n").unwrap();
     fs::write(data.join("nested empty/keep.bin"), [0, 255, 10]).unwrap();
     let before = tree(&data);
+    // An unverified staging directory of a killed import is discarded.
+    fake_native(&tmp.path().join(".data with spaces.pglite-import"));
+    // PG_VERSION without a cluster: the copy has no pg_control to correct.
     let out = octipus(&data, tmp.path())
-        .args(["import-pglite", "--node"])
-        .arg(tmp.path().join("missing-node"))
-        .arg("--node-install")
-        .arg(node_reference())
+        .arg("import-pglite")
         .output()
         .unwrap();
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
-    assert!(error.contains("cannot run"), "{error}");
+    assert!(error.contains("pg_control"), "{error}");
     assert!(error.contains("DATA_DIR is unchanged"), "{error}");
     assert_eq!(tree(&data), before);
     assert!(data.join("nested empty").is_dir());
-    // Both backup and scratch must be gone, and the fresh native cluster
-    // must have stopped before its directory was removed during rollback.
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    // Staging and scratch must be gone, and the fresh native cluster must
+    // have stopped before its directory was removed during rollback.
+    assert_eq!(entries(tmp.path()).len(), 1);
 }
 
 #[test]
@@ -231,7 +408,201 @@ fn import_rejects_symlink_without_modifying_source_or_target() {
     assert_eq!(fs::read_link(data.join("link")).unwrap(), target);
     assert_eq!(fs::read(&target).unwrap(), b"untouched");
     assert_eq!(fs::read_to_string(data.join("PG_VERSION")).unwrap(), "18\n");
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+    assert_eq!(entries(tmp.path()).len(), 2);
+}
+
+/// The PGlite fixture (`tests/fixtures/make-pglite-fixture.sh`), unpacked
+/// as `<dir>/data`.
+fn unpack_fixture(dir: &Path) -> PathBuf {
+    unpack(dir, "pglite_data.tar.xz")
+}
+
+/// A fixture archive of `tests/fixtures`, unpacked as `<dir>/data`.
+fn unpack(dir: &Path, archive: &str) -> PathBuf {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(archive);
+    ok(&Command::new("tar")
+        .arg("-xJf")
+        .arg(&fixture)
+        .arg("-C")
+        .arg(dir)
+        .output()
+        .unwrap());
+    dir.join("data")
+}
+
+/// Two overlapping imports of one `DATA_DIR`: the per-directory lock lets
+/// one convert while the other waits, then sees the finished import and
+/// succeeds without touching it.
+#[test]
+fn overlapping_imports_convert_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = unpack_fixture(tmp.path());
+    let _cluster = Cluster(data.clone());
+    let before = tree(&data);
+    let runs: Vec<_> = (0..2)
+        .map(|_| {
+            octipus(&data, tmp.path())
+                .arg("import-pglite")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let logs: Vec<String> = runs
+        .into_iter()
+        .map(|c| ok(&c.wait_with_output().unwrap()))
+        .collect();
+    let converted = logs
+        .iter()
+        .filter(|l| l.contains("PGlite data verified"))
+        .count();
+    assert_eq!(converted, 1, "{logs:#?}");
+    assert!(
+        logs.iter()
+            .any(|l| l.contains("already imported by another process")),
+        "{logs:#?}"
+    );
+    let left = entries(tmp.path());
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left[1].starts_with("data.pglite-backup-"), "{left:?}");
+    assert!(
+        tree(&tmp.path().join(&left[1])) == before,
+        "the PGlite original changed"
+    );
+    // The imported cluster serves the migrated data: nothing left to apply.
+    assert_eq!(
+        applied(&ok(&octipus(&data, tmp.path())
+            .arg("migrate")
+            .output()
+            .unwrap())),
+        0
+    );
+}
+
+/// A `DATA_DIR` the Node backend still runs on is refused, unchanged; a
+/// `postmaster.pid` left by a killed Node is not.
+#[test]
+fn import_refuses_a_live_legacy_writer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let _cluster = Cluster(data.clone());
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+    // What PGlite 0.5 writes while open (its PID is always -42).
+    fs::write(
+        data.join("postmaster.pid"),
+        "-42\n/pglite/data\n1797635693\n5432\n\n\n 38752293         1\n",
+    )
+    .unwrap();
+    let before = tree(&data);
+    // A stand-in writer holding a relation file open, as PGlite does.
+    let mut writer = Command::new("sh")
+        .args(["-c", r#"exec 3<"$1"; exec sleep 60"#, "sh"])
+        .arg(data.join("PG_VERSION"))
+        .spawn()
+        .unwrap();
+    let holds = || {
+        fs::read_dir(format!("/proc/{}/fd", writer.id()))
+            .unwrap()
+            .any(|fd| fs::read_link(fd.unwrap().path()).is_ok_and(|t| t.starts_with(&data)))
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !holds() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "writer never opened its file"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    for command in ["migrate", "import-pglite"] {
+        let out = octipus(&data, tmp.path()).arg(command).output().unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{command}: {error}");
+        assert!(
+            error.contains("stop the old Octipus process first"),
+            "{command}: {error}"
+        );
+        assert!(
+            error.contains(&writer.id().to_string()),
+            "{command}: {error}"
+        );
+        assert_eq!(tree(&data), before, "{command}");
+        assert_eq!(entries(tmp.path()), ["data"], "{command}");
+    }
+    writer.kill().unwrap();
+    writer.wait().unwrap();
+    // Stale lock file: the import goes ahead (and fails later on this
+    // stand-in, which has no pg_control).
+    let out = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("pg_control"), "{error}");
+    assert_eq!(tree(&data), before);
+}
+
+/// The old backend started, wrote and stopped while the copy was converted:
+/// no open file is left to see, but the original changed after the copy. The
+/// import puts it back unchanged instead of activating the stale copy, and
+/// the next run imports the changed original.
+#[test]
+fn import_refuses_a_write_during_conversion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = unpack_fixture(tmp.path());
+    let _cluster = Cluster(data.clone());
+    let staging = tmp.path().join(".data.pglite-import");
+    let mut import = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(2);
+    while !staging.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "conversion never started"
+        );
+        assert!(import.try_wait().unwrap().is_none(), "import ended early");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // Start, write, stop: PGlite's lock file comes and goes, a file is
+    // rewritten (same bytes, new modification time).
+    let pid = data.join("postmaster.pid");
+    fs::write(&pid, "-42\n").unwrap();
+    let version = fs::read(data.join("PG_VERSION")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(data.join("PG_VERSION"), &version).unwrap();
+    fs::remove_file(&pid).unwrap();
+    let before = tree(&data);
+    let out = import.wait_with_output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{error}");
+    assert!(error.contains("changed during the import"), "{error}");
+    assert!(tree(&data) == before, "the PGlite original changed");
+    assert_eq!(entries(tmp.path()), ["data"]);
+    let log = ok(&octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap());
+    assert!(log.contains("PGlite data verified"), "{log}");
+    let left = entries(tmp.path());
+    assert!(left[1].starts_with("data.pglite-backup-"), "{left:?}");
+}
+
+/// Names in `dir`, without the import lock file (kept by design).
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| !n.ends_with(".pglite-import.lock"))
+        .collect();
+    names.sort();
+    names
 }
 
 /// Every file under `dir`, by relative path.
@@ -254,62 +625,35 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-fn node_ready() -> bool {
-    let pglite = node_reference().join("node_modules/@electric-sql/pglite/package.json");
-    let node = Command::new("node").arg("--version").output();
-    pglite.is_file() && node.is_ok_and(|o| o.status.success())
-}
-
 #[test]
 #[allow(clippy::too_many_lines)] // one end-to-end scenario
 fn import_pglite_keeps_every_row() {
-    assert!(
-        node_ready(),
-        "PGlite upgrade acceptance test requires node and node_modules/@electric-sql/pglite"
-    );
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let _cluster = Cluster(data.clone());
-    // A PGlite directory as Node's embedded mode leaves it: migrated, with rows.
-    let secret = "s".repeat(40);
-    ok(
-        &Command::new(node_reference().join("node_modules/.bin/tsx"))
-            .args(["--import", "./scripts/md-loader.mjs", "scripts/migrate.ts"])
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", tmp.path())
-            .env("ENV_FILE", "/dev/null")
-            .env("STORAGE_MODE", "embedded")
-            .env("DATA_DIR", &data)
-            .env("LOG_LEVEL", "error")
-            .env("MASTER_KEY", &secret)
-            .env("JWT_SECRET", &secret)
-            .env("SESSION_SECRET", &secret)
-            .current_dir(node_reference())
-            .output()
-            .unwrap(),
-    );
-    let rows = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pglite_rows.sql");
-    ok(&Command::new("node")
-        .args(["--input-type=module", "-e"])
-        .arg(format!(
-            "import {{ readFileSync }} from 'node:fs'; import {{ PGlite }} from '@electric-sql/pglite'; \
-             import {{ vector }} from '@electric-sql/pglite-pgvector'; \
-             const db = await PGlite.create({{ dataDir: {data:?}, extensions: {{ vector }} }}); \
-             await db.exec(readFileSync({rows:?}, 'utf8')); await db.close();"
-        ))
-        .current_dir(node_reference())
-        .output()
-        .unwrap());
+    // A PGlite directory as Node's embedded mode leaves it, migrated and with
+    // rows: generated once with Node (tests/fixtures/make-pglite-fixture.sh),
+    // so this test runs no Node.
+    unpack_fixture(tmp.path());
     let before = tree(&data);
 
+    // Simulate an interrupted older upgrade with a foreign marker and a
+    // staging directory that must be discarded before the real import.
+    let staging = tmp.path().join(".data.pglite-import");
+    let marker = tmp.path().join(".data.pglite-import.verified");
+    let foreign = tmp.path().join("elsewhere/data.pglite-backup-1");
+    fake_native(&staging);
+    fs::write(&marker, foreign.to_str().unwrap()).unwrap();
+    let temp_marker = tmp.path().join(".data.pglite-import.verified.tmp");
+    fs::write(&temp_marker, "").unwrap();
+
     let started = std::time::Instant::now();
-    let log = ok(&octipus(&data, tmp.path())
-        .args(["import-pglite", "--node-install"])
-        .arg(node_reference())
-        .output()
-        .unwrap());
+    // The shipped upgrade path: `octi update` and a re-run installer call
+    // `migrate`, which imports first.
+    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
     assert!(log.contains("PGlite data verified"), "{log}");
+    // The migration journal came along: nothing to apply on the imported data.
+    assert_eq!(applied(&log), 0, "{log}");
     eprintln!(
         "PGlite fixture dump, restore and verification: {:?}",
         started.elapsed()
@@ -330,10 +674,10 @@ fn import_pglite_keeps_every_row() {
         }),
         "scratch copy left behind"
     );
-
-    // The migration journal came along: nothing to apply on the imported data.
-    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
-    assert_eq!(applied(&log), 0, "{log}");
+    assert!(!staging.exists());
+    assert!(!marker.exists());
+    assert!(!temp_marker.exists());
+    assert!(!foreign.exists());
 
     // The rows, read back from the native cluster as the superuser.
     let bin = bin_dir(&data);
@@ -361,6 +705,9 @@ fn import_pglite_keeps_every_row() {
     let sql = "SELECT username || ' ' || preferences::text || ' ' || created_at FROM users; \
                SELECT name FROM organizations; SELECT role FROM org_members; \
                SELECT vector_dims(embedding) || ' ' || content_tsv::text || ' ' || array_to_string(section_path, '/') FROM embeddings; \
+               SELECT seq || ' ' || score || ' ' || payload || ' ' || created_at FROM kv_queue ORDER BY seq; \
+               SELECT nextval(pg_get_serial_sequence('kv_queue', 'seq')); \
+               SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'kv_queue'::regclass ORDER BY adnum; \
                SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'octipus'; \
                SELECT rolbypassrls FROM pg_roles WHERE rolname = 'octipus'; \
                SELECT extversion FROM pg_extension WHERE extname = 'vector';";
@@ -380,6 +727,12 @@ fn import_pglite_keeps_every_row() {
             "Acme Größe ✓",
             "owner",
             "1024 'hallo':1 'welt':2 'ünïcödé':3 Intro/Teil 2",
+            "1 -9007199254740993 first 2026-01-02 03:04:05+00",
+            "2 9223372036854775807 second 2026-01-02 03:04:06+00",
+            "3",
+            "gen_random_uuid()",
+            "nextval('kv_queue_seq_seq'::regclass)",
+            "now()",
             "0",
             "f",
             "0.8.7",
@@ -535,4 +888,127 @@ async fn csv_query_runs_on_the_scratch_database_and_cannot_read_application_tabl
         .output()
         .unwrap();
     ok(&stopped);
+}
+
+/// Octipus v0.1 and v0.2 shipped PGlite 0.3: a Postgres 17 cluster the
+/// bundled Postgres 18 cannot open, with the data in `template1`. The import
+/// serves it with the Postgres 17 server bundle; the documented upgrade
+/// (`migrate`, run by `scripts/update.sh`) then applies every migration
+/// released after v0.2.
+#[test]
+fn import_pglite_upgrades_a_v0_2_postgres_17_cluster() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Made by tag v0.2's own migrator (tests/fixtures/make-pglite17-fixture.sh).
+    let data = unpack(tmp.path(), "pglite17_data.tar.xz");
+    let _cluster = Cluster(data.clone());
+    assert_eq!(fs::read_to_string(data.join("PG_VERSION")).unwrap(), "17\n");
+    let before = tree(&data);
+
+    let log = ok(&octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap());
+    assert!(log.contains("PGlite data verified"), "{log}");
+    assert_eq!(
+        fs::read_to_string(data.join("postgres/PG_VERSION")).unwrap(),
+        "18\n"
+    );
+    let backup = fs::read_dir(tmp.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p.to_string_lossy().contains("data.pglite-backup-"))
+        .expect("backup directory");
+    assert!(tree(&backup) == before, "the PGlite original changed");
+    assert!(
+        !entries(tmp.path())
+            .iter()
+            .any(|e| e.starts_with(".octipus-pglite-import-")),
+        "scratch copy (with the Postgres 17 server) left behind"
+    );
+    let rows = "SELECT username || ' ' || preferences::text || ' ' || created_at FROM users; \
+                SELECT name FROM organizations; SELECT role FROM org_members;";
+    assert_eq!(
+        query(
+            &data,
+            tmp.path(),
+            &format!(
+                "{rows} SELECT vector_dims(embedding) || ' ' || content FROM embeddings; \
+                 SELECT count(*) FROM drizzle.__drizzle_migrations;"
+            )
+        ),
+        [
+            r#"ada {"langs": ["de", "en"], "theme": "dark"} 2026-01-02 03:04:05.678"#,
+            "Acme Größe ✓",
+            "owner",
+            "768 Hallo Welt — ünïcödé",
+            "42",
+        ]
+    );
+
+    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
+    assert!(applied(&log) > 0, "v0.3+ migrations must apply:\n{log}");
+    // Migration 0045 drops the 768-dimension embeddings on purpose (Node does
+    // the same); the backfill re-embeds the sources.
+    assert_eq!(
+        query(
+            &data,
+            tmp.path(),
+            &format!(
+                "{rows} SELECT count(*) FROM embeddings; \
+                 SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'octipus'; \
+                 SELECT extversion FROM pg_extension WHERE extname = 'vector';"
+            )
+        ),
+        [
+            r#"ada {"langs": ["de", "en"], "theme": "dark"} 2026-01-02 03:04:05.678+00"#,
+            "Acme Größe ✓",
+            "owner",
+            "0",
+            "0",
+            "0.8.7",
+        ]
+    );
+}
+
+/// Rows of `sql`, run as the superuser on the stopped embedded cluster of
+/// `data` (started and stopped around it).
+fn query(data: &Path, scratch: &Path, sql: &str) -> Vec<String> {
+    let bin = bin_dir(data);
+    let creds: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(data.join("postgres.credentials")).unwrap())
+            .unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    ok(&Command::new(bin.join("pg_ctl"))
+        .args(["start", "-w", "-D"])
+        .arg(data.join("postgres"))
+        .arg("-o")
+        .arg(format!("-p {port} -c listen_addresses=127.0.0.1"))
+        .arg("-l")
+        .arg(scratch.join("pg.log"))
+        .output()
+        .unwrap());
+    let url = format!(
+        "postgres://postgres:{}@127.0.0.1:{port}/octipus",
+        creds["superuser"].as_str().unwrap()
+    );
+    let out = Command::new(bin.join("psql"))
+        .args(["-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", &url, "-c"])
+        .arg(format!("SET TimeZone = 'UTC'; {sql}"))
+        .output()
+        .unwrap();
+    ok(&Command::new(bin.join("pg_ctl"))
+        .args(["stop", "-w", "-D"])
+        .arg(data.join("postgres"))
+        .output()
+        .unwrap());
+    ok(&out)
+        .lines()
+        .filter(|l| !l.is_empty() && *l != "SET")
+        .map(str::to_owned)
+        .collect()
 }

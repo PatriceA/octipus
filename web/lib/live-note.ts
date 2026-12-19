@@ -27,7 +27,7 @@
  */
 import * as Y from 'yjs';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
-import type { ClientMessage, GatewayMessage } from '../../src/core/gateway/protocol';
+import type { ClientMessage, GatewayMessage } from '../../src/shared/gateway-protocol';
 
 /**
  * The part of the tab's gateway connection (`WebGateway`, ./gateway) a live

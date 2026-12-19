@@ -151,6 +151,16 @@ fn alive(pid: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// A process group of its own, so the child outlives this one and its group
+/// can be signalled (Windows: `CREATE_NEW_PROCESS_GROUP`).
+fn detached(cmd: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(cmd, 0x0000_0200);
+    cmd
+}
+
 fn read_pid(file: &Path) -> Option<String> {
     fs::read_to_string(file).ok().map(|s| s.trim().to_owned())
 }
@@ -344,7 +354,6 @@ fn kill_desktop(ctx: &Ctx) {
 /// the backend as a detached copy, which survives the backend reaping its
 /// children. Returns whether it handed off.
 fn handoff(ctx: &Ctx, cmd: &str, args: &[String]) -> bool {
-    use std::os::unix::process::CommandExt as _;
     if !ctx.inside {
         return false;
     }
@@ -352,16 +361,17 @@ fn handoff(ctx: &Ctx, cmd: &str, args: &[String]) -> bool {
     let log = ctx.file(&format!("{cmd}.log"));
     let spawned = fs::File::create(&log).and_then(|f| {
         let err = f.try_clone()?;
-        Command::new(&ctx.exe)
-            .arg(cmd)
-            .args(args)
-            .env_remove("OCTIPUS_INSIDE_PID")
-            .current_dir(&ctx.project)
-            .stdin(Stdio::null())
-            .stdout(f)
-            .stderr(err)
-            .process_group(0)
-            .spawn()
+        detached(
+            Command::new(&ctx.exe)
+                .arg(cmd)
+                .args(args)
+                .env_remove("OCTIPUS_INSIDE_PID")
+                .current_dir(&ctx.project)
+                .stdin(Stdio::null())
+                .stdout(f)
+                .stderr(err),
+        )
+        .spawn()
     });
     if spawned.is_err() {
         warn(&format!("Could not detach '{cmd}' — running it here"));
@@ -417,7 +427,7 @@ fn print_ready(ctx: &Ctx) {
     println!();
     println!("  {BOLD}Attach a client:{NC}");
     println!("    octi tui       Terminal chat, pinned to the current directory");
-    println!("    octi open      Web UI in the browser (starts it if needed)");
+    println!("    octi open      Web UI this backend serves, in the browser");
     println!("    octi desktop   Desktop app");
     println!();
     println!("  octi stop      Stop everything");
@@ -488,20 +498,20 @@ fn diagnose(ctx: &Ctx) {
 
 /// Start `octipus serve` detached, as `start_detached`.
 fn start_detached(ctx: &Ctx) -> std::io::Result<std::process::Child> {
-    use std::os::unix::process::CommandExt as _;
     let log = OpenOptions::new()
         .create(true)
         .append(true)
         .open(ctx.file("backend.log"))?;
-    let child = Command::new(&ctx.exe)
-        .arg("serve")
-        .current_dir(&ctx.project)
-        .env("OCTIPUS_STATE_DIR", &ctx.state)
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
+    let child = detached(
+        Command::new(&ctx.exe)
+            .arg("serve")
+            .current_dir(&ctx.project)
+            .env("OCTIPUS_STATE_DIR", &ctx.state)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log),
+    )
+    .spawn()?;
     let mut f = fs::File::create(ctx.file("backend.pid"))?;
     writeln!(f, "{}", child.id())?;
     Ok(child)

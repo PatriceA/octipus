@@ -16,6 +16,12 @@
 //!   [`run_daily_learning_maintenance`].
 //! - `startDeferredPipelineWakeups` (src/core/agent/pipeline-deferred.ts)
 //!   over [`wake_deferred_pipelines`].
+//! - The settings one-shots before them, first in [`boot`] and in Node's
+//!   order: `migrateEnvToDb` (src/config/migrate-env-to-db.ts) as
+//!   [`migrate_env_to_db`], `bootstrapDefaultModel` (src/db/bootstrap-model.ts)
+//!   as [`bootstrap_default_model`], `migrateVoiceSettingsToLanes`
+//!   (src/voice/migrate-to-lanes.ts) and `bootstrapArtifactSettings`
+//!   (src/core/artifacts/settings.ts) as [`bootstrap_artifact_settings`].
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -27,6 +33,272 @@ use tokio::task::JoinHandle;
 
 use crate::AppState;
 use crate::routes::{knowledge, notes, notes_write, pipelines, skill_proposals, workspace};
+
+/// `migrateEnvToDb`: once per install (sentinel `_system.envMigrated`),
+/// every registry setting with a non-blank environment variable goes to the
+/// database: a secret to the system vault when it has none of that name, any
+/// other setting to `settings` while its value is still the default. A failed
+/// key is logged and the others go on.
+pub(crate) async fn migrate_env_to_db(state: &AppState) {
+    const SENTINEL: &str = "_system.envMigrated";
+    let Ok(ctx) = crate::routes::settings::ctx(state).await else {
+        tracing::error!("Env-to-DB migration skipped: no settings snapshot");
+        return;
+    };
+    match ctx.get(SENTINEL).await {
+        Ok(v) if octipus_models::js::truthy(&v) => return,
+        Ok(_) => {}
+        Err(err) => {
+            tracing::error!(%err, "Env-to-DB migration failed");
+            return;
+        }
+    }
+    let Some(reg) = crate::settings_registry::registry() else {
+        return;
+    };
+    let env = ctx.native.settings().env();
+    let mut migrated = 0_u32;
+    for def in &reg.registry {
+        let Some(var) = def.env_var.as_deref() else {
+            continue;
+        };
+        let Some(raw) = env.get(var).filter(|v| !v.trim().is_empty()) else {
+            continue;
+        };
+        let done = async {
+            if let (true, Some(name)) = (def.is_secret, def.vault_name.as_deref()) {
+                let keys = ctx.native.vault_keys().await?;
+                if crate::routes::vault::get_by_name(ctx.db, &keys, "system", name)
+                    .await?
+                    .is_some()
+                {
+                    return Ok(false);
+                }
+                let description = format!("Auto-migrated from {var}");
+                crate::routes::settings::set_system_secret(
+                    ctx.db,
+                    &keys,
+                    name,
+                    raw,
+                    &description,
+                    &["system", "auto-migrated"],
+                )
+                .await?
+                .map_err(crate::pipeline::Failure::internal)?;
+                return Ok(true);
+            }
+            let existing = ctx.stored(&def.key).await?;
+            // ponytail: Node compares with `===`, so a stored array equal to
+            // the default counts as changed there and as the default here.
+            let is_default = existing == def.default_value(env)
+                || existing.is_null()
+                || existing.as_str() == Some("");
+            if !is_default {
+                return Ok(false);
+            }
+            let typed = match def.value_type.as_str() {
+                // ponytail: Node stores `NaN` for a non-numeric value; refused here.
+                "number" => match octipus_models::js::string_to_number(raw) {
+                    Some(n) => octipus_models::js::number(n),
+                    None => {
+                        return Err(crate::pipeline::Failure::internal(format!(
+                            "{var} is not a number"
+                        )));
+                    }
+                },
+                "boolean" => Value::Bool(raw == "true" || raw == "1"),
+                "string_array" => Value::Array(
+                    raw.split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(Value::from)
+                        .collect(),
+                ),
+                _ => Value::from(raw.as_str()),
+            };
+            ctx.set(&def.key, typed, "system")
+                .await?
+                .map_err(crate::pipeline::Failure::internal)?;
+            Ok::<_, crate::pipeline::Failure>(true)
+        }
+        .await;
+        match done {
+            Ok(true) => migrated += 1,
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(%err, key = %def.key, env_var = var, "Failed to migrate setting");
+            }
+        }
+    }
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    if let Err(err) = ctx.set(SENTINEL, Value::from(now), "system").await {
+        tracing::error!(%err, "Env-to-DB migration could not store its sentinel");
+        return;
+    }
+    tracing::info!(migrated, "Env-to-DB migration complete");
+}
+
+/// `bootstrapArtifactSettings`: a 32-byte hex `artifacts.tokenSecret` unless
+/// one of at least 32 characters is stored or `ARTIFACT_TOKEN_SECRET` gives
+/// one, then `artifacts.sdkSha256` kept equal to the built SDK's sidecar.
+pub(crate) async fn bootstrap_artifact_settings(state: &AppState) {
+    let Ok(ctx) = crate::routes::settings::ctx(state).await else {
+        tracing::error!("artifact settings bootstrap skipped: no settings snapshot");
+        return;
+    };
+    let text = |v: Value| v.as_str().map(str::to_owned).unwrap_or_default();
+    let existing = ctx
+        .get("artifacts.tokenSecret")
+        .await
+        .map(text)
+        .unwrap_or_default();
+    let env_secret = ctx
+        .native
+        .settings()
+        .env()
+        .get("ARTIFACT_TOKEN_SECRET")
+        .is_some_and(|s| s.chars().count() >= 32);
+    if existing.chars().count() < 32 && !env_secret {
+        let mut bytes = [0_u8; 32];
+        if ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).is_err() {
+            tracing::error!("artifact token secret: no system randomness");
+        } else {
+            let secret: String = bytes.iter().fold(String::new(), |mut acc, b| {
+                let _ = std::fmt::Write::write_fmt(&mut acc, format_args!("{b:02x}"));
+                acc
+            });
+            match ctx
+                .set(
+                    "artifacts.tokenSecret",
+                    Value::from(secret),
+                    "system:bootstrap",
+                )
+                .await
+            {
+                Ok(Ok(())) => tracing::info!(
+                    "artifact.settings.token_secret.generated — persisted to settings (artifacts.tokenSecret)"
+                ),
+                Ok(Err(err)) => tracing::error!(%err, "artifact token secret not stored"),
+                Err(err) => tracing::error!(%err, "artifact token secret not stored"),
+            }
+        }
+    }
+    let from_disk = crate::routes::artifact_pages::sdk_sha_from_disk();
+    let stored = ctx
+        .get("artifacts.sdkSha256")
+        .await
+        .map(text)
+        .unwrap_or_default();
+    if !from_disk.is_empty() && stored != from_disk {
+        match ctx
+            .set(
+                "artifacts.sdkSha256",
+                Value::from(from_disk.as_str()),
+                "system:bootstrap",
+            )
+            .await
+        {
+            Ok(Ok(())) => {
+                tracing::info!(sdk_sha256 = %from_disk, "artifact.settings.sdk_sha256.populated_from_disk");
+            }
+            Ok(Err(err)) => tracing::error!(%err, "artifact SDK sha256 not stored"),
+            Err(err) => tracing::error!(%err, "artifact SDK sha256 not stored"),
+        }
+    }
+}
+
+/// `bootstrapDefaultModel`: on a fresh install (`model_config` empty) with
+/// `BOOTSTRAP_PROVIDER` and `BOOTSTRAP_MODEL` set, the API key goes to the
+/// system vault as `<provider>_api_key` and one enabled default row named
+/// `<provider> <model>` is bound `primary` to every text topic. Every failure
+/// is logged and the boot goes on, as Node's `try`.
+pub(crate) async fn bootstrap_default_model(native: &crate::pipeline::Native) {
+    let env = native.settings().env();
+    let var = |k: &str| env.get(k).map_or("", |v| v.trim()).to_owned();
+    let provider = var("BOOTSTRAP_PROVIDER");
+    if provider.is_empty() {
+        return;
+    }
+    let db = &native.db;
+    match sqlx::query_scalar::<_, i64>("SELECT count(*) FROM model_config")
+        .fetch_one(db)
+        .await
+    {
+        Ok(0) => {}
+        Ok(existing) => {
+            tracing::debug!(
+                existing,
+                "bootstrap-model: model_config not empty, skipping seed"
+            );
+            return;
+        }
+        Err(err) => {
+            tracing::error!(%err, "bootstrap-model failed — first-message UX may show the no-engine path");
+            return;
+        }
+    }
+    let (model_id, api_key, base_url) = (
+        var("BOOTSTRAP_MODEL"),
+        var("BOOTSTRAP_API_KEY"),
+        var("BOOTSTRAP_BASE_URL"),
+    );
+    if model_id.is_empty() {
+        tracing::warn!(%provider, "bootstrap-model: BOOTSTRAP_PROVIDER set but BOOTSTRAP_MODEL empty — skipping");
+        return;
+    }
+    let mut api_key_ref = None;
+    if !api_key.is_empty() && provider != "ollama" && provider != "cli" {
+        let name = format!("{provider}_api_key");
+        let description = format!("Bootstrap {provider} API key (auto-configured by setup)");
+        let stored = match native.vault_keys().await {
+            Ok(keys) => crate::routes::settings::set_system_secret(
+                db,
+                &keys,
+                &name,
+                &api_key,
+                &description,
+                &["bootstrap", &provider],
+            )
+            .await
+            .map_err(|f| f.to_string())
+            .and_then(|r| r),
+            Err(f) => Err(f.to_string()),
+        };
+        if let Err(err) = stored {
+            tracing::error!(%err, %provider, "bootstrap-model: vault write failed — aborting seed to avoid creating an unusable model row");
+            return;
+        }
+        api_key_ref = Some(name);
+    }
+    let topics = crate::routes::topics::SINGLE_MODEL_CHAT_TOPICS;
+    let roles: Map<String, Value> = topics
+        .iter()
+        .map(|t| ((*t).to_owned(), Value::from("primary")))
+        .collect();
+    let inserted = sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, api_key_ref, topics, topic_roles, is_enabled, is_default)
+         VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7::jsonb, true, true)",
+    )
+    .bind(format!("{provider} {model_id}"))
+    .bind(&provider)
+    .bind(&model_id)
+    .bind(&base_url)
+    .bind(api_key_ref.as_deref())
+    .bind(topics.as_slice())
+    .bind(Value::Object(roles).to_string())
+    .execute(db)
+    .await;
+    match inserted {
+        Ok(_) => tracing::info!(
+            %provider,
+            %model_id,
+            has_key = api_key_ref.is_some(),
+            "bootstrap-model: seeded default model from BOOTSTRAP_* env"
+        ),
+        Err(err) => tracing::error!(%err, %provider, %model_id, "bootstrap-model: insert failed"),
+    }
+}
 
 /// `INTERRUPTED_ERROR`.
 pub const INTERRUPTED_ERROR: &str = "Interrupted by a restart";
@@ -759,6 +1031,21 @@ pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path
     let Ok(db) = state.db().cloned() else {
         return;
     };
+    if let Some(native) = state.native.as_ref() {
+        migrate_env_to_db(state).await;
+        bootstrap_default_model(native).await;
+        match crate::routes::voice::speech::Speech::new(state) {
+            Ok(speech) => {
+                if let Err(err) = speech.migrate_to_lanes().await {
+                    tracing::error!(%err, "Moving the voice engine settings onto the speech lanes failed; bind them on the Topics page");
+                }
+            }
+            Err(err) => {
+                tracing::error!(%err, "Moving the voice engine settings onto the speech lanes failed; bind them on the Topics page");
+            }
+        }
+        bootstrap_artifact_settings(state).await;
+    }
     let permissions = match state.gateway_handler() {
         Some(d) => Arc::clone(d.permissions()),
         None => octipus_agent::permissions::PermissionManager::new(db.clone()),

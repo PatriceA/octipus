@@ -6,12 +6,21 @@
 #    user, save a note and write a workspace file through it. Stop Node and
 #    copy its workspace into the compose workspace volume as uid 1000.
 # 2. Snapshot every table (row count and a digest of all rows).
-# 3. Start the Rust backend image on the same database (its entrypoint runs
-#    migrate + seed, then serves), stop it, snapshot again: every table must
-#    be unchanged.
+# 3. Run the Rust image's `octipus migrate` and `octipus seed` on the same
+#    database, snapshot again: every table must be unchanged. Then boot it,
+#    stop it: every table must again be unchanged except the six that boot
+#    writes runtime state into, as Node's boot does on every start (capability
+#    probes, the mcp-bootstrap token and its audit row, the scheduled cleanup
+#    run, the artifact cleanup job and scheduler heartbeat in
+#    kv_queue/kv_store; `boot_tables` in install-lib.sh), which may only grow.
 # 4. Start it again and read the note and the workspace file back natively
 #    with the token Node issued (same JWT_SECRET); recreate the container and
 #    read the file again (it lives on the volume, not in the container).
+#
+# This covers an external-database install. A Node embedded (PGlite)
+# DATA_DIR is converted natively by `octipus import-pglite`, tested by
+# rust/bin/octipus/tests/embedded.rs; Node runs here only as the old install
+# being upgraded, from the frozen reference, never from the Rust side.
 #
 # Containers, networks and volumes are removed on exit.
 #
@@ -28,8 +37,6 @@
 set -euo pipefail
 # shellcheck source=install-lib.sh
 source "$(dirname "$0")/install-lib.sh" octipus-upgrade
-
-[[ -x "$repo/node_modules/.bin/tsx" ]] || fail "$repo/node_modules/.bin/tsx missing: run npm ci in $repo"
 
 build_image
 check_no_node
@@ -106,8 +113,17 @@ snapshot() {
 snapshot >"$work/before.txt"
 log "snapshot: $(wc -l <"$work/before.txt") tables"
 
-# ---- 3. Rust backend on the same database: boot keeps every row ----
+# ---- 3. Rust migrate + seed keep every row; boot loses none ----
 # Compared before any request: requests themselves may append audit rows.
+log "running the Rust backend's migrate and seed"
+dc run --rm --no-deps -T --entrypoint /bin/sh octipus -c 'octipus migrate && octipus seed' >"$work/migrate.log" 2>&1 \
+  || { cat "$work/migrate.log" >&2; fail "octipus migrate/seed on Node's database"; }
+snapshot >"$work/after.txt"
+if ! diff -u "$work/before.txt" "$work/after.txt" >&2; then
+  fail "tables changed by migrate and seed (diff above)"
+fi
+log "ok: all $(wc -l <"$work/after.txt") tables unchanged by migrate and seed"
+
 log "starting the Rust backend"
 start_rust() {
   compose_up octipus
@@ -116,11 +132,10 @@ start_rust() {
 }
 start_rust
 dc stop octipus >/dev/null 2>&1
-snapshot >"$work/after.txt"
-if ! diff -u "$work/before.txt" "$work/after.txt" >&2; then
-  fail "tables changed across the upgrade (diff above)"
-fi
-log "ok: all $(wc -l <"$work/after.txt") tables unchanged by migrate, seed and boot"
+snapshot >"$work/booted.txt"
+check_boot_snapshot "$work/before.txt" "$work/booted.txt" \
+  || fail "boot changed user data, the table set or a runtime table's row count (details above)"
+log "ok: boot kept every non-runtime table byte-identical and lost no runtime row ($(wc -l <"$work/booted.txt") tables)"
 
 # ---- 4. Node's data served natively, with Node's session token ----
 start_rust

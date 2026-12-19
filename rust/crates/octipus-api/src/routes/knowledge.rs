@@ -272,6 +272,29 @@ pub(crate) async fn readiness(
     Ok(Reply::status(status, out))
 }
 
+/// Node's `onCapabilitiesChanged` handler: a knowledge base that just got
+/// its embedding model is self-checked in the background (`was_on` read
+/// before the write).
+// ponytail: called from the topic binding write only; model enable/disable
+// paths that flip the capability skip it, add there when they publish
+// `capabilities:changed`.
+pub(crate) async fn self_check_if_embedding_turned_on(state: &Arc<AppState>, was_on: bool) {
+    let Ok(db) = state.db() else { return };
+    match embedding_on(db).await {
+        Ok(true) if !was_on => {}
+        Ok(_) => return,
+        Err(err) => {
+            tracing::error!(%err, "KB self-check after an embedding model was configured failed");
+            return;
+        }
+    }
+    let Ok(host) = Host::new(state).await else {
+        return;
+    };
+    let (bound, check) = bound_check(state, &host).await;
+    drop(KB.start(bound, check));
+}
+
 /// The services an embedding call of this route reads (`EmbedHost`): the
 /// model registry, the system vault, the front's environment and settings
 /// (`config.ollama`, `config.litellm`) and the usage log.

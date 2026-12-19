@@ -2,7 +2,7 @@
 
 import { GripVertical, ListChecks, Plus, RotateCcw, Shield, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type JSX } from 'react';
-import { describePlanLoops } from '../../src/core/agent/pipeline-validation';
+import { describePlanLoops } from '../../src/shared/pipeline-validation';
 
 interface Step {
   name: string;
@@ -463,4 +463,4 @@ export function PipelineGraph({
 // Re-export the validator from the shared (bun-test-covered) location.
 // `@/*` in this Next.js app resolves to `./web/*`, so we use a relative
 // path to reach `src/core/agent/pipeline-validation.ts`.
-export { validatePipelineStages } from '../../src/core/agent/pipeline-validation';
+export { validatePipelineStages } from '../../src/shared/pipeline-validation';

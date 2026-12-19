@@ -31,12 +31,9 @@ the one-command installers follow `main`. See the
 curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash -s -- --quick
 ```
 
-```powershell
-# Windows PowerShell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.ps1))) -Quick
-```
+On Windows, run the command above inside WSL2 (`wsl --install`), or use the Docker setup in [docs/INSTALLATION.md](docs/INSTALLATION.md); the backend does not run natively on Windows.
 
-Quick start uses embedded storage with default paths and ports, asks for an admin account and one model provider, then runs `octi start web` and opens **http://localhost:3007**. Drop `--quick` / `-Quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
+Quick start uses embedded storage (Linux x86_64; elsewhere set an external PostgreSQL, see the installation guide) with default paths and ports, asks for an admin account, then starts the backend, which serves the web app on **http://localhost:3005**. Drop `--quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
 
 For Docker without host Node/npm, clone this repository and run `bash scripts/install-docker.sh`; keep the checked-in `.env.docker` template available because Compose loads it into the app container. The web UI is **http://localhost:3017**.
 
@@ -138,17 +135,15 @@ Full feature breakdown: see the [documentation index](#documentation) below.
 
 ```bash
 git clone --branch v0.8.0 https://github.com/PatriceA/octipus.git
-cd octipus && npm ci
-cd web && npm ci && cd ..
-cd mcp-server && npm ci && cd ..   # standalone MCP server (not a root workspace)
-npm run build
-npm --prefix web run build
-npm run setup        # the single wizard (same as `octi setup`)
-node bin/octi.mjs start web   # backend + web UI (server / browser); works on Windows too
-# …or `node bin/octi.mjs start` for the backend alone, then `npm run tui` / `node bin/octi.mjs desktop`
+cd octipus
+(cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)   # the backend: no Node
+npm --prefix web ci && npm --prefix web run build   # the web app the backend serves (client build only)
+bin/octi setup       # the setup wizard
+bin/octi start       # the backend; it serves the web UI on API_PORT
+# terminal clients (Node): npm ci, then `bin/octi tui` or `bin/octi edit`
 ```
 
-Then open [http://localhost:3007](http://localhost:3007) and log in
+Then open [http://localhost:3005](http://localhost:3005) and log in
 with the admin account you registered during `octi setup`. The terminal
 sets up the install; the **setup guide** on the home page then sets Octipus
 up for what you do: coding agents, your mailbox, a chat, separate areas of

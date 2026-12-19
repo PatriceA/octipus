@@ -5,7 +5,7 @@ import { useUndoToast } from '@/components/ui/undo-toast';
 import { api } from '@/lib/api';
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace, useWorkspaceId } from '@/lib/workspace-context';
-import { isActiveStatus, type TaskStatus } from '../../../src/core/tasks/status';
+import { isActiveStatus, type TaskStatus } from '../../../src/shared/tasks/status';
 import { browserTimezone, type Todo, type TodoPatch } from './model';
 
 /** Done to-dos per page: the server's default for GET /tasks; "Show more" asks for another (`doneLimit`). */

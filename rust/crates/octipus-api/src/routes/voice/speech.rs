@@ -1314,6 +1314,249 @@ pub(crate) fn data_policy(row: &ModelConfigRow) -> Value {
     json!({ "hosting": if hosted_locally(row) { "local" } else { "remote" } })
 }
 
+/// `VOICE_LANES_MIGRATION_KEY`.
+const VOICE_LANES_MIGRATED: &str = "_system.voiceLanesMigrated";
+
+/// One `migrate-to-lanes.ts` candidate: a catalog row, explicit when the
+/// retired setting named it.
+struct Candidate {
+    row: NewRow,
+    model_path: Option<String>,
+    explicit: bool,
+}
+
+/// An unsaved row, for `speechRowAvailable` before `ensureRow`.
+fn unsaved(c: &Candidate) -> ModelConfigRow {
+    let mut metadata = Map::new();
+    if let Some(s) = &c.row.speech {
+        metadata.insert("speech".into(), s.clone());
+    }
+    if let Some(p) = &c.model_path {
+        metadata.insert("modelPath".into(), p.clone().into());
+    }
+    ModelConfigRow {
+        id: String::new(),
+        name: c.row.name.clone(),
+        provider: c.row.provider.to_owned(),
+        model_id: c.row.model_id.clone(),
+        endpoint: None,
+        api_key_ref: None,
+        org_id: None,
+        owner_user_id: None,
+        max_tokens: 0,
+        context_window: 0,
+        supports_vision: false,
+        supports_audio_input: false,
+        supports_tools: false,
+        supports_streaming: false,
+        default_temperature: None,
+        default_top_p: None,
+        default_max_tokens: None,
+        topics: None,
+        priority: 0,
+        topic_roles: json!({}),
+        cost_per_input_token: 0.0,
+        cost_per_output_token: 0.0,
+        is_enabled: true,
+        is_default: false,
+        metadata: Value::Object(metadata),
+    }
+}
+
+/// The retired `voice.*` engine settings (`voiceConfigSchema`, `.catch` to
+/// the default).
+struct Retired {
+    stt: &'static str,
+    faster: &'static str,
+    whisper_path: Option<String>,
+    tts: &'static str,
+    piper_path: Option<String>,
+}
+
+impl Speech<'_> {
+    async fn retired(&self) -> Result<Retired, Failure> {
+        let ctx = super::super::settings::ctx(self.state).await?;
+        let text = |v: Value| v.as_str().map(str::to_owned);
+        let pick = |v: Option<String>, allowed: &[&'static str], default: &'static str| {
+            v.and_then(|v| allowed.iter().copied().find(|a| *a == v))
+                .unwrap_or(default)
+        };
+        Ok(Retired {
+            stt: pick(
+                text(ctx.get("voice.sttProvider").await?),
+                &["auto", "whisper", "fasterwhisper", "mistral", "openai"],
+                "auto",
+            ),
+            faster: pick(
+                text(ctx.get("voice.fasterWhisperModel").await?),
+                &["tiny", "base", "small", "medium", "large"],
+                "small",
+            ),
+            whisper_path: text(ctx.get("voice.whisperModelPath").await?),
+            tts: pick(
+                text(ctx.get("voice.ttsProvider").await?),
+                &["mistral", "openai", "kokoro", "piper"],
+                "mistral",
+            ),
+            piper_path: text(ctx.get("voice.piperModelPath").await?),
+        })
+    }
+
+    /// `candidatesFor(direction)`: in the order the old settings meant.
+    fn candidates_for(v: &Retired, dir: Dir) -> Vec<Candidate> {
+        // `chosenModelPath`: a path the install never chose says nothing.
+        let chosen_path = |p: &Option<String>, fallback: Option<&str>| {
+            p.clone()
+                .filter(|p| !p.is_empty() && Some(p.as_str()) != fallback)
+        };
+        let make = |kind: Kind, d: Dir, size: Option<&str>, path: Option<String>| {
+            catalog_entry(kind, d, size)
+                .ok()
+                .flatten()
+                .map(|row| (kind, row, path))
+        };
+        let whisper = || {
+            make(
+                Kind::Whisper,
+                Dir::Stt,
+                None,
+                chosen_path(&v.whisper_path, Some("./models/whisper/ggml-base.bin")),
+            )
+        };
+        let cloud = |kind: Kind| make(kind, dir, None, None);
+        let build = |list: Vec<Option<(Kind, NewRow, Option<String>)>>, chosen: Option<Kind>| {
+            let mut out: Vec<Candidate> = Vec::new();
+            let mut rest = Vec::new();
+            for (kind, row, model_path) in list.into_iter().flatten() {
+                if Some(kind) == chosen {
+                    out.push(Candidate {
+                        row,
+                        model_path,
+                        explicit: true,
+                    });
+                } else {
+                    rest.push(Candidate {
+                        row,
+                        model_path,
+                        explicit: false,
+                    });
+                }
+            }
+            out.extend(rest);
+            out
+        };
+        match dir {
+            Dir::Stt => {
+                // faster-whisper was never part of `auto`: only by name.
+                let auto = || vec![whisper(), cloud(Kind::Mistral), cloud(Kind::Openai)];
+                match Kind::parse(v.stt).filter(|_| v.stt != "auto") {
+                    Some(Kind::FasterWhisper) => {
+                        let mut list =
+                            vec![make(Kind::FasterWhisper, Dir::Stt, Some(v.faster), None)];
+                        list.extend(auto());
+                        build(list, Some(Kind::FasterWhisper))
+                    }
+                    Some(k) => build(auto(), Some(k)),
+                    None => build(auto(), None),
+                }
+            }
+            Dir::Tts => {
+                let kokoro = || make(Kind::Kokoro, Dir::Tts, None, None);
+                let piper = || {
+                    make(
+                        Kind::Piper,
+                        Dir::Tts,
+                        None,
+                        chosen_path(&v.piper_path, None),
+                    )
+                };
+                // `mistral` is the setting's default, not necessarily a choice.
+                if v.tts == "mistral" {
+                    return build(vec![cloud(Kind::Mistral), kokoro(), piper()], None);
+                }
+                let auto = vec![kokoro(), piper(), cloud(Kind::Mistral), cloud(Kind::Openai)];
+                build(auto, Kind::parse(v.tts))
+            }
+        }
+    }
+
+    /// `migrateDirection`: a lane already bound is left as is; else the
+    /// explicit choice, else (stt) the first local engine, else the first that
+    /// can run becomes `primary`, and the first runnable of the other kind
+    /// (local ↔ cloud) `backup`.
+    async fn migrate_direction(&self, v: &Retired, dir: Dir) -> Result<String, Failure> {
+        let lane = dir.lane();
+        if self.registry.get_model_for_topic(lane).await?.is_some() {
+            return Ok(format!("{lane}: already bound, left as is"));
+        }
+        let mut runnable: Vec<(Candidate, bool)> = Vec::new();
+        for c in Self::candidates_for(v, dir) {
+            let ok = self.available(&unsaved(&c)).await.is_ok();
+            if ok || c.explicit {
+                let local = c.row.provider == LOCAL_AUDIO;
+                runnable.push((c, local));
+            }
+        }
+        let primary = runnable
+            .iter()
+            .position(|(c, _)| c.explicit)
+            .or_else(|| {
+                (dir == Dir::Stt)
+                    .then(|| runnable.iter().position(|(_, l)| *l))
+                    .flatten()
+            })
+            .or_else(|| (!runnable.is_empty()).then_some(0));
+        let Some(primary) = primary else {
+            return Ok(format!("{lane}: nothing configured, left unbound"));
+        };
+        let local = runnable[primary].1;
+        let backup = runnable
+            .iter()
+            .enumerate()
+            .find(|(i, (_, l))| *i != primary && *l != local)
+            .map(|(i, _)| i);
+        let name = runnable[primary].0.row.name.clone();
+        let backup_name = backup.map(|i| runnable[i].0.row.name.clone());
+        for (i, role) in std::iter::once((primary, "primary")).chain(backup.map(|b| (b, "backup")))
+        {
+            let c = &runnable[i].0;
+            let row = if let Some(r) = self.registry.get_model(&c.row.name).await? {
+                r
+            } else {
+                let mut m = unsaved(c).metadata.as_object().cloned().unwrap_or_default();
+                m.insert("capabilitiesDetectedAt".into(), now_iso().into());
+                self.register(&c.row, None, None, &Value::Object(m)).await?
+            };
+            let mut roles = row.topic_roles.as_object().cloned().unwrap_or_default();
+            roles.insert(lane.into(), role.into());
+            self.set_roles(&row, &Value::Object(roles)).await?;
+        }
+        Ok(match backup_name {
+            Some(b) => format!("{lane}: {name} (backup {b})"),
+            None => format!("{lane}: {name}"),
+        })
+    }
+
+    /// `migrateVoiceSettingsToLanes`: once per install (a stored marker), the
+    /// retired `voice.*` engines become the Transcription and Speech lanes.
+    pub(crate) async fn migrate_to_lanes(&self) -> Result<Option<Vec<String>>, Failure> {
+        let ctx = super::super::settings::ctx(self.state).await?;
+        if octipus_models::js::truthy(&ctx.get(VOICE_LANES_MIGRATED).await?) {
+            return Ok(None);
+        }
+        let v = self.retired().await?;
+        let done = vec![
+            self.migrate_direction(&v, Dir::Stt).await?,
+            self.migrate_direction(&v, Dir::Tts).await?,
+        ];
+        ctx.set(VOICE_LANES_MIGRATED, Value::from(now_iso()), "system")
+            .await?
+            .map_err(Failure::internal)?;
+        tracing::info!(result = ?done, "Voice engines moved to the Transcription and Speech lanes");
+        Ok(Some(done))
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;

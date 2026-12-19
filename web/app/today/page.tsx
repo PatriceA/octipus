@@ -24,8 +24,8 @@ import type { NoteDetail, NoteIndexEntry, TagCount } from '../notes/types';
 import { useNoteDraft } from '../notes/use-note-draft';
 import { useNoteTodos } from '../notes/use-note-todos';
 import type { CalendarEvent } from '../../../src/shared/calendar';
-import { todayParts } from '../../../src/core/tasks/smart-lists';
-import { toLookup } from '../../../src/core/tasks/structure';
+import { todayParts } from '../../../src/shared/tasks/smart-lists';
+import { toLookup } from '../../../src/shared/tasks/structure';
 
 /** A to-do made from today's note is one for today. */
 const TODAY_TODO = { myDay: true };

@@ -1,20 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from 'vitest';
-import { CommandRegistry, registerBuiltinCommands } from '@/core/gateway/commands';
 import { OCTIPUS_SLASH_COMMANDS } from './slash-commands';
 
 /**
- * The composer's autocomplete list is static; the gateway's registry is the
- * truth. Neither side may gain or lose a command without the other — `/persona`
+ * The composer's autocomplete list is static; the gateway's registry (the
+ * `COMMANDS` table of the Rust gateway) is the truth. Neither side may gain or lose a command without the other — `/persona`
  * sat in the registry for months while the TUI never offered it.
  */
 const HIDDEN = new Set(['work-plan-status']); // internal poll, not a user command
 
 test('gateway slash entries mirror the registry (names and aliases)', () => {
-  const registry = new CommandRegistry();
-  registerBuiltinCommands(registry);
-  const registered = new Map(registry.getAvailable(true).map((c) => [c.name, [...c.aliases].sort()]));
+  const rust = readFileSync(resolve(import.meta.dirname, '../../rust/crates/octipus-api/src/gateway/handlers/commands.rs'), 'utf8');
+  const table = rust.slice(rust.indexOf('static COMMANDS'), rust.indexOf('];', rust.indexOf('static COMMANDS')));
+  const registered = new Map([...table.matchAll(/def\(\s*"([^"]+)",\s*&\[([^\]]*)\]/g)]
+    .map((m) => [m[1], [...m[2].matchAll(/"([^"]+)"/g)].map((a) => a[1]).sort()] as const));
+  expect(registered.size).toBeGreaterThan(10);
   const listed = new Map(OCTIPUS_SLASH_COMMANDS.filter((c) => c.source === 'gateway').map((c) => [c.name, [...(c.aliases ?? [])].sort()]));
 
   const missingFromTui = [...registered.keys()].filter((n) => !HIDDEN.has(n) && !listed.has(n));

@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 const SEEDS_JSON: &str = include_str!("../../../../contract/seeds.json");
 
@@ -101,24 +101,59 @@ pub enum SeedError {
     Db(#[from] sqlx::Error),
 }
 
+/// The seed steps, in Node's boot order.
+const STEPS: [&str; 4] = [
+    "preset-templates",
+    "skills",
+    "skill-topic-assignments",
+    "roles",
+];
+
+/// The same connection failure again, for the next step's report
+/// (`sqlx::Error` is not `Clone`).
+fn again(err: &sqlx::Error) -> sqlx::Error {
+    match err {
+        sqlx::Error::PoolClosed => sqlx::Error::PoolClosed,
+        sqlx::Error::PoolTimedOut => sqlx::Error::PoolTimedOut,
+        other => sqlx::Error::Protocol(other.to_string()),
+    }
+}
+
 /// Run every seed in Node's boot order. Like Node's `seedStep`, a failing
 /// step is logged and does not stop the others; the failures are returned.
 pub async fn seed(db: &PgPool) -> Vec<(&'static str, SeedError)> {
+    // One connection, as Node's sequential seed: rows inserted from rotating
+    // pool connections land on alternating pages (each backend keeps its own
+    // insert target block), and every unordered read then lists them in that
+    // order instead of Node's.
+    let mut conn = match db.acquire().await {
+        Ok(conn) => conn,
+        // No connection, so no step ran: each reports it, as Node's
+        // `seedStep` would for every step against a dead database.
+        Err(err) => {
+            tracing::error!(error = %err, "System-data seed failed — no database connection");
+            return STEPS.iter().map(|s| (*s, again(&err).into())).collect();
+        }
+    };
+    let db = &mut *conn;
     let seeds = match serde_json::from_str::<Seeds>(SEEDS_JSON) {
         Ok(seeds) => seeds,
         Err(err) => return vec![("data", err.into())],
     };
     let mut failed = Vec::new();
     for (step, result) in [
-        ("preset-templates", seed_presets(db, &seeds.presets).await),
-        ("skills", seed_skills(db, &seeds.skills).await),
+        (
+            "preset-templates",
+            seed_presets(&mut *db, &seeds.presets).await,
+        ),
+        ("skills", seed_skills(&mut *db, &seeds.skills).await),
         (
             "skill-topic-assignments",
-            seed_assignments(db, &seeds.skill_topic_assignments).await,
+            seed_assignments(&mut *db, &seeds.skill_topic_assignments).await,
         ),
         (
             "roles",
-            seed_roles(db, &seeds.roles, &seeds.retired_tool_ids).await,
+            seed_roles(&mut *db, &seeds.roles, &seeds.retired_tool_ids).await,
         ),
     ] {
         if let Err(err) = result {
@@ -300,14 +335,14 @@ fn json_array(text: Option<String>) -> Result<Vec<Value>, serde_json::Error> {
     }
 }
 
-async fn seed_presets(db: &PgPool, presets: &[Preset]) -> Result<(), SeedError> {
+async fn seed_presets(db: &mut PgConnection, presets: &[Preset]) -> Result<(), SeedError> {
     for preset in presets {
         let row: Option<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT id::text, steps::text, parameters::text, shipped_hash
              FROM pipeline_templates WHERE name = $1 LIMIT 1",
         )
         .bind(&preset.name)
-        .fetch_optional(db)
+        .fetch_optional(&mut *db)
         .await?;
         let Some((id, steps, parameters, shipped_hash)) = row else {
             sqlx::query(
@@ -319,19 +354,27 @@ async fn seed_presets(db: &PgPool, presets: &[Preset]) -> Result<(), SeedError> 
             .bind(Value::Array(preset.steps.clone()).to_string())
             .bind(preset.parameters.as_ref().map(|p| Value::Array(p.clone()).to_string()))
             .bind(steps_hash(&preset.steps))
-            .execute(db)
+            .execute(&mut *db)
             .await?;
             tracing::info!(template = preset.name, "Seeded preset pipeline template");
             continue;
         };
-        reconcile_preset(db, preset, &id, &steps, parameters, shipped_hash.as_deref()).await?;
+        reconcile_preset(
+            &mut *db,
+            preset,
+            &id,
+            &steps,
+            parameters,
+            shipped_hash.as_deref(),
+        )
+        .await?;
     }
     Ok(())
 }
 
 /// `reconcilePreset`.
 async fn reconcile_preset(
-    db: &PgPool,
+    db: &mut PgConnection,
     preset: &Preset,
     id: &str,
     steps: &str,
@@ -351,7 +394,7 @@ async fn reconcile_preset(
             sqlx::query("UPDATE pipeline_templates SET parameters = $2::jsonb, updated_at = now() WHERE id = $1::uuid")
                 .bind(id)
                 .bind(Value::Array(existing).to_string())
-                .execute(db)
+                .execute(&mut *db)
                 .await?;
             tracing::info!(
                 template = preset.name,
@@ -382,14 +425,14 @@ async fn reconcile_preset(
         .bind(id)
         .bind(steps.map(|s| Value::Array(s).to_string()))
         .bind(hash)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
     Ok(())
 }
 
 // ----------------------------------------------------------------- skills
 
-async fn seed_skills(db: &PgPool, skills: &[Skill]) -> Result<(), SeedError> {
+async fn seed_skills(db: &mut PgConnection, skills: &[Skill]) -> Result<(), SeedError> {
     let ids: Vec<&str> = skills
         .iter()
         .filter_map(|s| s.row.get("id")?.as_str())
@@ -401,7 +444,7 @@ async fn seed_skills(db: &PgPool, skills: &[Skill]) -> Result<(), SeedError> {
          FROM skills WHERE id = ANY($1)",
     )
     .bind(&ids)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     let stored: HashMap<String, Value> = rows
         .into_iter()
@@ -425,7 +468,7 @@ async fn seed_skills(db: &PgPool, skills: &[Skill]) -> Result<(), SeedError> {
                 )
                 .bind(id)
                 .bind(skill.shipped.to_string())
-                .execute(db)
+                .execute(&mut *db)
                 .await?;
             }
             None => {
@@ -434,7 +477,7 @@ async fn seed_skills(db: &PgPool, skills: &[Skill]) -> Result<(), SeedError> {
                        $1::jsonb || jsonb_build_object('created_at', now(), 'updated_at', now()))",
                 )
                 .bind(skill.row.to_string())
-                .execute(db)
+                .execute(&mut *db)
                 .await?;
                 tracing::info!(skill = id, "Seeded skill");
             }
@@ -443,12 +486,15 @@ async fn seed_skills(db: &PgPool, skills: &[Skill]) -> Result<(), SeedError> {
     Ok(())
 }
 
-async fn seed_assignments(db: &PgPool, assignments: &Assignments) -> Result<(), SeedError> {
+async fn seed_assignments(
+    db: &mut PgConnection,
+    assignments: &Assignments,
+) -> Result<(), SeedError> {
     for retired in &assignments.retired {
         sqlx::query("DELETE FROM skill_topic_assignments WHERE skill_id = $1 AND topic = $2")
             .bind(&retired.skill_id)
             .bind(&retired.topic)
-            .execute(db)
+            .execute(&mut *db)
             .await?;
     }
     for a in &assignments.defaults {
@@ -460,7 +506,7 @@ async fn seed_assignments(db: &PgPool, assignments: &Assignments) -> Result<(), 
         .bind(&a.skill_id)
         .bind(&a.topic)
         .bind(a.is_active)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
     }
     Ok(())
@@ -573,7 +619,7 @@ fn json_text<T: serde::Serialize>(v: Option<&T>) -> Option<String> {
 }
 
 async fn seed_roles(
-    db: &PgPool,
+    db: &mut PgConnection,
     roles: &[BuiltinRole],
     retired: &Retired,
 ) -> Result<(), SeedError> {
@@ -595,7 +641,7 @@ async fn seed_roles(
              FROM roles WHERE role = $1 LIMIT 1",
         )
         .bind(&config.role)
-        .fetch_optional(db)
+        .fetch_optional(&mut *db)
         .await?;
         let existing = existing.map(|r| RoleRow {
             customized: r.0,
@@ -622,7 +668,7 @@ async fn seed_roles(
             .bind(&config.description)
             .bind(&config.default_topic)
             .bind(&config.system_prompt_template)
-            .execute(db)
+            .execute(&mut *db)
             .await?;
             tracing::info!(role = config.role, "Seeded role to database");
             continue;
@@ -651,7 +697,7 @@ async fn seed_roles(
         .bind(u.description.is_some())
         .bind(u.description.flatten())
         .bind(u.default_topic)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
         tracing::info!(role = config.role, "Updated role from code");
     }

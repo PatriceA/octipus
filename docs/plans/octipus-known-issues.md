@@ -817,3 +817,54 @@ Fix in Rust: a native decision call over the `decision` topic model wired into `
 **Rust requirement.** The escalation offers a third choice, "rework with these findings", which sends the QA findings back to Implementation with one extra retry. "Abort" fails the run as its label says, or the label is changed to describe what it does.
 
 **Regression test.** An item whose QA fails on the last retry: choosing rework starts Implementation with the QA findings and one more QA attempt is allowed. Choosing Abort leaves the run `failed`.
+
+## 85. Model health reports the bootstrap provider that Node's stale cache hides
+
+**Status** Accepted deliberate conformance deviation (Node bug, not reproduced; b5fb2e55 W1, 18 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**Source** `04-models`, `$.http[1]` (`GET /api/models/health`).
+
+Node starts `HealthChecker.startPeriodicChecks` in `gateway.start`, before `bootstrapDefaultModel` writes the `BOOTSTRAP_PROVIDER` row. The first periodic check caches `health:all` with no providers for its 30 second TTL, so the recorded response lists `providers: []` although the `custom-openai fake-model` row exists and answers. Rust writes the bootstrap model in `boot_workers::bootstrap_default_model` and reports the live provider list, so its response contains the `custom-openai` provider with `fake-model` healthy. Everything else in the response is identical.
+
+## 86. Writing a secret setting audits one vault read, Node audits two
+
+**Status** Accepted deliberate conformance deviation (Node bug, not reproduced; b5fb2e55 W1, 18 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**Source** `32-settings-native` and every later recording, through the cumulative `audit_log` snapshot.
+
+After `PUT /api/settings` stores `litellm.apiKey` in the vault, Node's hot-reload handler runs twice in the same process: once called directly by the settings service and once more from its own subscriber to the `settings:changed` notification it just published. Each run reads `litellm_api_key` from the vault, so Node writes two `credential_accessed` audit rows for one change. Rust (`routes/settings.rs`, `Ctx::set`) reads the secret once and writes one row. The baseline therefore holds one more `credential_accessed` row than the Rust recording, and the shifted audit labels make the later recordings differ.
+
+## 87. A scheduled backup without `pg_dump` reports a different error text
+
+**Status** Accepted deliberate conformance deviation (b5fb2e55 W1, 18 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**Source** `51-admin-recording`, `GET /api/backups`, `lastRun.error`.
+
+Neither recording host has the PostgreSQL client tools, so the scheduled backup fails on both backends. Node reports `pg_dump failed: pg_dump could not start (ENOENT)`, the launch error of `src/utils/proc.ts` wrapped in the exit-code message, as if `pg_dump` had run and failed. Rust (`octipus-cli/src/backup.rs`, `dump_database`) reports `pg_dump could not run (No such file or directory (os error 2)); install the PostgreSQL client tools`, which names the missing tool and the remedy. The rest of the response is identical.
+
+## 88. The MCP capability path deviation now reaches every recording
+
+**Status** Accepted deliberate conformance deviation, a wider scope of #79 D-R1-3 (b5fb2e55 W1, 18 Dec 2026). The known-issues gate has nothing to change in Rust.
+
+**Source** `00-boot` to `58-health-native`, `$.db.capabilities` (digest `8fd2d9533402e326` in the baseline). `48-models-recording`, `$.http[70].response[20].path`.
+
+Before the cutover Node booted the conformance stack, so its own probe wrote the `capabilities` rows and only recordings 48 to 58 showed the Rust row. Since 6ab the Rust boot writes them, so the `mcp` row carries the native `octipus-mcp` path from `00-boot` on. The snapshot sorts rows by content before numbering their ids, so the different path also moves the row and renumbers the ids of the rows after it. With Node's path substituted into the `mcp` row, the Rust rows equal the baseline rows apart from those id labels, and the digest difference is this path alone.
+
+## 89. The backend no longer runs natively on Windows
+
+**Symptom.** The Node backend ran natively on Windows through `bin/octi.cmd` and `scripts/install.ps1`. The Rust backend does not build for Windows: `cargo check --locked --target x86_64-pc-windows-gnu -p octipus-cli -p octipus -p octipus-mcp` (rust:1.96-bookworm with mingw-w64, 2026-12-18) exits 101 at `crates/octipus-models/src/media.rs:257` (`cannot find unix in os`).
+
+**Cause.** About 40 files in `octipus-tools`, `octipus-api` and `octipus-models` use Unix sockets, Unix signals, `libc` errno and signal constants, and Unix file permissions. These cover the shell sandbox, the egress proxy, the CLI agent workers and spill files. The embedded Postgres bundle (D1) is pinned for `x86_64-unknown-linux-gnu` only.
+
+**Decision (user, 18 Dec 2026).** Windows is supported through WSL2 or Docker only. `scripts/install.ps1` and `scripts/update.ps1` stop with exit 1 and print the WSL2 and Docker instructions. `docs/INSTALLATION.md` and `README.md` describe the same. `bin/octi.cmd` stays for the optional Windows clients, and its backend paths point to the same documentation.
+
+**Deliberate deviation.** This is a platform change against Node, not a defect to reproduce. A native Windows port would be a separate plan item.
+
+
+## 90. A secret setting's `settings:changed` event carries no value
+
+**Symptom.** Node's generic settings write publishes every change, including secret settings such as the artifact JWT signing key `artifacts.tokenSecret`, as a `settings:changed` PostgreSQL notification with `value` and `oldValue`, and caches the raw value in the shared `kv_store` cache. Any database role that can `LISTEN` or read the cache sees the secret; a failed write can also put it into a logged SQL error. The first-boot bootstrap of the signing key goes through that path.
+
+**Rust behaviour.** For a key the settings registry marks `isSecret`, `rust/crates/octipus-api/src/routes/settings.rs` publishes only `{"key", "updatedBy"}`, deletes the cache entry `settings:<key>` instead of writing it, and redacts the value in a write error. The settings listener in `rust/crates/octipus-api/src/pipeline/settings.rs` reloads its snapshot from the `settings` table when an event has no value. Stored rows are unchanged (same format and upsert), so existing keys keep working. Test: `tests/soak_boot_workers.rs::artifact_signing_key_is_stored_but_never_published_or_cached`.
+
+**Deliberate deviation.** A Node subscriber on the same database would no longer receive secret values; after the cutover there is none.

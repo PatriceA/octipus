@@ -13,6 +13,11 @@
 //! target without a pinned
 //! archive, builds an empty bundle: embedded mode then fails at start with a
 //! message, everything else works.
+//!
+//! A second, server-only bundle (`pg17-bundle.tar.gz`, Postgres 17 + the same
+//! pgvector) serves `import-pglite` alone: Octipus v0.1 and v0.2 shipped
+//! PGlite 0.3.x, whose clusters are Postgres 17 and which Postgres 18 cannot
+//! open. Client tools, headers and PL/Python are left out of it.
 
 use std::env;
 use std::fs;
@@ -23,6 +28,8 @@ use sha2::{Digest, Sha256};
 
 const POSTGRES: &str = "18.7.0";
 const PGVECTOR: &str = "0.8.7";
+/// Postgres 17 for `import-pglite` of v0.1/v0.2 PGlite directories.
+const LEGACY_POSTGRES: &str = "17.12.0";
 /// Per target: the `theseus-rs/postgresql-binaries` archive's SHA-256, and the
 /// PGDG pgvector package (`apt.postgresql.org` pool) with its SHA-256.
 // ponytail: Linux x86_64 only, the platform the gates run on. Add a target by
@@ -32,6 +39,9 @@ const PINS: &[Pin] = &[Pin {
     postgres_sha256: "53ca01952cb581145e4fb16b6b3b675da345a82879f350707b9f65863a0642f4",
     pgvector_deb: "postgresql-18-pgvector_0.8.7-2.pgdg12%2B1_amd64.deb",
     pgvector_sha256: "56e7146204f5b12be0270fbb4555a5d3d1519f85227c102861e66f893cb62962",
+    legacy_postgres_sha256: "af316b6e42266ec0a153bdc9194e0b1b5f12c9ce4f0b13d9a96dfca77d9aaecc",
+    legacy_pgvector_deb: "postgresql-17-pgvector_0.8.7-2.pgdg12%2B1_amd64.deb",
+    legacy_pgvector_sha256: "e213e55cd6c9a91d285b79c63f6b2fdd619cffbca29ceb5355ecff93e625858a",
 }];
 
 struct Pin {
@@ -39,6 +49,19 @@ struct Pin {
     postgres_sha256: &'static str,
     pgvector_deb: &'static str,
     pgvector_sha256: &'static str,
+    legacy_postgres_sha256: &'static str,
+    legacy_pgvector_deb: &'static str,
+    legacy_pgvector_sha256: &'static str,
+}
+
+/// One bundle to build: a Postgres release plus pgvector.
+struct Bundle<'a> {
+    postgres: &'a str,
+    postgres_sha256: &'a str,
+    pgvector_deb: &'a str,
+    pgvector_sha256: &'a str,
+    /// Server only (`postgres`, `pg_ctl`, `pg_isready`, libraries, `share`).
+    server_only: bool,
 }
 
 fn main() {
@@ -47,12 +70,15 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OCTIPUS_PG_BUNDLE_CACHE");
     let id = format!("postgresql-{POSTGRES}-pgvector-{PGVECTOR}");
     println!("cargo:rustc-env=OCTIPUS_PG_BUNDLE_ID={id}");
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap_or_default()).join("pg-bundle.tar.gz");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
+    let out = out_dir.join("pg-bundle.tar.gz");
+    let legacy_out = out_dir.join("pg17-bundle.tar.gz");
     let target = env::var("TARGET").unwrap_or_default();
     let pinned = PINS.iter().find(|p| p.target == target);
     let off = env::var("OCTIPUS_PG_BUNDLE").is_ok_and(|v| v == "off");
     let Some(pin) = pinned.filter(|_| !off) else {
         write(&out, b"");
+        write(&legacy_out, b"");
         return;
     };
     let cache = env::var_os("OCTIPUS_PG_BUNDLE_CACHE").map_or_else(
@@ -63,39 +89,71 @@ fn main() {
         },
         PathBuf::from,
     );
-    let cached = cache.join(format!("{id}-pgdg-{target}.tar.gz"));
+    let main = Bundle {
+        postgres: POSTGRES,
+        postgres_sha256: pin.postgres_sha256,
+        pgvector_deb: pin.pgvector_deb,
+        pgvector_sha256: pin.pgvector_sha256,
+        server_only: false,
+    };
+    stage(
+        &cache.join(format!("{id}-pgdg-{target}.tar.gz")),
+        &out,
+        &main,
+        &target,
+    );
+    let legacy = Bundle {
+        postgres: LEGACY_POSTGRES,
+        postgres_sha256: pin.legacy_postgres_sha256,
+        pgvector_deb: pin.legacy_pgvector_deb,
+        pgvector_sha256: pin.legacy_pgvector_sha256,
+        server_only: true,
+    };
+    let legacy_id = format!("postgresql-{LEGACY_POSTGRES}-pgvector-{PGVECTOR}-server");
+    stage(
+        &cache.join(format!("{legacy_id}-pgdg-{target}.tar.gz")),
+        &legacy_out,
+        &legacy,
+        &target,
+    );
+}
+
+/// Build `bundle` into the cache unless there, then link it to `out`.
+fn stage(cached: &Path, out: &Path, bundle: &Bundle, target: &str) {
     if !cached.is_file() {
-        build_bundle(&cached, pin);
+        build_bundle(cached, bundle, target);
     }
-    if fs::hard_link(&cached, &out).is_err() {
-        let _ = fs::remove_file(&out);
-        if let Err(err) = fs::copy(&cached, &out) {
+    if fs::hard_link(cached, out).is_err() {
+        let _ = fs::remove_file(out);
+        if let Err(err) = fs::copy(cached, out) {
             fail(&format!("cannot copy {}: {err}", cached.display()));
         }
     }
 }
 
-fn build_bundle(cached: &Path, pin: &Pin) {
-    let work = PathBuf::from(env::var("OUT_DIR").unwrap_or_default()).join("pg-bundle-work");
+fn build_bundle(cached: &Path, bundle: &Bundle, target: &str) {
+    let postgres = bundle.postgres;
+    let work = PathBuf::from(env::var("OUT_DIR").unwrap_or_default())
+        .join(format!("pg-bundle-work-{postgres}"));
     let _ = fs::remove_dir_all(&work);
     mkdir(&work);
-    let pg_name = format!("postgresql-{POSTGRES}-{}", pin.target);
+    let pg_name = format!("postgresql-{postgres}-{target}");
     let pg_tgz = work.join("postgres.tar.gz");
     download(
         &format!(
-            "https://github.com/theseus-rs/postgresql-binaries/releases/download/{POSTGRES}/{pg_name}.tar.gz"
+            "https://github.com/theseus-rs/postgresql-binaries/releases/download/{postgres}/{pg_name}.tar.gz"
         ),
         &pg_tgz,
-        pin.postgres_sha256,
+        bundle.postgres_sha256,
     );
     let deb = work.join("pgvector.deb");
     download(
         &format!(
             "https://apt.postgresql.org/pub/repos/apt/pool/main/p/pgvector/{}",
-            pin.pgvector_deb
+            bundle.pgvector_deb
         ),
         &deb,
-        pin.pgvector_sha256,
+        bundle.pgvector_sha256,
     );
     run(Command::new("tar")
         .arg("xzf")
@@ -116,7 +174,7 @@ fn build_bundle(cached: &Path, pin: &Pin) {
         .arg(&data)
         .arg("-C")
         .arg(&deb_dir));
-    let major = POSTGRES.split('.').next().unwrap_or_default();
+    let major = postgres.split('.').next().unwrap_or_default();
     copy(
         &deb_dir.join(format!("usr/lib/postgresql/{major}/lib/vector.so")),
         &pg_dir.join("lib/vector.so"),
@@ -130,6 +188,9 @@ fn build_bundle(cached: &Path, pin: &Pin) {
     }
     if !pg_dir.join("share/extension/vector.control").is_file() {
         fail("the pgvector package has no vector.control");
+    }
+    if bundle.server_only {
+        server_only(&pg_dir);
     }
     mkdir(cached.parent().unwrap_or(Path::new(".")));
     // Written next to the cache entry, then renamed: concurrent builds (lanes)
@@ -148,6 +209,49 @@ fn build_bundle(cached: &Path, pin: &Pin) {
         ));
     }
     let _ = fs::remove_dir_all(&work);
+}
+
+/// Drop what a server never loads: client tools, headers, PL/Python and its
+/// interpreter, static and build files. Licences stay.
+fn server_only(pg_dir: &Path) {
+    let keep = ["postgres", "pg_ctl", "pg_isready"];
+    for entry in fs::read_dir(pg_dir.join("bin"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if !keep.iter().any(|k| entry.file_name() == *k) {
+            remove(&entry.path());
+        }
+    }
+    remove(&pg_dir.join("include"));
+    for entry in fs::read_dir(pg_dir.join("lib"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if ["python", "libpython", "plpython", "pgxs", "pkgconfig"]
+            .iter()
+            .any(|p| name.starts_with(p))
+            || entry.path().extension().is_some_and(|e| e == "a")
+        {
+            remove(&entry.path());
+        }
+    }
+}
+
+fn remove(path: &Path) {
+    let gone = if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    if let Err(err) = gone
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        fail(&format!("cannot remove {}: {err}", path.display()));
+    }
 }
 
 /// The first member of the ar archive `bytes` whose name starts with `prefix`.

@@ -36,6 +36,7 @@ import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { GatewayWSClient, type WsFrame } from '../node-reference/scripts/e2e/ws-client.ts';
 import { seedSql } from './db.ts';
 import { BOB_TOKEN } from './notifications-scenario.ts';
+import { unrecorded } from './recorder.ts';
 
 type Body = Record<string, unknown>;
 
@@ -162,8 +163,13 @@ export async function testGatewayNative(runner: TestRunner, client: APIClient): 
     ws.send({ type: 'unsubscribe', patterns: ['*'] });
     // Unsubscribed from every event: a session.stop is no longer delivered to this tab.
     const { data } = await client.request<{ id: string }>('POST', '/sessions', { channel: 'webchat' });
+    // The stop is handled after an awaited access check, so the pong of `settle` can overtake it. An unrecorded
+    // watcher tab waits for its `session.stopped`; without it a late event reaches the next test's socket.
+    const watcher = await unrecorded(() => open());
     ws.send({ type: 'session.stop', sessionId: data.id });
+    await watcher.waitForEvent('session.stopped', 5_000, (p) => p?.sessionId === data.id);
     await settle(ws);
+    await unrecorded(() => closeAll(watcher));
     await closeAll(ws);
   });
 

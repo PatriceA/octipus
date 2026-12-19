@@ -8,8 +8,8 @@
  * `AgentSessionEvent` so the rest of the app can pattern-match on
  * `kind` without re-parsing payload shapes.
  */
-import { type ConnectionStatus, type FileRef, GatewayClient, type GatewayClientOptions, type UploadedAttachment } from '@/core/gateway/client';
-import type { SendMode, SendOutcome } from '@/core/gateway/protocol';
+import { type ConnectionStatus, type FileRef, GatewayClient, type GatewayClientOptions, type UploadedAttachment } from '@/client/gateway-client';
+import type { SendMode, SendOutcome } from '@/shared/gateway-protocol';
 import type { ChatAttachment } from '@/shared/chat-attachments';
 
 export type Role = 'user' | 'assistant' | 'system';

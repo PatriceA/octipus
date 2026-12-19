@@ -4,8 +4,8 @@ import { ArrowLeft, Bell, Bot, CalendarDays, ChevronDown, Flag, List, PanelRight
 import { useEffect, useRef, useState } from 'react';
 import { AssigneeEditor, CommentsThread, LeaseBadge, ReleaseClaimButton } from '@/components/tasks/work-board';
 import { cn } from '@/lib/utils';
-import { REPEAT_PRESETS, repeatLabel, type TaskRepeat } from '../../../src/core/tasks/repeat';
-import { isActiveStatus, TASK_STATUS_TITLE, type TaskStatus } from '../../../src/core/tasks/status';
+import { REPEAT_PRESETS, repeatLabel, type TaskRepeat } from '../../../src/shared/tasks/repeat';
+import { isActiveStatus, TASK_STATUS_TITLE, type TaskStatus } from '../../../src/shared/tasks/status';
 import {
   dayFromToday, dueDateInput, dueText, dueTimeInput, dueValue, localDateTimeInput, localToday, nextMonday,
   PRIORITY_LABEL, remindText, type Todo, type TodoPatch,

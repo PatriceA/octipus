@@ -24,7 +24,7 @@ vi.mock('../../src/tui-pi/gateway-adapter', () => ({ GatewayAdapter: class {
   isConnected() { return true; }
   disconnect() {}
 } }));
-vi.mock('../../src/core/gateway/cli-session', () => ({ readCliSession: () => null }));
+vi.mock('../../src/client/cli-session', () => ({ readCliSession: () => null }));
 
 const COLS = 200;
 const ROWS = 60;

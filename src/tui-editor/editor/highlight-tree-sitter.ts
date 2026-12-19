@@ -35,7 +35,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolveGrammarPath, GRAMMAR_FILES as SHARED_GRAMMAR_FILES } from '@/utils/tree-sitter-grammars';
+import { resolveGrammarPath, GRAMMAR_FILES as SHARED_GRAMMAR_FILES } from '@/client/tree-sitter-grammars';
 import {
   type HighlighterFn,
   highlightLine,

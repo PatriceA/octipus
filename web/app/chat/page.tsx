@@ -12,7 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { useRouter, useSearchParams } from 'next/navigation';
-import type { ResolvedPersona } from '../../../src/core/personas/types';
+import type { ResolvedPersona } from '../../../src/shared/persona-types';
 import { usePermissions } from '@/lib/permission-context';
 import FileViewer from '@/components/chat/file-viewer';
 import MessageTimeline, {

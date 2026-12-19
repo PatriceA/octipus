@@ -14,7 +14,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{Method, StatusCode, header};
 use octipus_api::pipeline::Native;
-use octipus_api::{AppState, router};
+use octipus_api::{AppState, boot_workers, router};
 use octipus_core::config::Env;
 use octipus_security::tokens::session_cache_key;
 use serde_json::{Value, json};
@@ -82,6 +82,77 @@ async fn call(
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+#[tokio::test]
+async fn first_boot_model_accepts_the_conformance_metadata_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = |pool: &PgPool, model: &str| {
+        let env = Env::from(
+            [
+                ("BOOTSTRAP_PROVIDER", "custom-openai"),
+                ("BOOTSTRAP_MODEL", model),
+                ("BOOTSTRAP_API_KEY", "fake-key"),
+                ("MASTER_KEY", "test-only-master-key-0123456789abcdef"),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned())),
+        );
+        Arc::new(
+            AppState::new(None, None)
+                .unwrap()
+                .with_native(Native::new(pool.clone(), env)),
+        )
+    };
+    {
+        let (_pg, _url, pool) = common::start_pg().await;
+        let incomplete = state(&pool, "   ");
+        boot_workers::boot(&incomplete, true, &dir.path().join("incomplete-mcp-token")).await;
+        // Voice-lane migration may create its own model on this boot.
+        for sql in [
+            "SELECT count(*) FROM model_config WHERE provider = 'custom-openai'",
+            "SELECT count(*) FROM vault WHERE name = 'custom-openai_api_key'",
+        ] {
+            let count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(count, 0, "{sql}");
+        }
+    }
+
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool, ADMIN, A.unwrap(), true).await;
+    let token = dir.path().join("mcp-token");
+    let configured = state(&pool, "fake-model");
+    boot_workers::boot(&configured, true, &token).await;
+    let app = router(configured);
+    let path = "/api/models/custom-openai%20fake-model";
+    let metadata = json!({"customProvider": {"auth": {"type": "bearer"}, "pathOverride": "/chat/completions"}});
+    let (status, body) = call(
+        &app,
+        Method::PATCH,
+        path,
+        A,
+        Some(json!({
+            "supportsTools": true, "supportsStreaming": true, "contextWindow": 128_000,
+            "metadata": metadata
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let restarted = state(&pool, "replacement");
+    boot_workers::boot(&restarted, true, &token).await;
+    let (status, body) = call(&router(restarted), Method::GET, path, A, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = sqlx::query_as::<_, (String, bool)>(
+        "SELECT name, metadata = $1::jsonb FROM model_config WHERE provider = 'custom-openai'",
+    )
+    .bind(metadata.to_string())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [("custom-openai fake-model".to_owned(), true)]);
 }
 
 #[tokio::test]

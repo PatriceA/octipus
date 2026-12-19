@@ -5,7 +5,9 @@
 //! A write does what `SettingsService.set` does: the `settings` row, the
 //! shared cache key `settings:<key>` (60 s), then `settings:changed` with
 //! `{key, value, oldValue, updatedBy}`, which Node's subscriber applies like
-//! its own write (`localCache`, hot-reload handlers). The front then waits
+//! its own write (`localCache`, hot-reload handlers). A secret key
+//! (`artifacts.tokenSecret`, …) is not cached and its event is `{key,
+//! updatedBy}` only: a listener reloads the row instead. The front then waits
 //! for its own listener ([`Live::settle`](crate::pipeline::settings::Live)),
 //! so the next native read sees the write, as Node's `localCache` does.
 //!
@@ -220,6 +222,12 @@ impl Ctx<'_> {
         if let Some(v) = self.snap.service.get(key) {
             return Ok(v.clone());
         }
+        self.stored(key).await
+    }
+
+    /// The stored row, else the registry default or `null`: what Node's
+    /// `get` reads at boot, before the environment is layered on.
+    pub(crate) async fn stored(&self, key: &str) -> Result<Value, Failure> {
         // ponytail: skips Node's 60 s miss memo and shared-cache read; both
         // only differ for a row written behind the service's back.
         let row: Option<(String, String)> =
@@ -478,62 +486,7 @@ impl Ctx<'_> {
         description: &str,
     ) -> Result<Result<(), String>, Failure> {
         let keys = self.native.vault_keys().await?;
-        let tags = || Some(SECRET_TAGS.map(String::from).to_vec());
-        let existing: Option<(String, String)> = sqlx::query_as(
-            "SELECT id::text, credential_type::text FROM vault
-             WHERE name = $1 AND user_id = 'system' AND scope = 'system' AND is_active LIMIT 1",
-        )
-        .bind(name)
-        .fetch_optional(self.db)
-        .await?;
-        if let Some((id, kind)) = existing {
-            if kind == "login" {
-                return Ok(Err(
-                    "Use Login settings to change a login username or password".into(),
-                ));
-            }
-            let row = VaultKeyRow {
-                scope: "system",
-                user_id: "system",
-                workspace_id: None,
-            };
-            let ct = if value.is_empty() {
-                None
-            } else {
-                Some(vault::sealed(&keys, row, value, true)?)
-            };
-            vault::update_row(
-                self.db,
-                "system",
-                &id,
-                ct,
-                Some(description),
-                [tags(), None, None],
-                vault::Expiry::Unset,
-            )
-            .await?;
-            return Ok(Ok(()));
-        }
-        let owner = vault::Owner {
-            user: "system",
-            scope: "system",
-            workspace: None,
-        };
-        let stored = vault::store(
-            self.db,
-            &keys,
-            owner,
-            name,
-            value,
-            "api_key",
-            Some(description),
-            [tags(), None, None],
-            vault::Expiry::Unset,
-        )
-        .await?;
-        Ok(stored
-            .map(|_| ())
-            .ok_or_else(|| "A vault entry with this name already exists in this scope".into()))
+        set_system_secret(self.db, &keys, name, value, description, &SECRET_TAGS).await
     }
 
     /// `SettingsService.set` after its checks: the row, the shared cache key,
@@ -573,6 +526,12 @@ impl Ctx<'_> {
         .execute(self.db)
         .await;
         if let Err(sqlx::Error::Database(_)) = &written {
+            // A secret never reaches an error text (logged as `Request error`).
+            let text = if is_secret {
+                "[redacted]"
+            } else {
+                text.as_str()
+            };
             // Drizzle's DrizzleQueryError text for the statement Node ran.
             let exists: bool =
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM settings WHERE key = $1)")
@@ -598,6 +557,9 @@ impl Ctx<'_> {
     }
 
     /// The shared cache key, then `settings:changed` (both `set` and `update`).
+    /// A secret key is never cached or published: its cache key is dropped
+    /// and the event names only the key, so listeners re-read the row
+    /// (`pipeline::settings`).
     async fn publish(
         &self,
         key: &str,
@@ -606,8 +568,14 @@ impl Ctx<'_> {
         old: &Value,
         user_id: Option<&str>,
     ) -> Result<(), Failure> {
-        kv::set(self.db, &format!("settings:{key}"), text, CACHE_TTL_SECS).await?;
-        let mut event = json!({ "key": key, "value": value, "oldValue": old });
+        let cache = format!("settings:{key}");
+        let mut event = if self.reg.def(key).is_some_and(|d| d.is_secret) {
+            kv::delete(self.db, &cache).await?;
+            json!({ "key": key })
+        } else {
+            kv::set(self.db, &cache, text, CACHE_TTL_SECS).await?;
+            json!({ "key": key, "value": value, "oldValue": old })
+        };
         if let Some(user_id) = user_id {
             event["updatedBy"] = Value::from(user_id);
         }
@@ -914,6 +882,76 @@ pub(crate) async fn setup_complete(
     let _ = c.set(SETUP_KEY, Value::from(now), user).await?;
     c.settle().await;
     Ok(Reply::ok(json!({ "success": true })))
+}
+
+/// `vault.setSystemSecret(name, value, { description, tags })`: update the
+/// active system row of that name (the value re-sealed only when not empty),
+/// else store a new `api_key`. `Ok(Err(text))` is what the vault throws for a
+/// Login.
+pub(crate) async fn set_system_secret(
+    db: &PgPool,
+    keys: &octipus_security::vault::VaultKeys,
+    name: &str,
+    value: &str,
+    description: &str,
+    tags: &[&str],
+) -> Result<Result<(), String>, Failure> {
+    let tags = || Some(tags.iter().map(|t| (*t).to_owned()).collect());
+    let existing: Option<(String, String)> = sqlx::query_as(
+        "SELECT id::text, credential_type::text FROM vault
+             WHERE name = $1 AND user_id = 'system' AND scope = 'system' AND is_active LIMIT 1",
+    )
+    .bind(name)
+    .fetch_optional(db)
+    .await?;
+    if let Some((id, kind)) = existing {
+        if kind == "login" {
+            return Ok(Err(
+                "Use Login settings to change a login username or password".into(),
+            ));
+        }
+        let row = VaultKeyRow {
+            scope: "system",
+            user_id: "system",
+            workspace_id: None,
+        };
+        let ct = if value.is_empty() {
+            None
+        } else {
+            Some(vault::sealed(keys, row, value, true)?)
+        };
+        vault::update_row(
+            db,
+            "system",
+            &id,
+            ct,
+            Some(description),
+            [tags(), None, None],
+            vault::Expiry::Unset,
+        )
+        .await?;
+        return Ok(Ok(()));
+    }
+    let owner = vault::Owner {
+        user: "system",
+        scope: "system",
+        workspace: None,
+    };
+    let stored = vault::store(
+        db,
+        keys,
+        owner,
+        name,
+        value,
+        "api_key",
+        Some(description),
+        [tags(), None, None],
+        vault::Expiry::Unset,
+    )
+    .await?;
+    Ok(stored
+        .map(|_| ())
+        .ok_or_else(|| "A vault entry with this name already exists in this scope".into()))
 }
 
 #[cfg(test)]
