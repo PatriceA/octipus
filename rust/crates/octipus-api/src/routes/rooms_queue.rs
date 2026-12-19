@@ -417,12 +417,47 @@ fn notify_requester(state: &AppState, room: &str, user: &str, error: &str) {
     }
 }
 
+/// `scopeIn` / `fundingFor('room')` (src/core/agent/context.ts): an asked
+/// room turn runs on the requester's own models unless the space is
+/// `sponsored`; then on the sponsor's, and a sponsored space without an
+/// active local sponsor refuses the turn (`funding_off`).
+async fn room_sponsor(
+    c: &mut sqlx::PgConnection,
+    workspace_id: &str,
+) -> Result<Option<octipus_models::registry::Sponsor>, Fault> {
+    let row: Option<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT w.agent_funding,
+                CASE WHEN u.is_active AND u.kind = 'local' THEN w.sponsor_user_id::text END,
+                coalesce(w.sponsor_models, '[]'::jsonb)::text
+           FROM workspaces w LEFT JOIN users u ON u.id = w.sponsor_user_id
+          WHERE w.id = $1::uuid AND w.kind = 'shared' LIMIT 1",
+    )
+    .bind(workspace_id)
+    .fetch_optional(c)
+    .await?;
+    let Some((mode, sponsor, models)) = row else {
+        return Err(Fault::Failed("Space not found".into()));
+    };
+    if mode != "sponsored" {
+        return Ok(None);
+    }
+    let Some(user_id) = sponsor else {
+        return Err(Fault::Failed(
+            "This space has no sponsor: an owner can name one in the space settings".into(),
+        ));
+    };
+    Ok(Some(octipus_models::registry::Sponsor {
+        user_id,
+        models: serde_json::from_str(&models).unwrap_or_default(),
+    }))
+}
+
 /// One room turn: re-check the requester, read the transcript, run the
 /// requester's agent on the room, store the answer as the room's
 /// `assistant` row (fanned out like a post).
 // ponytail: the agent is a worker with the room transcript as its system
 // prompt, not the full root composition (persona, space memory, skills,
-// flow labels, funding/sponsor models, federation audience); those follow
+// flow labels, federation audience); those follow
 // when `AgentService` gets its room entry (octipus-agent).
 async fn answer(
     state: &Arc<AppState>,
@@ -503,13 +538,14 @@ async fn answer(
         omitted,
     );
     let role = octipus_models::resolve::SpaceRole::parse(&access.role);
+    let sponsor = room_sponsor(&mut c, &access.room.workspace_id).await?;
     let registry = octipus_models::registry::ModelRegistry::new(sp.db.clone());
     let (topic, _) = crate::agent_host::classify_topic(&content);
     let who = octipus_models::resolve::Requester {
         user_id: Some(&req.requester_id),
         in_space: true,
         space_role: role,
-        sponsor: None,
+        sponsor: sponsor.as_ref(),
     };
     let row =
         octipus_models::resolve::resolve_by_topic(&registry, &|_| false, who, topic, false, true)
