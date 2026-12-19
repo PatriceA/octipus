@@ -937,6 +937,37 @@ mod tests {
         assert!(turn_media(None).await.is_empty());
     }
 
+    #[tokio::test]
+    async fn turn_media_keeps_the_exact_size_limit_and_skips_unreadable_files() {
+        use octipus_tools::turn_media::{TurnMediaItem, add_turn_media};
+
+        let dir = tempfile::tempdir().unwrap();
+        let boundary = dir.path().join("boundary.png");
+        std::fs::File::create(&boundary)
+            .unwrap()
+            .set_len(MAX_MEDIA_BYTES as u64)
+            .unwrap();
+        let run = uuid::Uuid::new_v4().to_string();
+        for path in [dir.path().join("missing.png"), boundary] {
+            add_turn_media(
+                Some(&run),
+                TurnMediaItem {
+                    kind: "image",
+                    path: path.to_string_lossy().into_owned(),
+                    mime_type: "image/png".into(),
+                    deliver: "attach",
+                    filename: Some(path.file_name().unwrap().to_string_lossy().into_owned()),
+                },
+            );
+        }
+
+        let out = turn_media(Some(&run)).await;
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].filename.as_deref(), Some("boundary.png"));
+        assert_eq!(out[0].data.as_ref().map(Vec::len), Some(MAX_MEDIA_BYTES));
+        assert!(turn_media(Some(&run)).await.is_empty());
+    }
+
     #[test]
     fn kinds_extensions_and_names_follow_node() {
         assert_eq!(kind_of("image/png"), "image");

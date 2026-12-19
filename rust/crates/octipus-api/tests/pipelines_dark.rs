@@ -716,6 +716,59 @@ async fn pipeline_lookup_rejects_malformed_ids_and_never_leaks_sql() {
 }
 
 #[tokio::test]
+async fn pipeline_output_pages_use_character_offsets_and_check_ownership_issue53() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query(
+        "INSERT INTO pipeline_nodes (pipeline_id, node_key, name, role, system_prompt, ordinal, output)
+         VALUES ($2::uuid, 'n1', 'Test stage', 'general', '', 0, $1)",
+    )
+    .bind("a😀é")
+    .bind(PAUSED)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = app(&pool);
+    let read = |user, query| {
+        let uri = format!("/api/pipelines/{PAUSED}?{query}");
+        let app = &app;
+        async move { call(app, "GET", &uri, user, None).await }
+    };
+
+    for (query, expected) in [
+        (
+            "text=n1&limit=2",
+            json!({"text":"a😀","offset":0,"total":3,"nextOffset":2}),
+        ),
+        (
+            "text=n1&offset=2",
+            json!({"text":"é","offset":2,"total":3,"nextOffset":null}),
+        ),
+        (
+            "text=n1&offset=4",
+            json!({"text":"","offset":3,"total":3,"nextOffset":null}),
+        ),
+    ] {
+        let (st, body) = read("alice", query).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"id":"n1","page":expected}));
+    }
+
+    let (st, body) = read("alice", "text=n1&offset=-1").await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body, json!({"error":"Invalid request data"}));
+    let missing = read("alice", "text=missing").await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND, "{}", missing.1);
+    let foreign = read("bob", "text=n1").await;
+    assert_eq!(
+        foreign,
+        (StatusCode::NOT_FOUND, json!({"error":"Pipeline not found"}))
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
 async fn pipeline_read_benchmark_returns_complete_owner_scoped_responses() {
     let (pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
