@@ -69,6 +69,9 @@ use crate::qa_gate::{
 };
 use crate::text::{js_tail, js_trim};
 
+mod control;
+pub use control::LaneResume;
+
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
 /// `VERDICT_REPAIR_LIMIT`.
@@ -5047,6 +5050,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         .await?
                         .map(|p| p.metadata)
                         .unwrap_or_default();
+                }
+                // `resumeLanes` (#35, #49): a blocked lane asked to go on is
+                // dispatched again, from its saved lane checkpoint.
+                for requested in control::resume_requests(db, id).await? {
+                    blocked.remove(&requested);
                 }
                 let items = get_plan_items(db, id).await?;
                 let lanes = Box::pin(load_item_lanes(db, id)).await?;

@@ -471,10 +471,32 @@ fn create_body(b: &Map<String, Value>) -> Out<CreateBody> {
 }
 
 /// `t.Optional(t.Object({ fromSeq: t.Optional(t.Number()) }))`.
-fn resume_body(v: &Value) -> Out<Option<f64>> {
+/// `POST /resume`: Node's `{ fromSeq? }`, plus the coordinator targets the
+/// root pipeline tools need (known issues #35, #49): `itemId` and
+/// `fromStage` rewind one item, `resumeLanes` picks blocked lanes up again.
+/// `fromSeq` does not combine with them.
+#[derive(Default)]
+struct ResumeBody {
+    from_seq: Option<f64>,
+    item: Option<String>,
+    from_stage: Option<String>,
+    lanes: Option<Vec<String>>,
+}
+
+fn resume_body(v: &Value) -> Out<ResumeBody> {
     let b = v.as_object().ok_or_else(invalid)?;
-    only(b, &["fromSeq"])?;
-    opt_number(b, "fromSeq")
+    only(b, &["fromSeq", "itemId", "fromStage", "resumeLanes"])?;
+    let body = ResumeBody {
+        from_seq: opt_number(b, "fromSeq")?,
+        item: opt_string(b, "itemId")?,
+        from_stage: opt_string(b, "fromStage")?,
+        lanes: opt_strings(b, "resumeLanes")?,
+    };
+    let targeted = body.item.is_some() || body.from_stage.is_some() || body.lanes.is_some();
+    if body.from_seq.is_some() && targeted {
+        return Err(invalid());
+    }
+    Ok(body)
 }
 
 /// `{ profile: t.Unknown(), confirmed: t.Literal(true) }`.
@@ -1061,19 +1083,23 @@ pub(crate) async fn resume(
 ) -> Result<Reply, Failure> {
     done(
         async {
-            let from = if bytes.is_empty() {
-                None
+            let body = if bytes.is_empty() {
+                ResumeBody::default()
             } else {
                 let v = serde_json::from_slice(&bytes)
                     .map(js::normalize)
                     .map_err(|_| invalid())?;
                 resume_body(&v)?
             };
+            let from = body.from_seq;
             let w = who(&p)?;
             let db = db(&state)?;
             let Some(pipeline) = find(db, &w, &id).await? else {
                 return refused(StatusCode::NOT_FOUND, "Pipeline not found");
             };
+            if body.item.is_some() || body.from_stage.is_some() || body.lanes.is_some() {
+                return resume_targeted(&state, db, &pipeline, &id, body).await;
+            }
             if let Some(seq) = from {
                 let exists: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND seq::float8 = $2)",
@@ -1116,6 +1142,71 @@ pub(crate) async fn resume(
         }
         .await,
     )
+}
+
+/// The targeted resume (#35, #49): answered after the walker scheduled the
+/// work, with the refusal reasons of what it did not resume.
+async fn resume_targeted(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    pipeline: &Value,
+    id: &str,
+    body: ResumeBody,
+) -> Out<Reply> {
+    let manager = walker(state)?;
+    let sp = Sp::new(state).await?;
+    #[allow(clippy::cast_possible_truncation)] // a configured token count
+    let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
+    let cfg = resume_config(db, pipeline, budget).await?;
+    let specs = match template_steps(db, &cfg.user_id, &cfg.type_).await? {
+        Some(steps) => crate::agent_host::pipeline_effects::template_specs(db, &steps)
+            .await
+            .map_err(fail)?,
+        None => {
+            return refused(
+                StatusCode::CONFLICT,
+                format!("Pipeline template \"{}\" not found", cfg.type_),
+            );
+        }
+    };
+    if let Some(lanes) = &body.lanes {
+        let report = manager
+            .resume_lanes(&cfg, id, &specs, lanes)
+            .await
+            .map_err(fail)?;
+        let resumed: Vec<&str> = report
+            .iter()
+            .filter(|r| r.resumed)
+            .map(|r| r.item_id.as_str())
+            .collect();
+        let refused: Vec<Value> = report
+            .iter()
+            .filter(|r| !r.resumed)
+            .map(|r| json!({ "itemId": r.item_id, "reason": r.reason }))
+            .collect();
+        return Ok(Reply::ok(
+            json!({ "resumedLanes": resumed, "notResumed": refused }),
+        ));
+    }
+    let status = str_of(pipeline, "status");
+    if body.from_stage.is_some() && matches!(status, "running" | "awaiting_approval") {
+        return refused(StatusCode::CONFLICT, format!("Pipeline is {status}"));
+    }
+    match manager
+        .resume_target(
+            &cfg,
+            id,
+            &specs,
+            body.item.as_deref(),
+            body.from_stage.as_deref(),
+        )
+        .await
+    {
+        Ok(message) => Ok(Reply::ok(json!({
+            "resuming": true, "itemId": body.item, "fromStage": body.from_stage, "message": message,
+        }))),
+        Err(e) => refused(StatusCode::CONFLICT, e.to_string()),
+    }
 }
 
 /// `PUT /api/pipelines/{id}/permission-profile`: save the owner's approved
@@ -2651,14 +2742,37 @@ mod tests {
                 .extend(patch.as_object().unwrap().clone());
             assert!(create_body(body.as_object().unwrap()).is_err(), "{body}");
         }
-        assert!(matches!(resume_body(&json!({})), Ok(None)));
-        assert!(matches!(resume_body(&json!({"fromSeq": 0})), Ok(Some(0.0))));
+        assert!(matches!(
+            resume_body(&json!({})),
+            Ok(ResumeBody { from_seq: None, .. })
+        ));
+        assert!(matches!(
+            resume_body(&json!({"fromSeq": 0})),
+            Ok(ResumeBody {
+                from_seq: Some(0.0),
+                ..
+            })
+        ));
+        // Known issue #35: the coordinator targets.
+        let targeted =
+            resume_body(&json!({"itemId": "b", "fromStage": "n4", "resumeLanes": ["c"]}))
+                .unwrap_or_else(|_| panic!("targets parse"));
+        assert_eq!(
+            (
+                targeted.item.as_deref(),
+                targeted.from_stage.as_deref(),
+                targeted.lanes
+            ),
+            (Some("b"), Some("n4"), Some(vec!["c".to_owned()]))
+        );
         for body in [
             Value::Null,
             json!([]),
             json!({"fromSeq": "1"}),
             json!({"fromSeq": null}),
             json!({"extra": 1}),
+            json!({"fromSeq": 1, "fromStage": "n4"}),
+            json!({"resumeLanes": "c"}),
         ] {
             assert!(resume_body(&body).is_err(), "{body}");
         }

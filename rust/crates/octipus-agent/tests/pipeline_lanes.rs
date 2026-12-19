@@ -26,8 +26,9 @@ use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, AutonomyEnvironment, EvidenceRequest, HumanField, Notice, PipelineEffects,
-    PipelineManager, RunConfig, StageResult, StageRun, StageSpec, VerifyRun, load_item_lanes,
+    Answer, Ask, AutonomyEnvironment, EvidenceRequest, FailureKind, HumanField, Notice,
+    PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun, StageSpec, VerifyRun,
+    load_item_lanes,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -366,6 +367,32 @@ fn reply(text: String) -> StageResult {
 }
 
 impl Fx {
+    /// `meta.failOnce["Stage:title"]`: the first visit fails with that
+    /// message (KI-C W1b fixtures).
+    #[allow(clippy::unused_async)] // the next fixtures write rows
+    async fn scripted_once(&self, run: &StageRun, title: &str) -> Option<StageResult> {
+        let key = format!("{}:{title}", run.name);
+        let first = self
+            .log
+            .lock()
+            .unwrap()
+            .runs
+            .iter()
+            .filter(|r| **r == key)
+            .count()
+            == 1;
+        if !first {
+            return None;
+        }
+        self.meta["failOnce"][&key]
+            .as_str()
+            .map(|m| StageResult::Failed {
+                message: m.to_owned(),
+                tokens: 0,
+                kind: FailureKind::Other,
+            })
+    }
+
     async fn work(&self, run: StageRun) -> StageResult {
         if run.name == "Plan" {
             self.plan(&run.pipeline_id).await;
@@ -443,6 +470,9 @@ impl Fx {
             .unwrap()
             .runs
             .push(format!("{}:{title}", run.name));
+        if let Some(early) = self.scripted_once(&run, &title).await {
+            return early;
+        }
         if run.name == "Implement" && self.meta["denyIn"].get(&title) == Some(&json!(true)) {
             // A tool call the overnight profile refused during this stage.
             sqlx::query(
@@ -2132,6 +2162,155 @@ async fn expired_decision_resumes_only_its_lane_from_its_stage() {
     }
     assert_eq!(log.asks["A"], 2);
     assert_eq!((log.asks["B"], log.asks["C"]), (1, 1));
+}
+
+/// KI-C W1b fixture: the coordinator-only tool is gone at this stage.
+const TOOL_GONE: &str = "update_work_plan tool is not available to this agent";
+
+/// Polls until the walk spawned by a targeted resume has ended.
+async fn settled(pool: &PgPool, id: &str) -> Outcome {
+    tokio::time::timeout(Duration::from_mins(1), async {
+        loop {
+            let o = outcome(pool, id).await;
+            if matches!(
+                o.status.as_str(),
+                "completed" | "failed" | "paused" | "stopped"
+            ) {
+                return o;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the resumed walk never ended")
+}
+
+fn ran(manager: &PipelineManager<Fx>, run: &str) -> usize {
+    let log = manager.effects().log.lock().unwrap();
+    log.runs.iter().filter(|r| *r == run).count()
+}
+
+/// Known issue #35, lane path: B's lane blocks at Review (stage 3) while A
+/// completed. A stage rewind without an item is refused naming B, a done
+/// item is never re-entered, and `itemId: B, fromStage: Testing` continues
+/// B's lane at Testing without a new attempt for A.
+#[tokio::test]
+async fn targeted_resume_names_the_lane_and_spares_done_items_issue35() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Testing", "QA"];
+    let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+    let meta = json!({ "maxParallelItems": 2, "failOnce": { "Review:B": TOOL_GONE } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(
+        (o.items["A"].as_str(), o.items["B"].as_str()),
+        ("done", "pending")
+    );
+    assert_eq!(o.lanes["B"]["state"], "blocked");
+    let (a, b) = (item_id(&o, "A"), item_id(&o, "B"));
+
+    let untargeted = manager
+        .resume_target(&config(), &id, &specs(&body), None, Some("Testing"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        untargeted.contains(&b) && untargeted.contains("itemId"),
+        "{untargeted}"
+    );
+    let done = manager
+        .resume_target(&config(), &id, &specs(&body), Some(&a), Some("Implement"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(done.contains("is done"), "{done}");
+    assert_eq!(
+        outcome(&pool, &id).await.status,
+        "paused",
+        "refusals change nothing"
+    );
+
+    manager
+        .resume_target(&config(), &id, &specs(&body), Some(&b), Some("Testing"))
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    assert_eq!(ran(&manager, "Review:B"), 1, "Review is not run again");
+    assert_eq!(ran(&manager, "Testing:B"), 1);
+    assert_eq!(ran(&manager, "Implement:A"), 1, "A has no new attempt");
+    assert_eq!(ran(&manager, "Testing:A"), 1);
+}
+
+/// Known issue #35, serial path: the same rewind on a run without lanes
+/// applies to its one saved item; a done item is still refused.
+#[tokio::test]
+async fn targeted_resume_rewinds_the_serial_item_and_spares_done_items_issue35() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Check", "QA"];
+    let items = vec![item("A", None), item("B", None)];
+    let meta = json!({ "failOnce": { "Review:B": TOOL_GONE } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(o.items["A"], "done");
+    let a = item_id(&o, "A");
+    let done = manager
+        .resume_target(&config(), &id, &specs(&body), Some(&a), Some("Check"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(done.contains("is done"), "{done}");
+    manager
+        .resume_target(&config(), &id, &specs(&body), None, Some("Check"))
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(ran(&manager, "Review:B"), 1, "Review is not run again");
+    assert_eq!(ran(&manager, "Check:B"), 1);
+    assert_eq!(ran(&manager, "Implement:A"), 1, "A has no new attempt");
+}
+
+/// Known issue #35 second gap: `resumeLanes` on a run paused as a whole
+/// resumes the run and answers only once the lane was scheduled; a done
+/// item and an unknown id come back with their reason.
+#[tokio::test]
+async fn resume_lanes_on_a_paused_run_schedules_the_lane_issue35() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Testing", "QA"];
+    let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+    let meta = json!({ "maxParallelItems": 2, "failOnce": { "Review:B": TOOL_GONE } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let (a, b) = (item_id(&o, "A"), item_id(&o, "B"));
+    let report = manager
+        .resume_lanes(
+            &config(),
+            &id,
+            &specs(&body),
+            &[a.clone(), b.clone(), "nope".into()],
+        )
+        .await
+        .unwrap();
+    let get = |i: &str| report.iter().find(|r| r.item_id == i).unwrap().clone();
+    assert!(get(&b).resumed, "{report:?}");
+    assert!(!get(&a).resumed && get(&a).reason.unwrap().contains("is done"));
+    assert!(!get("nope").resumed);
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(
+        ran(&manager, "Review:B"),
+        2,
+        "B continues at its saved stage"
+    );
+    assert_eq!(ran(&manager, "Implement:B"), 1);
 }
 
 /// Item #77: lane decisions expose the same metadata as serial decisions,
