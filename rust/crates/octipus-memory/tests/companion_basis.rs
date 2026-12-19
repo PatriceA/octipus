@@ -16,7 +16,8 @@ const CLEARED: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const AGED: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 async fn seeded(db: &PgPool) {
-    let migrations = octipus_db::read_migrations(&repo_root().join("src/db/migrations")).unwrap();
+    let migrations =
+        octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
     octipus_db::migrate(&mut db.acquire().await.unwrap(), &migrations)
         .await
         .unwrap();

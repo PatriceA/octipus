@@ -17,7 +17,8 @@ use tokio::task::JoinSet;
 async fn migrated() -> (Pg, PgPool) {
     let pg = Pg::start();
     let db = PgPool::connect(&pg.url).await.unwrap();
-    let migrations = octipus_db::read_migrations(&repo_root().join("src/db/migrations")).unwrap();
+    let migrations =
+        octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
     octipus_db::migrate(&mut db.acquire().await.unwrap(), &migrations)
         .await
         .unwrap();

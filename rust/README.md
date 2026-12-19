@@ -10,7 +10,7 @@ only as a test reference.
 | Path | Contents |
 | --- | --- |
 | `crates/octipus-core` | Configuration (same env names and `.env` rules as Node), shared error types, and failure classification (`FailoverReason` / `RecoveryAction`, port of `src/core/errors/classification.ts`) |
-| `crates/octipus-db` | Postgres pool, the migration runner over `src/db/migrations`, the `kv_store` / `kv_queue` / `LISTEN`/`NOTIFY` storage shared with Node (`kv`, `queue`, `pubsub`), and the system-data seeds (`seed`, data in `contract/seeds.json`) |
+| `crates/octipus-db` | Postgres pool, the SQL migrations (`crates/octipus-db/migrations`) and their runner, the `kv_store` / `kv_queue` / `LISTEN`/`NOTIFY` storage shared with Node (`kv`, `queue`, `pubsub`), and the system-data seeds (`seed`, data in `contract/seeds.json`) |
 | `crates/octipus-api` | The HTTP server: native routes, WebSocket gateway, `web/dist` |
 | `crates/octipus-mcp` | Binary `octipus-mcp`, the port of `mcp-server/`: stdio and HTTP+SSE transports, backend auth, module/capability gating, compact toolset, run-scoped agent bridge. Tool definitions come from `contract/mcp-tools.json` |
 | `crates/octipus-models` | Model provider clients in three wire dialects (OpenAI-compatible, Anthropic Messages, Ollama native): whole and streamed completions, tool-call assembly, usage normalisation, classified errors |
@@ -26,11 +26,12 @@ cd rust
 cargo run -- serve
 ```
 
-Migrations (run from the repository root, where `src/db/migrations` lives):
+Migrations (run from the repository root; the default directory is
+`rust/crates/octipus-db/migrations`, how to add one is in its README):
 
 ```sh
 DATABASE_URL=postgres://… cargo run --manifest-path rust/Cargo.toml -- migrate
-# or: octipus migrate --migrations-dir /path/to/src/db/migrations
+# or: octipus migrate --migrations-dir /path/to/migrations
 ```
 
 `octipus migrate` continues the Drizzle journal (`drizzle.__drizzle_migrations`)

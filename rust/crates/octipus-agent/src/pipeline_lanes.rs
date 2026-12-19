@@ -25,6 +25,7 @@ pub const ALWAYS_SERIAL_TOUCHES: &[&str] = &[
     "conformance-baseline",
     "plan-document",
     "src/db/migrations/**",
+    "rust/crates/octipus-db/migrations/**",
     "src/db/schema/**",
     "eval/results/**",
     "*baseline*.json",

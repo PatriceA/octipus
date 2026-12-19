@@ -169,6 +169,37 @@ class InstallTests(unittest.TestCase):
         self.assert_code(result, 1)
         self.assertIn("empty baseline snapshot", result.stderr)
 
+    def check_migrate_snapshot(self, before, after, delta):
+        baseline = self.root / "before.txt"
+        migrated = self.root / "after migrate.txt"
+        baseline.write_text(before)
+        migrated.write_text(after)
+        return self.helper(
+            "check_migrate_snapshot " + shlex.quote(str(baseline))
+            + " " + shlex.quote(str(migrated)) + " " + str(delta)
+        )
+
+    def test_migrate_snapshot_without_rust_migrations_is_byte_identical(self):
+        node = "drizzle.__drizzle_migrations 214 j\npublic.notes 1 a\n"
+        self.assert_code(self.check_migrate_snapshot(node, node, 0), 0)
+        result = self.check_migrate_snapshot(node, node + "public.extra 0 e\n", 0)
+        self.assert_code(result, 1)
+        self.assertIn("unexpected table public.extra", result.stderr)
+        result = self.check_migrate_snapshot(node, node.replace("1 a", "1 b"), 0)
+        self.assert_code(result, 1)
+        self.assertIn("public.notes rows changed by migrate", result.stderr)
+
+    def test_migrate_snapshot_allows_the_rust_owned_suffix(self):
+        node = "drizzle.__drizzle_migrations 214 j\npublic.notes 1 a\n"
+        migrated = "drizzle.__drizzle_migrations 215 k\npublic.notes 1 altered\npublic.new 0 e\n"
+        self.assert_code(self.check_migrate_snapshot(node, migrated, 1), 0)
+        result = self.check_migrate_snapshot(node, migrated, 2)
+        self.assert_code(result, 1)
+        self.assertIn("journal has 215 rows, expected 214 + 2", result.stderr)
+        result = self.check_migrate_snapshot(node, migrated.replace("notes 1", "notes 0"), 1)
+        self.assert_code(result, 1)
+        self.assertIn("public.notes rows changed by migrate", result.stderr)
+
     def test_missing_cached_image_fails_before_start(self):
         self.executable("docker", 'printf "%s\\n" "$*" >> "$CALLS"\n[ "$1" != image ] || exit 1\n')
         result = self.helper("build_image", OCTIPUS_SKIP_BUILD="1")

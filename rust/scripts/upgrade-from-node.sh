@@ -7,8 +7,10 @@
 #    copy its workspace into the compose workspace volume as uid 1000.
 # 2. Snapshot every table (row count and a digest of all rows).
 # 3. Run the Rust image's `octipus migrate` and `octipus seed` on the same
-#    database, snapshot again: every table must be unchanged. Then boot it,
-#    stop it: every table must again be unchanged except the six that boot
+#    database, snapshot again: migrate applies only the Rust-owned migrations
+#    (journal suffix past Node's) and every row is kept (`check_migrate_snapshot`
+#    in install-lib.sh). Then boot it, stop it: against that post-migration
+#    snapshot every table must be unchanged except the six that boot
 #    writes runtime state into, as Node's boot does on every start (capability
 #    probes, the mcp-bootstrap token and its audit row, the scheduled cleanup
 #    run, the artifact cleanup job and scheduler heartbeat in
@@ -119,10 +121,12 @@ log "running the Rust backend's migrate and seed"
 dc run --rm --no-deps -T --entrypoint /bin/sh octipus -c 'octipus migrate && octipus seed' >"$work/migrate.log" 2>&1 \
   || { cat "$work/migrate.log" >&2; fail "octipus migrate/seed on Node's database"; }
 snapshot >"$work/after.txt"
-if ! diff -u "$work/before.txt" "$work/after.txt" >&2; then
-  fail "tables changed by migrate and seed (diff above)"
-fi
-log "ok: all $(wc -l <"$work/after.txt") tables unchanged by migrate and seed"
+rust_only=$(python3 -c 'import json, sys; n = [len(json.load(open(f))["entries"]) for f in sys.argv[1:]]; print(n[1] - n[0])' \
+  "$node_ref/src/db/migrations/meta/_journal.json" "$repo/rust/crates/octipus-db/migrations/meta/_journal.json")
+(( rust_only >= 0 )) || fail "Rust journal is shorter than Node's"
+check_migrate_snapshot "$work/before.txt" "$work/after.txt" "$rust_only" \
+  || fail "migrate and seed changed Node's data beyond the $rust_only Rust-owned migrations (details above)"
+log "ok: migrate applied $rust_only Rust-owned migrations and seed kept every row ($(wc -l <"$work/after.txt") tables)"
 
 log "starting the Rust backend"
 start_rust() {
@@ -133,7 +137,7 @@ start_rust() {
 start_rust
 dc stop octipus >/dev/null 2>&1
 snapshot >"$work/booted.txt"
-check_boot_snapshot "$work/before.txt" "$work/booted.txt" \
+check_boot_snapshot "$work/after.txt" "$work/booted.txt" \
   || fail "boot changed user data, the table set or a runtime table's row count (details above)"
 log "ok: boot kept every non-runtime table byte-identical and lost no runtime row ($(wc -l <"$work/booted.txt") tables)"
 

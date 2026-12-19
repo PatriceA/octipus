@@ -1649,7 +1649,7 @@ async fn start() -> (Pg, PgPool) {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let pool = PgPool::connect(&url).await.unwrap();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/db/migrations");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../octipus-db/migrations");
     let migrations = octipus_db::read_migrations(&dir).unwrap();
     let mut conn = pool.acquire().await.unwrap();
     octipus_db::migrate(&mut conn, &migrations).await.unwrap();

@@ -81,7 +81,7 @@ COPY --from=build /usr/local/bin/octipus /usr/local/bin/octipus
 COPY --from=build /usr/local/bin/octipus-mcp /usr/local/bin/octipus-mcp
 COPY --from=web /app/web/dist ./web/dist
 # `octipus migrate` reads the SQL files and the Drizzle journal from here.
-COPY src/db/migrations/ src/db/migrations/
+COPY rust/crates/octipus-db/migrations/ rust/crates/octipus-db/migrations/
 COPY personas/ personas/
 COPY docs/ docs/
 COPY rust/docker/entrypoint.sh /app/entrypoint.sh

@@ -17,7 +17,8 @@ const USER: &str = "11111111-1111-4111-8111-111111111111";
 
 async fn migrate(url: &str) -> PgPool {
     let pool = PgPool::connect(url).await.unwrap();
-    let migrations = octipus_db::read_migrations(&repo_root().join("src/db/migrations")).unwrap();
+    let migrations =
+        octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
     octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
         .await
         .unwrap();

@@ -144,7 +144,8 @@ impl ContributionBinder for Binder {
 
 async fn migrated(url: &str) -> PgPool {
     let pool = PgPool::connect(url).await.unwrap();
-    let migrations = octipus_db::read_migrations(&repo_root().join("src/db/migrations")).unwrap();
+    let migrations =
+        octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
     octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
         .await
         .unwrap();

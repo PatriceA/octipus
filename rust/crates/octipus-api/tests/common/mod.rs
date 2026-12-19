@@ -115,7 +115,7 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         assert!(Instant::now() < deadline, "Postgres not ready in 180 s");
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
-    let migrations = octipus_db::read_migrations(&repo().join("src/db/migrations")).unwrap();
+    let migrations = octipus_db::read_migrations(&repo().join(octipus_db::MIGRATIONS_DIR)).unwrap();
     octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
         .await
         .unwrap();

@@ -61,6 +61,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
+/// The SQL migrations and their journal, relative to the repository root
+/// (the default of `octipus migrate --migrations-dir`).
+pub const MIGRATIONS_DIR: &str = "rust/crates/octipus-db/migrations";
+
 /// Drizzle's statement separator in generated migration files.
 pub const STATEMENT_BREAKPOINT: &str = "--> statement-breakpoint";
 
@@ -496,6 +500,28 @@ mod tests {
     }
 
     #[test]
+    fn appended_sql_preserves_the_node_journal_watermark_and_file_bytes() {
+        let legacy = "SELECT 1;\r\n";
+        let next = "SELECT 2;\n";
+        let dir = write_dir(
+            r#"{"version":"7","dialect":"postgresql","entries":[
+                {"idx":213,"version":"7","when":100,"tag":"0213_legacy","breakpoints":true},
+                {"idx":214,"version":"7","when":101,"tag":"0214_rust","breakpoints":true}]}"#,
+            &[("0213_legacy.sql", legacy), ("0214_rust.sql", next)],
+        );
+        let migrations = read_migrations(dir.path()).unwrap();
+
+        assert_eq!(migrations[0].sql.as_bytes(), legacy.as_bytes());
+        assert_eq!(migrations[1].sql.as_bytes(), next.as_bytes());
+        assert_eq!(
+            tags(pending(&migrations, Some(99))),
+            ["0213_legacy", "0214_rust"]
+        );
+        assert_eq!(tags(pending(&migrations, Some(100))), ["0214_rust"]);
+        assert!(pending(&migrations, Some(101)).next().is_none());
+    }
+
+    #[test]
     fn journal_and_file_mismatches_are_errors() {
         let journal = r#"{"entries":[{"when":1,"tag":"0000_a"},{"when":2,"tag":"0001_missing"}]}"#;
         let dir = write_dir(journal, &[("0000_a.sql", "A")]);
@@ -542,9 +568,43 @@ mod tests {
 
     #[test]
     fn repository_journal_matches_its_files() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/db/migrations");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        assert!(dir.ends_with(MIGRATIONS_DIR), "{}", dir.display());
         let migs = read_migrations(&dir).unwrap();
-        assert!(migs.len() >= 213, "{}", migs.len());
+        assert!(migs.len() >= 214, "{}", migs.len());
         assert!(migs.windows(2).all(|w| w[0].when < w[1].when));
+
+        // Every SQL file is a journal entry: a file without one never runs.
+        let mut files: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter_map(|n| n.strip_suffix(".sql").map(str::to_owned))
+            .collect();
+        files.sort();
+        let mut tags: Vec<String> = migs.iter().map(|m| m.tag.clone()).collect();
+        tags.sort();
+        assert_eq!(files, tags);
+
+        // Drizzle journal shape, and the numbering rule of migrations/README.md
+        // from 0214 on (earlier tags keep their Drizzle history).
+        let journal: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("meta/_journal.json")).unwrap())
+                .unwrap();
+        assert_eq!(journal["dialect"], "postgresql");
+        let number = |tag: &str| tag.get(..4).and_then(|n| n.parse::<u32>().ok());
+        for (i, entry) in journal["entries"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(entry["idx"], i, "{entry}");
+            assert_eq!(entry["version"], "7", "{entry}");
+            assert_eq!(entry["breakpoints"], true, "{entry}");
+            let tag = entry["tag"].as_str().unwrap();
+            assert_eq!(tag.as_bytes().get(4), Some(&b'_'), "{tag}");
+            if i >= 214 {
+                assert_eq!(
+                    number(tag),
+                    number(&migs[i - 1].tag).map(|n| n + 1),
+                    "{tag}"
+                );
+            }
+        }
     }
 }

@@ -37,7 +37,7 @@ enum Command {
     /// journal written by the Node backend. Honours `SKIP_MIGRATIONS=true`.
     Migrate {
         /// Directory holding the SQL files and `meta/_journal.json`.
-        #[arg(long, default_value = "src/db/migrations")]
+        #[arg(long, default_value = octipus_db::MIGRATIONS_DIR)]
         migrations_dir: PathBuf,
     },
     /// Seed the system data Node's boot seeds (preset pipeline templates,
