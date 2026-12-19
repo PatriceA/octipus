@@ -672,6 +672,17 @@ async fn confirm(kind: &str, chat: &str, msg: &Outbound) {
     }
 }
 
+/// Test seam: whether any prompt is recorded yet. The send lands before its
+/// record, so a test that answers right after seeing the text waits on this.
+#[cfg(test)]
+pub(crate) fn any_posted() -> bool {
+    POSTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|v| !v.is_empty())
+}
+
 /// Test seam (`_resetApprovalPromptsForTests`).
 #[cfg(test)]
 pub(crate) fn forget_all() {

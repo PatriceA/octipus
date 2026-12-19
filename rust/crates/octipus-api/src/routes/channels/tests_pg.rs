@@ -1243,6 +1243,16 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
             panic!("{needle:?} was not sent: {:?}", texts(&sent));
         }
     };
+    // The prompt is sent before it is recorded; a reply needs the record.
+    let wait_posted = || async {
+        for _ in 0..200 {
+            if super::approvals::any_posted() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the approval prompt was never recorded");
+    };
     let reply = |text: &'static str| {
         super::inbound::route(
             Arc::clone(&rig.state),
@@ -1260,6 +1270,7 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     // Posted with its details in the user's own chat; "yes" approves it.
     let first = ask("Ship it?");
     wait_for("Ship it?").await;
+    wait_posted().await;
     assert!(
         texts(&rig.sent)
             .iter()
