@@ -853,3 +853,109 @@ async fn a_secret_channel_setting_never_comes_from_the_settings_table() {
     assert_eq!(app.as_deref(), Some("stored-app"));
     drop(pg);
 }
+
+/// KI #81: the cron owner's tick (`cron::state_tick`, cron.rs) runs the
+/// channel listen tick: a group chat in listen mode with a question left
+/// unanswered for 15 minutes gets one offer of help from the `background`
+/// model through the Telegram adapter, threaded to the question, with the
+/// listen handover appended; the slot is claimed (count 1), and a second
+/// tick inside `min_minutes_between` posts nothing more.
+#[tokio::test]
+async fn cron_tick_runs_the_channel_listen_tick_through_the_adapter() {
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query(
+        "UPDATE model_config SET topics = ARRAY['background'], topic_roles = '{\"background\": \"primary\"}' WHERE name = 'group-test'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    for (key, value, kind) in [
+        ("groupChannels.unpromptedEnabled", "true", "boolean"),
+        ("modules.enabled", "[\"channels\"]", "json"),
+    ] {
+        sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+            .bind(key).bind(value).bind(kind).execute(&db).await.unwrap();
+    }
+    // Before the front boots: its settings snapshot is read then.
+    let rig = rig(&db).await;
+    let chat = "-100777";
+    let group: String = sqlx::query_scalar(
+        "INSERT INTO group_channels (channel_type, channel_id, label, owner_user_id, mode)
+         VALUES ('telegram', $1, 'Ops', $2::uuid, 'listen') RETURNING id::text",
+    )
+    .bind(chat)
+    .bind(USER)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    registry::register(Arc::clone(&rig.channel));
+    let at = (chrono::Utc::now() - chrono::Duration::minutes(15))
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    super::group::record(
+        "telegram",
+        chat,
+        "501",
+        super::group::Buffered {
+            id: "501".into(),
+            author: "bob".into(),
+            author_id: Some("9001".into()),
+            text: "Does anyone know why the staging DB is slow?".into(),
+            at,
+            addressed: false,
+        },
+    );
+    crate::cron::state_tick(&rig.state).await;
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let found: Vec<Value> = rig
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, b)| m == "sendMessage" && b["chat_id"].to_string().contains("100777"))
+                .map(|(_, b)| b.clone())
+                .collect();
+            if !found.is_empty() {
+                break found;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the cron tick posted nothing");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0]["text"],
+        "Public answer Mention me to hand it to me."
+    );
+    assert_eq!(
+        sent[0]["reply_to_message_id"].to_string().trim_matches('"'),
+        "501"
+    );
+    let (count, mode): (i32, String) = sqlx::query_as(
+        "SELECT unprompted_count::int4, mode FROM group_channels WHERE id = $1::uuid",
+    )
+    .bind(&group)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!((count, mode.as_str()), (1, "listen"));
+    // A second tick inside the minimum gap posts nothing more.
+    crate::cron::state_tick(&rig.state).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let posts = rig
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "sendMessage")
+        .count();
+    assert_eq!(posts, 1);
+    registry::unregister("telegram");
+    rig.serving.abort();
+    rig.bot.abort();
+    db.close().await;
+    drop(pg);
+}
