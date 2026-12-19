@@ -612,13 +612,15 @@ async fn reindex(db: &PgPool, note: &Value) -> bool {
 /// `spaces.docReindexMinutes`). Tags not derived from `previous` are kept.
 /// The body indexed, or None when the note is gone.
 ///
-/// ponytail: no `healNoteLines` (owed to-do ticks) and no ghost-link
-/// binding in the space scope; both stay with Node until the space note
-/// writes (`writeSpaceBody`) are native.
+/// As Node, the ticks a to-do could not write into the note before are
+/// made now (`healNoteLines`, through the hub as the editor; needs `state`),
+/// then the note is relinked in the space's link scope: its edges, the
+/// ghosts waiting for its slug and its links to notes that exist.
 pub(crate) async fn refresh_space_note(
+    state: Option<&AppState>,
     db: &PgPool,
     id: &str,
-    _editor: &str,
+    editor: &str,
     previous: &str,
 ) -> Result<Option<String>, Failure> {
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -657,9 +659,50 @@ pub(crate) async fn refresh_space_note(
     let current = rows(&updated.into_iter().collect::<Vec<_>>())?
         .pop()
         .unwrap_or(note);
+    let ws = text(&current, "workspaceId").to_owned();
+    if let Some(state) = state {
+        let space = notes_space::Space {
+            ws: ws.clone(),
+            user: editor.to_owned(),
+            role: "editor".to_owned(),
+            archived: false,
+            folders: None,
+        };
+        if let Some(lines) = notes_space::lines_of(state, &space).await {
+            note_lines::heal_space(db, &lines, id).await;
+        }
+    }
     sync_wikilinks(db, &current, &links, &tags, None).await?;
+    let slug = text(&current, "slug").to_owned();
+    resolve_to(db, (K_SPACE, &ws), &slug, id).await?;
+    let mut refs: Vec<&str> = vec![];
+    for link in &links {
+        if !refs.contains(&link.r#ref.as_str()) && link.r#ref != slug {
+            refs.push(&link.r#ref);
+        }
+    }
+    for r in refs {
+        if let Some(target) = space_slug_target(db, &ws, r).await? {
+            resolve_to(db, (K_SPACE, &ws), r, &target).await?;
+        }
+    }
     reindex(db, &current).await;
     Ok(Some(body))
+}
+
+/// `resolveSlug` in a space: the note at `r`, else the active one moved
+/// away from it.
+async fn space_slug_target(db: &PgPool, ws: &str, r: &str) -> Result<Option<String>, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT id::text FROM notes n WHERE n.workspace_id = $1::uuid
+           AND (n.slug = $2 OR (n.archived_at IS NULL AND (n.frontmatter -> 'movedFrom') @> $3::jsonb))
+         ORDER BY n.slug = $2 DESC, n.created_at, n.id LIMIT 1",
+    )
+    .bind(ws)
+    .bind(r)
+    .bind(json!([r]).to_string())
+    .fetch_optional(db)
+    .await?)
 }
 
 /// Deferred re-indexes (`deferIndex`): the newest save of a note wins.

@@ -1162,6 +1162,7 @@ async fn accept_pending(
                 && w.changed
                 && !docs.is_open(note_id).await
                 && let Err(err) = super::notes_write::refresh_space_note(
+                    Some(sp.state),
                     sp.db,
                     note_id,
                     &s.user,

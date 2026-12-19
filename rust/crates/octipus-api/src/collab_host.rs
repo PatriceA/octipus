@@ -256,9 +256,16 @@ impl Host for PgHost {
         user_id: &str,
         previous_body: &str,
     ) -> Result<Option<String>, String> {
-        crate::routes::notes_write::refresh_space_note(&self.db, note_id, user_id, previous_body)
-            .await
-            .map_err(|f| format!("{f:?}"))
+        let state = self.state.upgrade();
+        crate::routes::notes_write::refresh_space_note(
+            state.as_deref(),
+            &self.db,
+            note_id,
+            user_id,
+            previous_body,
+        )
+        .await
+        .map_err(|f| format!("{f:?}"))
     }
 
     fn send(&self, connection_id: &str, message: Value) {

@@ -422,3 +422,119 @@ async fn space_notes_are_served_natively_as_node_serves_them() {
         )
     );
 }
+
+/// KI #54: a space note refreshed after an accepted edit (closed note, so
+/// Rust's `refreshSpaceNote` runs, as the hub's last-leave refresh does)
+/// makes the tick its to-do still owes the note (`healNoteLines`) and binds
+/// the ghost link waiting for a note that now exists, in the space's link
+/// scope.
+#[tokio::test]
+async fn space_note_refresh_heals_owed_ticks_and_binds_ghosts() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let c = Client {
+        http: reqwest::Client::new(),
+        base: serve(&pool).await,
+    };
+    let body = "# Release\n- [ ] ship the build\nSee [[later-note]]\n";
+    let (st, made) = c
+        .space(
+            "alice",
+            "POST",
+            "/api/notes",
+            Some(json!({ "title": "Release", "body": body })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{made}");
+    let id = made["note"]["id"].as_str().unwrap().to_owned();
+    // The target appears later, without a save that would bind the ghost.
+    let (st, later) = c
+        .space(
+            "alice",
+            "POST",
+            "/api/notes",
+            Some(json!({ "title": "Draft", "body": "later" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{later}");
+    let later = later["note"]["id"].as_str().unwrap().to_owned();
+    sqlx::query("UPDATE notes SET slug = 'later-note' WHERE id = $1::uuid")
+        .bind(&later)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let ghost = || async {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT to_id::text FROM knowledge_links WHERE from_id = $1::uuid AND to_ref = 'later-note'",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(ghost().await, None);
+
+    // A to-do from the line, whose tick could not reach the note: owed.
+    let (st, todos) = c
+        .space(
+            "alice",
+            "POST",
+            &format!("/api/notes/{id}/todos"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{todos}");
+    let owed = sqlx::query(
+        "UPDATE task_note_links SET pending_checked = true WHERE note_id = $1::uuid AND anchor IS NOT NULL",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(owed, 1, "{todos}");
+
+    // Bob proposes an edit; Alice accepts it while nobody has the note open.
+    let (current, sha): (String, String) =
+        sqlx::query_as("SELECT body, body_sha256 FROM notes WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let proposal: String = sqlx::query_scalar(
+        "INSERT INTO note_edit_proposals (note_id, workspace_id, user_id, proposer_key, title, base_body, base_sha256, body)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'bob', 'Release', $4, $5, $6) RETURNING id::text",
+    )
+    .bind(&id)
+    .bind(SPACE)
+    .bind(BOB)
+    .bind(&current)
+    .bind(&sha)
+    .bind(format!("{current}Owner: bob\n"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (st, accepted) = c
+        .space(
+            "alice",
+            "POST",
+            &format!("/api/notes/proposals/{proposal}/accept"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{accepted}");
+    assert_eq!(accepted["status"], "accepted", "{accepted}");
+
+    let (stored, pending): (String, Option<bool>) = sqlx::query_as(
+        "SELECT n.body, l.pending_checked FROM notes n JOIN task_note_links l ON l.note_id = n.id
+         WHERE n.id = $1::uuid AND l.anchor IS NOT NULL",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, None, "{stored}");
+    assert!(stored.contains("- [x] ship the build"), "{stored}");
+    assert!(stored.contains("Owner: bob"), "{stored}");
+    assert_eq!(ghost().await.as_deref(), Some(later.as_str()));
+}
