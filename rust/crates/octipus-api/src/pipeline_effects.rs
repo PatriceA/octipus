@@ -498,6 +498,8 @@ impl NativeEffects {
             model_name: Some(row.name.clone()),
             parent_agent_id: Some(o.root_agent.clone()),
             keep_chat_slot: run.keep_free_slots > 0,
+            // Known issue #28: the pipeline, not the coordinator turn, owns it.
+            pipeline_owned: true,
             origin: Some(octipus_agent::persistence::resolve_agent_origin(
                 Some(&o.root_agent),
                 "user",

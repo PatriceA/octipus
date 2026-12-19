@@ -1309,7 +1309,7 @@ impl<F: RootAgentFactory> AgentService<F> {
     /// Stop the session's running turn for a `restart` send (only the
     /// caller's own turn, and only the caller's agents).
     fn interrupt(&self, session_id: &str, user_id: &str) -> &'static str {
-        let agents = self.runner.manager.get_by_session(session_id);
+        let agents = self.runner.manager.turn_agents(session_id);
         let Some(root) = agents
             .iter()
             .find(|a| a.status() == AgentStatus::Running && a.context().root)

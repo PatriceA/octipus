@@ -508,3 +508,79 @@ async fn stop_cancels_the_live_stage_and_resume_finishes_the_run() {
     pool.close().await;
     drop(pg);
 }
+
+/// Known issue #28: a chat stop of the session a pipeline runs in (the
+/// coordinator turn ending or being cancelled) leaves the running stage
+/// alone. The stage finishes its held work, no uncertain action is
+/// recorded, no coordinator request is raised and the run completes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ending_the_coordinator_turn_leaves_the_running_stage_alone_issue28() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    // The builder's reply is held while the session is stopped.
+    let fake = Fake::start(vec![
+        json!({"when": "build it", "delay_ms": 3_000, "content": "", "tool_calls": [
+            call("w1", "filesystem__write_file", &json!({"path": "built.txt", "content": "built"})),
+        ]}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(state(&pool));
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "walk-test", "description": "Keep going"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["pipelineId"].as_str().unwrap().to_owned();
+    let mut worker = None;
+    for _ in 0..200 {
+        if !fake.chats.lock().unwrap().is_empty() {
+            worker = sqlx::query_scalar::<_, String>(
+                "SELECT a.id FROM agents a JOIN pipelines p ON p.session_id::text = a.session_id::text
+                  WHERE p.id = $1::uuid ORDER BY a.created_at DESC LIMIT 1",
+            )
+            .bind(&id)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+            if worker.is_some() {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let worker = worker.expect("the stage worker never started");
+    // The chat's stop: every agent of the session's turns.
+    let (status, body) = request(&app, "POST", &format!("/api/agents/{worker}/stop"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        wait_for(&pool, &id, &["completed", "failed", "paused", "stopped"]).await,
+        "completed"
+    );
+    let built: Vec<_> = walk(root.path())
+        .into_iter()
+        .filter(|p| p.ends_with("built.txt"))
+        .collect();
+    assert_eq!(built.len(), 1, "the held write never landed");
+    let (uncertain, coordinator): (i64, bool) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM tool_actions WHERE pipeline_id = $1 AND status = 'uncertain'),
+                COALESCE(metadata ? 'coordinatorRequest', false)
+           FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((uncertain, coordinator), (0, false));
+
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
