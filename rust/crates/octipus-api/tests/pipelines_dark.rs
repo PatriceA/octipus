@@ -194,8 +194,9 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
     .unwrap();
     assert_eq!(lane["decision"], "user_override");
     assert_eq!(lane["parallel"], "serial");
-    // Every successful plan write revises the mirrored plan, as in Node.
-    assert_eq!(work_plan_revision(&pool).await, 2);
+    // #24 (accepted deviation from Node): a lane-only edit leaves the
+    // projected plan unchanged, so the revision stays.
+    assert_eq!(work_plan_revision(&pool).await, 1);
 
     // A running pipeline's state is not editable; a paused one's is.
     let (st, _) = call(
@@ -223,8 +224,9 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
         json!({ "previousOutput": "edited", "visits": { "n1": 1 } })
     );
 
-    // Pause of a paused run is a no-op; stop records the interruption and
-    // revises the work plan (the run's status is part of the projection).
+    // Pause of a paused run is a no-op; stop records the interruption. No
+    // item is running, so the projection is unchanged and (#24) the work
+    // plan keeps its revision.
     let (_, body) = call(&app, "POST", &format!("{p}/pause"), "alice", None).await;
     assert_eq!(body["pausing"], json!(false));
     let (st, body) = call(&app, "POST", &format!("{p}/stop"), "alice", None).await;
@@ -241,7 +243,7 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
         "n2"
     );
     assert_eq!(body["budget"]["pool"], json!(10_000_000));
-    assert_eq!(work_plan_revision(&pool).await, 3);
+    assert_eq!(work_plan_revision(&pool).await, 1);
 
     // A live run's stop is answered here.
     let (st, body) = call(
