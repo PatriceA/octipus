@@ -1,7 +1,11 @@
 //! `octipus import-pglite`: the one-time upgrade of a Node embedded-mode
 //! `DATA_DIR` (a PGlite cluster) to the bundled Postgres (decision D1).
 //!
-//! PGlite is Postgres 18 compiled to wasm32. Its cluster has the on-disk
+//! PGlite is Postgres compiled to wasm32: 18 since Octipus v0.3 (PGlite
+//! 0.5), 17 in v0.1 and v0.2 (PGlite 0.3). A Postgres 17 cluster is served by
+//! the server-only Postgres 17 bundle ([`embedded::install_legacy`]) and
+//! dumped by the bundled Postgres 18 `pg_dump`; the rest is the same. Its
+//! cluster has the on-disk
 //! layout of a native one with a single difference: 8-byte types (`int8`,
 //! `float8`, `timestamptz`, ...) are passed by reference, as on any 32-bit
 //! build, and the catalogs say so. The bundled native server opens a scratch
@@ -59,8 +63,10 @@ const TABLES_SQL: &str = "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_c
     AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' \
     ORDER BY 1";
 
-/// The database PGlite keeps everything in, and its bootstrap superuser.
+/// PGlite's bootstrap superuser, and the databases it keeps the data in:
+/// `template1` up to PGlite 0.3 (Octipus v0.1, v0.2), `postgres` since.
 const PGLITE_DB: &str = "postgres";
+const PGLITE_DATABASES: [&str; 2] = ["template1", PGLITE_DB];
 
 /// How long a process waits for another one's import before giving up.
 const LOCK_WAIT: Duration = Duration::from_mins(30);
@@ -471,10 +477,22 @@ async fn convert(source_dir: &Path, staging: &Path, port: u16) -> anyhow::Result
         .context("cannot create the scratch directory")?;
     let copy = scratch.path().join("pglite");
     copy_dir(source_dir, &copy)?;
+    let version = std::fs::read_to_string(copy.join("PG_VERSION"))
+        .context("cannot read PG_VERSION of the PGlite copy")?;
     let db = embedded::start(staging, port).await?;
     let result = async {
-        let mut source = Source::start(&db.bin_dir(), &copy, scratch.path()).await?;
-        let dumped = dump(&db, &source, scratch.path()).await;
+        let server = match version.trim() {
+            "18" => db.bin_dir(),
+            "17" => embedded::install_legacy(&scratch.path().join("postgres-17"))?,
+            other => anyhow::bail!(
+                "PGlite database of Postgres {other}: only Postgres 17 (Octipus v0.1, v0.2) and 18 (v0.3 and later) are supported"
+            ),
+        };
+        let mut source = Source::start(&server, &copy, scratch.path()).await?;
+        let dumped = match source.use_data_database(&db.bin_dir()).await {
+            Ok(()) => dump(&db, &source, scratch.path()).await,
+            Err(err) => Err(err),
+        };
         source.stop().await;
         let (dump_file, source) = dumped?;
         restore(&db, &dump_file, scratch.path()).await?;
@@ -657,11 +675,11 @@ fn check(what: &str, out: &std::process::Output) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `pg_control` of Postgres 18 (`pg_control_version` 1800): where
-/// `float8ByVal` and the CRC-32C over everything before it sit.
-const CONTROL_VERSION: u32 = 1800;
+/// `pg_control` of Postgres 17 and 18 (`pg_control_version` 1700, 1800):
+/// `float8ByVal` sits at the same offset; the CRC-32C over everything before
+/// it moved by 4 bytes in 18 (`default_char_signedness`).
 const FLOAT8_BYVAL_AT: usize = 248;
-const CRC_AT: usize = 292;
+const CRC_AT: [(u32, usize); 2] = [(1700, 288), (1800, 292)];
 
 /// CRC-32C (Castagnoli), as `pg_control` carries it.
 fn crc32c(bytes: &[u8]) -> u32 {
@@ -677,14 +695,15 @@ fn crc32c(bytes: &[u8]) -> u32 {
 /// already was one (nothing else to correct then).
 fn patch_control(control: &mut [u8]) -> anyhow::Result<bool> {
     let u32_at = |c: &[u8], at: usize| u32::from_le_bytes([c[at], c[at + 1], c[at + 2], c[at + 3]]);
-    anyhow::ensure!(control.len() >= CRC_AT + 4, "pg_control is truncated");
+    anyhow::ensure!(control.len() >= 296, "pg_control is truncated");
     let version = u32_at(control, 8);
+    let Some(&(_, crc_at)) = CRC_AT.iter().find(|(v, _)| *v == version) else {
+        anyhow::bail!(
+            "pg_control version {version} is neither Postgres 17's nor 18's; this PGlite is not one Octipus shipped"
+        );
+    };
     anyhow::ensure!(
-        version == CONTROL_VERSION,
-        "pg_control version {version} is not Postgres 18's ({CONTROL_VERSION}); this PGlite is not the one Octipus shipped"
-    );
-    anyhow::ensure!(
-        u32_at(control, CRC_AT) == crc32c(&control[..CRC_AT]),
+        u32_at(control, crc_at) == crc32c(&control[..crc_at]),
         "pg_control checksum mismatch"
     );
     match control[FLOAT8_BYVAL_AT] {
@@ -693,8 +712,8 @@ fn patch_control(control: &mut [u8]) -> anyhow::Result<bool> {
         other => anyhow::bail!("unexpected float8ByVal {other} in pg_control"),
     }
     control[FLOAT8_BYVAL_AT] = 1;
-    let crc = crc32c(&control[..CRC_AT]);
-    control[CRC_AT..CRC_AT + 4].copy_from_slice(&crc.to_le_bytes());
+    let crc = crc32c(&control[..crc_at]);
+    control[crc_at..crc_at + 4].copy_from_slice(&crc.to_le_bytes());
     Ok(true)
 }
 
@@ -774,22 +793,28 @@ async fn make_native(bin: &Path, dir: &Path) -> anyhow::Result<()> {
     let bki =
         std::fs::read_to_string(&bki).with_context(|| format!("cannot read {}", bki.display()))?;
     let sql = catalog_fix_sql(&byval_types(&bki)?);
-    let mut child = Command::new(bin.join("postgres"))
-        .arg("--single")
-        .arg("-D")
-        .arg(dir)
-        .args(["-c", "exit_on_error=on", "-c", "autovacuum=off", PGLITE_DB])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .context("cannot run postgres --single")?;
-    let mut stdin = child.stdin.take().context("no postgres stdin")?;
-    tokio::io::AsyncWriteExt::write_all(&mut stdin, sql.as_bytes()).await?;
-    drop(stdin);
-    let out = child.wait_with_output().await?;
-    check("postgres --single (catalog correction)", &out)?;
+    // `pg_type` and `pg_attribute` are per database: both candidates.
+    for database in PGLITE_DATABASES {
+        let mut child = Command::new(bin.join("postgres"))
+            .arg("--single")
+            .arg("-D")
+            .arg(dir)
+            .args(["-c", "exit_on_error=on", "-c", "autovacuum=off", database])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .context("cannot run postgres --single")?;
+        let mut stdin = child.stdin.take().context("no postgres stdin")?;
+        tokio::io::AsyncWriteExt::write_all(&mut stdin, sql.as_bytes()).await?;
+        drop(stdin);
+        let out = child.wait_with_output().await?;
+        check(
+            &format!("postgres --single (catalog correction of {database})"),
+            &out,
+        )?;
+    }
     remove_relcache_init(dir)
 }
 
@@ -813,6 +838,8 @@ struct Source {
     bin: PathBuf,
     dir: PathBuf,
     socket: tempfile::TempDir,
+    /// The one of [`PGLITE_DATABASES`] that holds tables.
+    database: &'static str,
 }
 
 impl Source {
@@ -845,6 +872,7 @@ impl Source {
             bin: bin.to_path_buf(),
             dir: dir.to_path_buf(),
             socket,
+            database: PGLITE_DB,
         };
         if let Err(err) = source.ready().await {
             source.stop().await;
@@ -852,6 +880,31 @@ impl Source {
             return Err(err.context(format!("the PGlite copy did not start:\n{}", log.trim())));
         }
         Ok(source)
+    }
+
+    /// The database holding the application's tables; an error when none or
+    /// both do, so an empty import is never verified as complete.
+    /// `client`: the bundled Postgres 18 tools (the 17 bundle has no `psql`).
+    async fn use_data_database(&mut self, client: &Path) -> anyhow::Result<()> {
+        let mut found = Vec::new();
+        for database in PGLITE_DATABASES {
+            self.database = database;
+            let tables = psql(client, &self.conn(), TABLES_SQL).await?;
+            if tables.lines().any(|t| !t.is_empty()) {
+                found.push(database);
+            }
+        }
+        match found[..] {
+            [database] => {
+                self.database = database;
+                Ok(())
+            }
+            [] => anyhow::bail!("the PGlite database holds no tables; nothing to import"),
+            _ => anyhow::bail!(
+                "both PGlite databases {} hold tables; cannot tell which one Octipus used",
+                PGLITE_DATABASES.join(" and ")
+            ),
+        }
     }
 
     async fn ready(&mut self) -> anyhow::Result<()> {
@@ -878,7 +931,7 @@ impl Source {
     fn conn(&self) -> Conn {
         let host = self.socket.path().to_string_lossy().replace('\'', "\\'");
         Conn {
-            info: format!("host='{host}' user={PGLITE_DB} dbname={PGLITE_DB}"),
+            info: format!("host='{host}' user={PGLITE_DB} dbname={}", self.database),
             password: Secret::new(""),
         }
     }
@@ -1053,37 +1106,41 @@ mod tests {
     #[test]
     fn control_patch_flips_float8_byval_once_and_keeps_the_checksum_valid() {
         assert_eq!(crc32c(b"123456789"), 0xE306_9283);
-        let mut control = vec![0_u8; 8192];
-        control[8..12].copy_from_slice(&CONTROL_VERSION.to_le_bytes());
-        control[100] = 7;
-        let crc = crc32c(&control[..CRC_AT]);
-        control[CRC_AT..CRC_AT + 4].copy_from_slice(&crc.to_le_bytes());
-        let wasm = control.clone();
-        assert!(patch_control(&mut control).unwrap());
-        assert_eq!(control[FLOAT8_BYVAL_AT], 1);
-        assert_eq!(control[100], 7);
-        assert_eq!(
-            control[CRC_AT..CRC_AT + 4],
-            crc32c(&control[..CRC_AT]).to_le_bytes()
-        );
-        assert!(!patch_control(&mut control).unwrap(), "already native");
+        // Postgres 17 (v0.1/v0.2 PGlite) and 18: the CRC sits at 288 and 292.
+        for (version, crc_at) in CRC_AT {
+            let mut control = vec![0_u8; 8192];
+            control[8..12].copy_from_slice(&version.to_le_bytes());
+            control[100] = 7;
+            let crc = crc32c(&control[..crc_at]);
+            control[crc_at..crc_at + 4].copy_from_slice(&crc.to_le_bytes());
+            let wasm = control.clone();
+            assert!(patch_control(&mut control).unwrap());
+            assert_eq!(control[FLOAT8_BYVAL_AT], 1);
+            assert_eq!(control[100], 7);
+            assert_eq!(
+                control[crc_at..crc_at + 4],
+                crc32c(&control[..crc_at]).to_le_bytes()
+            );
+            assert!(!patch_control(&mut control).unwrap(), "already native");
 
-        let mut corrupt = wasm.clone();
-        corrupt[100] = 8;
-        assert!(patch_control(&mut corrupt).is_err());
-        let mut other = wasm;
-        other[8..12].copy_from_slice(&1700_u32.to_le_bytes());
-        assert!(patch_control(&mut other).is_err());
+            let mut corrupt = wasm.clone();
+            corrupt[100] = 8;
+            assert!(patch_control(&mut corrupt).is_err());
+            let mut other = wasm;
+            other[8..12].copy_from_slice(&1600_u32.to_le_bytes());
+            assert!(patch_control(&mut other).is_err());
+        }
         assert!(patch_control(&mut [0; 16]).is_err());
     }
 
     #[test]
     fn control_patch_rejects_an_invalid_byval_flag_without_mutating_the_copy() {
-        let mut control = vec![0_u8; CRC_AT + 4];
-        control[8..12].copy_from_slice(&CONTROL_VERSION.to_le_bytes());
+        let (version, crc_at) = CRC_AT[1];
+        let mut control = vec![0_u8; crc_at + 4];
+        control[8..12].copy_from_slice(&version.to_le_bytes());
         control[FLOAT8_BYVAL_AT] = 2;
-        let crc = crc32c(&control[..CRC_AT]);
-        control[CRC_AT..].copy_from_slice(&crc.to_le_bytes());
+        let crc = crc32c(&control[..crc_at]);
+        control[crc_at..].copy_from_slice(&crc.to_le_bytes());
         let untouched = control.clone();
 
         assert_eq!(
@@ -1092,7 +1149,7 @@ mod tests {
         );
         assert_eq!(control, untouched);
         assert_eq!(
-            patch_control(&mut control[..CRC_AT + 3])
+            patch_control(&mut control[..crc_at + 3])
                 .unwrap_err()
                 .to_string(),
             "pg_control is truncated"

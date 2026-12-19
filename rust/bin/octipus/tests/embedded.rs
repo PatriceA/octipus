@@ -414,7 +414,14 @@ fn import_rejects_symlink_without_modifying_source_or_target() {
 /// The PGlite fixture (`tests/fixtures/make-pglite-fixture.sh`), unpacked
 /// as `<dir>/data`.
 fn unpack_fixture(dir: &Path) -> PathBuf {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pglite_data.tar.xz");
+    unpack(dir, "pglite_data.tar.xz")
+}
+
+/// A fixture archive of `tests/fixtures`, unpacked as `<dir>/data`.
+fn unpack(dir: &Path, archive: &str) -> PathBuf {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(archive);
     ok(&Command::new("tar")
         .arg("-xJf")
         .arg(&fixture)
@@ -881,4 +888,127 @@ async fn csv_query_runs_on_the_scratch_database_and_cannot_read_application_tabl
         .output()
         .unwrap();
     ok(&stopped);
+}
+
+/// Octipus v0.1 and v0.2 shipped PGlite 0.3: a Postgres 17 cluster the
+/// bundled Postgres 18 cannot open, with the data in `template1`. The import
+/// serves it with the Postgres 17 server bundle; the documented upgrade
+/// (`migrate`, run by `scripts/update.sh`) then applies every migration
+/// released after v0.2.
+#[test]
+fn import_pglite_upgrades_a_v0_2_postgres_17_cluster() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Made by tag v0.2's own migrator (tests/fixtures/make-pglite17-fixture.sh).
+    let data = unpack(tmp.path(), "pglite17_data.tar.xz");
+    let _cluster = Cluster(data.clone());
+    assert_eq!(fs::read_to_string(data.join("PG_VERSION")).unwrap(), "17\n");
+    let before = tree(&data);
+
+    let log = ok(&octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap());
+    assert!(log.contains("PGlite data verified"), "{log}");
+    assert_eq!(
+        fs::read_to_string(data.join("postgres/PG_VERSION")).unwrap(),
+        "18\n"
+    );
+    let backup = fs::read_dir(tmp.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p.to_string_lossy().contains("data.pglite-backup-"))
+        .expect("backup directory");
+    assert!(tree(&backup) == before, "the PGlite original changed");
+    assert!(
+        !entries(tmp.path())
+            .iter()
+            .any(|e| e.starts_with(".octipus-pglite-import-")),
+        "scratch copy (with the Postgres 17 server) left behind"
+    );
+    let rows = "SELECT username || ' ' || preferences::text || ' ' || created_at FROM users; \
+                SELECT name FROM organizations; SELECT role FROM org_members;";
+    assert_eq!(
+        query(
+            &data,
+            tmp.path(),
+            &format!(
+                "{rows} SELECT vector_dims(embedding) || ' ' || content FROM embeddings; \
+                 SELECT count(*) FROM drizzle.__drizzle_migrations;"
+            )
+        ),
+        [
+            r#"ada {"langs": ["de", "en"], "theme": "dark"} 2026-01-02 03:04:05.678"#,
+            "Acme Größe ✓",
+            "owner",
+            "768 Hallo Welt — ünïcödé",
+            "42",
+        ]
+    );
+
+    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
+    assert!(applied(&log) > 0, "v0.3+ migrations must apply:\n{log}");
+    // Migration 0045 drops the 768-dimension embeddings on purpose (Node does
+    // the same); the backfill re-embeds the sources.
+    assert_eq!(
+        query(
+            &data,
+            tmp.path(),
+            &format!(
+                "{rows} SELECT count(*) FROM embeddings; \
+                 SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'octipus'; \
+                 SELECT extversion FROM pg_extension WHERE extname = 'vector';"
+            )
+        ),
+        [
+            r#"ada {"langs": ["de", "en"], "theme": "dark"} 2026-01-02 03:04:05.678+00"#,
+            "Acme Größe ✓",
+            "owner",
+            "0",
+            "0",
+            "0.8.7",
+        ]
+    );
+}
+
+/// Rows of `sql`, run as the superuser on the stopped embedded cluster of
+/// `data` (started and stopped around it).
+fn query(data: &Path, scratch: &Path, sql: &str) -> Vec<String> {
+    let bin = bin_dir(data);
+    let creds: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(data.join("postgres.credentials")).unwrap())
+            .unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    ok(&Command::new(bin.join("pg_ctl"))
+        .args(["start", "-w", "-D"])
+        .arg(data.join("postgres"))
+        .arg("-o")
+        .arg(format!("-p {port} -c listen_addresses=127.0.0.1"))
+        .arg("-l")
+        .arg(scratch.join("pg.log"))
+        .output()
+        .unwrap());
+    let url = format!(
+        "postgres://postgres:{}@127.0.0.1:{port}/octipus",
+        creds["superuser"].as_str().unwrap()
+    );
+    let out = Command::new(bin.join("psql"))
+        .args(["-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", &url, "-c"])
+        .arg(format!("SET TimeZone = 'UTC'; {sql}"))
+        .output()
+        .unwrap();
+    ok(&Command::new(bin.join("pg_ctl"))
+        .args(["stop", "-w", "-D"])
+        .arg(data.join("postgres"))
+        .output()
+        .unwrap());
+    ok(&out)
+        .lines()
+        .filter(|l| !l.is_empty() && *l != "SET")
+        .map(str::to_owned)
+        .collect()
 }
