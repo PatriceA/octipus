@@ -453,6 +453,17 @@ impl NativeEffects {
             return StageResult::AtCapacity;
         };
         let id = handle.id();
+        // #44: the lane stage's processes carry its lane labels.
+        let _lane_env = run
+            .item
+            .as_ref()
+            .zip(run.cwd.as_deref())
+            .map(|((item, _), cwd)| {
+                octipus_tools::shell::bind_lane_env(
+                    &id,
+                    octipus_agent::lane_teardown::lane_env(item, cwd),
+                )
+            });
         let inner = crate::agent_host::tools(
             &state,
             crate::turn_tools::Turn {

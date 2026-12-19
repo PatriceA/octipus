@@ -5010,6 +5010,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let keep: Vec<String> = lane_walks(db, id).await?.into_keys().collect();
         let sweep = git.clone();
         blocking(move || sweep.reap(&keep)).await?;
+        reap_lane_leftovers(db).await;
 
         let mut running = FuturesUnordered::new();
         let mut in_lane: Vec<(String, LaneSpec)> = Vec::new();
@@ -5315,6 +5316,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .lane_work(ctx, &item, evidence, saved, &mut s, &mut unescalated)
             .await
             .unwrap_or_else(|e| LaneEnd::Failed(format!("lane error: {e}")));
+        // #44: at every lane exit, whatever the end.
+        let wt = ctx.git.path(&item.id).to_string_lossy().into_owned();
+        lane_teardown(&self.db, &item.id, &wt, "lane").await;
         if !matches!(end, LaneEnd::Blocked(_) | LaneEnd::Halted) {
             let (git, iid) = (ctx.git.clone(), item.id.clone());
             // ponytail: a failed removal is left to the next orphan sweep.
@@ -5611,6 +5615,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             return Ok(Some(LaneEnd::Halted));
                         }
                     };
+                    // #44: nothing the stage started outlives it.
+                    lane_teardown(db, &item.id, cwd, "stage").await;
                     match visit {
                         StepVisit::Stopped(_) => return Ok(Some(LaneEnd::Halted)),
                         StepVisit::Failed(m) => return Ok(Some(LaneEnd::Failed(m))),
@@ -6241,6 +6247,52 @@ async fn spent_tokens(db: &PgPool, id: &str) -> Result<i64> {
 /// Merge `patch` into `plan_items.lane` (Node's `LaneState`) in one
 /// statement, stamping `updatedAt`. A `null` value removes the key, as an
 /// `undefined` field does in Node's spread-and-save.
+/// #44: tear down what a lane stage (`at` = `stage`) or the lane (`lane`)
+/// left running, and record what was removed in the lane log. Best effort.
+async fn lane_teardown(db: &PgPool, item: &str, worktree: &str, at: &str) {
+    let (iid, wt) = (item.to_owned(), std::path::PathBuf::from(worktree));
+    let Ok(removed) = blocking(move || crate::lane_teardown::teardown_lane(&iid, Some(&wt))).await
+    else {
+        return;
+    };
+    if removed.removed_anything() {
+        let record = json!({ "lastTeardown": { "at": at, "removed": removed, "time": now_iso() } });
+        if let Err(e) = save_lane(db, item, record).await {
+            tracing::warn!(error = %e, item, "Could not record a lane teardown");
+        }
+    }
+}
+
+/// #44: the reaper sweep for lane ids whose plan item this database knows
+/// and is no longer active (any run), at the start of every lane round.
+async fn reap_lane_leftovers(db: &PgPool) {
+    let Ok(ids) = blocking(crate::lane_teardown::lane_ids_in_use).await else {
+        return;
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let finished: Vec<String> = match sqlx::query_scalar(
+        "SELECT id::text FROM plan_items WHERE id::text = ANY($1)
+           AND status::text NOT IN ('pending', 'running', 'blocked')",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await
+    {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!(error = %e, "Lane reaper could not read finished items");
+            return;
+        }
+    };
+    if finished.is_empty() {
+        return;
+    }
+    let finished: HashSet<String> = finished.into_iter().collect();
+    let _ = blocking(move || crate::lane_teardown::reap_lane_leftovers(&finished)).await;
+}
+
 async fn save_lane(db: &PgPool, item: &str, patch: Value) -> Result<()> {
     let Value::Object(mut patch) = patch else {
         return Err(invalid("lane patch must be an object"));

@@ -13,6 +13,7 @@ mod envelope;
 mod guards;
 pub mod handoff;
 pub mod hub;
+pub mod lane_teardown;
 mod model;
 pub mod narration;
 pub mod permissions;

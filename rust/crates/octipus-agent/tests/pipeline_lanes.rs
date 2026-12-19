@@ -705,6 +705,20 @@ impl PipelineEffects for Fx {
     }
 
     async fn run_stage(&self, run: StageRun) -> StageResult {
+        // `meta.leftovers` (#44): Implement leaves a process in its worktree
+        // and a container labelled with its lane behind.
+        if self.meta["leftovers"] == true
+            && run.name == "Implement"
+            && let (Some(cwd), Some((item, _))) = (&run.cwd, &run.item)
+        {
+            let child = Command::new("sleep")
+                .arg("300")
+                .current_dir(cwd)
+                .spawn()
+                .unwrap();
+            let cid = labelled_container(Some(item));
+            LEFTOVERS.lock().unwrap().push((child, cid));
+        }
         self.slot(run).await
     }
 
@@ -2041,6 +2055,124 @@ async fn lanes_bind_to_the_run_repository_not_the_session_folder_issue32() {
         assert!(o.meta.get("laneHistory").is_none(), "{repo_path:?}");
         assert_eq!(manager.effects().log.lock().unwrap().peak, 1);
     }
+}
+
+/// What `meta.leftovers` stages left: (pid, container id).
+static LEFTOVERS: Mutex<Vec<(std::process::Child, String)>> = Mutex::new(Vec::new());
+
+/// A stopped test container, labelled `octipus.lane=<lane>` when given.
+fn labelled_container(lane: Option<&str>) -> String {
+    let label = lane.map(|l| format!("octipus.lane={l}"));
+    let mut args = vec!["create", "--label", "octipus-rust-test=1"];
+    if let Some(l) = &label {
+        args.extend(["--label", l]);
+    }
+    args.extend([common::IMAGE, "true"]);
+    common::docker(&args).trim().to_owned()
+}
+
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+        let state = s[s.rfind(')').unwrap() + 2..].split(' ').next().unwrap();
+        state != "Z" && state != "X"
+    })
+}
+
+fn container_exists(id: &str) -> bool {
+    Command::new("docker")
+        .args(["inspect", id])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// #44: a lane stage leaves a process in its worktree and a container
+/// labelled with its lane; both are gone after the stage and the removal is
+/// in the lane log, while an unrelated process and an unlabelled container
+/// stay untouched.
+#[tokio::test]
+async fn lane_stage_teardown_removes_only_the_lanes_leftovers_issue44() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut unrelated = Command::new("sleep")
+        .arg("300")
+        .current_dir(elsewhere.path())
+        .spawn()
+        .unwrap();
+    let unlabelled = labelled_container(None);
+    let items = vec![
+        Item {
+            file: Some("x.txt"),
+            ..item("X", lane(&["x.txt"]))
+        },
+        Item {
+            file: Some("y.txt"),
+            ..item("Y", lane(&["y.txt"]))
+        },
+    ];
+    let meta = json!({ "maxParallelItems": 2, "leftovers": true });
+    let (_m, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    let mut left = std::mem::take(&mut *LEFTOVERS.lock().unwrap());
+    let survived: Vec<String> = left
+        .iter()
+        .filter(|(child, cid)| running(child.id()) || container_exists(cid))
+        .map(|(child, cid)| format!("{} {cid}", child.id()))
+        .collect();
+    let survivors = (running(unrelated.id()), container_exists(&unlabelled));
+    // Clean up first so a failed assertion leaves nothing behind.
+    let _ = unrelated.kill();
+    let _ = unrelated.wait();
+    common::docker(&["rm", "-f", &unlabelled]);
+    for (child, cid) in &mut left {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = Command::new("docker")
+            .args(["rm", "-f", cid.as_str()])
+            .output();
+    }
+
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(left.len(), 2, "one leftover pair per lane");
+    assert!(
+        survived.is_empty(),
+        "lane leftovers survived their stage: {survived:?}"
+    );
+    assert_eq!(survivors, (true, true), "unrelated resources were touched");
+    for title in ["X", "Y"] {
+        let record = &o.lanes[title]["lastTeardown"];
+        assert_eq!(record["at"], "stage", "{title}: {record}");
+        assert_eq!(record["removed"]["containers"].as_array().unwrap().len(), 1);
+        assert_eq!(record["removed"]["killed"].as_array().unwrap().len(), 1);
+    }
+}
+
+/// #44: the reaper removes the leftovers of a lane this database knows as
+/// finished, and keeps those of a lane it does not know (another install's
+/// live lane) and of non-UUID lane ids.
+#[test]
+fn reaper_removes_only_known_finished_lanes_issue44() {
+    let finished = uuid::Uuid::new_v4().to_string();
+    let foreign = uuid::Uuid::new_v4().to_string();
+    let (done, live, named) = (
+        labelled_container(Some(&finished)),
+        labelled_container(Some(&foreign)),
+        labelled_container(Some("kic-not-a-uuid")),
+    );
+    let removed = octipus_agent::lane_teardown::reap_lane_leftovers(&HashSet::from([finished]));
+    let kept = (container_exists(&live), container_exists(&named));
+    let gone = !container_exists(&done);
+    for c in [&done, &live, &named] {
+        let _ = Command::new("docker").args(["rm", "-f", c]).output();
+    }
+    assert!(gone, "{removed:?}");
+    assert!(
+        removed.containers.len() == 1 && done.starts_with(&removed.containers[0]),
+        "{removed:?}"
+    );
+    assert_eq!(kept, (true, true));
 }
 
 #[tokio::test]
