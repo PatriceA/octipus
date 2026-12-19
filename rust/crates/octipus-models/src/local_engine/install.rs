@@ -586,10 +586,7 @@ impl<R: EngineRows> Installer<R> {
                     .await
                     .map_err(|e| e.to_string())?;
             }
-            // ponytail: rename only (Node falls back to a copy); staging is on the same file system.
-            tokio::fs::rename(&from, &dir)
-                .await
-                .map_err(|e| e.to_string())?;
+            move_dir(&from, &dir).await?;
             make_executable(&dir, &exe);
             #[cfg(target_os = "macos")]
             let _ = tokio::process::Command::new("xattr")
@@ -1013,6 +1010,46 @@ fn extract_zip(archive: &Path, into: &Path) -> Result<(), String> {
         }
         let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
         std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Moves `from` to `to`: a rename, or, across file systems (`EXDEV`), a
+/// recursive copy and the source removed, as Node falls back to `cp`.
+///
+/// # Errors
+/// The rename's or the copy's io error text.
+pub async fn move_dir(from: &Path, to: &Path) -> Result<(), String> {
+    match tokio::fs::rename(from, to).await {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            let (f, t) = (from.to_owned(), to.to_owned());
+            tokio::task::spawn_blocking(move || copy_tree(&f, &t))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            tokio::fs::remove_dir_all(from)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        other => other.map_err(|e| e.to_string()),
+    }
+}
+
+/// A directory tree copied with its permissions; symlinks are recreated.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&src, &dst)?;
+        } else if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(&src)?, &dst)?;
+        } else {
+            std::fs::copy(&src, &dst)?;
+        }
     }
     Ok(())
 }

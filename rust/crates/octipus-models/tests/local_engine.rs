@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const FAKE_ENGINE: &str = r"#!/usr/bin/env python3
-import sys, os, json
+import sys, os, json, signal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 a = sys.argv[1:]
 if '--version' in a:
@@ -45,6 +45,10 @@ if head == 'crash':
     print('fake engine: crashing', file=sys.stderr)
     sys.exit(3)
 dims = int(head.split('=')[1])
+def term(*_):
+    open(model + '.term', 'w').close()
+    os._exit(0)
+signal.signal(signal.SIGTERM, term)
 key = os.environ.get('LLAMA_API_KEY')
 leak = [k for k in os.environ if k.startswith('OCTIPUS_SECRET')]
 class H(BaseHTTPRequestHandler):
@@ -1166,4 +1170,120 @@ async fn cancelled_stop_while_releases_start_lock() {
         "{error}"
     );
     assert!(!engine.status().running);
+}
+
+/// KI #73: the engine is stopped as Node stops it, SIGTERM first (the fake
+/// records it beside its model and exits cleanly), SIGKILL only after the
+/// grace; the exit is not counted as a crash.
+#[tokio::test]
+async fn stop_sends_sigterm_before_sigkill() {
+    if !supported() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = EnginePaths::new(tmp.path().join("models"));
+    place_engine(&paths);
+    place_model(&paths, "embeddinggemma-2", "dims=768", false);
+    let engine = LocalEngine::new(paths.clone(), None);
+    engine.ensure("embeddinggemma-2").await.unwrap();
+    let model = local_embedding_model(Some("embeddinggemma-2")).unwrap();
+    let marker = PathBuf::from(format!("{}.term", paths.model_file_path(model).display()));
+    let started = std::time::Instant::now();
+    engine.stop().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        marker.exists(),
+        "no SIGTERM reached the engine ({})",
+        marker.display()
+    );
+    assert!(!engine.status().running);
+    assert_eq!(engine.status().recent_crashes, 0);
+}
+
+/// KI #73: an extracted engine is moved into place across file systems by
+/// copy (Node's `cp` fallback): `/dev/shm` against the temp dir when they
+/// are distinct mounts, else a plain rename.
+#[tokio::test]
+async fn move_dir_crosses_file_systems_by_copy() {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let to_root = tempfile::tempdir().unwrap();
+    let from_root = std::path::Path::new("/dev/shm")
+        .is_dir()
+        .then(|| tempfile::tempdir_in("/dev/shm").ok())
+        .flatten()
+        .unwrap_or_else(|| tempfile::tempdir().unwrap());
+    let crosses = std::fs::metadata(from_root.path()).unwrap().dev()
+        != std::fs::metadata(to_root.path()).unwrap().dev();
+    let from = from_root.path().join("build");
+    write_exe(&from.join("bin/llama-server"), BAD_ENGINE);
+    std::fs::write(from.join("bin/libggml.so"), "lib").unwrap();
+    std::os::unix::fs::symlink("libggml.so", from.join("bin/libggml.so.1")).unwrap();
+    let to = to_root.path().join("engines/b1/cpu");
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    octipus_models::local_engine::install::move_dir(&from, &to)
+        .await
+        .unwrap();
+    assert!(!from.exists());
+    assert_eq!(
+        std::fs::read_to_string(to.join("bin/libggml.so")).unwrap(),
+        "lib"
+    );
+    assert_eq!(
+        std::fs::read_link(to.join("bin/libggml.so.1")).unwrap(),
+        PathBuf::from("libggml.so")
+    );
+    let mode = std::fs::metadata(to.join("bin/llama-server"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o111, 0o111);
+    println!("crossed file systems: {crosses}");
+}
+
+/// KI #73, accepted disposition: transport failures carry reqwest's text
+/// (Node: undici's `fetch failed`), and manifest patterns compile with the
+/// `regex` crate, so JavaScript-only syntax (lookaround, backreferences) is
+/// reported as not a regular expression where `new RegExp` would accept it.
+/// The shipped manifest uses neither (`manifest_problems` is empty).
+#[tokio::test]
+async fn transport_errors_and_patterns_follow_rust_semantics() {
+    use octipus_models::local_engine::manifest::manifest_problems;
+    let tmp = tempfile::tempdir().unwrap();
+    let err = download_verified(
+        &reqwest::Client::new(),
+        "http://127.0.0.1:1/engine.tar.gz",
+        &tmp.path().join("engine.tar.gz"),
+        &"0".repeat(64),
+        &DownloadOptions {
+            retry_delay: Some(Duration::from_millis(1)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.starts_with("error sending request for url (http://127.0.0.1:1/engine.tar.gz)"),
+        "{err}"
+    );
+    assert!(!err.contains("fetch failed"), "{err}");
+
+    assert!(manifest_problems(manifest()).is_empty());
+    for (pattern, rust_ok) in [
+        (r"llama-b\d+-bin-ubuntu-x64\.tar\.gz", true),
+        (r"llama-(?=b)b\d+", false),
+        (r"(a)\1", false),
+        ("([", false),
+    ] {
+        let mut m = manifest().clone();
+        m.engine.assets[0].1.pattern = pattern.into();
+        let refused = manifest_problems(&m)
+            .iter()
+            .any(|p| p.ends_with("pattern is not a regular expression"));
+        assert_eq!(refused, !rust_ok, "{pattern}");
+    }
 }
