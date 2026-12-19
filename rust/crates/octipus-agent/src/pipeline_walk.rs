@@ -4163,6 +4163,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "Decision was not applied: the pipeline was paused/stopped or the pending decision changed. Inspect status before resuming.".to_owned(),
             )));
         }
+        // #11: the answer is kept on the decision item too.
+        control::store_answer(db, &target.id, &decision).await?;
         Ok(After::Rerun(
             format!(
                 "\n\nRECORDED USER DECISION: {}\nUse this decision for the required work. Verification-only work is valid for this approved decision: do not manufacture file changes. Run the previously blocked required gate once and report evidence; do not relax acceptance criteria.",

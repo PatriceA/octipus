@@ -794,6 +794,7 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
                 "The decision on {item_id} was already answered."
             )));
         }
+        store_answer(db, &item_id, &decision).await?;
         let unblocked = self
             .unblock_after_answer(cfg, pipeline_id, specs, &record, &p)
             .await?;
@@ -950,4 +951,16 @@ pub(super) async fn withdraw_decision(
             spec.produces_artifacts,
         ),
     })
+}
+
+/// #11: a decision's answer (options or free text) is kept on its item,
+/// as `plan_items.lane.decision`.
+pub(super) async fn store_answer(db: &PgPool, item: &str, decision: &Value) -> Result<()> {
+    let keep = json!({
+        "question": decision["question"],
+        "response": decision["response"],
+        "decidedBy": decision["decidedBy"],
+        "decidedAt": decision["decidedAt"],
+    });
+    save_lane(db, item, json!({ "decision": keep })).await
 }

@@ -62,6 +62,12 @@ impl Prompt {
         if let Some(options) = &self.options {
             v["options"] = json!(options);
         }
+        // Known issue #11 (accepted deviation, Node has no such field): a
+        // question always takes a typed answer as well as its options, and
+        // one without options takes only that, never just approve/decline.
+        if self.kind == "question" {
+            v["freeText"] = json!(true);
+        }
         if matches!(audience, Audience::Rest | Audience::Admin) {
             v["createdAt"] = json!(
                 self.created
@@ -503,5 +509,30 @@ mod numbered_tests {
         assert_eq!(q.numbered_answer("s", "one"), None);
         assert_eq!(q.numbered_answer("other", "1"), None);
         assert_eq!(prompt("gate").numbered_answer("s", "1"), None);
+    }
+
+    #[test]
+    fn questions_carry_a_free_text_field_issue11() {
+        let mut q = prompt("question");
+        for audience in [
+            Audience::Rest,
+            Audience::Snapshot,
+            Audience::Admin,
+            Audience::Event,
+        ] {
+            assert_eq!(q.public(audience)["freeText"], true);
+        }
+        q.options = None;
+        let v = q.public(Audience::Rest);
+        assert_eq!(
+            (v["freeText"].clone(), v.get("options")),
+            (json!(true), None)
+        );
+        assert!(
+            prompt("gate")
+                .public(Audience::Rest)
+                .get("freeText")
+                .is_none()
+        );
     }
 }

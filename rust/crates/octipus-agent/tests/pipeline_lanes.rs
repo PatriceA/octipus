@@ -611,8 +611,14 @@ impl Fx {
                     let asked = self.log.lock().unwrap().implement_inputs[&title].len();
                     if asked == 1 {
                         let item_id = &run.item.as_ref().unwrap().0;
+                        // `meta.decisionNoOptions`: an open question (#11).
+                        let options = if self.meta["decisionNoOptions"] == true {
+                            String::new()
+                        } else {
+                            ", \"options\": [\"left\", \"right\"]".to_owned()
+                        };
                         return reply(format!(
-                            "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{item_id}\", \"question\": \"Which way?\", \"options\": [\"left\", \"right\"]}}}}\n```"
+                            "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{item_id}\", \"question\": \"Which way?\"{options}}}}}\n```"
                         ));
                     }
                     let row: (String, Option<String>, Option<String>) = sqlx::query_as(
@@ -826,7 +832,10 @@ impl PipelineEffects for Fx {
                     reason: None,
                 };
             }
-            Ask::Decision { .. } if self.items.iter().any(|i| i.decide) => {
+            Ask::Decision { options, .. } if self.items.iter().any(|i| i.decide) => {
+                if self.meta["decisionNoOptions"] == true {
+                    assert_eq!(options, None, "an open question offers no buttons");
+                }
                 let asked = {
                     let mut l = self.log.lock().unwrap();
                     l.decision_asks += 1;
@@ -844,9 +853,11 @@ impl PipelineEffects for Fx {
                         reason: Some("Approval expired".into()),
                     };
                 }
+                // `meta.decisionText`: the typed answer (#11).
+                let typed = self.meta["decisionText"].as_str().unwrap_or("left");
                 return Answer {
                     approved: true,
-                    response: Some("left".into()),
+                    response: Some(typed.into()),
                     reason: None,
                 };
             }
@@ -2710,6 +2721,53 @@ async fn editing_the_item_behind_an_open_decision_withdraws_it_issue9() {
 #[tokio::test]
 async fn editing_the_lane_item_behind_an_open_decision_withdraws_it_issue9() {
     check_withdrawal(true, true).await;
+}
+
+/// Known issue #11: a decision without options takes a typed answer. The
+/// text is stored on the decision item and in `userDecisions`, and it
+/// reaches the stage as the recorded decision.
+async fn check_free_text_decision(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let text = "The user submits the patch upstream themselves; do not open a PR.";
+    let a = if lane_path {
+        item("A", lane(&["a"]))
+    } else {
+        item("A", None)
+    };
+    let items = vec![
+        Item { decide: true, ..a },
+        item("B", if lane_path { lane(&["b"]) } else { None }),
+    ];
+    let meta = json!({ "maxParallelItems": 2, "decisionNoOptions": true, "decisionText": text });
+    let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.meta["userDecisions"][0]["response"], text);
+    assert_eq!(
+        o.lanes["A"]["decision"]["response"], text,
+        "{}",
+        o.lanes["A"]
+    );
+    assert_eq!(o.lanes["A"]["decision"]["question"], "Which way?");
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1);
+    assert!(
+        log.implement_inputs["A"][1].contains("RECORDED USER DECISION")
+            && log.implement_inputs["A"][1].contains(text),
+        "{:?}",
+        log.implement_inputs["A"]
+    );
+}
+
+#[tokio::test]
+async fn open_question_takes_a_typed_answer_issue11() {
+    check_free_text_decision(false).await;
+}
+
+#[tokio::test]
+async fn open_lane_question_takes_a_typed_answer_issue11() {
+    check_free_text_decision(true).await;
 }
 
 /// Item #77: lane decisions expose the same metadata as serial decisions,
