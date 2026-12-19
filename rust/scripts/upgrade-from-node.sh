@@ -8,11 +8,11 @@
 # 2. Snapshot every table (row count and a digest of all rows).
 # 3. Run the Rust image's `octipus migrate` and `octipus seed` on the same
 #    database, snapshot again: every table must be unchanged. Then boot it,
-#    stop it: no table may lose rows. Boot itself writes runtime state, as
-#    Node's boot does on every start (capability probes, the mcp-bootstrap
-#    token and its audit row, the scheduled cleanup run, the artifact cleanup
-#    job and scheduler heartbeat in kv_queue/kv_store), so it is not compared
-#    row by row.
+#    stop it: every table must again be unchanged except the six that boot
+#    writes runtime state into, as Node's boot does on every start (capability
+#    probes, the mcp-bootstrap token and its audit row, the scheduled cleanup
+#    run, the artifact cleanup job and scheduler heartbeat in
+#    kv_queue/kv_store; `boot_tables` in install-lib.sh), which may only grow.
 # 4. Start it again and read the note and the workspace file back natively
 #    with the token Node issued (same JWT_SECRET); recreate the container and
 #    read the file again (it lives on the volume, not in the container).
@@ -134,8 +134,8 @@ start_rust
 dc stop octipus >/dev/null 2>&1
 snapshot >"$work/booted.txt"
 check_boot_snapshot "$work/before.txt" "$work/booted.txt" \
-  || fail "boot changed the table set or reduced a table's row count (details above)"
-log "ok: boot preserved the table set and row counts did not decrease ($(wc -l <"$work/booted.txt") tables)"
+  || fail "boot changed user data, the table set or a runtime table's row count (details above)"
+log "ok: boot kept every non-runtime table byte-identical and lost no runtime row ($(wc -l <"$work/booted.txt") tables)"
 
 # ---- 4. Node's data served natively, with Node's session token ----
 start_rust

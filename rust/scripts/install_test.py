@@ -148,6 +148,22 @@ class InstallTests(unittest.TestCase):
         self.assertIn("missing table public.notes", result.stderr)
         self.assertIn("unexpected table public.replacement", result.stderr)
 
+    def test_boot_snapshot_rejects_user_rows_rewritten_at_same_count(self):
+        result = self.check_boot_snapshot(
+            "public.notes 1 old\npublic.users 1 same\n",
+            "public.notes 1 rewritten\npublic.users 1 same\n",
+        )
+        self.assert_code(result, 1)
+        self.assertIn("public.notes rows changed by boot", result.stderr)
+        self.assertNotIn("public.users", result.stderr)
+
+    def test_boot_snapshot_rejects_rows_added_to_user_tables(self):
+        result = self.check_boot_snapshot(
+            "public.notes 1 old\n", "public.notes 2 grown\n",
+        )
+        self.assert_code(result, 1)
+        self.assertIn("public.notes rows changed by boot", result.stderr)
+
     def test_boot_snapshot_rejects_empty_baseline(self):
         result = self.check_boot_snapshot("", "public.notes 1 new\n")
         self.assert_code(result, 1)

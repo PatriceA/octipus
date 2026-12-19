@@ -443,6 +443,55 @@ fn import_refuses_a_live_legacy_writer() {
     assert_eq!(tree(&data), before);
 }
 
+/// The old backend started, wrote and stopped while the copy was converted:
+/// no open file is left to see, but the original changed after the copy. The
+/// import puts it back unchanged instead of activating the stale copy, and
+/// the next run imports the changed original.
+#[test]
+fn import_refuses_a_write_during_conversion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = unpack_fixture(tmp.path());
+    let _cluster = Cluster(data.clone());
+    let staging = tmp.path().join(".data.pglite-import");
+    let mut import = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(2);
+    while !staging.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "conversion never started"
+        );
+        assert!(import.try_wait().unwrap().is_none(), "import ended early");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // Start, write, stop: PGlite's lock file comes and goes, a file is
+    // rewritten (same bytes, new modification time).
+    let pid = data.join("postmaster.pid");
+    fs::write(&pid, "-42\n").unwrap();
+    let version = fs::read(data.join("PG_VERSION")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(data.join("PG_VERSION"), &version).unwrap();
+    fs::remove_file(&pid).unwrap();
+    let before = tree(&data);
+    let out = import.wait_with_output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{error}");
+    assert!(error.contains("changed during the import"), "{error}");
+    assert!(tree(&data) == before, "the PGlite original changed");
+    assert_eq!(entries(tmp.path()), ["data"]);
+    let log = ok(&octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap());
+    assert!(log.contains("PGlite data verified"), "{log}");
+    let left = entries(tmp.path());
+    assert!(left[1].starts_with("data.pglite-backup-"), "{left:?}");
+}
+
 /// Names in `dir`, without the import lock file (kept by design).
 fn entries(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)

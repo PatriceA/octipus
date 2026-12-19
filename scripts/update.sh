@@ -6,11 +6,15 @@
 # install left by the Node backend, `octipus migrate` first imports its PGlite
 # DATA_DIR natively (verified, original kept as DATA_DIR.pglite-backup-<time>).
 # This is also the upgrade from a running Node installation: the Node CLI's
-# own `octi update` cannot build the Rust backend, so run this script directly
-# (bash ~/.octipus/app/scripts/update.sh); it stops the Node backend and its
-# supervisor, imports the data, relinks octi and starts the Rust backend.
+# own `octi update` cannot build the Rust backend, and a Node checkout has no
+# copy of this script yet, so fast-forward first and run it directly:
+#   git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh
+# It stops the Node backend and its supervisor, imports the data, relinks octi
+# and starts the Rust backend.
 #
 #   scripts/update.sh [--dry-run]     --dry-run prints the steps, changes nothing
+#
+# OCTIPUS_SKIP_BUILD=1 uses the binaries already in CARGO_TARGET_DIR (tests).
 #
 # The prebuilt web app is refreshed when OCTIPUS_WEB_DIST is set (re-run
 # scripts/install.sh --skip-setup with it); otherwise web/dist is kept.
@@ -51,7 +55,7 @@ pid=$(cat "$HOME/.octipus/backend.pid" 2>/dev/null || true)
 if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then was_running=1; fi
 
 run "${git[@]}" pull --ff-only
-(cd "$root/rust" && run cargo build --release --locked --bin octipus --bin octipus-mcp)
+[ "${OCTIPUS_SKIP_BUILD:-}" = 1 ] || (cd "$root/rust" && run cargo build --release --locked --bin octipus --bin octipus-mcp)
 cd "$root"
 [ "$was_running" = 0 ] || run "$octipus" stop
 # The copies install.sh placed on PATH; replaced by rename, never in place.

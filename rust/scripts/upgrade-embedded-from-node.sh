@@ -2,11 +2,16 @@
 # Upgrade of a running Node installation with embedded (PGlite) storage to the
 # Rust backend, on a disposable data directory. The frozen Node reference
 # (conformance/node-reference) is the legacy backend, tracked the way the Node
-# CLI tracked it (~/.octipus/backend.pid, its own session). The Rust binary
-# then runs the steps of scripts/update.sh: stop, migrate (native PGlite
-# import), seed, start. Checks that the Node backend is gone, that the account
-# registered under Node logs in under Rust, and that the PGlite original is
-# kept as <DATA_DIR>.pglite-backup-*. Removes everything it started on exit.
+# CLI tracked it (~/.octipus/backend.pid, its own session). The install is a
+# Git checkout of that legacy commit at ~/.octipus/app, as the Node installer
+# left it (no scripts/update.sh, octi linked to dist/octi), whose upstream
+# then moves to OCTIPUS_UPDATE_REV (default HEAD). The exact command of
+# docs/INSTALLATION.md "Upgrading from the Node backend" runs from there:
+#   git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh
+# with OCTIPUS_SKIP_BUILD=1 and the prebuilt OCTIPUS_BIN. Checks that the
+# Node backend is gone, that octi is relinked, that the account registered
+# under Node logs in under Rust, and that the PGlite original is kept as
+# <DATA_DIR>.pglite-backup-*. Removes everything it started on exit.
 #
 #   rust/scripts/upgrade-embedded-from-node.sh   exit 0 = upgrade works
 #
@@ -23,6 +28,9 @@ log() { echo "[upgrade-embedded] $*"; }
 fail() { echo "[upgrade-embedded] FAIL: $*" >&2; exit 1; }
 [ -x "$ref/node_modules/.bin/tsx" ] || fail "no Node reference at $ref (run conformance/scripts/node-reference.sh)"
 [ -x "$bin" ] || fail "no Rust binary at $bin"
+[ "$(basename "$(dirname "$bin")")" = release ] || fail "OCTIPUS_BIN must be <target>/release/octipus"
+legacy=$(git -C "$ref" rev-parse HEAD)
+target=$(git -C "$repo" rev-parse "${OCTIPUS_UPDATE_REV:-HEAD}")
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/octipus-upgrade.XXXXXX")
 node_pid=
@@ -43,8 +51,20 @@ export API_HOST=127.0.0.1 API_PORT=$(free_port) EMBEDDED_DB_PORT=$(free_port)
 export MASTER_KEY=$(secret master) JWT_SECRET=$(secret jwt) SESSION_SECRET=$(secret session)
 export WORKSPACE_PATH="$work/workspace" DOCUMENTS_PATH="$work/documents" ENV_FILE="$work/empty.env"
 export TZ=UTC LOG_LEVEL=warn NODE_ENV=production
-mkdir -p "$HOME/.octipus"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME/.octipus" "$HOME/.local/bin"
 : > "$ENV_FILE"
+# The legacy install: a checkout of the Node reference commit tracking main of
+# a scratch origin that shares this repository's objects.
+origin="$work/origin.git" app="$HOME/.octipus/app"
+git init -q --bare "$origin"
+echo "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/objects" > "$origin/objects/info/alternates"
+git -C "$origin" update-ref refs/heads/main "$legacy"
+git -C "$origin" symbolic-ref HEAD refs/heads/main
+git clone -q --shared --branch main "$origin" "$app"
+[ ! -e "$app/scripts/update.sh" ] || fail "legacy checkout already has scripts/update.sh"
+ln -s "$app/dist/octi" "$HOME/.local/bin/octi"
+git -C "$origin" update-ref refs/heads/main "$target"
 api="http://127.0.0.1:$API_PORT"
 wait_healthy() {
   for _ in $(seq 1 240); do
@@ -71,20 +91,19 @@ if out=$("$bin" migrate 2>&1); then fail "migrate ran under a live Node backend"
 [[ "$out" == *"stop the old Octipus process first"* ]] || fail "migrate under live Node: $out"
 compgen -G "$DATA_DIR.pglite-backup-*" >/dev/null && fail "import touched the data under a live Node backend"
 log "ok: import refused while Node runs"
-log "octipus stop"
-"$bin" stop
-kill -0 "$node_pid" 2>/dev/null && fail "Node backend still running after octipus stop"
+log "documented upgrade: git pull --ff-only && scripts/update.sh"
+OCTIPUS_SKIP_BUILD=1 CARGO_TARGET_DIR=$(dirname "$(dirname "$bin")") \
+  bash -c 'git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh' \
+  > "$work/update.log" 2>&1 || { cat "$work/update.log" >&2; fail "documented upgrade command"; }
+[ "$(git -C "$app" rev-parse HEAD)" = "$target" ] || fail "checkout not at $target"
+kill -0 "$node_pid" 2>/dev/null && fail "Node backend still running after the update"
 # The differential control can run the same reference entry point concurrently.
 pgrep -g "$node_pid" -f "$ref/src/index.ts" >/dev/null \
-  && fail "a Node backend process survived octipus stop"
+  && fail "a Node backend process survived the update"
 log "ok: Node backend and its children stopped"
-
-log "octipus migrate (PGlite import)"
-"$bin" migrate
+[ "$(readlink "$HOME/.local/bin/octi")" = "$app/bin/octi" ] || fail "octi not relinked to bin/octi"
 compgen -G "$DATA_DIR.pglite-backup-*" >/dev/null || fail "no PGlite backup next to $DATA_DIR"
-"$bin" seed
-log "octipus start"
-"$bin" start
+grep -q 'backend was restarted' "$work/update.log" || fail "update did not restart the backend: $(cat "$work/update.log")"
 wait_healthy || fail "Rust backend not healthy"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$user" "$api/api/auth/login")
 [ "$code" = 200 ] || fail "login under Rust with the Node account: HTTP $code"

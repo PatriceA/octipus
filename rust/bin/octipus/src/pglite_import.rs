@@ -22,6 +22,14 @@
 //!    `DATA_DIR.pglite-backup-<unix time>`, the staging directory to
 //!    `DATA_DIR`, and the marker removed.
 //!
+//! The old Node backend must stay stopped throughout. It is refused when it
+//! holds the directory at the start; a start, write and stop during the
+//! conversion is caught by the guard: the original's file list, sizes and
+//! modification times are recorded before the copy and compared after it has
+//! been moved to the backup path, where no newly started process can open it,
+//! together with a last check for open files. A change moves it back and
+//! fails with `DATA_DIR` unchanged.
+//!
 //! A failure before activation removes the staging directory: `DATA_DIR` is
 //! as before. An interruption (kill, power loss) leaves either an unverified
 //! staging directory, discarded by the next run, or the marker, from which
@@ -88,7 +96,7 @@ async fn run_locked(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     }
     if marker.is_file() {
         if let Some(backup) = read_marker(data_dir, &marker) {
-            return activate(data_dir, &staging, &marker, &backup, false);
+            return activate(data_dir, &staging, &marker, &backup);
         }
         // A marker from a write cut short (older binaries wrote it in place)
         // while the original is still active: the staging cluster is not
@@ -121,6 +129,7 @@ async fn run_locked(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
         }
         _ => {}
     }
+    let original = fingerprint(data_dir)?;
     if let Err(err) = convert(data_dir, &staging, port).await {
         return Err(match std::fs::remove_dir_all(&staging) {
             Ok(()) => err.context("PGlite import failed; DATA_DIR is unchanged"),
@@ -139,12 +148,76 @@ async fn run_locked(data_dir: &Path, port: u16) -> anyhow::Result<PathBuf> {
     let mut name = data_dir.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".pglite-backup-{secs}"));
     let backup = parent(data_dir).join(name);
-    // The Node backend may have been started while the copy was converted.
-    if let Err(err) = refuse_live_writer(data_dir) {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(err.context("PGlite import stopped; DATA_DIR is unchanged"));
+    write_marker(&marker, &backup)?;
+    std::fs::rename(data_dir, &backup)
+        .with_context(|| format!("cannot move {} aside", data_dir.display()))?;
+    sync_dir(parent(data_dir))?;
+    // The Node backend may have been started (and stopped) during the
+    // conversion. Moved aside, the original can no longer be opened under
+    // DATA_DIR; it must be as copied and held by no process.
+    let changed = refuse_live_writer(&backup).err().or_else(|| {
+        (fingerprint(&backup).ok().as_ref() != Some(&original)).then(|| {
+            anyhow::anyhow!(
+                "the PGlite database in DATA_DIR {} changed during the import: the old Octipus backend was started; stop the old Octipus process first, then retry",
+                data_dir.display()
+            )
+        })
+    });
+    if let Some(err) = changed {
+        return Err(match put_back(data_dir, &staging, &marker, &backup) {
+            Ok(()) => err.context("PGlite import stopped; DATA_DIR is unchanged"),
+            Err(e) => err.context(format!("{e:#}")),
+        });
     }
-    activate(data_dir, &staging, &marker, &backup, true)
+    activate(data_dir, &staging, &marker, &backup)
+}
+
+/// Undo the move aside of a changed original: marker first, so an
+/// interruption never activates the stale import over it.
+fn put_back(data_dir: &Path, staging: &Path, marker: &Path, backup: &Path) -> anyhow::Result<()> {
+    let undo = || -> anyhow::Result<()> {
+        std::fs::remove_file(marker)?;
+        sync_dir(parent(data_dir))?;
+        anyhow::ensure!(
+            !data_dir.exists(),
+            "{} was recreated meanwhile",
+            data_dir.display()
+        );
+        std::fs::rename(backup, data_dir)?;
+        sync_dir(parent(data_dir))
+    };
+    undo().with_context(|| {
+        format!(
+            "PGlite import stopped, and the original could not be moved back: it is at {}; move it back to DATA_DIR {} by hand",
+            backup.display(),
+            data_dir.display()
+        )
+    })?;
+    let _ = std::fs::remove_dir_all(staging);
+    Ok(())
+}
+
+/// Every file under `dir` with its size and modification time: a write
+/// changes at least one of them.
+fn fingerprint(dir: &Path) -> anyhow::Result<Vec<(PathBuf, u64, std::time::SystemTime)>> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in
+            std::fs::read_dir(&d).with_context(|| format!("cannot read {}", d.display()))?
+        {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                let rel = entry.path().strip_prefix(dir)?.to_path_buf();
+                out.push((rel, meta.len(), meta.modified()?));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// The exclusive advisory lock for `data_dir`'s import, held until the file
@@ -304,26 +377,25 @@ fn read_marker(data_dir: &Path, marker: &Path) -> Option<PathBuf> {
     .then_some(backup)
 }
 
-/// Switch the verified `staging` into place. With `write_marker`, the marker
-/// naming `backup` is written first (atomically, so it is either absent or
-/// complete); without, it comes from an interrupted run. Each step is
-/// idempotent, so a rerun after any interruption completes it.
+/// The marker naming `backup`, written atomically: absent or complete.
+fn write_marker(marker: &Path, backup: &Path) -> anyhow::Result<()> {
+    let path = backup.to_str().context("DATA_DIR is no UTF-8 path")?;
+    let tmp = marker_tmp(marker);
+    write_synced(&tmp, path.as_bytes())?;
+    std::fs::rename(&tmp, marker).with_context(|| format!("cannot write {}", marker.display()))?;
+    sync_dir(parent(marker))
+}
+
+/// Switch the verified `staging` into place, after the marker naming
+/// `backup` was written. Each step is idempotent, so a rerun after any
+/// interruption completes it.
 fn activate(
     data_dir: &Path,
     staging: &Path,
     marker: &Path,
     backup: &Path,
-    write_marker: bool,
 ) -> anyhow::Result<PathBuf> {
     let parent = parent(data_dir);
-    if write_marker {
-        let path = backup.to_str().context("DATA_DIR is no UTF-8 path")?;
-        let tmp = marker_tmp(marker);
-        write_synced(&tmp, path.as_bytes())?;
-        std::fs::rename(&tmp, marker)
-            .with_context(|| format!("cannot write {}", marker.display()))?;
-        sync_dir(parent)?;
-    }
     let backup = backup.to_path_buf();
     if embedded::is_pglite(data_dir) {
         std::fs::rename(data_dir, &backup)

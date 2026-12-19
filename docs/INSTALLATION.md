@@ -71,10 +71,10 @@ Keep these overrides until the parent dependencies support safe versions themsel
 
 ### Upgrading from the Node backend
 
-An installation made before the Rust backend has the Node `octi` (linked to the checkout's `dist/octi`), whose `octi update` cannot build the Rust backend: it pulls the new code and then stops at an npm error. Run the Rust updater directly instead, also after such a stopped `octi update`:
+An installation made before the Rust backend has the Node `octi` (linked to the checkout's `dist/octi`), whose `octi update` cannot build the Rust backend: it pulls the new code and then stops at an npm error. Its checkout has no Rust updater yet, so fast-forward it and run the Rust updater directly, also after such a stopped `octi update`:
 
 ```bash
-bash ~/.octipus/app/scripts/update.sh
+git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh
 ```
 
 It fast-forwards and builds the backend while the Node backend keeps running, then stops the Node backend and its supervisor, imports an embedded PGlite data directory into the bundled Postgres (every table is verified; the original stays next to it as `<DATA_DIR>.pglite-backup-<time>`), applies migrations and seeds, relinks `octi` to `bin/octi`, and starts the Rust backend if the Node one was running. The import refuses to run while another process still holds the PGlite directory. Rerunning the installer with `--skip-setup` does the same and also stops a running backend first.

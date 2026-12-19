@@ -103,11 +103,18 @@ compose_up() { dc up -d --no-build --wait "$@" >"$work/up.log" 2>&1 || { cat "$w
 psql_db() { dc exec -T octipus-db psql -U octipus -d octipus -AtX -v ON_ERROR_STOP=1 "$@"; }
 
 # Snapshots contain one "<table> <row count> <digest>" line per table.
-# Boot can change row contents and add rows, so compare names and counts.
+# Boot writes runtime state into the tables of `boot_tables` (capability
+# probes, the mcp-bootstrap token and its audit row, the scheduled cleanup
+# run, queue jobs and the scheduler heartbeat), as Node's boot does: those may
+# grow and change. Every other table keeps every row byte for byte (count and
+# digest), so a user row rewritten in place fails too.
+boot_tables="public.capabilities public.api_tokens public.audit_log public.cleanup_audit_log public.kv_queue public.kv_store"
 check_boot_snapshot() {
-  awk '
+  awk -v runtime="$boot_tables" '
+    BEGIN { split(runtime, names, " "); for (i in names) boot[names[i]] = 1 }
     FILENAME == ARGV[1] {
       before[$1] = $2
+      digest[$1] = $3
       next
     }
     {
@@ -117,6 +124,9 @@ check_boot_snapshot() {
         failed = 1
       } else if ($2 < before[$1]) {
         print $1 " row count decreased from " before[$1] " to " $2
+        failed = 1
+      } else if (!($1 in boot) && ($2 != before[$1] || $3 != digest[$1])) {
+        print $1 " rows changed by boot (" before[$1] " " digest[$1] " -> " $2 " " $3 ")"
         failed = 1
       }
     }
