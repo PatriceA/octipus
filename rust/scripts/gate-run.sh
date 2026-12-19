@@ -161,15 +161,26 @@ finish() {
 write_shim() {
 	mkdir -p "$1/bin"
 	cat >"$1/bin/docker" <<'EOF'
-#!/bin/sh
+#!/usr/bin/env bash
 # Written by rust/scripts/gate-run.sh: labels what this gate run creates.
-# ponytail: matches the subcommand as the first argument only; a call with
-# global flags before it (docker --context x run) goes unlabelled, parse
-# global flags if a test ever needs one.
+# Global options before the subcommand (docker --context x run,
+# docker -H unix:///… network create) are skipped to find it and passed on.
 l="octipus-gate-run=$OCTIPUS_GATE_RUN"
 d=$OCTIPUS_GATE_REAL_DOCKER
+g=()
+while [ $# -gt 0 ]; do
+	case $1 in
+	-c | --context | -H | --host | -l | --log-level | --config | --tlscacert | --tlscert | --tlskey)
+		[ $# -ge 2 ] || break
+		g+=("$1" "$2")
+		shift 2
+		;;
+	-?*) g+=("$1"); shift ;;
+	*) break ;;
+	esac
+done
 run=
-case "$1 ${2-}" in
+case "${1-} ${2-}" in
 "run "* | "create "*)
 	c=$1
 	shift
@@ -182,7 +193,7 @@ case "$1 ${2-}" in
 	set -- "$a" "$b" --label "$l" "$@"
 	[ "$b" = run ] && run=1
 	;;
-*) exec "$d" "$@" ;;
+*) exec "$d" "${g[@]}" "$@" ;;
 esac
 # A create runs in its own session holding a shared lock that gate-run.sh's
 # cleanup takes exclusively: the run's kill cannot cut it off half-way, and
@@ -192,11 +203,11 @@ esac
 if [ -n "$run" ]; then
 	detached=
 	for x; do case $x in --detach | --detach=true | -[!-]*d*) detached=1 ;; esac; done
-	[ -n "$detached" ] || exec "$d" "$@"
+	[ -n "$detached" ] || exec "$d" "${g[@]}" "$@"
 fi
 exec 9>>"$(dirname "$0")/../creates.lock"
 flock -s 9
-exec setsid -w "$d" "$@"
+exec setsid -w "$d" "${g[@]}" "$@"
 EOF
 	chmod +x "$1/bin/docker"
 }
