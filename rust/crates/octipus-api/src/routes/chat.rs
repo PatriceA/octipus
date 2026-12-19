@@ -185,6 +185,35 @@ async fn chat_turn(
         }
         None => create_session(db, p, &user.id, body).await?,
     };
+    // A bare number answers the session's open question (#52): channels
+    // without buttons reply with the option's position.
+    let numbered = state
+        .approvals
+        .pending(Some(&user.id))
+        .into_iter()
+        .find_map(|q| {
+            q.numbered_answer(&session_id, &body.message)
+                .map(|a| (q.id, a))
+        });
+    if let Some((request_id, answer)) = numbered {
+        let decided = state
+            .approvals
+            .decide(
+                state,
+                &request_id,
+                Responder::Owner(&user.id),
+                true,
+                Some(&answer),
+            )
+            .await?;
+        if matches!(decided, Decision::Resolved(_)) {
+            return Ok(Reply::ok(json!({
+                "response": format!("Answered: {answer}"),
+                "sessionId": session_id,
+                "resolvedApproval": request_id,
+            })));
+        }
+    }
     let service = &host(state)?.service;
     let result = service
         .handle_message(

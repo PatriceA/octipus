@@ -71,6 +71,16 @@ impl Prompt {
         v
     }
 
+    /// The option a bare numbered reply (`"1"`) picks on an open question in
+    /// `session`, for channels that cannot render buttons (#52).
+    pub(crate) fn numbered_answer(&self, session: &str, text: &str) -> Option<String> {
+        if self.kind != "question" || self.session != session {
+            return None;
+        }
+        let n: usize = text.trim().trim_end_matches('.').parse().ok()?;
+        self.options.as_ref()?.get(n.checked_sub(1)?).cloned()
+    }
+
     fn emit(&self, state: &AppState, kind: &str, body: Value) {
         if let Some(gw) = state.gateway() {
             gw.hub().publish_event(NewEvent::new(
@@ -464,4 +474,34 @@ fn announce(state: &AppState, prompt: &Prompt, status: &str) {
             "requestId":prompt.id,"userId":prompt.user,"sessionId":prompt.session,"status":status
         }),
     );
+}
+
+#[cfg(test)]
+mod numbered_tests {
+    use super::*;
+
+    fn prompt(kind: &'static str) -> Prompt {
+        Prompt {
+            id: "a".into(),
+            user: "u".into(),
+            session: "s".into(),
+            summary: String::new(),
+            question: "Pick".into(),
+            options: Some(vec!["Left".into(), "Right".into()]),
+            kind,
+            created: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_numbered_reply_picks_the_option_issue52() {
+        let q = prompt("question");
+        assert_eq!(q.numbered_answer("s", " 1 ").as_deref(), Some("Left"));
+        assert_eq!(q.numbered_answer("s", "2.").as_deref(), Some("Right"));
+        assert_eq!(q.numbered_answer("s", "0"), None);
+        assert_eq!(q.numbered_answer("s", "3"), None);
+        assert_eq!(q.numbered_answer("s", "one"), None);
+        assert_eq!(q.numbered_answer("other", "1"), None);
+        assert_eq!(prompt("gate").numbered_answer("s", "1"), None);
+    }
 }

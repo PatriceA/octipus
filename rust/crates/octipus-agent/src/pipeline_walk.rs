@@ -5086,6 +5086,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let mut waiting: Vec<String> = Vec::new();
                 let mut budget_blocked = false;
                 let mut cap_reached = false;
+                // #40: the oldest ready exclusive item holds the next opening,
+                // so later parallel items cannot starve it.
+                let mut reserved_for: Option<&str> = None;
                 // Agent slots are not checked here: each stage spawn takes its
                 // slot atomically and a refused one waits in its lane (R2).
                 for item in items
@@ -5102,7 +5105,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         cap_reached = true;
                         Some("the loop's item cap is reached".to_owned())
                     } else if let Some(r) = wait_reason(&spec, &running_refs, &settled) {
+                        if reserved_for.is_none()
+                            && spec.exclusive()
+                            && spec.depends_on.iter().all(|d| settled.contains(d))
+                        {
+                            reserved_for = Some(item.title.as_str());
+                        }
                         Some(r)
+                    } else if let Some(x) = reserved_for {
+                        Some(format!(
+                            "waiting: the next opening is reserved for serial item \"{x}\""
+                        ))
                     } else if in_lane.len() >= limit {
                         Some(format!("waiting for a lane (maxParallelItems {limit})"))
                     } else if pool > 0 && spent + reserved + forecast > pool {

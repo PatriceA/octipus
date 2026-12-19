@@ -1320,6 +1320,44 @@ async fn r1_depends_on_and_touches_order_lanes() {
     assert!(o.items.values().all(|s| s == "done"));
 }
 
+/// #40: a ready exclusive item holds the next opening; a later parallel
+/// item that does not overlap anything waits behind it instead of starving it.
+#[tokio::test]
+async fn exclusive_item_holds_the_next_opening_issue40() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![
+        Item {
+            title: "A",
+            lane: lane(&["src/a.rs"]),
+            implement_ms: 150,
+            ..Item::default()
+        },
+        item("X", lane(&["db-schema"])),
+        item("C", lane(&["src/c.rs"])),
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 3 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let h = &o.history;
+    assert!(at(h, "started:X") > at(h, "merged:A"), "{h:?}");
+    assert!(at(h, "started:C") > at(h, "merged:X"), "{h:?}");
+    let reserved = o.meta["laneHistory"].as_array().unwrap().iter().any(|e| {
+        e["event"] == "queued"
+            && e["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("reserved for serial item \"X\""))
+    });
+    assert!(reserved, "{:?}", o.meta["laneHistory"]);
+}
+
 /// R2: five independent items with `maxParallelItems=3`: at most three at
 /// once, the next starts when one finishes, starts in ordinal order. A
 /// spawn refused by the concurrency cap waits and keeps its place.
