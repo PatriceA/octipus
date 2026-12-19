@@ -935,6 +935,8 @@ pub(crate) async fn get_one(
                 "edges": parse_all(&edges)?,
                 "plan": plan,
                 "budget": budget,
+                // Known issue #20: every item, uncapped, with progress totals.
+                "planView": octipus_agent::work_plan::load_plan_view(sp.db, &id).await?,
             })))
         }
         .await,

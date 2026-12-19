@@ -3664,6 +3664,24 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .await?;
         };
         self.settle_blocks(run, node, item_id, attempt_id).await?;
+        // Known issue #20: the item's latest commit, for the live plan view.
+        if let Some(i) = item_id
+            && let Some(head) = self
+                .effects
+                .workspace_head(lane_env.map(|(cwd, _)| cwd))
+                .await
+        {
+            sqlx::query(
+                "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{itemCommits}',
+                    COALESCE(metadata->'itemCommits', '{}'::jsonb) || jsonb_build_object($2::text, $3::text))
+                  WHERE id = $1::uuid",
+            )
+            .bind(&run.id)
+            .bind(i)
+            .bind(head)
+            .execute(db)
+            .await?;
+        }
         update_node(
             db,
             &node.id,

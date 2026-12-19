@@ -81,6 +81,10 @@ impl PipelineEffects for Rx {
     fn lanes(&self) -> Option<GitLanes> {
         self.fx.lanes()
     }
+    /// A distinct head per stage completion, for the plan view (#20).
+    async fn workspace_head(&self, _cwd: Option<&str>) -> Option<String> {
+        Some(format!("c{}", self.calls.lock().unwrap().len()))
+    }
     async fn network_probe(&self) -> bool {
         self.online.load(Ordering::SeqCst)
     }
@@ -679,5 +683,82 @@ async fn standing_approval_note_and_item_edit_before_resume_issue17() {
             o.meta.get("pendingDecision").is_none_or(Value::is_null),
             "{label}"
         );
+    }
+}
+
+/// Known issue #20, serial and lane paths: a stage adds an item and another
+/// splits its item (skips it and adds its replacement). The live plan view
+/// lists every item with its state, commit and tokens and the right totals,
+/// with no coordinator call.
+#[tokio::test]
+async fn plan_view_follows_added_and_split_items_issue20() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let items = vec![
+            Item {
+                queue_add: Some("D"),
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+            Item {
+                queue_add: Some("C2"),
+                skip_self: true,
+                ..item("C", lane(&["c"]))
+            },
+            Item {
+                queued: true,
+                ..item("D", lane(&["d"]))
+            },
+            Item {
+                queued: true,
+                ..item("C2", lane(&["c2"]))
+            },
+        ];
+        let meta = json!({ "maxParallelItems": parallel });
+        let (_m, id, _dir) = rwalk(
+            &pool,
+            items,
+            meta,
+            &["Implement", "QA"],
+            Arc::default(),
+            Box::new(|_, _| None),
+        )
+        .await;
+        let o = outcome(&pool, &id).await;
+        let label = format!("parallel {parallel}");
+        assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+        let view = octipus_agent::work_plan::load_plan_view(&pool, &id)
+            .await
+            .unwrap();
+        let listed: Vec<(&str, &str)> = view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["title"].as_str().unwrap(), i["status"].as_str().unwrap()))
+            .collect();
+        let mut sorted = listed.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            [
+                ("A", "done"),
+                ("B", "done"),
+                ("C", "skipped"),
+                ("C2", "done"),
+                ("D", "done")
+            ],
+            "{label}"
+        );
+        assert_eq!(view["totals"]["total"], 5);
+        assert_eq!(view["totals"]["done"], 4);
+        assert_eq!(view["totals"]["skipped"], 1);
+        for i in view["items"].as_array().unwrap() {
+            if i["status"] == "done" {
+                assert!(
+                    i["commit"].as_str().is_some_and(|c| c.starts_with('c')),
+                    "{label}: {i}"
+                );
+            }
+        }
     }
 }
