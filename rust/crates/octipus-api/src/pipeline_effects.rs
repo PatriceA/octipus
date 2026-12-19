@@ -536,6 +536,7 @@ impl NativeEffects {
             &id,
             &run.pipeline_id,
             run.item.as_ref().map(|(item, _)| item.as_str()),
+            run.cwd.as_deref(),
         );
         let inner = crate::agent_host::tools(
             &state,

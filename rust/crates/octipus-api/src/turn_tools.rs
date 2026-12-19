@@ -113,7 +113,7 @@ static STAGE_SCOPE: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Mutex::default);
 
 /// Holds a stage worker's scope; dropping it forgets the scope.
-pub(crate) struct StageScope(String);
+pub struct StageScope(String);
 
 impl Drop for StageScope {
     fn drop(&mut self) {
@@ -124,12 +124,25 @@ impl Drop for StageScope {
     }
 }
 
-/// Records that `agent_id` works on `item_id` of `pipeline_id`.
-pub(crate) fn stage_scope(agent_id: &str, pipeline_id: &str, item_id: Option<&str>) -> StageScope {
+/// Records that `agent_id` works on `item_id` of `pipeline_id`, in the
+/// item's lane worktree `lane` when it runs in one (`inheritedTreeMetadata`:
+/// `worktreePath` and `projectPath`, so its tools start in the lane).
+pub fn stage_scope(
+    agent_id: &str,
+    pipeline_id: &str,
+    item_id: Option<&str>,
+    lane: Option<&str>,
+) -> StageScope {
     let mut meta = Map::new();
     meta.insert("pipelineId".into(), Value::from(pipeline_id));
     if let Some(item) = item_id {
         meta.insert("itemId".into(), Value::from(item));
+    }
+    if let Some(lane) = lane.filter(|l| !l.is_empty()) {
+        let root = std::fs::canonicalize(lane)
+            .map_or_else(|_| lane.to_owned(), |p| p.to_string_lossy().into_owned());
+        meta.insert("worktreePath".into(), Value::from(root.clone()));
+        meta.insert("projectPath".into(), Value::from(root));
     }
     STAGE_SCOPE
         .lock()
@@ -1318,6 +1331,7 @@ impl Tools {
             .and_then(|s| crate::agent_host::live_manager(&s))
             .map(|m| m.ancestor_roles(&agent_id))
             .unwrap_or_default();
+        let agent_id_for_lane = agent_id.clone();
         ToolContext {
             agent_id,
             user_id: t.user_id.clone(),
@@ -1342,7 +1356,13 @@ impl Tools {
                 s.environment.backend == octipus_tools::environment::Backend::Host
                     && s.policy.host_services
             }),
-            project_path: selected.as_ref().and_then(|s| s.project_path.clone()),
+            // A lane stage's tools work in its worktree; the environment's
+            // folders still bound it (`WorkspaceFs::for_environment`).
+            project_path: stage_metadata(&agent_id_for_lane)
+                .get("projectPath")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| selected.as_ref().and_then(|s| s.project_path.clone())),
             environment: selected.map(|s| s.environment),
             in_space: self.space.is_some(),
             ..ToolContext::default()
@@ -1450,11 +1470,12 @@ mod tests {
     fn stage_workers_carry_their_item_issue5() {
         assert!(stage_metadata("agent-issue5").is_empty());
         {
-            let _scope = stage_scope("agent-issue5", "pipe-1", Some("item-1"));
+            let _scope = stage_scope("agent-issue5", "pipe-1", Some("item-1"), None);
             let meta = stage_metadata("agent-issue5");
             assert_eq!(meta["pipelineId"], "pipe-1");
             assert_eq!(meta["itemId"], "item-1");
-            let _bare = stage_scope("agent-issue5-b", "pipe-1", None);
+            assert!(!meta.contains_key("projectPath"));
+            let _bare = stage_scope("agent-issue5-b", "pipe-1", None, None);
             assert!(!stage_metadata("agent-issue5-b").contains_key("itemId"));
         }
         assert!(stage_metadata("agent-issue5").is_empty());

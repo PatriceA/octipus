@@ -904,6 +904,60 @@ async fn native_dispatch_benchmark_records_every_call() {
     drop(pg);
 }
 
+fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| {
+            let p = e.path();
+            if p.is_dir() { walkdir(&p) } else { vec![p] }
+        })
+        .collect()
+}
+
+/// Review KI-C #2 (KI #32): a lane stage's tools work in the lane worktree,
+/// not the shared tree: a relative write lands there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lane_stage_tools_work_in_the_lane_worktree_issue32() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let lane = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let run = executor(&state, turn()).await.unwrap();
+    {
+        let _scope = octipus_api::turn_tools::stage_scope(
+            "agent-1",
+            "pipe-1",
+            Some("item-1"),
+            Some(&lane.path().to_string_lossy()),
+        );
+        let wrote = run(
+            "filesystem__write_file",
+            json!({"path": "lane.txt", "content": "in the lane"}),
+        )
+        .unwrap()
+        .await
+        .unwrap();
+        let landed = lane.path().join("lane.txt");
+        assert_eq!(
+            std::fs::read_to_string(&landed).unwrap_or_default(),
+            "in the lane",
+            "{wrote}"
+        );
+    }
+    let stray: Vec<_> = walkdir(root.path())
+        .into_iter()
+        .filter(|p| p.ends_with("lane.txt"))
+        .collect();
+    assert!(stray.is_empty(), "{stray:?}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 fn turn() -> Turn {
     Turn {
         agent: AgentRef::Fixed("agent-1".into()),
