@@ -1177,7 +1177,8 @@ async fn reaper_settings(
 }
 
 /// The periodic workers of the background-topic owner: index catch-up,
-/// learning maintenance and deferred pipeline wake-ups. Abort the handles at
+/// learning maintenance, deferred pipeline wake-ups and the Companion
+/// dispatcher (`startCompanion`). Abort the handles at
 /// shutdown.
 #[must_use]
 pub fn start(state: &Arc<AppState>) -> Vec<JoinHandle<()>> {
@@ -1188,5 +1189,6 @@ pub fn start(state: &Arc<AppState>) -> Vec<JoinHandle<()>> {
         tokio::spawn(index_backlog_loop(db)),
         tokio::spawn(learning_maintenance_loop(Arc::clone(state))),
         tokio::spawn(deferred_wakeups_loop(Arc::clone(state))),
+        tokio::spawn(crate::companion_dispatch::run_loop(Arc::clone(state))),
     ]
 }

@@ -2030,3 +2030,144 @@ async fn a_root_turn_learns_from_the_owners_own_words() {
     pool.close().await;
     drop(pg);
 }
+
+/// KI #66 `CompanionDispatcher.tick`: the owner's started session runs as a
+/// delegated `monitor` turn and its receipt is saved; an expired lease turns
+/// `unknown` and a delegation whose authority is gone is cancelled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)]
+async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "Reindented the project."})]).await;
+    seed(&pool, &fake, root.path()).await;
+    let repo = root
+        .path()
+        .join("users")
+        .join(ALICE)
+        .join("workspaces/default/files/project");
+    std::fs::create_dir_all(&repo).unwrap();
+    let st = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    );
+    let app = router(Arc::clone(&st));
+    let (status, goal) = request(
+        &app,
+        "POST",
+        "/api/companion/goals",
+        json!({"requestKey":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "title":"Tabs",
+               "request":"Reindent with tabs", "outcome":"Tabs everywhere", "acceptanceCriteria":["No spaces"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    let uri = format!("/api/companion/goals/{}", goal["id"].as_str().unwrap());
+    let (status, authorized) = request(
+        &app,
+        "PUT",
+        &format!("{uri}/authorization"),
+        json!({"expectedRevision":goal["revision"],"profile":{"executionScope":"run","repoPath":repo}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{authorized}");
+    let (status, started) = request(
+        &app,
+        "POST",
+        &format!("{uri}/sessions"),
+        json!({"requestKey":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+               "expectedRevision":authorized["revision"], "projectPath":repo}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let sid = started["sessionId"].as_str().unwrap().to_owned();
+    // Two journal rows Node's tick also settles: an expired lease and a
+    // delegation under a settings revision that no longer exists.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind) VALUES
+           ('22222222-2222-4222-8222-222222222222', '{ALICE}', '{WS_A}', 'webchat', 'c2', 'chat'),
+           ('33333333-3333-4333-8333-333333333333', '{ALICE}', '{WS_A}', 'webchat', 'c3', 'chat');
+         INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, status, lease_token, lease_until)
+           VALUES ('{g}', gen_random_uuid(), '22222222-2222-4222-8222-222222222222', 'message_session', 'x',
+                   'running', gen_random_uuid(), now() - interval '1 minute');
+         INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, authority_settings_id, authority_revision)
+           VALUES ('{g}', gen_random_uuid(), '33333333-3333-4333-8333-333333333333', 'message_session', 'y',
+                   gen_random_uuid(), 7);",
+        g = goal["id"].as_str().unwrap()
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let goal_id = goal["id"].as_str().unwrap();
+    sqlx::query("UPDATE companion_goals SET token_budget = 1000 WHERE id = $1::uuid")
+        .bind(goal_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    let (status, wait): (String, String) =
+        sqlx::query_as("SELECT status, result FROM companion_actions WHERE session_id = $1::uuid")
+            .bind(&sid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "queued");
+    assert_eq!(
+        wait,
+        "Waiting: explicit goal token budget needs native reservation"
+    );
+
+    sqlx::query("UPDATE companion_goals SET token_budget = NULL WHERE id = $1::uuid")
+        .bind(goal_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    let mut journal: Vec<(String, String, Option<String>)> = Vec::new();
+    for _ in 0..150 {
+        journal = sqlx::query_as(
+            "SELECT session_id::text, status, result FROM companion_actions ORDER BY session_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        if journal
+            .iter()
+            .all(|(_, s, _)| s != "running" && s != "queued")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let of = |s: &str| journal.iter().find(|(id, _, _)| id == s).cloned().unwrap();
+    let (_, status, result) = of(&sid);
+    assert_eq!(
+        (status.as_str(), result.as_deref()),
+        ("completed", Some("Reindented the project.")),
+        "{journal:?}"
+    );
+    assert_eq!(
+        of("22222222-2222-4222-8222-222222222222").1,
+        "unknown",
+        "{journal:?}"
+    );
+    assert_eq!(
+        of("33333333-3333-4333-8333-333333333333"),
+        (
+            "33333333-3333-4333-8333-333333333333".into(),
+            "cancelled".into(),
+            Some("Automatic delegation was revoked or reconfigured.".into())
+        )
+    );
+    let asked = fake.chats.lock().unwrap().clone();
+    let turn = asked.last().unwrap().to_string();
+    assert!(
+        turn.contains("[From Companion, the owner's coordinator."),
+        "{turn}"
+    );
+    assert!(turn.contains("Companion goal: Tabs"), "{turn}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
