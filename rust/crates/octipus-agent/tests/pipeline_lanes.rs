@@ -2488,35 +2488,40 @@ async fn check_decision_shown_again(lane_path: bool) {
     assert_eq!(node_visits(&pool, &id, "Implement").await, visits);
     assert_eq!(ran(&manager, "Implement:A"), attempts, "no stage attempt");
 
-    // Shown again and answered: recorded on the run, still no attempt.
+    // Shown again and answered: recorded on the run, and (#49) the answer
+    // unblocks what waited on it, without being asked again.
     let shown = manager
         .present_decision(&config(), &id, &specs(&body), Some(&a))
         .await
         .unwrap();
     assert!(shown.answered, "{shown:?}");
-    let o = outcome(&pool, &id).await;
+    assert!(
+        shown
+            .unblocked
+            .as_deref()
+            .is_some_and(|u| u.contains("resumed")),
+        "{shown:?}"
+    );
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
     assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
     assert_eq!(o.meta["userDecisions"][0]["response"], "left");
-    assert_eq!(node_visits(&pool, &id, "Implement").await, visits);
-    assert_eq!(ran(&manager, "Implement:A"), attempts, "no stage attempt");
+    assert_eq!(
+        ran(&manager, "Implement:A"),
+        attempts + 1,
+        "one rerun with the answer"
+    );
+    assert_eq!(
+        manager.effects().log.lock().unwrap().decision_asks,
+        3,
+        "never asked again"
+    );
     let missing = manager
         .present_decision(&config(), &id, &specs(&body), None)
         .await
         .unwrap_err()
         .to_string();
     assert!(missing.contains("no open decision"), "{missing}");
-
-    manager
-        .resume(&config(), &id, &specs(&body), None, false)
-        .await
-        .unwrap();
-    let o = settled(&pool, &id).await;
-    assert_eq!(o.status, "completed", "{}", o.summary);
-    assert_eq!(
-        manager.effects().log.lock().unwrap().decision_asks,
-        3,
-        "never asked again"
-    );
 }
 
 #[tokio::test]
@@ -2527,6 +2532,76 @@ async fn expired_decision_is_shown_again_without_a_stage_attempt_issue8() {
 #[tokio::test]
 async fn expired_lane_decision_is_shown_again_without_a_stage_attempt_issue8() {
     check_decision_shown_again(true).await;
+}
+
+/// Known issue #49, lane path while the run still runs: answering the
+/// decision a lane is blocked on unblocks that lane at once (the lane loop
+/// takes it up again) and the answer reports it scheduled.
+#[tokio::test]
+async fn answering_a_lane_decision_while_siblings_run_unblocks_it_issue49() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = vec![
+        Item {
+            decide: true,
+            ..item("A", lane(&["a"]))
+        },
+        Item {
+            implement_ms: 6000,
+            ..item("B", lane(&["b"]))
+        },
+    ];
+    let fx = Fx::new(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2, "decisionExpires": 1 }),
+    );
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    let m = manager.clone();
+    let walker = tokio::spawn(async move {
+        m.create_and_run(&config(), &specs(&body), |_| {})
+            .await
+            .unwrap()
+    });
+    let id = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let row: Option<String> = sqlx::query_scalar("SELECT id::text FROM pipelines LIMIT 1")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            if let Some(id) = row {
+                let o = outcome(&pool, &id).await;
+                if o.lanes.get("A").is_some_and(|l| l["state"] == "blocked") {
+                    assert_eq!(o.status, "running", "B still works");
+                    break id;
+                }
+            }
+        }
+    })
+    .await
+    .expect("A never blocked");
+    let a = item_id(&outcome(&pool, &id).await, "A");
+    let answered = manager
+        .answer_decision(&config(), &id, &specs(&body), &a, "left", USER)
+        .await
+        .unwrap();
+    assert_eq!(
+        answered.unblocked.as_deref(),
+        Some(format!("Lane {a} resumed.").as_str())
+    );
+    walker.await.unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.history.iter().filter(|h| *h == "started:A").count(), 2);
+    assert_eq!(ran(&manager, "Implement:A"), 2);
+    assert_eq!(
+        manager.effects().log.lock().unwrap().decision_asks,
+        1,
+        "not asked again"
+    );
 }
 
 /// Item #77: lane decisions expose the same metadata as serial decisions,

@@ -745,9 +745,9 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
     /// failures.
     pub async fn answer_decision(
         self: &Arc<Self>,
-        _cfg: &RunConfig,
+        cfg: &RunConfig,
         pipeline_id: &str,
-        _specs: &[StageSpec],
+        specs: &[StageSpec],
         item: &str,
         response: &str,
         decided_by: &str,
@@ -792,11 +792,56 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
                 "The decision on {item_id} was already answered."
             )));
         }
+        let unblocked = self
+            .unblock_after_answer(cfg, pipeline_id, specs, &record, &p)
+            .await?;
         Ok(DecisionPrompt {
             item_id,
             already_open: false,
             answered: true,
-            unblocked: None,
+            unblocked,
         })
+    }
+
+    /// #49: the answer clears the block it was asked for. A lane blocked on
+    /// it is resumed ([`Self::resume_lanes`]); a run paused on it resumes.
+    /// `None` when nothing waited on the answer (a live walk picks it up).
+    async fn unblock_after_answer(
+        self: &Arc<Self>,
+        cfg: &RunConfig,
+        pipeline_id: &str,
+        specs: &[StageSpec],
+        record: &Value,
+        before: &super::PipelineRow,
+    ) -> Result<Option<String>> {
+        let blocked = record["blockedItemId"]
+            .as_str()
+            .or_else(|| record["itemId"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if !blocked.is_empty() && lane_of(&self.db, &blocked).await?["state"] == "blocked" {
+            let report = self
+                .resume_lanes(cfg, pipeline_id, specs, std::slice::from_ref(&blocked))
+                .await?;
+            return Ok(report.first().map(|r| match (&r.reason, r.resumed) {
+                (_, true) => format!("Lane {} resumed.", r.item_id),
+                (Some(why), false) => format!("Lane {} not resumed: {why}", r.item_id),
+                (None, false) => format!("Lane {} not resumed.", r.item_id),
+            }));
+        }
+        let item = record["itemId"].as_str().unwrap_or_default();
+        // A serial run paused on this decision still holds it as pending.
+        let waited = before.status == "paused"
+            && !item.is_empty()
+            && before.metadata["pendingDecision"]["itemId"] == item;
+        if !waited || lock(&self.walking).contains(pipeline_id) {
+            return Ok(None);
+        }
+        Ok(Some(
+            match self.resume_scheduled(cfg, pipeline_id, specs).await {
+                Ok(m) => m,
+                Err(e) => format!("Run not resumed: {e}"),
+            },
+        ))
     }
 }
