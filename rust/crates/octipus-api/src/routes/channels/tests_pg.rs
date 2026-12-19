@@ -314,12 +314,12 @@ async fn public_group_turn_uses_only_public_context_and_requires_current_link() 
 /// back to the thread, and a second message of the thread reuses the room.
 #[tokio::test]
 async fn bound_channel_turns_run_in_the_threads_room() {
-    run_bound_channel_turn(false).await;
+    Box::pin(run_bound_channel_turn(false)).await;
 }
 
 #[tokio::test]
 async fn bound_channel_membership_revoked_mid_turn_suppresses_reply() {
-    run_bound_channel_turn(true).await;
+    Box::pin(run_bound_channel_turn(true)).await;
 }
 
 async fn run_bound_channel_turn(revoke_membership: bool) {
@@ -383,7 +383,7 @@ async fn run_bound_channel_turn(revoke_membership: bool) {
         },
         take: None,
     };
-    let turn = run_turn(&state, &channel, dispatch);
+    let turn = Box::pin(run_turn(&state, &channel, dispatch));
     let revoke = async {
         if let Some(gate) = gate {
             gate.0.notified().await;
