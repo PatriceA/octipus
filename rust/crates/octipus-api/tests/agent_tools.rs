@@ -1765,3 +1765,116 @@ async fn knowledge_relevance_and_abstracts_use_the_bound_topic_models() {
     pool.close().await;
     drop(pg);
 }
+
+/// KI #69: a ghost wikilink with no note at its slug gets one similarity
+/// guess. The candidates come from the note embeddings and the `background`
+/// model adjudicates: its pick fills the edge with the score as confidence,
+/// its `null` leaves the ghost, and a note later created at the exact slug
+/// takes the guessed binding back.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn ghost_links_bind_by_the_background_models_guess_until_an_exact_note_exists() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "LINK TEXT:\\nOctipus Architecture", "content": "```json\n{\"match\": \"1\"}\n```"}),
+        json!({"when": "LINK TEXT:\\nGardening tips", "content": "{\"match\": null}"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('resolver', 'custom-openai', 'bg-model', $1, $2::jsonb, true, ARRAY['background'], '{\"background\": \"primary\"}')",
+    )
+    .bind(format!("{}/v1", fake.root))
+    .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"}}).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = state(&pool);
+    // The router binds the install the note service embeds and guesses with.
+    let _app = router(Arc::clone(&state));
+    let run = executor(&state, turn()).await.unwrap();
+    let write = |title: &str, body: &str| {
+        run("notes__write_note", json!({"title": title, "body": body})).unwrap()
+    };
+    let overview: Value = serde_json::from_str(
+        &write(
+            "Octipus architecture overview",
+            "How the services fit together.",
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let overview_id = overview["id"].as_str().unwrap().to_owned();
+    write(
+        "Weekly plan",
+        "Read [[Octipus Architecture]] first, then [[Gardening tips]].",
+    )
+    .await
+    .unwrap();
+    let edge = |r: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<String>, Option<f64>)>(
+                "SELECT to_id::text, confidence::float8 FROM knowledge_links
+                 WHERE to_ref = $1 AND origin = 'wikilink'",
+            )
+            .bind(r)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let (bound, confidence) = edge("octipus-architecture").await;
+    assert_eq!(
+        bound.as_deref(),
+        Some(overview_id.as_str()),
+        "the guess binds the edge"
+    );
+    assert!(confidence.is_some_and(|c| c > 0.35), "{confidence:?}");
+    assert_eq!(
+        edge("gardening-tips").await,
+        (None, None),
+        "null leaves the ghost"
+    );
+    let asked: Vec<Value> = fake
+        .chats
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c["model"] == "bg-model")
+        .cloned()
+        .collect();
+    assert_eq!(asked.len(), 2, "one guess per ghost ref: {asked:?}");
+    assert_eq!(asked[0]["temperature"], 0.0);
+    assert!(
+        asked[0]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("SECURITY RULES:"),
+        "{}",
+        asked[0]["messages"][0]
+    );
+    assert_eq!(
+        asked[0]["messages"][1]["content"],
+        "LINK TEXT:\nOctipus Architecture\n\nCANDIDATES:\n1. Octipus architecture overview"
+    );
+
+    let exact: Value = serde_json::from_str(
+        &write("Octipus Architecture", "The canonical page.")
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let exact_id = exact["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        edge("octipus-architecture").await,
+        (Some(exact_id), None),
+        "an exact slug takes the guessed binding back"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

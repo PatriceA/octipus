@@ -516,7 +516,293 @@ async fn relink(
             resolve_to(db, (K_PERSONAL, s.user), r, text(&target, "id")).await?;
         }
     }
+    // A guess that fails is never a failed save (Node logs and goes on).
+    let outgoing: Vec<&WikiLink> = links.iter().filter(|l| l.r#ref != slug).collect();
+    if let Err(err) = resolve_ghost_refs(db, s, id, &outgoing).await {
+        tracing::warn!(%err, component = "notes", note_id = id, "Ghost-link resolution pass failed — links left unresolved");
+    }
     Ok(counts)
+}
+
+/// link-resolver.ts `MAX_REFS_PER_SAVE`, `MAX_CANDIDATES`,
+/// `MIN_CANDIDATE_SIMILARITY`.
+const MAX_GUESSED_REFS: usize = 5;
+const MAX_CANDIDATES: usize = 3;
+const MIN_CANDIDATE_SIMILARITY: f64 = 0.35;
+
+/// link-resolver.ts `RESOLVER_SYSTEM_PROMPT` (after the security preamble).
+const RESOLVER_PROMPT: &str = r#"You resolve a wiki-style link to an existing note. You are given the LINK TEXT
+an author wrote inside [[double brackets]], and a numbered list of CANDIDATE
+note titles. Choose the candidate that refers to THE SAME THING the link text
+names — a different wording, spelling, or pluralisation of the same subject.
+
+Choose null when no candidate is the same thing. Being related, being about the
+same broad topic, or being the obvious "parent" subject is NOT the same thing —
+a wrong link is worse than no link, so prefer null when unsure.
+
+Output ONLY valid JSON, no prose, no markdown fences:
+
+{ "match": <candidate number> | null }"#;
+
+/// `parseResolverMatch`: a 1-based candidate number, or `None`.
+fn parse_resolver_match(raw: &str, count: usize) -> Option<usize> {
+    let t = raw.trim();
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```JSON"))
+        .or_else(|| t.strip_prefix("```"))
+        .unwrap_or(t);
+    let t = t.trim().strip_suffix("```").unwrap_or(t).trim();
+    let m = serde_json::from_str::<Value>(t)
+        .ok()?
+        .get("match")
+        .cloned()?;
+    let n = match m {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => js_trim(&s).parse().ok()?,
+        _ => return None,
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let i = n as usize;
+    (n.fract() == 0.0 && n >= 1.0 && i <= count).then_some(i)
+}
+
+/// `LinkResolverService.resolveGhostRefs` for a personal note: each ghost
+/// ref (no note at its slug) gets one similarity guess — candidates from the
+/// note embeddings, adjudicated by the decision model, else the `background`
+/// model. A chosen note fills `to_id` on the ghost edges with the candidate's
+/// score as `confidence`, so an exact slug later takes the binding back.
+///
+/// ponytail: personal notes only; space-note saves keep exact binding. Add
+/// the space store's scope here when space outlines need guessed links.
+async fn resolve_ghost_refs(
+    db: &PgPool,
+    s: Scope<'_>,
+    note_id: &str,
+    links: &[&WikiLink],
+) -> Result<(), Failure> {
+    let mut by_ref: Vec<(&str, &str)> = Vec::new();
+    for l in links {
+        if !by_ref.iter().any(|(r, _)| *r == l.r#ref) {
+            by_ref.push((&l.r#ref, &l.target));
+        }
+    }
+    if by_ref.is_empty() || !embedding_on(db).await.unwrap_or(false) {
+        return Ok(());
+    }
+    let Some(state) = crate::note_embed::bound_state() else {
+        return Ok(());
+    };
+    let registry = octipus_models::registry::ModelRegistry::new(db.clone());
+    let Some(row) = registry
+        .get_model_for_topic("background")
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| r.provider != "cli" && !r.model_id.is_empty())
+    else {
+        tracing::debug!(
+            component = "link-resolver",
+            "No model bound to the \"background\" topic — ghost links left unresolved"
+        );
+        return Ok(());
+    };
+    let mut examined = 0;
+    for (r, target) in by_ref {
+        if resolve_slug(db, s, r).await?.is_some() {
+            continue;
+        }
+        if examined >= MAX_GUESSED_REFS {
+            break;
+        }
+        examined += 1;
+        if let Err(err) = guess_one(db, &state, &row, s, note_id, r, target).await {
+            tracing::warn!(%err, component = "link-resolver", note_id, r#ref = r, "Ghost-link resolution failed for one ref");
+        }
+    }
+    Ok(())
+}
+
+/// `resolveOne`.
+async fn guess_one(
+    db: &PgPool,
+    state: &Arc<AppState>,
+    row: &octipus_models::registry::ModelConfigRow,
+    s: Scope<'_>,
+    note_id: &str,
+    r: &str,
+    target: &str,
+) -> Result<(), String> {
+    let knowledge = octipus_rag::KnowledgeScope::Personal {
+        user_id: s.user.to_owned(),
+        workspace_id: s.ws.map(str::to_owned),
+    };
+    #[allow(clippy::cast_possible_wrap)]
+    let hits = crate::note_embed::hybrid(
+        db,
+        &knowledge,
+        target,
+        (MAX_CANDIDATES * 4) as i64,
+        MIN_CANDIDATE_SIMILARITY,
+        true,
+    )
+    .await?;
+    // `selectCandidates`: distinct named notes, best first, never itself.
+    let mut blocked: Vec<(String, String, f64)> = Vec::new();
+    for hit in hits {
+        let Some(id) = hit.source_id.strip_prefix("note:") else {
+            continue;
+        };
+        let Some(title) = hit.metadata["title"].as_str().filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        if id == note_id || blocked.iter().any(|(b, _, _)| b == id) {
+            continue;
+        }
+        blocked.push((id.to_owned(), title.to_owned(), hit.similarity));
+        if blocked.len() >= MAX_CANDIDATES {
+            break;
+        }
+    }
+    // The candidates themselves are the authority on the workspace boundary.
+    let ids: Vec<String> = blocked.iter().map(|b| b.0.clone()).collect();
+    let in_scope: Vec<String> = notes_by_ids(db, s, &ids)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|n| n["workspaceId"].as_str() == s.ws)
+        .map(|n| text(&n, "id").to_owned())
+        .collect();
+    let candidates: Vec<_> = blocked
+        .into_iter()
+        .filter(|b| in_scope.contains(&b.0))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let chosen = match decided(state, target, &candidates).await {
+        Some(label) => label,
+        None => llm_resolve(state, row, s, target, &candidates).await?,
+    };
+    let Some(n) = chosen else {
+        return Ok(());
+    };
+    let (to, title, similarity) = &candidates[n - 1];
+    let bound = sqlx::query(AssertSqlSafe(format!(
+        "UPDATE knowledge_links k SET to_type = 'note', to_id = $3::uuid, confidence = $4,
+           updated_at = date_trunc('milliseconds', clock_timestamp())
+         WHERE {K_PERSONAL} AND k.to_ref = $2 AND k.to_id IS NULL AND k.origin = 'wikilink'
+           AND k.link_type <> 'tagged'"
+    )))
+    .bind(s.user)
+    .bind(r)
+    .bind(to)
+    .bind(similarity)
+    .execute(db)
+    .await
+    .map_err(|e| e.to_string())?
+    .rows_affected();
+    if bound > 0 {
+        tracing::info!(component = "link-resolver", note_id, r#ref = r, bound_to = %to, %title, similarity, edges = bound, "Bound ghost wikilink to an existing note by similarity");
+    }
+    Ok(())
+}
+
+/// The decision model's pick (`RESOLVER_LIVE`): `Some(None)` for `none`,
+/// `None` when it has no confident answer.
+async fn decided(
+    state: &Arc<AppState>,
+    target: &str,
+    candidates: &[(String, String, f64)],
+) -> Option<Option<usize>> {
+    let host = crate::install_host::InstallHost::load(state).await.ok()?;
+    let mut criteria: Map<String, Value> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, c)| ((i + 1).to_string(), Value::String(c.1.clone())))
+        .collect();
+    criteria.insert("none".into(), "none of these notes is the same thing as the link text (merely related or the broader parent subject does not count)".into());
+    let mut questions = Map::new();
+    questions.insert("match".into(), json!({ "type": "choice", "instructions": "Which existing note title names THE SAME THING as the wiki link text — a different wording, spelling or pluralisation of the same subject?", "criteria": criteria }));
+    let answers = host
+        .decide(
+            crate::install_host::decision::RESOLVER,
+            None,
+            json!({ "linkText": target }),
+            questions,
+        )
+        .await?;
+    let label = answers.get("match").filter(|a| a["type"] == "choice")?["choice"]
+        .as_str()?
+        .to_owned();
+    Some(if label == "none" {
+        None
+    } else {
+        label.parse().ok()
+    })
+}
+
+/// `llmResolve`: the `background` model, billed as install work.
+async fn llm_resolve(
+    state: &Arc<AppState>,
+    row: &octipus_models::registry::ModelConfigRow,
+    s: Scope<'_>,
+    target: &str,
+    candidates: &[(String, String, f64)],
+) -> Result<Option<usize>, String> {
+    use octipus_agent::ChatModel;
+    use octipus_models::{Funding, Message, Request, UsageOptions};
+    let list: Vec<String> = candidates
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("{}. {}", i + 1, c.1))
+        .collect();
+    let request = Request {
+        model: row.model_id.clone(),
+        messages: vec![
+            Message::system(format!(
+                "{}\n\n{RESOLVER_PROMPT}",
+                octipus_agent::prompt::SECURITY_PREAMBLE
+            )),
+            Message::user(format!(
+                "LINK TEXT:\n{target}\n\nCANDIDATES:\n{}",
+                list.join("\n")
+            )),
+        ],
+        temperature: Some(0.0),
+        max_tokens: Some(50),
+        user_id: Some(s.user.to_owned()),
+        ..Request::default()
+    };
+    let model = crate::agent_host::KeyedProvider::new(state, row.clone());
+    let done = model.complete(&request).await.map_err(|e| e.message)?;
+    let u = &done.usage;
+    let logged = octipus_models::registry::ModelRegistry::new(
+        state.db().map_err(|e| e.to_string())?.clone(),
+    )
+    .log_usage_with_cost(
+        &octipus_models::registry::UsageCall {
+            user_id: s.user,
+            model_name: &row.name,
+            input_tokens: u.input_tokens,
+            output_tokens: u.output_tokens,
+            provider: Some(&row.provider),
+            lookup_by_model_id: false,
+        },
+        UsageOptions {
+            cached_input_tokens: u.cache_read_tokens,
+            cache_creation_tokens: Some(u.cache_creation_tokens),
+            usage_available: Some(u.available),
+            workspace_id: s.ws.map(str::to_owned),
+            funding: Some(Funding::Install),
+            ..Default::default()
+        },
+    )
+    .await;
+    if let Err(err) = logged {
+        tracing::error!(%err, "Usage persistence failed");
+    }
+    Ok(parse_resolver_match(&done.content, candidates.len()))
 }
 
 /// `deleteForEntity('note', id)`: its edges go, edges to it become ghosts.

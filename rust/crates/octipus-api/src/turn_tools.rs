@@ -339,7 +339,7 @@ async fn build_groups(
         Arc::new(vision),
         Arc::new(knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await),
         Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
-        Arc::new(crate::notes_tool::Notes::new(db.clone())),
+        Arc::new(crate::notes_tool::Notes::new(db.clone()).with_state(Arc::clone(state))),
         Arc::new(Profiles::new(db.clone())),
         Arc::new(Plan::new(db.clone())),
         Arc::new(Scheduling::new(db.clone())),

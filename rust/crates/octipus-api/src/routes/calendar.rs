@@ -2663,17 +2663,28 @@ pub(crate) async fn events(
             "Choose a valid calendar range of at most 93 days.",
         ));
     };
-    let cal = Cal::new(native(&state)?, user).await?;
+    Ok(Reply::ok(shown_events(&state, user, &from, &to).await?))
+}
+
+/// The events of the calendars `user` shows (`selectedCalendars`, each
+/// account's default when never chosen) between `from` and `to`.
+pub(crate) async fn shown_events(
+    state: &AppState,
+    user: &str,
+    from: &str,
+    to: &str,
+) -> Result<Value, Failure> {
+    let cal = Cal::new(native(state)?, user).await?;
     let view = calendar_view(&cal, false).await?;
     let visible: Vec<Obj> = view
         .calendars
         .into_iter()
         .filter(|c| b(c, "visible"))
         .collect();
-    let mut listed = list_events(&cal, &from, &to, &visible).await;
+    let mut listed = list_events(&cal, from, to, &visible).await;
     let partial = listed["partial"] == Value::Bool(true) || view.partial;
     listed["partial"] = partial.into();
-    Ok(Reply::ok(listed))
+    Ok(listed)
 }
 
 /// The write body schema (`body` in calendar.ts), as a target and a write.

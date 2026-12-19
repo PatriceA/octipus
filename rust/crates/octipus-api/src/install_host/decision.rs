@@ -39,6 +39,13 @@ pub(crate) const RELEVANCE: Site = Site {
     min_confidence: 0.0,
 };
 
+/// link-resolver.ts `RESOLVER_SITE`.
+pub(crate) const RESOLVER: Site = Site {
+    id: "knowledge.link-resolver",
+    sensitivity: Sensitivity::Personal,
+    min_confidence: 0.85,
+};
+
 /// browser/index.ts `BROWSER_SITE`.
 pub(crate) const BROWSER: Site = Site {
     id: "browser.page-state",

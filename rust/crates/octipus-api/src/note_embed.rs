@@ -49,7 +49,7 @@ async fn bound() -> Result<(InstallHost, ModelRow), String> {
 }
 
 /// The state bound by [`bind`].
-fn bound_state() -> Option<Arc<AppState>> {
+pub(crate) fn bound_state() -> Option<Arc<AppState>> {
     STATE
         .read()
         .unwrap_or_else(PoisonError::into_inner)
