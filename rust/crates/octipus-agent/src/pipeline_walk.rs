@@ -5640,7 +5640,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 }
                 // `resumeLanes` (#35, #49): a blocked lane asked to go on is
                 // dispatched again, from its saved lane checkpoint.
+                // A requested resume also lifts the item's own hold (#3):
+                // the answer that asked for it settles the decision.
                 for requested in control::resume_requests(db, id).await? {
+                    crate::pipeline_sched::clear_hold(db, &requested).await?;
                     blocked.remove(&requested);
                 }
                 let items = get_plan_items(db, id).await?;
