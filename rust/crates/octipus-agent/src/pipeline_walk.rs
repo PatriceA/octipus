@@ -59,8 +59,8 @@ use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 use crate::pipeline_stops::{
     StageCounters, apply_item_edits, coordinator_criterion, coordinator_criterion_satisfied,
     decision_declined, js_round, pending_decision, pipeline_budget, provider_reset_at,
-    read_work_plan_steps, reply_answer, settle_user_decision, stage_environment_reason,
-    stage_policy_repair_reason,
+    read_work_plan_steps, recorded_decision, reply_answer, settle_user_decision,
+    stage_environment_reason, stage_policy_repair_reason,
 };
 use crate::qa_gate::{
     EvidenceRow, GateScope, QaAttempt, attempt_from_verdict, audit_scope_before,
@@ -3908,7 +3908,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         } else {
             Vec::new()
         };
-        if let Some(pending) = pending_decision(handoff.as_ref(), &items, item_id) {
+        if let Some(pending) = pending_decision(handoff.as_ref()) {
             return self
                 .ask_decision(
                     run, node, spec, item_id, attempt_id, raw, &stripped, &items, pending, lane,
@@ -3967,6 +3967,52 @@ impl<E: PipelineEffects> PipelineManager<E> {
         lane: bool,
     ) -> Result<After> {
         let db = &self.db;
+        // Known issue #2: a decision the user already answered is resolved
+        // from the stored answer, never asked again. A stage that raises it
+        // again after being given the answer goes to the coordinator.
+        let p = get_pipeline(db, &run.id).await?;
+        let meta = p.as_ref().map_or(Value::Null, |p| p.metadata.clone());
+        if let Some(stored) = recorded_decision(&meta, &pending.item_id) {
+            let reused = meta
+                .get("decisionReuse")
+                .and_then(|r| r.get(attempt_id))
+                .and_then(Value::as_str)
+                == Some(pending.item_id.as_str());
+            if reused {
+                let reason = format!(
+                    "Stage raised decision {} again although the user already answered it: {}",
+                    pending.item_id,
+                    stored
+                        .get("response")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                );
+                return self
+                    .pause_for(
+                        run,
+                        node,
+                        Pause::Coordinator(COORDINATOR_ACTION),
+                        &reason,
+                        attempt_id,
+                        item_id,
+                        lane,
+                    )
+                    .await
+                    .map(After::Visit);
+            }
+            update_pipeline(db, &run.id, PipelineUpdate {
+                merge: Some(json!({ "decisionReuse": merged(p.as_ref(), "decisionReuse", attempt_id, json!(pending.item_id)) })),
+                ..PipelineUpdate::default()
+            })
+            .await?;
+            return Ok(After::Rerun(
+                format!(
+                    "\n\nRECORDED USER DECISION: {}\nThe user already answered this decision; use the recorded answer and do not ask it again.",
+                    octipus_models::js::stringify(stored)
+                ),
+                spec.produces_artifacts,
+            ));
+        }
         let matches: Vec<&PlanItem> = items
             .iter()
             .filter(|i| i.id == pending.item_id || i.id.starts_with(&pending.item_id))

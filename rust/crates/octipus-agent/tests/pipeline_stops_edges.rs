@@ -127,26 +127,18 @@ fn reply_words_do_not_match_longer_identifiers() {
     assert_eq!(reply_answer("no, keep paused."), Some(false));
 }
 
+/// Known issue #2: open questions naming open decision items never pause.
 #[test]
-fn inference_excludes_own_and_settled_items_and_preserves_input_order() {
-    let items = [
-        item("11111111-own", "running"),
-        item("22222222-done", "done"),
-        item("33333333-skip", "skipped"),
-        item("44444444-open", "pending"),
-    ];
+fn open_questions_never_become_a_decision_issue2() {
     let h = StructuredHandoff {
         open_questions: vec![
             "user decision 11111111".into(),
-            "user decision 22222222".into(),
-            "user decision 33333333".into(),
             "user decision 44444444".into(),
         ],
         ..StructuredHandoff::default()
     };
-    let found = pending_decision(Some(&h), &items, Some("11111111-own"));
-    assert_eq!(found.map(|d| d.item_id), Some("44444444-open".into()));
-    assert_eq!(pending_decision(None, &items, None), None);
+    assert_eq!(pending_decision(Some(&h)), None);
+    assert_eq!(pending_decision(None), None);
 }
 
 #[test]

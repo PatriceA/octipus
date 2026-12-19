@@ -73,8 +73,7 @@ pub fn stage_policy_repair_reason(
     (POLICY.test(question) && REPAIR.test(question)).then(|| question.to_owned())
 }
 
-/// A decision the stage is blocked on: the declared `blockedOnDecision`, or
-/// an open question that names another open decision item by id.
+/// A decision the stage is blocked on: only the declared `blockedOnDecision`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingDecision {
     pub item_id: String,
@@ -82,55 +81,38 @@ pub struct PendingDecision {
     pub options: Option<Vec<String>>,
 }
 
-fn open(item: &PlanItem, own: Option<&str>) -> bool {
-    Some(item.id.as_str()) != own && item.status != "done" && item.status != "skipped"
-}
-
-fn names(text: &str, item: &PlanItem) -> bool {
-    text.contains(&item.id) || item.id.get(..8).is_some_and(|p| text.contains(p))
-}
-
-fn decision_item(item: &PlanItem) -> bool {
-    static RE: std::sync::LazyLock<JsRegex> =
-        std::sync::LazyLock::new(|| JsRegex::new("decision|user|approval|rule", "i"));
-    RE.test(&format!(
-        "{} {}",
-        item.title,
-        item.detail.as_deref().unwrap_or_default()
-    ))
-}
-
-/// `pendingDecision` in `runStepNode`.
+/// `pendingDecision` in `runStepNode`. Known issue #2 (deviation from Node,
+/// which promotes an `openQuestions` entry naming another open decision
+/// item to a blocking decision): only an explicit, structured
+/// `blockedOnDecision` pauses; `openQuestions` stay informational notes.
 #[must_use]
-pub fn pending_decision(
-    handoff: Option<&StructuredHandoff>,
-    items: &[PlanItem],
-    own: Option<&str>,
-) -> Option<PendingDecision> {
-    static QUESTION: std::sync::LazyLock<JsRegex> =
-        std::sync::LazyLock::new(|| JsRegex::new("user|decision|approval|rule|blocked", "i"));
-    let handoff = handoff?;
-    if let Some(d) = &handoff.blocked_on_decision {
-        return Some(PendingDecision {
-            item_id: d.item_id.clone(),
-            question: d.question.clone(),
-            options: d.options.clone(),
-        });
-    }
-    let referenced = handoff.open_questions.iter().find(|q| {
-        QUESTION.test(q)
-            && items
-                .iter()
-                .any(|i| open(i, own) && names(q, i) && decision_item(i))
-    })?;
-    let item = items
-        .iter()
-        .find(|i| open(i, own) && decision_item(i) && names(referenced, i))?;
+pub fn pending_decision(handoff: Option<&StructuredHandoff>) -> Option<PendingDecision> {
+    let d = handoff?.blocked_on_decision.as_ref()?;
     Some(PendingDecision {
-        item_id: item.id.clone(),
-        question: referenced.clone(),
-        options: None,
+        item_id: d.item_id.clone(),
+        question: d.question.clone(),
+        options: d.options.clone(),
     })
+}
+
+/// The answer the user already recorded for decision item `item_id` (an
+/// id or its prefix) in `metadata.userDecisions`, newest first (#2: an
+/// answered decision is never asked again).
+#[must_use]
+pub fn recorded_decision<'a>(metadata: &'a Value, item_id: &str) -> Option<&'a Value> {
+    metadata
+        .get("userDecisions")
+        .and_then(Value::as_array)?
+        .iter()
+        .rev()
+        .find(|d| {
+            d.get("itemId")
+                .and_then(Value::as_str)
+                .is_some_and(|i| !item_id.is_empty() && i.starts_with(item_id))
+                && d.get("response")
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| !js_trim(r).is_empty())
+        })
 }
 
 /// Whether an answer leaves the decision open (`runStepNode`): unanswered,
@@ -735,32 +717,30 @@ mod tests {
         );
     }
 
+    /// Known issue #2: an `openQuestions` entry naming an open decision item
+    /// is a note, never a pause; only `blockedOnDecision` pauses, and a
+    /// recorded answer is found by the decision item's id or prefix.
     #[test]
     fn referenced_decisions_need_an_open_decision_item() {
-        let id = "1234abcd-0000-4000-8000-000000000001";
-        let items = [
-            item("own", "own item", "running"),
-            item(id, "User decision: colour", "pending"),
-        ];
         let h = |q: &str| StructuredHandoff {
             open_questions: vec![q.into()],
             ..StructuredHandoff::default()
         };
-        let found = pending_decision(
-            Some(&h("blocked on user decision 1234abcd")),
-            &items,
-            Some("own"),
-        );
-        assert_eq!(found.map(|d| d.item_id).as_deref(), Some(id));
         assert_eq!(
-            pending_decision(Some(&h("what about 1234abcd?")), &items, Some("own")),
+            pending_decision(Some(&h("blocked on user decision 1234abcd"))),
             None
         );
-        let done = [item(id, "User decision: colour", "done")];
+        let meta = json!({ "userDecisions": [
+            { "itemId": "1234abcd-0000-4000-8000-000000000001", "response": "  " },
+            { "itemId": "1234abcd-0000-4000-8000-000000000001", "response": "blue" },
+            { "itemId": "99999999-0000-4000-8000-000000000001", "response": "red" },
+        ] });
         assert_eq!(
-            pending_decision(Some(&h("user decision 1234abcd")), &done, None),
-            None
+            recorded_decision(&meta, "1234abcd").and_then(|d| d["response"].as_str()),
+            Some("blue")
         );
+        assert!(recorded_decision(&meta, "").is_none());
+        assert!(recorded_decision(&json!({}), "1234abcd").is_none());
     }
 
     #[test]

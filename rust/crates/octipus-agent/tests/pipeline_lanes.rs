@@ -187,6 +187,8 @@ struct Log {
     /// `Stage:title`, the stage's token cap and its companion reservation
     /// while it ran.
     stage_caps: Vec<(String, Option<i32>, Option<i32>)>,
+    /// `Ask::Decision` prompts shown.
+    decision_asks: usize,
 }
 
 struct Fx {
@@ -273,6 +275,15 @@ impl Fx {
         }
         let mut meta = self.meta.clone();
         meta["tokensByItem"] = Value::Object(tokens);
+        // Decisions the user answered before (`meta.answered`: titles).
+        if let Some(answered) = meta.as_object_mut().unwrap().remove("answered") {
+            meta["userDecisions"] = answered
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| json!({ "itemId": ids[t.as_str().unwrap()], "response": "left" }))
+                .collect();
+        }
         // The user's lane count lives in the column, as Node's create_pipeline
         // and PATCH /api/pipelines/:id/settings write it.
         if let Some(n) = meta.as_object_mut().unwrap().remove("maxParallelItems") {
@@ -740,6 +751,7 @@ impl PipelineEffects for Fx {
                 };
             }
             Ask::Decision { .. } if self.items.iter().any(|i| i.decide) => {
+                self.log.lock().unwrap().decision_asks += 1;
                 return Answer {
                     approved: true,
                     response: Some("left".into()),
@@ -1728,6 +1740,43 @@ async fn decision_rerun_persists_the_node_as_running_with_the_decision() {
         "{input:?}"
     );
     assert_eq!(output, None);
+}
+
+/// Known issue #2, serial and lane paths: an `openQuestions` note naming
+/// a decision item never pauses, and a decision the user already answered
+/// is resolved from the stored answer without asking again.
+#[tokio::test]
+async fn open_questions_never_pause_and_answered_decisions_are_reused_issue2() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                implement_reply: Some(
+                    "done\n```handoff\n{\"completedWork\": \"a\", \"openQuestions\": [\"user decision 1234abcd still pending approval\"]}\n```",
+                ),
+                ..item("A", lane(&["a"]))
+            },
+            Item {
+                decide: true,
+                ..item("B", lane(&["b"]))
+            },
+        ];
+        let meta = json!({ "maxParallelItems": parallel, "answered": ["B"] });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        assert!(o.meta.get("pendingDecision").is_none());
+        let log = manager.effects().log.lock().unwrap();
+        assert_eq!(log.decision_asks, 0, "parallel {parallel}");
+        assert!(log.asks.is_empty(), "parallel {parallel}: {:?}", log.asks);
+        let inputs = &log.implement_inputs["B"];
+        assert_eq!(inputs.len(), 2, "parallel {parallel}");
+        assert!(
+            inputs[1].contains("RECORDED USER DECISION") && inputs[1].contains("left"),
+            "{inputs:?}"
+        );
+    }
 }
 
 /// R6: a pool that fits two more items with three lanes free starts
