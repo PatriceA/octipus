@@ -2087,7 +2087,7 @@
       }
     },
     {
-      "description": "Send a message to a running agent and get its response.",
+      "description": "Send a task to an idle or completed agent. Returns an acceptance receipt while processing; inspect agent events for the outcome. A busy agent is reported as an error.",
       "gating": null,
       "group": "agents",
       "inputSchema": {
