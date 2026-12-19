@@ -584,3 +584,85 @@ async fn ending_the_coordinator_turn_leaves_the_running_stage_alone_issue28() {
     pool.close().await;
     drop(pg);
 }
+
+/// Known issue #57: the production effects run a QA stage's `verifyCommand`
+/// through the role's shell tool (the auditor sees its real output, not an
+/// ENVIRONMENT BLOCKED pause) and deliver the completion notice to the
+/// owner's notifications.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn production_effects_run_the_verify_command_and_notify_issue57() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(
+        root.path()
+            .join(format!("users/{ALICE}/workspaces/default/files")),
+    )
+    .unwrap();
+    let pass = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\", \"whatIDidNotCheck\": [\"load\"], \"confidence\": \"high\"}\n```";
+    let fake = Fake::start(vec![json!({"when": "verify it", "content": pass})]).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        "INSERT INTO roles (role, tool_ids, default_topic, system_prompt_template, read_only) VALUES
+           ('walk-verifier', '[\"filesystem\", \"shell\"]', 'coding', 'You verify.', false);
+         INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
+           ('verify-test', 'Verify', false, '[
+             {\"name\": \"QA\", \"stageType\": \"qa_validation\", \"role\": \"walk-verifier\",
+              \"promptTemplate\": \"verify it\", \"verifyCommand\": \"echo verified-$((40+2))\"}
+           ]'::jsonb);",
+    )
+    .await;
+    let app = router(state(&pool));
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "verify-test", "description": "Check"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["pipelineId"].as_str().unwrap().to_owned();
+    let end = wait_for(&pool, &id, &["completed", "failed", "paused", "stopped"]).await;
+    let summary: Option<String> =
+        sqlx::query_scalar("SELECT summary FROM pipelines WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let end = format!("{end} ({})", summary.unwrap_or_default());
+    let chats = fake.chats.lock().unwrap().clone();
+    let audit = chats
+        .iter()
+        .find(|c| c["messages"].to_string().contains("verify it"))
+        .map(|c| c["messages"].to_string())
+        .unwrap_or_default();
+    assert!(
+        audit.contains("verified-42"),
+        "{end}: the auditor never saw the command's output: {audit}"
+    );
+    assert!(end.starts_with("completed"), "{end}");
+    // The result is delivered just after the status flips.
+    let mut notices: Vec<String> = Vec::new();
+    for _ in 0..100 {
+        notices = sqlx::query_scalar(
+            "SELECT type FROM notifications WHERE user_id = $1::uuid AND metadata->>'pipelineId' = $2",
+        )
+        .bind(ALICE)
+        .bind(&id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        if !notices.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        notices.iter().any(|t| t == "pipeline_completed"),
+        "{notices:?}"
+    );
+
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

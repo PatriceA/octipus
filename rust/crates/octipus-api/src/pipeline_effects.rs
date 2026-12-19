@@ -21,8 +21,8 @@ use octipus_agent::agent_manager::SpawnOptions;
 use octipus_agent::handoff::strip_pipeline_control_blocks;
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, AutonomyEnvironment, FailureKind, PipelineEffects, PipelineManager, StageResult,
-    StageRun, StageSpec, get_plan_items,
+    Answer, Ask, AutonomyEnvironment, FailureKind, Notice, PipelineEffects, PipelineManager,
+    StageResult, StageRun, StageSpec, VerifyRun, get_plan_items, verify_without_shell,
 };
 use octipus_agent::service::ToolExecutor;
 use octipus_agent::service::compose::{CatalogTool, registered_root_tools, worker_global_tools};
@@ -987,9 +987,78 @@ async fn unpublish(db: &PgPool, pipeline_id: &str, request_id: &str) -> Result<(
     Ok(())
 }
 
+impl NativeEffects {
+    /// Known issue #57: a QA stage's `verifyCommand` through the role's own
+    /// `shell__run`, under the same policy as the stage worker's calls.
+    async fn run_verify(&self, run: &VerifyRun) -> Result<String, String> {
+        let state = self.state.upgrade().ok_or("front shut down")?;
+        let o = owner(&self.db, &run.pipeline_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("Pipeline {} not found.", run.pipeline_id))?;
+        let exec = crate::agent_host::tools(
+            &state,
+            crate::turn_tools::Turn {
+                agent: crate::turn_tools::AgentRef::Fixed(o.root_agent),
+                user_id: o.user,
+                session_id: o.session,
+                workspace_id: o.workspace,
+                role: run.role.clone(),
+                root: false,
+                topic: None,
+                model_name: None,
+                funding: Some("own".into()),
+                trigger: "user".into(),
+            },
+        )
+        .await
+        .ok_or("no tool runtime for this stage")?;
+        // The template's command (not the model's) may use shell features.
+        let call = exec(
+            "shell__run",
+            json!({ "command": run.command, "useShell": true }),
+        )
+        .ok_or("the shell tool is not available to this stage")?;
+        call.await
+    }
+}
+
 impl PipelineEffects for NativeEffects {
     async fn run_stage(&self, run: StageRun) -> StageResult {
         self.run_worker(run).await
+    }
+
+    /// Known issue #57: overnight, budget, completion and failure notices
+    /// land in the owner's notifications.
+    async fn notify(&self, notice: Notice) {
+        if let Err(err) = sqlx::query(
+            "INSERT INTO notifications (user_id, type, title, body, metadata)
+             VALUES ($1::uuid, $2, $3, $4, $5::jsonb)",
+        )
+        .bind(&notice.user_id)
+        .bind(notice.kind)
+        .bind(&notice.title)
+        .bind(&notice.body)
+        .bind(json!({ "pipelineId": notice.pipeline_id }).to_string())
+        .execute(&self.db)
+        .await
+        {
+            tracing::warn!(%err, pipeline_id = notice.pipeline_id, "Pipeline notice not delivered");
+        }
+    }
+
+    async fn verify_command(&self, run: VerifyRun) -> String {
+        if !run.tool_ids.iter().any(|t| t == "shell") {
+            return verify_without_shell(&run.command);
+        }
+        let header = format!(
+            "VERIFY COMMAND (from the pipeline, not the model): `{}`",
+            run.command
+        );
+        match self.run_verify(&run).await {
+            Ok(out) => format!("{header}\n{out}"),
+            Err(e) => format!("{header}\nENVIRONMENT BLOCKED: Could not be run: {e}"),
+        }
     }
 
     async fn ask(&self, pipeline_id: &str, ask: Ask) -> Answer {
