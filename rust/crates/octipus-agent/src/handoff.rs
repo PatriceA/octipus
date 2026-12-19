@@ -142,6 +142,10 @@ pub struct StructuredHandoff {
     pub blocked_on_decision: Option<HandoffDecision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment_blocked: Option<String>,
+    /// #43: plan items this stage waits on (`waitingOnItems`, or one
+    /// `waitingOnItem`): recorded as dependencies, not as a time.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on_items: Vec<String>,
 }
 
 /// A stated `high|medium|low`, case- and whitespace-insensitive.
@@ -234,6 +238,10 @@ pub fn parse_structured_handoff(output: &str) -> Option<StructuredHandoff> {
         blocked_on_decision: decision,
         environment_blocked: non_blank("environmentBlocked")
             .map(|s| js_slice(s, 0, 2000).to_owned()),
+        waiting_on_items: match non_blank("waitingOnItem") {
+            Some(one) => vec![js_trim(one).to_owned()],
+            None => str_array(h.get("waitingOnItems")),
+        },
     })
 }
 

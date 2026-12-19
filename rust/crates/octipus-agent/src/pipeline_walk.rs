@@ -3939,6 +3939,30 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
             return Ok(After::Visit(StepVisit::Blocked(summary)));
         }
+        // #43: "wait for another plan item" is a dependency, not a clock: the
+        // item parks (worktree and walk kept) until that item has merged.
+        if let (Some(h), Some(item)) = (&handoff, item_id)
+            && !h.waiting_on_items.is_empty()
+        {
+            let added =
+                crate::pipeline_sched::add_dependencies(db, &run.id, item, &h.waiting_on_items).await?;
+            if !added.is_empty() {
+                update_node(
+                    db,
+                    &node.id,
+                    NodeUpdate {
+                        status: Some("pending"),
+                        output: Some(Some(&stripped)),
+                        ..NodeUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok(After::Visit(StepVisit::Blocked(format!(
+                    "Item {item} waiting on item {}",
+                    added.join(", ")
+                ))));
+            }
+        }
         let verdict = spec.is_qa().then(|| parse_qa_result(raw)).flatten();
         let items = if handoff.is_some() {
             get_plan_items(db, &run.id).await?
@@ -5150,14 +5174,23 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let mut reserved_for: Option<&str> = None;
                 // Agent slots are not checked here: each stage spawn takes its
                 // slot atomically and a refused one waits in its lane (R2).
-                for item in items
-                    .iter()
-                    .filter(|i| i.status == "pending" && !blocked.contains_key(&i.id))
+                // #43: what a parked lane waits on goes first, then parked
+                // lanes; neither waits for a reserved opening.
+                let priority = plan.priority();
+                for item in plan
+                    .pending_in_order()
+                    .into_iter()
+                    .filter(|i| !blocked.contains_key(&i.id))
                 {
                     if halting {
                         break;
                     }
-                    let spec = lanes.get(&item.id).cloned().unwrap_or_default();
+                    let mut spec = lanes.get(&item.id).cloned().unwrap_or_default();
+                    // #46: named prerequisites count as dependencies.
+                    if let Some(d) = plan.deps.get(&item.id) {
+                        spec.depends_on.clone_from(d);
+                    }
+                    let first_class = plan.rank(item, &priority).0 < 2;
                     let running_refs: Vec<(&str, &LaneSpec)> =
                         in_lane.iter().map(|(a, b)| (a.as_str(), b)).collect();
                     let reason = if let Some(h) = plan.hold(&item.id, now) {
@@ -5174,7 +5207,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             reserved_for = Some(item.title.as_str());
                         }
                         Some(r)
-                    } else if let Some(x) = reserved_for {
+                    } else if let Some(x) = reserved_for.filter(|_| !first_class) {
                         Some(format!(
                             "waiting: the next opening is reserved for serial item \"{x}\""
                         ))
@@ -5332,7 +5365,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 // An item hold (#3 #7) keeps its own record; a
                                 // deferral or a new dependency releases itself.
                                 let kind = lane_of(db, &item.id).await?["block"]["kind"].as_str().map(str::to_owned);
-                                let own = matches!(kind.as_deref(), Some(crate::pipeline_sched::DECISION
+                                // #43 #46: waiting on another item: released when it merges.
+                                let waiting = !crate::pipeline_sched::Plan::load(db, id).await?
+                                    .open_prerequisites(&item.id).is_empty();
+                                let own = waiting || matches!(kind.as_deref(), Some(crate::pipeline_sched::DECISION
                                     | crate::pipeline_sched::DEFERRED | crate::pipeline_sched::QA_PARKED));
                                 let mut patch = json!({ "state": "blocked", "queueReason": null });
                                 if !own {
@@ -5340,7 +5376,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 }
                                 save_lane(db, &item.id, patch).await?;
                                 lane_event(db, id, "blocked", &item, Some(&why)).await?;
-                                if kind.as_deref() != Some(crate::pipeline_sched::DEFERRED) {
+                                if !waiting && kind.as_deref() != Some(crate::pipeline_sched::DEFERRED) {
                                     blocked.insert(item.id.clone(), format!("\"{}\" {why}", item.title));
                                 }
                             }
@@ -5511,6 +5547,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
             if item_status(db, &item.id).await? == "skipped" {
                 return Ok(Some(LaneEnd::Skipped));
+            }
+            // #43 #46 #48: a dependency added while the lane runs ends the
+            // attempt at this boundary; the lane parks until it has merged.
+            if let Some(w) = crate::pipeline_sched::Plan::load(db, id)
+                .await?
+                .waits(&item.id, chrono::Utc::now())
+            {
+                return Ok(Some(LaneEnd::Blocked(w)));
             }
             let status = get_pipeline(db, id)
                 .await?

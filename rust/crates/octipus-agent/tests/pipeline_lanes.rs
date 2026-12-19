@@ -1841,6 +1841,55 @@ async fn a_deferred_item_lets_others_run_and_resume_releases_it_issue7() {
     }
 }
 
+/// Known issue #43, serial and lane paths: X runs alone, L waits on Y,
+/// Y sits behind X. L's wait becomes a dependency (not a clock), Y is
+/// admitted ahead of X, L resumes, then X runs; no manual step.
+#[tokio::test]
+async fn a_stage_wait_on_an_item_is_a_dependency_and_breaks_the_cycle_issue43() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                wait_on: Some("Y"),
+                ..item("L", lane(&["l"]))
+            },
+            item("X", lane(&["db-schema"])),
+            item("Y", lane(&["y"])),
+        ];
+        let meta = json!({ "maxParallelItems": parallel });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        assert_eq!(
+            o.lanes["L"].get("block"),
+            None,
+            "no wall-clock deferral: {}",
+            o.lanes["L"]
+        );
+        let deps: Vec<String> = sqlx::query_scalar(
+            "SELECT jsonb_array_elements_text(depends_on) FROM plan_items WHERE pipeline_id = $1::uuid AND title = 'L'",
+        )
+        .bind(&id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(deps, vec![item_id(&o, "Y")], "the wait is recorded as dependsOn");
+        let log = manager.effects().log.lock().unwrap();
+        let implements: Vec<&str> = log
+            .runs
+            .iter()
+            .filter_map(|r| r.strip_prefix("Implement:"))
+            .collect();
+        assert_eq!(implements, ["L", "Y", "L", "X"], "parallel {parallel}");
+        if parallel > 1 {
+            let h = &o.history;
+            assert!(at(h, "merged:Y") < at(h, "merged:L"), "{h:?}");
+            assert!(at(h, "merged:L") < at(h, "started:X"), "{h:?}");
+        }
+    }
+}
+
 /// Review of 3c-5c: a plan edit queued while lanes run is applied at a
 /// lane's node boundary (Node's `walk` does so in lanes too), so the added
 /// item starts in its own lane while a sibling lane is still working.

@@ -292,6 +292,66 @@ impl Plan {
     }
 }
 
+/// #43 #46 #48: add dependencies to `item`. Each reference is an item id
+/// or a unique prefix of at least 8 characters naming an open item of the
+/// plan; one that would close a cycle is left out. Returns the ids added.
+///
+/// # Errors
+/// The database refuses a read or the write.
+pub async fn add_dependencies(
+    db: &PgPool,
+    pipeline: &str,
+    item: &str,
+    refs: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    let plan = Plan::load(db, pipeline).await?;
+    let mut declared: HashMap<String, Vec<String>> = Box::pin(load_item_lanes(db, pipeline))
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?
+        .into_iter()
+        .map(|(k, v)| (k, v.depends_on))
+        .collect();
+    let settled = plan.settled();
+    let mut added = Vec::new();
+    for r in refs {
+        let r = r.trim();
+        let hits: Vec<&PlanItem> = plan
+            .items
+            .iter()
+            .filter(|i| r.len() >= 8 && i.id.starts_with(r))
+            .collect();
+        let [target] = hits.as_slice() else { continue };
+        let entry = declared.entry(item.to_owned()).or_default();
+        if target.id == item || settled.contains(&target.id) || entry.contains(&target.id) {
+            continue;
+        }
+        entry.push(target.id.clone());
+        let nodes: Vec<crate::pipeline_lanes::DependencyNode<'_>> = plan
+            .items
+            .iter()
+            .map(|i| {
+                let d = declared.get(&i.id).map_or(&[][..], Vec::as_slice);
+                (i.id.as_str(), i.title.as_str(), d)
+            })
+            .collect();
+        if crate::pipeline_lanes::check_dependencies(&nodes).is_err() {
+            if let Some(e) = declared.get_mut(item) {
+                e.retain(|d| d != &target.id);
+            }
+            continue;
+        }
+        added.push(target.id.clone());
+    }
+    if !added.is_empty() {
+        sqlx::query("UPDATE plan_items SET depends_on = $2::jsonb, updated_at = now() WHERE id = $1::uuid")
+            .bind(item)
+            .bind(json!(declared.get(item)).to_string())
+            .execute(db)
+            .await?;
+    }
+    Ok(added)
+}
+
 /// Record a hold on an item (`kind`: [`DECISION`], [`DEFERRED`] with
 /// `until`, [`QA_PARKED`]).
 ///
