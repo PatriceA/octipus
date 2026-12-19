@@ -1035,8 +1035,8 @@ async fn mail_calendar_agent_collector_against_postgres() {
             .await
             .unwrap();
     assert_eq!(err.as_deref(), Some("Cancelled by host-demo"));
-    // KI #67: a collector run needs the evidence engine, which is not
-    // native; the start fails closed and queues no job.
+    // KI #67: an invalid run request is refused before any job is queued
+    // (the engine itself: collector_tests).
     let before: i64 =
         sqlx::query_scalar("SELECT count(*) FROM background_jobs WHERE kind = 'collector'")
             .fetch_one(&pool)
@@ -1050,11 +1050,9 @@ async fn mail_calendar_agent_collector_against_postgres() {
     )
     .await;
     assert_eq!(
-        (s, b),
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "The host API request failed"})
-        )
+        (s, b["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid")),
+        "{b}"
     );
     let after: i64 =
         sqlx::query_scalar("SELECT count(*) FROM background_jobs WHERE kind = 'collector'")

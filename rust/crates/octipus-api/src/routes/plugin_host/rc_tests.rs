@@ -20,11 +20,11 @@ use super::{approval_stamp, mint_host_token, now_ms, record_read_level};
 use crate::AppState;
 use crate::pipeline::Native;
 
-const MASTER: &str = "test-only-master-key-0123456789abcdef";
+pub(super) const MASTER: &str = "test-only-master-key-0123456789abcdef";
 const SECRET: &str = "s3cret-token-value";
 const HASH: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
-fn app(pool: PgPool, env: Env) -> Router {
+pub(super) fn app(pool: PgPool, env: Env) -> Router {
     let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool, env));
@@ -110,7 +110,7 @@ async fn call(
     (s, b)
 }
 
-async fn vault_row(pool: &PgPool, name: &str, plain: &str, metadata: &Value) {
+pub(super) async fn vault_row(pool: &PgPool, name: &str, plain: &str, metadata: &Value) {
     let keys = octipus_security::vault::VaultKeys::new(MASTER).unwrap();
     let row = VaultKeyRow {
         scope: "user",

@@ -1,0 +1,359 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic fails the test
+
+//! KI #67: a collector run against Postgres, a local Git repository and a
+//! fake connection: refs, ranges, pairs and patch equivalence from Git,
+//! offset-paginated and key-expanded GETs through the approved connection
+//! (masked), and the fetch the broker cannot serve recorded as failed.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::extract::{Path as UrlPath, RawQuery};
+use axum::http::{HeaderMap, StatusCode};
+use octipus_core::config::Env;
+use octipus_tools::egress_proxy::{EgressKey, HOST_API_EGRESS_HEADER, HOST_API_EGRESS_KEY_HEADER};
+use serde_json::{Value, json};
+
+use super::rc_tests::{MASTER, app, vault_row};
+use super::tests::{USER, grant, seed, send, start_pg_as};
+use super::{mint_host_token, now_ms};
+
+const SECRET: &str = "collector-s3cret-token";
+
+/// `/api/search?startAt&maxResults` over three issues (total 3), and
+/// `/api/issue/{keys}` echoing each key with the bearer it was sent.
+async fn tracker(seen: Arc<Mutex<Vec<String>>>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let auth_ok = |h: &HeaderMap| {
+        h.get("authorization").and_then(|v| v.to_str().ok()) == Some(&*format!("Bearer {SECRET}"))
+    };
+    let s1 = Arc::clone(&seen);
+    let router = Router::new()
+        .route(
+            "/api/search",
+            axum::routing::get(move |h: HeaderMap, RawQuery(q): RawQuery| {
+                let seen = Arc::clone(&s1);
+                async move {
+                    let q = q.unwrap_or_default();
+                    seen.lock().unwrap().push(format!("search?{q}"));
+                    if !auth_ok(&h) {
+                        return (StatusCode::UNAUTHORIZED, axum::Json(json!({})));
+                    }
+                    let start: usize = q
+                        .split('&')
+                        .find_map(|p| p.strip_prefix("startAt="))
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    let all = ["DEV-1", "DEV-2", "DEV-3"];
+                    let page: Vec<Value> = all
+                        .iter()
+                        .skip(start)
+                        .take(2)
+                        .map(|k| json!({"key": k}))
+                        .collect();
+                    (
+                        StatusCode::OK,
+                        axum::Json(json!({"total": 3, "issues": page})),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/api/issue/{keys}",
+            axum::routing::get(move |h: HeaderMap, UrlPath(keys): UrlPath<String>| {
+                let seen = Arc::clone(&seen);
+                async move {
+                    seen.lock().unwrap().push(format!("issue/{keys}"));
+                    let items: Vec<Value> = keys
+                        .split(',')
+                        .map(|k| json!({"key": k, "echo": SECRET}))
+                        .collect();
+                    let code = if auth_ok(&h) {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::UNAUTHORIZED
+                    };
+                    (code, axum::Json(json!({"issues": items})))
+                }
+            }),
+        );
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    origin
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@x",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one container, one whole run
+async fn collector_runs_collect_git_and_paginated_connection_evidence() {
+    let (_pg, pool) = start_pg_as("plugin-host-collector").await;
+    seed(&pool).await;
+    // A repository: base, then `feature` (two commits, DEV-7 named) and
+    // `release` carrying one of them cherry-picked.
+    let dir = std::env::temp_dir().join(format!("octipus-collector-run-{}", std::process::id()));
+    let repo = dir.join("demo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "DEV-7: add b",
+            "-m",
+            "Body for OPS-9 and DEV-7.",
+        ],
+    );
+    let picked = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("c.txt"), "c\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "add c"]);
+    git(&repo, &["checkout", "-q", "-b", "release", "main"]);
+    std::fs::write(repo.join("d.txt"), "d\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "release prep"]);
+    git(&repo, &["cherry-pick", &picked]);
+    let root = std::fs::canonicalize(&dir)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let repo_path = format!("{root}/demo");
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let origin = tracker(Arc::clone(&seen)).await;
+    let file = dir.join("credential-connections.json");
+    let profiles = json!([{"id": "tracker", "userId": USER, "workspaceId": null, "credential": "tracker-token",
+        "http": {"origin": origin, "auth": {"type": "bearer"}, "allowInsecureHttp": true, "pathPrefix": "/api", "methods": ["GET"]}}]);
+    std::fs::write(&file, profiles.to_string()).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    vault_row(&pool, "tracker-token", SECRET, &json!({})).await;
+    let envs = json!([{"id": "env1", "name": "Host", "userId": USER, "backend": "host", "enabled": true, "roots": [root]}]);
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', $1, 'json', 'security')")
+        .bind(envs.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE plugin_packages SET settings = $1::jsonb WHERE name = 'host-demo'")
+        .bind(json!({"collector_roots": root, "collector_protection_level": "1", "collector_connections": "tracker"}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut env = Env::new();
+    env.insert("MASTER_KEY".into(), MASTER.into());
+    env.insert(
+        "OCTIPUS_CONNECTIONS_FILE".into(),
+        file.to_str().unwrap().into(),
+    );
+    let app = app(pool.clone(), env);
+    let key = EgressKey::register("host-demo");
+    let (token, _) = mint_host_token(
+        grant("host-demo", USER, &["repos:collect"]),
+        30_000,
+        now_ms(),
+    )
+    .unwrap();
+    let bearer = format!("Bearer {token}");
+    let h = [
+        (HOST_API_EGRESS_HEADER, "host-demo"),
+        (HOST_API_EGRESS_KEY_HEADER, key.key()),
+        ("authorization", bearer.as_str()),
+    ];
+
+    let request = json!({
+        "environmentId": "env1",
+        "title": "Release audit",
+        "repos": [
+            {"key": "demo", "path": repo_path, "baseline": {"name": "base", "sha": base},
+             "refs": [{"name": "feature", "branch": "feature"}, {"name": "release", "localRef": "refs/heads/release"}]},
+            {"key": "fetched", "path": repo_path, "fetch": {"connection": "tracker", "remotePath": "/g/demo.git"},
+             "baseline": {"name": "base", "sha": base}, "refs": [{"name": "main", "branch": "main"}]}
+        ],
+        "http": [
+            {"id": "search", "connection": "tracker", "path": "/api/search",
+             "pagination": {"type": "offset", "itemsPointer": "/issues", "startParam": "startAt", "limitParam": "maxResults", "limit": 2, "totalPointer": "/total"}},
+            {"id": "issues", "connection": "tracker", "path": "/api/issue/{keys}",
+             "pagination": {"type": "none", "itemsPointer": "/issues"},
+             "expand": {"projects": ["DEV", "OPS"], "from": {"source": "commits"}}}
+        ]
+    });
+    let (s, b, _) = send(
+        &app,
+        "POST",
+        "/api/plugin-host/collector/runs",
+        Some(&request),
+        &h,
+        "10.9.6.1",
+    )
+    .await;
+    assert_eq!(
+        (s, b["status"].as_str()),
+        (StatusCode::OK, Some("running")),
+        "{b}"
+    );
+    let id = b["id"].as_str().unwrap().to_owned();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    let view = loop {
+        let (s, v, _) = send(
+            &app,
+            "GET",
+            &format!("/api/plugin-host/collector/runs/{id}"),
+            None,
+            &h,
+            "10.9.6.1",
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        if v["status"] != json!("running") {
+            break v;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the run never finished: {v}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    assert_eq!(
+        (view["status"].as_str(), view["title"].as_str()),
+        (Some("done"), Some("Release audit")),
+        "{view}"
+    );
+    let ev = &view["evidence"];
+    let demo = &ev["repos"][0];
+    assert_eq!(demo["shallow"], json!(false));
+    assert_eq!(
+        demo["refs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["status"].clone(), r["source"].clone()))
+            .collect::<Vec<_>>(),
+        [(json!("ok"), json!("local")), (json!("ok"), json!("local"))]
+    );
+    assert_eq!(demo["baseline"]["source"], json!("sha"));
+    let ranges = demo["ranges"].as_array().unwrap();
+    assert_eq!(ranges[0]["commits"].as_array().unwrap().len(), 2, "{demo}");
+    assert_eq!(ranges[0]["commits"][1]["subject"], json!("DEV-7: add b"));
+    assert_eq!(ranges[0]["baselineIsAncestor"], json!(true));
+    let pair = &demo["pairs"][0];
+    assert_eq!(
+        (
+            pair["a"].as_str(),
+            pair["b"].as_str(),
+            &pair["aInB"],
+            &pair["bInA"]
+        ),
+        (
+            Some("feature"),
+            Some("release"),
+            &json!(false),
+            &json!(false)
+        )
+    );
+    assert_eq!((&pair["onlyInA"], &pair["onlyInB"]), (&json!(2), &json!(2)));
+    assert_eq!(pair["changedFiles"], json!(["c.txt", "d.txt"]));
+    // The cherry-picked commit is patch-equivalent on the other side.
+    let eq: Vec<bool> = pair["cherryAtoB"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["equivalent"].as_bool().unwrap())
+        .collect();
+    assert_eq!(eq.iter().filter(|e| **e).count(), 1, "{pair}");
+    assert_eq!(demo["complete"], json!(true), "{demo}");
+    // The fetch the broker cannot serve is recorded, never silently skipped.
+    let fetched = &ev["repos"][1];
+    assert_eq!(
+        (
+            fetched["fetches"][0]["ok"].clone(),
+            fetched["refs"][0]["status"].clone()
+        ),
+        (json!(false), json!("fetch_failed"))
+    );
+    assert_eq!(fetched["complete"], json!(false));
+
+    let search = &ev["http"][0];
+    assert_eq!(
+        (
+            search["pages"].clone(),
+            search["total"].clone(),
+            search["complete"].clone()
+        ),
+        (json!(2), json!(3), json!(true)),
+        "{search}"
+    );
+    assert_eq!(search["items"].as_array().unwrap().len(), 3);
+    let issues = &ev["http"][1];
+    assert_eq!(issues["keys"], json!(["DEV-7", "OPS-9"]));
+    assert_eq!(issues["items"][0]["key"], json!("DEV-7"));
+    // Credential values never reach the evidence.
+    assert!(!ev.to_string().contains(SECRET), "{issues}");
+    assert_eq!(ev["complete"], json!(false));
+    let calls = seen.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        [
+            "search?startAt=0&maxResults=2",
+            "search?startAt=2&maxResults=2",
+            "issue/DEV-7,OPS-9"
+        ]
+    );
+
+    // A second run of the same plugin is admitted once the first finished;
+    // an unapproved connection is refused up front and queues nothing.
+    let bad = json!({"environmentId": "env1", "http": [{"id": "x", "connection": "other", "path": "/api/x", "pagination": {"type": "none", "itemsPointer": ""}}]});
+    let (s, b, _) = send(
+        &app,
+        "POST",
+        "/api/plugin-host/collector/runs",
+        Some(&bad),
+        &h,
+        "10.9.6.1",
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("connection_not_approved")),
+        "{b}"
+    );
+    let jobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM background_jobs WHERE kind = 'collector'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(jobs, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1068,7 +1068,7 @@ async fn request(
 }
 
 /// `readBoundedResponse`: the whole body as UTF-8, or an error past `max` bytes.
-async fn read_bounded(mut res: reqwest::Response, max: usize) -> Result<String, String> {
+pub(super) async fn read_bounded(mut res: reqwest::Response, max: usize) -> Result<String, String> {
     let mut all = vec![];
     while let Some(c) = res.chunk().await.map_err(|e| e.without_url().to_string())? {
         all.extend_from_slice(&c);
