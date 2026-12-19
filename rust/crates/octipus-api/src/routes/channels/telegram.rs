@@ -240,12 +240,7 @@ impl Telegram {
                 .await;
             return;
         }
-        let content = m
-            .get("text")
-            .or_else(|| m.get("caption"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let content = message_text(&m);
         let Ok(db) = state.db() else {
             return;
         };
@@ -295,6 +290,17 @@ impl Telegram {
         )
         .await;
     }
+}
+
+/// A message's text, or a photo's or document's caption. The media itself
+/// is not fetched (row f3d28736): a caption-less photo, document or voice
+/// note is empty and never becomes a turn.
+fn message_text(m: &Value) -> String {
+    m.get("text")
+        .or_else(|| m.get("caption"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[async_trait]
@@ -390,5 +396,30 @@ impl Channel for Telegram {
                 )
                 .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::message_text;
+
+    /// KI #68: media is not fetched natively (row f3d28736); a photo or a
+    /// document arrives as its caption only, and a caption-less photo or a
+    /// voice note is empty, so it never becomes an empty turn.
+    #[test]
+    fn media_messages_carry_their_caption_only() {
+        assert_eq!(message_text(&json!({"text": "hi"})), "hi");
+        assert_eq!(
+            message_text(&json!({"photo": [{"file_id": "p1"}], "caption": "receipt"})),
+            "receipt"
+        );
+        assert_eq!(
+            message_text(&json!({"document": {"file_id": "d1"}, "caption": "contract"})),
+            "contract"
+        );
+        assert_eq!(message_text(&json!({"photo": [{"file_id": "p2"}]})), "");
+        assert_eq!(message_text(&json!({"voice": {"file_id": "v1"}})), "");
     }
 }
