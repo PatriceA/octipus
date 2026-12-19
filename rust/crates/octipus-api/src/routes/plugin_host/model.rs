@@ -11,10 +11,10 @@
 //!
 //! Not native yet (the call fails as Node's `run` answers a throw, owner N1
 //! 67921d0e): an approved CLI lane (`allowCliTools`: this backend has no
-//! one-shot CLI completion provider, only the CLI agent worker), and a remote
-//! lane at level 2 (3 with `protection.remoteAtLevel3`), which Node serves
-//! pseudonymized (C6c) and this backend has no pseudonymizer for; it never
-//! sends such a call in the clear.
+//! one-shot CLI completion provider, only the CLI agent worker). A remote
+//! lane at level 2 (3 with `protection.remoteAtLevel3`) is served
+//! pseudonymized (C6c, [`octipus_tools::pseudonymize`]) with the session's
+//! mapping, and the answer is translated back.
 
 use axum::body::Bytes;
 use axum::http::StatusCode;
@@ -25,6 +25,8 @@ use octipus_models::resolve::{Requester, SpaceRole, resolve_by_topic};
 use octipus_models::{Message, Request};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+
+use octipus_tools::pseudonymize::Pseudonyms;
 
 use super::authz::{Authorized, Host, LIMITS, Out, not_native, run};
 use super::now_ms;
@@ -384,6 +386,8 @@ async fn complete(
         }
         return Err(not_native("model.complete on an approved CLI lane"));
     }
+    // `pseudonymsFor`: level 2-3 leaves a remote lane pseudonymized.
+    let mut pseudonyms = None;
     if protection_on(host).await && !crate::routes::voice::speech::runs_locally(&row) {
         // `carriedLevel`: what the package read, or the session holds.
         let level = g
@@ -404,16 +408,21 @@ async fn complete(
             return Ok(out);
         }
         if level >= 2 {
-            return Err(not_native(
-                "model.complete pseudonymized (level 2-3 on a remote lane)",
+            pseudonyms = Some(octipus_tools::pseudonymize::pseudonyms_of(
+                g.session_id.as_deref(),
             ));
         }
     }
+    let out = |t: &str| {
+        pseudonyms
+            .as_ref()
+            .map_or_else(|| t.to_owned(), |p| lock(p).pseudonymize(t))
+    };
     let mut messages = vec![];
     if let Some(s) = system.filter(|s| !s.is_empty()) {
-        messages.push(Message::system(s.to_owned()));
+        messages.push(Message::system(out(s)));
     }
-    messages.push(Message::user(prompt.to_owned()));
+    messages.push(Message::user(out(prompt)));
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let req = Request {
         model: row.model_id.clone(),
@@ -433,8 +442,16 @@ async fn complete(
         .await
         .map_err(|e| Failure::internal(format!("model.complete: {}", e.message)))?;
     log_usage(&registry, auth, &row, &done).await;
-    let output = crate::pipeline::js_trim(&done.content).to_owned();
+    let content = pseudonyms
+        .as_ref()
+        .map_or_else(|| done.content.clone(), |p| lock(p).restore(&done.content));
+    let output = crate::pipeline::js_trim(&content).to_owned();
     Ok(Out::ok(json!({ "output": output, "model": row.name })).detail("model", row.name.clone()))
+}
+
+/// One session's pseudonym mapping, also after a panic elsewhere.
+fn lock(p: &std::sync::Mutex<Pseudonyms>) -> std::sync::MutexGuard<'_, Pseudonyms> {
+    p.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The call's `cost_log` row, tagged `plugin:<name>` (`recordProviderUsage`).

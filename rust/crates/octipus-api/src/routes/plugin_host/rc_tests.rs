@@ -36,6 +36,37 @@ fn app(pool: PgPool, env: Env) -> Router {
 }
 
 /// A server that answers `/api/echo` with the Authorization it received.
+/// An OpenAI-compatible chat endpoint that records each request's
+/// messages and answers in the placeholders it was sent.
+async fn chat_server(seen: Arc<Mutex<Vec<String>>>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let seen = Arc::clone(&seen);
+            async move {
+                seen.lock().unwrap().push(body["messages"].to_string());
+                let content = "Reply to [PERSON_1] at [EMAIL_1]";
+                let usage = json!({"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8});
+                if body["stream"] == json!(true) {
+                    let chunk = json!({"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": body["model"],
+                        "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                        "usage": usage});
+                    let sse = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+                    axum::response::IntoResponse::into_response(([("content-type", "text/event-stream")], sse))
+                } else {
+                    axum::response::IntoResponse::into_response(axum::Json(json!({"id": "c1", "object": "chat.completion", "created": 0, "model": body["model"],
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                        "usage": usage})))
+                }
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    origin
+}
+
 async fn echo_server(seen: Arc<Mutex<Vec<String>>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -512,9 +543,9 @@ async fn web_connections_and_model_budget_against_postgres() {
         (&json!("remote"), &json!("protection_level"))
     );
 
-    // ── KI #67: level 2 on a remote lane is never sent in the clear ──
-    // Node pseudonymizes it (C6c); without a native pseudonymizer the call
-    // fails closed before any provider request.
+    // ── KI #67: level 2 on a remote lane leaves pseudonymized ──
+    // Node pseudonymizes it (C6c): the provider sees placeholders only, and
+    // the answer's placeholders are translated back.
     sqlx::query("DELETE FROM kv_store WHERE key = $1")
         .bind(format!("{}host-demo:{USER}", super::READ_LEVEL_PREFIX))
         .execute(&pool)
@@ -523,13 +554,19 @@ async fn web_connections_and_model_budget_against_postgres() {
     record_read_level(&pool, "host-demo", USER, 2)
         .await
         .unwrap();
-    // The lane points at a recording server: nothing may reach it.
     let reached = Arc::new(Mutex::new(Vec::new()));
-    sqlx::query("UPDATE model_config SET endpoint = $1 WHERE name = 'remote'")
-        .bind(echo_server(Arc::clone(&reached)).await)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE model_config SET provider = 'custom-openai', endpoint = $1, metadata = $2::jsonb WHERE name = 'remote'",
+    )
+    .bind(format!("{}/v1", chat_server(Arc::clone(&reached)).await))
+    .bind(
+        json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+               "dataPolicy": {"hosting": "cloud"}})
+        .to_string(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     // A fresh token: the earlier one carries the level 3 it read.
     let h4 = headers(key.key(), &scopes, None);
     let (s, b) = call(
@@ -537,21 +574,22 @@ async fn web_connections_and_model_budget_against_postgres() {
         &h4,
         "POST",
         "/api/plugin-host/model/complete",
-        Some(json!({"prompt": "hi"})),
+        Some(json!({"prompt": "Summarise: Anna Schmidt wrote from anna@example.org."})),
     )
     .await;
-    assert_eq!(
-        (s, b),
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "The host API request failed"})
-        )
-    );
-    let a = audit_of(&pool, "model.complete").await;
-    assert_eq!(a["status"], 500, "{a}");
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let sent = reached.lock().unwrap().join("\n");
     assert!(
-        reached.lock().unwrap().is_empty(),
-        "nothing reached the provider"
+        sent.contains("[PERSON_1]") && sent.contains("[EMAIL_1]"),
+        "{sent}"
+    );
+    assert!(
+        !sent.contains("Anna") && !sent.contains("anna@example.org"),
+        "{sent}"
+    );
+    assert_eq!(
+        b["output"], "Reply to Anna Schmidt at anna@example.org",
+        "{b}"
     );
 
     // ── KI #67: a CLI lane without model:cli-tools approval is refused ──
