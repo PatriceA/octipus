@@ -10,7 +10,6 @@
     "url": "https://github.com/PatriceA/octipus.git"
   },
   "bin": {
-    "octi": "./bin/octi.mjs",
     "octi-tui-edit": "./bin/octi-tui-edit.mjs"
   },
   "scripts": {

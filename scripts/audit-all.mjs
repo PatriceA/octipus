@@ -13,7 +13,7 @@ const root = resolve(here, '..');
 const exceptions = JSON.parse(readFileSync(resolve(here, 'audit-exceptions.json'), 'utf8'));
 const today = new Date().toISOString().slice(0, 10);
 let failed = false;
-for (const folder of ['.', 'web', 'mcp-server']) {
+for (const folder of ['.', 'web']) {
   console.log(`\nDependency audit: ${folder}`);
   // Invoke npm's JS entry through Node: no shell quoting or Windows .cmd ambiguity.
   const npmCli = process.env.npm_execpath;

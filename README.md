@@ -135,17 +135,15 @@ Full feature breakdown: see the [documentation index](#documentation) below.
 
 ```bash
 git clone --branch v0.8.0 https://github.com/PatriceA/octipus.git
-cd octipus && npm ci
-cd web && npm ci && cd ..
-cd mcp-server && npm ci && cd ..   # standalone MCP server (not a root workspace)
-npm run build
-npm --prefix web run build
-npm run setup        # the single wizard (same as `octi setup`)
-node bin/octi.mjs start web   # backend + web UI (server / browser)
-# …or `node bin/octi.mjs start` for the backend alone, then `npm run tui` / `node bin/octi.mjs desktop`
+cd octipus
+(cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)   # the backend: no Node
+npm --prefix web ci && npm --prefix web run build   # the web app the backend serves (client build only)
+bin/octi setup       # the setup wizard
+bin/octi start       # the backend; it serves the web UI on API_PORT
+# terminal clients (Node): npm ci, then `bin/octi tui` or `bin/octi edit`
 ```
 
-Then open [http://localhost:3007](http://localhost:3007) and log in
+Then open [http://localhost:3005](http://localhost:3005) and log in
 with the admin account you registered during `octi setup`. The terminal
 sets up the install; the **setup guide** on the home page then sets Octipus
 up for what you do: coding agents, your mailbox, a chat, separate areas of

@@ -12,11 +12,10 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 import { describe, expect, test, vi } from 'vitest';
 
 const BIN_DIR = dirname(fileURLToPath(import.meta.url));
@@ -110,7 +109,7 @@ describe('launcher scripts are on the current runtime', () => {
   // and ran `bun run start`, so `octi start` on Windows could not work at all.
   // Neither script is executed by CI on the other platform, so the only thing
   // that catches this is reading them.
-  const scripts = ['octi', 'octi.cmd', 'octi.mjs'];
+  const scripts = ['octi', 'octi.cmd'];
 
   for (const name of scripts) {
     test(`${name} does not invoke bun`, () => {
@@ -145,40 +144,28 @@ describe('launcher project configuration', () => {
     expect(plain(result.stdout).trim().split('\n')).toEqual([root, 'plugin', 'validate', 'package with spaces']);
   });
 
-  // Windows has no executable bit and will not run an extensionless file, so
-  // the symlink this asserts on is a POSIX-only shape. The dispatcher itself
-  // is covered on both platforms by the cases above.
-  test.skipIf(process.platform === 'win32')('compiled dispatcher resolves a custom install through its executable symlink', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'octi-cli-link-'));
-    const app = join(root, 'custom-app');
-    const dist = join(app, 'dist');
-    const pathDir = join(root, 'path');
-    const cwd = join(root, 'elsewhere');
-    mkdirSync(dist, { recursive: true });
-    mkdirSync(join(app, 'bin'));
-    mkdirSync(pathDir);
-    mkdirSync(cwd);
-    writeFileSync(join(app, 'package.json'), '{"version":"9.8.7"}\n');
-    const executable = join(dist, 'octi');
-    await build({
-      entryPoints: [join(BIN_DIR, 'octi.ts')],
-      outfile: executable,
-      bundle: true,
-      platform: 'node',
-      target: 'node24',
-      format: 'esm',
-      banner: { js: '#!/usr/bin/env node' },
-      logLevel: 'silent',
-    });
-    chmodSync(executable, 0o755);
-    const link = join(pathDir, 'octi');
-    symlinkSync(executable, link);
-    const stdout = execFileSync(link, ['version'], {
-      cwd,
-      env: { ...process.env, HOME: root },
-      encoding: 'utf8',
-    });
-    expect(stdout).toContain('Octipus v9.8.7');
+  test.skipIf(process.platform === 'win32')('starts the backend without Node, npm or tsx', () => {
+    // The backend launch path (octi start/stop/status/doctor/setup) is the
+    // Rust binary alone: a Node runtime on PATH must never be reached.
+    const { root, script } = isolatedBashProject('');
+    const backend = join(root, 'backend');
+    writeFileSync(backend, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+    const fakes = join(root, 'fake-bin');
+    mkdirSync(fakes);
+    for (const name of ['node', 'npm', 'npx', 'tsx']) {
+      writeFileSync(join(fakes, name), `#!/bin/sh\necho ${name}-was-run\nexit 97\n`, { mode: 0o755 });
+    }
+    for (const command of ['start', 'stop', 'status', 'doctor', 'setup']) {
+      const result = runBash([command], { OCTIPUS_BIN: backend, PATH: `${fakes}:${process.env.PATH}` }, script);
+      expect(result.code).toBe(0);
+      expect(plain(result.stdout).trim()).toBe(command);
+    }
+  });
+
+  test('the root package exposes no Node launcher for the backend', () => {
+    const pkg = JSON.parse(readFileSync(join(BIN_DIR, '../package.json'), 'utf8'));
+    expect(Object.keys(pkg.bin ?? {})).not.toContain('octi');
+    expect(existsSync(join(BIN_DIR, 'octi.mjs'))).toBe(false);
   });
 });
 

@@ -8,9 +8,13 @@
 # then moves to OCTIPUS_UPDATE_REV (default HEAD). The exact command of
 # docs/INSTALLATION.md "Upgrading from the Node backend" runs from there:
 #   git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh
-# with OCTIPUS_SKIP_BUILD=1 and the prebuilt OCTIPUS_BIN. Checks that the
-# Node backend is gone, that octi is relinked, that the account registered
-# under Node logs in under Rust, and that the PGlite original is kept as
+# including the updater's own `cargo build --release --locked` of the new
+# checkout (into OCTIPUS_BIN's target directory, so dependencies are reused),
+# with `node`, `npm`, `npx` and `tsx` on PATH replaced by shims that record a
+# call. Checks that the build ran and replaced OCTIPUS_BIN, that no Node tool
+# was called, that the Node backend is gone, that octi is relinked, that the
+# backend runs the Rust binary, that the account registered under Node logs
+# in under Rust, and that the PGlite original is kept as
 # <DATA_DIR>.pglite-backup-*. Removes everything it started on exit.
 #
 #   rust/scripts/upgrade-embedded-from-node.sh   exit 0 = upgrade works
@@ -46,6 +50,10 @@ free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",
 secret() { printf '%s' "upgrade-$1" | sha256sum | cut -c1-64; }
 # A caller that runs inside Octipus (an agent) would make stop hand off.
 unset OCTIPUS_INSIDE_PID
+# Toolchain and Postgres-bundle caches stay in the real HOME.
+real_home=$HOME
+export RUSTUP_HOME=${RUSTUP_HOME:-$real_home/.rustup} CARGO_HOME=${CARGO_HOME:-$real_home/.cargo}
+export OCTIPUS_PG_BUNDLE_CACHE=${OCTIPUS_PG_BUNDLE_CACHE:-$real_home/.cache/octipus/pg-bundle}
 export HOME="$work/home" DATA_DIR="$work/data" STORAGE_MODE=embedded
 export API_HOST=127.0.0.1 API_PORT=$(free_port) EMBEDDED_DB_PORT=$(free_port)
 export MASTER_KEY=$(secret master) JWT_SECRET=$(secret jwt) SESSION_SECRET=$(secret session)
@@ -91,8 +99,16 @@ if out=$("$bin" migrate 2>&1); then fail "migrate ran under a live Node backend"
 [[ "$out" == *"stop the old Octipus process first"* ]] || fail "migrate under live Node: $out"
 compgen -G "$DATA_DIR.pglite-backup-*" >/dev/null && fail "import touched the data under a live Node backend"
 log "ok: import refused while Node runs"
-log "documented upgrade: git pull --ff-only && scripts/update.sh"
-OCTIPUS_SKIP_BUILD=1 CARGO_TARGET_DIR=$(dirname "$(dirname "$bin")") \
+log "documented upgrade: git pull --ff-only && scripts/update.sh (with its cargo build)"
+shims="$work/no-node" called="$work/node-called"
+mkdir -p "$shims"
+for tool in node npm npx tsx; do
+  printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 97\n' "$tool" "$called" > "$shims/$tool"
+  chmod +x "$shims/$tool"
+done
+built_before=$(stat -c %Y "$bin")
+sleep 1
+PATH="$shims:$CARGO_HOME/bin:$PATH" CARGO_TARGET_DIR=$(dirname "$(dirname "$bin")") \
   bash -c 'git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh' \
   > "$work/update.log" 2>&1 || { cat "$work/update.log" >&2; fail "documented upgrade command"; }
 [ "$(git -C "$app" rev-parse HEAD)" = "$target" ] || fail "checkout not at $target"
@@ -101,10 +117,18 @@ kill -0 "$node_pid" 2>/dev/null && fail "Node backend still running after the up
 pgrep -g "$node_pid" -f "$ref/src/index.ts" >/dev/null \
   && fail "a Node backend process survived the update"
 log "ok: Node backend and its children stopped"
+grep -q '^> cargo build --release --locked --bin octipus --bin octipus-mcp' "$work/update.log" \
+  || fail "update did not run its cargo build: $(cat "$work/update.log")"
+grep -q 'Finished `release` profile' "$work/update.log" || fail "cargo build did not finish"
+[ "$(stat -c %Y "$bin")" -gt "$built_before" ] || fail "the updater's build did not replace $bin"
+[ ! -e "$called" ] || fail "the update called a Node tool: $(cat "$called")"
+log "ok: the updater built the backend with cargo and called no Node tool"
 [ "$(readlink "$HOME/.local/bin/octi")" = "$app/bin/octi" ] || fail "octi not relinked to bin/octi"
 compgen -G "$DATA_DIR.pglite-backup-*" >/dev/null || fail "no PGlite backup next to $DATA_DIR"
 grep -q 'backend was restarted' "$work/update.log" || fail "update did not restart the backend: $(cat "$work/update.log")"
 wait_healthy || fail "Rust backend not healthy"
+exe=$(readlink "/proc/$(cat "$HOME/.octipus/backend.pid")/exe")
+[ "$exe" = "$(readlink -f "$bin")" ] || fail "the backend runs $exe, not the Rust binary"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$user" "$api/api/auth/login")
 [ "$code" = 200 ] || fail "login under Rust with the Node account: HTTP $code"
 log "ok: the Node account logs in under Rust"
