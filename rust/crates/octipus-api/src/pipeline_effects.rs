@@ -453,6 +453,11 @@ impl NativeEffects {
             return StageResult::AtCapacity;
         };
         let id = handle.id();
+        let _scope = crate::turn_tools::stage_scope(
+            &id,
+            &run.pipeline_id,
+            run.item.as_ref().map(|(item, _)| item.as_str()),
+        );
         let inner = crate::agent_host::tools(
             &state,
             crate::turn_tools::Turn {

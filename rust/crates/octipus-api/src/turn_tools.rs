@@ -102,6 +102,51 @@ struct Selected {
     project_path: Option<String>,
 }
 
+/// Known issue #5: the pipeline and plan item each stage worker acts for,
+/// keyed by its agent id (Node's `metadata.pipelineId` / `itemId`). Every
+/// call of that agent carries them, so the open-question gate is scoped to
+/// the item.
+// ponytail: process-wide map instead of a `Turn` field, which would touch
+// every turn constructor; move into `Turn` when turns carry metadata.
+static STAGE_SCOPE: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<String, Map<String, Value>>>,
+> = std::sync::LazyLock::new(Mutex::default);
+
+/// Holds a stage worker's scope; dropping it forgets the scope.
+pub(crate) struct StageScope(String);
+
+impl Drop for StageScope {
+    fn drop(&mut self) {
+        STAGE_SCOPE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+/// Records that `agent_id` works on `item_id` of `pipeline_id`.
+pub(crate) fn stage_scope(agent_id: &str, pipeline_id: &str, item_id: Option<&str>) -> StageScope {
+    let mut meta = Map::new();
+    meta.insert("pipelineId".into(), Value::from(pipeline_id));
+    if let Some(item) = item_id {
+        meta.insert("itemId".into(), Value::from(item));
+    }
+    STAGE_SCOPE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(agent_id.to_owned(), meta);
+    StageScope(agent_id.to_owned())
+}
+
+fn stage_metadata(agent_id: &str) -> Map<String, Value> {
+    STAGE_SCOPE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(agent_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// The turn's groups and what a dispatch reads.
 struct Tools {
     state: std::sync::Weak<AppState>,
@@ -1182,7 +1227,7 @@ impl Tools {
             root: t.root,
             attended: self.email.then_some(false),
             trigger: t.trigger.clone(),
-            metadata: Map::new(),
+            metadata: stage_metadata(&agent_id),
             companion_maintenance: self.companion_maintenance().await,
             flow: Some(self.flow_mode().await),
             environment: selected.as_ref().map(|s| s.policy.clone()),
@@ -1221,6 +1266,24 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Known issue #5: a stage worker's calls carry its pipeline and item,
+    /// so the open-question gate holds that item only; the scope ends with
+    /// the stage.
+    #[test]
+    fn stage_workers_carry_their_item_issue5() {
+        assert!(stage_metadata("agent-issue5").is_empty());
+        {
+            let _scope = stage_scope("agent-issue5", "pipe-1", Some("item-1"));
+            let meta = stage_metadata("agent-issue5");
+            assert_eq!(meta["pipelineId"], "pipe-1");
+            assert_eq!(meta["itemId"], "item-1");
+            let _bare = stage_scope("agent-issue5-b", "pipe-1", None);
+            assert!(!stage_metadata("agent-issue5-b").contains_key("itemId"));
+        }
+        assert!(stage_metadata("agent-issue5").is_empty());
+        assert!(stage_metadata("agent-issue5-b").is_empty());
+    }
 
     /// `toolOffMessage` / `isToolOn`: `build_groups` drops the groups of a
     /// module that is off, so a turn or a direct call never reaches them.
