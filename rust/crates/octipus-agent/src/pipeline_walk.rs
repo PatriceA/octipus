@@ -1666,13 +1666,6 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let p = get_pipeline(&self.db, pipeline_id)
             .await?
             .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
-        if let Some(after) = p.metadata.get("resumeAfter").and_then(Value::as_str)
-            && chrono::DateTime::parse_from_rfc3339(after).is_ok_and(|t| t > chrono::Utc::now())
-        {
-            return Err(invalid(format!(
-                "Pipeline deferred until {after}. Edit the item's scope with evidence to waive this constraint before resuming."
-            )));
-        }
         if matches!(p.status.as_str(), "running" | "awaiting_approval") {
             return Err(invalid(format!(
                 "Pipeline {pipeline_id} is already {}.",
@@ -1737,6 +1730,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 }
             )));
         }
+        // #7 (deviation from Node, which refuses before `resumeAfter`): a
+        // resume is the user's override and releases every item hold.
+        crate::pipeline_sched::release_holds(&self.db, pipeline_id).await?;
         update_pipeline(
             &self.db,
             pipeline_id,
@@ -3927,13 +3923,20 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 },
             )
             .await?;
-            update_pipeline(db, &run.id, PipelineUpdate {
-                status: (!lane).then_some("paused"),
-                summary: (!lane).then_some(summary.as_str()),
-                merge: Some(json!({ "resumeAfter": until, "deferredItemId": item_id, "deferredReason": reason })),
-                ..PipelineUpdate::default()
-            })
-            .await?;
+            // #7: an item's deferral is the item's own state; the run goes on
+            // and pauses (with `resumeAfter`) only once nothing else can start.
+            if let Some(item) = item_id {
+                crate::pipeline_sched::set_hold(db, item, crate::pipeline_sched::DEFERRED, &summary, Some(until))
+                    .await?;
+            } else {
+                update_pipeline(db, &run.id, PipelineUpdate {
+                    status: (!lane).then_some("paused"),
+                    summary: (!lane).then_some(summary.as_str()),
+                    merge: Some(json!({ "resumeAfter": until, "deferredItemId": item_id, "deferredReason": reason })),
+                    ..PipelineUpdate::default()
+                })
+                .await?;
+            }
             return Ok(After::Visit(StepVisit::Blocked(summary)));
         }
         let verdict = spec.is_qa().then(|| parse_qa_result(raw)).flatten();
@@ -5270,6 +5273,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             waiting.join("; ")
                         )
                     };
+                    // #7: the earliest deferral wakes the run (`wakeDeferredPipelines`).
+                    if let (_, Some((until, item))) = plan.stalled(now) {
+                        update_pipeline(db, id, PipelineUpdate {
+                            merge: Some(json!({ "resumeAfter": until, "deferredItemId": item })),
+                            ..PipelineUpdate::default()
+                        })
+                        .await?;
+                    }
                     set_status(db, id, "paused", &summary).await?;
                     return Ok(Lanes::Stopped(summary));
                 }

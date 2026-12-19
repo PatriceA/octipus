@@ -1756,6 +1756,9 @@ async fn structured_stops_block_only_their_lane() {
             .map(serde_json::Map::len),
         Some(1)
     );
+    // #7: the deferral is B's own state; the run wakes at it.
+    assert_eq!(o.lanes["B"]["block"]["kind"], "deferred");
+    assert_eq!(o.lanes["B"]["block"]["until"], "2099-01-01T00:00:00.000Z");
     assert_eq!(o.meta["resumeAfter"], "2099-01-01T00:00:00.000Z");
     assert_eq!(o.meta["deferredItemId"], json!(item_id(&o, "B")));
     let log = manager.effects().log.lock().unwrap();
@@ -1801,6 +1804,40 @@ async fn a_decision_holds_only_its_item_and_dependents_issue3() {
         let log = manager.effects().log.lock().unwrap();
         assert!(!log.runs.contains(&"Implement:C".to_owned()), "{:?}", log.runs);
         assert!(log.runs.contains(&"QA:B".to_owned()), "{:?}", log.runs);
+    }
+}
+
+/// Known issue #7, serial and lane paths: a deferred item lets the next
+/// item start; a resume (the user's override) runs it before its time.
+#[tokio::test]
+async fn a_deferred_item_lets_others_run_and_resume_releases_it_issue7() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                defer_once: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ];
+        let meta = json!({ "maxParallelItems": parallel });
+        let body = ["Implement", "QA"];
+        let (manager, id) = walk(&pool, git, items, meta, &body).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert_eq!((o.items["A"].as_str(), o.items["B"].as_str()), ("pending", "done"));
+        assert_eq!(o.lanes["A"]["block"]["kind"], "deferred");
+        assert_eq!(o.meta["resumeAfter"], "2099-01-01T00:00:00.000Z", "the run wakes at A's time");
+        manager
+            .resume(&config(), &id, &specs(&body), None, false)
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        assert_eq!(o.items["A"], "done");
+        let log = manager.effects().log.lock().unwrap();
+        assert_eq!(log.implement_inputs["A"].len(), 2, "resumed early, without an item edit");
     }
 }
 

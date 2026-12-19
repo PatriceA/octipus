@@ -316,6 +316,7 @@ async fn deferred_pipelines_wake_and_record_a_failed_wake() {
     for (title, after) in [
         ("due", "2020-01-01T00:00:00.000Z"),
         ("later", "2099-01-01T00:00:00.000Z"),
+        ("item", "2099-01-01T00:00:00.000Z"),
     ] {
         sqlx::query(
             "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status, metadata)
@@ -329,8 +330,18 @@ async fn deferred_pipelines_wake_and_record_a_failed_wake() {
         .await
         .unwrap();
     }
+    // #7: "item" waits on a later run-level time, but one of its items'
+    // own deferrals has passed: it wakes too.
+    sqlx::query(
+        "INSERT INTO plan_items (pipeline_id, ordinal, title, lane)
+         SELECT id, 0, 'deferred item', '{\"block\": {\"kind\": \"deferred\", \"until\": \"2020-06-01T00:00:00.000Z\"}}'::jsonb
+           FROM pipelines WHERE title = 'item'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let started = boot_workers::wake_deferred_pipelines(&st).await.unwrap();
-    assert_eq!(started.len(), 1, "only the due run");
+    assert_eq!(started.len(), 2, "the due run and the run with a due item");
     for h in started {
         h.await.unwrap();
     }
