@@ -70,7 +70,7 @@ use crate::qa_gate::{
 use crate::text::{js_tail, js_trim};
 
 mod control;
-pub use control::LaneResume;
+pub use control::{LaneResume, recovery_records, resolve_recovery};
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
@@ -1687,6 +1687,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "Pipeline {pipeline_id} is already being walked in this process."
             )));
         }
+        // #27: a recovery record the coordinator request names must be
+        // resolved first.
+        control::refuse_unresolved_recovery(&self.db, pipeline_id, &p.metadata).await?;
         let (seq, state) = get_checkpoint(&self.db, pipeline_id, from_seq)
             .await?
             .ok_or_else(|| {
@@ -3869,7 +3872,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .map(After::Visit)
         };
         if !counters.uncertain_action_ids.is_empty() {
-            return coordinator(
+            let paused = coordinator(
                 format!(
                     "Stage ran commands/actions whose outcomes are uncertain. Inspect and resolve recovery records before retrying: {}. Stage report: {}",
                     counters.uncertain_action_ids.join(", "),
@@ -3877,7 +3880,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 ),
                 "Inspect uncertain actions and their external effects, resolve the named records through resolve_tool_action, then resume the saved stage.",
             )
-            .await;
+            .await?;
+            // #27: the named records gate the resume, scoped to this run.
+            control::require_recovery(db, &run.id, &counters.uncertain_action_ids).await?;
+            return Ok(paused);
         }
         let handoff = parse_structured_handoff(raw);
         let stripped = strip_pipeline_control_blocks(raw);

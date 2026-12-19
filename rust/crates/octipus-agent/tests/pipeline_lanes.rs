@@ -28,7 +28,7 @@ use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
     Answer, Ask, AutonomyEnvironment, EvidenceRequest, FailureKind, HumanField, Notice,
     PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun, StageSpec, VerifyRun,
-    load_item_lanes,
+    load_item_lanes, recovery_records, resolve_recovery,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -367,9 +367,9 @@ fn reply(text: String) -> StageResult {
 }
 
 impl Fx {
-    /// `meta.failOnce["Stage:title"]`: the first visit fails with that
-    /// message (KI-C W1b fixtures).
-    #[allow(clippy::unused_async)] // the next fixtures write rows
+    /// KI-C W1b fixtures, on the first visit of `Stage:title`:
+    /// `meta.failOnce` fails it with that message; `meta.uncertainOnce`
+    /// records an uncertain action for the run and reports it.
     async fn scripted_once(&self, run: &StageRun, title: &str) -> Option<StageResult> {
         let key = format!("{}:{title}", run.name);
         let first = self
@@ -383,6 +383,32 @@ impl Fx {
             == 1;
         if !first {
             return None;
+        }
+        if self.meta["uncertainOnce"][&key] == true {
+            // A shell command the stage worker could not confirm (#27).
+            let rid: String = sqlx::query_scalar(
+                "INSERT INTO tool_actions (id, user_id, session_id, agent_id, pipeline_id, node_key, attempt_id,
+                    tool_id, tool_name, argument_hash, status)
+                 VALUES (gen_random_uuid(), $1, $2, 'stage-agent', $3, $4, $5, 'shell', 'shell__run', 'h', 'uncertain')
+                 RETURNING id::text",
+            )
+            .bind(USER)
+            .bind(SESSION)
+            .bind(&run.pipeline_id)
+            .bind(&run.node_key)
+            .bind(&run.attempt_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            return Some(StageResult::Reply {
+                output: "ran a deploy".into(),
+                raw: "ran a deploy".into(),
+                tokens: 0,
+                counters: StageCounters {
+                    uncertain_action_ids: vec![rid],
+                    ..StageCounters::default()
+                },
+            });
         }
         self.meta["failOnce"][&key]
             .as_str()
@@ -2311,6 +2337,99 @@ async fn resume_lanes_on_a_paused_run_schedules_the_lane_issue35() {
         "B continues at its saved stage"
     );
     assert_eq!(ran(&manager, "Implement:B"), 1);
+}
+
+/// Known issue #27, serial path: a stage's uncertain action pauses the run
+/// with the record named in `coordinatorRequest.recoveryRequired`. The
+/// run's coordinator lists it (scoped by pipeline, not by the stage agent),
+/// a resume is refused until it is resolved, resolving clears the request,
+/// and the run then resumes.
+#[tokio::test]
+async fn uncertain_record_gates_resume_until_the_coordinator_resolves_it_issue27() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Check", "QA"];
+    let items = vec![item("A", None), item("B", None)];
+    let meta = json!({ "uncertainOnce": { "Review:B": true } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let rid = o.meta["coordinatorRequest"]["recoveryRequired"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let records = recovery_records(&pool, &id).await.unwrap();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["id"], json!(rid));
+    assert_eq!(records[0]["named"], true);
+    let refused = manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains(&rid), "{refused}");
+    assert_eq!(outcome(&pool, &id).await.status, "paused");
+    let stranger = "00000000-0000-4000-8000-000000000000";
+    assert!(!resolve_recovery(&pool, &id, stranger, USER).await.unwrap());
+    assert!(resolve_recovery(&pool, &id, &rid, USER).await.unwrap());
+    assert!(
+        outcome(&pool, &id)
+            .await
+            .meta
+            .get("coordinatorRequest")
+            .is_none()
+    );
+    assert!(
+        !resolve_recovery(&pool, &id, &rid, USER).await.unwrap(),
+        "resolved once"
+    );
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(ran(&manager, "Review:B"), 2);
+}
+
+/// Known issues #27 and #49, lane path: `resumeLanes` refuses a lane whose
+/// coordinator request names an unresolved record, with that reason; after
+/// the coordinator resolves it the lane is scheduled again.
+#[tokio::test]
+async fn uncertain_record_keeps_its_lane_blocked_until_resolved_issue27() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Testing", "QA"];
+    let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+    let meta = json!({ "maxParallelItems": 2, "uncertainOnce": { "Review:B": true } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(o.lanes["B"]["state"], "blocked");
+    let b = item_id(&o, "B");
+    let rid = o.meta["coordinatorRequest"]["recoveryRequired"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let report = manager
+        .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&b))
+        .await
+        .unwrap();
+    assert!(!report[0].resumed, "{report:?}");
+    assert!(
+        report[0].reason.as_deref().unwrap().contains(&rid),
+        "{report:?}"
+    );
+    assert_eq!(outcome(&pool, &id).await.status, "paused");
+    assert!(resolve_recovery(&pool, &id, &rid, USER).await.unwrap());
+    let report = manager
+        .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&b))
+        .await
+        .unwrap();
+    assert!(report[0].resumed, "{report:?}");
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.meta.get("coordinatorRequest").is_none());
 }
 
 /// Item #77: lane decisions expose the same metadata as serial decisions,

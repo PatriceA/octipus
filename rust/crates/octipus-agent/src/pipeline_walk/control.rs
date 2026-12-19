@@ -383,8 +383,14 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
     }
 
     /// Why a blocked lane cannot go on yet, `None` when its block is cleared.
-    #[allow(clippy::unused_async)] // later blocks read the database
-    async fn lane_still_blocked(&self, _meta: &Value, _item: &str) -> Result<Option<String>> {
+    async fn lane_still_blocked(&self, meta: &Value, item: &str) -> Result<Option<String>> {
+        let request = &meta["coordinatorRequest"];
+        if request["itemId"] == item {
+            let open = unresolved(&self.db, &request["recoveryRequired"]).await?;
+            if !open.is_empty() {
+                return Ok(Some(unresolved_reason(&open)));
+            }
+        }
         Ok(None)
     }
 }
@@ -402,4 +408,160 @@ fn lane_result(r: &[LaneResume]) -> Result<String> {
         }) => Err(invalid(why.clone())),
         _ => Err(invalid("No lane to resume.")),
     }
+}
+
+// ── recovery records (#27) ───────────────────────────────────────────────
+
+fn ids(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Of the named records, those not reviewed yet.
+async fn unresolved(db: &PgPool, named: &Value) -> Result<Vec<String>> {
+    let named = ids(named);
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT id::text FROM tool_actions WHERE id::text = ANY($1) AND reviewed_at IS NULL
+          ORDER BY created_at",
+    )
+    .bind(&named)
+    .fetch_all(db)
+    .await?)
+}
+
+fn unresolved_reason(open: &[String]) -> String {
+    format!(
+        "Recovery records named by the coordinator request are unresolved: {}. Inspect their external effects, resolve each by id, then resume.",
+        open.join(", ")
+    )
+}
+
+/// The stage's uncertain actions become the records its coordinator
+/// request waits on (`coordinatorRequest.recoveryRequired`).
+pub(super) async fn require_recovery(db: &PgPool, pipeline_id: &str, ids: &[String]) -> Result<()> {
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{coordinatorRequest,recoveryRequired}', $2::jsonb)
+          WHERE id = $1::uuid AND jsonb_typeof(metadata->'coordinatorRequest') = 'object'",
+    )
+    .bind(pipeline_id)
+    .bind(json!(ids).to_string())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A resume refuses while a record the coordinator request names is
+/// unresolved.
+pub(super) async fn refuse_unresolved_recovery(
+    db: &PgPool,
+    pipeline_id: &str,
+    meta: &Value,
+) -> Result<()> {
+    let open = unresolved(db, &meta["coordinatorRequest"]["recoveryRequired"]).await?;
+    if open.is_empty() {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "Pipeline {pipeline_id} cannot resume yet. {}",
+            unresolved_reason(&open)
+        )))
+    }
+}
+
+/// id, tool, tool name, status, node key, attempt, created at, reviewed.
+type RecordRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    bool,
+);
+
+/// `inspect_uncertain_actions` for a run's coordinator (#27): the run's own
+/// unreviewed `started`/`uncertain` actions plus every record its
+/// coordinator request names, whichever stage agent ran them.
+///
+/// # Errors
+/// Database failures, or the run is unknown.
+pub async fn recovery_records(db: &PgPool, pipeline_id: &str) -> Result<Vec<Value>> {
+    let p = get_pipeline(db, pipeline_id)
+        .await?
+        .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
+    let request = &p.metadata["coordinatorRequest"];
+    let named = ids(&request["recoveryRequired"]);
+    let rows: Vec<RecordRow> =
+        sqlx::query_as(
+            "SELECT id::text, tool_id, tool_name, status, node_key, attempt_id,
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+                    reviewed_at IS NOT NULL
+               FROM tool_actions
+              WHERE id::text = ANY($2)
+                 OR (pipeline_id = $1 AND reviewed_at IS NULL AND status IN ('started', 'uncertain'))
+              ORDER BY created_at, id",
+        )
+        .bind(pipeline_id)
+        .bind(&named)
+        .fetch_all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, tool, name, status, node, attempt, at, reviewed)| {
+            json!({ "id": id, "toolId": tool, "toolName": name, "status": status,
+                "nodeKey": node, "attemptId": attempt, "createdAt": at, "resolved": reviewed,
+                "named": named.contains(&id) })
+        })
+        .collect())
+}
+
+/// `resolve_tool_action` for a run's coordinator (#27): marks one record of
+/// this run reviewed; once every named record is, the coordinator request
+/// is cleared. `false` when the record is not this run's or already
+/// resolved.
+///
+/// # Errors
+/// Database failures, or the run is unknown.
+pub async fn resolve_recovery(
+    db: &PgPool,
+    pipeline_id: &str,
+    record_id: &str,
+    resolved_by: &str,
+) -> Result<bool> {
+    let p = get_pipeline(db, pipeline_id)
+        .await?
+        .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
+    let named = &p.metadata["coordinatorRequest"]["recoveryRequired"];
+    let updated = sqlx::query(
+        "UPDATE tool_actions SET reviewed_at = now(), review_id = $3
+          WHERE id::text = $2 AND reviewed_at IS NULL AND (pipeline_id = $1 OR id::text = ANY($4))",
+    )
+    .bind(pipeline_id)
+    .bind(record_id)
+    .bind(format!("coordinator:{resolved_by}"))
+    .bind(ids(named))
+    .execute(db)
+    .await?
+    .rows_affected()
+        > 0;
+    if updated && !ids(named).is_empty() && unresolved(db, named).await?.is_empty() {
+        sqlx::query(
+            "UPDATE pipelines SET metadata = metadata - 'coordinatorRequest', updated_at = now()
+              WHERE id = $1::uuid",
+        )
+        .bind(pipeline_id)
+        .execute(db)
+        .await?;
+    }
+    Ok(updated)
 }
