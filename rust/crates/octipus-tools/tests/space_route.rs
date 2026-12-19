@@ -540,6 +540,47 @@ async fn scorer_commands_in_a_space_follow_the_space_branch() {
         editor.contains("refused: shell.execute is ASK for this user"),
         "{editor}"
     );
+    // KI #65: viewer, guest and revoked callers, read live per check.
+    let viewer = format!(
+        "{:?}",
+        host(caller(VIEWER, SESSION))
+            .command("true", None, deadline())
+            .await
+    );
+    let refusal = |r: &str, why: &str| {
+        assert!(
+            r.contains(&format!(
+                "refused: shell.execute is DENY for this user ({why})"
+            )) && r.contains("retryable: Some(false)"),
+            "{r}"
+        );
+    };
+    refusal(
+        &viewer,
+        "your role (viewer) cannot run the agent in this space",
+    );
+    sqlx::query("UPDATE workspace_members SET role = 'guest', scope = '{}'::jsonb WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+        .bind(SPACE)
+        .bind(COMMENTER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let guest = format!("{:?}", commenter.command("true", None, deadline()).await);
+    refusal(
+        &guest,
+        "your role (guest) can only read and comment in this space; shell.run is not allowed",
+    );
+    let editor_host = host(caller(EDITOR, SESSION));
+    sqlx::query(
+        "DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(SPACE)
+    .bind(EDITOR)
+    .execute(&db)
+    .await
+    .unwrap();
+    let revoked = format!("{:?}", editor_host.command("true", None, deadline()).await);
+    refusal(&revoked, "you are no longer a member of this space");
 }
 
 /// Node keeps a gained taint in its in-memory label when the row write

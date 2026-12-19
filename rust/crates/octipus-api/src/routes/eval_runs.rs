@@ -13,8 +13,13 @@
 pub mod cli;
 #[path = "eval_runs/decisions.rs"]
 mod decisions;
+#[path = "eval_runs/gate.rs"]
+mod gate;
 #[path = "eval_runs/suites.rs"]
 mod suites;
+#[cfg(test)]
+#[path = "eval_runs/tests_integration.rs"]
+mod tests_integration;
 #[cfg(test)]
 #[path = "eval_runs/tests_pg.rs"]
 mod tests_pg;

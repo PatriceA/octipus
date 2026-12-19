@@ -208,8 +208,26 @@ fn prefix(row: Option<&octipus_models::image_lane::ModelRow>, side: &str) -> Str
         .to_owned()
 }
 
+/// `filterRelevance`'s `decide(RELEVANCE_SITE, …)` for the turn's session.
+fn relevance(host: InstallHost, session: Option<String>) -> Arc<octipus_tools::RelevanceDecision> {
+    Arc::new(move |state: Value, questions: Value| {
+        let (host, session) = (host.clone(), session.clone());
+        Box::pin(async move {
+            let questions = questions.as_object().cloned()?;
+            host.decide(
+                crate::install_host::decision::RELEVANCE,
+                session.as_deref(),
+                state,
+                questions,
+            )
+            .await
+        })
+    })
+}
+
 /// The `knowledge` group with the install's embedder, indexer and repos.
 async fn knowledge(
+    state: &Arc<AppState>,
     db: PgPool,
     host: &InstallHost,
     turn: &Turn,
@@ -289,10 +307,15 @@ async fn knowledge(
                 .collect())
         })
     });
-    // ponytail: no relevance filter (`decide` is not native); a missing
-    // decision model leaves the hits unfiltered in Node too.
+    let relevance = relevance(
+        host.clone(),
+        Some(turn.session_id.clone()).filter(|s| !s.is_empty()),
+    );
+    let summarize =
+        crate::note_embed::summarizer(state, &turn.user_id, turn.workspace_id.as_deref()).await;
     Knowledge::new(db.clone(), docs, bound)
         .with_query_embedding(query)
+        .with_relevance(relevance)
         .with_indexer(FileIndexer {
             model: EmbeddingModel {
                 model_id: row.map_or_else(|| "unknown".to_owned(), |r| r.model_id),
@@ -300,7 +323,7 @@ async fn knowledge(
                 query_prefix,
             },
             embed: batch,
-            summarize: None,
+            summarize,
         })
         .with_repos(repos)
         .with_session_levels(Arc::new(SessionLevels::new(db, protection_on)))
@@ -359,9 +382,9 @@ async fn build_groups(
         Arc::new(search),
         Arc::new(imagegen),
         Arc::new(vision),
-        Arc::new(knowledge(db.clone(), &host, turn, &workspace, protection_on).await),
+        Arc::new(knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await),
         Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
-        Arc::new(crate::notes_tool::Notes::new(db.clone())),
+        Arc::new(crate::notes_tool::Notes::new(db.clone()).with_state(Arc::clone(state))),
         Arc::new(Profiles::new(db.clone())),
         Arc::new(Plan::new(db.clone())),
         Arc::new(Scheduling::new(db.clone())),
@@ -588,9 +611,12 @@ async fn hook_runtime(
     }
     let rt = state.plugins().await.map_err(|f| f.to_string())?;
     let known = rt.servers.servers();
+    // An enabled package whose entry is missing, or still the disabled one
+    // a sync in flight has not replaced, would let this call run unhooked.
+    // ponytail: a package that fails to load syncs on every dispatch.
     if names.iter().any(|n| {
         let id = octipus_plugins::registry::server_id(n);
-        !known.iter().any(|s| s.id == id)
+        !known.iter().any(|s| s.id == id && s.enabled && s.connected)
     }) {
         rt.servers
             .sync_with(&rt.svc)
@@ -1172,6 +1198,12 @@ impl Tools {
     /// The handlers' `ToolContext` of one call.
     fn context(&self, agent_id: String, selected: Option<Selected>) -> ToolContext {
         let t = &self.turn;
+        let egress_role_chain = self
+            .state
+            .upgrade()
+            .and_then(|s| crate::agent_host::live_manager(&s))
+            .map(|m| m.ancestor_roles(&agent_id))
+            .unwrap_or_default();
         ToolContext {
             agent_id,
             user_id: t.user_id.clone(),
@@ -1184,8 +1216,8 @@ impl Tools {
             funding: t.funding.clone(),
             model_name: t.model_name.clone(),
             // The spawn chain's roles (`egressRoleChain`): a root or REST
-            // worker has no ancestors.
-            egress_role_chain: Vec::new(),
+            // worker has no ancestors; a spawned worker judges under all.
+            egress_role_chain,
             remote_trigger: t.trigger == "remote",
             // A personal turn has no federated audience.
             audience_federated: false,

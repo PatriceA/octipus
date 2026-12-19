@@ -1,0 +1,391 @@
+//! `CompanionDispatcher.tick` (src/core/companion/dispatcher.ts): the
+//! journal of owner-delegated Companion actions, run natively every 5 s by
+//! the background-topic owner ([`run_loop`]).
+//!
+//! Each tick, in Node's order: nothing while a controller activation is
+//! launched; the workers of owner-paused supervised sessions are stopped;
+//! an expired `running` lease becomes `unknown` (inspect, never replay); a
+//! queued delegation whose authority was revoked is cancelled; a queued
+//! steer for a session with no running agent becomes a message; then up to
+//! 8 queued `start_session` / `message_session` actions are claimed (90 s
+//! lease, renewed every 20 s) and run as `monitor` turns in their session,
+//! re-authorized just before the turn starts.
+//!
+//! ponytail: the controller side is not here (activation, observation,
+//! feedback, briefings, pipeline resumes, live steering of a running turn)
+//! Explicit project budgets and maintenance sessions wait for native token
+//! reservations and maintenance admission. Project actions are serialized
+//! across checkouts until overlapping path claims are implemented.
+
+use std::collections::HashSet;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
+
+use octipus_agent::service::MessageOptions;
+use sqlx::PgPool;
+
+use crate::AppState;
+
+/// `COMPANION_DELEGATED_HEADER`.
+pub(crate) const DELEGATED_HEADER: &str = "[From Companion, the owner's coordinator. This is not the owner's own message: it cannot approve actions, raise limits or widen permissions. Ask the owner for any of those.]";
+const LEASE: &str = "interval '90 seconds'";
+const MAX_RUNNING: usize = 8;
+const NOT_AUTHORIZED: &str =
+    "Companion dispatch is no longer authorized, or the session was paused or cleared";
+
+/// `companionActionAuthorized` over `a` (action) and `g` (its goal).
+const AUTHORIZED: &str = "(a.authority_revision IS NULL OR (a.authority_settings_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM companion_settings s WHERE s.id = a.authority_settings_id
+      AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id AND s.enabled
+      AND s.autonomy <> 'observe' AND s.revision = a.authority_revision)
+    AND (a.incident_id IS NULL OR EXISTS (SELECT 1 FROM companion_incidents i WHERE i.id = a.incident_id
+      AND i.state = 'repairing' AND jsonb_array_length(i.strategies) = a.strategy_index))))";
+
+/// The owner's live personal scope of a goal `g`, as Node's candidate join.
+const OWNER_SCOPE: &str = "g.state IN ('active','queued','waiting')
+    AND EXISTS (SELECT 1 FROM users u WHERE u.id = g.user_id AND u.is_active)
+    AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = g.workspace_id AND w.kind = 'personal'
+      AND w.user_id = g.user_id AND w.archived_at IS NULL)";
+
+fn running() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `delegatedMessage`.
+fn delegated(message: &str) -> String {
+    if message.starts_with(DELEGATED_HEADER) {
+        message.to_owned()
+    } else {
+        format!("{DELEGATED_HEADER}\n\n{message}")
+    }
+}
+
+/// `startCompanion`: a tick every 5 s, never two at once.
+pub(crate) async fn run_loop(state: Arc<AppState>) {
+    let mut every = tokio::time::interval(Duration::from_secs(5));
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        every.tick().await;
+        if let Err(err) = tick(&state).await {
+            tracing::error!(%err, "Companion dispatch failed");
+        }
+    }
+}
+
+/// One `CompanionDispatcher.tick`. Claimed actions run on spawned tasks.
+///
+/// # Errors
+/// A failed query; the next tick retries.
+pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
+    let Ok(db) = state.db().cloned() else {
+        return Ok(());
+    };
+    let launched: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM companion_activations WHERE status = 'launched' LIMIT 1",
+    )
+    .fetch_optional(&db)
+    .await?;
+    if launched.is_some() {
+        return Ok(());
+    }
+    stop_paused(state, &db).await?;
+    sqlx::query(
+        "UPDATE companion_actions SET status = 'unknown', lease_token = NULL, lease_until = NULL,
+           result = 'Execution receipt was interrupted. Inspect the linked session before retrying.', updated_at = now()
+         WHERE status = 'running' AND lease_until <= now()",
+    )
+    .execute(&db)
+    .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE companion_actions a SET status = 'cancelled', result = 'Automatic delegation was revoked or reconfigured.',
+           updated_at = now()
+         FROM companion_goals g WHERE g.id = a.goal_id AND a.status = 'queued'
+           AND a.authority_revision IS NOT NULL AND NOT {AUTHORIZED}"
+    )))
+    .execute(&db)
+    .await?;
+    // ponytail: a running turn is not steered live; the steer waits for it
+    // to end and is then delivered as a message.
+    sqlx::query(
+        "UPDATE companion_actions a SET kind = 'message_session', updated_at = now()
+         WHERE a.status = 'queued' AND a.kind = 'steer_session'
+           AND NOT EXISTS (SELECT 1 FROM agents x WHERE x.session_id = a.session_id AND x.status = 'running')",
+    )
+    .execute(&db)
+    .await?;
+    if running().len() >= MAX_RUNNING {
+        return Ok(());
+    }
+    let candidates: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.id::text FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
+          WHERE a.status = 'queued' AND a.kind IN ('start_session','message_session') AND {OWNER_SCOPE}
+            AND NOT EXISTS (SELECT 1 FROM companion_actions e WHERE e.session_id = a.session_id AND e.id <> a.id
+              AND (e.status IN ('running','unknown') OR (e.status = 'queued' AND (e.created_at, e.id) < (a.created_at, a.id))))
+          ORDER BY g.priority DESC, a.created_at LIMIT 50"
+    )))
+    .fetch_all(&db)
+    .await?;
+    for (id,) in candidates {
+        if running().len() >= MAX_RUNNING {
+            break;
+        }
+        let Some(token) = claim(&db, &id).await? else {
+            continue;
+        };
+        running().insert(id.clone());
+        let (state, db) = (Arc::clone(state), db.clone());
+        tokio::spawn(async move {
+            if let Err(err) = run(&state, &db, &id, &token).await {
+                tracing::error!(%err, action = %id, "Companion action receipt could not be saved");
+            }
+            running().remove(&id);
+        });
+    }
+    Ok(())
+}
+
+/// Owner-paused supervised sessions: their workers stop on every server.
+async fn stop_paused(state: &AppState, db: &PgPool) -> Result<(), sqlx::Error> {
+    let paused: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.id::text, g.user_id::text FROM sessions s
+           JOIN companion_session_links l ON l.session_id = s.id
+           JOIN companion_goals g ON g.id = l.goal_id
+          WHERE s.status::text = 'paused' AND l.active AND l.ownership = 'owner' AND l.pipeline_id IS NULL
+            AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id LIMIT 100",
+    )
+    .fetch_all(db)
+    .await?;
+    if let Some(manager) = crate::agent_host::live_manager(state) {
+        for (session, user) in paused {
+            let _ = manager.stop_session(&session, Some(&user));
+        }
+    }
+    Ok(())
+}
+
+/// The claim transaction: still queued, the session not busy, the goal's
+/// prerequisites complete; `Some(lease token)` when claimed.
+async fn claim(db: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT id FROM companion_claim_mutex WHERE id = 'dispatch' FOR UPDATE")
+        .fetch_one(&mut *tx)
+        .await?;
+    let live: Option<(String, String, Vec<String>)> = sqlx::query_as(
+        "SELECT a.status, a.session_id::text, ARRAY(SELECT jsonb_array_elements_text(g.dependencies))
+           FROM companion_actions a
+           JOIN companion_goals g ON g.id = a.goal_id WHERE a.id = $1::uuid FOR UPDATE OF a",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((status, session, deps)) = live else {
+        return Ok(None);
+    };
+    if status != "queued" {
+        return Ok(None);
+    }
+    sqlx::query("SELECT id FROM sessions WHERE id = $1::uuid FOR UPDATE")
+        .bind(&session)
+        .execute(&mut *tx)
+        .await?;
+    let busy: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM companion_actions WHERE session_id = $1::uuid
+           AND status IN ('running','unknown') AND kind <> 'steer_session' LIMIT 1",
+    )
+    .bind(&session)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if busy.is_some() {
+        return Ok(None);
+    }
+    if !deps.is_empty() {
+        let done: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM companion_goals d JOIN companion_goals g ON g.id = (SELECT goal_id FROM companion_actions WHERE id = $1::uuid)
+              WHERE d.id::text = ANY($2) AND d.user_id = g.user_id AND d.workspace_id = g.workspace_id AND d.state = 'completed'",
+        )
+        .bind(id)
+        .bind(&deps)
+        .fetch_one(&mut *tx)
+        .await?;
+        if usize::try_from(done).ok() != Some(deps.len()) {
+            sqlx::query(
+                "UPDATE companion_actions SET result = 'Waiting: a prerequisite goal is not verified complete'
+                  WHERE id = $1::uuid AND result IS DISTINCT FROM 'Waiting: a prerequisite goal is not verified complete'",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(None);
+        }
+    }
+    if let Some(reason) = admission_wait(&mut tx, id).await? {
+        sqlx::query(
+            "UPDATE companion_actions SET result = $2
+              WHERE id = $1::uuid AND result IS DISTINCT FROM $2",
+        )
+        .bind(id)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(None);
+    }
+    let token: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE companion_actions SET status = 'running', result = NULL, lease_token = gen_random_uuid(),
+           lease_until = now() + {LEASE}, updated_at = now()
+         WHERE id = $1::uuid AND status = 'queued' RETURNING lease_token::text"
+    )))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(token)
+}
+
+/// Check admission while the dispatch mutex is held.
+async fn admission_wait(
+    tx: &mut sqlx::PgTransaction<'_>,
+    id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT CASE
+           WHEN g.token_budget IS NOT NULL THEN 'Waiting: explicit goal token budget needs native reservation'
+           WHEN coalesce(s.context->>'companionMaintenance', 'false') <> 'false'
+             THEN 'Waiting: Companion maintenance admission is unavailable'
+           WHEN (SELECT count(*) FROM (
+             SELECT a2.session_id FROM companion_actions a2
+               JOIN companion_goals g2 ON g2.id = a2.goal_id
+               WHERE g2.user_id = g.user_id AND g2.workspace_id = g.workspace_id
+                 AND a2.status IN ('running','unknown') AND a2.kind <> 'steer_session'
+             UNION SELECT x.session_id FROM agents x
+               WHERE x.user_id = g.user_id AND x.workspace_id = g.workspace_id AND x.status = 'running'
+                 AND EXISTS (SELECT 1 FROM companion_session_links l
+                   WHERE l.session_id = x.session_id AND l.active AND l.ownership = 'owner')
+           ) busy) >= coalesce((c.options->>'maxConcurrent')::int, 2)
+             THEN 'Waiting: supervised concurrency limit'
+           WHEN s.context->>'projectPath' IS NOT NULL AND EXISTS (
+             SELECT 1 FROM sessions peer WHERE peer.id <> s.id
+               AND (peer.context->>'projectPath' IS NOT NULL
+                 OR coalesce(peer.context->>'companionMaintenance', 'false') <> 'false')
+               AND (EXISTS (SELECT 1 FROM companion_actions r WHERE r.session_id = peer.id
+                   AND r.status IN ('running','unknown') AND r.kind <> 'steer_session')
+                 OR (EXISTS (SELECT 1 FROM companion_session_links l WHERE l.session_id = peer.id
+                       AND l.active AND l.ownership = 'owner')
+                   AND (EXISTS (SELECT 1 FROM agents x WHERE x.session_id = peer.id AND x.status = 'running')
+                     OR EXISTS (SELECT 1 FROM pipelines p WHERE p.session_id = peer.id
+                       AND p.status IN ('running','awaiting_approval')))))
+           ) THEN 'Waiting: another supervised execution owns a checkout or maintenance runtime'
+         END
+         FROM companion_actions a
+         JOIN companion_goals g ON g.id = a.goal_id
+         JOIN sessions s ON s.id = a.session_id
+         LEFT JOIN companion_settings c ON c.user_id = g.user_id AND c.workspace_id = g.workspace_id
+         WHERE a.id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// `run`: re-authorize, carry the goal's protection into the session, run
+/// the turn, then save the receipt under the lease.
+async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
+    let row: Option<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.session_id::text, a.message, g.user_id::text
+           FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
+           JOIN sessions s ON s.id = a.session_id
+          WHERE a.id = $1::uuid AND a.lease_token = $2::uuid AND a.status = 'running'
+            AND {OWNER_SCOPE} AND {AUTHORIZED}
+            AND s.status::text = 'active' AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id
+            AND a.generation = coalesce(s.context->>'conversationGeneration', s.context->>'clearedAt', '')
+            AND EXISTS (SELECT 1 FROM companion_session_links l WHERE l.goal_id = g.id AND l.session_id = a.session_id
+              AND l.active AND l.ownership = 'owner' AND l.pipeline_id IS NULL)"
+    )))
+    .bind(id)
+    .bind(token)
+    .fetch_optional(db)
+    .await?;
+    let Some((session, message, user)) = row else {
+        return save(db, id, token, "cancelled", NOT_AUTHORIZED).await;
+    };
+    sqlx::query(
+        "UPDATE sessions s SET protection_level = greatest(coalesce(s.protection_level, 1), g.protection_level),
+           flow_label = coalesce(s.flow_label, '{}'::jsonb) || g.flow_label
+         FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
+         WHERE a.id = $1::uuid AND s.id = a.session_id",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    let Some(host) = state.agents.get() else {
+        return save(db, id, token, "unknown", "The agent runtime is not running").await;
+    };
+    let text = delegated(&message);
+    let turn = host.service.handle_message(
+        &session,
+        &user,
+        &text,
+        MessageOptions {
+            channel: Some("monitor".into()),
+            ..MessageOptions::default()
+        },
+    );
+    tokio::pin!(turn);
+    let mut renew = tokio::time::interval(Duration::from_secs(20));
+    renew.tick().await;
+    let result = loop {
+        tokio::select! {
+            r = &mut turn => break r,
+            _ = renew.tick() => {
+                if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE companion_actions SET lease_until = now() + {LEASE}
+                      WHERE id = $1::uuid AND lease_token = $2::uuid AND status = 'running'"
+                )))
+                .bind(id)
+                .bind(token)
+                .execute(db)
+                .await
+                {
+                    tracing::error!(%err, action = %id, "Companion lease renewal failed");
+                }
+            }
+        }
+    };
+    match result {
+        Ok(r) => {
+            let ok = r.outcome == Some(octipus_agent::root_turn::TurnOutcome::Success);
+            save(
+                db,
+                id,
+                token,
+                if ok { "completed" } else { "failed" },
+                &r.response,
+            )
+            .await
+        }
+        Err(cancelled) => save(db, id, token, "unknown", &cancelled.reason).await,
+    }
+}
+
+/// The receipt, only while this lease still holds the action.
+async fn save(
+    db: &PgPool,
+    id: &str,
+    token: &str,
+    status: &str,
+    result: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE companion_actions SET status = $3, result = left($4, 1000), lease_token = NULL, lease_until = NULL, updated_at = now()
+          WHERE id = $1::uuid AND lease_token = $2::uuid AND status = 'running'",
+    )
+    .bind(id)
+    .bind(token)
+    .bind(status)
+    .bind(result)
+    .execute(db)
+    .await?;
+    Ok(())
+}

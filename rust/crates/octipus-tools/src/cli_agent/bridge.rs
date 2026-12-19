@@ -358,15 +358,21 @@ impl Call {
         }
     }
 
-    /// `approval.end`.
-    fn end(&self, reason: &str) {
+    /// `approval.end`: true for the one expiry that ends a waiting call
+    /// (checked and ended under one lock, so racing expiries count once).
+    fn end(&self, reason: &str) -> bool {
         {
             let mut state = lock(&self.state);
+            if !state.waiting || state.expired {
+                return false;
+            }
+            state.waiting = false;
             state.expired = true;
             Self::clear(&mut state);
         }
         self.bound();
         self.expire(coded(reason, "approval_timeout"));
+        true
     }
 }
 
@@ -1068,13 +1074,7 @@ impl CliToolBridge {
     #[must_use]
     pub fn end_approval_wait(&self, reason: &str) -> bool {
         let call = lock(&self.inner.approval_call).clone();
-        match call {
-            Some(call) if lock(&call.state).waiting => {
-                call.end(reason);
-                true
-            }
-            _ => false,
-        }
+        call.is_some_and(|call| call.end(reason))
     }
 
     /// Cuts every connection and stops listening; idempotent.

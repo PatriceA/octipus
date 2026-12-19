@@ -48,6 +48,85 @@ async fn bound() -> Result<(InstallHost, ModelRow), String> {
     Ok((host, row))
 }
 
+/// The state bound by [`bind`].
+pub(crate) fn bound_state() -> Option<Arc<AppState>> {
+    STATE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .upgrade()
+}
+
+/// `generateAbstracts`' model call: the `background` row (never a CLI
+/// agent) summarizing one chunk as install work billed to `user` in `ws`.
+/// `None`: nothing (usable) bound, abstracts stay off as in Node.
+pub(crate) async fn summarizer(
+    state: &Arc<AppState>,
+    user: &str,
+    ws: Option<&str>,
+) -> Option<Arc<octipus_tools::Summarize>> {
+    use octipus_agent::ChatModel;
+    use octipus_models::registry::{ModelRegistry, UsageCall};
+    use octipus_models::{Funding, Message, Request, UsageOptions};
+    let registry = Arc::new(ModelRegistry::new(state.db().ok()?.clone()));
+    let row = registry
+        .get_model_for_topic("background")
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| r.provider != "cli" && !r.model_id.is_empty())?;
+    let model = crate::agent_host::KeyedProvider::new(state, row.clone());
+    let (user, ws) = (user.to_owned(), ws.map(str::to_owned));
+    Some(Arc::new(move |text: String| {
+        let (model, row, registry, user, ws) = (
+            model.clone(),
+            row.clone(),
+            Arc::clone(&registry),
+            user.clone(),
+            ws.clone(),
+        );
+        Box::pin(async move {
+            let request = Request {
+                model: row.model_id.clone(),
+                messages: vec![
+                    Message::system(octipus_rag::ABSTRACT_SYSTEM_PROMPT.to_owned()),
+                    Message::user(text),
+                ],
+                user_id: Some(user.clone()).filter(|u| !u.is_empty()),
+                ..Request::default()
+            };
+            let done = model.complete(&request).await.map_err(|e| e.message)?;
+            if !user.is_empty() {
+                let u = &done.usage;
+                let logged = registry
+                    .log_usage_with_cost(
+                        &UsageCall {
+                            user_id: &user,
+                            model_name: &row.name,
+                            input_tokens: u.input_tokens,
+                            output_tokens: u.output_tokens,
+                            provider: Some(&row.provider),
+                            lookup_by_model_id: false,
+                        },
+                        UsageOptions {
+                            cached_input_tokens: u.cache_read_tokens,
+                            cache_creation_tokens: Some(u.cache_creation_tokens),
+                            usage_available: Some(u.available),
+                            workspace_id: ws,
+                            funding: Some(Funding::Install),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+                if let Err(err) = logged {
+                    tracing::error!(%err, "Usage persistence failed");
+                }
+            }
+            Ok(done.content.trim().to_owned())
+        })
+            as std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+    }))
+}
+
 /// `metadata.embedPrefixes.<side>` of the bound row.
 fn prefix(row: &ModelRow, side: &str) -> String {
     row.metadata
@@ -118,16 +197,10 @@ pub(crate) async fn file_indexer(
             }
         })
     });
-    // ponytail: same ceiling as `index_source` — no native summarizer, so a
-    // long chunk keeps no abstract. Wire the background completion here too.
-    let summarize: Option<Arc<octipus_tools::Summarize>> = abstracts.then(|| {
-        Arc::new(|_: String| {
-            Box::pin(async { Err::<String, String>("no native summarizer".into()) })
-                as std::pin::Pin<
-                    Box<dyn std::future::Future<Output = Result<String, String>> + Send>,
-                >
-        }) as Arc<octipus_tools::Summarize>
-    });
+    let summarize = match bound_state() {
+        Some(state) if abstracts => summarizer(&state, user, ws).await,
+        _ => None,
+    };
     Ok(octipus_tools::FileIndexer {
         model,
         embed: embedder,
@@ -232,13 +305,20 @@ pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Res
         .await
         .is_some_and(|r| r.provider != "cli")
     {
+        let summarize = match bound_state() {
+            Some(state) => summarizer(&state, user, ws).await,
+            None => None,
+        };
         let db = db.clone();
         tokio::spawn(async move {
-            // ponytail: a chunk under 200 characters is its own abstract; a
-            // longer one keeps none (no native summarization call yet). Wire
-            // the background-topic completion here when one exists.
-            octipus_rag::generate_abstracts(&db, &stored, |_| async {
-                Err::<String, String>("no native summarizer".into())
+            octipus_rag::generate_abstracts(&db, &stored, |text| {
+                let summarize = summarize.clone();
+                async move {
+                    match summarize {
+                        Some(f) => f(text).await,
+                        None => Err("no background model".to_owned()),
+                    }
+                }
             })
             .await;
         });

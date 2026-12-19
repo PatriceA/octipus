@@ -838,7 +838,12 @@ async fn dispatch_active(state: &AppState, kind: &str, d: &Dispatch) -> Result<b
     let user = super::inbound::find_user(db, kind, &d.message.user)
         .await
         .map_err(|error| error.to_string())?;
-    if user.as_deref() != Some(&d.member.id) {
+    if user.as_deref() != Some(&d.member.id)
+        || group_store::bridge_access(db, &d.group, &d.member.id)
+            .await
+            .map_err(|error| error.to_string())?
+            != group_store::Access::Ok
+    {
         return Ok(false);
     }
     sqlx::query_scalar(
@@ -924,14 +929,6 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
     use axum::extract::{Path, State};
 
     let db = state.db().map_err(|error| error.to_string())?;
-    // Their access is read again here (D5); the hint went out before dispatch.
-    let access = group_store::bridge_access(db, &d.group, &d.member.id)
-        .await
-        .map_err(|error| error.to_string())?;
-    if access != group_store::Access::Ok {
-        tracing::info!(group_id = %d.group.id, user = %d.member.id, "Bridged turn refused: no access to the space");
-        return Ok(None);
-    }
     let ws = d.group.workspace_id.clone().unwrap_or_default();
     let title = utf16_prefix(&d.text, 60).replace('\n', " ");
     let room =

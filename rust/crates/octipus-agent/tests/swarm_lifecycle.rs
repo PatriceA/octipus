@@ -1408,3 +1408,36 @@ async fn parent_cancel_interrupts_a_pending_durable_start() {
     assert_eq!(runs.load(Ordering::SeqCst), 0, "never ran");
     assert_eq!(root.budget().fan_out_used, 0);
 }
+
+/// KI #65: a spawned worker's egress is judged under every ancestor's role
+/// (`withEgressRoleChain`), root first; a root agent has none.
+#[test]
+fn spawned_workers_carry_their_ancestors_roles_root_first() {
+    use octipus_agent::agent_manager::{AgentManager, SpawnOptions};
+    let m = AgentManager::new(10);
+    let spawn = |role: &str, parent: Option<String>| {
+        m.spawn(SpawnOptions {
+            session_id: "s".into(),
+            user_id: "u".into(),
+            role: role.into(),
+            root: parent.is_none(),
+            parent_agent_id: parent,
+            ..SpawnOptions::default()
+        })
+        .unwrap()
+        .id()
+    };
+    let root = spawn("root", None);
+    let researcher = spawn("researcher", Some(root.clone()));
+    let worker = spawn("coder", Some(researcher.clone()));
+    let unnamed = spawn("", Some(worker.clone()));
+    let verifier = spawn("verifier", Some(unnamed.clone()));
+    assert!(m.ancestor_roles(&root).is_empty());
+    assert_eq!(m.ancestor_roles(&researcher), ["root"]);
+    assert_eq!(m.ancestor_roles(&worker), ["root", "researcher"]);
+    // A spawn without a role runs as `general`, and is judged as one.
+    assert_eq!(
+        m.ancestor_roles(&verifier),
+        ["root", "researcher", "coder", "general"]
+    );
+}

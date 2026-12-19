@@ -1055,27 +1055,35 @@ pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path
         Some(d) => Arc::clone(d.permissions()),
         None => octipus_agent::permissions::PermissionManager::new(db.clone()),
     };
-    if let Err(err) = permissions.release_orphaned_requests().await {
-        tracing::warn!(%err, "Could not release orphaned permission requests");
-    }
-    match octipus_agent::persistence::cleanup_stale_agents(&db).await {
-        Ok(0) => {}
-        Ok(n) => tracing::info!(
-            stale_count = n,
-            "Cleaned up stale agent records from previous run"
-        ),
-        Err(err) => tracing::error!(%err, "Stale agent cleanup failed"),
-    }
-    // Node: `.catch(() => 0)`.
-    let cutoff = chrono::Utc::now() - chrono::TimeDelta::days(1);
-    let deleted = octipus_agent::persistence::delete_events_older_than(&db, cutoff)
-        .await
-        .unwrap_or(0);
-    if deleted > 0 {
-        tracing::info!(
-            deleted_events = deleted,
-            "Cleaned up old agent events (>1 day)"
-        );
+    if let Some(manager) = crate::agent_host::live_manager(state) {
+        // `gateway.start()`'s reaper first pass and periodic loop, then the
+        // ledger resume, after the permission and stale-agent cleanup.
+        let settings_state = Arc::clone(state);
+        let (reaper, report) = octipus_agent::persistence::boot(
+            &db,
+            &manager,
+            Some(&permissions),
+            move || reaper_settings(Arc::clone(&settings_state)),
+            Duration::from_mins(2),
+        )
+        .await;
+        // ponytail: the periodic reaper lives as long as the process; hand
+        // its handle to `start`'s shutdown list if a clean stop needs it.
+        drop(reaper);
+        if report.stale_agents > 0 {
+            tracing::info!(
+                stale_count = report.stale_agents,
+                "Cleaned up stale agent records from previous run"
+            );
+        }
+        if report.deleted_events > 0 {
+            tracing::info!(
+                deleted_events = report.deleted_events,
+                "Cleaned up old agent events (>1 day)"
+            );
+        }
+    } else {
+        boot_cleanup_without_agents(&db, &permissions).await;
     }
     let detecting = Arc::clone(state);
     tokio::spawn(async move {
@@ -1123,8 +1131,59 @@ pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path
     }
 }
 
+/// The agent cleanup of [`boot`] when no agent host runs here (no swarm to
+/// reap): orphaned permission requests, stale agent rows, day-old events.
+async fn boot_cleanup_without_agents(
+    db: &PgPool,
+    permissions: &octipus_agent::permissions::PermissionManager,
+) {
+    if let Err(err) = permissions.release_orphaned_requests().await {
+        tracing::warn!(%err, "Could not release orphaned permission requests");
+    }
+    match octipus_agent::persistence::cleanup_stale_agents(db).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(
+            stale_count = n,
+            "Cleaned up stale agent records from previous run"
+        ),
+        Err(err) => tracing::error!(%err, "Stale agent cleanup failed"),
+    }
+    // Node: `.catch(() => 0)`.
+    let cutoff = chrono::Utc::now() - chrono::TimeDelta::days(1);
+    let deleted = octipus_agent::persistence::delete_events_older_than(db, cutoff)
+        .await
+        .unwrap_or(0);
+    if deleted > 0 {
+        tracing::info!(
+            deleted_events = deleted,
+            "Cleaned up old agent events (>1 day)"
+        );
+    }
+}
+
+/// The reaper's per-pass settings: `swarm.orphanReaperIntervalMs` (default
+/// 600 000) as the age threshold and `swarm.worktreeIsolation`.
+async fn reaper_settings(
+    state: Arc<AppState>,
+) -> (Duration, Option<octipus_agent::swarm::WorktreeSweep>) {
+    let service = match &state.native {
+        Some(native) => native.settings().current().await.map(|s| s.service.clone()),
+        None => None,
+    };
+    let get = |key: &str| service.as_ref().and_then(|m| m.get(key));
+    let ms = get("swarm.orphanReaperIntervalMs")
+        .and_then(Value::as_u64)
+        .unwrap_or(600_000);
+    let isolation = get("swarm.worktreeIsolation").and_then(Value::as_bool) == Some(true);
+    (
+        Duration::from_millis(ms),
+        Some(octipus_agent::swarm::WorktreeSweep::new(isolation)),
+    )
+}
+
 /// The periodic workers of the background-topic owner: index catch-up,
-/// learning maintenance and deferred pipeline wake-ups. Abort the handles at
+/// learning maintenance, deferred pipeline wake-ups and the Companion
+/// dispatcher (`startCompanion`). Abort the handles at
 /// shutdown.
 #[must_use]
 pub fn start(state: &Arc<AppState>) -> Vec<JoinHandle<()>> {
@@ -1135,5 +1194,6 @@ pub fn start(state: &Arc<AppState>) -> Vec<JoinHandle<()>> {
         tokio::spawn(index_backlog_loop(db)),
         tokio::spawn(learning_maintenance_loop(Arc::clone(state))),
         tokio::spawn(deferred_wakeups_loop(Arc::clone(state))),
+        tokio::spawn(crate::companion_dispatch::run_loop(Arc::clone(state))),
     ]
 }

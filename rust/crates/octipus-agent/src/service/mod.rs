@@ -908,10 +908,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
         };
         let channel = opts.channel.as_deref().unwrap_or("api");
-        let trigger = if opts.group_context.is_some() {
-            "room"
-        } else {
-            "user"
+        let trigger = match (opts.group_context.is_some(), channel) {
+            (true, _) => "room",
+            (false, "monitor") => "monitor",
+            (false, _) => "user",
         };
         let extras = TurnExtras {
             model_name: built.model_name.clone(),

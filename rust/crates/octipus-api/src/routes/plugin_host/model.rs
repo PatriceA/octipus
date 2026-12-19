@@ -38,7 +38,7 @@ const MODEL_CALLS_PER_MINUTE: f64 = 6.0;
 /// `TOKEN_BUDGET_DEFAULTS.pluginDaily`.
 const PLUGIN_DAILY_DEFAULT: f64 = 10_000_000.0;
 /// `CLI_MODEL_REFUSAL`.
-const CLI_MODEL_REFUSAL: &str = "The \"everyday\" lane runs on a CLI model, an agent with its own tools (shell, files) on the host. A plugin's model calls run there only when its manifest declares model.trustedInput and an admin approved model:cli-tools; otherwise bind an API or local model to the lane";
+pub(super) const CLI_MODEL_REFUSAL: &str = "The \"everyday\" lane runs on a CLI model, an agent with its own tools (shell, files) on the host. A plugin's model calls run there only when its manifest declares model.trustedInput and an admin approved model:cli-tools; otherwise bind an API or local model to the lane";
 
 /// `pluginTokensToday`: today's (UTC) tokens of the user's plugin model calls
 /// and plugin background runs, all packages together.
@@ -123,12 +123,22 @@ type BudgetRow = (
 /// channel's. A budget at its limit is paused (once per period) and its
 /// owner told; one past `warn_ratio` warns once per period.
 // ponytail: spend is summed fresh per call where Node reuses a 30 s cache.
-#[allow(clippy::too_many_lines)] // checkSpend: pause, warn and their notices
 pub(crate) async fn check_spend(
     db: &PgPool,
     user: &str,
     workspace: Option<&str>,
     session: Option<&str>,
+) -> Result<Option<String>, Failure> {
+    check_spend_for_role(db, user, workspace, session, None).await
+}
+
+#[allow(clippy::too_many_lines)] // checkSpend: pause, warn and their notices
+pub(crate) async fn check_spend_for_role(
+    db: &PgPool,
+    user: &str,
+    workspace: Option<&str>,
+    session: Option<&str>,
+    role: Option<&str>,
 ) -> Result<Option<String>, Failure> {
     if !crate::pipeline::workspace::is_uuid(user) {
         return Ok(None);
@@ -138,7 +148,8 @@ pub(crate) async fn check_spend(
     let rows: Vec<BudgetRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH b AS (SELECT b.*, {start} AS start_utc FROM spend_budgets b
             WHERE (b.user_id = $1::uuid AND (b.scope_kind = 'user'
-                    OR (b.scope_kind = 'workspace' AND $2::text IS NOT NULL AND b.scope_ref = lower($2))))
+                    OR (b.scope_kind = 'workspace' AND $2::text IS NOT NULL AND b.scope_ref = lower($2))
+                    OR (b.scope_kind = 'role' AND b.scope_ref = $4::text)))
                OR (b.scope_kind = 'group_channel' AND $3::text IS NOT NULL
                    AND b.scope_ref = (SELECT s.group_channel_id::text FROM sessions s WHERE s.id::text = $3)))
          SELECT b.id::text, b.scope_kind, b.scope_ref, b.period, b.limit_usd::text, b.warn_ratio::float8,
@@ -152,7 +163,7 @@ pub(crate) async fn check_spend(
          FROM b, LATERAL (
            SELECT COALESCE(SUM(c.total_cost), 0)::float8 AS total
            FROM cost_log c
-           LEFT JOIN agents a ON b.scope_kind = 'workspace' AND a.id = c.agent_id
+           LEFT JOIN agents a ON b.scope_kind IN ('workspace', 'role') AND a.id = c.agent_id
            LEFT JOIN sessions s ON b.scope_kind IN ('workspace', 'group_channel') AND s.id = c.session_id
            WHERE c.created_at >= b.start_utc AT TIME ZONE 'UTC'
              AND CASE b.scope_kind
@@ -160,6 +171,7 @@ pub(crate) async fn check_spend(
                  AND b.scope_ref ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
                ELSE c.user_id = b.user_id AND c.funding <> 'sponsor' AND CASE b.scope_kind
                  WHEN 'workspace' THEN COALESCE(a.workspace_id, s.workspace_id)::text = COALESCE(b.scope_ref, '')
+                 WHEN 'role' THEN a.role = b.scope_ref
                  ELSE true END
              END
          ) sp
@@ -168,6 +180,7 @@ pub(crate) async fn check_spend(
     .bind(user)
     .bind(workspace)
     .bind(session.filter(|s| crate::pipeline::workspace::is_uuid(s)))
+    .bind(role)
     .fetch_all(db)
     .await?;
     for (id, kind, scope_ref, period, limit, warn, paused, warned, spent, resets, owner, label) in

@@ -117,6 +117,52 @@ async fn audit_of(pool: &PgPool, op: &str) -> Value {
 }
 
 #[tokio::test]
+async fn install_image_host_admits_unspent_budgets_and_pauses_exhausted_ones() {
+    use octipus_models::image_lane::{LaneContext, LaneError, LaneHost};
+
+    let (pg, pool) = start_pg_as("install-image-budget").await;
+    seed(&pool).await;
+    let state = AppState::new(None, None)
+        .unwrap()
+        .with_native(Native::new(pool.clone(), Env::new()));
+    let host = crate::install_host::InstallHost::load(&state)
+        .await
+        .unwrap();
+    let ctx = LaneContext {
+        user_id: Some(USER.into()),
+        workspace_id: Some(WS.into()),
+        funding: Some("own".into()),
+        ..LaneContext::default()
+    };
+    sqlx::query(
+        "INSERT INTO spend_budgets (user_id, scope_kind, period, limit_usd)
+                 VALUES ($1::uuid, 'user', 'day', 1)",
+    )
+    .bind(USER)
+    .execute(&pool)
+    .await
+    .unwrap();
+    host.check_spend(&ctx).await.unwrap();
+
+    sqlx::query("INSERT INTO cost_log (user_id, model_name, input_tokens, output_tokens, total_cost, request_type, funding)
+                 VALUES ($1::uuid, 'image', 0, 0, 1.25, 'image_generation', 'own')")
+        .bind(USER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = host.check_spend(&ctx).await.unwrap_err();
+    assert!(matches!(error, LaneError::SpendExceeded(message)
+        if message.starts_with("Spend budget exceeded for user (per day): $1.25/$1.00")));
+    let paused: bool = sqlx::query_scalar("SELECT paused_at IS NOT NULL FROM spend_budgets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(paused);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, three families
 async fn web_connections_and_model_budget_against_postgres() {
     let (_pg, pool) = start_pg_as("plugin-host-rc").await;
@@ -464,6 +510,69 @@ async fn web_connections_and_model_budget_against_postgres() {
     assert_eq!(
         (&a["model"], &a["code"]),
         (&json!("remote"), &json!("protection_level"))
+    );
+
+    // ── KI #67: level 2 on a remote lane is never sent in the clear ──
+    // Node pseudonymizes it (C6c); without a native pseudonymizer the call
+    // fails closed before any provider request.
+    sqlx::query("DELETE FROM kv_store WHERE key = $1")
+        .bind(format!("{}host-demo:{USER}", super::READ_LEVEL_PREFIX))
+        .execute(&pool)
+        .await
+        .unwrap();
+    record_read_level(&pool, "host-demo", USER, 2)
+        .await
+        .unwrap();
+    // The lane points at a recording server: nothing may reach it.
+    let reached = Arc::new(Mutex::new(Vec::new()));
+    sqlx::query("UPDATE model_config SET endpoint = $1 WHERE name = 'remote'")
+        .bind(echo_server(Arc::clone(&reached)).await)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // A fresh token: the earlier one carries the level 3 it read.
+    let h4 = headers(key.key(), &scopes, None);
+    let (s, b) = call(
+        &app,
+        &h4,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"prompt": "hi"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "The host API request failed"})
+        )
+    );
+    let a = audit_of(&pool, "model.complete").await;
+    assert_eq!(a["status"], 500, "{a}");
+    assert!(
+        reached.lock().unwrap().is_empty(),
+        "nothing reached the provider"
+    );
+
+    // ── KI #67: a CLI lane without model:cli-tools approval is refused ──
+    sqlx::query("UPDATE model_config SET provider = 'cli' WHERE name = 'remote'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, b) = call(
+        &app,
+        &h4,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"prompt": "hi"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": super::model::CLI_MODEL_REFUSAL, "code": "cli_model"})
+        )
     );
 
     let _ = std::fs::remove_dir_all(&dir);

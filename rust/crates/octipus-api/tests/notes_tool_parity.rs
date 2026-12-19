@@ -247,18 +247,11 @@ fn ops() -> Vec<Value> {
 /// Calls Rust refuses on purpose although Node serves them: `(op, the
 /// answer's start)`. Nothing may be written.
 fn refused() -> Vec<(Value, &'static str)> {
-    let a = || ctx(U1, Some(WS1), false);
     let space = json!({ "userId": U1, "workspaceId": WS1, "role": "general", "root": false, "space": true });
-    vec![
-        (
-            op(space, "read_note", json!({ "id": N1 })),
-            "notes: read_note in a shared space",
-        ),
-        (
-            op(a(), "import_calendar_meetings", json!({})),
-            "notes: import_calendar_meetings is not served",
-        ),
-    ]
+    vec![(
+        op(space, "read_note", json!({ "id": N1 })),
+        "notes: read_note in a shared space",
+    )]
 }
 
 /// Profiles the meeting calls bind attendees to (one by an `email` fact,
@@ -455,9 +448,13 @@ fn node(url: &str, ops: &[Value]) -> Vec<Value> {
 
 async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
     // The front's state: `export_canvas` reads the graph route through it.
-    let state = AppState::new(None, None)
-        .unwrap()
-        .with_native(Native::new(db.clone(), Env::default()));
+    let state = AppState::new(None, None).unwrap().with_native(Native::new(
+        db.clone(),
+        Env::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    ));
     let group: Arc<dyn ToolGroup> = Arc::new(Notes::new(db.clone()).with_state(Arc::new(state)));
     let mut answers = Vec::new();
     for op in ops {
@@ -620,6 +617,16 @@ async fn rust_refuses_what_it_does_not_serve() {
         );
     }
     assert_eq!(rows(&db).await, before, "a refused call wrote");
+    // Served natively since KI #69: with no calendar connected it says so.
+    let import = op(
+        ctx(U1, Some(WS1), false),
+        "import_calendar_meetings",
+        json!({}),
+    );
+    assert_eq!(
+        rust(&db, &[import]).await[0]["result"],
+        json!({ "imported": [], "skipped": [], "message": "No calendar is connected for this user. Connect Google or Microsoft in Settings > Integrations first." })
+    );
     // `requires: ['embedding']`: without a model the semantic tools answer
     // the capability refusal before their arguments are read.
     let semantic = [
