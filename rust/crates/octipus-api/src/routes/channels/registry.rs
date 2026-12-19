@@ -18,12 +18,14 @@ use serde_json::{Value, json};
 /// `CHANNEL_MODULES` of src/channels/discovery.ts: the registration order.
 const DISCOVERY_ORDER: [&str; 6] = ["email", "slack", "teams", "telegram", "webchat", "whatsapp"];
 
-/// What an adapter sends (`ChannelResponse`, text only).
+/// What an adapter sends (`ChannelResponse`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Outbound {
     pub(crate) content: String,
     pub(crate) thread_id: Option<String>,
     pub(crate) reply_to: Option<String>,
+    /// Files sent with the text (images and speech a turn made).
+    pub(crate) attachments: Vec<super::media::Attachment>,
 }
 
 impl Outbound {
@@ -57,6 +59,11 @@ pub(crate) trait Channel: Send + Sync {
     }
     /// `sendTyping(channelId)`; failures are ignored, as in Node.
     async fn typing(&self, _channel_id: &str) {}
+    /// `downloadAttachment`: an inbound file's bytes (the adapter adds its
+    /// credentials where the platform needs them).
+    async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
+        super::media::download(url, None).await
+    }
     /// `disconnect()`.
     fn stop(&self) {}
 }

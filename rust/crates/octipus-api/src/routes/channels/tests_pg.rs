@@ -1167,6 +1167,7 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
                 user: USER.into(),
                 text: text.into(),
                 message_id: None,
+                attachments: Vec::new(),
             },
         )
     };

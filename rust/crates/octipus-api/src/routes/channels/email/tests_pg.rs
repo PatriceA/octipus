@@ -230,6 +230,7 @@ async fn inbound_queue_reply_drafts_and_isolation() {
                 content: "Done.".into(),
                 thread_id: None,
                 reply_to: Some(t.record_id.clone()),
+                attachments: Vec::new(),
             },
         )
         .await
@@ -325,6 +326,7 @@ async fn inbound_queue_reply_drafts_and_isolation() {
                 content: "Late".into(),
                 thread_id: None,
                 reply_to: None,
+                attachments: Vec::new(),
             },
         )
         .await

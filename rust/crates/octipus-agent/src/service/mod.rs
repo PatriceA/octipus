@@ -288,6 +288,8 @@ pub struct MessageResult {
     /// The concurrent-agent cap refused the spawn and nothing was stored.
     pub not_started: bool,
     pub spoken: bool,
+    /// The turn's run id: its media (`takeTurnMedia`) are filed under it.
+    pub run_id: Option<String>,
 }
 
 impl MessageResult {
@@ -306,6 +308,7 @@ impl MessageResult {
             limit: None,
             not_started: false,
             spoken: false,
+            run_id: None,
         }
     }
 
@@ -1160,6 +1163,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             limit: None,
             not_started: false,
             spoken: false,
+            run_id: extras.run_id.clone(),
         })
     }
 

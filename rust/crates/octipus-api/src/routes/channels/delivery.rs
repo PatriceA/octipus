@@ -376,6 +376,7 @@ async fn attempt(db: &PgPool, row: &Row) -> Result<Outcome, sqlx::Error> {
         content: row.content.clone(),
         thread_id: row.thread_id.clone(),
         reply_to: None,
+        attachments: Vec::new(),
     };
     match deliver(db, &row.user_id, &row.channel_type, &row.channel_id, &msg).await {
         Ok(_) => {

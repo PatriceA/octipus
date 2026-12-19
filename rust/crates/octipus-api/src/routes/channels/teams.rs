@@ -291,6 +291,7 @@ impl Teams {
                 content: text.into(),
                 thread_id: None,
                 reply_to: None,
+                attachments: Vec::new(),
             };
             match self.send(&conv, &out).await {
                 Ok(_) => return true,
@@ -651,6 +652,9 @@ impl Teams {
             user,
             text,
             message_id: s("/id").map(str::to_owned),
+            // ponytail: Teams files stay out of the turn (KI #68 covers
+            // Telegram, WhatsApp and Slack); add with the Teams media download.
+            attachments: Vec::new(),
         };
         tokio::spawn(inbound::route(Arc::clone(state), me, msg));
         Ok(())
@@ -1087,6 +1091,7 @@ mod tests {
             content: "done".into(),
             thread_id: Some("42".into()),
             reply_to: None,
+            attachments: Vec::new(),
         };
         assert_eq!(
             teams.send("19:ch@thread.tacv2", &out).await.unwrap(),
@@ -1150,6 +1155,7 @@ mod tests {
             content: "the answer".into(),
             thread_id: Some("42".into()),
             reply_to: None,
+            attachments: Vec::new(),
         };
         teams.send(chat, &reply).await.unwrap();
         assert!(super::super::group::messages("teams", chat, "42").is_empty());

@@ -92,6 +92,7 @@ async fn relay(db: &PgPool, room: &str, message: &str) -> Result<(), String> {
         content: text,
         thread_id: Some(thread),
         reply_to: None,
+        attachments: Vec::new(),
     };
     channel.send(&chat, &out).await.map(drop)
 }

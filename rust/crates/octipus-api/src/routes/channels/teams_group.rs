@@ -144,6 +144,9 @@ pub(super) fn to_inbound(a: &Value) -> Option<GroupInbound> {
                     .is_some_and(|u| u.as_str().is_some_and(|u| !u.is_empty()))
                     && x.get("contentType").and_then(Value::as_str) != Some("text/html")
             }),
+        // ponytail: Teams files stay out of the turn (KI #68 covers Telegram,
+        // WhatsApp and Slack); add them with the Teams media download.
+        attachments: Vec::new(),
     })
 }
 
@@ -182,6 +185,7 @@ impl Deps {
             content: text.into(),
             thread_id: thread.filter(|_| self.in_channel).map(str::to_owned),
             reply_to: None,
+            attachments: Vec::new(),
         };
         self.teams.send(chat, &out).await
     }

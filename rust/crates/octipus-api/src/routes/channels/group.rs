@@ -53,6 +53,8 @@ pub(crate) struct GroupInbound {
     pub(crate) replied_to_bot: bool,
     pub(crate) reply_to: Option<Post>,
     pub(crate) has_files: bool,
+    /// The files themselves, read when the message becomes a turn.
+    pub(crate) attachments: Vec<super::media::Attachment>,
 }
 
 /// `HintTarget`.
@@ -803,12 +805,16 @@ pub(crate) async fn run_turn(state: &Arc<AppState>, channel: &Arc<dyn Channel>, 
             tracing::warn!(%error, group_id = %d.group.id, "Could not read an approval reply");
         }
     }
-    let response = match public_reply(state, channel, &d).await {
+    let (response, attachments) = match public_reply(state, channel, &d).await {
         Ok(Some(reply)) => reply,
         Ok(None) => return,
         Err(err) => {
             tracing::error!(%err, kind = channel.kind(), group_id = %d.group.id, "Failed to process channel message");
-            "Sorry, I encountered an error processing your message. Please try again later.".into()
+            (
+                "Sorry, I encountered an error processing your message. Please try again later."
+                    .into(),
+                Vec::new(),
+            )
         }
     };
     if !dispatch_active(state, channel.kind(), &d)
@@ -821,6 +827,7 @@ pub(crate) async fn run_turn(state: &Arc<AppState>, channel: &Arc<dyn Channel>, 
         content: response.clone(),
         thread_id: Some(d.thread.clone()),
         reply_to: Some(d.message.message.clone()),
+        attachments,
     };
     match channel.send(&d.group.channel_id, &out).await {
         Ok(id) => record(
@@ -874,21 +881,27 @@ async fn dispatch_active(state: &AppState, kind: &str, d: &Dispatch) -> Result<b
     .map_err(|error| error.to_string())
 }
 
+/// The answer to a public turn, with the files the turn made.
 async fn public_reply(
     state: &Arc<AppState>,
     channel: &Arc<dyn Channel>,
     d: &Dispatch,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Vec<super::media::Attachment>)>, String> {
     use octipus_agent::root_turn::TurnOutcome;
 
     if !dispatch_active(state, channel.kind(), d).await? {
         return Ok(None);
     }
     if d.take.is_some() {
-        return Ok(Some("Open Octipus to take this on as a task.".into()));
+        return Ok(Some((
+            "Open Octipus to take this on as a task.".into(),
+            Vec::new(),
+        )));
     }
     if d.group.workspace_id.is_some() {
-        return bridged_reply(state, d).await;
+        return Ok(bridged_reply(state, d)
+            .await?
+            .map(|text| (text, Vec::new())));
     }
     let host = state
         .agents
@@ -898,6 +911,20 @@ async fn public_reply(
     let session = group_store::resolve_session(db, &d.member.id, &d.group, &d.thread, None, false)
         .await
         .map_err(|error| error.to_string())?;
+    let ctx = super::media::Ctx {
+        state,
+        channel,
+        user: &d.member.id,
+        chat: &d.group.channel_id,
+        session: &session,
+        reply_to: Some(&d.message.message),
+        thread: Some(&d.thread),
+    };
+    let Some(prepared) =
+        super::media::prepare(&ctx, d.text.clone(), d.message.attachments.clone()).await
+    else {
+        return Ok(None);
+    };
     let requester = utf16_prefix(&flatten_line(&d.user_name).replace('"', "'"), 200);
     let context = format!(
         "The message is from member \"{requester}\".\n\n{}",
@@ -908,9 +935,10 @@ async fn public_reply(
         .handle_message(
             &session,
             &d.member.id,
-            &d.text,
+            &prepared.text,
             octipus_agent::service::MessageOptions {
                 channel: Some(channel.kind().to_owned()),
+                attached_files: prepared.files,
                 group_context: Some(context),
                 ..Default::default()
             },
@@ -922,7 +950,11 @@ async fn public_reply(
         Some(TurnOutcome::Cancelled) => Ok(None),
         _ => {
             let reply = super::inbound::for_channel(&turn.response);
-            Ok((!reply.trim().is_empty()).then(|| without_mentions(&reply)))
+            if reply.trim().is_empty() {
+                return Ok(None);
+            }
+            let media = super::media::turn_media(turn.run_id.as_deref()).await;
+            Ok(Some((without_mentions(&reply), media)))
         }
     }
 }

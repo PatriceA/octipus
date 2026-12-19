@@ -84,6 +84,7 @@ pub(super) fn to_inbound(ev: &Value, bot: Option<&str>) -> Option<GroupInbound> 
             .get("files")
             .and_then(Value::as_array)
             .is_some_and(|f| !f.is_empty()),
+        attachments: super::files_of(ev),
     })
 }
 

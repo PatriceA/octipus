@@ -393,6 +393,7 @@ async fn post_without_details(
         ),
         thread_id: thread.map(str::to_owned),
         reply_to: None,
+        attachments: Vec::new(),
     };
     channel.send(chat, &msg).await?;
     Ok(true)
@@ -600,6 +601,7 @@ pub(crate) async fn try_resolve(state: &AppState, r: &Reply<'_>) -> Result<bool,
         content: content + &more,
         thread_id: entry.thread.clone(),
         reply_to: None,
+        attachments: Vec::new(),
     };
     confirm(&entry.channel_type, chat, &msg).await;
     Ok(true)

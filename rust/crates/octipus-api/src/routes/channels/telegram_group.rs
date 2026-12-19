@@ -203,6 +203,7 @@ pub(super) fn to_inbound(m: &Value, me_id: i64, me_name: Option<&str>) -> Option
             thread: None,
         }),
         has_files: has("photo") || has("document") || has("voice"),
+        attachments: Vec::new(),
     })
 }
 
@@ -273,6 +274,7 @@ impl GroupDeps for Deps {
             content: text.into(),
             thread_id: Some(thread_of(&self.msg)),
             reply_to: Some(at.message.clone()),
+            attachments: Vec::new(),
         };
         if let Err(err) = self.tg.send(&at.channel, &out).await {
             tracing::error!(%err, "Telegram group: hint failed");
@@ -283,6 +285,7 @@ impl GroupDeps for Deps {
             content: text.into(),
             thread_id: Some(thread.into()),
             reply_to: None,
+            attachments: Vec::new(),
         };
         if let Err(err) = self.tg.send(chat, &out).await {
             tracing::error!(%err, "Telegram group: posting failed");
@@ -366,7 +369,11 @@ impl GroupDeps for Deps {
             );
         }
     }
-    async fn dispatch(&self, d: Dispatch) {
+    async fn dispatch(&self, mut d: Dispatch) {
+        // The files are resolved only for a message that becomes a turn.
+        if d.message.has_files {
+            d.message.attachments = self.tg.attachments(&self.msg).await;
+        }
         let ch: Arc<dyn Channel> = self.tg.clone();
         group::run_turn(&self.state, &ch, d).await;
     }

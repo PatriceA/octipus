@@ -10,6 +10,9 @@ pub(crate) mod email;
 pub(crate) mod group;
 pub(crate) mod group_store;
 pub(crate) mod inbound;
+pub(crate) mod media;
+#[cfg(test)]
+mod media_tests_pg;
 pub(crate) mod registry;
 pub(crate) mod relay;
 pub(crate) mod slack;

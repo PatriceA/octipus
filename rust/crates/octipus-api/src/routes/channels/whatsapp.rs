@@ -5,8 +5,13 @@
 //! Deviation: with an app secret configured, a webhook without an
 //! `X-Hub-Signature-256` header is refused (403); Node processes it.
 //!
-//! Not ported (row f3d28736): media in and out (image, document, audio,
-//! video), so such messages carry only their caption.
+//! Media in: an image, document, audio or video message carries its media
+//! id, resolved through the Graph API to a download URL (fetched with the
+//! access token, see [`super::media`]). Media out: bytes are uploaded
+//! (`POST /{phone-number-id}/media`) and sent by id, a URL by link.
+//!
+//! Deviation: a spoken reply is uploaded as it is (no `toVoiceNote` OGG
+//! conversion).
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -22,6 +27,7 @@ use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
 
 use super::inbound::{self, Inbound};
+use super::media::{self, Attachment};
 use super::registry::{Channel, Outbound};
 use crate::AppState;
 
@@ -137,6 +143,115 @@ impl WhatsApp {
             .to_owned())
     }
 
+    /// `getMediaUrl`: a media id's download URL (`GET /{media-id}`).
+    async fn media_url(&self, id: &str) -> Option<String> {
+        let got = async {
+            let res = self
+                .http
+                .get(format!("{}/{id}", self.base))
+                .bearer_auth(&self.token)
+                .send()
+                .await
+                .map_err(|e| e.without_url().to_string())?;
+            if !res.status().is_success() {
+                return Err(format!("Graph API error {}", res.status().as_u16()));
+            }
+            let v: Value = res.json().await.map_err(|e| e.without_url().to_string())?;
+            Ok::<_, String>(v.get("url").and_then(Value::as_str).map(str::to_owned))
+        };
+        match got.await {
+            Ok(url) => url,
+            Err(error) => {
+                tracing::error!(error, media_id = id, "Failed to get WhatsApp media URL");
+                None
+            }
+        }
+    }
+
+    /// `uploadMedia`: bytes into `WhatsApp`'s media store, the id to send by.
+    async fn upload(&self, a: &Attachment) -> Result<String, String> {
+        let named = Attachment {
+            filename: Some(a.filename.clone().unwrap_or_else(|| "file".into())),
+            ..a.clone()
+        };
+        let (content_type, body) = media::multipart(
+            &[("messaging_product", "whatsapp"), ("type", &a.mime_type)],
+            ("file", &named),
+        );
+        let res = self
+            .http
+            .post(format!("{}/{}/media", self.base, self.phone_number_id))
+            .bearer_auth(&self.token)
+            .header("content-type", content_type)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        let status = res.status();
+        if !status.is_success() {
+            let text = res.text().await.unwrap_or_default();
+            return Err(format!(
+                "WhatsApp media upload failed: {} {text}",
+                status.as_u16()
+            ));
+        }
+        let v: Value = res.json().await.unwrap_or(Value::Null);
+        v.get("id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "WhatsApp media upload returned no id".into())
+    }
+
+    /// `sendMedia`.
+    async fn send_media(&self, to: &str, a: &Attachment) -> Result<(), String> {
+        let uploaded = match (&a.url, &a.data) {
+            (Some(_), _) => None,
+            (None, Some(_)) => Some(self.upload(a).await?),
+            (None, None) => return Ok(()),
+        };
+        let mut object = match (&uploaded, &a.url) {
+            (Some(id), _) => json!({ "id": id }),
+            (None, url) => json!({ "link": url }),
+        };
+        let kind = match a.kind {
+            "image" | "video" | "audio" => a.kind,
+            _ => "document",
+        };
+        match kind {
+            "image" if uploaded.is_none() => {
+                if let Some(name) = &a.filename {
+                    object["caption"] = json!(name);
+                }
+            }
+            "document" => {
+                if let Some(name) = &a.filename {
+                    object["filename"] = json!(name);
+                }
+            }
+            _ => {}
+        }
+        let payload = json!({
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": kind,
+            kind: object,
+        });
+        let res = self
+            .http
+            .post(format!("{}/{}/messages", self.base, self.phone_number_id))
+            .bearer_auth(&self.token)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        if res.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("WhatsApp API error: {}", res.status().as_u16()))
+        }
+    }
+
     async fn reply(&self, to: &str, body: &str) {
         if let Err(err) = self.send_text(to, body, None).await {
             tracing::warn!(%err, "WhatsApp reply failed");
@@ -179,10 +294,10 @@ impl WhatsApp {
             .and_then(|c| c.pointer("/profile/name"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let Some(content) = message_text(msg) else {
+        let Some((content, media)) = message_parts(msg) else {
             return;
         };
-        if content.is_empty() {
+        if content.is_empty() && media.is_none() {
             return;
         }
         let sent: f64 = msg
@@ -232,6 +347,17 @@ impl WhatsApp {
             self.reply(&from, inbound::HELLO).await;
             return;
         }
+        let mut attachments = Vec::new();
+        if let Some(m) = media {
+            attachments.push(Attachment {
+                kind: m.kind,
+                url: self.media_url(&m.id).await,
+                data: None,
+                mime_type: m.mime_type,
+                filename: m.filename,
+                voice: false,
+            });
+        }
         let me: Arc<dyn Channel> = self.clone();
         inbound::route(
             Arc::clone(&state),
@@ -241,21 +367,47 @@ impl WhatsApp {
                 user,
                 text: content,
                 message_id: s("/id"),
+                attachments,
             },
         )
         .await;
     }
 }
 
-/// The text of an incoming message (`handleIncomingMessage`); `None` for
-/// audio, video and reactions, which are dropped.
-fn message_text(msg: &Value) -> Option<String> {
+/// The media of an incoming message, before its URL is looked up.
+#[derive(Debug, PartialEq, Eq)]
+struct Media {
+    kind: &'static str,
+    id: String,
+    mime_type: String,
+    filename: Option<String>,
+}
+
+/// The text and media of an incoming message (`handleIncomingMessage`);
+/// `None` for a reaction, which is dropped.
+fn message_parts(msg: &Value) -> Option<(String, Option<Media>)> {
     let s = |p: &str| msg.pointer(p).and_then(Value::as_str).map(str::to_owned);
+    let media = |kind: &'static str, key: &str, mime: &str| {
+        s(&format!("/{key}/id")).map(|id| Media {
+            kind,
+            id,
+            mime_type: s(&format!("/{key}/mime_type")).unwrap_or_else(|| mime.into()),
+            filename: s(&format!("/{key}/filename")),
+        })
+    };
     Some(match s("/type").as_deref() {
-        Some("text") => s("/text/body").unwrap_or_default(),
-        Some("image") => s("/image/caption").unwrap_or_default(),
-        Some("document") => s("/document/caption").unwrap_or_default(),
-        Some("audio" | "video" | "reaction") => return None,
+        Some("text") => (s("/text/body").unwrap_or_default(), None),
+        Some("image") => (
+            s("/image/caption").unwrap_or_default(),
+            media("image", "image", "image/jpeg"),
+        ),
+        Some("document") => (
+            s("/document/caption").unwrap_or_default(),
+            media("file", "document", "application/octet-stream"),
+        ),
+        Some("audio") => (String::new(), media("audio", "audio", "audio/ogg")),
+        Some("video") => (String::new(), media("video", "video", "video/mp4")),
+        Some("reaction") => return None,
         Some("location") => {
             let n = |p: &str| {
                 msg.pointer(p)
@@ -269,11 +421,14 @@ fn message_text(msg: &Value) -> Option<String> {
             if let Some(place) = s("/location/name").filter(|p| !p.is_empty()) {
                 let _ = write!(c, " ({place})");
             }
-            c
+            (c, None)
         }
-        other => format!(
-            "[Unsupported message type: {}]",
-            other.unwrap_or("undefined")
+        other => (
+            format!(
+                "[Unsupported message type: {}]",
+                other.unwrap_or("undefined")
+            ),
+            None,
         ),
     })
 }
@@ -318,7 +473,18 @@ impl Channel for WhatsApp {
         text(200, "OK")
     }
 
+    async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
+        media::download(url, Some(&self.token)).await
+    }
+
     async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
+        // Files first. One that cannot be sent (a format WhatsApp refuses, a
+        // failed upload) never loses the reply: logged, the text goes out.
+        for a in &msg.attachments {
+            if let Err(err) = self.send_media(channel_id, a).await {
+                tracing::warn!(%err, kind = a.kind, filename = ?a.filename, "WhatsApp attachment could not be sent");
+            }
+        }
         if msg.content.is_empty() {
             return Ok(String::new());
         }
@@ -336,26 +502,133 @@ impl Channel for WhatsApp {
 mod tests {
     use super::*;
 
-    /// KI #68: media is not fetched natively (row f3d28736); an image or
-    /// document arrives as its caption only, audio and video are dropped,
-    /// never forwarded as an empty turn.
+    /// KI #68: an image, document, audio or video message carries its media
+    /// id (and the image's or document's caption); only a reaction is dropped.
     #[test]
-    fn media_messages_carry_their_caption_only() {
-        let msg = |v: Value| message_text(&v);
+    fn media_messages_carry_their_media_and_caption() {
+        let msg = |v: Value| message_parts(&v);
+        let (text, media) =
+            msg(json!({"type": "image", "image": {"id": "m1", "caption": "receipt"}})).unwrap();
+        assert_eq!(text, "receipt");
         assert_eq!(
-            msg(json!({"type": "image", "image": {"id": "m1", "caption": "receipt"}})),
-            Some("receipt".into())
+            media,
+            Some(Media {
+                kind: "image",
+                id: "m1".into(),
+                mime_type: "image/jpeg".into(),
+                filename: None
+            })
+        );
+        let (text, media) = msg(json!({"type": "document", "document": {"id": "m2", "caption": "contract", "mime_type": "application/pdf", "filename": "c.pdf"}})).unwrap();
+        assert_eq!(text, "contract");
+        let media = media.unwrap();
+        assert_eq!(
+            (media.kind, media.filename.as_deref()),
+            ("file", Some("c.pdf"))
+        );
+        let (text, media) = msg(json!({"type": "audio", "audio": {"id": "m4"}})).unwrap();
+        assert_eq!(
+            (text.as_str(), media.unwrap().mime_type.as_str()),
+            ("", "audio/ogg")
         );
         assert_eq!(
-            msg(json!({"type": "document", "document": {"id": "m2", "caption": "contract"}})),
-            Some("contract".into())
+            msg(json!({"type": "video", "video": {"id": "m5"}}))
+                .unwrap()
+                .1
+                .unwrap()
+                .kind,
+            "video"
         );
-        assert_eq!(
-            msg(json!({"type": "image", "image": {"id": "m3"}})),
-            Some(String::new())
+        assert_eq!(msg(json!({"type": "reaction"})), None);
+    }
+
+    /// KI #68 media in and out against a fake Graph API: the media id
+    /// resolves to a URL fetched with the access token; a reply's bytes are
+    /// uploaded and sent by id before the text.
+    #[tokio::test]
+    async fn graph_media_is_downloaded_with_the_token_and_replies_upload_their_files() {
+        use axum::extract::{Path, State};
+        use axum::http::HeaderMap;
+        use axum::routing::{get, post};
+        use std::sync::Mutex;
+
+        type Seen = Arc<Mutex<Vec<(String, String)>>>;
+        let seen: Seen = Arc::default();
+        let authed = |h: &HeaderMap| {
+            h.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer t")
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let me = base.clone();
+        let app = axum::Router::new()
+            .route(
+                "/dl/{id}",
+                get(move |h: HeaderMap, Path(id): Path<String>| async move {
+                    if authed(&h) {
+                        (StatusCode::OK, format!("bytes-of-{id}")).into_response()
+                    } else {
+                        StatusCode::UNAUTHORIZED.into_response()
+                    }
+                }),
+            )
+            .route(
+                "/{id}",
+                get(move |h: HeaderMap, Path(id): Path<String>| async move {
+                    assert!(authed(&h));
+                    axum::Json(json!({ "url": format!("{me}/dl/{id}") }))
+                }),
+            )
+            .route(
+                "/p/{what}",
+                post(
+                    |State(seen): State<Seen>, Path(what): Path<String>, body: Bytes| async move {
+                        seen.lock()
+                            .unwrap()
+                            .push((what.clone(), String::from_utf8_lossy(&body).into_owned()));
+                        if what == "media" {
+                            axum::Json(json!({ "id": "up1" }))
+                        } else {
+                            axum::Json(json!({ "messages": [{ "id": "wamid.1" }] }))
+                        }
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&seen));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut w = wa(None);
+        w.base = base.clone();
+
+        let url = w.media_url("m9").await.unwrap();
+        assert_eq!(url, format!("{base}/dl/m9"));
+        assert_eq!(w.fetch_media(&url).await.unwrap(), b"bytes-of-m9");
+        assert!(super::media::download(&url, None).await.is_err());
+
+        let out = Outbound {
+            content: "Here it is".into(),
+            attachments: vec![Attachment {
+                kind: "image",
+                data: Some(b"PNGDATA".to_vec()),
+                mime_type: "image/png".into(),
+                filename: Some("chart.png".into()),
+                ..Attachment::default()
+            }],
+            ..Outbound::default()
+        };
+        assert_eq!(w.send("4915", &out).await.unwrap(), "wamid.1");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert_eq!(seen[0].0, "media");
+        assert!(
+            seen[0].1.contains("filename=\"chart.png\"") && seen[0].1.contains("PNGDATA"),
+            "{}",
+            seen[0].1
         );
-        assert_eq!(msg(json!({"type": "audio", "audio": {"id": "m4"}})), None);
-        assert_eq!(msg(json!({"type": "video", "video": {"id": "m5"}})), None);
+        let image: Value = serde_json::from_str(&seen[1].1).unwrap();
+        assert_eq!(image["type"], "image");
+        assert_eq!(image["image"], json!({ "id": "up1" }));
+        let text: Value = serde_json::from_str(&seen[2].1).unwrap();
+        assert_eq!(text["text"]["body"], "Here it is");
+        server.abort();
     }
 
     fn wa(secret: Option<&str>) -> WhatsApp {

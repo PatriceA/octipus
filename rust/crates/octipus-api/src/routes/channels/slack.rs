@@ -1,8 +1,11 @@
 //! The Slack adapter (src/channels/slack/index.ts): Socket Mode for direct
 //! messages, channel (group) messages and reactions ([`group`]) and the
 //! `/link` command, `chat.postMessage` (one `mrkdwn` section) for sends.
+//! Shared files arrive by `url_private` (fetched with the bot token, see
+//! [`super::media`]); a reply's bytes are uploaded into the same thread
+//! (`files.getUploadURLExternal` + `files.completeUploadExternal`).
 //!
-//! Not ported (row f3d28736): files in and out, and `sendPrivate`.
+//! Not ported: `sendPrivate`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +22,7 @@ use tokio_tungstenite::tungstenite::Message as Ws;
 
 use super::group as rules;
 use super::inbound::{self, Inbound};
+use super::media::{self, Attachment};
 use super::registry::{Channel, Outbound};
 use crate::AppState;
 
@@ -50,6 +54,30 @@ fn is_direct(ev: &Value) -> bool {
     ev.get("channel_type")
         .and_then(Value::as_str)
         .is_none_or(|t| t == "im")
+}
+
+/// The files of a message event (`message.files`), by `url_private`.
+fn files_of(ev: &Value) -> Vec<Attachment> {
+    ev.get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let url = f.get("url_private").and_then(Value::as_str)?;
+            let mime = f
+                .get("mimetype")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some(Attachment {
+                kind: media::kind_of(mime),
+                url: Some(url.to_owned()),
+                data: None,
+                mime_type: mime.to_owned(),
+                filename: f.get("name").and_then(Value::as_str).map(str::to_owned),
+                voice: false,
+            })
+        })
+        .collect()
 }
 
 /// `<@U123>` mentions removed, then trimmed.
@@ -157,6 +185,78 @@ impl Slack {
         }
     }
 
+    /// A Web API call with a form body (the upload methods take no JSON).
+    async fn form_api(&self, method: &str, form: &[(&str, &str)]) -> Result<Value, String> {
+        let v: Value = self
+            .http
+            .post(format!("{}/{method}", self.base))
+            .bearer_auth(&self.bot_token)
+            .form(form)
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?
+            .json()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        if v.get("ok") == Some(&Value::Bool(true)) {
+            Ok(v)
+        } else {
+            Err(format!(
+                "An API error occurred: {}",
+                v.get("error").and_then(Value::as_str).unwrap_or("unknown")
+            ))
+        }
+    }
+
+    /// `files.uploadV2`: the bytes into `channel` (and `thread`).
+    async fn upload(
+        &self,
+        channel: &str,
+        thread: Option<&str>,
+        a: &Attachment,
+    ) -> Result<(), String> {
+        let data = a.data.as_deref().unwrap_or_default();
+        let name = a.filename.clone().unwrap_or_else(|| {
+            match a.kind {
+                "image" => "image.png",
+                "audio" => "audio.mp3",
+                _ => "file",
+            }
+            .into()
+        });
+        let length = data.len().to_string();
+        let slot = self
+            .form_api(
+                "files.getUploadURLExternal",
+                &[("filename", &name), ("length", &length)],
+            )
+            .await?;
+        let (Some(url), Some(id)) = (
+            slot.get("upload_url").and_then(Value::as_str),
+            slot.get("file_id").and_then(Value::as_str),
+        ) else {
+            return Err("Slack gave no upload URL".into());
+        };
+        let put = self
+            .http
+            .post(url)
+            .body(data.to_vec())
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        if !put.status().is_success() {
+            return Err(format!("Slack upload failed ({})", put.status().as_u16()));
+        }
+        let files = json!([{ "id": id, "title": name }]).to_string();
+        let mut form = vec![("files", files.as_str()), ("channel_id", channel)];
+        if let Some(t) = thread {
+            form.push(("thread_ts", t));
+        }
+        self.form_api("files.completeUploadExternal", &form)
+            .await
+            .map(drop)
+    }
+
     async fn user_name(&self, user: &str) -> String {
         if let Some(name) = self.cached_name(user) {
             return name;
@@ -208,6 +308,7 @@ impl Slack {
             content: text.into(),
             thread_id: thread.map(str::to_owned),
             reply_to: None,
+            attachments: Vec::new(),
         };
         if let Err(err) = self.send(channel, &msg).await {
             tracing::warn!(%err, "Slack reply failed");
@@ -258,7 +359,8 @@ impl Slack {
             self.say(&channel, WELCOME, thread.as_deref()).await;
             return;
         };
-        if text.is_empty() {
+        let attachments = files_of(&ev);
+        if text.is_empty() && attachments.is_empty() {
             return;
         }
         let me: Arc<dyn Channel> = self.clone();
@@ -270,6 +372,7 @@ impl Slack {
                 user: linked,
                 text,
                 message_id: s("ts"),
+                attachments,
             },
         )
         .await;
@@ -398,11 +501,25 @@ impl Channel for Slack {
         self.stopped.store(true, Ordering::Release);
     }
 
+    async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
+        media::download(url, Some(&self.bot_token)).await
+    }
+
     async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
         let mut body = json!({ "channel": channel_id, "text": msg.content });
+        let mut blocks = Vec::new();
         if !msg.content.is_empty() {
-            body["blocks"] =
-                json!([{ "type": "section", "text": { "type": "mrkdwn", "text": msg.content } }]);
+            blocks.push(
+                json!({ "type": "section", "text": { "type": "mrkdwn", "text": msg.content } }),
+            );
+        }
+        for a in msg.attachments.iter().filter(|a| a.kind == "image") {
+            if let Some(url) = &a.url {
+                blocks.push(json!({ "type": "image", "image_url": url, "alt_text": a.filename.as_deref().unwrap_or("Image") }));
+            }
+        }
+        if !blocks.is_empty() {
+            body["blocks"] = Value::Array(blocks);
         }
         if let Some(t) = msg.thread_id.as_deref().filter(|t| !t.is_empty()) {
             body["thread_ts"] = json!(t);
@@ -413,6 +530,29 @@ impl Channel for Slack {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        // Bytes (a generated image, a file) go into the same thread; a failed
+        // upload says so there instead of losing the file silently.
+        let thread = msg
+            .thread_id
+            .clone()
+            .or_else(|| (!ts.is_empty()).then(|| ts.clone()));
+        for a in msg
+            .attachments
+            .iter()
+            .filter(|a| a.data.is_some() && a.url.is_none())
+        {
+            if let Err(err) = self.upload(channel_id, thread.as_deref(), a).await {
+                tracing::warn!(%err, channel_id, "Slack file upload failed");
+                let mut note = json!({ "channel": channel_id, "text": format!(
+                    "({} could not be uploaded here: add the files:write scope to the Slack app, or open it in the Octipus web app.)",
+                    a.filename.as_deref().unwrap_or("A file")
+                ) });
+                if let Some(t) = &thread {
+                    note["thread_ts"] = json!(t);
+                }
+                let _ = self.api(&self.bot_token, "chat.postMessage", &note).await;
+            }
+        }
         // The bot's own posts in a listening channel: a question it answered
         // is not "unanswered" (the listen probe reads the group buffer).
         let listening = self
@@ -484,6 +624,7 @@ mod tests {
             content: "done".into(),
             thread_id: Some("100.0001".into()),
             reply_to: None,
+            attachments: Vec::new(),
         };
         assert_eq!(slack.send("C1", &reply).await.unwrap(), "200.0002");
         slack.send("C1", &Outbound::text("top")).await.unwrap();
@@ -494,6 +635,113 @@ mod tests {
         assert_eq!(seen[0].1["thread_ts"], "100.0001");
         assert_eq!(seen[0].1["text"], "done");
         assert!(seen[1].1.get("thread_ts").is_none(), "{}", seen[1].1);
+    }
+
+    /// KI #68 media in and out against a fake Slack Web API: a shared file
+    /// is fetched from `url_private` with the bot token (refused without
+    /// it); a reply's bytes are uploaded into the reply's thread through
+    /// `files.getUploadURLExternal` + `files.completeUploadExternal`.
+    #[tokio::test]
+    async fn shared_files_download_with_the_bot_token_and_replies_upload_into_the_thread() {
+        use axum::extract::Path;
+        use axum::http::HeaderMap;
+        use axum::routing::{get, post};
+
+        let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let rec = Arc::clone(&seen);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = format!("http://{}", listener.local_addr().unwrap());
+        let upload_url = format!("{root}/upload/F1");
+        let app = axum::Router::new()
+            .route(
+                "/files/{name}",
+                get(|h: HeaderMap, Path(name): Path<String>| async move {
+                    if h.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer xoxb-t")
+                    {
+                        (StatusCode::OK, format!("file {name}")).into_response()
+                    } else {
+                        StatusCode::FORBIDDEN.into_response()
+                    }
+                }),
+            )
+            .route(
+                "/{area}/{method}",
+                post(
+                    move |Path((area, method)): Path<(String, String)>, body: Bytes| {
+                        let rec = Arc::clone(&rec);
+                        let upload_url = upload_url.clone();
+                        async move {
+                            rec.lock().unwrap().push((
+                                format!("{area}/{method}"),
+                                String::from_utf8_lossy(&body).into_owned(),
+                            ));
+                            axum::Json(match method.as_str() {
+                                "files.getUploadURLExternal" => {
+                                    json!({ "ok": true, "upload_url": upload_url, "file_id": "F1" })
+                                }
+                                _ => json!({ "ok": true, "ts": "500.0005" }),
+                            })
+                        }
+                    },
+                ),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let slack = Slack::new(
+            "xoxb-t".into(),
+            "xapp-t".into(),
+            Some(format!("{root}/api")),
+            Weak::new(),
+        );
+
+        let ev = json!({ "files": [
+            { "url_private": format!("{root}/files/scan.pdf"), "mimetype": "application/pdf", "name": "scan.pdf" },
+            { "mimetype": "image/png" },
+        ] });
+        let files = files_of(&ev);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            (files[0].kind, files[0].filename.as_deref()),
+            ("file", Some("scan.pdf"))
+        );
+        let url = files[0].url.clone().unwrap();
+        assert_eq!(slack.fetch_media(&url).await.unwrap(), b"file scan.pdf");
+        assert!(media::download(&url, None).await.is_err());
+
+        let reply = Outbound {
+            content: "Here".into(),
+            attachments: vec![Attachment {
+                kind: "image",
+                data: Some(b"PNGDATA".to_vec()),
+                mime_type: "image/png".into(),
+                filename: Some("chart.png".into()),
+                ..Attachment::default()
+            }],
+            ..Outbound::default()
+        };
+        assert_eq!(slack.send("D1", &reply).await.unwrap(), "500.0005");
+        server.abort();
+        let seen = seen.lock().unwrap();
+        let calls: Vec<&str> = seen.iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(
+            calls,
+            [
+                "api/chat.postMessage",
+                "api/files.getUploadURLExternal",
+                "upload/F1",
+                "api/files.completeUploadExternal"
+            ]
+        );
+        assert!(
+            seen[1].1.contains("filename=chart.png") && seen[1].1.contains("length=7"),
+            "{}",
+            seen[1].1
+        );
+        assert_eq!(seen[2].1, "PNGDATA");
+        assert!(
+            seen[3].1.contains("channel_id=D1") && seen[3].1.contains("thread_ts=500.0005"),
+            "{}",
+            seen[3].1
+        );
     }
 
     /// KI #68 listen delivery: in a listening channel the bot's own post is
@@ -513,6 +761,7 @@ mod tests {
             content: "the answer".into(),
             thread_id: Some(thread.into()),
             reply_to: None,
+            attachments: Vec::new(),
         };
         slack.send("C-MENTION-68", &reply("1.1")).await.unwrap();
         assert!(rules::messages("slack", "C-MENTION-68", "1.1").is_empty());
