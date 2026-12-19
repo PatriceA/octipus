@@ -5354,6 +5354,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut created: Option<String> = None;
         if let Some(state) = resumed {
             *s = state;
+            // #42: a lane blocked by its set-up repeats it on resume.
+            if lane_of(db, &item.id).await?["setup"]["state"] == "failed"
+                && let Err(why) =
+                    lane_setup(db, &ctx.run.id, &ctx.git.repo, &item.id, &path).await?
+            {
+                return Ok(LaneEnd::Blocked(why));
+            }
         } else {
             s.current_item_id = Some(item.id.clone());
             s.cursor.clone_from(&ctx.first_body);
@@ -5373,6 +5380,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 return Ok(LaneEnd::Failed(format!("No lane worktree: {e}")));
             }
             created = Some(base);
+            // #42: the declared set-up before the fresh lane's first stage.
+            if let Err(why) = lane_setup(db, &ctx.run.id, &ctx.git.repo, &item.id, &path).await? {
+                return Ok(LaneEnd::Blocked(why));
+            }
         }
         let cwd = path.to_string_lossy().into_owned();
         let saved = lane_of(db, &item.id).await?;
@@ -6247,6 +6258,33 @@ async fn spent_tokens(db: &PgPool, id: &str) -> Result<i64> {
 /// Merge `patch` into `plan_items.lane` (Node's `LaneState`) in one
 /// statement, stamping `updatedAt`. A `null` value removes the key, as an
 /// `undefined` field does in Node's spread-and-save.
+/// #42: `metadata.laneSetup` in the fresh worktree `path`; `Err` is the
+/// lane's block with its repair hint. The outcome is in the lane log.
+async fn lane_setup(
+    db: &PgPool,
+    pipeline: &str,
+    repo: &std::path::Path,
+    item: &str,
+    path: &std::path::Path,
+) -> Result<std::result::Result<(), String>> {
+    let setup = get_pipeline(db, pipeline)
+        .await?
+        .map(|p| p.metadata["laneSetup"].clone())
+        .unwrap_or_default();
+    if !setup.is_object() {
+        return Ok(Ok(()));
+    }
+    let (repo, wt) = (repo.to_path_buf(), path.to_path_buf());
+    let env = crate::lane_teardown::lane_env(item, &path.to_string_lossy());
+    let outcome = blocking(move || crate::lane_setup::run(&setup, &repo, &wt, &env)).await?;
+    let record = match &outcome {
+        Ok(()) => json!({ "setup": { "state": "done", "time": now_iso() } }),
+        Err(why) => json!({ "setup": { "state": "failed", "error": why, "time": now_iso() } }),
+    };
+    save_lane(db, item, record).await?;
+    Ok(outcome)
+}
+
 /// #44: tear down what a lane stage (`at` = `stage`) or the lane (`lane`)
 /// left running, and record what was removed in the lane log. Best effort.
 async fn lane_teardown(db: &PgPool, item: &str, worktree: &str, at: &str) {

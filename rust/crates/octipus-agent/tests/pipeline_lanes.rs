@@ -707,6 +707,22 @@ impl PipelineEffects for Fx {
     async fn run_stage(&self, run: StageRun) -> StageResult {
         // `meta.leftovers` (#44): Implement leaves a process in its worktree
         // and a container labelled with its lane behind.
+        // `meta.needsDeps` (#42): Implement runs the dependency-consuming
+        // command in its worktree, as a test command would.
+        if self.meta["needsDeps"] == true
+            && run.name == "Implement"
+            && let (Some(cwd), Some((_, title))) = (&run.cwd, &run.item)
+        {
+            let ok = Command::new("sh")
+                .args(["-c", "cat deps/lib.txt"])
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            DEPS.lock().unwrap().push((
+                title.clone(),
+                String::from_utf8_lossy(&ok.stdout).into_owned(),
+            ));
+        }
         if self.meta["leftovers"] == true
             && run.name == "Implement"
             && let (Some(cwd), Some((item, _))) = (&run.cwd, &run.item)
@@ -2055,6 +2071,115 @@ async fn lanes_bind_to_the_run_repository_not_the_session_folder_issue32() {
         assert!(o.meta.get("laneHistory").is_none(), "{repo_path:?}");
         assert_eq!(manager.effects().log.lock().unwrap().peak, 1);
     }
+}
+
+/// What `meta.needsDeps` stages read from `deps/lib.txt`: (title, text).
+static DEPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// A run checkout whose `deps/` exists only there (ignored, like an
+/// installed `node_modules`): fresh worktrees lack it.
+fn repo_with_installed_deps() -> (tempfile::TempDir, GitLanes) {
+    let (dir, git) = repo();
+    std::fs::write(git.repo.join(".gitignore"), "deps/\n").unwrap();
+    sh(&git.repo, &["add", "-A"]);
+    sh(&git.repo, &["commit", "-q", "-m", "ignore deps"]);
+    std::fs::create_dir(git.repo.join("deps")).unwrap();
+    std::fs::write(git.repo.join("deps/lib.txt"), "lib v1").unwrap();
+    (dir, git)
+}
+
+fn deps_items() -> Vec<Item> {
+    vec![
+        Item {
+            file: Some("x.txt"),
+            ..item("X", lane(&["x.txt"]))
+        },
+        Item {
+            file: Some("y.txt"),
+            ..item("Y", lane(&["y.txt"]))
+        },
+    ]
+}
+
+/// #42: fresh lanes get the declared set-up before their first stage, so
+/// the dependency-consuming command passes without manual help; a missing
+/// toolchain blocks only the lanes with a repair hint and a resume after the
+/// repair runs the set-up again and finishes.
+#[tokio::test]
+async fn fresh_lanes_run_the_declared_setup_before_their_first_stage_issue42() {
+    let (_pg, pool) = migrated().await;
+    let body = ["Implement", "QA"];
+
+    // Linked shared dependency folder, plus a repair that runs in one step.
+    for repaired in [false, true] {
+        DEPS.lock().unwrap().clear();
+        let (_dir, git) = repo_with_installed_deps();
+        let setup = if repaired {
+            json!({ "command": "test -e deps/lib.txt",
+                "repair": format!("ln -s {} deps", git.repo.join("deps").display()) })
+        } else {
+            json!({ "link": ["deps"] })
+        };
+        let meta = json!({ "maxParallelItems": 2, "needsDeps": true, "laneSetup": setup });
+        let (_m, id) = walk(&pool, git, deps_items(), meta, &body).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{setup}: {}", o.summary);
+        assert_eq!(lane_peak(&o.history), 2);
+        let mut read = DEPS.lock().unwrap().clone();
+        read.sort();
+        assert_eq!(
+            read,
+            [("X".into(), "lib v1".into()), ("Y".into(), "lib v1".into())],
+            "{setup}"
+        );
+        assert_eq!(o.lanes["X"]["setup"]["state"], "done");
+    }
+
+    // A missing toolchain: the lanes block with the hint, the run does not fail.
+    DEPS.lock().unwrap().clear();
+    let (_dir, git) = repo_with_installed_deps();
+    let deps = git.repo.join("deps");
+    let meta = json!({ "maxParallelItems": 2, "needsDeps": true,
+        "laneSetup": { "command": "octipus-missing-toolchain-42 install" } });
+    let (manager, id) = walk(&pool, git, deps_items(), meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_ne!(o.status, "failed", "{}", o.summary);
+    assert!(
+        o.history.contains(&"blocked:X".to_owned()),
+        "{:?}",
+        o.history
+    );
+    let error = o.lanes["X"]["setup"]["error"].as_str().unwrap();
+    assert!(
+        error.contains("Missing toolchain") && error.contains("Repair:"),
+        "{error}"
+    );
+    assert!(
+        DEPS.lock().unwrap().is_empty(),
+        "no stage ran before the set-up"
+    );
+
+    // Repaired (the owner fixed the set-up), then resumed: set-up reruns.
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{laneSetup}', $2::jsonb) WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .bind(json!({ "command": format!("ln -s {} deps", deps.display()) }).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let mut read = DEPS.lock().unwrap().clone();
+    read.sort();
+    assert_eq!(
+        read,
+        [("X".into(), "lib v1".into()), ("Y".into(), "lib v1".into())]
+    );
 }
 
 /// What `meta.leftovers` stages left: (pid, container id).
