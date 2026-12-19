@@ -9,9 +9,8 @@
 //! protected call (the module on, level 3-4 carried) on a remote lane is
 //! refused as `assertMayLeave` refuses it.
 //!
-//! Not native yet (the call fails as Node's `run` answers a throw, owner N1
-//! 67921d0e): an approved CLI lane (`allowCliTools`: this backend has no
-//! one-shot CLI completion provider, only the CLI agent worker). A remote
+//! An approved CLI lane (`allowCliTools`) runs the CLI's one-shot completion
+//! ([`octipus_tools::cli_agent::complete`]) and the answer says `cliTools`. A remote
 //! lane at level 2 (3 with `protection.remoteAtLevel3`) is served
 //! pseudonymized (C6c, [`octipus_tools::pseudonymize`]) with the session's
 //! mapping, and the answer is translated back.
@@ -28,7 +27,7 @@ use sqlx::PgPool;
 
 use octipus_tools::pseudonymize::Pseudonyms;
 
-use super::authz::{Authorized, Host, LIMITS, Out, not_native, run};
+use super::authz::{Authorized, Host, LIMITS, Out, run};
 use super::now_ms;
 use super::tasks::{body_of, invalid};
 use super::validate as v;
@@ -342,6 +341,7 @@ async fn admit(
 }
 
 /// `pluginModelComplete`.
+#[allow(clippy::too_many_lines)] // the lane, protection, then the CLI or API call
 async fn complete(
     host: &Host,
     auth: &Authorized,
@@ -376,15 +376,12 @@ async fn complete(
             "no_model",
         ));
     };
-    if row.provider == "cli" {
-        if !g.model_cli_tools {
-            return Ok(Out::refuse(
-                StatusCode::CONFLICT,
-                CLI_MODEL_REFUSAL,
-                "cli_model",
-            ));
-        }
-        return Err(not_native("model.complete on an approved CLI lane"));
+    if row.provider == "cli" && !g.model_cli_tools {
+        return Ok(Out::refuse(
+            StatusCode::CONFLICT,
+            CLI_MODEL_REFUSAL,
+            "cli_model",
+        ));
     }
     // `pseudonymsFor`: level 2-3 leaves a remote lane pseudonymized.
     let mut pseudonyms = None;
@@ -437,16 +434,98 @@ async fn complete(
         user_id: Some(g.user_id.clone()),
         ..Request::default()
     };
-    let done = KeyedProvider::new(&host.state, row.clone())
-        .complete(&req)
-        .await
-        .map_err(|e| Failure::internal(format!("model.complete: {}", e.message)))?;
-    log_usage(&registry, auth, &row, &done).await;
+    let cli = row.provider == "cli";
+    let done = if cli {
+        cli_complete(host, &row, system.map(&out).as_deref(), &out(prompt)).await?
+    } else {
+        KeyedProvider::new(&host.state, row.clone())
+            .complete(&req)
+            .await
+            .map_err(|e| Failure::internal(format!("model.complete: {}", e.message)))?
+    };
+    log_usage(&registry, auth, &row, &done, cli).await;
     let content = pseudonyms
         .as_ref()
         .map_or_else(|| done.content.clone(), |p| lock(p).restore(&done.content));
     let output = crate::pipeline::js_trim(&content).to_owned();
+    if cli {
+        return Ok(
+            Out::ok(json!({ "output": output, "model": row.name, "cliTools": true }))
+                .detail("model", row.name.clone())
+                .detail("cliTools", true),
+        );
+    }
     Ok(Out::ok(json!({ "output": output, "model": row.name })).detail("model", row.name.clone()))
+}
+
+/// An approved CLI lane (`allowCliTools` with `plugin:<name>`): the CLI's
+/// one-shot completion ([`octipus_tools::cli_agent::complete`]), tool-less
+/// where the CLI can be, else in a fresh empty directory.
+async fn cli_complete(
+    host: &Host,
+    row: &octipus_models::registry::ModelConfigRow,
+    system: Option<&str>,
+    prompt: &str,
+) -> Result<octipus_models::Completion, Failure> {
+    use octipus_tools::cli_agent::{complete as one_shot, worker::cli_tool_for};
+    let Some(tool) = cli_tool_for(&row.model_id) else {
+        return Err(Failure::internal(format!(
+            "model.complete: No CLI tool found for model \"{}\"",
+            row.model_id
+        )));
+    };
+    // ponytail: a personal CLI row's owner login (`cliCredentialOwnerFor`) is
+    // not resolved by this backend yet; it is refused, never run on the install's login.
+    if row.owner_user_id.is_some() {
+        return Err(Failure::internal(
+            "model.complete: a personal CLI model cannot answer a plugin call; bind an install CLI or an API model to the lane",
+        ));
+    }
+    let ctx = crate::routes::settings::ctx(&host.state).await?;
+    let Some(binary) = crate::routes::onboarding::summary::cli_binary(&ctx, tool.name).await else {
+        return Err(Failure::internal(format!(
+            "model.complete: CLI tool \"{}\" is not installed on this system",
+            tool.name
+        )));
+    };
+    let process: Vec<(String, String)> = std::env::vars().collect();
+    let tmp = std::env::temp_dir();
+    let started = std::time::Instant::now();
+    let answer = one_shot::complete(one_shot::OneShot {
+        tool,
+        binary: &binary,
+        prompt: one_shot::build_prompt(system, prompt),
+        allow_cli_tools: true,
+        inherit_api_keys: row
+            .metadata
+            .pointer("/cliAgent/inheritApiKeys")
+            .and_then(Value::as_bool)
+            == Some(true),
+        owner: None,
+        process_env: &process,
+        tmp_dir: &tmp,
+        workspace_root: &tmp,
+        timeout: one_shot::COMPLETION_TIMEOUT,
+    })
+    .await
+    .map_err(|e| Failure::internal(format!("model.complete: {e}")))?;
+    Ok(octipus_models::Completion {
+        content: answer.content,
+        tool_calls: vec![],
+        finish_reason: "stop".into(),
+        usage: octipus_models::Usage {
+            input_tokens: answer.input_tokens,
+            output_tokens: answer.output_tokens,
+            total_tokens: answer.input_tokens + answer.output_tokens,
+            available: answer.usage_available,
+            ..Default::default()
+        },
+        model: answer.model.into(),
+        request_id: None,
+        latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        reasoning_content: None,
+        provider_raw: None,
+    })
 }
 
 /// One session's pseudonym mapping, also after a panic elsewhere.
@@ -460,12 +539,16 @@ async fn log_usage(
     auth: &Authorized,
     row: &octipus_models::registry::ModelConfigRow,
     done: &octipus_models::Completion,
+    cli: bool,
 ) {
     let u = &done.usage;
     let g = &auth.grant;
     let mut meta = Map::new();
     meta.insert("plugin".into(), json!(g.plugin));
     meta.insert("tool".into(), json!(g.tool));
+    if cli {
+        meta.insert("cliTools".into(), json!(true));
+    }
     meta.insert("provider".into(), json!(row.provider));
     meta.insert("actualModel".into(), json!(done.model));
     meta.insert("requestId".into(), json!(done.request_id));

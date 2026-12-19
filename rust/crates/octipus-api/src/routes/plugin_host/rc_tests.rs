@@ -245,6 +245,27 @@ async fn web_connections_and_model_budget_against_postgres() {
     .execute(&pool)
     .await
     .unwrap();
+    // KI #67 CLI lane: a fake `claude`: records its argv, cwd and stdin, answers in placeholders.
+    let fake = dir.join("fake-claude");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{d}/args'\npwd > '{d}/cwd'\ncat > '{d}/stdin'\nprintf '%s' '{{\"result\":\" Reply to [PERSON_1] \",\"usage\":{{\"input_tokens\":4,\"output_tokens\":2}}}}'\n",
+            d = dir.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('cliModels.claudeCode.binaryPath', $1, 'string', 'cliModels')",
+    )
+    .bind(fake.to_string_lossy().as_ref())
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut env = Env::new();
     env.insert("MASTER_KEY".into(), MASTER.into());
     env.insert(
@@ -612,6 +633,66 @@ async fn web_connections_and_model_budget_against_postgres() {
             json!({"error": super::model::CLI_MODEL_REFUSAL, "code": "cli_model"})
         )
     );
+
+    // ── KI #67: an approved CLI lane runs the CLI's one-shot completion ──
+    sqlx::query("UPDATE model_config SET model_id = 'cli/claude' WHERE name = 'remote'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut cli_grant = grant("host-demo", USER, &scopes);
+    cli_grant.workspace_id = Some(WS.into());
+    cli_grant.max_protection = 4;
+    cli_grant.model_cli_tools = true;
+    let (token, _) = mint_host_token(cli_grant, 30_000, now_ms()).unwrap();
+    let approved = vec![
+        (HOST_API_EGRESS_HEADER, "host-demo".into()),
+        (HOST_API_EGRESS_KEY_HEADER, key.key().to_owned()),
+        ("authorization", format!("Bearer {token}")),
+    ];
+    let (s, b) = call(
+        &app,
+        &approved,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"system": "Be brief.", "prompt": "Summarise: Anna Schmidt wrote."})),
+    )
+    .await;
+    assert_eq!(
+        (s, &b),
+        (
+            StatusCode::OK,
+            &json!({"output": "Reply to Anna Schmidt", "model": "remote", "cliTools": true})
+        )
+    );
+    let stdin = std::fs::read_to_string(dir.join("stdin")).unwrap();
+    // The prompt goes on stdin, pseudonymized at level 2, never in argv.
+    assert!(
+        stdin.starts_with("[System] Be brief.\n\nSummarise: [PERSON_1]"),
+        "{stdin}"
+    );
+    let args = std::fs::read_to_string(dir.join("args")).unwrap();
+    assert!(
+        args.contains("--tools=\n") && !args.contains("Anna") && !args.contains("PERSON"),
+        "{args}"
+    );
+    let cwd = std::fs::read_to_string(dir.join("cwd")).unwrap();
+    assert!(
+        cwd.trim_end().ends_with("octipus-cli/completion-cwd"),
+        "{cwd}"
+    );
+    let a = audit_of(&pool, "model.complete").await;
+    assert_eq!(
+        (&a["model"], &a["cliTools"]),
+        (&json!("remote"), &json!(true))
+    );
+    let logged: (i32, i32, String) = sqlx::query_as(
+        "SELECT input_tokens, output_tokens, metadata->>'cliTools' FROM cost_log
+          WHERE request_type = 'plugin:host-demo' ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(logged, (4, 2, "true".into()));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
