@@ -1829,3 +1829,75 @@ fn completion_probe() {
         .unwrap();
     assert_eq!(mode, "success", "intentional completion-probe failure");
 }
+
+/// KI #56: a hidden element waited for as `visible` times out with the
+/// timeout refusal, never a different error, even while every core is busy;
+/// the same element waited for as `hidden`/`attached` still succeeds under
+/// that load, and nothing is left running.
+#[test]
+fn hidden_selector_times_out_cleanly_under_load() {
+    if !watchdog(
+        "hidden_selector_times_out_cleanly_under_load",
+        Duration::from_mins(2),
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let page = "{page:0}";
+    let mut ops = vec![
+        json!({ "tool": "#session" }),
+        call("open", json!({ "url": "http://site.test:{P}/" })),
+        call(
+            "evaluate",
+            json!({ "pageId": page, "script": r#"(() => {
+            document.body.innerHTML = `<button id="hidden" hidden>hidden</button>`;
+            return true;
+        })()"# }),
+        ),
+    ];
+    for _ in 0..5 {
+        for (state, timeout) in [("visible", 100), ("hidden", 1000), ("attached", 1000)] {
+            ops.push(call(
+                "wait_for",
+                json!({ "pageId": page, "selector": "#hidden", "state": state, "timeout": timeout }),
+            ));
+        }
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let burners: Vec<_> = (0..std::thread::available_parallelism()
+        .map_or(4, std::num::NonZero::get))
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut x = 0_u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                }
+                x
+            })
+        })
+        .collect();
+    let started = Instant::now();
+    let got = rust(&ops, dir.path());
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for b in burners {
+        let _ = b.join();
+    }
+    eprintln!(
+        "hidden-selector workload under load: {:?}",
+        started.elapsed()
+    );
+    for round in 0..5 {
+        let base = 3 + round * 3;
+        let err = got[base]["error"].as_str().unwrap_or_default();
+        assert!(
+            err.contains("Timeout 100ms exceeded"),
+            "round {round}: {}",
+            got[base]
+        );
+        for i in [base + 1, base + 2] {
+            assert!(got[i].get("error").is_none(), "round {round}: {}", got[i]);
+        }
+    }
+    assert!(leftover("octipus-chromium-").is_empty());
+}

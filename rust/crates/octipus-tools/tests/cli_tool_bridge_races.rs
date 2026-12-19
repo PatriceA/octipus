@@ -89,3 +89,80 @@ async fn closed_bridge_releases_its_state_after_keyed_calls() {
     }
     panic!("bridge state still alive after close and drop");
 }
+
+/// KI #56: one cancellation per expired approval. While a call waits for a
+/// permission decision, concurrent expiries (the run's timer and a racing
+/// second timeout) end it exactly once: one `end_approval_wait` wins, the
+/// call answers the timeout refusal once, and the next approval wait of a
+/// later call is again cancelled exactly once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn each_expired_approval_cancels_its_call_once() {
+    const RACERS: usize = 8;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let executions = Arc::new(AtomicUsize::new(0));
+    let tools: bridge::ToolsFn = Arc::new(|| {
+        vec![BridgeTool::new(
+            "write",
+            "",
+            json!({ "type": "object", "properties": {} }),
+        )]
+    });
+    let (s, e) = (Arc::clone(&started), Arc::clone(&executions));
+    let execute: bridge::ExecuteFn = Arc::new(move |_, _| {
+        let (s, e) = (Arc::clone(&s), Arc::clone(&e));
+        async move {
+            e.fetch_add(1, Ordering::SeqCst);
+            s.notify_one();
+            // Held by the (never answered) approval; the next round's call
+            // queues behind it.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            Ok(json!({ "content": [{ "type": "text", "text": "ran" }] }))
+        }
+        .boxed()
+    });
+    let bridge = Arc::new(
+        bridge::start(BridgeOptions::new(tools, execute, Arc::new(|| true)))
+            .await
+            .unwrap(),
+    );
+    let http = reqwest::Client::new();
+    for round in 0..3 {
+        let pending = {
+            let (b, h) = (Arc::clone(&bridge), http.clone());
+            tokio::spawn(async move {
+                let res = h
+                    .post(format!("{}/call", b.url))
+                    .bearer_auth(&b.key)
+                    .json(&json!({ "name": "write", "arguments": { "clientRequestId": format!("approval-{round}") } }))
+                    .send()
+                    .await
+                    .unwrap();
+                (res.status().as_u16(), res.text().await.unwrap())
+            })
+        };
+        started.notified().await;
+        bridge.set_approval_waiting(true);
+        let reason = "Approval timed out. The command was not run.";
+        let wins = futures_util::future::join_all((0..RACERS).map(|_| {
+            let b = Arc::clone(&bridge);
+            tokio::spawn(async move { b.end_approval_wait(reason) })
+        }))
+        .await
+        .into_iter()
+        .filter(|r| *r.as_ref().unwrap())
+        .count();
+        assert_eq!(wins, 1, "round {round}");
+        let reply = tokio::time::timeout(Duration::from_secs(5), pending)
+            .await
+            .expect("the cancelled call did not answer")
+            .unwrap();
+        let (status, text) = reply;
+        println!("round {round}: {status} {text}");
+        assert!(text.contains(reason), "round {round}: {text}");
+        assert!(!text.contains("\"ran\""), "round {round}: {text}");
+        // Nothing waits any more: a late expiry cancels nothing.
+        assert!(!bridge.end_approval_wait(reason));
+    }
+    assert_eq!(executions.load(Ordering::SeqCst), 3);
+    bridge.close().await;
+}
