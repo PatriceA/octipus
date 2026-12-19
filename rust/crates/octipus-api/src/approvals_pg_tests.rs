@@ -229,3 +229,78 @@ async fn a_qa_escalation_is_pushed_listed_and_answered_over_the_api_issue51() {
     db.close().await;
     drop(pg);
 }
+
+#[tokio::test]
+async fn an_agent_question_is_polled_then_answered_with_a_bare_1_issue52() {
+    let (pg, _url, db) = common::start_pg().await;
+    let (endpoint, seen, server) = fake_appwrite().await;
+    let state = setup(&db, &endpoint).await;
+
+    // The agent's `request_user_approval` with options (asked as a gate).
+    let asking = {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            let ask = crate::approvals::Ask {
+                user: OWNER,
+                session: SESSION,
+                agent: "root",
+                summary: "Database choice",
+                question: "Which database?",
+                options: Some(vec!["Postgres".into(), "SQLite".into()]),
+                kind: "gate",
+            };
+            let cancel = tokio_util::sync::CancellationToken::new();
+            state
+                .approvals
+                .ask(&state, ask, Duration::from_secs(30), cancel)
+                .await
+        })
+    };
+
+    // Exposed on the endpoint the mobile client polls.
+    let list = poll_pending(&state).await;
+    assert_eq!(list[0]["question"], "Which database?");
+    assert_eq!(list[0]["options"], json!(["Postgres", "SQLite"]));
+    let request = list[0]["requestId"].as_str().unwrap().to_owned();
+    // A client without buttons gets the numbered text fallback.
+    let push = pushed(&seen).await;
+    assert!(
+        push["body"]
+            .as_str()
+            .unwrap()
+            .ends_with("1. Postgres\n2. SQLite\nReply with the number."),
+        "{push}"
+    );
+
+    // A plain chat reply "1" in that session resolves it end to end.
+    let body = json!({"message":"1","sessionId":SESSION});
+    let res = chat::chat(
+        State(Arc::clone(&state)),
+        Extension(principal()),
+        axum::http::HeaderMap::new(),
+        Bytes::from(body.to_string()),
+    )
+    .await
+    .unwrap();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["response"], "Answered: Postgres");
+    assert_eq!(reply["resolvedApproval"], request.as_str());
+    let answer = tokio::time::timeout(Duration::from_secs(10), asking)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer["approved"], true);
+    assert_eq!(answer["response"], "Postgres");
+    let left = chat::pending(State(Arc::clone(&state)), Extension(principal()))
+        .await
+        .unwrap();
+    assert_eq!(left.body()["approvals"], json!([]));
+
+    server.abort();
+    db.close().await;
+    drop(pg);
+}

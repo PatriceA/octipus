@@ -71,14 +71,27 @@ impl Prompt {
         v
     }
 
-    /// The option a bare numbered reply (`"1"`) picks on an open question in
-    /// `session`, for channels that cannot render buttons (#52).
+    /// The option a bare numbered reply (`"1"`) picks on an open prompt with
+    /// options in `session`, for channels that cannot render buttons (#52).
+    /// Any kind: the agent's own `request_user_approval` asks as a `gate`.
     pub(crate) fn numbered_answer(&self, session: &str, text: &str) -> Option<String> {
-        if self.kind != "question" || self.session != session {
+        if self.session != session {
             return None;
         }
         let n: usize = text.trim().trim_end_matches('.').parse().ok()?;
         self.options.as_ref()?.get(n.checked_sub(1)?).cloned()
+    }
+
+    /// The options as plain numbered lines, the text fallback of a client
+    /// that renders no buttons (#52); a bare number reply answers it.
+    pub(crate) fn numbered_text(&self) -> Option<String> {
+        let options = self.options.as_ref().filter(|o| !o.is_empty())?;
+        let lines: Vec<String> = options
+            .iter()
+            .enumerate()
+            .map(|(n, o)| format!("{}. {o}", n + 1))
+            .collect();
+        Some(format!("{}\nReply with the number.", lines.join("\n")))
     }
 
     fn emit(&self, state: &AppState, kind: &str, body: Value) {
@@ -477,6 +490,10 @@ fn push(state: &Arc<AppState>, prompt: &Prompt, body: String) {
         prompt.id.clone(),
         prompt.session.clone(),
     );
+    let body = match prompt.numbered_text() {
+        Some(list) => format!("{body}\n\n{list}"),
+        None => body,
+    };
     tokio::spawn(async move {
         let Some(native) = state.native.as_ref() else {
             return;
@@ -532,6 +549,12 @@ mod numbered_tests {
         assert_eq!(q.numbered_answer("s", "3"), None);
         assert_eq!(q.numbered_answer("s", "one"), None);
         assert_eq!(q.numbered_answer("other", "1"), None);
-        assert_eq!(prompt("gate").numbered_answer("s", "1"), None);
+        assert_eq!(
+            prompt("gate").numbered_answer("s", "1").as_deref(),
+            Some("Left")
+        );
+        let mut bare = prompt("gate");
+        bare.options = None;
+        assert_eq!(bare.numbered_answer("s", "1"), None);
     }
 }
