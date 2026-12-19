@@ -94,7 +94,8 @@ const AT: &str = "(timestamptz 'epoch' + ($1::bigint + $2::bigint) * interval '1
 async fn seeded(t0: i64) -> (Pg, PgPool) {
     let pg = Pg::start();
     let pool = PgPool::connect(&pg.url).await.unwrap();
-    let migrations = octipus_db::read_migrations(&repo_root().join("src/db/migrations")).unwrap();
+    let migrations =
+        octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
     octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
         .await
         .unwrap();

@@ -61,6 +61,10 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
+/// The SQL migrations and their journal, relative to the repository root
+/// (the default of `octipus migrate --migrations-dir`).
+pub const MIGRATIONS_DIR: &str = "rust/crates/octipus-db/migrations";
+
 /// Drizzle's statement separator in generated migration files.
 pub const STATEMENT_BREAKPOINT: &str = "--> statement-breakpoint";
 
@@ -542,9 +546,43 @@ mod tests {
 
     #[test]
     fn repository_journal_matches_its_files() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/db/migrations");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        assert!(dir.ends_with(MIGRATIONS_DIR), "{}", dir.display());
         let migs = read_migrations(&dir).unwrap();
-        assert!(migs.len() >= 213, "{}", migs.len());
+        assert!(migs.len() >= 214, "{}", migs.len());
         assert!(migs.windows(2).all(|w| w[0].when < w[1].when));
+
+        // Every SQL file is a journal entry: a file without one never runs.
+        let mut files: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter_map(|n| n.strip_suffix(".sql").map(str::to_owned))
+            .collect();
+        files.sort();
+        let mut tags: Vec<String> = migs.iter().map(|m| m.tag.clone()).collect();
+        tags.sort();
+        assert_eq!(files, tags);
+
+        // Drizzle journal shape, and the numbering rule of migrations/README.md
+        // from 0214 on (earlier tags keep their Drizzle history).
+        let journal: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("meta/_journal.json")).unwrap())
+                .unwrap();
+        assert_eq!(journal["dialect"], "postgresql");
+        let number = |tag: &str| tag.get(..4).and_then(|n| n.parse::<u32>().ok());
+        for (i, entry) in journal["entries"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(entry["idx"], i, "{entry}");
+            assert_eq!(entry["version"], "7", "{entry}");
+            assert_eq!(entry["breakpoints"], true, "{entry}");
+            let tag = entry["tag"].as_str().unwrap();
+            assert_eq!(tag.as_bytes().get(4), Some(&b'_'), "{tag}");
+            if i >= 214 {
+                assert_eq!(
+                    number(tag),
+                    number(&migs[i - 1].tag).map(|n| n + 1),
+                    "{tag}"
+                );
+            }
+        }
     }
 }

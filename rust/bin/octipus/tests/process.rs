@@ -105,7 +105,7 @@ fn migrate_skip_requires_the_exact_true_value_and_bypasses_file_loading() {
 #[test]
 fn migrate_resolves_default_and_custom_directories_from_the_process_cwd() {
     let work = tempfile::tempdir().unwrap();
-    for path in ["src/db/migrations", "custom migrations with spaces"] {
+    for path in [octipus_db::MIGRATIONS_DIR, "custom migrations with spaces"] {
         let dir = work.path().join(path);
         std::fs::create_dir_all(dir.join("meta")).unwrap();
         std::fs::write(
@@ -115,7 +115,7 @@ fn migrate_resolves_default_and_custom_directories_from_the_process_cwd() {
         .unwrap();
         let mut cmd = command();
         cmd.arg("migrate");
-        if path != "src/db/migrations" {
+        if path != octipus_db::MIGRATIONS_DIR {
             cmd.args(["--migrations-dir", path]);
         }
         let result = cmd

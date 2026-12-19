@@ -1,7 +1,7 @@
 //! Postgres access for the Octipus Rust backend: the connection pool, the
-//! migration runner over the existing Drizzle migrations
-//! (`src/db/migrations`, owned by the Node side until phase 7 of
-//! docs/plans/rust-port-plan.md), the `kv_store` / `kv_queue` / `LISTEN`
+//! migration runner over the plain SQL migrations in
+//! `rust/crates/octipus-db/migrations` (Drizzle journal format, see its
+//! README), the `kv_store` / `kv_queue` / `LISTEN`
 //! storage shared with Node, and the system-data seeds.
 //!
 //! Query pattern: plain `sqlx::query*` with bound parameters against a
@@ -18,6 +18,7 @@ pub mod seed;
 pub mod vector_indexes;
 
 pub use migrate::{
-    MigrateError, MigrateReport, Migration, migrate, migrate_waiting, read_migrations,
+    MIGRATIONS_DIR, MigrateError, MigrateReport, Migration, migrate, migrate_waiting,
+    read_migrations,
 };
 pub use pool::{PoolError, connect};

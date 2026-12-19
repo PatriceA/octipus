@@ -839,7 +839,7 @@ async fn lane_routing_matches_node_on_a_seeded_registry() {
     let pg = common::Pg::start();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
-        octipus_db::read_migrations(&common::repo_root().join("src/db/migrations")).unwrap();
+        octipus_db::read_migrations(&common::repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
     let mut conn = pool.acquire().await.unwrap();
     octipus_db::migrate(&mut conn, &migrations).await.unwrap();
     drop(conn);

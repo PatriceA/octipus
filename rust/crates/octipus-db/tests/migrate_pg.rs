@@ -20,7 +20,7 @@ mod common;
 use common::{DB, Pg, docker, node_command, repo_root};
 
 fn migrations_dir() -> PathBuf {
-    repo_root().join("src/db/migrations")
+    repo_root().join(octipus_db::MIGRATIONS_DIR)
 }
 
 impl Pg {
@@ -178,7 +178,7 @@ async fn postgres18_layout_and_not_null_contract() {
     drop(pg);
 }
 
-/// A copy of `src/db/migrations` (under `<tmp>/src/db/migrations`, the path
+/// A copy of the migrations (under `<tmp>/src/db/migrations`, the path
 /// Node reads from its cwd) holding the first `n` journal entries, with
 /// `edit` applied to each file's SQL.
 fn migrations_copy(n: usize, edit: impl Fn(usize, &str) -> String) -> tempfile::TempDir {
@@ -325,6 +325,11 @@ async fn fresh_database_migrated_by_rust_equals_the_contract_dump() {
         without_ids(journal_rows(&mut conn).await),
         expected_rows(&migrations)
     );
+    // The schema is owned by the SQL migrations (phase 7): after adding one,
+    // re-record the contract dump from a fresh Rust migrate.
+    if std::env::var_os("RECORD_DB_SCHEMA").is_some() {
+        fs::write(repo_root().join("contract/db-schema.sql"), pg.dump()).unwrap();
+    }
     assert_contract_dump(&pg);
 
     let again = migrate(&mut conn, &migrations).await.unwrap();
@@ -335,7 +340,7 @@ async fn fresh_database_migrated_by_rust_equals_the_contract_dump() {
 #[tokio::test]
 async fn database_migrated_by_node_is_not_migrated_again() {
     let pg = Pg::start();
-    pg.node_migrate(&repo_root());
+    pg.node_migrate(&common::node_reference());
     let migrations = read_migrations(&migrations_dir()).unwrap();
     let mut conn = pg.conn().await;
     let before = journal_rows(&mut conn).await;
@@ -828,7 +833,7 @@ async fn node_starting_during_a_rust_migration_waits_and_applies_nothing() {
     wait_for_statement(&mut observer, rust_pid, "SELECT pg_sleep(3)").await;
     // Node with the full journal, started while Rust holds the lock.
     // Off the runtime thread: the Rust task must keep running meanwhile.
-    let mut node_cmd = pg.node_migrate_command(&repo_root());
+    let mut node_cmd = pg.node_migrate_command(&common::node_reference());
     let node = tokio::task::spawn_blocking(move || node_cmd.output())
         .await
         .unwrap()

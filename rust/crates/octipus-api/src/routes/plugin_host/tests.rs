@@ -439,7 +439,7 @@ pub(super) async fn start_pg_as(tag: &str) -> (Pg, PgPool) {
         assert!(std::time::Instant::now() < deadline, "Postgres not ready");
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/db/migrations");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../octipus-db/migrations");
     let migrations = octipus_db::read_migrations(&dir).unwrap();
     octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
         .await

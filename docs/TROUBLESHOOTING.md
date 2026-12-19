@@ -17,12 +17,12 @@ The migration handles this gracefully — if the extension can't be created, it 
 
 ## Migration Error: "Can't find meta/_journal.json"
 
-**Problem**: Drizzle ORM migrations fail because the metadata journal file is missing.
+**Problem**: `octipus migrate` fails because the migration journal file is missing.
 
-**Solution**: restore `src/db/migrations/meta/_journal.json` from the same
+**Solution**: restore `rust/crates/octipus-db/migrations/meta/_journal.json` from the same
 repository revision as the migration SQL files (or reinstall the matching
 release). Do not invent a one-entry journal: it can omit migrations while
-making the install appear initialized. Then run `npm run db:migrate` against
+making the install appear initialized. Then run `octipus migrate` against
 the intended database and inspect the result.
 
 ## Collation Version Mismatch Warning

@@ -24,7 +24,7 @@ api="http://127.0.0.1:$(host_port octipus 3005)"
 wait_healthy "$api/health"
 
 # Every journal entry applied, by the backend's own migrate.
-journal=$(dc exec -T octipus sh -c 'jq ".entries | length" src/db/migrations/meta/_journal.json')
+journal=$(dc exec -T octipus sh -c 'jq ".entries | length" rust/crates/octipus-db/migrations/meta/_journal.json')
 applied=$(psql_db -c 'select count(*) from drizzle.__drizzle_migrations')
 [[ "$journal" -gt 0 && "$journal" == "$applied" ]] || fail "migrations: journal $journal, applied $applied"
 log "ok: $applied migrations applied"

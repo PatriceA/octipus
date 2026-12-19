@@ -39,7 +39,7 @@ const TEST_KEY: &str = "test-only-master-key-0123456789abcdef";
 async fn start() -> (common::Pg, PgPool) {
     let pg = common::Pg::start();
     let pool = PgPool::connect(&pg.url).await.unwrap();
-    let dir = common::repo_root().join("src/db/migrations");
+    let dir = common::repo_root().join(octipus_db::MIGRATIONS_DIR);
     let migrations = octipus_db::read_migrations(&dir).unwrap();
     let mut conn = pool.acquire().await.unwrap();
     octipus_db::migrate(&mut conn, &migrations).await.unwrap();

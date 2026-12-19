@@ -84,7 +84,7 @@ async fn start() -> Option<(Container, PgPool)> {
         assert!(Instant::now() < deadline, "Postgres not ready in 180 s");
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/db/migrations");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../octipus-db/migrations");
     let migrations = octipus_db::read_migrations(&dir).ok()?;
     let mut conn = pool.acquire().await.ok()?;
     octipus_db::migrate(&mut conn, &migrations).await.ok()?;
