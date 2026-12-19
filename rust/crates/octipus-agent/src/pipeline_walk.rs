@@ -569,6 +569,17 @@ pub trait PipelineEffects: Send + Sync {
     fn workspace_head(&self, _cwd: Option<&str>) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
+    /// #50: lines changed in the workspace (`cwd`, `None` = the run's)
+    /// since `since` (a [`Self::workspace_head`] taken before stage `stage`
+    /// ran). `None` when unknown, which never replays a stage.
+    fn changed_lines(
+        &self,
+        _stage: &str,
+        _cwd: Option<&str>,
+        _since: Option<&str>,
+    ) -> impl Future<Output = Option<u64>> + Send {
+        async { None }
+    }
     /// The git worktrees plan-item lanes run in. Without them items run
     /// one at a time, whatever `maxParallelItems` says.
     fn lanes(&self) -> Option<GitLanes> {
@@ -2009,6 +2020,16 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 update_item(db, &item.id, "running", None, None, false).await?;
                 "running".clone_into(&mut item.status);
             }
+            // #50: a scope rewritten while the run was stopped restarts the
+            // item at the first stage of its body (Implementation).
+            if let (Some(item), Some(head)) = (&current_item, &loop_head)
+                && let Some(first) = self.scope_restart(run, head, &item.id).await?
+            {
+                cursor = Some(first);
+                resumed_attempt = None;
+                resumed_partial = None;
+                s.pending_feedback.clear();
+            }
             if let Some(f) = final_evidence {
                 // Paused at the end-of-run evidence check: run only that check again.
                 let Some(last) = nodes.get(&f.node_key) else {
@@ -2080,8 +2101,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let active = plan.items.iter().find(|i| i.id == item.id);
                 let prerequisite = active.and_then(|a| {
                     plan.waits(&a.id, now).map(|_| a).or_else(|| {
-                        plan.pick(now)
-                            .filter(|p| plan.rank(p, &priority) < plan.rank(a, &priority))
+                        // A finished item never parks: a released hold may
+                        // outrank it, but its walk is over.
+                        plan.pick(now).filter(|p| {
+                            a.status != "done" && plan.rank(p, &priority) < plan.rank(a, &priority)
+                        })
                     })
                 });
                 let gnode = run.node(&cur);
@@ -2471,6 +2495,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     let Some(spec) = spec.as_ref() else {
                         return Err(invalid(format!("Node '{cur}' has no template stage.")));
                     };
+                    let before = if current_item.is_some() {
+                        self.effects.workspace_head(None).await
+                    } else {
+                        None
+                    };
                     match Box::pin(self.visit_step(
                         run,
                         &mut s,
@@ -2493,7 +2522,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         {
                             // #3 #7: only this item waits; the boundary above parks it.
                             let title = current_item.as_ref().map_or("", |i| i.title.as_str());
-                            set_status(db, id, "running", &format!("\"{title}\" waits; the other items continue. {r}")).await?;
+                            set_status(
+                                db,
+                                id,
+                                "running",
+                                &format!("\"{title}\" waits; the other items continue. {r}"),
+                            )
+                            .await?;
                             cursor = Some(cur);
                             continue;
                         }
@@ -2522,7 +2557,26 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             unescalated = Some(short);
                             outcome = o;
                         }
-                        StepVisit::Done(o) => outcome = o,
+                        StepVisit::Done(o) => {
+                            if let (Some(item), Some(head)) =
+                                (&current_item, gnode.parent_key.as_deref())
+                                && let Some(to) = self
+                                    .late_replay(
+                                        run,
+                                        head,
+                                        &node,
+                                        spec,
+                                        item,
+                                        None,
+                                        before.as_deref(),
+                                    )
+                                    .await?
+                            {
+                                cursor = Some(to);
+                                continue;
+                            }
+                            outcome = o;
+                        }
                     }
                 }
             }
@@ -3736,9 +3790,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 .await;
             let mut fingerprint = verdict.issues.clone();
             fingerprint.sort();
-            if let Some(reason) =
-                crate::pipeline_sched::qa_repeat(db, &run.id, &item.id, &fingerprint.join("\n"), head.as_deref())
-                    .await?
+            if let Some(reason) = crate::pipeline_sched::qa_repeat(
+                db,
+                &run.id,
+                &item.id,
+                &fingerprint.join("\n"),
+                head.as_deref(),
+            )
+            .await?
             {
                 update_node(
                     db,
@@ -3953,8 +4012,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
             // #7: an item's deferral is the item's own state; the run goes on
             // and pauses (with `resumeAfter`) only once nothing else can start.
             if let Some(item) = item_id {
-                crate::pipeline_sched::set_hold(db, item, crate::pipeline_sched::DEFERRED, &summary, Some(until))
-                    .await?;
+                crate::pipeline_sched::set_hold(
+                    db,
+                    item,
+                    crate::pipeline_sched::DEFERRED,
+                    &summary,
+                    Some(until),
+                )
+                .await?;
             } else {
                 update_pipeline(db, &run.id, PipelineUpdate {
                     status: (!lane).then_some("paused"),
@@ -3972,7 +4037,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
             && !h.waiting_on_items.is_empty()
         {
             let added =
-                crate::pipeline_sched::add_dependencies(db, &run.id, item, &h.waiting_on_items).await?;
+                crate::pipeline_sched::add_dependencies(db, &run.id, item, &h.waiting_on_items)
+                    .await?;
             if !added.is_empty() {
                 update_node(
                     db,
@@ -4181,8 +4247,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
             );
             // #3: the decision holds only the item that asked it.
             if let Some(blocked) = item_id {
-                crate::pipeline_sched::set_hold(db, blocked, crate::pipeline_sched::DECISION, &summary, None)
-                    .await?;
+                crate::pipeline_sched::set_hold(
+                    db,
+                    blocked,
+                    crate::pipeline_sched::DECISION,
+                    &summary,
+                    None,
+                )
+                .await?;
             }
             if lane {
                 return Ok(After::Visit(StepVisit::Blocked(summary)));
@@ -4935,6 +5007,72 @@ impl<E: PipelineEffects> PipelineManager<E> {
         Ok(None)
     }
 
+    /// #50: the first stage of `head`'s body when the item's detail or
+    /// acceptance changed since it started (`metadata.resumeAtSavedStage`
+    /// keeps the saved stage instead).
+    async fn scope_restart(&self, run: &Run<'_>, head: &str, item: &str) -> Result<Option<String>> {
+        let keep = get_pipeline(&self.db, &run.id)
+            .await?
+            .is_some_and(|p| p.metadata.get("resumeAtSavedStage") == Some(&Value::Bool(true)));
+        if keep || !crate::pipeline_sched::scope_changed(&self.db, &run.id, item).await? {
+            return Ok(None);
+        }
+        Ok(
+            select_edge(&run.graph, head, NodeOutcome::LoopNext, &HashMap::new())
+                .map(|e| e.to.clone()),
+        )
+    }
+
+    /// #50: a stage after the body's second and third (Testing, Code
+    /// Review), other than QA, that changed more than
+    /// `metadata.lateChangeThreshold` lines (default 200) sends the item
+    /// back through them once before QA. Returns the stage to go to.
+    #[allow(clippy::too_many_arguments)]
+    async fn late_replay(
+        &self,
+        run: &Run<'_>,
+        head: &str,
+        node: &NodeRow,
+        spec: &StageSpec,
+        item: &PlanItem,
+        cwd: Option<&str>,
+        before: Option<&str>,
+    ) -> Result<Option<String>> {
+        let body = run.body(head);
+        let Some(pos) = body.iter().position(|n| n.key == node.node_key) else {
+            return Ok(None);
+        };
+        if spec.is_qa() || pos < 3 || body.len() < 5 {
+            return Ok(None);
+        }
+        let Some(lines) = self.effects.changed_lines(&node.name, cwd, before).await else {
+            return Ok(None);
+        };
+        let meta = get_pipeline(&self.db, &run.id)
+            .await?
+            .map(|p| p.metadata)
+            .unwrap_or_default();
+        let threshold = meta
+            .get("lateChangeThreshold")
+            .and_then(Value::as_u64)
+            .unwrap_or(LATE_CHANGE_THRESHOLD);
+        if lines <= threshold || meta.pointer(&format!("/lateReplays/{}", item.id)).is_some() {
+            return Ok(None);
+        }
+        // Once per item, kept off `plan_items.lane` (that marks lane state).
+        sqlx::query(
+            "UPDATE pipelines SET metadata = jsonb_set(metadata, '{lateReplays}',
+                    COALESCE(metadata->'lateReplays', '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb))
+              WHERE id = $1::uuid",
+        )
+        .bind(&run.id)
+        .bind(&item.id)
+        .bind(json!({ "stage": node.name, "lines": lines, "at": now_iso() }).to_string())
+        .execute(&self.db)
+        .await?;
+        Ok(Some(body[1].key.clone()))
+    }
+
     /// Whether the serial walker's active item waits on its own (a hold or
     /// an open prerequisite) rather than the whole run.
     async fn item_waits(&self, id: &str, item: Option<&PlanItem>) -> Result<bool> {
@@ -4954,7 +5092,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let next = plan.pick(now).cloned();
         if next.is_none() && plan.items.iter().any(|i| i.status == "pending") {
             let (summary, wake) = plan.stalled(now);
-            let merge = wake.map(|(until, item)| json!({ "resumeAfter": until, "deferredItemId": item }));
+            let merge =
+                wake.map(|(until, item)| json!({ "resumeAfter": until, "deferredItemId": item }));
             update_pipeline(
                 &self.db,
                 id,
@@ -4991,6 +5130,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         };
         update_item(&self.db, &next.id, "running", None, None, false).await?;
         crate::pipeline_sched::clear_hold(&self.db, &next.id).await?;
+        crate::pipeline_sched::record_scope(&self.db, id, &next.id).await?;
         Ok(ForeachStep {
             outcome: NodeOutcome::LoopNext,
             item: Some(PlanItem {
@@ -5021,11 +5161,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
         };
         // Saved lane state outlives a lowered limit (Node's `laneStateLeft`):
         // those items go on as lanes, even at 1, so they resume in their
-        // worktrees.
+        // worktrees. Serial bookkeeping (holds, the #50 scope) has no state.
         let left: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM plan_items WHERE pipeline_id = $1::uuid
-                AND status IN ('pending', 'running') AND lane IS NOT NULL
-                AND lane->>'state' IS DISTINCT FROM 'done')",
+                AND status IN ('pending', 'running') AND lane ? 'state'
+                AND lane->>'state' <> 'done')",
         )
         .bind(&run.id)
         .fetch_one(&self.db)
@@ -5323,6 +5463,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             "waitedSeconds": waited, "blocking": blocking } })).await?;
                     }
                     update_item(db, &item.id, "running", None, None, false).await?;
+                    crate::pipeline_sched::record_scope(db, id, &item.id).await?;
                     lane_event(db, id, "started", item, None).await?;
                     reserved += forecast;
                     in_lane.push((item.id.clone(), spec));
@@ -5570,6 +5711,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut created: Option<String> = None;
         if let Some(state) = resumed {
             *s = state;
+            // #50: a scope rewritten while the lane was stopped restarts it
+            // at the first stage of the body.
+            if let Some(first) = self.scope_restart(ctx.run, ctx.head, &item.id).await? {
+                s.cursor = first;
+                s.attempt_id = None;
+                s.partial = None;
+                s.pending_feedback.clear();
+            }
         } else {
             s.current_item_id = Some(item.id.clone());
             s.cursor.clone_from(&ctx.first_body);
@@ -5797,6 +5946,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             "node '{cursor}' has no template stage"
                         ))));
                     };
+                    let before = self.effects.workspace_head(Some(cwd)).await;
                     // A refused spawn waits here, spending neither the lane's
                     // step budget nor a node visit; the stage reruns on the
                     // state it started from (R2).
@@ -5854,7 +6004,24 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             *unescalated = Some(short);
                             o
                         }
-                        StepVisit::Done(o) => o,
+                        StepVisit::Done(o) => {
+                            if let Some(to) = self
+                                .late_replay(
+                                    run,
+                                    ctx.head,
+                                    &node,
+                                    spec,
+                                    item,
+                                    Some(cwd),
+                                    before.as_deref(),
+                                )
+                                .await?
+                            {
+                                cursor = to;
+                                continue;
+                            }
+                            o
+                        }
                     }
                 }
                 NodeKind::Foreach => {
@@ -6271,6 +6438,10 @@ enum Lanes {
 
 /// How often the lane scheduler looks again while it waits (slots, budget,
 /// a changed limit).
+/// #50: lines a late stage may change before Testing and Code Review run
+/// again on them.
+const LATE_CHANGE_THRESHOLD: u64 = 200;
+
 /// #45: how a lane requeued to run alone after a failed merge is cleared.
 const REQUEUE_REMEDY: &str = "Runs alone because a failed merge requeued it (plan_items.lane.serial). Set parallel: \"auto\" on the item to clear it now; it also clears by itself once its branch merges cleanly into the current run branch.";
 

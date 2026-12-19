@@ -50,11 +50,13 @@ fn until(block: &Value) -> Option<DateTime<Utc>> {
 /// (two items naming each other would otherwise wait for ever).
 #[must_use]
 #[allow(clippy::implicit_hasher)]
-pub fn named(item: &PlanItem, items: &[PlanItem], deps: &HashMap<String, Vec<String>>) -> Vec<String> {
+pub fn named(
+    item: &PlanItem,
+    items: &[PlanItem],
+    deps: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
     let names = |a: &PlanItem, b: &PlanItem| {
-        a.id != b.id
-            && b.id.len() >= 8
-            && a.acceptance.iter().any(|c| c.contains(&b.id[..8]))
+        a.id != b.id && b.id.len() >= 8 && a.acceptance.iter().any(|c| c.contains(&b.id[..8]))
     };
     items
         .iter()
@@ -104,9 +106,10 @@ impl Plan {
             .iter()
             .filter(|i| {
                 deferred_walks.contains(&i.id)
-                    || lanes
-                        .get(&i.id)
-                        .is_some_and(|l| l.get("walk").is_some_and(Value::is_object) || l.get("block").is_some_and(Value::is_object))
+                    || lanes.get(&i.id).is_some_and(|l| {
+                        l.get("walk").is_some_and(Value::is_object)
+                            || l.get("block").is_some_and(Value::is_object)
+                    })
             })
             .map(|i| i.id.clone())
             .collect();
@@ -142,7 +145,9 @@ impl Plan {
         let lanes = rows
             .into_iter()
             .map(|(id, l)| {
-                let l = l.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or(Value::Null);
+                let l = l
+                    .and_then(|l| serde_json::from_str(&l).ok())
+                    .unwrap_or(Value::Null);
                 (id, l)
             })
             .collect();
@@ -222,7 +227,11 @@ impl Plan {
     #[must_use]
     pub fn pending_in_order(&self) -> Vec<&PlanItem> {
         let priority = self.priority();
-        let mut pending: Vec<&PlanItem> = self.items.iter().filter(|i| i.status == "pending").collect();
+        let mut pending: Vec<&PlanItem> = self
+            .items
+            .iter()
+            .filter(|i| i.status == "pending")
+            .collect();
         pending.sort_by_key(|i| self.rank(i, &priority));
         pending
     }
@@ -238,10 +247,10 @@ impl Plan {
             let names: Vec<String> = open
                 .iter()
                 .map(|d| {
-                    self.items
-                        .iter()
-                        .find(|i| &i.id == d)
-                        .map_or_else(|| d.clone(), |i| format!("{} \"{}\"", &d[..d.len().min(8)], i.title))
+                    self.items.iter().find(|i| &i.id == d).map_or_else(
+                        || d.clone(),
+                        |i| format!("{} \"{}\"", &d[..d.len().min(8)], i.title),
+                    )
                 })
                 .collect();
             format!("waiting for {} to merge", names.join(", "))
@@ -343,11 +352,13 @@ pub async fn add_dependencies(
         added.push(target.id.clone());
     }
     if !added.is_empty() {
-        sqlx::query("UPDATE plan_items SET depends_on = $2::jsonb, updated_at = now() WHERE id = $1::uuid")
-            .bind(item)
-            .bind(json!(declared.get(item)).to_string())
-            .execute(db)
-            .await?;
+        sqlx::query(
+            "UPDATE plan_items SET depends_on = $2::jsonb, updated_at = now() WHERE id = $1::uuid",
+        )
+        .bind(item)
+        .bind(json!(declared.get(item)).to_string())
+        .execute(db)
+        .await?;
     }
     Ok(added)
 }
@@ -378,10 +389,13 @@ pub async fn qa_repeat(
     .unwrap_or((None, None));
     let last = lane
         .and_then(|l| serde_json::from_str::<Value>(&l).ok())
-        .map(|l| l["qaRepeat"].clone())
-        .unwrap_or(Value::Null);
+        .map_or(Value::Null, |l| l["qaRepeat"].clone());
     let same = last["fingerprint"].as_str() == Some(fingerprint) && last["head"].as_str() == head;
-    let n = if same { last["count"].as_u64().unwrap_or(0) + 1 } else { 1 };
+    let n = if same {
+        last["count"].as_u64().unwrap_or(0) + 1
+    } else {
+        1
+    };
     sqlx::query(
         "UPDATE plan_items SET lane = COALESCE(lane, '{}'::jsonb) || jsonb_build_object('qaRepeat', $2::jsonb)
           WHERE id = $1::uuid",
@@ -390,7 +404,10 @@ pub async fn qa_repeat(
     .bind(json!({ "fingerprint": fingerprint, "head": head, "count": n }).to_string())
     .execute(db)
     .await?;
-    let limit = limit.and_then(|l| u64::try_from(l).ok()).filter(|l| *l > 0).unwrap_or(QA_REPEAT_LIMIT);
+    let limit = limit
+        .and_then(|l| u64::try_from(l).ok())
+        .filter(|l| *l > 0)
+        .unwrap_or(QA_REPEAT_LIMIT);
     if n < limit {
         return Ok(None);
     }
@@ -399,6 +416,47 @@ pub async fn qa_repeat(
     );
     set_hold(db, item, QA_PARKED, &reason, None).await?;
     Ok(Some(reason))
+}
+
+/// The scope fingerprint #50 compares: the item's detail and acceptance.
+const SCOPE: &str = "(SELECT md5(COALESCE(detail, '') || '|' || COALESCE(acceptance::text, ''))
+                       FROM plan_items WHERE id = $2::uuid)";
+
+/// #50: remember the item's scope (`metadata.itemScopes`) when it first
+/// starts. Kept off `plan_items.lane`, which marks lane state.
+///
+/// # Errors
+/// The database refuses the write.
+pub async fn record_scope(db: &PgPool, pipeline: &str, item: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{{itemScopes}}',
+                COALESCE(metadata->'itemScopes', '{{}}'::jsonb) || jsonb_build_object($2::text, {SCOPE}))
+          WHERE id = $1::uuid AND NOT (COALESCE(metadata->'itemScopes', '{{}}'::jsonb) ? $2::text)"
+    )))
+    .bind(pipeline)
+    .bind(item)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// #50: whether the item's detail or acceptance changed since it started;
+/// the new scope is remembered, so one edit restarts the item once.
+///
+/// # Errors
+/// The database refuses the write.
+pub async fn scope_changed(db: &PgPool, pipeline: &str, item: &str) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE pipelines SET metadata = jsonb_set(metadata, ARRAY['itemScopes', $2::text], to_jsonb({SCOPE}))
+          WHERE id = $1::uuid AND metadata->'itemScopes' ? $2::text
+            AND metadata->'itemScopes'->>$2::text IS DISTINCT FROM {SCOPE}"
+    )))
+    .bind(pipeline)
+    .bind(item)
+    .execute(db)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 /// Record a hold on an item (`kind`: [`DECISION`], [`DEFERRED`] with
@@ -431,10 +489,12 @@ pub async fn set_hold(
 /// # Errors
 /// The database refuses the write.
 pub async fn clear_hold(db: &PgPool, item: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE plan_items SET lane = lane - 'block' WHERE id = $1::uuid AND lane ? 'block'")
-        .bind(item)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "UPDATE plan_items SET lane = lane - 'block' WHERE id = $1::uuid AND lane ? 'block'",
+    )
+    .bind(item)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -445,7 +505,8 @@ pub async fn clear_hold(db: &PgPool, item: &str) -> Result<(), sqlx::Error> {
 /// The database refuses the write.
 pub async fn release_holds(db: &PgPool, pipeline: &str) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
-        "UPDATE plan_items SET lane = lane - 'block' || jsonb_build_object('state', 'queued'), updated_at = now()
+        "UPDATE plan_items SET lane = CASE WHEN lane ? 'state' THEN lane - 'block' || jsonb_build_object('state', 'queued')
+                                        ELSE lane - 'block' END, updated_at = now()
           WHERE pipeline_id = $1::uuid AND status = 'pending'
             AND lane->'block'->>'kind' = ANY($2::text[])",
     )
@@ -488,11 +549,19 @@ mod tests {
 
     #[test]
     fn named_prerequisites_and_priority_order() {
-        let gate = item("aaaaaaaa-gate", 0, "pending", &["bbbbbbbb merged", "cccccccc merged"]);
+        let gate = item(
+            "aaaaaaaa-gate",
+            0,
+            "pending",
+            &["bbbbbbbb merged", "cccccccc merged"],
+        );
         let p1 = item("bbbbbbbb-p1", 1, "pending", &[]);
         let p2 = item("cccccccc-p2", 2, "pending", &["mentions aaaaaaaa back"]);
         let deps = HashMap::new();
-        assert_eq!(named(&gate, &[gate.clone(), p1.clone(), p2.clone()], &deps), vec![p1.id.clone()]);
+        assert_eq!(
+            named(&gate, &[gate.clone(), p1.clone(), p2.clone()], &deps),
+            vec![p1.id.clone()]
+        );
         // Y → L → X: L (parked, waiting on Y) and Y come before X.
         let x = item("xxxxxxxx", 0, "pending", &[]);
         let l = item("llllllll", 1, "pending", &[]);
@@ -500,8 +569,15 @@ mod tests {
         let declared = HashMap::from([(l.id.clone(), vec![y.id.clone()])]);
         let walks = HashSet::from([l.id.clone()]);
         let plan = Plan::new(vec![x, l, y], HashMap::new(), &declared, &walks);
-        let order: Vec<&str> = plan.pending_in_order().iter().map(|i| i.id.as_str()).collect();
+        let order: Vec<&str> = plan
+            .pending_in_order()
+            .iter()
+            .map(|i| i.id.as_str())
+            .collect();
         assert_eq!(order, ["yyyyyyyy", "llllllll", "xxxxxxxx"]);
-        assert_eq!(plan.pick(Utc::now()).map(|i| i.id.as_str()), Some("yyyyyyyy"));
+        assert_eq!(
+            plan.pick(Utc::now()).map(|i| i.id.as_str()),
+            Some("yyyyyyyy")
+        );
     }
 }

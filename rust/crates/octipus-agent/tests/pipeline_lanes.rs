@@ -161,6 +161,9 @@ struct Item {
     /// The first Implement splits the item into these (queued) items, as
     /// `plan__add_items` with `splitOf` does (#48).
     split_into: &'static [&'static str],
+    /// The first Address stage asks the run to pause and rewrites the
+    /// item's detail while it stops (#50).
+    pause_and_rescope: bool,
 }
 
 #[derive(Default)]
@@ -305,7 +308,10 @@ impl Fx {
                     .unwrap();
             }
             if i.clean {
-                sh(&self.git.repo, &["branch", &GitLanes::branch(&ids[i.title]), "HEAD"]);
+                sh(
+                    &self.git.repo,
+                    &["branch", &GitLanes::branch(&ids[i.title]), "HEAD"],
+                );
             }
         }
         let mut meta = self.meta.clone();
@@ -558,9 +564,14 @@ impl Fx {
                         parts.push(pid);
                     }
                     let own = run.item.as_ref().unwrap().0.clone();
-                    let added = octipus_agent::pipeline_sched::add_dependencies(&self.pool, &run.pipeline_id, &own, &parts)
-                        .await
-                        .unwrap();
+                    let added = octipus_agent::pipeline_sched::add_dependencies(
+                        &self.pool,
+                        &run.pipeline_id,
+                        &own,
+                        &parts,
+                    )
+                    .await
+                    .unwrap();
                     assert_eq!(added, parts);
                 }
                 if let (Some(later), true) = (item.depend_on_later, first_try) {
@@ -708,7 +719,11 @@ impl Fx {
                 reply(format!("tested {title}"))
             }
             "QA" if self.meta["criteriaPass"] == true => {
-                self.log.lock().unwrap().runs.push(format!("QA-criteria:{title}"));
+                self.log
+                    .lock()
+                    .unwrap()
+                    .runs
+                    .push(format!("QA-criteria:{title}"));
                 let acceptance: Vec<String> = sqlx::query_scalar(
                     "SELECT jsonb_array_elements_text(COALESCE(acceptance, '[]'::jsonb)) FROM plan_items WHERE id = $1::uuid",
                 )
@@ -740,6 +755,30 @@ impl Fx {
                     return reply(QA_PASS.replace("\"ok\"", "\"Implement: checked item files\""));
                 }
                 reply(QA_PASS.into())
+            }
+            "Address" => {
+                let first = self
+                    .log
+                    .lock()
+                    .unwrap()
+                    .runs
+                    .iter()
+                    .filter(|r| **r == format!("Address:{title}"))
+                    .count()
+                    == 1;
+                if item.pause_and_rescope && first {
+                    octipus_agent::pipeline_walk::request_pause(&self.pool, &run.pipeline_id)
+                        .await
+                        .unwrap();
+                    sqlx::query("UPDATE plan_items SET detail = 'rescoped' WHERE id = $1::uuid")
+                        .bind(&run.item.as_ref().unwrap().0)
+                        .execute(&self.pool)
+                        .await
+                        .unwrap();
+                    // Lanes see the request at their next tick: stop in Address.
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                }
+                reply(format!("Address {title}"))
             }
             other => reply(format!("{other} {title}")),
         }
@@ -1012,6 +1051,16 @@ impl PipelineEffects for Fx {
 
     fn lanes(&self) -> Option<GitLanes> {
         Some(self.git.clone())
+    }
+
+    /// `meta.lateLines[stage]`: the lines that stage changes (#50).
+    async fn changed_lines(
+        &self,
+        stage: &str,
+        _cwd: Option<&str>,
+        _since: Option<&str>,
+    ) -> Option<u64> {
+        self.meta["lateLines"][stage].as_u64()
     }
 }
 
@@ -1520,7 +1569,10 @@ async fn oldest_exclusive_item_runs_next_then_the_rest_fan_out_issue40() {
     let h = &o.history;
     assert!(at(h, "started:A") > at(h, "merged:B"), "{h:?}");
     for t in ["C", "D"] {
-        assert!(at(h, &format!("started:{t}")) > at(h, "merged:A"), "{t}: {h:?}");
+        assert!(
+            at(h, &format!("started:{t}")) > at(h, "merged:A"),
+            "{t}: {h:?}"
+        );
     }
     let next_merge = h
         .iter()
@@ -1530,12 +1582,20 @@ async fn oldest_exclusive_item_runs_next_then_the_rest_fan_out_issue40() {
         .map_or(h.len(), |(n, _)| n);
     for t in ["E", "F", "G", "H"] {
         let s = at(h, &format!("started:{t}"));
-        assert!(s > at(h, "merged:A") && s < next_merge, "{t} fans out after A: {h:?}");
+        assert!(
+            s > at(h, "merged:A") && s < next_merge,
+            "{t} fans out after A: {h:?}"
+        );
     }
     let wait = &o.lanes["A"]["exclusiveWait"];
     assert!(wait["since"].is_string(), "{wait}");
     assert!(wait["waitedSeconds"].as_i64().is_some(), "{wait}");
-    let blocking: Vec<&str> = wait["blocking"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    let blocking: Vec<&str> = wait["blocking"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
     assert!(blocking.contains(&"E") && blocking.contains(&"C"), "{wait}");
 }
 
@@ -1951,10 +2011,21 @@ async fn a_decision_holds_only_its_item_and_dependents_issue3() {
             ("pending", "pending"),
             "parallel {parallel}"
         );
-        assert_eq!(o.lanes["A"]["block"]["kind"], "decision", "parallel {parallel}");
-        assert!(o.summary.contains("Which way for A?") || o.summary.contains("decision"), "{}", o.summary);
+        assert_eq!(
+            o.lanes["A"]["block"]["kind"], "decision",
+            "parallel {parallel}"
+        );
+        assert!(
+            o.summary.contains("Which way for A?") || o.summary.contains("decision"),
+            "{}",
+            o.summary
+        );
         let log = manager.effects().log.lock().unwrap();
-        assert!(!log.runs.contains(&"Implement:C".to_owned()), "{:?}", log.runs);
+        assert!(
+            !log.runs.contains(&"Implement:C".to_owned()),
+            "{:?}",
+            log.runs
+        );
         assert!(log.runs.contains(&"QA:B".to_owned()), "{:?}", log.runs);
     }
 }
@@ -1978,9 +2049,15 @@ async fn a_deferred_item_lets_others_run_and_resume_releases_it_issue7() {
         let (manager, id) = walk(&pool, git, items, meta, &body).await;
         let o = outcome(&pool, &id).await;
         assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
-        assert_eq!((o.items["A"].as_str(), o.items["B"].as_str()), ("pending", "done"));
+        assert_eq!(
+            (o.items["A"].as_str(), o.items["B"].as_str()),
+            ("pending", "done")
+        );
         assert_eq!(o.lanes["A"]["block"]["kind"], "deferred");
-        assert_eq!(o.meta["resumeAfter"], "2099-01-01T00:00:00.000Z", "the run wakes at A's time");
+        assert_eq!(
+            o.meta["resumeAfter"], "2099-01-01T00:00:00.000Z",
+            "the run wakes at A's time"
+        );
         manager
             .resume(&config(), &id, &specs(&body), None, false)
             .await
@@ -1989,7 +2066,110 @@ async fn a_deferred_item_lets_others_run_and_resume_releases_it_issue7() {
         assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
         assert_eq!(o.items["A"], "done");
         let log = manager.effects().log.lock().unwrap();
-        assert_eq!(log.implement_inputs["A"].len(), 2, "resumed early, without an item edit");
+        assert_eq!(
+            log.implement_inputs["A"].len(),
+            2,
+            "resumed early, without an item edit"
+        );
+    }
+}
+
+/// Known issue #50, serial and lane paths: the item is stopped in Address
+/// Review and its detail rewritten; resume restarts it at Implementation.
+#[tokio::test]
+async fn a_scope_edit_while_stopped_restarts_the_item_at_implementation_issue50() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![Item {
+            pause_and_rescope: true,
+            ..item("A", lane(&["a"]))
+        }];
+        let meta = json!({ "maxParallelItems": parallel });
+        let body = ["Implement", "Check", "Review", "Address", "QA"];
+        let (manager, id) = walk(&pool, git, items, meta, &body).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        manager
+            .resume(&config(), &id, &specs(&body), None, false)
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let log = manager.effects().log.lock().unwrap();
+        assert_eq!(
+            o.history.is_empty(),
+            parallel == 1,
+            "serial at 1: {:?}",
+            o.history
+        );
+        let a: Vec<&str> = log
+            .runs
+            .iter()
+            .filter(|r| r.ends_with(":A"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            a,
+            [
+                "Implement:A",
+                "Check:A",
+                "Review:A",
+                "Address:A",
+                "Implement:A",
+                "Check:A",
+                "Review:A",
+                "Address:A",
+                "QA:A"
+            ],
+            "parallel {parallel}"
+        );
+    }
+}
+
+/// Known issue #50, serial and lane paths: Address Review changing more
+/// than `lateChangeThreshold` lines replays Testing (Check) and Code Review
+/// once before QA; at or under the threshold QA follows directly.
+#[tokio::test]
+async fn a_large_late_change_replays_testing_and_review_before_qa_issue50() {
+    for (parallel, lines) in [(1, 500), (3, 500), (1, 200), (3, 200)] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![item("A", lane(&["a"]))];
+        let meta = json!({ "maxParallelItems": parallel, "lateLines": { "Address": lines } });
+        let body = ["Implement", "Check", "Review", "Address", "QA"];
+        let (manager, id) = walk(&pool, git, items, meta, &body).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let log = manager.effects().log.lock().unwrap();
+        let a: Vec<&str> = log
+            .runs
+            .iter()
+            .filter(|r| r.ends_with(":A"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            o.history.is_empty(),
+            parallel == 1,
+            "serial at 1: {:?}",
+            o.history
+        );
+        let expected: &[&str] = if lines > 200 {
+            assert_eq!(o.meta["lateReplays"][&o.ids["A"]]["lines"], 500);
+            &[
+                "Implement:A",
+                "Check:A",
+                "Review:A",
+                "Address:A",
+                "Check:A",
+                "Review:A",
+                "Address:A",
+                "QA:A",
+            ]
+        } else {
+            &["Implement:A", "Check:A", "Review:A", "Address:A", "QA:A"]
+        };
+        assert_eq!(a, expected, "parallel {parallel}, {lines} lines");
     }
 }
 
@@ -2026,7 +2206,11 @@ async fn a_stage_wait_on_an_item_is_a_dependency_and_breaks_the_cycle_issue43() 
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(deps, vec![item_id(&o, "Y")], "the wait is recorded as dependsOn");
+        assert_eq!(
+            deps,
+            vec![item_id(&o, "Y")],
+            "the wait is recorded as dependsOn"
+        );
         let log = manager.effects().log.lock().unwrap();
         let implements: Vec<&str> = log
             .runs
@@ -2061,14 +2245,29 @@ async fn a_gate_waits_for_the_items_its_acceptance_names_issue46() {
         let o = outcome(&pool, &id).await;
         assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
         let log = manager.effects().log.lock().unwrap();
-        let implements: Vec<&str> = log.runs.iter().filter_map(|r| r.strip_prefix("Implement:")).collect();
-        assert_eq!(implements.last(), Some(&"G"), "parallel {parallel}: {implements:?}");
+        let implements: Vec<&str> = log
+            .runs
+            .iter()
+            .filter_map(|r| r.strip_prefix("Implement:"))
+            .collect();
+        assert_eq!(
+            implements.last(),
+            Some(&"G"),
+            "parallel {parallel}: {implements:?}"
+        );
         assert_eq!(implements.len(), 3, "the gate ran once: {implements:?}");
         if parallel > 1 {
             let h = &o.history;
-            assert!(at(h, "started:G") > at(h, "merged:P1") && at(h, "started:G") > at(h, "merged:P2"), "{h:?}");
+            assert!(
+                at(h, "started:G") > at(h, "merged:P1") && at(h, "started:G") > at(h, "merged:P2"),
+                "{h:?}"
+            );
             let named = o.meta["laneHistory"].as_array().unwrap().iter().any(|e| {
-                e["event"] == "queued" && e["item"] == "G" && e["reason"].as_str().is_some_and(|r| r.contains("dependency"))
+                e["event"] == "queued"
+                    && e["item"] == "G"
+                    && e["reason"]
+                        .as_str()
+                        .is_some_and(|r| r.contains("dependency"))
             });
             assert!(named, "{:?}", o.meta["laneHistory"]);
         }
@@ -2094,11 +2293,22 @@ async fn identical_qa_failures_without_commits_park_the_item_issue46() {
         let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
         let o = outcome(&pool, &id).await;
         assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
-        assert_eq!((o.items["Q"].as_str(), o.items["R"].as_str()), ("pending", "done"));
-        assert_eq!(o.lanes["Q"]["block"]["kind"], "qa_parked", "{}", o.lanes["Q"]);
+        assert_eq!(
+            (o.items["Q"].as_str(), o.items["R"].as_str()),
+            ("pending", "done")
+        );
+        assert_eq!(
+            o.lanes["Q"]["block"]["kind"], "qa_parked",
+            "{}",
+            o.lanes["Q"]
+        );
         assert_eq!(o.lanes["Q"]["qaRepeat"]["count"], 3);
         let log = manager.effects().log.lock().unwrap();
-        assert_eq!(log.runs.iter().filter(|r| *r == "QA:Q").count(), 3, "parallel {parallel}");
+        assert_eq!(
+            log.runs.iter().filter(|r| *r == "QA:Q").count(),
+            3,
+            "parallel {parallel}"
+        );
         assert_eq!(log.escalations, 0, "parked, not escalated");
     }
 }
@@ -2129,10 +2339,17 @@ async fn a_dependency_edit_requeues_the_active_item_issue46() {
         let qa_a = log.runs.iter().position(|r| r == "QA:A").unwrap();
         let qa_b = log.runs.iter().position(|r| r == "QA:B").unwrap();
         assert!(qa_b < qa_a, "A waits for B: {:?}", log.runs);
-        assert_eq!(log.implement_inputs["A"].len(), 1, "resumed from its saved stage");
+        assert_eq!(
+            log.implement_inputs["A"].len(),
+            1,
+            "resumed from its saved stage"
+        );
         if parallel > 1 {
             let h = &o.history;
-            assert!(at(h, "blocked:A") < at(h, "merged:B") && at(h, "merged:B") < at(h, "merged:A"), "{h:?}");
+            assert!(
+                at(h, "blocked:A") < at(h, "merged:B") && at(h, "merged:B") < at(h, "merged:A"),
+                "{h:?}"
+            );
         }
     }
 }
@@ -2150,7 +2367,10 @@ async fn a_split_holds_its_parent_and_the_gate_issue48() {
                 split_into: &["A", "B"],
                 ..item("P", lane(&["p"]))
             },
-            item("G", Some(json!({ "touches": ["db-schema"], "dependsOn": ["P"] }))),
+            item(
+                "G",
+                Some(json!({ "touches": ["db-schema"], "dependsOn": ["P"] })),
+            ),
             Item {
                 queued: true,
                 ..item("A", None)
@@ -2165,13 +2385,29 @@ async fn a_split_holds_its_parent_and_the_gate_issue48() {
         let o = outcome(&pool, &id).await;
         assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
         let log = manager.effects().log.lock().unwrap();
-        let pos = |r: &str| log.runs.iter().position(|x| x == r).unwrap_or_else(|| panic!("{r}: {:?}", log.runs));
-        assert!(pos("QA:A") < pos("QA:P") && pos("QA:B") < pos("QA:P"), "{:?}", log.runs);
+        let pos = |r: &str| {
+            log.runs
+                .iter()
+                .position(|x| x == r)
+                .unwrap_or_else(|| panic!("{r}: {:?}", log.runs))
+        };
+        assert!(
+            pos("QA:A") < pos("QA:P") && pos("QA:B") < pos("QA:P"),
+            "{:?}",
+            log.runs
+        );
         assert!(pos("QA:P") < pos("Implement:G"), "{:?}", log.runs);
-        assert_eq!(log.implement_inputs["P"].len(), 1, "P continues from its saved stage");
+        assert_eq!(
+            log.implement_inputs["P"].len(),
+            1,
+            "P continues from its saved stage"
+        );
         if parallel > 1 {
             let h = &o.history;
-            assert!(at(h, "merged:A") < at(h, "merged:P") && at(h, "merged:B") < at(h, "merged:P"), "{h:?}");
+            assert!(
+                at(h, "merged:A") < at(h, "merged:P") && at(h, "merged:B") < at(h, "merged:P"),
+                "{h:?}"
+            );
             assert!(at(h, "merged:P") < at(h, "started:G"), "{h:?}");
         }
     }
@@ -3324,7 +3560,10 @@ async fn auto_override_applies_to_a_running_requeued_lane_issue45() {
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
     let h = &o.history;
-    assert!(at(h, "started:T") < at(h, "merged:S"), "T runs beside S: {h:?}");
+    assert!(
+        at(h, "started:T") < at(h, "merged:S"),
+        "T runs beside S: {h:?}"
+    );
     let first_reason = o.meta["laneHistory"]
         .as_array()
         .unwrap()
@@ -3375,7 +3614,10 @@ async fn clean_merge_recheck_clears_the_requeue_flag_issue45() {
     let h = &o.history;
     assert!(h.contains(&"merge_recheck_clean:S".to_owned()), "{h:?}");
     assert!(lane_peak(h) >= 2, "S runs as a normal lane: {h:?}");
-    assert!(at(h, "started:S") < at(h, "merged:T") && at(h, "started:T") < at(h, "merged:S"), "{h:?}");
+    assert!(
+        at(h, "started:S") < at(h, "merged:T") && at(h, "started:T") < at(h, "merged:S"),
+        "{h:?}"
+    );
     // U has no branch to recheck: it keeps running alone and says why.
     let reasons: Vec<&str> = o.meta["laneHistory"]
         .as_array()
@@ -3385,7 +3627,9 @@ async fn clean_merge_recheck_clears_the_requeue_flag_issue45() {
         .filter_map(|e| e["reason"].as_str())
         .collect();
     assert!(
-        reasons.iter().any(|r| r.contains("plan_items.lane.serial") && r.contains("parallel: \"auto\"")),
+        reasons
+            .iter()
+            .any(|r| r.contains("plan_items.lane.serial") && r.contains("parallel: \"auto\"")),
         "{reasons:?}"
     );
 }
