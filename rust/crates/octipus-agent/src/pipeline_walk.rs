@@ -69,6 +69,9 @@ use crate::qa_gate::{
 };
 use crate::text::{js_tail, js_trim};
 
+mod resilience;
+pub use resilience::{auth_remediation, classify_failure};
+
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
 /// `VERDICT_REPAIR_LIMIT`.
@@ -364,6 +367,10 @@ pub struct StageRun {
     pub framework_verified: bool,
     /// The stage's template declaration: role tools, purpose, read-only.
     pub spec: StageSpec,
+    /// Providers that must not run this attempt (known issue #12: they
+    /// refused it). The effect moves to the next configured provider; when
+    /// none is left the attempt fails with the refusal again.
+    pub excluded_providers: Vec<String>,
 }
 
 /// One evidence-hook visit, for [`PipelineEffects::run_evidence_hooks`].
@@ -470,6 +477,18 @@ pub enum FailureKind {
     /// `StageReadOnlyViolation`: a read-only stage changed files. `report`
     /// is the stage's raw reply, kept for the coordinator.
     ReadOnly { report: String },
+    /// Known issue #12: the provider refused the content. Retried once on
+    /// the next provider; then only the item pauses.
+    Refusal { provider: String },
+    /// Known issue #26: the provider's login or key failed. No backup is
+    /// tried; the run pauses with `auth_required` and the remediation.
+    Auth {
+        provider: String,
+        remediation: String,
+    },
+    /// Known issue #36: a resolver or connection error. The same provider is
+    /// retried with backoff, then the stage waits for the network.
+    Network,
 }
 
 /// A question for a person (`requestPipelineApproval`).
@@ -628,6 +647,12 @@ pub trait PipelineEffects: Send + Sync {
     /// Deliver a notification; failures are the effect's to log.
     fn notify(&self, _notice: Notice) -> impl Future<Output = ()> + Send {
         async {}
+    }
+
+    /// Known issue #36: whether the providers are reachable again. A stage
+    /// waiting for the network reruns once this passes.
+    fn network_probe(&self) -> impl Future<Output = bool> + Send {
+        async { true }
     }
     /// The required gates on the run branch after a lane merged into it
     /// (`cwd` is the run checkout). Runs under the heavy-gate semaphore.
@@ -1830,7 +1855,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             Ok(p) => p.map_or(0, |p| denial_records(&p.metadata).len()),
             Err(_) => 0,
         };
-        let outcome = self.walk(run, resume).await;
+        let outcome = match self.settle_auth(run).await {
+            Ok(()) => Box::pin(self.walk(run, resume)).await,
+            Err(e) => Err(e),
+        };
         let result = self.settle(run, outcome).await;
         if let Err(err) = self.publish_overnight_summary(run, previous_denials).await {
             tracing::error!(%err, pipeline_id = run.id, "Could not publish overnight denial summary");
@@ -3254,6 +3282,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             verification_only,
             framework_verified,
             spec: spec.clone(),
+            excluded_providers: Vec::new(),
         };
         let mut recheck_corrected = false;
         // One attempt may run the worker more than once: after a recorded
@@ -3455,7 +3484,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         }).await?;
                         return Ok(StepVisit::Blocked("Read-only write flagged; verdict retained. Coordinator must inspect the write before resuming verification.".to_owned()));
                     }
-                    if tool_unavailable(&message) {
+                    if let Some(after) = Box::pin(
+                        self.resilient(run, node, &mut stage, &kind, &message, item_id, lane),
+                    )
+                    .await?
+                    {
+                        after
+                    } else if tool_unavailable(&message) {
                         After::Visit(
                             self.pause_for(
                                 run,
@@ -5489,7 +5524,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 json!({ "stage": node.name, "queueReason": null }),
             )
             .await?;
-            let attempt_id = uuid::Uuid::new_v4().to_string();
+            let attempt_id = match self.held_attempt(&item.id, &cursor).await? {
+                Some(held) => held,
+                None => uuid::Uuid::new_v4().to_string(),
+            };
             s.attempt_id = Some(attempt_id.clone());
             let spec = run.spec(&gnode).cloned();
             // The serial walker's sign-off gate, answered per lane (R5).

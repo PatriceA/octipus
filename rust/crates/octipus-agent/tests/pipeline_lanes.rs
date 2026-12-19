@@ -13,6 +13,9 @@
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+/// KI-C W1d: stage resilience and result delivery, serial and lane paths.
+#[path = "pipeline_lanes/resilience.rs"]
+mod resilience;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -322,18 +322,39 @@ async fn owner(db: &PgPool, pipeline_id: &str) -> Result<Option<Owner>, sqlx::Er
 }
 
 /// `resolveStageModel` through the role's topic.
-async fn stage_row(db: &PgPool, user: &str, topic: &str) -> Result<ModelConfigRow, String> {
+/// Known issue #12: a provider in `excluded` (it refused this attempt) is
+/// replaced by the topic's Backup binding; with no other backup the attempt
+/// cannot run.
+async fn stage_row(
+    db: &PgPool,
+    user: &str,
+    topic: &str,
+    excluded: &[String],
+) -> Result<ModelConfigRow, String> {
     let registry = ModelRegistry::new(db.clone());
-    let who = Requester {
+    let who = || Requester {
         user_id: Some(user),
         in_space: false,
         space_role: None,
         sponsor: None,
     };
-    resolve_by_topic(&registry, &|_| false, who, topic, false, true)
+    let primary = resolve_by_topic(&registry, &|_| false, who(), topic, false, true)
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("No model bound to topic '{topic}'"))
+        .ok_or_else(|| format!("No model bound to topic '{topic}'"))?;
+    if !excluded.contains(&primary.name) {
+        return Ok(primary);
+    }
+    resolve_by_topic(&registry, &|_| false, who(), topic, true, false)
+        .await
+        .map_err(|e| e.to_string())?
+        .filter(|b| !excluded.contains(&b.name))
+        .ok_or_else(|| {
+            format!(
+                "Every provider bound to topic '{topic}' refused this attempt ({}).",
+                excluded.join(", ")
+            )
+        })
 }
 
 fn failed(message: impl Into<String>) -> StageResult {
@@ -370,9 +391,18 @@ impl NativeEffects {
             }
             Err(e) => return failed(e.to_string()),
         };
-        let row = match stage_row(db, &o.user, &role.topic).await {
+        let row = match stage_row(db, &o.user, &role.topic, &run.excluded_providers).await {
             Ok(r) => r,
-            Err(e) => return failed(e),
+            Err(e) if run.excluded_providers.is_empty() => return failed(e),
+            Err(e) => {
+                return StageResult::Failed {
+                    message: e,
+                    tokens: 0,
+                    kind: FailureKind::Refusal {
+                        provider: run.excluded_providers.join(", "),
+                    },
+                };
+            }
         };
         // Protected session content stays on local models, as for any agent.
         let row = match crate::routes::voice::speech::Speech::new(&state) {
@@ -573,10 +603,12 @@ impl NativeEffects {
             }
             Err(e) => {
                 handle.fail(&e.to_string());
+                // Known issues #12/#26/#36: refusals, logins and outages are
+                // not the item's failure.
                 return StageResult::Failed {
+                    kind: octipus_agent::pipeline_walk::classify_failure(&e.to_string(), &row.name),
                     message: e.to_string(),
                     tokens,
-                    kind: FailureKind::Other,
                 };
             }
         };
@@ -975,7 +1007,7 @@ impl PipelineEffects for NativeEffects {
         let Ok(Some(role)) = role_row(&self.db, &run.role).await else {
             return out;
         };
-        if let Ok(row) = stage_row(&self.db, &o.user, &role.topic).await {
+        if let Ok(row) = stage_row(&self.db, &o.user, &role.topic, &run.excluded_providers).await {
             out.insert("model".into(), json!(row.model_id));
             out.insert("modelName".into(), json!(row.name));
             out.insert("provider".into(), json!(row.provider));
