@@ -1288,13 +1288,8 @@ pub(crate) async fn add_items(
                 .filter_map(|i| i["ordinal"].as_i64())
                 .fold(-1, i64::max)
                 + 1;
-            let check = json!(
-                items
-                    .iter()
-                    .map(|(t, d, a)| json!([t, d, a]))
-                    .collect::<Vec<_>>()
-            );
-            assert_no_credential_templates([], Some(&check)).map_err(fail)?;
+            // Known issue #83: titles, details and acceptance criteria are
+            // prose that may quote the vault syntax; Node refused it here.
             if items.is_empty() {
                 return Ok(Reply::ok(json!({ "added": [] })));
             }
@@ -1432,13 +1427,9 @@ pub(crate) async fn update_item(
                 .acceptance
                 .as_ref()
                 .map(|a| normalize_acceptance(Some(a)).map_or(Value::Null, |list| json!(list)));
-            let check = json!([
-                &patch.title,
-                &patch.detail,
-                &acceptance,
-                &touches,
-                &patch.depends_on
-            ]);
+            // Title, detail and acceptance are prose that may quote the vault
+            // syntax (known issue #83); lane fields are handed on.
+            let check = json!([&touches, &patch.depends_on]);
             assert_no_credential_templates([], Some(&check)).map_err(fail)?;
             let mut tx = db.begin().await?;
             let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(

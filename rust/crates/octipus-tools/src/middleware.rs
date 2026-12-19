@@ -715,28 +715,79 @@ fn flow_args<'a>(
 
 /// `assertNoCredentialTemplates`.
 pub(crate) fn credential_template(v: &Value) -> bool {
-    // `/\{\{\s*secret\s*:/i` or `/\$\{\s*vault\s*\./i` (ASCII case folding).
-    fn text(s: &str) -> bool {
-        let l = s.to_ascii_lowercase();
-        let ws = |s: &str| {
-            s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-                .to_owned()
-        };
-        let hit = |open: &str, word: &str, close: char| {
-            l.match_indices(open).any(|(i, _)| {
-                ws(&l[i + open.len()..])
-                    .strip_prefix(word)
-                    .is_some_and(|r| ws(r).starts_with(close))
-            })
-        };
-        hit("{{", "secret", ':') || hit("${", "vault", '.')
-    }
+    template_field(v, "", &|_| false).is_some()
+}
+
+/// `/\{\{\s*secret\s*:/i` or `/\$\{\s*vault\s*\./i` (ASCII case folding).
+fn template_text(s: &str) -> bool {
+    let l = s.to_ascii_lowercase();
+    let ws = |s: &str| {
+        s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .to_owned()
+    };
+    let hit = |open: &str, word: &str, close: char| {
+        l.match_indices(open).any(|(i, _)| {
+            ws(&l[i + open.len()..])
+                .strip_prefix(word)
+                .is_some_and(|r| ws(r).starts_with(close))
+        })
+    };
+    hit("{{", "secret", ':') || hit("${", "vault", '.')
+}
+
+/// The path (`command`, `env.TOKEN`, `items[0].touches[1]`) of the first
+/// key or string holding a vault template, skipping the subtrees under keys
+/// `quotable` accepts.
+fn template_field(v: &Value, at: &str, quotable: &dyn Fn(&str) -> bool) -> Option<String> {
     match v {
-        Value::String(s) => text(s),
-        Value::Array(a) => a.iter().any(credential_template),
-        Value::Object(o) => o.iter().any(|(k, v)| text(k) || credential_template(v)),
-        _ => false,
+        Value::String(s) => template_text(s).then(|| at.to_owned()),
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .find_map(|(i, v)| template_field(v, &format!("{at}[{i}]"), quotable)),
+        Value::Object(o) => o.iter().find_map(|(k, v)| {
+            let path = if at.is_empty() {
+                k.clone()
+            } else {
+                format!("{at}.{k}")
+            };
+            if template_text(k) {
+                Some(path)
+            } else if quotable(k) {
+                None
+            } else {
+                template_field(v, &path, quotable)
+            }
+        }),
+        _ => None,
     }
+}
+
+/// Known issue #83 (accepted deviation from Node's `assertNoCredentialTemplates`,
+/// which refuses a match anywhere): plan item prose (titles, details,
+/// acceptance criteria, notes) is stored for people and agents to read and is
+/// never interpolated or handed to a tool, so it may quote the syntax.
+fn quotable(tool_id: &str, name: &str) -> fn(&str) -> bool {
+    fn prose(key: &str) -> bool {
+        matches!(key, "title" | "detail" | "acceptance" | "notes")
+    }
+    fn none(_: &str) -> bool {
+        false
+    }
+    if tool_id == "plan" && matches!(name, "add_items" | "update_item") {
+        prose
+    } else {
+        none
+    }
+}
+
+/// The credential-boundary refusal for the arguments of `<tool_id>__<name>`,
+/// naming the argument that matched; `None` when they may run.
+#[must_use]
+pub fn credential_refusal(tool_id: &str, name: &str, args: &Map<String, Value>) -> Option<String> {
+    let quotable = quotable(tool_id, name);
+    template_field(&Value::Object(args.clone()), "", &quotable)
+        .map(|field| format!("{CREDENTIAL_REFUSAL} Matched argument: {field}."))
 }
 
 pub const CREDENTIAL_REFUSAL: &str = "Vault interpolation is disabled in general tool arguments and persisted content. Policy credential-boundary blocks general interpolation. Use connections__list and connections__request (or connections__git_fetch/git_push) with a configured connection name; MCP credentials belong in operator-configured credentialConnection bindings. If no profile exists, report missing connection configuration rather than invalid credentials; do not put credential values in commands, files, URLs, plans or notes.";
@@ -922,8 +973,8 @@ pub async fn dispatch(
     let Some(handler) = group.handlers().iter().find(|h| h.name == name) else {
         return Ok(json!({ "error": format!("Tool '{}__{name}' not found", group.id()) }));
     };
-    if credential_template(&Value::Object(args.clone())) {
-        return Err(DispatchError::NotExecuted(CREDENTIAL_REFUSAL.into()));
+    if let Some(refusal) = credential_refusal(group.id(), name, args) {
+        return Err(DispatchError::NotExecuted(refusal));
     }
     if let Some(off) = group.capability_off(handler) {
         return Ok(json!({ "error": off }));
@@ -1191,6 +1242,59 @@ mod tests {
         for s in ["{{secrets}}", "${vaults.k}", "secret: x", "{ {secret:"] {
             assert!(!credential_template(&json!({"a": s})), "{s}");
         }
+    }
+
+    /// Known issue #83: the refusal names the matched argument, and plan
+    /// item prose may quote the syntax while fields handed on may not.
+    #[test]
+    fn credential_refusal_names_the_field_and_lets_plan_prose_quote() {
+        let args = |v: Value| v.as_object().cloned().unwrap();
+        let refused = |tool, name, v| {
+            credential_refusal(tool, name, &args(v))
+                .map(|m| m.strip_prefix(CREDENTIAL_REFUSAL).unwrap().to_owned())
+        };
+        assert_eq!(
+            refused(
+                "shell",
+                "run",
+                json!({"command": "echo", "env": {"T": "${vault.k}"}})
+            ),
+            Some(" Matched argument: env.T.".into())
+        );
+        assert_eq!(
+            refused("shell", "run", json!({"args": ["a", "{{secret:k}}"]})),
+            Some(" Matched argument: args[1].".into())
+        );
+        assert_eq!(
+            refused("shell", "run", json!({"{{secret:k}}": 1})),
+            Some(" Matched argument: {{secret:k}}.".into())
+        );
+        // A prose key elsewhere is no exemption.
+        assert_eq!(
+            refused("shell", "run", json!({"detail": "{{secret:k}}"})),
+            Some(" Matched argument: detail.".into())
+        );
+        let quoted = "`{{secret:k}}` and `${vault.k}`";
+        for name in ["add_items", "update_item"] {
+            assert_eq!(
+                refused(
+                    "plan",
+                    name,
+                    json!({"title": quoted, "detail": quoted,
+                    "items": [{"title": quoted, "detail": quoted, "acceptance": [quoted], "notes": quoted}]})
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            refused(
+                "plan",
+                "add_items",
+                json!({"items": [{"title": quoted, "dependsOn": [quoted]}]})
+            ),
+            Some(" Matched argument: items[0].dependsOn[0].".into())
+        );
+        assert_eq!(refused("shell", "run", json!({"command": "echo ok"})), None);
     }
 
     #[test]

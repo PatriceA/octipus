@@ -585,6 +585,50 @@ async fn checkpoint_and_resume_refusals_preserve_state() {
     drop(pg);
 }
 
+/// Known issue #83: plan item text may quote the vault placeholder syntax
+/// over REST; a lane field that is handed on still may not.
+#[tokio::test]
+async fn plan_item_text_may_quote_vault_syntax() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let p = format!("/api/pipelines/{PAUSED}/plan");
+    let quoted = "Never put `{{ secret:key }}` or `${vault.token}` in a command";
+    let (st, body) = call(
+        &app,
+        "POST",
+        &p,
+        "alice",
+        Some(json!({"items": [{"title": quoted, "detail": quoted, "acceptance": [quoted]}]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["added"][0]["detail"], quoted);
+    assert_eq!(body["added"][0]["acceptance"], json!([quoted]));
+    let item = format!("{p}/{}", body["added"][0]["id"].as_str().unwrap());
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &item,
+        "alice",
+        Some(json!({"detail": format!("{quoted}!"), "acceptance": [quoted]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["item"]["detail"], format!("{quoted}!"));
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &item,
+        "alice",
+        Some(json!({"touches": ["{{secret:k}}/**"]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Known issue #10: a malformed id is 400, an unknown one 404, and neither
 /// that nor a failing query ever puts SQL text in the body.
 #[tokio::test]
