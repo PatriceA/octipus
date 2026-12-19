@@ -156,6 +156,9 @@ struct Tools {
     turn: Turn,
     segment: Option<String>,
     email: bool,
+    /// `context.space`: the turn runs in a shared space (a room turn), so
+    /// the approval route takes the space branch for its requester.
+    space: Option<octipus_tools::space_route::SpaceScope>,
 }
 
 /// One headless browser per process (Node's singleton), rebuilt when the
@@ -836,6 +839,34 @@ async fn build_runtime(
         .map_err(|e| e.to_string())?,
         None => None,
     };
+    // `context.space` of a turn in a shared workspace (KI #65): membership,
+    // role and room door are read again by the approval route at every call.
+    let shared = match &turn.workspace_id {
+        Some(ws) => sqlx::query_scalar::<_, bool>(
+            "SELECT kind = 'shared' FROM workspaces WHERE id::text = $1",
+        )
+        .bind(ws)
+        .fetch_optional(&db)
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or(false),
+        None => false,
+    };
+    let space = turn
+        .workspace_id
+        .clone()
+        .filter(|_| shared)
+        .map(|workspace_id| octipus_tools::space_route::SpaceScope {
+            workspace_id,
+            hosts: matches!(
+                settings
+                    .service
+                    .get("federation.mode")
+                    .and_then(Value::as_str),
+                Some("host" | "both")
+            ),
+            audience_federated: false,
+        });
     Ok(Tools {
         state: Arc::downgrade(state),
         db,
@@ -844,6 +875,7 @@ async fn build_runtime(
         turn,
         segment,
         email,
+        space,
     })
 }
 
@@ -1007,6 +1039,11 @@ impl Tools {
     /// `executionEnvironmentFor` refuses (removed, disabled or ambiguous
     /// environment), or the settings, session or vault cannot be read.
     async fn environment(&self, group: &str, agent_id: &str) -> Result<Option<Selected>, String> {
+        // `executionEnvironmentFor`: none for a space turn; the space's
+        // membership enforcement stays authoritative.
+        if self.space.is_some() {
+            return Ok(None);
+        }
         let state = self.state.upgrade().ok_or("server is shutting down")?;
         let t = &self.turn;
         let Some((profile, context)) = crate::routes::sessions::turn_environment(
@@ -1185,8 +1222,8 @@ impl Tools {
             // Node's `/api/tools` runs `BaseTool` alone: no flow guard.
             flow: None,
             environment: selected.as_ref().map(|s| s.policy.clone()),
-            environment_now: Some(self.environment_lookup()),
-            space: None,
+            environment_now: self.space.is_none().then(|| self.environment_lookup()),
+            space: self.space.clone(),
         };
         let ctx = self.context(agent_id, selected);
         with_hooks(state, &self.db, group.id(), name, args, |args| async move {
@@ -1230,6 +1267,7 @@ impl Tools {
             }),
             project_path: selected.as_ref().and_then(|s| s.project_path.clone()),
             environment: selected.map(|s| s.environment),
+            in_space: self.space.is_some(),
             ..ToolContext::default()
         }
     }
@@ -1263,9 +1301,8 @@ impl Tools {
             companion_maintenance: self.companion_maintenance().await,
             flow: Some(self.flow_mode().await),
             environment: selected.as_ref().map(|s| s.policy.clone()),
-            environment_now: Some(self.environment_lookup()),
-            // A native turn is personal: a space turn keeps the no-scope denial.
-            space: None,
+            environment_now: self.space.is_none().then(|| self.environment_lookup()),
+            space: self.space.clone(),
         };
         let ctx = self.context(agent_id, selected);
         if let Some(group) = group {
