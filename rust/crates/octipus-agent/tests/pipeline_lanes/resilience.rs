@@ -592,3 +592,92 @@ async fn accepted_retained_verdict_advances_without_rerunning_the_stage_issue37(
         assert!(o.meta.get("retainedVerdict").is_none());
     }
 }
+
+/// Known issue #17 (combined), serial and lane paths: a standing run
+/// decision, a stage note about the decided matter and a coordinator item
+/// edit made while the run is paused. The run never asks, the resumed brief
+/// carries the decision and the edit's evidence, and a decision scoped to
+/// another stage stays out of it.
+#[tokio::test]
+async fn standing_approval_note_and_item_edit_before_resume_issue17() {
+    const EVIDENCE: &str = "Detail now tracks upstream PR #596, opened under the standing approval";
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let items = vec![
+            Item {
+                implement_reply: Some(
+                    "done\n```handoff\n{\"completedWork\": \"a\", \"openQuestions\": [\"confirm the user's approval before opening the upstream PR\"]}\n```",
+                ),
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ];
+        let meta = json!({ "maxParallelItems": parallel, "recordDecision": "Upstream PRs are authorized" });
+        let script: Script = Box::new(|run, n| {
+            (key_of(run) == "QA:A" && n == 1).then(|| {
+                failed(
+                    FailureKind::Auth {
+                        provider: "cli/claude".into(),
+                        remediation: "claude auth login".into(),
+                    },
+                    "Failed to authenticate",
+                )
+            })
+        });
+        let (m, id, _dir) = rwalk(
+            &pool,
+            items,
+            meta,
+            &["Implement", "QA"],
+            Arc::default(),
+            script,
+        )
+        .await;
+        let label = format!("parallel {parallel}");
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "{label}: {}", o.summary);
+        octipus_agent::pipeline_walk::record_run_decision(
+            &pool,
+            &id,
+            "Never deploy",
+            Some("stage:Check"),
+            USER,
+        )
+        .await
+        .unwrap();
+        let edit = json!([{ "update": [{ "id": o.ids["A"], "detail": "track upstream PR #596" }],
+            "evidence": EVIDENCE }]);
+        sqlx::query("UPDATE pipelines SET metadata = metadata || jsonb_build_object('pendingItemEdits', $2::jsonb) WHERE id = $1::uuid")
+            .bind(&id)
+            .bind(edit.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        m.resume(&config(), &id, &specs(&["Implement", "QA"]), None, false)
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+        let log = m.effects().fx.log.lock().unwrap();
+        assert!(log.asks.is_empty() && log.decision_asks == 0, "{label}");
+        drop(log);
+        let qa = m.effects().calls_of("QA:A");
+        let brief = &qa.last().unwrap().input;
+        assert!(
+            brief.contains("Upstream PRs are authorized"),
+            "{label}: {brief}"
+        );
+        assert!(
+            brief.contains("COORDINATOR EDITS OF THIS ITEM") && brief.contains(EVIDENCE),
+            "{label}: {brief}"
+        );
+        assert!(
+            !brief.contains("Never deploy"),
+            "{label}: scoped to another stage"
+        );
+        assert!(
+            o.meta.get("pendingDecision").is_none_or(Value::is_null),
+            "{label}"
+        );
+    }
+}

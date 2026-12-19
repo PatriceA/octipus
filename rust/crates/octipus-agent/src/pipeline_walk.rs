@@ -2970,7 +2970,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let run_meta = get_pipeline(db, &run.id)
             .await?
             .map_or(Value::Null, |p| p.metadata);
-        input.push_str(&run_decisions_brief(&run_meta));
+        input.push_str(&run_decisions_brief(
+            &run_meta,
+            &node.name,
+            &node.role,
+            item.map(|i| i.id.as_str()),
+        ));
+        if let Some(i) = item {
+            input.push_str(&item_edits_brief(&run_meta, &i.id));
+        }
         let feedback = s.pending_feedback.remove(cur);
         if let Some(f) = &feedback {
             input = format!(
@@ -6212,7 +6220,7 @@ pub async fn load_item_lanes(db: &PgPool, pipeline_id: &str) -> Result<HashMap<S
 
 /// Known issue #17: the run-level decisions (`metadata.runDecisions`: id,
 /// the user's wording, scope, time) as a brief section; empty when none.
-fn run_decisions_brief(metadata: &Value) -> String {
+fn run_decisions_brief(metadata: &Value, stage: &str, role: &str, item: Option<&str>) -> String {
     let lines: Vec<String> = metadata
         .get("runDecisions")
         .and_then(Value::as_array)
@@ -6225,7 +6233,7 @@ fn run_decisions_brief(metadata: &Value) -> String {
                 .get("scope")
                 .and_then(Value::as_str)
                 .unwrap_or("whole run");
-            Some(format!("- {id} [{scope}]: {text}"))
+            decision_applies(scope, stage, role, item).then(|| format!("- {id} [{scope}]: {text}"))
         })
         .collect();
     if lines.is_empty() {
@@ -6233,6 +6241,61 @@ fn run_decisions_brief(metadata: &Value) -> String {
     }
     format!(
         "\n\nRECORDED RUN DECISIONS (the user's standing decisions for this run; a stage rule such as \"ask before an outward action\" is satisfied by a matching decision: act on it and do not ask again):\n{}",
+        lines.join("\n")
+    )
+}
+
+/// Known issue #17: whether a run decision's scope covers this stage visit:
+/// the whole run, or a scope naming the stage, its role or the item
+/// (`stage:<name>`, `role:<role>`, `item:<id>` or the bare name).
+fn decision_applies(scope: &str, stage: &str, role: &str, item: Option<&str>) -> bool {
+    let scope = js_trim(scope).to_lowercase();
+    if matches!(scope.as_str(), "" | "*" | "run" | "whole run" | "all") {
+        return true;
+    }
+    let (kind, name) = scope
+        .split_once(':')
+        .map_or(("", scope.as_str()), |(k, n)| (k, n.trim()));
+    let hit = |v: &str| v.to_lowercase() == name;
+    match kind {
+        "stage" => hit(stage),
+        "role" => hit(role),
+        "item" => item.is_some_and(hit),
+        _ => hit(stage) || hit(role) || item.is_some_and(hit),
+    }
+}
+
+/// Known issue #17: the coordinator's applied edits of this item
+/// (`itemEditHistory`) with their evidence, so a resumed stage sees why its
+/// item changed instead of treating the edit as unexplained.
+fn item_edits_brief(metadata: &Value, item: &str) -> String {
+    let lines: Vec<String> = metadata
+        .get("itemEditHistory")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|e| {
+            let named = |k: &str| {
+                e.get(k).and_then(Value::as_array).is_some_and(|a| {
+                    a.iter()
+                        .any(|v| v.as_str() == Some(item) || v["id"].as_str() == Some(item))
+                })
+            };
+            named("update") || named("reopen")
+        })
+        .map(|e| {
+            format!(
+                "- {}: {}",
+                e["appliedAt"].as_str().unwrap_or("earlier"),
+                e["evidence"].as_str().unwrap_or("(no evidence recorded)")
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nCOORDINATOR EDITS OF THIS ITEM (made on purpose by the coordinator, with the user's authority; not a new question):\n{}",
         lines.join("\n")
     )
 }
