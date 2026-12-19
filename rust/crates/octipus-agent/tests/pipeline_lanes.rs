@@ -1387,6 +1387,60 @@ async fn exclusive_item_holds_the_next_opening_issue40() {
     assert!(reserved, "{:?}", o.meta["laneHistory"]);
 }
 
+/// #40, the A–H order: B, C, D overlap each other; A (exclusive) comes
+/// after them; E–H are independent behind A. A starts as soon as the lane
+/// running when it began to wait finishes, before C or D; E–H start
+/// together right after A merges. The wait is exposed (since, blocking).
+#[tokio::test]
+async fn oldest_exclusive_item_runs_next_then_the_rest_fan_out_issue40() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let shared = |t: &'static str| Item {
+        implement_ms: 200,
+        ..item(t, lane(&["shared/x"]))
+    };
+    let items = vec![
+        shared("B"),
+        shared("C"),
+        shared("D"),
+        item("A", lane(&["db-schema"])),
+        item("E", lane(&["e"])),
+        item("F", lane(&["f"])),
+        item("G", lane(&["g"])),
+        item("H", lane(&["h"])),
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 8 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let h = &o.history;
+    assert!(at(h, "started:A") > at(h, "merged:B"), "{h:?}");
+    for t in ["C", "D"] {
+        assert!(at(h, &format!("started:{t}")) > at(h, "merged:A"), "{t}: {h:?}");
+    }
+    let next_merge = h
+        .iter()
+        .enumerate()
+        .skip(at(h, "merged:A") + 1)
+        .find(|(_, e)| e.starts_with("merged:"))
+        .map_or(h.len(), |(n, _)| n);
+    for t in ["E", "F", "G", "H"] {
+        let s = at(h, &format!("started:{t}"));
+        assert!(s > at(h, "merged:A") && s < next_merge, "{t} fans out after A: {h:?}");
+    }
+    let wait = &o.lanes["A"]["exclusiveWait"];
+    assert!(wait["since"].is_string(), "{wait}");
+    assert!(wait["waitedSeconds"].as_i64().is_some(), "{wait}");
+    let blocking: Vec<&str> = wait["blocking"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(blocking.contains(&"E") && blocking.contains(&"C"), "{wait}");
+}
+
 /// R2: five independent items with `maxParallelItems=3`: at most three at
 /// once, the next starts when one finishes, starts in ordinal order. A
 /// spawn refused by the concurrency cap waits and keeps its place.

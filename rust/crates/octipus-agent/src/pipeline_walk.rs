@@ -5092,6 +5092,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut blocked: HashMap<String, String> = HashMap::new();
         let mut evidence: HashMap<String, String> = HashMap::new();
         let mut reasons: HashMap<String, String> = HashMap::new();
+        // #40: when each waiting exclusive item started waiting, and the
+        // items its reservation held back at the last save.
+        let mut exclusive_since: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
+        let mut exclusive_shown: HashMap<String, Vec<String>> = HashMap::new();
         let mut out = Drained::default();
         let mut last_budget = Value::Null;
         let started = std::time::Instant::now();
@@ -5169,9 +5173,20 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let mut waiting: Vec<String> = Vec::new();
                 let mut budget_blocked = false;
                 let mut cap_reached = false;
-                // #40: the oldest ready exclusive item holds the next opening,
-                // so later parallel items cannot starve it.
-                let mut reserved_for: Option<&str> = None;
+                // #40: the oldest waiting exclusive item holds the next
+                // opening, across rounds, so no item (earlier or later)
+                // starts ahead of it once it waits.
+                exclusive_since.retain(|k, _| {
+                    plan.items.iter().any(|i| &i.id == k && i.status == "pending")
+                        && !blocked.contains_key(k)
+                        && plan.waits(k, now).is_none()
+                });
+                let mut reserved_for: Option<(&str, &str)> = exclusive_since
+                    .iter()
+                    .min_by_key(|(_, t)| **t)
+                    .and_then(|(k, _)| plan.items.iter().find(|i| &i.id == k))
+                    .map(|i| (i.id.as_str(), i.title.as_str()));
+                let mut held_back: Vec<String> = Vec::new();
                 // Agent slots are not checked here: each stage spawn takes its
                 // slot atomically and a refused one waits in its lane (R2).
                 // #43: what a parked lane waits on goes first, then parked
@@ -5200,14 +5215,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         cap_reached = true;
                         Some("the loop's item cap is reached".to_owned())
                     } else if let Some(r) = wait_reason(&spec, &running_refs, &settled) {
-                        if reserved_for.is_none()
-                            && spec.exclusive()
-                            && spec.depends_on.iter().all(|d| settled.contains(d))
-                        {
-                            reserved_for = Some(item.title.as_str());
+                        if spec.exclusive() && spec.depends_on.iter().all(|d| settled.contains(d)) {
+                            exclusive_since.entry(item.id.clone()).or_insert(now);
+                            if reserved_for.is_none() {
+                                reserved_for = Some((item.id.as_str(), item.title.as_str()));
+                            }
                         }
                         Some(r)
-                    } else if let Some(x) = reserved_for.filter(|_| !first_class) {
+                    } else if let Some((_, x)) =
+                        reserved_for.filter(|(rid, _)| !first_class && *rid != item.id)
+                    {
+                        held_back.push(item.title.clone());
                         Some(format!(
                             "waiting: the next opening is reserved for serial item \"{x}\""
                         ))
@@ -5236,6 +5254,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         continue;
                     }
                     reasons.remove(&item.id);
+                    if let Some(since) = exclusive_since.remove(&item.id) {
+                        let waited = (now - since).num_seconds();
+                        let mut blocking = exclusive_shown.remove(&item.id).unwrap_or_default();
+                        for t in &held_back {
+                            if !blocking.contains(t) {
+                                blocking.push(t.clone());
+                            }
+                        }
+                        save_lane(db, &item.id, json!({ "exclusiveWait": { "since": since.to_rfc3339(),
+                            "waitedSeconds": waited, "blocking": blocking } })).await?;
+                    }
                     update_item(db, &item.id, "running", None, None, false).await?;
                     lane_event(db, id, "started", item, None).await?;
                     reserved += forecast;
@@ -5248,6 +5277,18 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         saved,
                     ));
                 }
+                // #40: the status names how long the reserved item has waited
+                // (`since`) and which items its reservation holds back.
+                let exclusive_wait = match reserved_for.and_then(|(rid, t)| exclusive_since.get(rid).map(|s| (rid, t, s))) {
+                    Some((rid, title, since)) => {
+                        if !held_back.is_empty() && exclusive_shown.get(rid) != Some(&held_back) {
+                            save_lane(db, rid, json!({ "exclusiveWait": { "since": since.to_rfc3339(), "blocking": held_back } })).await?;
+                            exclusive_shown.insert(rid.to_owned(), held_back.clone());
+                        }
+                        json!({ "item": title, "itemId": rid, "since": since.to_rfc3339(), "blocking": held_back })
+                    }
+                    None => Value::Null,
+                };
                 let per_lane: Map<String, Value> = in_lane
                     .iter()
                     .map(|(iid, _)| (iid.clone(), json!(by_item(iid))))
@@ -5257,6 +5298,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     "pool": pool, "spent": spent, "reserved": reserved, "forecastPerItem": forecast,
                     "perLane": per_lane, "lanes": in_lane.len(), "maxParallelItems": limit,
                     "perHour": (spent - spent_at_start) * 3600 / i64::try_from(elapsed).unwrap_or(1),
+                    "exclusiveWait": exclusive_wait,
                 });
                 if budget != last_budget {
                     update_pipeline(
