@@ -344,6 +344,8 @@ pub async fn apply_item_edits(db: &PgPool, pipeline_id: &str) -> Result<(), Stri
                     depends_on = CASE WHEN $3::jsonb ? 'dependsOn' THEN $3::jsonb->'dependsOn' ELSE depends_on END,
                     touches = CASE WHEN $3::jsonb ? 'touches' THEN NULLIF($3::jsonb->'touches', 'null'::jsonb) ELSE touches END,
                     parallel = CASE WHEN $3::jsonb ? 'parallel' THEN $3::jsonb->>'parallel' ELSE parallel END,
+                    -- #45: an explicit `auto` also clears the conflict requeue.
+                    lane = CASE WHEN $3::jsonb->>'parallel' = 'auto' THEN lane - 'serial' ELSE lane END,
                     updated_at = now()
                   WHERE pipeline_id = $1::uuid AND id::text = $2",
             )
