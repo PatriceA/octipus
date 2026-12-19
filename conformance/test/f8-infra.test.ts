@@ -121,3 +121,11 @@ test('#63 a stack work dir has one length whatever the target name and TMPDIR', 
     assert.deepEqual([...seen], [JSON.stringify([45, 45 + '/octipus-conformance-node'.length, 45 + '/octipus-fedhost-peer'.length])]);
   } finally { rmSync(fixture, { recursive: true, force: true }); }
 });
+
+test('#61 an agent row appearing during gateway-native is named, none passes silently', async () => {
+  const { newAgentsError } = await import('../src/gateway-scenario.ts');
+  const describe = (ids: string[]) => JSON.stringify(ids);
+  assert.equal(newAgentsError(['a', 'b'], ['a', 'b'], describe), null);
+  assert.equal(newAgentsError(['a', 'b'], ['a'], describe), null);
+  assert.equal(newAgentsError(['a'], ['a', 'late', 'b2'], describe), 'agent rows appeared during gateway-native: ["late","b2"]');
+});

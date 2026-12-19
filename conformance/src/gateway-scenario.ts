@@ -34,7 +34,7 @@ import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
 import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
 import { GatewayWSClient, type WsFrame } from '../node-reference/scripts/e2e/ws-client.ts';
-import { seedSql } from './db.ts';
+import { scenarioPsql, seedSql } from './db.ts';
 import { BOB_TOKEN } from './notifications-scenario.ts';
 import { unrecorded } from './recorder.ts';
 
@@ -99,7 +99,21 @@ async function closeAll(...sockets: GatewayWSClient[]): Promise<void> {
 
 const eventOf = (f: WsFrame) => (f as unknown as { event: { id: string; type: string; payload: Body } }).event;
 
+/** The agents table's ids (psql, not recorded). */
+const agentIds = (): string[] => scenarioPsql(['-At', '-c', 'SELECT id FROM agents ORDER BY id']).split('\n').filter(Boolean);
+
+/**
+ * KI #61: no step here starts an agent (Node and Rust: 0 new rows in 20 isolated seeded recordings). A full run once
+ * recorded one extra agent and audit row from here on, so an agent row appearing during this scenario is an earlier
+ * scenario's late work or a defect: fail naming it, instead of a bare count drift in this and every later recording.
+ */
+export function newAgentsError(before: readonly string[], after: readonly string[], describe: (ids: string[]) => string): string | null {
+  const extra = after.filter((id) => !before.includes(id));
+  return extra.length ? `agent rows appeared during gateway-native: ${describe(extra)}` : null;
+}
+
 export async function testGatewayNative(runner: TestRunner, client: APIClient): Promise<void> {
+  const agentsBefore = agentIds();
   const base = process.env.API_URL ?? '';
   const space = { 'X-Octipus-Workspace': GW_SPACE };
   const send = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -380,4 +394,9 @@ export async function testGatewayNative(runner: TestRunner, client: APIClient): 
   await runner.test('no events_dropped frame was sent', async () => {
     check(!seen.some((f) => f.type === 'events_dropped'), 'events_dropped received');
   });
+
+  // Not a runner step: a passing run records exactly what the baseline has; a failing one records this as its crash.
+  const extra = newAgentsError(agentsBefore, agentIds(), (ids) => scenarioPsql(['-At', '-c',
+    `SELECT json_agg(json_build_object('id', id, 'status', status, 'role', role, 'source', source, 'session', session_id, 'parent', parent_agent_id, 'created', created_at) ORDER BY created_at) FROM agents WHERE id IN (${ids.map((id) => `'${id.replace(/'/g, "''")}'`).join(', ')})`]).trim());
+  if (extra) throw new Error(extra);
 }
