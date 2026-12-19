@@ -43,6 +43,8 @@ use crate::AppState;
 use crate::routes::voice::engines::LEVEL_LABELS;
 use crate::routes::voice::speech::is_private_endpoint;
 
+pub(crate) mod decision;
+
 /// `SYSTEM_USAGE_USER`: the `cost_log.user_id` of an unattributed call.
 const SYSTEM_USAGE_USER: &str = octipus_models::embed::SYSTEM_USAGE_USER;
 
@@ -637,10 +639,13 @@ impl BrowserHost for InstallHost {
         ))
     }
     async fn decision_model_bound(&self) -> bool {
-        false
+        self.decision_bound().await
     }
-    async fn decide_page_state(&self, _state: Value, _questions: Value) -> Option<Value> {
-        None
+    async fn decide_page_state(&self, state: Value, questions: Value) -> Option<Value> {
+        let questions = questions.as_object().cloned()?;
+        self.decide(decision::BROWSER, None, state, questions)
+            .await
+            .map(Value::Object)
     }
 }
 

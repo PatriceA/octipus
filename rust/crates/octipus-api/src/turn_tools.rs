@@ -163,8 +163,26 @@ fn prefix(row: Option<&octipus_models::image_lane::ModelRow>, side: &str) -> Str
         .to_owned()
 }
 
+/// `filterRelevance`'s `decide(RELEVANCE_SITE, …)` for the turn's session.
+fn relevance(host: InstallHost, session: Option<String>) -> Arc<octipus_tools::RelevanceDecision> {
+    Arc::new(move |state: Value, questions: Value| {
+        let (host, session) = (host.clone(), session.clone());
+        Box::pin(async move {
+            let questions = questions.as_object().cloned()?;
+            host.decide(
+                crate::install_host::decision::RELEVANCE,
+                session.as_deref(),
+                state,
+                questions,
+            )
+            .await
+        })
+    })
+}
+
 /// The `knowledge` group with the install's embedder, indexer and repos.
 async fn knowledge(
+    state: &Arc<AppState>,
     db: PgPool,
     host: &InstallHost,
     turn: &Turn,
@@ -244,10 +262,15 @@ async fn knowledge(
                 .collect())
         })
     });
-    // ponytail: no relevance filter (`decide` is not native); a missing
-    // decision model leaves the hits unfiltered in Node too.
+    let relevance = relevance(
+        host.clone(),
+        Some(turn.session_id.clone()).filter(|s| !s.is_empty()),
+    );
+    let summarize =
+        crate::note_embed::summarizer(state, &turn.user_id, turn.workspace_id.as_deref()).await;
     Knowledge::new(db.clone(), docs, bound)
         .with_query_embedding(query)
+        .with_relevance(relevance)
         .with_indexer(FileIndexer {
             model: EmbeddingModel {
                 model_id: row.map_or_else(|| "unknown".to_owned(), |r| r.model_id),
@@ -255,7 +278,7 @@ async fn knowledge(
                 query_prefix,
             },
             embed: batch,
-            summarize: None,
+            summarize,
         })
         .with_repos(repos)
         .with_session_levels(Arc::new(SessionLevels::new(db, protection_on)))
@@ -314,7 +337,7 @@ async fn build_groups(
         Arc::new(search),
         Arc::new(imagegen),
         Arc::new(vision),
-        Arc::new(knowledge(db.clone(), &host, turn, &workspace, protection_on).await),
+        Arc::new(knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await),
         Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
         Arc::new(crate::notes_tool::Notes::new(db.clone())),
         Arc::new(Profiles::new(db.clone())),

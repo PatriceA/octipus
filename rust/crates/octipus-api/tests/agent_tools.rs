@@ -32,6 +32,8 @@ const WS_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
 const STUB: &str = "not available on this backend yet";
 const QUERY_PREFIX: &str = "search_query: ";
+/// Decision calls the fake Ollama answered (one per question).
+static DECIDES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A fake OpenAI-compatible provider: chat calls answer the scripted
 /// messages in order (then plain text), embedding calls one vector per input.
@@ -149,6 +151,37 @@ impl Fake {
                         axum::Json(json!({"object": "list", "data": data, "model": body["model"],
                                           "usage": {"prompt_tokens": 3, "total_tokens": 3}}))
                     }
+                }),
+            )
+            // Ollama's decision stand-in (local-decision.ts): `/api/show`
+            // marks the model local; `/api/chat` answers one letter whose
+            // logprobs say "false" for a passage marked IRRELEVANT.
+            .route(
+                "/api/show",
+                axum::routing::post(|| async { axum::Json(json!({"model_info": {}})) }),
+            )
+            .route(
+                "/api/chat",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+                    DECIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+                    let state = user
+                        .strip_prefix("STATE:\n")
+                        .and_then(|s| s.split("\n\nQUESTION: Passage ").next())
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .unwrap_or_default();
+                    let n = user
+                        .split("QUESTION: Passage ")
+                        .nth(1)
+                        .and_then(|s| s.split(' ').next())
+                        .unwrap_or_default();
+                    let irrelevant = state["passages"][n]
+                        .as_str()
+                        .is_some_and(|p| p.contains("IRRELEVANT"));
+                    let (a, b) = if irrelevant { (0.05_f64, 0.95_f64) } else { (0.95, 0.05) };
+                    axum::Json(json!({"message": {"role": "assistant", "content": "A"},
+                        "logprobs": [{"token": "A", "logprob": a.ln(), "top_logprobs": [
+                            {"token": "A", "logprob": a.ln()}, {"token": "B", "logprob": b.ln()}]}]}))
                 }),
             )
             .route(
@@ -1635,6 +1668,99 @@ async fn notes_index_and_suggest_with_the_bound_embedder() {
         json!([{"type": "note", "id": ids[1], "title": "Beta plan", "similarity": 1.0}]),
         "{body}"
     );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// KI #82 (and #69's long-chunk abstracts): `index_file` stores the
+/// `background` model's abstract for a long chunk while a short chunk keeps
+/// its own first 150 characters, and `search_knowledge` with two hits asks
+/// the bound `decision` model (site `knowledge.relevance`) and drops only
+/// the passage it confidently calls irrelevant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn knowledge_relevance_and_abstracts_use_the_bound_topic_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "Zebrafish husbandry", "content": "MODEL ABSTRACT about zebrafish care."}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('summarizer', 'custom-openai', 'bg-model', $1, $2::jsonb, true, ARRAY['background'], '{\"background\": \"primary\"}'),
+                ('decider', 'ollama', 'decide-model', $3, '{}'::jsonb, true, ARRAY['decision'], '{\"decision\": \"primary\"}')",
+    )
+    .bind(format!("{}/v1", fake.root))
+    .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"}}).to_string())
+    .bind(&fake.root)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let long = format!(
+        "Zebrafish husbandry guide. {}",
+        "Water quality and feeding schedules matter. ".repeat(8)
+    );
+    let short = "IRRELEVANT zebrafish trivia.";
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("long.md"), &long).unwrap();
+    std::fs::write(files.join("short.md"), short).unwrap();
+
+    let run = executor(&state(&pool), turn()).await.unwrap();
+    for file in ["long.md", "short.md"] {
+        let out = run("knowledge__index_file", json!({"path": file}))
+            .unwrap()
+            .await;
+        assert!(out.is_ok(), "{file}: {out:?}");
+    }
+    let abstracts: Vec<(String, Option<String>)> =
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+                    "SELECT content, abstract FROM embeddings ORDER BY length(content) DESC",
+                )
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+                if rows.len() == 2 && rows.iter().all(|r| r.1.is_some()) {
+                    break rows;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("abstracts were not written");
+    assert_eq!(
+        abstracts[0].1.as_deref(),
+        Some("MODEL ABSTRACT about zebrafish care.")
+    );
+    assert_eq!(abstracts[1].1.as_deref(), Some(short));
+    let summarized: Vec<Value> = fake.chats.lock().unwrap().clone();
+    assert_eq!(summarized.len(), 1, "{summarized:?}");
+    assert_eq!(summarized[0]["model"], "bg-model");
+    assert_eq!(
+        summarized[0]["messages"][0]["content"],
+        "Summarize the following text in 1-2 sentences. Be concise and factual. Output only the summary."
+    );
+
+    let out = run(
+        "knowledge__search_knowledge",
+        json!({"query": "zebrafish", "mode": "keyword"}),
+    )
+    .unwrap()
+    .await
+    .unwrap();
+    assert!(
+        out.contains("MODEL ABSTRACT") || out.contains("husbandry"),
+        "{out}"
+    );
+    assert!(!out.contains("IRRELEVANT"), "{out}");
+    // Two hits, one question each: the drop came from the decision model.
+    assert_eq!(DECIDES.load(std::sync::atomic::Ordering::SeqCst), 2);
     drop(fake);
     pool.close().await;
     drop(pg);
