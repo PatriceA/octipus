@@ -40,7 +40,8 @@ const RUN_BURST: f64 = 4.0;
 const MAX_IN_FLIGHT: u32 = 1;
 pub(super) const BUDGET_EXHAUSTED: &str =
     "The evidence budget of the run is exhausted; collection stopped here";
-const FETCH_UNAVAILABLE: &str = "Connection Git (the authenticated fetch broker) is not available in this backend; the ref was not refreshed";
+/// `COLLECTOR_FETCH_TIMEOUT_MS`.
+const FETCH_TIMEOUT: Duration = Duration::from_mins(5);
 
 // ── Request ────────────────────────────────────────────────────────────────
 
@@ -114,7 +115,8 @@ impl RefIn {
 pub(super) struct RepoIn {
     key: String,
     path: String,
-    fetch: Option<String>,
+    /// The approved connection and its `remotePath`.
+    fetch: Option<(String, String)>,
     baseline: RefIn,
     refs: Vec<RefIn>,
 }
@@ -459,10 +461,11 @@ pub(super) fn parse_request(body: &Value) -> Result<Request, String> {
             let fp = format!("{p}.fetch");
             let fo = obj(Some(f), &fp, &mut is)?;
             only(fo, &["connection", "remotePath"], &fp, &mut is);
-            text(fo, "remotePath", &fp, &mut is, |s| re_ok(&REMOTE_PATH, s));
-            Some(text(fo, "connection", &fp, &mut is, |s| {
-                re_ok(&CONNECTION_ID, s)
-            }))
+            let remote = text(fo, "remotePath", &fp, &mut is, |s| re_ok(&REMOTE_PATH, s));
+            Some((
+                text(fo, "connection", &fp, &mut is, |s| re_ok(&CONNECTION_ID, s)),
+                remote,
+            ))
         });
         let refs_raw = array(ro, "refs", &p, &mut is, 6);
         if refs_raw.is_empty() {
@@ -682,6 +685,12 @@ struct Ctx<'a> {
     budget: Budget,
 }
 
+/// A fetch that ends the run, or one recorded as failed.
+enum FetchError {
+    Stop(Stop),
+    Failed(String),
+}
+
 /// A step's refusal (`CollectorError`), or the database failing.
 enum Stop {
     Refused(Refusal),
@@ -713,6 +722,69 @@ impl Ctx<'_> {
     async fn policy(&self) -> Result<Policy, Stop> {
         let native = native(self.state)?;
         Ok(resolve_policy(self.state, native, self.a, self.environment_id).await??)
+    }
+
+    /// One audit ref fetched through the approved connection: the policy,
+    /// folder and connection rechecked first (the admin may withdraw one
+    /// between two fetches), then `authenticatedGit`.
+    async fn fetch(
+        &self,
+        policy: &mut Policy,
+        path: &str,
+        connection: &str,
+        remote_path: &str,
+        refspec: &str,
+    ) -> Result<(), FetchError> {
+        *policy = self.policy().await.map_err(FetchError::Stop)?;
+        let cwd = repo_dir(policy, path).map_err(|r| FetchError::Stop(r.into()))?;
+        if !policy.connections.iter().any(|c| c == connection) {
+            return Err(FetchError::Stop(not_approved(connection).into()));
+        }
+        let native = native(self.state).map_err(|f| FetchError::Stop(f.into()))?;
+        let g = &self.a.grant;
+        let ws = self.a.principal.workspace_id();
+        let failed = |e: String| FetchError::Failed(e);
+        if denies(native, &g.user_id, "", Some(ws), "connections", "fetch")
+            .await
+            .map_err(|f| failed(f.to_string()))?
+        {
+            return Err(failed("Your rules deny connections.fetch".into()));
+        }
+        let profile = cc::connection_for(native, connection, &g.user_id, Some(ws))
+            .await
+            .map_err(|f| failed(f.to_string()))?;
+        // `assertInternalConnection`.
+        let approval = data_approval(&self.a.db, &g.plugin)
+            .await
+            .map_err(|f| failed(f.to_string()))?;
+        if let Some(ap) = &approval
+            && ap["level"].as_f64().is_some_and(|l| l > 1.0)
+            && !super::super::connections::trusted(ap, &profile)
+        {
+            return Err(failed("The connection destination changed or is not trusted for this data level. Review Data access in the plugin settings.".into()));
+        }
+        let caller = Caller {
+            user: g.user_id.clone(),
+            workspace: Some(ws.to_owned()),
+            tool: "connections",
+            agent: String::new(),
+            trusted_mcp_transport: false,
+        };
+        cc::git::fetch(
+            native,
+            &profile,
+            &caller,
+            &cc::git::Fetch {
+                path: &cwd,
+                remote_path,
+                refspecs: &[refspec.to_owned()],
+                account: policy.account,
+                path_dirs: &policy.dirs,
+                timeout: FETCH_TIMEOUT,
+            },
+        )
+        .await
+        .map_err(failed)
     }
 
     async fn git(
@@ -841,7 +913,8 @@ async fn collect_repo(ctx: &mut Ctx<'_>, repo: &RepoIn) -> Result<Value, Stop> {
     }
     let mut fetch_log = vec![];
     let mut fetched: HashMap<String, bool> = HashMap::new();
-    if let Some(connection) = &repo.fetch {
+    let mut policy = policy;
+    if let Some((connection, remote_path)) = &repo.fetch {
         if !policy.connections.contains(connection) {
             return Err(not_approved(connection).into());
         }
@@ -854,15 +927,31 @@ async fn collect_repo(ctx: &mut Ctx<'_>, repo: &RepoIn) -> Result<Value, Stop> {
             }
             let refspec = format!("+{source}:{dest}");
             let at = iso_now();
-            fetched.insert(dest, false);
-            fetch_log.push(json!({"ref": input.name, "refspec": refspec, "ok": false, "error": FETCH_UNAVAILABLE, "at": at}));
-            flag(
-                &mut complete,
-                &mut problems,
-                format!("fetch of {} failed: its state is unknown", input.name),
-            );
+            match ctx
+                .fetch(&mut policy, &repo.path, connection, remote_path, &refspec)
+                .await
+            {
+                Ok(()) => {
+                    fetched.insert(dest, true);
+                    fetch_log
+                        .push(json!({"ref": input.name, "refspec": refspec, "ok": true, "at": at}));
+                }
+                // A withdrawn folder or connection ends the run, as in Node.
+                Err(FetchError::Stop(stop)) => return Err(stop),
+                Err(FetchError::Failed(e)) => {
+                    fetched.insert(dest, false);
+                    let error: String = e.chars().take(500).collect();
+                    fetch_log.push(json!({"ref": input.name, "refspec": refspec, "ok": false, "error": error, "at": at}));
+                    flag(
+                        &mut complete,
+                        &mut problems,
+                        format!("fetch of {} failed: its state is unknown", input.name),
+                    );
+                }
+            }
         }
     }
+    let policy = policy;
     let resolve = async |input: &RefIn,
                          problems: &mut Vec<String>,
                          complete: &mut bool|
@@ -1578,7 +1667,11 @@ pub(super) async fn start(state: &Arc<AppState>, a: Authorized, bytes: &[u8]) ->
         if let Err(refused) = repo_dir(&policy, &r.path) {
             return Ok(Err(refused));
         }
-        if let Some(c) = r.fetch.as_ref().filter(|c| !policy.connections.contains(c)) {
+        if let Some((c, _)) = r
+            .fetch
+            .as_ref()
+            .filter(|(c, _)| !policy.connections.contains(c))
+        {
             return Ok(Err(not_approved(c)));
         }
     }

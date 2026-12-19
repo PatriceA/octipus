@@ -112,6 +112,8 @@ struct Policy {
     level: u8,
     /// The environment's `pathDirectories`, for Git's PATH.
     dirs: Vec<String>,
+    /// `hasAccountAuthority`: Connection Git may then work in any folder.
+    account: bool,
 }
 
 /// `resolvePolicy(plugin, callerOf(grant, workspaceId, environmentId))`.
@@ -238,6 +240,7 @@ async fn resolve_policy(
         connections,
         level,
         dirs: env_dirs(environment),
+        account: s_of(environment, "authority") == Some("account"),
     }))
 }
 

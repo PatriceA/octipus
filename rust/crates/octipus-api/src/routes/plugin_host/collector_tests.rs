@@ -3,7 +3,8 @@
 //! KI #67: a collector run against Postgres, a local Git repository and a
 //! fake connection: refs, ranges, pairs and patch equivalence from Git,
 //! offset-paginated and key-expanded GETs through the approved connection
-//! (masked), and the fetch the broker cannot serve recorded as failed.
+//! (masked), and audit refs fetched through the Connection Git broker (a
+//! refused credential recorded as a failed fetch).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -21,16 +22,92 @@ use super::{mint_host_token, now_ms};
 
 const SECRET: &str = "collector-s3cret-token";
 
-/// `/api/search?startAt&maxResults` over three issues (total 3), and
-/// `/api/issue/{keys}` echoing each key with the bearer it was sent.
-async fn tracker(seen: Arc<Mutex<Vec<String>>>) -> String {
+/// `git upload-pack --stateless-rpc` over `repo`: the smart-HTTP upstream.
+fn upload_pack(repo: &Path, advertise: bool, input: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(["upload-pack", "--stateless-rpc"]);
+    if advertise {
+        cmd.arg("--advertise-refs");
+    }
+    let mut child = cmd
+        .arg(repo)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    if !advertise {
+        return out.stdout;
+    }
+    let mut body = b"001e# service=git-upload-pack\n0000".to_vec();
+    body.extend(out.stdout);
+    body
+}
+
+/// `/api/search?startAt&maxResults` over three issues (total 3),
+/// `/api/issue/{keys}` echoing each key with the bearer it was sent, and
+/// `/api/demo.git` serving `upstream` over smart HTTP behind the bearer.
+#[allow(clippy::too_many_lines)] // one fake upstream, all its routes
+async fn tracker(seen: Arc<Mutex<Vec<String>>>, upstream: std::path::PathBuf) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let auth_ok = |h: &HeaderMap| {
         h.get("authorization").and_then(|v| v.to_str().ok()) == Some(&*format!("Bearer {SECRET}"))
     };
     let s1 = Arc::clone(&seen);
+    let up = upstream.clone();
+    let git_router = Router::new()
+        .route(
+            "/api/demo.git/info/refs",
+            axum::routing::get(move |h: HeaderMap| {
+                let up = up.clone();
+                async move {
+                    if !auth_ok(&h) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            [("content-type", "text/plain")],
+                            Vec::new(),
+                        );
+                    }
+                    (
+                        StatusCode::OK,
+                        [(
+                            "content-type",
+                            "application/x-git-upload-pack-advertisement",
+                        )],
+                        upload_pack(&up, true, b""),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/api/demo.git/git-upload-pack",
+            axum::routing::post(move |h: HeaderMap, body: axum::body::Bytes| {
+                let up = upstream.clone();
+                async move {
+                    if !auth_ok(&h) {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            [("content-type", "text/plain")],
+                            Vec::new(),
+                        );
+                    }
+                    assert!(
+                        h.get("content-encoding").is_none(),
+                        "a gzip body reached the fake"
+                    );
+                    (
+                        StatusCode::OK,
+                        [("content-type", "application/x-git-upload-pack-result")],
+                        upload_pack(&up, false, &body),
+                    )
+                }
+            }),
+        );
     let router = Router::new()
+        .merge(git_router)
         .route(
             "/api/search",
             axum::routing::get(move |h: HeaderMap, RawQuery(q): RawQuery| {
@@ -148,18 +225,44 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
         .to_string_lossy()
         .into_owned();
     let repo_path = format!("{root}/demo");
+    // The upstream: main one commit ahead of the local repository.
+    let upstream =
+        std::env::temp_dir().join(format!("octipus-collector-upstream-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&upstream);
+    git(
+        &dir,
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            &repo_path,
+            upstream.to_str().unwrap(),
+        ],
+    );
+    git(&upstream, &["checkout", "-q", "main"]);
+    std::fs::write(upstream.join("e.txt"), "e\n").unwrap();
+    git(&upstream, &["add", "."]);
+    git(&upstream, &["commit", "-q", "-m", "upstream only"]);
+    let ahead = git(&upstream, &["rev-parse", "HEAD"]);
 
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let origin = tracker(Arc::clone(&seen)).await;
+    let origin = tracker(Arc::clone(&seen), upstream.clone()).await;
     let file = dir.join("credential-connections.json");
-    let profiles = json!([{"id": "tracker", "userId": USER, "workspaceId": null, "credential": "tracker-token",
-        "http": {"origin": origin, "auth": {"type": "bearer"}, "allowInsecureHttp": true, "pathPrefix": "/api", "methods": ["GET"]}}]);
+    let http = |origin: &str| {
+        json!({"origin": origin, "auth": {"type": "bearer"}, "allowInsecureHttp": true, "pathPrefix": "/api",
+               "methods": ["GET", "POST"], "git": true, "repositoryRoots": [root]})
+    };
+    let profiles = json!([
+        {"id": "tracker", "userId": USER, "workspaceId": null, "credential": "tracker-token", "http": http(&origin)},
+        {"id": "stale", "userId": USER, "workspaceId": null, "credential": "stale-token", "http": http(&origin)}
+    ]);
     std::fs::write(&file, profiles.to_string()).unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     vault_row(&pool, "tracker-token", SECRET, &json!({})).await;
+    vault_row(&pool, "stale-token", "revoked-s3cret", &json!({})).await;
     let envs = json!([{"id": "env1", "name": "Host", "userId": USER, "backend": "host", "enabled": true, "roots": [root]}]);
     sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', $1, 'json', 'security')")
         .bind(envs.to_string())
@@ -167,7 +270,7 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
         .await
         .unwrap();
     sqlx::query("UPDATE plugin_packages SET settings = $1::jsonb WHERE name = 'host-demo'")
-        .bind(json!({"collector_roots": root, "collector_protection_level": "1", "collector_connections": "tracker"}).to_string())
+        .bind(json!({"collector_roots": root, "collector_protection_level": "1", "collector_connections": "tracker,stale"}).to_string())
         .execute(&pool)
         .await
         .unwrap();
@@ -198,8 +301,10 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
         "repos": [
             {"key": "demo", "path": repo_path, "baseline": {"name": "base", "sha": base},
              "refs": [{"name": "feature", "branch": "feature"}, {"name": "release", "localRef": "refs/heads/release"}]},
-            {"key": "fetched", "path": repo_path, "fetch": {"connection": "tracker", "remotePath": "/g/demo.git"},
-             "baseline": {"name": "base", "sha": base}, "refs": [{"name": "main", "branch": "main"}]}
+            {"key": "fetched", "path": repo_path, "fetch": {"connection": "tracker", "remotePath": "/api/demo.git"},
+             "baseline": {"name": "base", "sha": base}, "refs": [{"name": "main", "branch": "main"}]},
+            {"key": "denied", "path": repo_path, "fetch": {"connection": "stale", "remotePath": "/api/demo.git"},
+             "baseline": {"name": "base", "sha": base}, "refs": [{"name": "release", "branch": "release"}]}
         ],
         "http": [
             {"id": "search", "connection": "tracker", "path": "/api/search",
@@ -294,16 +399,40 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
         .collect();
     assert_eq!(eq.iter().filter(|e| **e).count(), 1, "{pair}");
     assert_eq!(demo["complete"], json!(true), "{demo}");
-    // The fetch the broker cannot serve is recorded, never silently skipped.
+    // KI #67 review: the audit ref is refreshed through the approved
+    // connection: the upstream commit, under the audit-only ref.
     let fetched = &ev["repos"][1];
     assert_eq!(
         (
             fetched["fetches"][0]["ok"].clone(),
-            fetched["refs"][0]["status"].clone()
+            fetched["refs"][0]["status"].clone(),
+            fetched["refs"][0]["source"].clone(),
+            fetched["refs"][0]["sha"].clone()
         ),
-        (json!(false), json!("fetch_failed"))
+        (json!(true), json!("ok"), json!("fetched"), json!(ahead)),
+        "{fetched}"
     );
-    assert_eq!(fetched["complete"], json!(false));
+    assert_eq!(
+        git(
+            &repo,
+            &["rev-parse", "refs/remotes/octipus-audit/heads/main"]
+        ),
+        ahead
+    );
+    // A refused credential is a failed fetch, its state unknown, masked.
+    let denied = &ev["repos"][2];
+    assert_eq!(
+        (
+            denied["fetches"][0]["ok"].clone(),
+            denied["refs"][0]["status"].clone()
+        ),
+        (json!(false), json!("fetch_failed")),
+        "{denied}"
+    );
+    let why = denied["fetches"][0]["error"].as_str().unwrap();
+    assert!(why.contains("upstream HTTP 401"), "{why}");
+    assert!(!why.contains("revoked-s3cret"), "{why}");
+    assert_eq!(denied["complete"], json!(false));
 
     let search = &ev["http"][0];
     assert_eq!(
@@ -356,4 +485,5 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
             .unwrap();
     assert_eq!(jobs, 1);
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&upstream);
 }

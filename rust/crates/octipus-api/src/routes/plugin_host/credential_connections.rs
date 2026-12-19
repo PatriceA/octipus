@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::pipeline::{Failure, Native};
 use crate::routes::vault;
 
+pub(crate) mod git;
 pub(crate) mod mcp;
 
 /// `connectionAuthSchema`.
@@ -140,13 +141,11 @@ pub(crate) struct Http {
     #[serde(default = "d_root")]
     pub(crate) path_prefix: String,
     pub(crate) methods: Vec<String>,
-    // Read only by the schema (`deny_unknown_fields`); the git use of a
-    // profile is not wired here.
+    /// Connection Git ([`git::fetch`]) is enabled for this profile.
     #[serde(default)]
-    #[allow(dead_code)]
     git: bool,
+    /// Where Connection Git may work without account authority.
     #[serde(default)]
-    #[allow(dead_code)]
     repository_roots: Vec<String>,
     /// The MCP servers whose HTTP transport this profile authenticates.
     #[serde(default)]
