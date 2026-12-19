@@ -222,13 +222,17 @@ fn item_dependencies(items: &[Value], id: &str, raw: &Value) -> Result<Vec<Strin
     };
     let mut deps: Vec<String> = Vec::new();
     for r in list {
-        let r = r.as_str().ok_or("dependsOn must be an array of item ids or titles")?;
+        let r = r
+            .as_str()
+            .ok_or("dependsOn must be an array of item ids or titles")?;
         let hit = items
             .iter()
             .find(|i| i["id"].as_str() == Some(r))
             .or_else(|| items.iter().find(|i| i["title"].as_str() == Some(r)))
             .and_then(|i| i["id"].as_str())
-            .ok_or_else(|| format!("Unknown dependsOn reference \"{r}\": name an existing item id or title"))?;
+            .ok_or_else(|| {
+                format!("Unknown dependsOn reference \"{r}\": name an existing item id or title")
+            })?;
         if !deps.iter().any(|d| d == hit) {
             deps.push(hit.to_owned());
         }
@@ -242,7 +246,11 @@ fn item_dependencies(items: &[Value], id: &str, raw: &Value) -> Result<Vec<Strin
             } else {
                 i["dependsOn"]
                     .as_array()
-                    .map(|d| d.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+                    .map(|d| {
+                        d.iter()
+                            .filter_map(|x| x.as_str().map(str::to_owned))
+                            .collect()
+                    })
                     .unwrap_or_default()
             };
             (iid, i["title"].as_str().unwrap_or_default().to_owned(), d)
@@ -254,6 +262,25 @@ fn item_dependencies(items: &[Value], id: &str, raw: &Value) -> Result<Vec<Strin
         .collect();
     check_dependencies(&nodes)?;
     Ok(deps)
+}
+
+/// #48: why `splitOf` cannot name `parent`: it must be an open item of the
+/// plan, and none of the split items may depend on it.
+fn split_refusal(existing: &[Value], depends: &[Vec<String>], parent: &str) -> Option<String> {
+    let open = existing.iter().any(|i| {
+        i["id"].as_str() == Some(parent)
+            && matches!(i["status"].as_str(), Some("pending" | "running"))
+    });
+    if !open {
+        return Some(format!(
+            "splitOf must name an open item of this plan, not {parent}"
+        ));
+    }
+    depends
+        .iter()
+        .flatten()
+        .any(|d| d == parent)
+        .then(|| "A split item cannot depend on the item it splits.".to_owned())
 }
 
 /// `add_items`' `dependsOn` resolution: a reference is an existing item's
@@ -405,6 +432,7 @@ impl Plan {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn add_items(
         &self,
         pipeline: &str,
@@ -470,21 +498,8 @@ impl Plan {
             .get("splitOf")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
-        if let Some(parent) = split_of {
-            let open = existing.iter().any(|i| {
-                i["id"].as_str() == Some(parent)
-                    && matches!(i["status"].as_str(), Some("pending" | "running"))
-            });
-            if !open {
-                return Ok(
-                    json!({ "error": format!("splitOf must name an open item of this plan, not {parent}") }),
-                );
-            }
-            if depends.iter().flatten().any(|d| d == parent) {
-                return Ok(
-                    json!({ "error": "A split item cannot depend on the item it splits." }),
-                );
-            }
+        if let Some(e) = split_of.and_then(|parent| split_refusal(&existing, &depends, parent)) {
+            return Ok(json!({ "error": e }));
         }
         // `nextPlanOrdinal` reads the plan again.
         let mut conn = self.db.acquire().await.map_err(|e| failed(&e))?;
@@ -532,9 +547,10 @@ impl Plan {
         tracing::info!(pipeline, added = created.len(), "Plan items appended");
         let mut out = json!({ "added": created.len() });
         if let Some(parent) = split_of {
-            let added = octipus_agent::pipeline_sched::add_dependencies(&self.db, pipeline, parent, &ids)
-                .await
-                .map_err(|e| failed(&e))?;
+            let added =
+                octipus_agent::pipeline_sched::add_dependencies(&self.db, pipeline, parent, &ids)
+                    .await
+                    .map_err(|e| failed(&e))?;
             out["splitOf"] = json!(parent);
             out["parentDependsOn"] = json!(added);
         }

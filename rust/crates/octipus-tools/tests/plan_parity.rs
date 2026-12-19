@@ -608,9 +608,17 @@ fn with_issue48(recorded: &Value, got: &Value) -> Value {
         .unwrap();
     let mut want = recorded.clone();
     assert_eq!(want["answers"][i]["result"]["error"], "Nothing to update.");
-    assert_eq!(got["answers"][i]["result"]["id"], A4, "{}", got["answers"][i]);
+    assert_eq!(
+        got["answers"][i]["result"]["id"], A4,
+        "{}",
+        got["answers"][i]
+    );
     want["answers"][i] = got["answers"][i].clone();
-    for item in want["answers"][i + 1]["result"].as_array_mut().into_iter().flatten() {
+    for item in want["answers"][i + 1]["result"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
         if item["id"] == A4 {
             item["dependsOn"] = json!([A2]);
         }
@@ -992,7 +1000,15 @@ async fn split_holds_the_parent_and_update_item_sets_dependencies_issue48() {
     let (_pg, url, pool) = common::start_pg().await;
     let (_, rust_url) = databases(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
-    let parent = rust(&db, &[plan(Some(PB), "add_items", json!({ "items": [{ "title": "Parent" }, { "title": "Gate" }] }))]).await;
+    let parent = rust(
+        &db,
+        &[plan(
+            Some(PB),
+            "add_items",
+            json!({ "items": [{ "title": "Parent" }, { "title": "Gate" }] }),
+        )],
+    )
+    .await;
     let ids: Vec<String> = parent[0]["result"]["items"]
         .as_array()
         .unwrap()
@@ -1003,10 +1019,26 @@ async fn split_holds_the_parent_and_update_item_sets_dependencies_issue48() {
     let answers = rust(
         &db,
         &[
-            plan(Some(PB), "add_items", json!({ "splitOf": p, "items": [{ "title": "Half A" }, { "title": "Half B" }] })),
-            plan(Some(PB), "update_item", json!({ "id": gate, "dependsOn": [p] })),
-            plan(Some(PB), "update_item", json!({ "id": p, "dependsOn": [gate] })),
-            plan(Some(PB), "add_items", json!({ "splitOf": p, "items": [{ "title": "Loop", "dependsOn": [p] }] })),
+            plan(
+                Some(PB),
+                "add_items",
+                json!({ "splitOf": p, "items": [{ "title": "Half A" }, { "title": "Half B" }] }),
+            ),
+            plan(
+                Some(PB),
+                "update_item",
+                json!({ "id": gate, "dependsOn": [p] }),
+            ),
+            plan(
+                Some(PB),
+                "update_item",
+                json!({ "id": p, "dependsOn": [gate] }),
+            ),
+            plan(
+                Some(PB),
+                "add_items",
+                json!({ "splitOf": p, "items": [{ "title": "Loop", "dependsOn": [p] }] }),
+            ),
         ],
     )
     .await;
@@ -1016,22 +1048,36 @@ async fn split_holds_the_parent_and_update_item_sets_dependencies_issue48() {
         .iter()
         .map(|i| i["id"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(answers[0]["result"]["parentDependsOn"], json!(halves), "{answers:?}");
-    assert_eq!(answers[1]["result"]["id"], json!(gate), "{answers:?}");
-    assert!(
-        answers[2]["error"].as_str().or(answers[2]["result"]["error"].as_str()).is_some_and(|e| e.contains("cycle")),
+    assert_eq!(
+        answers[0]["result"]["parentDependsOn"],
+        json!(halves),
         "{answers:?}"
     );
-    assert!(answers[3].to_string().contains("cannot depend on the item it splits"), "{answers:?}");
+    assert_eq!(answers[1]["result"]["id"], json!(gate), "{answers:?}");
+    assert!(
+        answers[2]["error"]
+            .as_str()
+            .or(answers[2]["result"]["error"].as_str())
+            .is_some_and(|e| e.contains("cycle")),
+        "{answers:?}"
+    );
+    assert!(
+        answers[3]
+            .to_string()
+            .contains("cannot depend on the item it splits"),
+        "{answers:?}"
+    );
     let deps = |id: &str| {
         let db = db.clone();
         let id = id.to_owned();
         async move {
-            sqlx::query_scalar::<_, String>("SELECT depends_on::text FROM plan_items WHERE id = $1::uuid")
-                .bind(id)
-                .fetch_one(&db)
-                .await
-                .unwrap()
+            sqlx::query_scalar::<_, String>(
+                "SELECT depends_on::text FROM plan_items WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
         }
     };
     let parsed = |t: String| serde_json::from_str::<Value>(&t).unwrap();
