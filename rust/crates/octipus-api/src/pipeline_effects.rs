@@ -17,12 +17,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use octipus_agent::agent_manager::SpawnOptions;
+use octipus_agent::agent_manager::{AgentEvent, AgentEventKind, SpawnOptions};
 use octipus_agent::handoff::strip_pipeline_control_blocks;
+use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, AutonomyEnvironment, FailureKind, Notice, PipelineEffects, PipelineManager,
-    StageResult, StageRun, StageSpec, VerifyRun, get_plan_items, verify_without_shell,
+    Answer, Ask, AutonomyEnvironment, EvidenceRequest, FailureKind, Notice, PipelineEffects,
+    PipelineManager, StageResult, StageRun, StageSpec, VerifyRun, get_plan_items,
+    verify_without_shell,
 };
 use octipus_agent::service::ToolExecutor;
 use octipus_agent::service::compose::{CatalogTool, registered_root_tools, worker_global_tools};
@@ -46,6 +48,10 @@ use crate::agent_host::{
 
 /// `COMMAND_TOOLS`.
 const COMMAND_TOOLS: [&str; 3] = ["shell__run", "shell__run_background", "run_test_container"];
+/// `spawnWorker`'s progress interval for `onPartialOutput`.
+const PARTIAL_EVERY: Duration = Duration::from_secs(15);
+/// `EVIDENCE_HOOK_OVERHEAD_MS`.
+const HOOK_OVERHEAD: Duration = Duration::from_secs(15);
 /// Node's interactive default (`approval-manager.ts`).
 const DEFAULT_APPROVAL_TIMEOUT: Duration = Duration::from_hours(1);
 
@@ -58,6 +64,9 @@ pub(crate) struct NativeEffects {
     manager: OnceLock<Weak<Pipelines>>,
     /// `context.metadata.approvalTimeoutMs` of runs started over REST.
     timeouts: Mutex<HashMap<String, Duration>>,
+    /// `pinEvidenceRoots` per run: what each hook root resolved to at the
+    /// run's first evidence visit in this process.
+    pins: Mutex<HashMap<String, HashMap<String, Option<std::path::PathBuf>>>>,
 }
 
 /// The process's pipeline manager over `db`.
@@ -67,6 +76,7 @@ pub(crate) fn manager(state: &Arc<AppState>, db: PgPool) -> Arc<Pipelines> {
         db: db.clone(),
         manager: OnceLock::new(),
         timeouts: Mutex::default(),
+        pins: Mutex::default(),
     };
     let m = Arc::new(PipelineManager::new(db, effects));
     let _ = m.effects().manager.set(Arc::downgrade(&m));
@@ -638,11 +648,57 @@ impl NativeEffects {
             None
         };
         handle.start();
-        let outcome = tokio::select! {
-            biased;
-            () = run.cancel.cancelled() => Err(AgentError::Stopped),
-            r = agent.run(&message) => r,
+        // #57 `savePartial`: the streamed text so far goes onto the
+        // attempt's checkpoint every 15 s and when the worker fails, so a
+        // restart hands it back as INCOMPLETE output.
+        let streamed = Arc::new(Mutex::new(String::new()));
+        let listener = {
+            let (streamed, me) = (Arc::clone(&streamed), id.clone());
+            host.manager().on_event(Arc::new(move |e: &AgentEvent| {
+                if e.agent_id == me
+                    && e.kind == AgentEventKind::Thought
+                    && e.data["type"] == "text_delta"
+                    && let Some(delta) = e.data["delta"].as_str()
+                {
+                    lock(&streamed).push_str(delta);
+                }
+            }))
         };
+        let save = |text: String| {
+            let manager = self.manager.get().and_then(Weak::upgrade);
+            let (pipeline, attempt) = (run.pipeline_id.clone(), run.attempt_id.clone());
+            let item = run.item.as_ref().map(|(i, _)| i.clone());
+            async move {
+                if let (Some(m), false) = (manager, text.is_empty()) {
+                    m.save_partial(&pipeline, &attempt, item.as_deref(), Some(&text))
+                        .await;
+                }
+            }
+        };
+        let outcome = {
+            let working = agent.run(&message);
+            tokio::pin!(working);
+            let mut progress = tokio::time::interval_at(
+                tokio::time::Instant::now() + PARTIAL_EVERY,
+                PARTIAL_EVERY,
+            );
+            loop {
+                tokio::select! {
+                    biased;
+                    () = run.cancel.cancelled() => break Err(AgentError::Stopped),
+                    r = &mut working => break r,
+                    _ = progress.tick() => {
+                        let text = lock(&streamed).clone();
+                        save(text).await;
+                    }
+                }
+            }
+        };
+        host.manager().off_event(listener);
+        if outcome.is_err() {
+            let text = lock(&streamed).clone();
+            save(text).await;
+        }
         let tokens = i64::try_from(handle.billable_tokens()).unwrap_or(i64::MAX);
         let raw = match outcome {
             Ok(out) => {
@@ -923,6 +979,14 @@ pub(crate) fn render(
             summary,
             question,
         } => (node, summary, question, opts(&["Approve", "Pause"]), "gate"),
+        // `reviewPipeline`'s `action_recovery` / `replay_pipeline` request.
+        Ask::Replay { node, summary, .. } => (
+            node,
+            format!("Pipeline \"{title}\" — Review pipeline replay"),
+            summary,
+            opts(&["Approve", "Deny"]),
+            "gate",
+        ),
         Ask::QaEscalation {
             node,
             attempts,
@@ -1023,22 +1087,22 @@ async fn unpublish(db: &PgPool, pipeline_id: &str, request_id: &str) -> Result<(
 }
 
 impl NativeEffects {
-    /// Known issue #57: a QA stage's `verifyCommand` through the role's own
-    /// `shell__run`, under the same policy as the stage worker's calls.
-    async fn run_verify(&self, run: &VerifyRun) -> Result<String, String> {
+    /// Known issue #57: the stage's command tools (`shell__run` and
+    /// friends), under the same policy as the stage worker's calls.
+    async fn command_tools(&self, pipeline_id: &str, role: &str) -> Result<ToolExecutor, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
-        let o = owner(&self.db, &run.pipeline_id)
+        let o = owner(&self.db, pipeline_id)
             .await
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("Pipeline {} not found.", run.pipeline_id))?;
-        let exec = crate::agent_host::tools(
+            .ok_or_else(|| format!("Pipeline {pipeline_id} not found."))?;
+        crate::agent_host::tools(
             &state,
             crate::turn_tools::Turn {
                 agent: crate::turn_tools::AgentRef::Fixed(o.root_agent),
                 user_id: o.user,
                 session_id: o.session,
                 workspace_id: o.workspace,
-                role: run.role.clone(),
+                role: role.to_owned(),
                 root: false,
                 topic: None,
                 model_name: None,
@@ -1047,13 +1111,20 @@ impl NativeEffects {
             },
         )
         .await
-        .ok_or("no tool runtime for this stage")?;
+        .ok_or_else(|| "no tool runtime for this stage".to_owned())
+    }
+
+    /// A QA stage's `verifyCommand` through `shell__run`, in `run.cwd` (the
+    /// run branch, for a post-merge gate) or the stage's folder.
+    async fn run_verify(&self, run: &VerifyRun) -> Result<String, String> {
+        let exec = self.command_tools(&run.pipeline_id, &run.role).await?;
         // The template's command (not the model's) may use shell features.
-        let call = exec(
-            "shell__run",
-            json!({ "command": run.command, "useShell": true }),
-        )
-        .ok_or("the shell tool is not available to this stage")?;
+        let mut args = json!({ "command": run.command, "useShell": true });
+        if let Some(cwd) = &run.cwd {
+            args["cwd"] = json!(cwd);
+        }
+        let call =
+            exec("shell__run", args).ok_or("the shell tool is not available to this stage")?;
         call.await
     }
 }
@@ -1086,13 +1157,64 @@ impl PipelineEffects for NativeEffects {
         if !run.tool_ids.iter().any(|t| t == "shell") {
             return verify_without_shell(&run.command);
         }
-        let header = format!(
-            "VERIFY COMMAND (from the pipeline, not the model): `{}`",
-            run.command
-        );
         match self.run_verify(&run).await {
-            Ok(out) => format!("{header}\n{out}"),
-            Err(e) => format!("{header}\nENVIRONMENT BLOCKED: Could not be run: {e}"),
+            Ok(out) => render_verify(&run.command, &out),
+            Err(e) => format!(
+                "VERIFY COMMAND (from the pipeline): `{}`\nENVIRONMENT BLOCKED: Could not be run: {e}.",
+                run.command
+            ),
+        }
+    }
+
+    async fn evidence_hooks_configured(&self) -> bool {
+        self.hooks_setting()
+            .await
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(|h| !h.is_empty())
+    }
+
+    async fn run_evidence_hooks(&self, req: EvidenceRequest) -> EvidenceRun {
+        self.evidence(&req).await
+    }
+
+    /// `applyDecisionQaVerdict`: the decision model bound to the
+    /// `decision` topic reads the passing report.
+    async fn qa_decision(&self, report: String) -> Option<f64> {
+        let state = self.state.upgrade()?;
+        let host = crate::install_host::InstallHost::load(&state).await.ok()?;
+        let mut questions = Map::new();
+        questions.insert(
+            "passed".into(),
+            json!({
+                "type": "noul",
+                "instructions": "The audit report concludes that the audited work passes: no blocking issue remains.",
+                "criteria": {
+                    "true": "the report approves the work, at most with minor notes",
+                    "false": "the report names blocking issues, fails the work, or asks for changes",
+                },
+            }),
+        );
+        let answers = host
+            .decide(QA_SITE, None, json!({ "report": report }), questions)
+            .await?;
+        let answer = answers.get("passed")?;
+        (answer["type"] == "noul").then(|| answer["p"].as_f64())?
+    }
+
+    /// `rootAgent.emit({ type: 'pipeline_event' })`: `pipeline.event` on
+    /// the gateway for the owner's session.
+    fn pipeline_event(&self, user_id: &str, session_id: &str, data: Value) {
+        use octipus_agent::root_turn::{TurnEvent, TurnEventKind, turn_event_to_gateway};
+        if let Some(state) = self.state.upgrade()
+            && let Some(gw) = state.gateway()
+        {
+            gw.hub().publish_event(turn_event_to_gateway(&TurnEvent {
+                kind: TurnEventKind::PipelineEvent,
+                session_id: session_id.to_owned(),
+                user_id: user_id.to_owned(),
+                data,
+            }));
         }
     }
 
@@ -1240,6 +1362,342 @@ impl PipelineEffects for NativeEffects {
     }
 }
 
+/// qa-decision.ts `QA_SITE`.
+const QA_SITE: crate::install_host::decision::Site = crate::install_host::decision::Site {
+    id: "pipeline.qa-verdict",
+    sensitivity: crate::install_host::decision::Sensitivity::Secret,
+    min_confidence: 0.8,
+};
+
+/// The combined output of a `shell__run` result, its last 4,000 characters.
+fn shell_output(v: &Value) -> String {
+    let text = format!(
+        "{}{}",
+        v["stdout"].as_str().unwrap_or_default(),
+        v["stderr"].as_str().unwrap_or_default()
+    );
+    let chars = text.chars().count();
+    text.chars()
+        .skip(chars.saturating_sub(4000))
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// How a `shell__run` result ended, `None` for exit 0 within its time.
+fn shell_failure(v: &Value, timeout_ms: Option<u64>) -> Option<String> {
+    if v["timedOut"] == true {
+        return Some(timeout_ms.map_or_else(
+            || "timed out".to_owned(),
+            |t| format!("timed out after {t}ms"),
+        ));
+    }
+    match v["exitCode"].as_i64() {
+        Some(0) => None,
+        Some(code) => Some(format!("exited {code}")),
+        None => Some(match v["signal"].as_str() {
+            Some(sig) => format!("was killed by {sig}"),
+            None => "was killed".to_owned(),
+        }),
+    }
+}
+
+/// `runStageVerifyCommand`'s ground truth from a `shell__run` result.
+fn render_verify(command: &str, raw: &str) -> String {
+    let v: Value =
+        serde_json::from_str(raw).unwrap_or_else(|_| json!({ "stdout": raw, "exitCode": 0 }));
+    let output = shell_output(&v);
+    let output = if output.is_empty() {
+        String::new()
+    } else {
+        format!("\n{output}")
+    };
+    match shell_failure(&v, None) {
+        None => format!(
+            "VERIFY COMMAND (run by the pipeline, not by you): `{command}`\nRESULT: exit 0.{output}\n\nThat is the ground truth for this stage. You do not need to run it again — judge whether it is SUFFICIENT evidence for the work claimed."
+        ),
+        Some(how) => format!(
+            "VERIFY COMMAND (run by the pipeline, not by you): `{command}`\nRESULT: FAILED.\nThe command {how}.{output}\n\nThat is the ground truth for this stage. Do not re-run it to check; explain it."
+        ),
+    }
+}
+
+/// One configured `agent.evidenceHooks` entry, validated.
+#[derive(Debug, Clone)]
+struct Hook {
+    name: String,
+    command: String,
+    root: String,
+    timeout_ms: u64,
+}
+
+/// `realPath`.
+fn real_path(path: &str) -> Option<std::path::PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// `resolve(path)`: lexical, `.` and `..` folded.
+fn lexical(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Hooks to run (with their folder) and refused hooks (with why).
+type Placement = (Vec<(Hook, std::path::PathBuf)>, Vec<(Hook, String)>);
+
+/// `placeEvidenceHooks`: the hooks to run (with the folder each runs in)
+/// and the refused ones (with why) for a stage whose commands run in `root`.
+fn place_hooks(
+    hooks: &[Hook],
+    root: &std::path::Path,
+    pins: &HashMap<String, Option<std::path::PathBuf>>,
+) -> Placement {
+    let (mut apply, mut refused) = (Vec::new(), Vec::new());
+    let stage_lex = lexical(root);
+    let stage_real = std::fs::canonicalize(root).unwrap_or_else(|_| stage_lex.clone());
+    let shown = root.display();
+    for hook in hooks {
+        let hook_lex = lexical(std::path::Path::new(&hook.root));
+        let pinned = pins
+            .get(&hook.root)
+            .cloned()
+            .unwrap_or_else(|| real_path(&hook.root));
+        let now = real_path(&hook.root);
+        let belongs = hook_lex.starts_with(&stage_lex)
+            || pinned.as_ref().is_some_and(|p| p.starts_with(&stage_real));
+        if !belongs {
+            let above = stage_lex.starts_with(&hook_lex)
+                || pinned.as_ref().is_some_and(|p| stage_real.starts_with(p));
+            if above {
+                refused.push((hook.clone(), format!(
+                    "its root {} contains the folder this stage runs commands in ({shown}) but lies outside it. A hook runs in its root, and a stage may only run commands in its own folder or below, so it was not run. Set the hook's root to {shown} or to a folder inside it.",
+                    hook.root
+                )));
+            }
+            continue;
+        }
+        if let Some(pin) = &pinned
+            && now.as_ref() != Some(pin)
+        {
+            let at = now.as_ref().map_or_else(
+                || "no longer exists".to_owned(),
+                |n| format!("resolves to {}", n.display()),
+            );
+            refused.push((
+                hook.clone(),
+                format!(
+                    "its root {} {at} but resolved to {} when the run started, so it was not run.",
+                    hook.root,
+                    pin.display()
+                ),
+            ));
+            continue;
+        }
+        let refusal = match &now {
+            None => Some(format!("its root {} does not exist", hook.root)),
+            Some(n) if !n.is_dir() => Some(format!("its root {} is not a directory", hook.root)),
+            Some(n) if !n.starts_with(&stage_real) => Some(format!(
+                "its root {} resolves to {}, outside the folder this stage runs commands in ({})",
+                hook.root,
+                n.display(),
+                stage_real.display()
+            )),
+            Some(_) => None,
+        };
+        match (refusal, now) {
+            (Some(r), _) => refused.push((hook.clone(), format!("{r}, so it was not run."))),
+            (None, Some(n)) => apply.push((hook.clone(), n)),
+            (None, None) => {}
+        }
+    }
+    (apply, refused)
+}
+
+fn refused_hook(hook: &Hook, reason: String) -> EvidenceHookResult {
+    EvidenceHookResult {
+        name: hook.name.clone(),
+        command: hook.command.clone(),
+        root: Some(hook.root.clone()),
+        refused: true,
+        reason: Some(reason),
+        ..EvidenceHookResult::default()
+    }
+}
+
+impl NativeEffects {
+    /// `getConfig().agent.evidenceHooks` as saved (unvalidated).
+    async fn hooks_setting(&self) -> Option<Value> {
+        let state = self.state.upgrade()?;
+        let settings = state.native.as_ref()?.settings().current().await?;
+        settings.service.get("agent.evidenceHooks").cloned()
+    }
+
+    /// The folder a run's commands run in: its repository (#32), else the
+    /// owner's workspace.
+    async fn stage_root(&self, pipeline_id: &str) -> Option<std::path::PathBuf> {
+        if let Ok(Some(repo)) =
+            octipus_agent::pipeline_lanes::run_repository(&self.db, pipeline_id).await
+        {
+            return Some(repo.into());
+        }
+        let state = self.state.upgrade()?;
+        let o = owner(&self.db, pipeline_id).await.ok()??;
+        let settings = AgentSettings::read(&state).await;
+        Some(workspace_root(&self.db, &settings.root, &o.user, o.workspace.as_deref()).await)
+    }
+
+    /// `runStageEvidence` + `runEvidenceHooks` (`agent.evidenceHooks`).
+    // ponytail: no remote (SSH) refusal and no dev-mode project folder; the
+    // run's repository or the owner's workspace decides which hooks apply.
+    async fn evidence(&self, req: &EvidenceRequest) -> EvidenceRun {
+        let raw = self.hooks_setting().await.unwrap_or_else(|| json!([]));
+        let hooks: Vec<Hook> = match crate::host_schema::boot_schema("agent.evidenceHooks", &raw) {
+            Some(Err(issues)) => {
+                return EvidenceRun {
+                    blocked: Some(format!(
+                        "The agent.evidenceHooks setting is invalid: {}",
+                        crate::host_schema::message(&issues)
+                    )),
+                    ..EvidenceRun::default()
+                };
+            }
+            Some(Ok(v)) => v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|h| Hook {
+                    name: h["name"].as_str().unwrap_or_default().to_owned(),
+                    command: h["command"].as_str().unwrap_or_default().to_owned(),
+                    root: h["root"].as_str().unwrap_or_default().to_owned(),
+                    timeout_ms: h["timeoutMs"].as_u64().unwrap_or(120_000),
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        if hooks.is_empty() {
+            return EvidenceRun::default();
+        }
+        let pins = lock(&self.pins)
+            .entry(req.pipeline_id.clone())
+            .or_insert_with(|| {
+                hooks
+                    .iter()
+                    .map(|h| (h.root.clone(), real_path(&h.root)))
+                    .collect()
+            })
+            .clone();
+        let Some(root) = self.stage_root(&req.pipeline_id).await else {
+            return EvidenceRun {
+                unmatched: Some(format!(
+                    "{} evidence hook(s) are configured, but this run has no project folder to match them against; no hook ran.",
+                    hooks.len()
+                )),
+                ..EvidenceRun::default()
+            };
+        };
+        let (apply, refused) = place_hooks(&hooks, &root, &pins);
+        let mut results: Vec<EvidenceHookResult> = refused
+            .iter()
+            .map(|(h, why)| refused_hook(h, why.clone()))
+            .collect();
+        if apply.is_empty() && results.is_empty() {
+            let unmatched = format!(
+                "{} evidence hook(s) are configured, but none has its root at or inside {}, the folder this run's commands run in; no hook ran.",
+                hooks.len(),
+                root.display()
+            );
+            tracing::warn!(pipeline_id = req.pipeline_id, "{unmatched}");
+            return EvidenceRun {
+                unmatched: Some(unmatched),
+                ..EvidenceRun::default()
+            };
+        }
+        let exec = self.command_tools(&req.pipeline_id, &req.role).await;
+        let budget: Duration = apply
+            .iter()
+            .map(|(h, _)| Duration::from_millis(h.timeout_ms) + HOOK_OVERHEAD)
+            .sum();
+        let deadline = tokio::time::Instant::now() + budget;
+        for (hook, run_in) in apply {
+            let exec = match &exec {
+                Ok(exec) => exec,
+                Err(e) => {
+                    results.push(refused_hook(&hook, format!("could not be run: {e}")));
+                    continue;
+                }
+            };
+            if let Some(shape) = octipus_tools::scorers::command_scorer_shape_error(&hook.command) {
+                let why = format!(
+                    "evidence hook \"{}\" is misconfigured: its command {shape}",
+                    hook.name
+                );
+                results.push(refused_hook(&hook, why));
+                continue;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                results.push(refused_hook(
+                    &hook,
+                    "not run: the evidence hooks of this visit ran out of time together".into(),
+                ));
+                continue;
+            }
+            results.push(run_hook(exec, &hook, &run_in).await);
+        }
+        EvidenceRun {
+            results,
+            ..EvidenceRun::default()
+        }
+    }
+}
+
+/// `runEvidenceHook`: one hook as an argv through `shell__run` in `run_in`.
+async fn run_hook(
+    exec: &ToolExecutor,
+    hook: &Hook,
+    run_in: &std::path::Path,
+) -> EvidenceHookResult {
+    let started = std::time::Instant::now();
+    let args = json!({ "command": hook.command, "cwd": run_in.to_string_lossy(), "timeout": hook.timeout_ms });
+    let outcome = match exec("shell__run", args) {
+        Some(call) => call.await,
+        None => Err("the shell tool is not available to this stage".to_owned()),
+    };
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let raw = match outcome {
+        Ok(raw) => raw,
+        Err(e) => {
+            let mut r = refused_hook(hook, format!("could not be run: {e}"));
+            r.duration_ms = duration_ms;
+            return r;
+        }
+    };
+    let v: Value =
+        serde_json::from_str(&raw).unwrap_or_else(|_| json!({ "stdout": raw, "exitCode": 0 }));
+    let failure = shell_failure(&v, Some(hook.timeout_ms));
+    EvidenceHookResult {
+        name: hook.name.clone(),
+        command: hook.command.clone(),
+        root: Some(hook.root.clone()),
+        passed: failure.is_none(),
+        exit_code: v["exitCode"].as_i64(),
+        duration_ms,
+        timed_out: v["timedOut"] == true,
+        output_excerpt: shell_output(&v),
+        refused: false,
+        reason: failure,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1311,5 +1769,58 @@ mod tests {
             toolset_gaps(&spec, &["filesystem__write_file".into()]),
             ["declares runsCommands but holds no shell tool"]
         );
+    }
+
+    #[test]
+    fn hooks_place_inside_the_stage_folder_issue57() {
+        let dir = tempfile::tempdir().unwrap();
+        let stage = dir.path().join("proj");
+        std::fs::create_dir_all(stage.join("app")).unwrap();
+        let hook = |root: &std::path::Path| Hook {
+            name: "t".into(),
+            command: "true".into(),
+            root: root.to_string_lossy().into_owned(),
+            timeout_ms: 1000,
+        };
+        let inside = hook(&stage.join("app"));
+        let above = hook(dir.path());
+        let missing = hook(&stage.join("gone"));
+        let elsewhere = hook(std::path::Path::new("/nonexistent-octipus-root"));
+        let (apply, refused) = place_hooks(
+            &[inside, above, missing, elsewhere],
+            &stage,
+            &HashMap::new(),
+        );
+        assert_eq!(apply.len(), 1);
+        assert_eq!(
+            apply[0].1,
+            std::fs::canonicalize(stage.join("app")).unwrap()
+        );
+        let why: Vec<&str> = refused.iter().map(|(_, w)| w.as_str()).collect();
+        assert_eq!(why.len(), 2, "{why:?}");
+        assert!(why[0].contains("lies outside it"), "{}", why[0]);
+        assert!(
+            why[1].ends_with("does not exist, so it was not run."),
+            "{}",
+            why[1]
+        );
+    }
+
+    #[test]
+    fn verify_results_render_as_node_ground_truth_issue57() {
+        let ok = render_verify(
+            "make",
+            r#"{"stdout":"fine\n","stderr":"","exitCode":0,"timedOut":false}"#,
+        );
+        assert!(ok.contains("RESULT: exit 0.\nfine"), "{ok}");
+        let red = render_verify(
+            "make",
+            r#"{"stdout":"","stderr":"boom","exitCode":2,"timedOut":false}"#,
+        );
+        assert!(
+            red.contains("RESULT: FAILED.\nThe command exited 2.\nboom"),
+            "{red}"
+        );
+        assert!(!red.contains("RESULT: exit 0"));
     }
 }

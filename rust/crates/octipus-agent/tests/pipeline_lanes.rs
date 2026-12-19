@@ -13,6 +13,9 @@
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+/// Known issue #57: production pipeline effects, serial and lane paths.
+#[path = "pipeline_lanes/issue57.rs"]
+mod issue57;
 /// KI-C W1d: stage resilience and result delivery, serial and lane paths.
 #[path = "pipeline_lanes/resilience.rs"]
 mod resilience;
@@ -914,7 +917,7 @@ impl PipelineEffects for Fx {
         "VERIFY COMMAND: exit 0".into()
     }
 
-    fn evidence_hooks_configured(&self) -> bool {
+    async fn evidence_hooks_configured(&self) -> bool {
         self.meta["hooks"].as_bool().unwrap_or(false)
     }
 
@@ -1094,6 +1097,13 @@ impl PipelineEffects for Fx {
             Ask::Decision { .. } | Ask::Provider { .. } => {
                 return Answer::default();
             }
+            // #57: the resume replay review is approved.
+            Ask::Replay { .. } => {
+                return Answer {
+                    approved: true,
+                    ..Answer::default()
+                };
+            }
         };
         let title = title_in(&question);
         let asked = {
@@ -1119,7 +1129,12 @@ impl PipelineEffects for Fx {
         }
     }
 
-    async fn post_merge_gates(&self, pipeline_id: &str, cwd: &str) -> Result<(), String> {
+    async fn post_merge_gates(
+        &self,
+        pipeline_id: &str,
+        cwd: &str,
+        _gates: Vec<VerifyRun>,
+    ) -> Result<(), String> {
         let held = self.items.iter().find(|i| {
             i.gate_wait.is_some() && i.file.is_some_and(|f| Path::new(cwd).join(f).exists())
         });

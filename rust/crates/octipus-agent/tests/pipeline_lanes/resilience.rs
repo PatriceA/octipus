@@ -55,8 +55,8 @@ impl PipelineEffects for Rx {
     async fn verify_command(&self, run: VerifyRun) -> String {
         self.fx.verify_command(run).await
     }
-    fn evidence_hooks_configured(&self) -> bool {
-        self.fx.evidence_hooks_configured()
+    async fn evidence_hooks_configured(&self) -> bool {
+        self.fx.evidence_hooks_configured().await
     }
     async fn run_evidence_hooks(&self, request: EvidenceRequest) -> EvidenceRun {
         self.fx.run_evidence_hooks(request).await
@@ -75,8 +75,13 @@ impl PipelineEffects for Rx {
     async fn ask(&self, pipeline_id: &str, ask: Ask) -> Answer {
         self.fx.ask(pipeline_id, ask).await
     }
-    async fn post_merge_gates(&self, pipeline_id: &str, cwd: &str) -> Result<(), String> {
-        self.fx.post_merge_gates(pipeline_id, cwd).await
+    async fn post_merge_gates(
+        &self,
+        pipeline_id: &str,
+        cwd: &str,
+        gates: Vec<VerifyRun>,
+    ) -> Result<(), String> {
+        self.fx.post_merge_gates(pipeline_id, cwd, gates).await
     }
     fn lanes(&self) -> Option<GitLanes> {
         self.fx.lanes()

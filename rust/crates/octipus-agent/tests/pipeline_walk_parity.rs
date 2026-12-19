@@ -793,7 +793,7 @@ impl PipelineEffects for Fx {
         }
     }
 
-    fn evidence_hooks_configured(&self) -> bool {
+    async fn evidence_hooks_configured(&self) -> bool {
         self.script.lock().unwrap().scenario["evidenceHooks"]
             .as_array()
             .is_some_and(|h| !h.is_empty())
@@ -838,6 +838,13 @@ impl PipelineEffects for Fx {
     }
 
     async fn ask(&self, _pipeline_id: &str, ask: Ask) -> Answer {
+        // #57: the resume replay review is approved, outside the script.
+        if matches!(ask, Ask::Replay { .. }) {
+            return Answer {
+                approved: true,
+                ..Answer::default()
+            };
+        }
         let mut s = self.script.lock().unwrap();
         match &ask {
             Ask::Human {
@@ -867,6 +874,7 @@ impl PipelineEffects for Fx {
                 Ask::QaEscalation { .. } => "qa_escalation",
                 Ask::Budget { .. } => "budget",
                 Ask::Provider { .. } => "quota",
+                Ask::Replay { .. } => "replay",
             }
             .into(),
         );

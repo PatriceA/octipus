@@ -11,14 +11,12 @@
 //! plan-item / pipeline status transitions and the retry / repair / loop
 //! counters, written to the same tables Node writes.
 //!
-//! Not ported yet, tracked as known issue #57
-//! (docs/plans/octipus-known-issues.md; per-feature status in
-//! `docs/handoffs/61804377.md`, "Walker features"): the `pipeline_event`
-//! session messages, partial-output persistence (`savePartial`), the resume
-//! watchdog and the action-recovery replay review on resume. The production
-//! effects (`octipus-api` `pipeline_effects.rs`) also keep the trait
-//! defaults of [`PipelineEffects::notify`], `verify_command`,
-//! `run_evidence_hooks`, `qa_decision`, `lanes` and `post_merge_gates`.
+//! Known issue #57: live `pipeline_event`s ([`PipelineEffects::pipeline_event`]),
+//! partial-output persistence ([`PipelineManager::save_partial`]), the
+//! resume watchdog and the action-recovery replay review on resume
+//! ([`Ask::Replay`]) live in `pipeline_walk/resume_guard.rs`; the post-merge
+//! gates run the loop body's `verifyCommand`s through
+//! [`PipelineEffects::verify_command`].
 
 // Prompts are assembled the way Node concatenates them; `Option<Option<_>>`
 // in the row updates is "leave / clear / set", as drizzle's partial `set`.
@@ -75,8 +73,11 @@ mod delivery;
 mod stage_guard;
 pub use stage_guard::ran_no_turn;
 mod resilience;
+mod resume_guard;
 mod retained;
 pub use resilience::{auth_remediation, classify_failure};
+pub use resume_guard::RESUME_WATCHDOG;
+use resume_guard::merge_into;
 pub use retained::accept_retained_verdict;
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
@@ -422,6 +423,9 @@ pub struct VerifyRun {
     pub command: String,
     pub role: String,
     pub tool_ids: Vec<String>,
+    /// Run in this tree instead of the stage's folder: the run branch after
+    /// a lane merged (post-merge gates). `None` = the stage's own folder.
+    pub cwd: Option<String>,
 }
 
 /// `runStageVerifyCommand`'s answer for a stage without the shell tool.
@@ -539,6 +543,13 @@ pub enum Ask {
         summary: String,
         question: String,
     },
+    /// A resume would replay recorded tool actions or earlier stage visits
+    /// (`reviewPipeline`): Approve / Deny, asked once per resume.
+    Replay {
+        node: String,
+        summary: String,
+        recovery_action_ids: Vec<String>,
+    },
     /// QA retries exhausted: Continue Anyway / Abort Pipeline.
     QaEscalation {
         node: String,
@@ -644,8 +655,8 @@ pub trait PipelineEffects: Send + Sync {
     }
     /// Whether `agent.evidenceHooks` holds any entry (valid or not). The
     /// default configures none, and nothing below runs.
-    fn evidence_hooks_configured(&self) -> bool {
-        false
+    fn evidence_hooks_configured(&self) -> impl Future<Output = bool> + Send {
+        async { false }
     }
     /// `runStageEvidence` before the ledger: validate the configured hooks,
     /// place them against the stage's command folder (with the root pins
@@ -688,14 +699,31 @@ pub trait PipelineEffects: Send + Sync {
         async { true }
     }
     /// The required gates on the run branch after a lane merged into it
-    /// (`cwd` is the run checkout). Runs under the heavy-gate semaphore.
+    /// (`cwd` is the run checkout): `gates` are the loop body's
+    /// `verifyCommand`s, each run by [`Self::verify_command`] in `cwd`
+    /// (`pipeline-lanes.ts` `postMergeGates`). Runs under the heavy-gate
+    /// semaphore; `Err` holds the first gate that did not exit 0.
     fn post_merge_gates(
         &self,
         _pipeline_id: &str,
         _cwd: &str,
+        gates: Vec<VerifyRun>,
     ) -> impl Future<Output = std::result::Result<(), String>> + Send {
-        async { Ok(()) }
+        async move {
+            for gate in gates {
+                let out = self.verify_command(gate).await;
+                // ponytail: an ENVIRONMENT BLOCKED gate requeues like a red
+                // one (Node pauses the lanes); the serial rerun pauses on it.
+                if !out.contains("RESULT: exit 0") {
+                    return Err(crate::text::js_slice(&out, 0, 4000).to_owned());
+                }
+            }
+            Ok(())
+        }
     }
+    /// A live `pipeline_event` for the owner's session (`rootAgent.emit`):
+    /// `data.event` names it. The default drops it.
+    fn pipeline_event(&self, _user_id: &str, _session_id: &str, _data: Value) {}
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1291,6 +1319,10 @@ pub struct PipelineManager<E> {
     walking: Mutex<HashSet<String>>,
     resuming: Mutex<HashSet<String>>,
     controllers: Mutex<HashMap<String, CancellationToken>>,
+    /// Live resume watchdogs (`resumeWatchdogs`), by run.
+    watchdogs: Mutex<HashMap<String, CancellationToken>>,
+    /// The resume watchdog's window and poll interval.
+    resume_watchdog: (std::time::Duration, std::time::Duration),
 }
 
 /// `denialRecords`: the run's recorded denials.
@@ -1448,7 +1480,20 @@ impl<E: PipelineEffects> PipelineManager<E> {
             walking: Mutex::new(HashSet::new()),
             resuming: Mutex::new(HashSet::new()),
             controllers: Mutex::new(HashMap::new()),
+            watchdogs: Mutex::new(HashMap::new()),
+            resume_watchdog: (resume_guard::RESUME_WINDOW, resume_guard::RESUME_POLL),
         }
+    }
+
+    /// The resume watchdog's `window` (Node: 2 minutes) and `poll` (5 s).
+    #[must_use]
+    pub fn with_resume_watchdog(
+        mut self,
+        window: std::time::Duration,
+        poll: std::time::Duration,
+    ) -> Self {
+        self.resume_watchdog = (window, poll);
+        self
     }
 
     #[must_use]
@@ -1586,6 +1631,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
             &WalkState::fresh(&graph.entry_key).to_json(),
         )
         .await?;
+        self.effects.pipeline_event(
+            &cfg.user_id,
+            &cfg.session_id,
+            json!({ "event": "pipeline_created", "pipelineId": id, "title": cfg.title,
+                    "type": cfg.type_, "stageCount": graph.nodes.len() }),
+        );
         on_created(&id);
         // An environment with pipeline autonomy runs the walk unattended
         // from the start, and the grant is logged once for the run.
@@ -1694,6 +1745,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let result = self
             .resume_inner(cfg, pipeline_id, specs, from_seq, fresh_attempt)
             .await;
+        self.clear_resume_watchdog(pipeline_id);
         if let Err(e) = &result
             && let Ok(Some(p)) = get_pipeline(&self.db, pipeline_id).await
             && !matches!(
@@ -1757,6 +1809,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
             "Scheduling resume from the saved checkpoint.",
         )
         .await?;
+        let cancel = CancellationToken::new();
+        self.watch_resume(pipeline_id, &cancel);
 
         let max_retries = p
             .metadata
@@ -1790,6 +1844,26 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     format!("new nodes {}", missing.join(", "))
                 }
             )));
+        }
+        // A resume of the end-of-run evidence check re-enters no stage, so
+        // stage visits alone are no reason to review a replay.
+        {
+            let review_run = Run {
+                id: pipeline_id.to_owned(),
+                cfg,
+                specs: Vec::new(),
+                graph: PipelineGraph::default(),
+                cancel: cancel.clone(),
+                recheck_environment: None,
+                recheck_policy: None,
+                approved_run_gates: false,
+            };
+            let prior_visits = resume.final_evidence.is_none()
+                && get_nodes(&self.db, pipeline_id)
+                    .await?
+                    .iter()
+                    .any(|n| n.visits > 0);
+            self.review_replay(&review_run, &p, prior_visits).await?;
         }
         // #7 (deviation from Node, which refuses before `resumeAfter`): a
         // resume is the user's override and releases every item hold.
@@ -1863,7 +1937,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             cfg: &cfg,
             specs,
             graph,
-            cancel: CancellationToken::new(),
+            cancel,
             recheck_environment,
             recheck_policy,
             approved_run_gates: p.metadata["permissionProfile"]["profile"]["autoApproveGates"]
@@ -2039,7 +2113,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut resumed_attempt: Option<String> = None;
         let mut resumed_partial: Option<StagePartial> = None;
         let mut ev = Evidence {
-            hooks: self.effects.evidence_hooks_configured(),
+            hooks: self.effects.evidence_hooks_configured().await,
             produces: run
                 .graph
                 .nodes
@@ -2799,6 +2873,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
         )
         .await?;
+        let mut data = json!({ "event": if stopped_short.is_some() { "pipeline_failed" } else { "pipeline_completed" },
+                               "pipelineId": id, "title": cfg.title });
+        if let Some(short) = &stopped_short {
+            data["stoppedAt"] = json!(short.node);
+            data["outcome"] = json!(short.outcome);
+        }
+        self.emit(run, data);
         Ok(summary)
     }
 
@@ -3216,6 +3297,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         command,
                         role: spec.role.clone(),
                         tool_ids: spec.tool_ids.clone(),
+                        cwd: None,
                     })
                     .await;
                 if evidence.starts_with("ENVIRONMENT BLOCKED:")
@@ -3354,6 +3436,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             );
         }
 
+        self.clear_resume_watchdog(&run.id);
         update_node(
             db,
             &node.id,
@@ -3367,6 +3450,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
         )
         .await?;
+        let identity = json!({ "attemptId": attempt_id, "itemId": item_id,
+            "itemTitle": item.map(|i| i.title.as_str()), "attempt": node.visits });
+        let mut started = json!({ "event": "stage_started", "pipelineId": run.id, "stageId": node.id,
+            "name": node.name, "role": node.role, "index": node.ordinal });
+        merge_into(&mut started, &identity);
+        self.emit(run, started);
         let mut stage = StageRun {
             pipeline_id: run.id.clone(),
             node_key: cur.to_owned(),
@@ -3795,6 +3884,21 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
         )
         .await?;
+        // Finished: the attempt's progress is superseded by its output.
+        self.save_partial(&run.id, attempt_id, item_id, None).await;
+        s.partial = None;
+        let summary: String = if output.chars().count() > 300 {
+            format!(
+                "{}...",
+                js_trim(&crate::text::js_slice(&output, 0, 300).replace('\n', " "))
+            )
+        } else {
+            js_trim(&output.replace('\n', " ")).to_owned()
+        };
+        let mut completed = json!({ "event": "stage_completed", "pipelineId": run.id, "stageId": node.id,
+            "name": node.name, "role": node.role, "summary": crate::text::js_slice(&summary, 0, 200) });
+        merge_into(&mut completed, &identity);
+        self.emit(run, completed);
         s.contract_feedback = None;
 
         // The gate reads the reply alone; a correction's report is re-joined
@@ -4737,6 +4841,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 head(&s.previous_output, 2000)
             ),
         };
+        self.emit(
+            run,
+            json!({ "event": "approval_required", "pipelineId": id, "stageId": node.id, "name": node.name }),
+        );
         let answer = self
             .effects
             .ask(
@@ -4912,6 +5020,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
         {
             tracing::error!(%err, pipeline_id = id, "Could not post the auto-approval message");
         }
+        self.emit(
+            run,
+            json!({ "event": "auto_approved", "pipelineId": id, "stageId": node.id, "name": node.name }),
+        );
         Ok(())
     }
 
@@ -4998,6 +5110,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 return self.next_item(id, node).await;
             }
             set_node_status(db, &node.id, "awaiting_approval").await?;
+            self.emit(
+                run,
+                json!({ "event": "plan_approval_required", "pipelineId": id, "stageId": node.id,
+                        "items": items.len() }),
+            );
             let answer = self
                 .effects
                 .ask(
@@ -5068,6 +5185,31 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let reason = format!(
                     "Not run: the plan loop is limited to {} per run.",
                     plural(max as usize, "item", "items")
+                );
+                let titles: Vec<String> =
+                    pending.iter().map(|i| format!("\"{}\"", i.title)).collect();
+                let skipped = titles.len();
+                let content = format!(
+                    "Plan loop limit reached ({}). {skipped} remaining item{} skipped: {}. Raise the limit on the pipeline template, or run them in a follow-up pipeline.",
+                    plural(max as usize, "item", "items"),
+                    if skipped == 1 { " was" } else { "s were" },
+                    titles.join(", ")
+                );
+                if let Err(err) = self
+                    .post_event(
+                        run,
+                        "plan_limit_reached",
+                        &content,
+                        json!({ "stageId": node.id }),
+                    )
+                    .await
+                {
+                    tracing::error!(%err, pipeline_id = id, "Could not post the plan limit message");
+                }
+                self.emit(
+                    run,
+                    json!({ "event": "plan_limit_reached", "pipelineId": id, "stageId": node.id,
+                            "maxItems": max, "skipped": skipped }),
                 );
                 for i in pending {
                     update_item(db, &i.id, "skipped", None, Some(&reason), false).await?;
@@ -5315,6 +5457,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
         update_item(&self.db, &next.id, "running", None, None, false).await?;
         crate::pipeline_sched::clear_hold(&self.db, &next.id).await?;
         crate::pipeline_sched::record_scope(&self.db, id, &next.id).await?;
+        if let Some(p) = get_pipeline(&self.db, id).await? {
+            let remaining = plan.items.iter().filter(|i| i.status == "pending").count();
+            self.effects.pipeline_event(
+                &p.user_id,
+                &p.session_id,
+                json!({ "event": "plan_item_started", "pipelineId": id, "itemId": next.id,
+                        "title": next.title, "remaining": remaining.saturating_sub(1) }),
+            );
+        }
         Ok(ForeachStep {
             outcome: NodeOutcome::LoopNext,
             item: Some(PlanItem {
@@ -6084,11 +6235,23 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 json!({ "stage": node.name, "queueReason": null }),
             )
             .await?;
+            // #57: an interrupted attempt on this node resumes as itself,
+            // handed its saved progress (`savePartial`).
+            let partial = s
+                .partial
+                .take()
+                .filter(|p| p.item_id.as_deref() == Some(item.id.as_str()));
             let attempt_id = match self.held_attempt(&item.id, &cursor).await? {
                 Some(held) => held,
-                None => uuid::Uuid::new_v4().to_string(),
+                None => partial.as_ref().map_or_else(
+                    || uuid::Uuid::new_v4().to_string(),
+                    |p| p.attempt_id.clone(),
+                ),
             };
+            let partial = partial.filter(|p| p.attempt_id == attempt_id);
             s.attempt_id = Some(attempt_id.clone());
+            s.partial.clone_from(&partial);
+            save_lane(db, &item.id, json!({ "walk": s.to_json() })).await?;
             let spec = run.spec(&gnode).cloned();
             // The serial walker's sign-off gate, answered per lane (R5).
             if gnode.kind == NodeKind::Step
@@ -6176,8 +6339,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 spec,
                                 Some(item),
                                 &attempt_id,
-                                false,
-                                None,
+                                partial.is_some(),
+                                partial.clone(),
                                 &mut previous_raw,
                                 &mut nodes,
                                 Some((cwd, &ctx.heavy)),
@@ -6393,7 +6556,35 @@ impl<E: PipelineEffects> PipelineManager<E> {
         )
         .await?;
         let repo = ctx.git.repo.to_string_lossy().into_owned();
-        Ok(self.effects.post_merge_gates(id, &repo).await)
+        // R4 (`pipelineGateCommands`): the loop body's verify commands, on
+        // the merged run branch.
+        let mut vars: Vec<(&str, &str)> = vec![("description", &ctx.run.cfg.description)];
+        vars.extend(
+            ctx.run
+                .cfg
+                .params
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str())),
+        );
+        let gates = ctx
+            .run
+            .body(ctx.head)
+            .into_iter()
+            .filter_map(|n| {
+                let spec = ctx.run.spec(n)?;
+                let template = spec.verify_command.as_deref()?;
+                let command = js_trim(&expand_prompt_template(template, &vars)).to_owned();
+                (!command.is_empty() && !command.contains("{{")).then(|| VerifyRun {
+                    pipeline_id: id.to_owned(),
+                    node_key: n.key.clone(),
+                    command,
+                    role: spec.role.clone(),
+                    tool_ids: spec.tool_ids.clone(),
+                    cwd: Some(repo.clone()),
+                })
+            })
+            .collect();
+        Ok(self.effects.post_merge_gates(id, &repo, gates).await)
     }
 
     /// `runHumanNode`: `None` when the question went unanswered (paused).
@@ -6454,6 +6645,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
         )
         .await?;
+        self.emit(
+            run,
+            json!({ "event": "human_input_required", "pipelineId": run.id, "stageId": node.id,
+                    "name": node.name, "question": question }),
+        );
         let answer = self
             .effects
             .ask(
@@ -6509,6 +6705,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             )
             .await?;
         }
+        self.emit(
+            run,
+            json!({ "event": "stage_completed", "pipelineId": run.id, "stageId": node.id, "name": node.name }),
+        );
         Ok(Some(output))
     }
 
@@ -6530,6 +6730,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
             format!("\n\n{best_attempt}")
         };
         let issues = format!("{}{best}", verdict.issues.join("\n"));
+        if let Some(p) = get_pipeline(&self.db, id).await? {
+            self.effects.pipeline_event(
+                &p.user_id,
+                &p.session_id,
+                json!({ "event": "qa_escalation", "pipelineId": id, "qaStageId": node.id,
+                        "attempts": attempts, "issues": verdict.issues }),
+            );
+        }
         let answer = self
             .effects
             .ask(

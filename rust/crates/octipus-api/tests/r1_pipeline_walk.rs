@@ -435,6 +435,13 @@ async fn stop_cancels_the_live_stage_and_resume_finishes_the_run() {
     ])
     .await;
     seed(&pool, &fake, root.path()).await;
+    // #57: a resume reviews the replay of earlier visits; Alice's
+    // `autoApproveRecovery` signs it off without asking.
+    exec(
+        &pool,
+        &format!("UPDATE users SET preferences = '{{\"autoApproveRecovery\": true}}'::jsonb WHERE id = '{ALICE}'"),
+    )
+    .await;
     // The resumed builder writes, as its contract declares.
     exec(&pool, "UPDATE pipeline_templates SET steps = jsonb_set(steps, '{0,producesArtifacts}', 'false') WHERE name = 'walk-test'").await;
     let app = router(state(&pool));
@@ -665,4 +672,87 @@ async fn production_effects_run_the_verify_command_and_notify_issue57() {
     drop(fake);
     pool.close().await;
     drop(pg);
+}
+
+/// Known issue #57: the production effects honour `agent.evidenceHooks`
+/// (`runStageEvidence`): a hook whose root is the run's folder runs as an
+/// argv in that root and its result reaches the evidence ledger; an invalid
+/// setting pauses the run for the environment instead of running nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn production_effects_run_the_configured_evidence_hooks_issue57() {
+    for invalid in [false, true] {
+        let (pg, _url, pool) = common::start_pg().await;
+        let root = tempfile::tempdir().unwrap();
+        let files = root
+            .path()
+            .join(format!("users/{ALICE}/workspaces/default/files"));
+        std::fs::create_dir_all(&files).unwrap();
+        let fake = Fake::start(vec![json!({"when": "build it", "content": "", "tool_calls": [
+            call("w1", "filesystem__write_file", &json!({"path": "built.txt", "content": "built"})),
+        ]})])
+        .await;
+        seed(&pool, &fake, root.path()).await;
+        let name = if invalid { "bad name!" } else { "probe" };
+        // The hook lists its root: the marker proves where it ran.
+        std::fs::write(files.join("hook-root-marker.txt"), "x").unwrap();
+        let hooks = json!([{ "name": name, "command": "ls",
+                             "root": files.to_string_lossy() }]);
+        sqlx::query(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ('agent.evidenceHooks', $1, 'json', 'agent')
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, value_type = EXCLUDED.value_type",
+        )
+        .bind(hooks.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let app = router(state(&pool));
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/pipelines",
+            Some(json!({"templateName": "walk-test", "description": "Make a file"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let id = body["pipelineId"].as_str().unwrap().to_owned();
+        let end = wait_for(&pool, &id, &["completed", "failed", "paused", "stopped"]).await;
+        let summary: Option<String> =
+            sqlx::query_scalar("SELECT summary FROM pipelines WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let summary = summary.unwrap_or_default();
+        if invalid {
+            assert_eq!(end, "paused", "{summary}");
+            assert!(
+                summary.contains("The agent.evidenceHooks setting is invalid"),
+                "{summary}"
+            );
+        } else {
+            assert_eq!(end, "completed", "{summary}");
+            let ledger: Vec<(bool, String)> = sqlx::query_as(
+                "SELECT passed, detail::text FROM verification_evidence
+                  WHERE pipeline_id = $1::uuid AND kind = 'pre_verify'",
+            )
+            .bind(&id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert!(!ledger.is_empty(), "no hook result recorded: {summary}");
+            let detail: Value = serde_json::from_str(&ledger[0].1).unwrap();
+            assert!(ledger[0].0, "{detail}");
+            assert_eq!(detail["hook"], "probe");
+            assert_eq!(detail["exitCode"], 0);
+            assert!(
+                detail["outputExcerpt"]
+                    .as_str()
+                    .is_some_and(|o| o.contains("hook-root-marker.txt")),
+                "{detail}"
+            );
+        }
+        drop(fake);
+        pool.close().await;
+        drop(pg);
+    }
 }
