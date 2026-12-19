@@ -950,6 +950,23 @@ mod tests {
     }
 
     #[test]
+    fn verification_marker_replaces_an_abandoned_temporary_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let (_, marker) = staging_paths(&data);
+        let pending = marker_tmp(&marker);
+        let backup = tmp.path().join("data.pglite-backup-1");
+
+        std::fs::write(&pending, backup.to_str().unwrap()).unwrap();
+        assert_eq!(read_marker(&data, &marker), None);
+
+        let next_backup = tmp.path().join("data.pglite-backup-22");
+        write_marker(&marker, &next_backup).unwrap();
+        assert_eq!(read_marker(&data, &marker), Some(next_backup));
+        assert!(!pending.exists());
+    }
+
+    #[test]
     fn client_tools_get_the_password_in_their_environment_not_argv() {
         let conn = Conn {
             info: "host=127.0.0.1 port=1 user=postgres dbname=octipus".into(),

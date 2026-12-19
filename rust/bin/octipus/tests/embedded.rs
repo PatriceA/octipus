@@ -170,12 +170,10 @@ fn fake_native(dir: &Path) {
     fs::write(dir.join("postgres.credentials"), "{}").unwrap();
 }
 
-/// Interrupted after the guard wrote the marker, with the original still
-/// waiting beside `data` or already in the backup: the next run finishes the
-/// switch and the original ends up in the recorded backup.
+/// Resume after each persistent step following the guard's verdict.
 #[test]
 fn import_resumes_an_interrupted_activation() {
-    for in_backup in [false, true] {
+    for (in_backup, already_activated) in [(false, false), (true, false), (true, true)] {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let staging = tmp.path().join(".data.pglite-import");
@@ -197,13 +195,17 @@ fn import_resumes_an_interrupted_activation() {
             tmp.path().join(".data.pglite-import.original")
         };
         fs::rename(&data, &aside).unwrap();
+        if already_activated {
+            fs::rename(&staging, &data).unwrap();
+        }
         let out = octipus(&data, tmp.path())
             .arg("import-pglite")
             .output()
             .unwrap();
         ok(&out);
-        assert_eq!(tree(&data), imported, "in_backup={in_backup}");
-        assert_eq!(tree(&backup), original, "in_backup={in_backup}");
+        let state = format!("in_backup={in_backup}, already_activated={already_activated}");
+        assert_eq!(tree(&data), imported, "{state}");
+        assert_eq!(tree(&backup), original, "{state}");
         assert_eq!(entries(tmp.path()), ["data", "data.pglite-backup-1"]);
     }
 }
@@ -250,6 +252,52 @@ fn import_never_activates_staging_the_guard_did_not_pass() {
             "legacy_marker={legacy_marker}"
         );
     }
+}
+
+#[test]
+fn import_preserves_both_directories_when_data_dir_was_recreated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let original = tmp.path().join(".data.pglite-import.original");
+    let staging = tmp.path().join(".data.pglite-import");
+    let pending_marker = tmp.path().join(".data.pglite-import.verified.tmp");
+    for (dir, bytes) in [(&original, b"old"), (&data, b"new")] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("PG_VERSION"), "18\n").unwrap();
+        fs::write(dir.join("keep.bin"), bytes).unwrap();
+    }
+    fake_native(&staging);
+    let backup = tmp.path().join("data.pglite-backup-1");
+    fs::write(&pending_marker, backup.to_str().unwrap()).unwrap();
+
+    let original_tree = tree(&original);
+    let new_tree = tree(&data);
+    let staging_tree = tree(&staging);
+    let out = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(error.contains("was recreated meanwhile"), "{error}");
+    assert_eq!(tree(&original), original_tree);
+    assert_eq!(tree(&data), new_tree);
+    assert_eq!(tree(&staging), staging_tree);
+    assert!(!backup.exists());
+
+    fs::rename(&data, tmp.path().join("recreated")).unwrap();
+    let retry = octipus(&data, tmp.path())
+        .arg("import-pglite")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&retry.stderr);
+    assert!(!retry.status.success());
+    // The recovered fixture has no pg_control. A fresh conversion must
+    // reach that error instead of promoting the abandoned staging cluster.
+    assert!(error.contains("pg_control"), "{error}");
+    assert_eq!(tree(&data), original_tree);
+    assert_eq!(tree(&tmp.path().join("recreated")), new_tree);
+    assert_eq!(entries(tmp.path()), ["data", "recreated"]);
 }
 
 #[test]
