@@ -537,12 +537,20 @@ impl NativeEffects {
                 run.input, run.stage_context
             )
         };
-        let root = run.cwd.clone().unwrap_or(
-            workspace_root(db, &settings.root, &o.user, o.workspace.as_deref())
+        // #32: snapshots and evidence look at the run's repository, not
+        // the session's project folder.
+        let repo = octipus_agent::pipeline_lanes::run_repository(db, &run.pipeline_id)
+            .await
+            .ok()
+            .flatten();
+        let root = match (run.cwd.clone(), repo) {
+            (Some(cwd), _) => cwd,
+            (None, Some(repo)) => repo,
+            (None, None) => workspace_root(db, &settings.root, &o.user, o.workspace.as_deref())
                 .await
                 .to_string_lossy()
                 .into_owned(),
-        );
+        };
         let watched = read_only || spec.produces_artifacts;
         let before = if watched { snapshot(&root).await } else { None };
         // #34/#37: a read-only stage is judged by git content, not mtimes.
@@ -732,6 +740,13 @@ impl NativeEffects {
             reason: v["reason"].as_str().map(str::to_owned),
         })
     }
+}
+
+/// Where lane worktrees live: `~/.octipus/worktrees` (Node's location).
+pub(crate) fn lanes_home() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+        .join(".octipus/worktrees")
 }
 
 async fn git_snap(root: &str) -> Option<WorkspaceSnapshot> {
@@ -936,6 +951,42 @@ impl PipelineEffects for NativeEffects {
                     response: None,
                     reason: Some(reason),
                 }
+            }
+        }
+    }
+
+    /// #32: lanes run in worktrees of the run's own repository, validated
+    /// on every round; without a usable one the loop stays serial (logged).
+    async fn lanes_for(
+        &self,
+        pipeline_id: &str,
+    ) -> Option<octipus_agent::pipeline_lanes::GitLanes> {
+        use octipus_agent::pipeline_lanes as lanes;
+        let repo = match lanes::run_repository(&self.db, pipeline_id).await {
+            Ok(Some(repo)) => repo,
+            Ok(None) => {
+                tracing::warn!(
+                    pipeline_id,
+                    "{}: none is set; items run one at a time",
+                    lanes::NEEDS_REPOSITORY
+                );
+                return None;
+            }
+            Err(err) => {
+                tracing::error!(%err, pipeline_id, "Run repository unreadable; items run one at a time");
+                return None;
+            }
+        };
+        let checked = tokio::task::spawn_blocking(move || lanes::validate_repository(&repo)).await;
+        match checked {
+            Ok(Ok(repo)) => Some(lanes::lanes_for(repo, &lanes_home(), pipeline_id)),
+            Ok(Err(why)) => {
+                tracing::warn!(pipeline_id, "{why}; items run one at a time");
+                None
+            }
+            Err(err) => {
+                tracing::error!(%err, pipeline_id, "Repository check failed");
+                None
             }
         }
     }

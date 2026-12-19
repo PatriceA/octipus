@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
-use octipus_agent::pipeline_lanes::{GitLanes, Parallel};
+use octipus_agent::pipeline_lanes::{self, GitLanes, Parallel};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
     Answer, Ask, AutonomyEnvironment, EvidenceRequest, HumanField, Notice, PipelineEffects,
@@ -885,6 +885,20 @@ impl PipelineEffects for Fx {
 
     fn lanes(&self) -> Option<GitLanes> {
         Some(self.git.clone())
+    }
+
+    /// `meta.runRepository`: bind lanes the production way (#32), from the
+    /// run's own `repoPath`, validated; otherwise the fixed test checkout.
+    async fn lanes_for(&self, pipeline_id: &str) -> Option<GitLanes> {
+        if self.meta["runRepository"] != true {
+            return self.lanes();
+        }
+        let repo = pipeline_lanes::run_repository(&self.pool, pipeline_id)
+            .await
+            .unwrap()?;
+        let repo = pipeline_lanes::validate_repository(&repo).ok()?;
+        let home = self.git.root.parent().unwrap().join("home");
+        Some(pipeline_lanes::lanes_for(repo, &home, pipeline_id))
     }
 }
 
@@ -1979,6 +1993,56 @@ async fn r6_budget_reserves_running_items() {
 
 /// R8: with the default limit (1), or without touches data, items run one
 /// at a time through the serial walker: no lanes, no lane history.
+/// #32: the session's project folder is not a repository; the run names its
+/// own (`repoPath`). Two independent items run in worktrees of that
+/// repository and merge into it. A non-git folder, a folder inside the
+/// repository, or no repository at all keeps the run serial and finishing.
+#[tokio::test]
+async fn lanes_bind_to_the_run_repository_not_the_session_folder_issue32() {
+    let (_pg, pool) = migrated().await;
+    let items = || {
+        vec![
+            Item {
+                file: Some("x.txt"),
+                ..item("X", lane(&["x.txt"]))
+            },
+            Item {
+                file: Some("y.txt"),
+                ..item("Y", lane(&["y.txt"]))
+            },
+        ]
+    };
+    // The fixed checkout `repo()` returns is not what the lanes use.
+    let (_unused, decoy) = repo();
+    let (_dir, run_git) = repo();
+    let repo_dir = run_git.repo.clone();
+    let meta = json!({ "maxParallelItems": 2, "runRepository": true, "repoPath": repo_dir });
+    let (_m, id) = walk(&pool, decoy.clone(), items(), meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(lane_peak(&o.history), 2, "{:?}", o.history);
+    assert!(repo_dir.join("x.txt").exists() && repo_dir.join("y.txt").exists());
+    assert!(!decoy.repo.join("x.txt").exists());
+    assert_eq!(sh(&repo_dir, &["worktree", "list"]).lines().count(), 1);
+
+    let plain = tempfile::tempdir().unwrap();
+    let inside = repo_dir.join("sub");
+    std::fs::create_dir(&inside).unwrap();
+    for repo_path in [Some(plain.path().to_path_buf()), Some(inside), None] {
+        let mut meta = json!({ "maxParallelItems": 2, "runRepository": true });
+        if let Some(p) = &repo_path {
+            meta["repoPath"] = json!(p);
+            let why = pipeline_lanes::validate_repository(p.to_str().unwrap()).unwrap_err();
+            assert!(why.starts_with(pipeline_lanes::NEEDS_REPOSITORY), "{why}");
+        }
+        let (manager, id) = walk(&pool, decoy.clone(), items(), meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "{repo_path:?}: {}", o.summary);
+        assert!(o.meta.get("laneHistory").is_none(), "{repo_path:?}");
+        assert_eq!(manager.effects().log.lock().unwrap().peak, 1);
+    }
+}
+
 #[tokio::test]
 async fn r8_default_limit_and_missing_touches_stay_serial() {
     let (_pg, pool) = migrated().await;

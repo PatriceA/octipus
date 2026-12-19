@@ -574,6 +574,12 @@ pub trait PipelineEffects: Send + Sync {
     fn lanes(&self) -> Option<GitLanes> {
         None
     }
+    /// The worktrees of run `pipeline_id`: its own repository (#32). The
+    /// default is [`Self::lanes`].
+    fn lanes_for(&self, _pipeline_id: &str) -> impl Future<Output = Option<GitLanes>> + Send {
+        let lanes = self.lanes();
+        async move { lanes }
+    }
     /// `runStageVerifyCommand`: run a QA stage's `verifyCommand` and render
     /// the result as the auditor's ground truth. Never fails: a command that
     /// cannot run is an `ENVIRONMENT BLOCKED:` text, which pauses the run.
@@ -4899,7 +4905,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
     /// effect provides worktrees, the limit is above 1 and some open item
     /// declares `touches` (R8: otherwise the serial loop runs unchanged).
     async fn lane_mode(&self, run: &Run<'_>, head: &str) -> Result<Option<GitLanes>> {
-        let Some(git) = self.effects.lanes() else {
+        let Some(git) = self.effects.lanes_for(&run.id).await else {
             return Ok(None);
         };
         if run.body(head).iter().any(|n| n.kind == NodeKind::Foreach) {

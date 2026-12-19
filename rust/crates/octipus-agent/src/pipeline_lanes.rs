@@ -522,6 +522,73 @@ impl GitLanes {
     }
 }
 
+// ── the run's repository (#32) ──────────────────────────────────────────
+
+/// The refusal prefix of every repository check: why lanes need one.
+pub const NEEDS_REPOSITORY: &str =
+    "Parallel plan items run each item in its own git worktree, so the run needs a repository root";
+
+/// The repository a run works in: `metadata.repoPath` set on the run, else
+/// the `repoPath` of its approved permission profile. `None` when neither
+/// is set; the session's project folder is never used (#32).
+///
+/// # Errors
+/// Database failures.
+pub async fn run_repository(
+    db: &sqlx::PgPool,
+    pipeline_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let repo: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT coalesce(nullif(metadata->>'repoPath', ''),
+                         nullif(metadata#>>'{permissionProfile,repoPath}', ''))
+           FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(pipeline_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(repo.flatten())
+}
+
+/// `path` as a usable run repository: an existing absolute directory that is
+/// the root of a git work tree. Returns the canonical path.
+///
+/// # Errors
+/// What is wrong, prefixed with [`NEEDS_REPOSITORY`].
+pub fn validate_repository(path: &str) -> Result<PathBuf, String> {
+    let refuse = |why: String| Err(format!("{NEEDS_REPOSITORY}: {why}"));
+    if !Path::new(path).is_absolute() {
+        return refuse(format!("{path} is not an absolute path."));
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return refuse(format!("{path} does not exist."));
+    };
+    if !canonical.is_dir() {
+        return refuse(format!("{path} is not a directory."));
+    }
+    let Ok(top) = git(&canonical, &["rev-parse", "--show-toplevel"]) else {
+        return refuse(format!("{path} is not a git repository."));
+    };
+    let top = std::fs::canonicalize(top.trim()).unwrap_or_default();
+    if top != canonical {
+        return refuse(format!(
+            "{path} is inside the repository {}; use its root.",
+            top.display()
+        ));
+    }
+    Ok(canonical)
+}
+
+/// The lanes of run `pipeline_id` in `repo`: worktrees under
+/// `<lanes_home>/lanes-<run id>`, one folder per run so the orphan sweep
+/// never touches another run's worktrees.
+#[must_use]
+pub fn lanes_for(repo: PathBuf, lanes_home: &Path, pipeline_id: &str) -> GitLanes {
+    GitLanes {
+        repo,
+        root: lanes_home.join(format!("lanes-{}", short(pipeline_id))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
