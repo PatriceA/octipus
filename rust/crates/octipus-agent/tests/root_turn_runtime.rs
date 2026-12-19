@@ -479,7 +479,7 @@ async fn failed_and_unknown_tools_publish_errors_and_persist_transcripts_before_
     let agent = Agent::new(model, config(0), "sys", vec![failing]).with_tool_sink(Arc::new(
         move |id, name, content| {
             saved.lock().unwrap().push((id, name, content));
-            Box::pin(async {})
+            Box::pin(async { None })
         },
     ));
     let result = rig.runner.run(&turn, agent).await.unwrap();
