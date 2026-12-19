@@ -11,11 +11,10 @@
  * bundled Postgres, plan item 4g; default: a docker Postgres), CONFORMANCE_ONLY=name,name (subset; order is kept and earlier state-setting scenarios are
  * still the caller's job), CONFORMANCE_KEEP=1 (leave the work dir for inspection).
  */
-import './work-root.ts';
+import { stackWorkDir } from './work-root.ts';
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compareDirs } from './compare.ts';
 import { attachEmbedded, type Database, type DbState, PSQL_ENV, removeStrayContainers, snapshot, startDatabase } from './db.ts';
@@ -184,7 +183,7 @@ export async function startStack(label: string, extraEnv: Record<string, string>
     throw new Error('mcp-server/dist/index.js is missing: run `npm ci --ignore-scripts && npm run build` in mcp-server/ before recording');
   }
   const command = peer ? NODE_START : startCommand();
-  const work = join(tmpdir(), `octipus-${label}-${peer ? 'peer' : target}`);
+  const work = stackWorkDir(label, peer);
   rmSync(work, { recursive: true, force: true });
   for (const d of ['home', 'workspace', 'data', 'documents']) mkdirSync(join(work, d), { recursive: true });
   // A fixed set of executables, so neither agent CLIs installed for the user (claude, codex, …) nor any other

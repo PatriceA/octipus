@@ -19,9 +19,8 @@
  * them (aliases, pins, topics, personal removal), then unmounts and reloads
  * again, so later scenarios see no mounted skill.
  */
-import './work-root.ts';
+import { stackWorkDir } from './work-root.ts';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
 import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
@@ -48,7 +47,7 @@ const MISSING = '6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a';
 const MISSING_2 = '6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b';
 
 /** The backend's HOME (src/run.ts `startStack`, label `conformance`). */
-const BACKEND_HOME = join(tmpdir(), `octipus-conformance-${process.env.CONFORMANCE_TARGET ?? 'node'}`, 'home');
+const BACKEND_HOME = join(stackWorkDir('conformance'), 'home');
 const MOUNTED = 'external:agents-user:conf-mounted:SKILL';
 const MOUNTED_ALIAS = 'external:codex-user:.system:conf-mounted:SKILL';
 const FLAT = 'external:claude-user:conf-flat';

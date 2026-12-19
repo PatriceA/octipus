@@ -21,3 +21,9 @@ mkdirSync(WORK_ROOT);
 if (WORK_ROOT.length !== RECORDED_TMPDIR_LENGTH) throw new Error(`work root ${WORK_ROOT} is not ${RECORDED_TMPDIR_LENGTH} characters long`);
 process.env.TMPDIR = WORK_ROOT;
 process.on('exit', () => rmSync(base, { recursive: true, force: true }));
+
+/**
+ * A stack's work dir (`startStack`): its path is masked as `<work>` but its length reaches the prompt counts, so it
+ * never carries the free-form CONFORMANCE_TARGET (`main` has the length of the baseline's `node`).
+ */
+export const stackWorkDir = (label: string, peer = false): string => join(WORK_ROOT, `octipus-${label}-${peer ? 'peer' : 'main'}`);
