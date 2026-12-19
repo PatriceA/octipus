@@ -357,6 +357,32 @@ async fn stage_row(
         })
 }
 
+/// Known issue #19: a stage worker's usage by token class and cost, from
+/// the `cost_log` rows its usage sink wrote.
+async fn worker_usage(
+    db: &PgPool,
+    agent: &str,
+) -> Option<octipus_agent::pipeline_budget::TokenClasses> {
+    let (input, cache_write, cache_read, output, cost): (i64, i64, i64, i64, f64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(input_tokens), 0)::bigint, COALESCE(SUM(cache_creation_tokens), 0)::bigint,
+                COALESCE(SUM(cached_input_tokens), 0)::bigint, COALESCE(SUM(output_tokens), 0)::bigint,
+                COALESCE(SUM(total_cost), 0)::float8
+           FROM cost_log WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .fetch_one(db)
+    .await
+    .inspect_err(|err| tracing::warn!(%err, agent, "Stage usage unavailable"))
+    .ok()?;
+    Some(octipus_agent::pipeline_budget::TokenClasses {
+        input,
+        cache_write,
+        cache_read,
+        output,
+        cost,
+    })
+}
+
 fn failed(message: impl Into<String>) -> StageResult {
     StageResult::Failed {
         message: message.into(),
@@ -635,6 +661,7 @@ impl NativeEffects {
             commands_run: tally.commands.load(Ordering::Relaxed),
             workspace_observed: before.is_some() && after.is_some(),
             model_calls: Some(calls.load(Ordering::Relaxed)),
+            usage: worker_usage(db, &id).await,
             ..StageCounters::default()
         };
         // `assertStageEvidence`'s read-only and file-change rules.

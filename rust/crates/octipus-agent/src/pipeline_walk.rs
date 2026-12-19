@@ -3373,6 +3373,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .await?;
                 }
             }
+            // Known issue #19: usage by token class and cost, per item and run.
+            if let StageResult::Reply { counters, .. } = &result
+                && let Some(u) = &counters.usage
+            {
+                crate::pipeline_budget::add_usage(db, &run.id, item.map(|i| i.id.as_str()), u)
+                    .await?;
+            }
             let status_now = get_pipeline(db, &run.id)
                 .await?
                 .map(|p| p.status)
@@ -4890,6 +4897,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let id = run.id.as_str();
         let current = get_pipeline(db, id).await?;
         let meta = current.as_ref().map_or(Value::Null, |p| p.metadata.clone());
+        // Known issue #19: an explicit "no limit", and a money cap.
+        if crate::pipeline_budget::budget_mode(&meta) == "none" {
+            return Ok(None);
+        }
+        if let Some(summary) = crate::pipeline_budget::money_exhausted(&meta) {
+            set_status(db, id, "paused", &summary).await?;
+            return Ok(Some(summary));
+        }
         let budget = pipeline_budget(
             &meta,
             &get_nodes(db, id).await?,
@@ -4937,7 +4952,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         js_round(budget["percent"].as_f64()),
                         budget["projectionBasis"].as_str().unwrap_or_default()
                     ),
-                    question: "Continue with the next item? Its implementation, review and QA may exceed the pool. The run will stop before starting another item; resume_pipeline can raise tokenBudget.".to_owned(),
+                    question: format!(
+                        "Continue with the next item? Its implementation, review and QA may exceed the pool. The run will stop before starting another item; resume_pipeline can raise tokenBudget. {}",
+                        crate::pipeline_budget::prompt_disclosure(
+                            &meta,
+                            budget["projectionBasis"].as_str().unwrap_or_default()
+                        )
+                    ),
                 })
                 .await;
             answer.approved
@@ -5540,6 +5561,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 || ctx.halt.load(Ordering::Relaxed)
                 || matches!(status.as_str(), "paused" | "stopped" | "failed")
             {
+                return Ok(Some(LaneEnd::Halted));
+            }
+            // Known issue #19: a money cap pauses the run, also from a lane.
+            if let Some(summary) = get_pipeline(db, id)
+                .await?
+                .and_then(|p| crate::pipeline_budget::money_exhausted(&p.metadata))
+            {
+                set_status(db, id, "paused", &summary).await?;
                 return Ok(Some(LaneEnd::Halted));
             }
             // The supervising goal's budget pauses the whole run, also from a lane (R5).

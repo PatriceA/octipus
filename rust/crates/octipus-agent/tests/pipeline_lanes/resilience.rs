@@ -762,3 +762,96 @@ async fn plan_view_follows_added_and_split_items_issue20() {
         }
     }
 }
+
+/// Known issue #19, serial and lane paths. Every stage's usage is recorded
+/// by token class with its cost, per item and per run; the report adds the
+/// coordinating session's own spend; a money cap pauses before more work
+/// and an explicit "none" policy never pauses.
+#[tokio::test]
+async fn budget_reports_classes_cost_and_coordinator_spend_issue19() {
+    use octipus_agent::pipeline_budget::{POOL_SCOPE, TokenClasses, budget_report};
+    let used = TokenClasses {
+        input: 100,
+        cache_write: 10,
+        cache_read: 1000,
+        output: 20,
+        cost: 0.25,
+    };
+    for parallel in [1, 2] {
+        for case in ["report", "money", "none"] {
+            let label = format!("parallel {parallel} {case}");
+            let (_pg, pool) = migrated().await;
+            let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+            let meta = match case {
+                "money" => {
+                    json!({ "maxParallelItems": parallel, "budgetMode": "money", "costBudget": 0.5 })
+                }
+                "none" => {
+                    json!({ "maxParallelItems": parallel, "budgetMode": "none", "tokenBudget": 0 })
+                }
+                _ => json!({ "maxParallelItems": parallel }),
+            };
+            let script: Script = Box::new(move |run, _| {
+                run.item.as_ref()?;
+                let text = if run.name == "QA" {
+                    QA_PASS.to_owned()
+                } else {
+                    format!("done {}", key_of(run))
+                };
+                Some(StageResult::Reply {
+                    output: text.clone(),
+                    raw: text,
+                    tokens: used.billable(),
+                    counters: StageCounters {
+                        model_calls: Some(1),
+                        usage: Some(used),
+                        ..StageCounters::default()
+                    },
+                })
+            });
+            let (m, id, _dir) = rwalk(
+                &pool,
+                items,
+                meta,
+                &["Implement", "QA"],
+                Arc::default(),
+                script,
+            )
+            .await;
+            let o = outcome(&pool, &id).await;
+            let stages = m.effects().calls.lock().unwrap().len();
+            if case == "money" {
+                assert_eq!(o.status, "paused", "{label}: {}", o.summary);
+                assert!(o.summary.contains("cost cap"), "{label}: {}", o.summary);
+                assert!(stages < 4, "{label}: {stages} stages ran past the cap");
+                continue;
+            }
+            assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+            sqlx::query(
+                "INSERT INTO cost_log (user_id, session_id, agent_id, model_name, input_tokens, output_tokens, total_cost, cache_creation_tokens, cached_input_tokens)
+                 VALUES ($1::uuid, $2::uuid, 'coordinator', 'm', 5000, 300, 2.5, 0, 0),
+                        ($1::uuid, $2::uuid, 'workers', 'm', 400, 80, 1.0, 40, 4000)",
+            )
+            .bind(USER)
+            .bind(SESSION)
+            .execute(&pool)
+            .await
+            .unwrap();
+            // The session's log holds the stage workers' rows too (as in
+            // production); the coordinator's share is the remainder.
+            let r = budget_report(&pool, &id).await.unwrap();
+            assert_eq!(r["scope"], POOL_SCOPE, "{label}");
+            assert_eq!(r["mode"], if case == "none" { "none" } else { "tokens" });
+            for key in ["A", "B"] {
+                let i = &r["byItem"][o.ids[key].as_str()];
+                assert_eq!(i["input"], 200, "{label}: {i}");
+                assert_eq!(i["cacheRead"], 2000, "{label}: {i}");
+                assert_eq!(i["billable"], 260, "{label}: {i}");
+            }
+            assert_eq!(r["run"]["output"], 80, "{label}");
+            assert!((r["run"]["cost"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+            assert_eq!(r["coordinatorSession"]["input"], 5000, "{label}: {r}");
+            assert!((r["coordinatorSession"]["cost"].as_f64().unwrap() - 2.5).abs() < 1e-6);
+        }
+    }
+}
