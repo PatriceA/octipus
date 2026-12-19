@@ -1878,3 +1878,155 @@ async fn ghost_links_bind_by_the_background_models_guess_until_an_exact_note_exi
     pool.close().await;
     drop(pg);
 }
+
+/// KI #66: the root's `remember_this`, `update_work_plan` and
+/// `get_work_plan` run natively in a real turn: a fact quoted from the
+/// owner's own message is judged and stored (an exact repeat is a NOOP, a
+/// quote the owner never wrote is refused), and the work plan is saved on
+/// the session and read back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn root_meta_tools_remember_and_track_the_work_plan() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fact = json!({"fact": "The user prefers tabs for indentation", "fact_type": "preference",
+                      "quote": "I prefer tabs for indentation", "kind": "preference"});
+    let fake = Fake::start(vec![
+        json!({"content": "", "tool_calls": [
+            call("r1", "remember_this", &fact),
+            call("w1", "update_work_plan", &json!({"revision": 0, "title": "Tabs", "goal": "Use tabs",
+                "summary": "start", "kind": "execution",
+                "steps": [{"id": "s1", "title": "Reindent", "status": "working", "evidence": "started"}]})),
+        ]}),
+        json!({"content": "", "tool_calls": [
+            call("r2", "remember_this", &fact),
+            call("r3", "remember_this", &json!({"fact": "The user owns a red bicycle", "fact_type": "profile",
+                "quote": "I own a red bicycle"})),
+            call("g1", "get_work_plan", &json!({})),
+        ]}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "Please remember: I prefer tabs for indentation.").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(chats.len() >= 3, "{body}");
+    let first = tool_results(&chats[1]);
+    let second = tool_results(&chats[2]);
+    let r1: Value = serde_json::from_str(&first["r1"]).unwrap();
+    assert_eq!(r1["stored"], true, "{r1}");
+    assert_eq!(r1["action"], "ADD");
+    assert_eq!(r1["fact"], "The user prefers tabs for indentation");
+    let stored: Vec<(String, String)> =
+        sqlx::query_as("SELECT id::text, content FROM memories WHERE user_id::text = $1")
+            .bind(ALICE)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(r1["memory_id"], stored[0].0.as_str());
+    let w1: Value = serde_json::from_str(&first["w1"]).unwrap();
+    assert_eq!(w1["revision"], 1, "{w1}");
+    assert_eq!(w1["kind"], "execution");
+    assert_eq!(
+        w1["changedSteps"],
+        json!([{"id": "s1", "title": "Reindent", "status": "working"}])
+    );
+
+    let r2: Value = serde_json::from_str(&second["r2"]).unwrap();
+    assert_eq!(
+        r2,
+        json!({"stored": false, "action": "NOOP", "reason": "already handled this fact earlier in the session"})
+    );
+    let r3: Value = serde_json::from_str(&second["r3"]).unwrap();
+    assert_eq!(r3["stored"], false, "{r3}");
+    assert!(
+        r3["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("quote not accepted ("),
+        "{r3}"
+    );
+    let plan: Value = serde_json::from_str(&second["g1"]).unwrap();
+    assert_eq!(plan["revision"], 1, "{plan}");
+    assert_eq!(plan["current"]["steps"][0]["title"], "Reindent");
+    let saved: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->'workPlan'->'current'->>'title' FROM sessions WHERE id::text = $1",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved.as_deref(), Some("Tabs"));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// KI #66 `fireMemoryUpdate`: after a root turn the owner's own message is
+/// sent to the background extractor and a quoted fact is judged and stored;
+/// a fact whose quote the owner never wrote is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_root_turn_learns_from_the_owners_own_words() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let facts = json!({"facts": [
+        {"fact_type": "preference", "content": "The user prefers tabs for indentation",
+         "confidence": 0.9, "kind": "preference", "quote": "I prefer tabs for indentation", "m": ["m1"]},
+        {"fact_type": "profile", "content": "The user owns a red bicycle",
+         "confidence": 0.9, "quote": "I own a red bicycle", "m": ["m1"]},
+    ]});
+    let fake = Fake::start(vec![
+        json!({"when": "Today:", "content": facts.to_string()}),
+        json!({"content": "Noted."}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        "UPDATE model_config SET topics = ARRAY['background'] WHERE name = 'chat-model'",
+    )
+    .await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "By the way, I prefer tabs for indentation.").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut stored: Vec<String> = Vec::new();
+    for _ in 0..100 {
+        stored = sqlx::query_scalar("SELECT content FROM memories WHERE user_id::text = $1")
+            .bind(ALICE)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        if !stored.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT role::text, content, author_user_id::text, metadata::text FROM messages ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let n = fake.chats.lock().unwrap().len();
+    assert_eq!(
+        stored,
+        vec!["The user prefers tabs for indentation".to_owned()],
+        "{n} model calls; {rows:?}"
+    );
+    let asked = fake.chats.lock().unwrap().clone();
+    let extractor = asked
+        .iter()
+        .find(|c| c.to_string().contains("Today:"))
+        .expect("extractor called");
+    assert!(
+        extractor
+            .to_string()
+            .contains("[m1] By the way, I prefer tabs for indentation.")
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

@@ -470,12 +470,22 @@ fn root_turns() -> std::sync::MutexGuard<'static, HashMap<String, crate::context
 }
 
 /// `closeContextTurn` of a root turn: answered, cleared or failed.
-fn finish_root_turn(db: PgPool) -> octipus_agent::service::TurnFinished {
+fn finish_root_turn(
+    state: std::sync::Weak<AppState>,
+    db: PgPool,
+) -> octipus_agent::service::TurnFinished {
     Arc::new(move |session_id, result| {
+        let cleared = result.response == octipus_agent::service::CLEARED_RESPONSE;
+        if !cleared && let Some(state) = state.upgrade() {
+            tokio::spawn(crate::meta_tools::learn_after_turn(
+                state,
+                db.clone(),
+                session_id.to_owned(),
+            ));
+        }
         let Some(turn) = root_turns().remove(session_id) else {
             return;
         };
-        let cleared = result.response == octipus_agent::service::CLEARED_RESPONSE;
         let outcome = if cleared {
             "cleared"
         } else {
@@ -1084,7 +1094,7 @@ impl AgentHost {
         Arc::new(Self {
             service: Arc::new(
                 AgentService::new(runner, Arc::clone(&store), factory)
-                    .with_finished(finish_root_turn(db.clone()))
+                    .with_finished(finish_root_turn(Arc::downgrade(state), db.clone()))
                     .with_side_question(Arc::new(
                         crate::gateway::handlers::side_question::DirectSide {
                             state: Arc::downgrade(state),

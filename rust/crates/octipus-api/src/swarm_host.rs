@@ -421,6 +421,18 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             "spawn_child" => Some(Box::pin(async move { Ok(spawn(caller, args).await) })),
             "collect_children" => Some(Box::pin(async move { Ok(collect(caller, args).await) })),
             "steer_child" => Some(Box::pin(async move { Ok(steer(&caller, &args)) })),
+            // The root's other meta-tools (meta-tools.ts, work-plan-tools.ts).
+            "remember_this" => Some(Box::pin(async move {
+                Ok(crate::meta_tools::remember_this(&caller, &args)
+                    .await
+                    .to_string())
+            })),
+            "get_work_plan" => Some(Box::pin(async move {
+                crate::meta_tools::get_work_plan(&caller).await
+            })),
+            "update_work_plan" => Some(Box::pin(async move {
+                crate::meta_tools::update_work_plan(&caller, &args).await
+            })),
             _ => inner.as_ref().and_then(|e| e(name, args)),
         }
     })

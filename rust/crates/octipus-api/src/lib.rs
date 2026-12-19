@@ -27,6 +27,7 @@ pub mod gateway;
 mod host_schema;
 mod install_host;
 pub mod listen_tick;
+pub(crate) mod meta_tools;
 mod native;
 mod note_embed;
 pub mod notes_tool;
