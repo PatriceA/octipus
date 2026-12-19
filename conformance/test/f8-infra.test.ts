@@ -107,8 +107,11 @@ test('#63 a database slow under cross-lane load is waited for, and one that neve
 test('#63 a stack work dir has one length whatever the target name and TMPDIR', () => {
   const fixture = mkdtempSync('/tmp/oconf-wd-');
   try {
-    const probe = `import { stackWorkDir, WORK_ROOT } from './src/work-root.ts';
-      console.log(JSON.stringify([WORK_ROOT.length, stackWorkDir('conformance').length, stackWorkDir('fedhost', true).length]));`;
+    const probe = `import { join } from 'node:path';
+      import { tmpdir } from 'node:os';
+      import { stackWorkName, WORK_ROOT } from './src/work-root.ts';
+      const dir = (label, peer) => join(tmpdir(), stackWorkName(label, peer));
+      console.log(JSON.stringify([WORK_ROOT.length, dir('conformance').length, dir('fedhost', true).length]));`;
     const seen = new Set<string>();
     for (const [dir, targetName] of [['a', 'node'], ['b'.repeat(40), 'rust'], ['c', 'a-much-longer-custom-target']] as const) {
       const tmp = join(fixture, dir);

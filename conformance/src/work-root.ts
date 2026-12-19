@@ -23,7 +23,7 @@ process.env.TMPDIR = WORK_ROOT;
 process.on('exit', () => rmSync(base, { recursive: true, force: true }));
 
 /**
- * A stack's work dir (`startStack`): its path is masked as `<work>` but its length reaches the prompt counts, so it
- * never carries the free-form CONFORMANCE_TARGET (`main` has the length of the baseline's `node`).
+ * The name of a stack's work dir under WORK_ROOT (`startStack`): its path is masked as `<work>` but its length reaches
+ * the prompt counts, so it never carries the free-form CONFORMANCE_TARGET (`main` is as long as the baseline's `node`).
  */
-export const stackWorkDir = (label: string, peer = false): string => join(WORK_ROOT, `octipus-${label}-${peer ? 'peer' : 'main'}`);
+export const stackWorkName = (label: string, peer = false): string => `octipus-${label}-${peer ? 'peer' : 'main'}`;
