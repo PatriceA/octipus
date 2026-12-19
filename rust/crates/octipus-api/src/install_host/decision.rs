@@ -46,6 +46,13 @@ pub(crate) const RESOLVER: Site = Site {
     min_confidence: 0.85,
 };
 
+/// documents/processor.ts `DOC_CATEGORY_SITE` (live: its label is used).
+pub(crate) const DOC_CATEGORY: Site = Site {
+    id: "documents.categorize",
+    sensitivity: Sensitivity::Personal,
+    min_confidence: 0.8,
+};
+
 /// browser/index.ts `BROWSER_SITE`.
 pub(crate) const BROWSER: Site = Site {
     id: "browser.page-state",
