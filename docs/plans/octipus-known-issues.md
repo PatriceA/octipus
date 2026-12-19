@@ -952,3 +952,11 @@ Before the cutover Node booted the conformance stack, so its own probe wrote the
 
 **Rust requirement.** Settle or withdraw a pending decision when the owner resolves it through a plan edit or a resume (see #9). Reevaluate queued lanes right after every merge, so dependent items start without a manual restart. Regression: a run with a decision answered by a plan edit, whose blocked item then merges, starts the dependent item without a resume and shows no pending decision.
 
+
+## 92. Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap
+
+**Symptom.** Pipeline `1b1a42d5`, 19 Dec 2026. KI-C (`ad09077b`) fanned out eight subagents (`kic-w1` to `kic-w1e`, `kic-w2` to `kic-w4`), each in its own git worktree with its own `rust/target`. Each ran the full workspace build and test gate in parallel. Every `rust/target` reached 130–213 GB (63 test binaries of about 1.4 GB each with full debuginfo, plus about 36 GB of incremental data), all `rust/target` directories together about 1.5 TB. The disk filled to 98 % and 74 GB of RAM were in use; the machine stopped responding and needed a hard reset, which paused the run.
+
+**Cause.** Nothing limits how many worktrees build or run the test gate at once, nothing checks free disk or memory before a build, and worktrees are never cleaned of build output after their branch merges. Host-side mitigation (not part of Octipus): `~/.cargo/config.toml` now sets line-tables-only debuginfo, no incremental builds, 12 jobs, and a global rustc slot limit (`~/.local/bin/rustc-slot`, 12 slots).
+
+**Rust requirement.** Cap concurrent heavy commands (builds, test gates) across all lanes and subagents with a configurable limit. Refuse to start a build when free disk or memory is below a threshold, and report it instead of starting. Delete build output from a subagent or lane worktree once its branch has merged. Regression: with the cap at 2, three subagents starting a gate at once run at most two at a time, and a merged worktree has no build directory left.
