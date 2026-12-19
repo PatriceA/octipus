@@ -2167,6 +2167,14 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         "{turn}"
     );
     assert!(turn.contains("Companion goal: Tabs"), "{turn}");
+    let trigger: String = sqlx::query_scalar(
+        "SELECT metadata->>'trigger' FROM messages WHERE session_id = $1::uuid AND role = 'user'",
+    )
+    .bind(&sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(trigger, "monitor");
     drop(fake);
     pool.close().await;
     drop(pg);
