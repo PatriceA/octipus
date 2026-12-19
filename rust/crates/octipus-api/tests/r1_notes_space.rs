@@ -429,6 +429,108 @@ async fn space_notes_are_served_natively_as_node_serves_them() {
 /// the ghost link waiting for a note that now exists, in the space's link
 /// scope.
 #[tokio::test]
+async fn a_typed_live_note_tick_completes_the_linked_task() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let c = Client {
+        http: reqwest::Client::new(),
+        base: serve(&pool).await,
+    };
+    let (status, made) = c
+        .space(
+            "alice",
+            "POST",
+            "/api/notes",
+            Some(json!({
+                "title": "Typed tick",
+                "body": "- [ ] ship the build\n",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let id = made["note"]["id"].as_str().unwrap();
+    let (status, todos) = c
+        .space(
+            "alice",
+            "POST",
+            &format!("/api/notes/{id}/todos"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{todos}");
+    let task_status = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT t.status::text FROM tasks t JOIN task_note_links l ON l.task_id = t.id
+             WHERE l.note_id = $1::uuid AND l.anchor IS NOT NULL",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(task_status().await, "open");
+
+    let url = format!("ws://{}/gateway", c.base.strip_prefix("http://").unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let frame = |value: Value| Message::Text(value.to_string().into());
+    socket
+        .send(frame(json!({
+            "type":"auth", "method":"session_token", "clientType":"webchat",
+            "credentials":{"token":"alice"},
+        })))
+        .await
+        .unwrap();
+
+    let mut document = octipus_collab::Document::new("");
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while let Some(message) = socket.next().await {
+            let Message::Text(text) = message.unwrap() else {
+                continue;
+            };
+            let received: Value = serde_json::from_str(&text).unwrap();
+            match received["type"].as_str() {
+                Some("auth_ok") => socket
+                    .send(frame(json!({"type":"doc.join", "noteId":id})))
+                    .await
+                    .unwrap(),
+                Some("doc.sync") => {
+                    let snapshot = B64.decode(received["state"].as_str().unwrap()).unwrap();
+                    document.apply_update(&snapshot).unwrap();
+                    let before = document.body();
+                    assert!(before.contains("^todo-"), "{before}");
+                    let body = before.replace("[ ]", "[x]");
+                    assert_ne!(before, body);
+                    let update = document.replace_text(&body).unwrap();
+                    socket
+                        .send(frame(json!({
+                            "type":"doc.update", "noteId":id, "epoch":received["epoch"],
+                            "update":B64.encode(update),
+                        })))
+                        .await
+                        .unwrap();
+                }
+                Some("doc.saved") => {
+                    assert_eq!(task_status().await, "done");
+                    return;
+                }
+                Some("auth_error" | "doc.error" | "error") => panic!("{received}"),
+                _ => {}
+            }
+        }
+        panic!("live document socket closed before saving");
+    })
+    .await
+    .unwrap();
+    socket.close(None).await.unwrap();
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
 async fn space_note_refresh_heals_owed_ticks_and_binds_ghosts() {
     let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;

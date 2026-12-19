@@ -101,7 +101,7 @@ impl Space {
     }
 
     /// `memberPrincipal(user, ws)`: the member acting in the space.
-    fn principal(&self) -> Principal {
+    pub(crate) fn principal(&self) -> Principal {
         Principal {
             user: Some(crate::pipeline::User {
                 id: self.user.clone(),
