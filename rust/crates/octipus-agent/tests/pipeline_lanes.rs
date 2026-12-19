@@ -158,6 +158,9 @@ struct Item {
     /// The first Implement queues an edit making its own item depend on
     /// this one (#46).
     depend_on_later: Option<&'static str>,
+    /// The first Implement splits the item into these (queued) items, as
+    /// `plan__add_items` with `splitOf` does (#48).
+    split_into: &'static [&'static str],
 }
 
 #[derive(Default)]
@@ -537,6 +540,29 @@ impl Fx {
                         .unwrap();
                 }
                 let first_try = self.log.lock().unwrap().implement_inputs[&title].len() == 1;
+                if first_try && !item.split_into.is_empty() {
+                    let mut parts = Vec::new();
+                    for part in item.split_into {
+                        let touches = json!([part.to_lowercase()]).to_string();
+                        let pid: String = sqlx::query_scalar(
+                            "INSERT INTO plan_items (pipeline_id, ordinal, title, touches)
+                             SELECT $1::uuid, COALESCE(MAX(ordinal), 0) + 1, $2, $3::jsonb FROM plan_items WHERE pipeline_id = $1::uuid
+                             RETURNING id::text",
+                        )
+                        .bind(&run.pipeline_id)
+                        .bind(*part)
+                        .bind(touches)
+                        .fetch_one(&self.pool)
+                        .await
+                        .unwrap();
+                        parts.push(pid);
+                    }
+                    let own = run.item.as_ref().unwrap().0.clone();
+                    let added = octipus_agent::pipeline_sched::add_dependencies(&self.pool, &run.pipeline_id, &own, &parts)
+                        .await
+                        .unwrap();
+                    assert_eq!(added, parts);
+                }
                 if let (Some(later), true) = (item.depend_on_later, first_try) {
                     let edit = json!([{ "update": [{ "id": run.item.as_ref().unwrap().0, "dependsOn": [
                         sqlx::query_scalar::<_, String>("SELECT id::text FROM plan_items WHERE pipeline_id = $1::uuid AND title = $2")
@@ -2107,6 +2133,46 @@ async fn a_dependency_edit_requeues_the_active_item_issue46() {
         if parallel > 1 {
             let h = &o.history;
             assert!(at(h, "blocked:A") < at(h, "merged:B") && at(h, "merged:B") < at(h, "merged:A"), "{h:?}");
+        }
+    }
+}
+
+/// Known issue #48, serial and lane paths: a stage splits the active item
+/// P into A and B. P cannot finish (its QA, its summary) until both have
+/// merged, and gate G, which depends on P, starts only after that.
+#[tokio::test]
+async fn a_split_holds_its_parent_and_the_gate_issue48() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                split_into: &["A", "B"],
+                ..item("P", lane(&["p"]))
+            },
+            item("G", Some(json!({ "touches": ["db-schema"], "dependsOn": ["P"] }))),
+            Item {
+                queued: true,
+                ..item("A", None)
+            },
+            Item {
+                queued: true,
+                ..item("B", None)
+            },
+        ];
+        let meta = json!({ "maxParallelItems": parallel });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let log = manager.effects().log.lock().unwrap();
+        let pos = |r: &str| log.runs.iter().position(|x| x == r).unwrap_or_else(|| panic!("{r}: {:?}", log.runs));
+        assert!(pos("QA:A") < pos("QA:P") && pos("QA:B") < pos("QA:P"), "{:?}", log.runs);
+        assert!(pos("QA:P") < pos("Implement:G"), "{:?}", log.runs);
+        assert_eq!(log.implement_inputs["P"].len(), 1, "P continues from its saved stage");
+        if parallel > 1 {
+            let h = &o.history;
+            assert!(at(h, "merged:A") < at(h, "merged:P") && at(h, "merged:B") < at(h, "merged:P"), "{h:?}");
+            assert!(at(h, "merged:P") < at(h, "started:G"), "{h:?}");
         }
     }
 }

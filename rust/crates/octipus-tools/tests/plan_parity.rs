@@ -598,6 +598,38 @@ fn recorded() -> Value {
     .unwrap()
 }
 
+/// Known issue #48 (accepted deviation): `update_item` applies `dependsOn`
+/// where Node answered "Nothing to update." The recorded result with that
+/// one change: the answer, A4 in the next listing, and A4's row.
+fn with_issue48(recorded: &Value, got: &Value) -> Value {
+    let i = ops()
+        .iter()
+        .position(|o| o["tool"] == "update_item" && o["args"]["dependsOn"].is_array())
+        .unwrap();
+    let mut want = recorded.clone();
+    assert_eq!(want["answers"][i]["result"]["error"], "Nothing to update.");
+    assert_eq!(got["answers"][i]["result"]["id"], A4, "{}", got["answers"][i]);
+    want["answers"][i] = got["answers"][i].clone();
+    for item in want["answers"][i + 1]["result"].as_array_mut().into_iter().flatten() {
+        if item["id"] == A4 {
+            item["dependsOn"] = json!([A2]);
+        }
+    }
+    let row = |v: &Value| {
+        v["rows"]["plan_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|r| r.as_str().is_some_and(|r| r.starts_with(A4)))
+    };
+    if let (Some(w), Some(g)) = (row(&want), row(got)) {
+        let fixed = got["rows"]["plan_items"][g].clone();
+        assert!(fixed.as_str().unwrap().contains(A2), "{fixed}");
+        want["rows"]["plan_items"][w] = fixed;
+    }
+    want
+}
+
 /// Facts the recorded result must show, so a fixture that drifts into a
 /// wrong-but-equal state still fails: the prerequisites land before A2, a
 /// plan-mode session is untouched, the linked coordinator plan is updated
@@ -722,7 +754,7 @@ async fn rust_matches_the_recorded_fixture() {
     assert_eq!(schemas(&db), recorded["schemas"]);
     let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
     assert_projection(&got);
-    assert_eq!(got, recorded["result"]);
+    assert_eq!(got, with_issue48(&recorded["result"], &got));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -951,6 +983,60 @@ async fn benchmark_plan_projection_and_task_reads() {
         "plan/task-state benchmark: 25 projection/list/list/read cycles (100 calls), warmup excluded: {:?}",
         start.elapsed()
     );
+}
+
+/// #48: `splitOf` makes the split item wait for its parts, and
+/// `update_item` sets an item's dependencies, refusing a cycle.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn split_holds_the_parent_and_update_item_sets_dependencies_issue48() {
+    let (_pg, url, pool) = common::start_pg().await;
+    let (_, rust_url) = databases(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let parent = rust(&db, &[plan(Some(PB), "add_items", json!({ "items": [{ "title": "Parent" }, { "title": "Gate" }] }))]).await;
+    let ids: Vec<String> = parent[0]["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    let (p, gate) = (&ids[0], &ids[1]);
+    let answers = rust(
+        &db,
+        &[
+            plan(Some(PB), "add_items", json!({ "splitOf": p, "items": [{ "title": "Half A" }, { "title": "Half B" }] })),
+            plan(Some(PB), "update_item", json!({ "id": gate, "dependsOn": [p] })),
+            plan(Some(PB), "update_item", json!({ "id": p, "dependsOn": [gate] })),
+            plan(Some(PB), "add_items", json!({ "splitOf": p, "items": [{ "title": "Loop", "dependsOn": [p] }] })),
+        ],
+    )
+    .await;
+    let halves: Vec<String> = answers[0]["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(answers[0]["result"]["parentDependsOn"], json!(halves), "{answers:?}");
+    assert_eq!(answers[1]["result"]["id"], json!(gate), "{answers:?}");
+    assert!(
+        answers[2]["error"].as_str().or(answers[2]["result"]["error"].as_str()).is_some_and(|e| e.contains("cycle")),
+        "{answers:?}"
+    );
+    assert!(answers[3].to_string().contains("cannot depend on the item it splits"), "{answers:?}");
+    let deps = |id: &str| {
+        let db = db.clone();
+        let id = id.to_owned();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT depends_on::text FROM plan_items WHERE id = $1::uuid")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let parsed = |t: String| serde_json::from_str::<Value>(&t).unwrap();
+    assert_eq!(parsed(deps(p).await), json!(halves));
+    assert_eq!(parsed(deps(gate).await), json!([p]));
 }
 
 /// Parallel lanes R1: `add_items` resolves `dependsOn` titles of the same
