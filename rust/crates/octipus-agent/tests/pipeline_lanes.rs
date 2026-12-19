@@ -143,6 +143,12 @@ struct Item {
     await_merging: Option<&'static str>,
     /// The first Implement asks for a user decision on this item.
     decide: bool,
+    /// Every Implement asks for a decision on this item (left unanswered: #3).
+    undecided: bool,
+    /// The first Implement defers this item to 2099 (#7).
+    defer_once: bool,
+    /// The first Implement waits on this item (`waitingOnItems`, #43).
+    wait_on: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -550,6 +556,29 @@ impl Fx {
                     })
                     .await
                     .unwrap_or_else(|_| panic!("{first} never started merging"));
+                }
+                let first = self.log.lock().unwrap().implement_inputs[&title].len() == 1;
+                let own_id = run.item.as_ref().unwrap().0.clone();
+                if item.undecided {
+                    return reply(format!(
+                        "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{own_id}\", \"question\": \"Which way for {title}?\", \"options\": [\"left\", \"right\"]}}}}\n```"
+                    ));
+                }
+                if item.defer_once && first {
+                    return reply("later\n```handoff\n{\"completedWork\": \"waiting\", \"deferredUntil\": \"2099-01-01T00:00:00Z\", \"deferredReason\": \"not yet\"}\n```".to_owned());
+                }
+                if let (Some(other), true) = (item.wait_on, first) {
+                    let other_id: String = sqlx::query_scalar(
+                        "SELECT id::text FROM plan_items WHERE pipeline_id = $1::uuid AND title = $2",
+                    )
+                    .bind(&run.pipeline_id)
+                    .bind(other)
+                    .fetch_one(&self.pool)
+                    .await
+                    .unwrap();
+                    return reply(format!(
+                        "blocked\n```handoff\n{{\"completedWork\": \"half\", \"waitingOnItems\": [\"{other_id}\"]}}\n```"
+                    ));
                 }
                 if item.decide {
                     let asked = self.log.lock().unwrap().implement_inputs[&title].len();
@@ -1740,6 +1769,39 @@ async fn structured_stops_block_only_their_lane() {
     assert_eq!((runs("A"), runs("B")), (2, 1));
     assert!(!log.runs.contains(&"QA:A".to_owned()) && !log.runs.contains(&"QA:B".to_owned()));
     assert!(log.implement_inputs["A"][1].contains("ENVIRONMENT REPORT NEEDS CORRECTION"));
+}
+
+/// Known issue #3, serial and lane paths: an unanswered decision holds only
+/// its item and the item that depends on it; the independent item runs.
+#[tokio::test]
+async fn a_decision_holds_only_its_item_and_dependents_issue3() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                undecided: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+            item("C", Some(json!({ "touches": ["c"], "dependsOn": ["A"] }))),
+        ];
+        let meta = json!({ "maxParallelItems": parallel });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert_eq!(o.items["B"], "done", "parallel {parallel}");
+        assert_eq!(
+            (o.items["A"].as_str(), o.items["C"].as_str()),
+            ("pending", "pending"),
+            "parallel {parallel}"
+        );
+        assert_eq!(o.lanes["A"]["block"]["kind"], "decision", "parallel {parallel}");
+        assert!(o.summary.contains("Which way for A?") || o.summary.contains("decision"), "{}", o.summary);
+        let log = manager.effects().log.lock().unwrap();
+        assert!(!log.runs.contains(&"Implement:C".to_owned()), "{:?}", log.runs);
+        assert!(log.runs.contains(&"QA:B".to_owned()), "{:?}", log.runs);
+    }
 }
 
 /// Review of 3c-5c: a plan edit queued while lanes run is applied at a

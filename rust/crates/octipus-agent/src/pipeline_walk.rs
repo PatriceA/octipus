@@ -2075,13 +2075,18 @@ impl<E: PipelineEffects> PipelineManager<E> {
 
             // A pending item ahead of the active one is a prerequisite: park
             // the active item's walk in `deferredItems` and go back to the head.
+            // #3 #7 #43 #46: so is an active item that now waits itself (a
+            // hold, a new dependency): it parks and the next item runs.
             if let Some(item) = &current_item {
-                let ordered = get_plan_items(db, id).await?;
-                let active = ordered.iter().find(|i| i.id == item.id);
+                let plan = crate::pipeline_sched::Plan::load(db, id).await?;
+                let now = chrono::Utc::now();
+                let priority = plan.priority();
+                let active = plan.items.iter().find(|i| i.id == item.id);
                 let prerequisite = active.and_then(|a| {
-                    ordered
-                        .iter()
-                        .find(|i| i.status == "pending" && i.ordinal < a.ordinal)
+                    plan.waits(&a.id, now).map(|_| a).or_else(|| {
+                        plan.pick(now)
+                            .filter(|p| plan.rank(p, &priority) < plan.rank(a, &priority))
+                    })
                 });
                 let gnode = run.node(&cur);
                 let head = gnode.and_then(|n| n.parent_key.clone()).or_else(|| {
@@ -2487,6 +2492,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     ))
                     .await?
                     {
+                        StepVisit::Stopped(r) | StepVisit::Blocked(r)
+                            if self.item_waits(id, current_item.as_ref()).await? =>
+                        {
+                            // #3 #7: only this item waits; the boundary above parks it.
+                            let title = current_item.as_ref().map_or("", |i| i.title.as_str());
+                            set_status(db, id, "running", &format!("\"{title}\" waits; the other items continue. {r}")).await?;
+                            cursor = Some(cur);
+                            continue;
+                        }
                         StepVisit::Stopped(r) | StepVisit::Failed(r) | StepVisit::Blocked(r) => {
                             return Ok(r);
                         }
@@ -4111,6 +4125,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "Blocked on user decision {}: {}",
                 target.id, pending.question
             );
+            // #3: the decision holds only the item that asked it.
+            if let Some(blocked) = item_id {
+                crate::pipeline_sched::set_hold(db, blocked, crate::pipeline_sched::DECISION, &summary, None)
+                    .await?;
+            }
             if lane {
                 return Ok(After::Visit(StepVisit::Blocked(summary)));
             }
@@ -4862,10 +4881,44 @@ impl<E: PipelineEffects> PipelineManager<E> {
         Ok(None)
     }
 
+    /// Whether the serial walker's active item waits on its own (a hold or
+    /// an open prerequisite) rather than the whole run.
+    async fn item_waits(&self, id: &str, item: Option<&PlanItem>) -> Result<bool> {
+        let Some(item) = item else {
+            return Ok(false);
+        };
+        let plan = crate::pipeline_sched::Plan::load(&self.db, id).await?;
+        Ok(plan.waits(&item.id, chrono::Utc::now()).is_some())
+    }
+
     /// `nextPlanItem`.
     async fn next_item(&self, id: &str, node: &NodeRow) -> Result<ForeachStep> {
-        let items = get_plan_items(&self.db, id).await?;
-        let Some(next) = items.into_iter().find(|i| i.status == "pending") else {
+        // #3 #7 #43 #46: a held item or one whose prerequisites are open
+        // waits; the next eligible item runs, awaited ones first.
+        let plan = crate::pipeline_sched::Plan::load(&self.db, id).await?;
+        let now = chrono::Utc::now();
+        let next = plan.pick(now).cloned();
+        if next.is_none() && plan.items.iter().any(|i| i.status == "pending") {
+            let (summary, wake) = plan.stalled(now);
+            let merge = wake.map(|(until, item)| json!({ "resumeAfter": until, "deferredItemId": item }));
+            update_pipeline(
+                &self.db,
+                id,
+                PipelineUpdate {
+                    status: Some("paused"),
+                    summary: Some(&summary),
+                    merge,
+                    ..PipelineUpdate::default()
+                },
+            )
+            .await?;
+            return Ok(ForeachStep {
+                outcome: NodeOutcome::LoopDone,
+                item: None,
+                stopped: Some(summary),
+            });
+        }
+        let Some(next) = next else {
             update_node(
                 &self.db,
                 &node.id,
@@ -4883,6 +4936,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             });
         };
         update_item(&self.db, &next.id, "running", None, None, false).await?;
+        crate::pipeline_sched::clear_hold(&self.db, &next.id).await?;
         Ok(ForeachStep {
             outcome: NodeOutcome::LoopNext,
             item: Some(PlanItem {
@@ -5050,6 +5104,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 }
                 let items = get_plan_items(db, id).await?;
                 let lanes = Box::pin(load_item_lanes(db, id)).await?;
+                let plan = crate::pipeline_sched::Plan::load(db, id).await?;
+                let now = chrono::Utc::now();
                 let settled: HashSet<String> = items
                     .iter()
                     .filter(|i| matches!(i.status.as_str(), "done" | "skipped"))
@@ -5101,7 +5157,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     let spec = lanes.get(&item.id).cloned().unwrap_or_default();
                     let running_refs: Vec<(&str, &LaneSpec)> =
                         in_lane.iter().map(|(a, b)| (a.as_str(), b)).collect();
-                    let reason = if max_items.is_some_and(|m| ran + in_lane.len() >= m as usize) {
+                    let reason = if let Some(h) = plan.hold(&item.id, now) {
+                        // #3 #7: a held item waits alone; a deferral releases itself.
+                        Some(h)
+                    } else if max_items.is_some_and(|m| ran + in_lane.len() >= m as usize) {
                         cap_reached = true;
                         Some("the loop's item cap is reached".to_owned())
                     } else if let Some(r) = wait_reason(&spec, &running_refs, &settled) {
@@ -5259,10 +5318,20 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             LaneEnd::Blocked(why) => {
                                 // Worktree and lane checkpoint stay for the answer.
                                 update_item(db, &item.id, "pending", None, None, false).await?;
-                                save_lane(db, &item.id, json!({ "state": "blocked", "queueReason": null,
-                                    "block": { "kind": "paused", "reason": why, "at": now_iso() } })).await?;
+                                // An item hold (#3 #7) keeps its own record; a
+                                // deferral or a new dependency releases itself.
+                                let kind = lane_of(db, &item.id).await?["block"]["kind"].as_str().map(str::to_owned);
+                                let own = matches!(kind.as_deref(), Some(crate::pipeline_sched::DECISION
+                                    | crate::pipeline_sched::DEFERRED | crate::pipeline_sched::QA_PARKED));
+                                let mut patch = json!({ "state": "blocked", "queueReason": null });
+                                if !own {
+                                    patch["block"] = json!({ "kind": "paused", "reason": why, "at": now_iso() });
+                                }
+                                save_lane(db, &item.id, patch).await?;
                                 lane_event(db, id, "blocked", &item, Some(&why)).await?;
-                                blocked.insert(item.id.clone(), format!("\"{}\" {why}", item.title));
+                                if kind.as_deref() != Some(crate::pipeline_sched::DEFERRED) {
+                                    blocked.insert(item.id.clone(), format!("\"{}\" {why}", item.title));
+                                }
                             }
                             LaneEnd::Halted => {
                                 update_item(db, &item.id, "pending", None, None, false).await?;
