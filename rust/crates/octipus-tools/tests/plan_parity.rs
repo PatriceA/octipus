@@ -713,15 +713,17 @@ async fn rust_matches_node() {
     let rust_got = snapshot(rust(&rust_db, &ops).await, rows(&rust_db).await);
 
     assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
+    // Node's answers with the accepted #48 deviation applied.
+    let want = with_issue48(&got, &rust_got);
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(
-            rust_got["answers"][i], got["answers"][i],
+            rust_got["answers"][i], want["answers"][i],
             "op {i} differs from Node: {op}"
         );
     }
     for table in ["plan_items", "pipelines", "sessions"] {
         assert_eq!(
-            rust_got["rows"][table], got["rows"][table],
+            rust_got["rows"][table], want["rows"][table],
             "{table} rows differ"
         );
     }

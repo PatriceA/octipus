@@ -8,7 +8,7 @@ use sqlx::PgPool;
 
 /// One stage worker's usage by token class, and its estimated cost.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct TokenClasses {
     pub input: i64,
     pub cache_write: i64,

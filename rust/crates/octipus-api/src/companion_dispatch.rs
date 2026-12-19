@@ -260,7 +260,7 @@ async fn admission_wait(
                WHERE g2.user_id = g.user_id AND g2.workspace_id = g.workspace_id
                  AND a2.status IN ('running','unknown') AND a2.kind <> 'steer_session'
              UNION SELECT x.session_id FROM agents x
-               WHERE x.user_id = g.user_id AND x.workspace_id = g.workspace_id AND x.status = 'running'
+               WHERE x.user_id = g.user_id::text AND x.workspace_id = g.workspace_id AND x.status = 'running'
                  AND EXISTS (SELECT 1 FROM companion_session_links l
                    WHERE l.session_id = x.session_id AND l.active AND l.ownership = 'owner')
            ) busy) >= coalesce((c.options->>'maxConcurrent')::int, 2)
