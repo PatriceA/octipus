@@ -141,7 +141,7 @@ pub(super) fn app(pool: PgPool) -> Router {
 }
 
 /// The contract's `{*}` as axum writes a named catch-all.
-fn axum_path(p: &str) -> &str {
+pub(super) fn axum_path(p: &str) -> &str {
     if p.ends_with("{*}") {
         Box::leak(p.replace("{*}", "{*key}").into_boxed_str())
     } else {

@@ -743,6 +743,71 @@ pub(crate) async fn tool_reply_draft(
     draft.await.map_err(|e: MErr| e.msg().to_owned())
 }
 
+/// One connected-inbox operation of the plugin host (`host-mail.ts`'s
+/// `InboxDeps`), on the provider `inboxProvider` chose.
+pub(crate) enum InboxOp<'a> {
+    /// `getInbox`: `{provider, items, nextPageToken?}`.
+    List {
+        limit: usize,
+        page_token: Option<&'a str>,
+    },
+    /// `getMessage`: the normalized message with its plain `body`.
+    Read { id: &'a str },
+    /// `saveReplyDraft`.
+    ReplyDraft { id: &'a str, body: &'a str },
+    /// `saveInboxDraft`: `{draftId}`.
+    NewDraft {
+        to: &'a [String],
+        subject: &'a str,
+        body: &'a str,
+    },
+    /// `sendReply` to one recipient, plain text.
+    Send {
+        to: &'a str,
+        subject: &'a str,
+        body: &'a str,
+    },
+}
+
+/// Runs `op` for `user` in the connected `provider` mailbox: the result, or
+/// the thrown message (the plugin host answers it as a failed request).
+pub(crate) async fn plugin_inbox(
+    state: &Arc<AppState>,
+    user: &str,
+    provider: &str,
+    op: InboxOp<'_>,
+) -> Result<Value, String> {
+    let run = async {
+        let m = Mail::of(state, user).await?;
+        match op {
+            InboxOp::List { limit, page_token } => {
+                mailbox::get_inbox(&m, limit, page_token).await
+            }
+            InboxOp::Read { id } => mailbox::read_message(&m, provider, id).await,
+            InboxOp::ReplyDraft { id, body } => {
+                send::save_reply_draft(&m, provider, id, body).await
+            }
+            InboxOp::NewDraft { to, subject, body } => {
+                send::save_new_draft(&m, provider, to, subject, body).await
+            }
+            InboxOp::Send { to, subject, body } => {
+                let s = send::Send {
+                    to: to.to_owned(),
+                    cc: None,
+                    bcc: None,
+                    subject: subject.to_owned(),
+                    body: body.to_owned(),
+                    html: None,
+                    attachments: Vec::new(),
+                    reply_to: None,
+                };
+                send::send_reply(&m, provider, s).await
+            }
+        }
+    };
+    run.await.map_err(|e: MErr| e.msg().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
