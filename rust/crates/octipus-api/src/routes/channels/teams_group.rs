@@ -278,9 +278,11 @@ impl GroupDeps for Deps {
         None
     }
     fn forget(&self, chat: &str) {
+        self.teams.mark_group(chat, false);
         group::forget_chat("teams", chat);
     }
     fn seen(&self, msg: &GroupInbound, _: &group_store::GroupChannel) {
+        self.teams.mark_group(&msg.channel, true);
         if msg.text.is_empty() {
             return;
         }

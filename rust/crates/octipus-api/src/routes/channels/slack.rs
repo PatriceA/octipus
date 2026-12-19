@@ -17,6 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message as Ws;
 
+use super::group as rules;
 use super::inbound::{self, Inbound};
 use super::registry::{Channel, Outbound};
 use crate::AppState;
@@ -407,10 +408,34 @@ impl Channel for Slack {
             body["thread_ts"] = json!(t);
         }
         let v = self.api(&self.bot_token, "chat.postMessage", &body).await?;
-        Ok(v.get("ts")
+        let ts = v
+            .get("ts")
             .and_then(Value::as_str)
             .unwrap_or_default()
-            .to_owned())
+            .to_owned();
+        // The bot's own posts in a listening channel: a question it answered
+        // is not "unanswered" (the listen probe reads the group buffer).
+        let listening = self
+            .listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(channel_id);
+        if !ts.is_empty() && listening {
+            rules::record(
+                "slack",
+                channel_id,
+                msg.thread_id.as_deref().unwrap_or(&ts),
+                rules::Buffered {
+                    id: ts.clone(),
+                    author: "Octipus".into(),
+                    author_id: Some(rules::BUFFER_BOT_ID.into()),
+                    text: msg.content.clone(),
+                    at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    addressed: false,
+                },
+            );
+        }
+        Ok(ts)
     }
 }
 
@@ -469,6 +494,36 @@ mod tests {
         assert_eq!(seen[0].1["thread_ts"], "100.0001");
         assert_eq!(seen[0].1["text"], "done");
         assert!(seen[1].1.get("thread_ts").is_none(), "{}", seen[1].1);
+    }
+
+    /// KI #68 listen delivery: in a listening channel the bot's own post is
+    /// kept in the thread's group buffer as the bot's, so the listen probe
+    /// sees the question answered; a mention channel keeps nothing.
+    #[tokio::test]
+    async fn posts_in_a_listening_channel_are_kept_as_the_bots() {
+        let app = axum::Router::new().route(
+            "/api/{method}",
+            axum::routing::post(|| async { axum::Json(json!({ "ok": true, "ts": "300.0003" })) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let slack = Slack::new("xoxb-t".into(), "xapp-t".into(), Some(base), Weak::new());
+        let reply = |thread: &str| Outbound {
+            content: "the answer".into(),
+            thread_id: Some(thread.into()),
+            reply_to: None,
+        };
+        slack.send("C-MENTION-68", &reply("1.1")).await.unwrap();
+        assert!(rules::messages("slack", "C-MENTION-68", "1.1").is_empty());
+        slack.listen("C-LISTEN-68");
+        slack.send("C-LISTEN-68", &reply("1.1")).await.unwrap();
+        server.abort();
+        let kept = rules::messages("slack", "C-LISTEN-68", "1.1");
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(kept[0].id, "300.0003");
+        assert_eq!(kept[0].author_id.as_deref(), Some(rules::BUFFER_BOT_ID));
+        assert_eq!(kept[0].text, "the answer");
     }
 
     #[test]
