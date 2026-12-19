@@ -494,6 +494,23 @@ impl GitLanes {
         git(&self.repo, &["reset", "-q", "--hard", green]).map(drop)
     }
 
+    /// #45: whether `item`'s lane branch still merges into the run branch
+    /// without a conflict; `None` when it has no branch.
+    #[must_use]
+    pub fn merges_cleanly(&self, item: &str) -> Option<bool> {
+        let branch = Self::branch(item);
+        git(&self.repo, &["rev-parse", "--verify", "-q", &branch]).ok()?;
+        Some(git(&self.repo, &["merge-tree", "--write-tree", "HEAD", &branch]).is_ok())
+    }
+
+    /// Remove `item`'s worktree but keep its branch (a requeued lane's
+    /// branch stays for the merge recheck).
+    pub fn remove_worktree(&self, item: &str) {
+        let p = self.path(item).to_string_lossy().into_owned();
+        let _ = git(&self.repo, &["worktree", "remove", "--force", &p]);
+        let _ = git(&self.repo, &["worktree", "prune"]);
+    }
+
     /// Remove `item`'s worktree and branch; missing ones are fine.
     pub fn remove(&self, item: &str) {
         let p = self.path(item).to_string_lossy().into_owned();

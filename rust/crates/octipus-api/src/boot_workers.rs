@@ -793,10 +793,15 @@ pub async fn wake_deferred_pipelines(
     let now = chrono::Utc::now()
         .format("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string();
+    // #7: deferrals are per item; a run paused on them wakes as soon as one
+    // of its items' deferral has passed, not only at the run-level time.
     let due: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id::text, metadata->>'resumeAfter' FROM pipelines
+        "SELECT id::text, metadata->>'resumeAfter' FROM pipelines p
           WHERE status = 'paused' AND metadata->>'resumeAfter' IS NOT NULL
-            AND metadata->>'resumeAfter' <= $1 AND NOT (metadata ? 'deferredWakeError')
+            AND NOT (metadata ? 'deferredWakeError')
+            AND (metadata->>'resumeAfter' <= $1 OR EXISTS (SELECT 1 FROM plan_items i
+                  WHERE i.pipeline_id = p.id AND i.status = 'pending'
+                    AND i.lane->'block'->>'kind' = 'deferred' AND i.lane->'block'->>'until' <= $1))
           LIMIT 50",
     )
     .bind(now)

@@ -744,7 +744,7 @@ pub(crate) async fn create(
                     walk.effects().set_approval_timeout(id, timeout);
                     send_id(Ok(id.to_owned()));
                 };
-                match walk.create_and_run(&cfg, &specs, created).await {
+                match Box::pin(walk.create_and_run(&cfg, &specs, created)).await {
                     Ok(_) => tracing::info!(session_id = log_session, template = log_template, "API-started pipeline finished"),
                     Err(err) => {
                         tracing::error!(%err, session_id = log_session, template = log_template, "API-started pipeline failed");

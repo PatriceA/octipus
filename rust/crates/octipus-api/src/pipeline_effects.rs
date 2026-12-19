@@ -1050,6 +1050,34 @@ impl PipelineEffects for NativeEffects {
         )
     }
 
+    // ponytail: needs a cwd like workspace_head, so only lanes measure late
+    // changes; pass the serial run's workspace root when serial needs #50.
+    async fn changed_lines(
+        &self,
+        _stage: &str,
+        cwd: Option<&str>,
+        since: Option<&str>,
+    ) -> Option<u64> {
+        let since = since?.split_whitespace().next()?;
+        let out = tokio::process::Command::new("git")
+            .args(["diff", "--shortstat", since])
+            .current_dir(cwd?)
+            .output()
+            .await
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        // " 3 files changed, 120 insertions(+), 8 deletions(-)"
+        Some(
+            String::from_utf8_lossy(&out.stdout)
+                .split(',')
+                .filter(|part| part.contains("insertion") || part.contains("deletion"))
+                .filter_map(|part| part.split_whitespace().next()?.parse::<u64>().ok())
+                .sum(),
+        )
+    }
+
     async fn stage_model(&self, run: &StageRun) -> Map<String, Value> {
         let mut out = Map::new();
         let Ok(Some(o)) = owner(&self.db, &run.pipeline_id).await else {

@@ -214,6 +214,75 @@ async fn sync_work_plan(conn: &mut PgConnection, pipeline_id: &str) -> Result<()
         })
 }
 
+/// #48: `update_item`'s `dependsOn`: each entry an item id or exact title
+/// of this plan; the whole plan must stay free of cycles.
+fn item_dependencies(items: &[Value], id: &str, raw: &Value) -> Result<Vec<String>, String> {
+    let Some(list) = raw.as_array() else {
+        return Err("dependsOn must be an array of item ids or titles".into());
+    };
+    let mut deps: Vec<String> = Vec::new();
+    for r in list {
+        let r = r
+            .as_str()
+            .ok_or("dependsOn must be an array of item ids or titles")?;
+        let hit = items
+            .iter()
+            .find(|i| i["id"].as_str() == Some(r))
+            .or_else(|| items.iter().find(|i| i["title"].as_str() == Some(r)))
+            .and_then(|i| i["id"].as_str())
+            .ok_or_else(|| {
+                format!("Unknown dependsOn reference \"{r}\": name an existing item id or title")
+            })?;
+        if !deps.iter().any(|d| d == hit) {
+            deps.push(hit.to_owned());
+        }
+    }
+    let rows: Vec<(String, String, Vec<String>)> = items
+        .iter()
+        .map(|i| {
+            let iid = i["id"].as_str().unwrap_or_default().to_owned();
+            let d = if iid == id {
+                deps.clone()
+            } else {
+                i["dependsOn"]
+                    .as_array()
+                    .map(|d| {
+                        d.iter()
+                            .filter_map(|x| x.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            (iid, i["title"].as_str().unwrap_or_default().to_owned(), d)
+        })
+        .collect();
+    let nodes: Vec<DependencyNode<'_>> = rows
+        .iter()
+        .map(|(i, t, d)| (i.as_str(), t.as_str(), d.as_slice()))
+        .collect();
+    check_dependencies(&nodes)?;
+    Ok(deps)
+}
+
+/// #48: why `splitOf` cannot name `parent`: it must be an open item of the
+/// plan, and none of the split items may depend on it.
+fn split_refusal(existing: &[Value], depends: &[Vec<String>], parent: &str) -> Option<String> {
+    let open = existing.iter().any(|i| {
+        i["id"].as_str() == Some(parent)
+            && matches!(i["status"].as_str(), Some("pending" | "running"))
+    });
+    if !open {
+        return Some(format!(
+            "splitOf must name an open item of this plan, not {parent}"
+        ));
+    }
+    depends
+        .iter()
+        .flatten()
+        .any(|d| d == parent)
+        .then(|| "A split item cannot depend on the item it splits.".to_owned())
+}
+
 /// `add_items`' `dependsOn` resolution: a reference is an existing item's
 /// id, else the exact title of the first item of this batch, else of an
 /// existing item; then `checkDependencies` over the plan with the new rows.
@@ -363,6 +432,7 @@ impl Plan {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn add_items(
         &self,
         pipeline: &str,
@@ -421,6 +491,16 @@ impl Plan {
             Ok(d) => d,
             Err(e) => return Ok(json!({ "error": e })),
         };
+        // #48: `splitOf` names the open item these items split; it then
+        // waits for them. The schema is unchanged so the recorded tool
+        // catalogue (Node's) stays as it is.
+        let split_of = args
+            .get("splitOf")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if let Some(e) = split_of.and_then(|parent| split_refusal(&existing, &depends, parent)) {
+            return Ok(json!({ "error": e }));
+        }
         // `nextPlanOrdinal` reads the plan again.
         let mut conn = self.db.acquire().await.map_err(|e| failed(&e))?;
         let start = plan_items(&mut conn, pipeline)
@@ -466,6 +546,14 @@ impl Plan {
         let created = self.insert(pipeline, &rows, before).await?;
         tracing::info!(pipeline, added = created.len(), "Plan items appended");
         let mut out = json!({ "added": created.len() });
+        if let Some(parent) = split_of {
+            let added =
+                octipus_agent::pipeline_sched::add_dependencies(&self.db, pipeline, parent, &ids)
+                    .await
+                    .map_err(|e| failed(&e))?;
+            out["splitOf"] = json!(parent);
+            out["parentDependsOn"] = json!(added);
+        }
         if duplicates > 0 {
             out["duplicates"] = json!(duplicates);
         }
@@ -604,7 +692,16 @@ impl Plan {
             .get("status")
             .and_then(Value::as_str)
             .filter(|s| matches!(*s, "pending" | "skipped"));
-        if title.is_none() && detail.is_none() && status.is_none() {
+        // #48: a stage may change an item's dependencies (a parent or a gate
+        // waiting for split-off work), cycle-checked against the plan.
+        let depends = match args.get("dependsOn") {
+            None => None,
+            Some(v) => match item_dependencies(&items, &id, v) {
+                Ok(d) => Some(d),
+                Err(e) => return Ok(json!({ "error": e })),
+            },
+        };
+        if title.is_none() && detail.is_none() && status.is_none() && depends.is_none() {
             return Ok(json!({ "error": "Nothing to update." }));
         }
         // Title and detail are prose that may quote the vault syntax (known
@@ -613,7 +710,8 @@ impl Plan {
         let row: Option<String> = sqlx::query_scalar(
             "UPDATE plan_items SET title = coalesce($1, title),
                 detail = CASE WHEN $2::boolean THEN $3 ELSE detail END,
-                status = coalesce(($4::text)::plan_item_status, status), updated_at = now()
+                status = coalesce(($4::text)::plan_item_status, status),
+                depends_on = coalesce($6::jsonb, depends_on), updated_at = now()
              WHERE id = $5::uuid
              RETURNING json_build_object('id', id, 'title', title, 'status', status, 'pipelineId', pipeline_id)::text",
         )
@@ -622,6 +720,7 @@ impl Plan {
         .bind(detail)
         .bind(status)
         .bind(&id)
+        .bind(depends.map(|d| json!(d).to_string()))
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| failed(&e))?;

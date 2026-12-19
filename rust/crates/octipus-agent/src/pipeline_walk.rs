@@ -581,6 +581,17 @@ pub trait PipelineEffects: Send + Sync {
     ) -> impl Future<Output = Option<String>> + Send {
         self.workspace_head(cwd)
     }
+    /// #50: lines changed in the workspace (`cwd`, `None` = the run's)
+    /// since `since` (a [`Self::workspace_head`] taken before stage `stage`
+    /// ran). `None` when unknown, which never replays a stage.
+    fn changed_lines(
+        &self,
+        _stage: &str,
+        _cwd: Option<&str>,
+        _since: Option<&str>,
+    ) -> impl Future<Output = Option<u64>> + Send {
+        async { None }
+    }
     /// The git worktrees plan-item lanes run in. Without them items run
     /// one at a time, whatever `maxParallelItems` says.
     fn lanes(&self) -> Option<GitLanes> {
@@ -1684,13 +1695,6 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let p = get_pipeline(&self.db, pipeline_id)
             .await?
             .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
-        if let Some(after) = p.metadata.get("resumeAfter").and_then(Value::as_str)
-            && chrono::DateTime::parse_from_rfc3339(after).is_ok_and(|t| t > chrono::Utc::now())
-        {
-            return Err(invalid(format!(
-                "Pipeline deferred until {after}. Edit the item's scope with evidence to waive this constraint before resuming."
-            )));
-        }
         if matches!(p.status.as_str(), "running" | "awaiting_approval") {
             return Err(invalid(format!(
                 "Pipeline {pipeline_id} is already {}.",
@@ -1758,6 +1762,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 }
             )));
         }
+        // #7 (deviation from Node, which refuses before `resumeAfter`): a
+        // resume is the user's override and releases every item hold.
+        crate::pipeline_sched::release_holds(&self.db, pipeline_id).await?;
         update_pipeline(
             &self.db,
             pipeline_id,
@@ -2034,6 +2041,16 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 update_item(db, &item.id, "running", None, None, false).await?;
                 "running".clone_into(&mut item.status);
             }
+            // #50: a scope rewritten while the run was stopped restarts the
+            // item at the first stage of its body (Implementation).
+            if let (Some(item), Some(head)) = (&current_item, &loop_head)
+                && let Some(first) = self.scope_restart(run, head, &item.id).await?
+            {
+                cursor = Some(first);
+                resumed_attempt = None;
+                resumed_partial = None;
+                s.pending_feedback.clear();
+            }
             if let Some(f) = final_evidence {
                 // Paused at the end-of-run evidence check: run only that check again.
                 let Some(last) = nodes.get(&f.node_key) else {
@@ -2107,13 +2124,21 @@ impl<E: PipelineEffects> PipelineManager<E> {
 
             // A pending item ahead of the active one is a prerequisite: park
             // the active item's walk in `deferredItems` and go back to the head.
+            // #3 #7 #43 #46: so is an active item that now waits itself (a
+            // hold, a new dependency): it parks and the next item runs.
             if let Some(item) = &current_item {
-                let ordered = get_plan_items(db, id).await?;
-                let active = ordered.iter().find(|i| i.id == item.id);
+                let plan = crate::pipeline_sched::Plan::load(db, id).await?;
+                let now = chrono::Utc::now();
+                let priority = plan.priority();
+                let active = plan.items.iter().find(|i| i.id == item.id);
                 let prerequisite = active.and_then(|a| {
-                    ordered
-                        .iter()
-                        .find(|i| i.status == "pending" && i.ordinal < a.ordinal)
+                    plan.waits(&a.id, now).map(|_| a).or_else(|| {
+                        // A finished item never parks: a released hold may
+                        // outrank it, but its walk is over.
+                        plan.pick(now).filter(|p| {
+                            a.status != "done" && plan.rank(p, &priority) < plan.rank(a, &priority)
+                        })
+                    })
                 });
                 let gnode = run.node(&cur);
                 let head = gnode.and_then(|n| n.parent_key.clone()).or_else(|| {
@@ -2502,6 +2527,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     let Some(spec) = spec.as_ref() else {
                         return Err(invalid(format!("Node '{cur}' has no template stage.")));
                     };
+                    let before = if current_item.is_some() {
+                        self.effects.workspace_head(None).await
+                    } else {
+                        None
+                    };
                     match Box::pin(self.visit_step(
                         run,
                         &mut s,
@@ -2519,6 +2549,21 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     ))
                     .await?
                     {
+                        StepVisit::Stopped(r) | StepVisit::Blocked(r)
+                            if self.item_waits(id, current_item.as_ref()).await? =>
+                        {
+                            // #3 #7: only this item waits; the boundary above parks it.
+                            let title = current_item.as_ref().map_or("", |i| i.title.as_str());
+                            set_status(
+                                db,
+                                id,
+                                "running",
+                                &format!("\"{title}\" waits; the other items continue. {r}"),
+                            )
+                            .await?;
+                            cursor = Some(cur);
+                            continue;
+                        }
                         StepVisit::Stopped(r) | StepVisit::Failed(r) | StepVisit::Blocked(r) => {
                             return Ok(r);
                         }
@@ -2544,7 +2589,26 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             unescalated = Some(short);
                             outcome = o;
                         }
-                        StepVisit::Done(o) => outcome = o,
+                        StepVisit::Done(o) => {
+                            if let (Some(item), Some(head)) =
+                                (&current_item, gnode.parent_key.as_deref())
+                                && let Some(to) = self
+                                    .late_replay(
+                                        run,
+                                        head,
+                                        &node,
+                                        spec,
+                                        item,
+                                        None,
+                                        before.as_deref(),
+                                    )
+                                    .await?
+                            {
+                                cursor = Some(to);
+                                continue;
+                            }
+                            outcome = o;
+                        }
                     }
                 }
             }
@@ -3747,6 +3811,38 @@ impl<E: PipelineEffects> PipelineManager<E> {
         } else {
             NodeOutcome::QaFail
         };
+        // #46: the same unmet verdict again and again with no new commit is
+        // a loop, not progress: the item parks and its lane is freed.
+        if outcome == NodeOutcome::QaFail
+            && let Some(item) = in_loop
+        {
+            let head = self
+                .effects
+                .workspace_head(lane_env.map(|(cwd, _)| cwd))
+                .await;
+            let mut fingerprint = verdict.issues.clone();
+            fingerprint.sort();
+            if let Some(reason) = crate::pipeline_sched::qa_repeat(
+                db,
+                &run.id,
+                &item.id,
+                &fingerprint.join("\n"),
+                head.as_deref(),
+            )
+            .await?
+            {
+                update_node(
+                    db,
+                    &node.id,
+                    NodeUpdate {
+                        status: Some("pending"),
+                        ..NodeUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok(StepVisit::Blocked(reason));
+            }
+        }
         if outcome != NodeOutcome::QaPass {
             // #39: a failure on the same clean tree and criteria as the last
             // one escalates now; another loop would judge the same work.
@@ -3966,14 +4062,52 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 },
             )
             .await?;
-            update_pipeline(db, &run.id, PipelineUpdate {
-                status: (!lane).then_some("paused"),
-                summary: (!lane).then_some(summary.as_str()),
-                merge: Some(json!({ "resumeAfter": until, "deferredItemId": item_id, "deferredReason": reason })),
-                ..PipelineUpdate::default()
-            })
-            .await?;
+            // #7: an item's deferral is the item's own state; the run goes on
+            // and pauses (with `resumeAfter`) only once nothing else can start.
+            if let Some(item) = item_id {
+                crate::pipeline_sched::set_hold(
+                    db,
+                    item,
+                    crate::pipeline_sched::DEFERRED,
+                    &summary,
+                    Some(until),
+                )
+                .await?;
+            } else {
+                update_pipeline(db, &run.id, PipelineUpdate {
+                    status: (!lane).then_some("paused"),
+                    summary: (!lane).then_some(summary.as_str()),
+                    merge: Some(json!({ "resumeAfter": until, "deferredItemId": item_id, "deferredReason": reason })),
+                    ..PipelineUpdate::default()
+                })
+                .await?;
+            }
             return Ok(After::Visit(StepVisit::Blocked(summary)));
+        }
+        // #43: "wait for another plan item" is a dependency, not a clock: the
+        // item parks (worktree and walk kept) until that item has merged.
+        if let (Some(h), Some(item)) = (&handoff, item_id)
+            && !h.waiting_on_items.is_empty()
+        {
+            let added =
+                crate::pipeline_sched::add_dependencies(db, &run.id, item, &h.waiting_on_items)
+                    .await?;
+            if !added.is_empty() {
+                update_node(
+                    db,
+                    &node.id,
+                    NodeUpdate {
+                        status: Some("pending"),
+                        output: Some(Some(&stripped)),
+                        ..NodeUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok(After::Visit(StepVisit::Blocked(format!(
+                    "Item {item} waiting on item {}",
+                    added.join(", ")
+                ))));
+            }
         }
         let verdict = spec.is_qa().then(|| parse_qa_result(raw)).flatten();
         let items = if handoff.is_some() {
@@ -4173,6 +4307,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "Blocked on user decision {}: {}",
                 target.id, pending.question
             );
+            // #3: the decision holds only the item that asked it.
+            if let Some(blocked) = item_id {
+                crate::pipeline_sched::set_hold(
+                    db,
+                    blocked,
+                    crate::pipeline_sched::DECISION,
+                    &summary,
+                    None,
+                )
+                .await?;
+            }
             if lane {
                 return Ok(After::Visit(StepVisit::Blocked(summary)));
             }
@@ -4926,10 +5071,111 @@ impl<E: PipelineEffects> PipelineManager<E> {
         Ok(None)
     }
 
+    /// #50: the first stage of `head`'s body when the item's detail or
+    /// acceptance changed since it started (`metadata.resumeAtSavedStage`
+    /// keeps the saved stage instead).
+    async fn scope_restart(&self, run: &Run<'_>, head: &str, item: &str) -> Result<Option<String>> {
+        let keep = get_pipeline(&self.db, &run.id)
+            .await?
+            .is_some_and(|p| p.metadata.get("resumeAtSavedStage") == Some(&Value::Bool(true)));
+        if keep || !crate::pipeline_sched::scope_changed(&self.db, &run.id, item).await? {
+            return Ok(None);
+        }
+        Ok(
+            select_edge(&run.graph, head, NodeOutcome::LoopNext, &HashMap::new())
+                .map(|e| e.to.clone()),
+        )
+    }
+
+    /// #50: a stage after the body's second and third (Testing, Code
+    /// Review), other than QA, that changed more than
+    /// `metadata.lateChangeThreshold` lines (default 200) sends the item
+    /// back through them once before QA. Returns the stage to go to.
+    #[allow(clippy::too_many_arguments)]
+    async fn late_replay(
+        &self,
+        run: &Run<'_>,
+        head: &str,
+        node: &NodeRow,
+        spec: &StageSpec,
+        item: &PlanItem,
+        cwd: Option<&str>,
+        before: Option<&str>,
+    ) -> Result<Option<String>> {
+        let body = run.body(head);
+        let Some(pos) = body.iter().position(|n| n.key == node.node_key) else {
+            return Ok(None);
+        };
+        if spec.is_qa() || pos < 3 || body.len() < 5 {
+            return Ok(None);
+        }
+        let Some(lines) = self.effects.changed_lines(&node.name, cwd, before).await else {
+            return Ok(None);
+        };
+        let meta = get_pipeline(&self.db, &run.id)
+            .await?
+            .map(|p| p.metadata)
+            .unwrap_or_default();
+        let threshold = meta
+            .get("lateChangeThreshold")
+            .and_then(Value::as_u64)
+            .unwrap_or(LATE_CHANGE_THRESHOLD);
+        if lines <= threshold || meta.pointer(&format!("/lateReplays/{}", item.id)).is_some() {
+            return Ok(None);
+        }
+        // Once per item, kept off `plan_items.lane` (that marks lane state).
+        sqlx::query(
+            "UPDATE pipelines SET metadata = jsonb_set(metadata, '{lateReplays}',
+                    COALESCE(metadata->'lateReplays', '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb))
+              WHERE id = $1::uuid",
+        )
+        .bind(&run.id)
+        .bind(&item.id)
+        .bind(json!({ "stage": node.name, "lines": lines, "at": now_iso() }).to_string())
+        .execute(&self.db)
+        .await?;
+        Ok(Some(body[1].key.clone()))
+    }
+
+    /// Whether the serial walker's active item waits on its own (a hold or
+    /// an open prerequisite) rather than the whole run.
+    async fn item_waits(&self, id: &str, item: Option<&PlanItem>) -> Result<bool> {
+        let Some(item) = item else {
+            return Ok(false);
+        };
+        let plan = crate::pipeline_sched::Plan::load(&self.db, id).await?;
+        Ok(plan.waits(&item.id, chrono::Utc::now()).is_some())
+    }
+
     /// `nextPlanItem`.
     async fn next_item(&self, id: &str, node: &NodeRow) -> Result<ForeachStep> {
-        let items = get_plan_items(&self.db, id).await?;
-        let Some(next) = items.into_iter().find(|i| i.status == "pending") else {
+        // #3 #7 #43 #46: a held item or one whose prerequisites are open
+        // waits; the next eligible item runs, awaited ones first.
+        let plan = crate::pipeline_sched::Plan::load(&self.db, id).await?;
+        let now = chrono::Utc::now();
+        let next = plan.pick(now).cloned();
+        if next.is_none() && plan.items.iter().any(|i| i.status == "pending") {
+            let (summary, wake) = plan.stalled(now);
+            let merge =
+                wake.map(|(until, item)| json!({ "resumeAfter": until, "deferredItemId": item }));
+            update_pipeline(
+                &self.db,
+                id,
+                PipelineUpdate {
+                    status: Some("paused"),
+                    summary: Some(&summary),
+                    merge,
+                    ..PipelineUpdate::default()
+                },
+            )
+            .await?;
+            return Ok(ForeachStep {
+                outcome: NodeOutcome::LoopDone,
+                item: None,
+                stopped: Some(summary),
+            });
+        }
+        let Some(next) = next else {
             update_node(
                 &self.db,
                 &node.id,
@@ -4947,6 +5193,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
             });
         };
         update_item(&self.db, &next.id, "running", None, None, false).await?;
+        crate::pipeline_sched::clear_hold(&self.db, &next.id).await?;
+        crate::pipeline_sched::record_scope(&self.db, id, &next.id).await?;
         Ok(ForeachStep {
             outcome: NodeOutcome::LoopNext,
             item: Some(PlanItem {
@@ -4977,11 +5225,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
         };
         // Saved lane state outlives a lowered limit (Node's `laneStateLeft`):
         // those items go on as lanes, even at 1, so they resume in their
-        // worktrees.
+        // worktrees. Serial bookkeeping (holds, the #50 scope) has no state.
         let left: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM plan_items WHERE pipeline_id = $1::uuid
-                AND status IN ('pending', 'running') AND lane IS NOT NULL
-                AND lane->>'state' IS DISTINCT FROM 'done')",
+                AND status IN ('pending', 'running') AND lane ? 'state'
+                AND lane->>'state' <> 'done')",
         )
         .bind(&run.id)
         .fetch_one(&self.db)
@@ -5076,6 +5324,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut blocked: HashMap<String, String> = HashMap::new();
         let mut evidence: HashMap<String, String> = HashMap::new();
         let mut reasons: HashMap<String, String> = HashMap::new();
+        // #40: when each waiting exclusive item started waiting, and the
+        // items its reservation held back at the last save.
+        let mut exclusive_since: HashMap<String, chrono::DateTime<chrono::Utc>> = HashMap::new();
+        let mut exclusive_shown: HashMap<String, Vec<String>> = HashMap::new();
+        // #45: the run-branch tip each requeued lane's merge was rechecked at.
+        let mut rechecked: HashMap<String, String> = HashMap::new();
         let mut out = Drained::default();
         let mut last_budget = Value::Null;
         let started = std::time::Instant::now();
@@ -5120,6 +5374,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 }
                 let items = get_plan_items(db, id).await?;
                 let lanes = Box::pin(load_item_lanes(db, id)).await?;
+                let plan = crate::pipeline_sched::Plan::load(db, id).await?;
+                let now = chrono::Utc::now();
                 let settled: HashSet<String> = items
                     .iter()
                     .filter(|i| matches!(i.status.as_str(), "done" | "skipped"))
@@ -5156,33 +5412,80 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let mut waiting: Vec<String> = Vec::new();
                 let mut budget_blocked = false;
                 let mut cap_reached = false;
-                // #40: the oldest ready exclusive item holds the next opening,
-                // so later parallel items cannot starve it.
-                let mut reserved_for: Option<&str> = None;
+                // #40: the oldest waiting exclusive item holds the next
+                // opening, across rounds, so no item (earlier or later)
+                // starts ahead of it once it waits.
+                exclusive_since.retain(|k, _| {
+                    plan.items.iter().any(|i| &i.id == k && i.status == "pending")
+                        && !blocked.contains_key(k)
+                        && plan.waits(k, now).is_none()
+                });
+                let mut reserved_for: Option<(&str, &str)> = exclusive_since
+                    .iter()
+                    .min_by_key(|(_, t)| **t)
+                    .and_then(|(k, _)| plan.items.iter().find(|i| &i.id == k))
+                    .map(|i| (i.id.as_str(), i.title.as_str()));
+                let mut held_back: Vec<String> = Vec::new();
                 // Agent slots are not checked here: each stage spawn takes its
                 // slot atomically and a refused one waits in its lane (R2).
-                for item in items
-                    .iter()
-                    .filter(|i| i.status == "pending" && !blocked.contains_key(&i.id))
+                // #43: what a parked lane waits on goes first, then parked
+                // lanes; neither waits for a reserved opening.
+                let priority = plan.priority();
+                // #45: an override (`parallel: auto`) also applies to a lane
+                // that is already running.
+                for (iid, spec) in &mut in_lane {
+                    if let Some(fresh) = lanes.get(iid.as_str()) {
+                        spec.clone_from(fresh);
+                    }
+                }
+                for item in plan
+                    .pending_in_order()
+                    .into_iter()
+                    .filter(|i| !blocked.contains_key(&i.id))
                 {
                     if halting {
                         break;
                     }
-                    let spec = lanes.get(&item.id).cloned().unwrap_or_default();
+                    let mut spec = lanes.get(&item.id).cloned().unwrap_or_default();
+                    // #46: named prerequisites count as dependencies.
+                    if let Some(d) = plan.deps.get(&item.id) {
+                        spec.depends_on.clone_from(d);
+                    }
+                    let first_class = plan.rank(item, &priority).0 < 2;
+                    // #45: a lane requeued to run alone after a conflict is
+                    // rechecked against the current tip; a clean merge clears it.
+                    let requeued = plan.lanes.get(&item.id).is_some_and(|l| l["serial"] == json!(true));
+                    let tip = lock(&ctx.green).clone();
+                    if requeued && !halting && rechecked.get(&item.id) != Some(&tip) {
+                        rechecked.insert(item.id.clone(), tip);
+                        let (git, iid) = (ctx.git.clone(), item.id.clone());
+                        if blocking(move || git.merges_cleanly(&iid)).await? == Some(true) {
+                            save_lane(db, &item.id, json!({ "serial": null, "holding": null, "mergeState": "none" })).await?;
+                            lane_event(db, id, "merge_recheck_clean", item, Some("its branch merges cleanly into the current run branch")).await?;
+                            spec.parallel = if sqlx::query_scalar::<_, String>("SELECT parallel FROM plan_items WHERE id = $1::uuid")
+                                .bind(&item.id).fetch_one(db).await? == "serial" { Parallel::Serial } else { Parallel::Auto };
+                        }
+                    }
                     let running_refs: Vec<(&str, &LaneSpec)> =
                         in_lane.iter().map(|(a, b)| (a.as_str(), b)).collect();
-                    let reason = if max_items.is_some_and(|m| ran + in_lane.len() >= m as usize) {
+                    let reason = if let Some(h) = plan.hold(&item.id, now) {
+                        // #3 #7: a held item waits alone; a deferral releases itself.
+                        Some(h)
+                    } else if max_items.is_some_and(|m| ran + in_lane.len() >= m as usize) {
                         cap_reached = true;
                         Some("the loop's item cap is reached".to_owned())
                     } else if let Some(r) = wait_reason(&spec, &running_refs, &settled) {
-                        if reserved_for.is_none()
-                            && spec.exclusive()
-                            && spec.depends_on.iter().all(|d| settled.contains(d))
-                        {
-                            reserved_for = Some(item.title.as_str());
+                        if spec.exclusive() && spec.depends_on.iter().all(|d| settled.contains(d)) {
+                            exclusive_since.entry(item.id.clone()).or_insert(now);
+                            if reserved_for.is_none() {
+                                reserved_for = Some((item.id.as_str(), item.title.as_str()));
+                            }
                         }
                         Some(r)
-                    } else if let Some(x) = reserved_for {
+                    } else if let Some((_, x)) =
+                        reserved_for.filter(|(rid, _)| !first_class && *rid != item.id)
+                    {
+                        held_back.push(item.title.clone());
                         Some(format!(
                             "waiting: the next opening is reserved for serial item \"{x}\""
                         ))
@@ -5196,6 +5499,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     } else {
                         None
                     };
+                    let reason = reason.map(|r| {
+                        if requeued && spec.parallel == Parallel::Serial && r.starts_with("waiting to run alone") {
+                            format!("{r}. {REQUEUE_REMEDY}")
+                        } else {
+                            r
+                        }
+                    });
                     if let Some(r) = reason {
                         if reasons.get(&item.id) != Some(&r) {
                             reasons.insert(item.id.clone(), r.clone());
@@ -5211,7 +5521,19 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         continue;
                     }
                     reasons.remove(&item.id);
+                    if let Some(since) = exclusive_since.remove(&item.id) {
+                        let waited = (now - since).num_seconds();
+                        let mut blocking = exclusive_shown.remove(&item.id).unwrap_or_default();
+                        for t in &held_back {
+                            if !blocking.contains(t) {
+                                blocking.push(t.clone());
+                            }
+                        }
+                        save_lane(db, &item.id, json!({ "exclusiveWait": { "since": since.to_rfc3339(),
+                            "waitedSeconds": waited, "blocking": blocking } })).await?;
+                    }
                     update_item(db, &item.id, "running", None, None, false).await?;
+                    crate::pipeline_sched::record_scope(db, id, &item.id).await?;
                     lane_event(db, id, "started", item, None).await?;
                     reserved += forecast;
                     in_lane.push((item.id.clone(), spec));
@@ -5223,6 +5545,18 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         saved,
                     ));
                 }
+                // #40: the status names how long the reserved item has waited
+                // (`since`) and which items its reservation holds back.
+                let exclusive_wait = match reserved_for.and_then(|(rid, t)| exclusive_since.get(rid).map(|s| (rid, t, s))) {
+                    Some((rid, title, since)) => {
+                        if !held_back.is_empty() && exclusive_shown.get(rid) != Some(&held_back) {
+                            save_lane(db, rid, json!({ "exclusiveWait": { "since": since.to_rfc3339(), "blocking": held_back } })).await?;
+                            exclusive_shown.insert(rid.to_owned(), held_back.clone());
+                        }
+                        json!({ "item": title, "itemId": rid, "since": since.to_rfc3339(), "blocking": held_back })
+                    }
+                    None => Value::Null,
+                };
                 let per_lane: Map<String, Value> = in_lane
                     .iter()
                     .map(|(iid, _)| (iid.clone(), json!(by_item(iid))))
@@ -5232,6 +5566,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     "pool": pool, "spent": spent, "reserved": reserved, "forecastPerItem": forecast,
                     "perLane": per_lane, "lanes": in_lane.len(), "maxParallelItems": limit,
                     "perHour": (spent - spent_at_start) * 3600 / i64::try_from(elapsed).unwrap_or(1),
+                    "exclusiveWait": exclusive_wait,
                 });
                 if budget != last_budget {
                     update_pipeline(
@@ -5281,6 +5616,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             waiting.join("; ")
                         )
                     };
+                    // #7: the earliest deferral wakes the run (`wakeDeferredPipelines`).
+                    if let (_, Some((until, item))) = plan.stalled(now) {
+                        update_pipeline(db, id, PipelineUpdate {
+                            merge: Some(json!({ "resumeAfter": until, "deferredItemId": item })),
+                            ..PipelineUpdate::default()
+                        })
+                        .await?;
+                    }
                     set_status(db, id, "paused", &summary).await?;
                     return Ok(Lanes::Stopped(summary));
                 }
@@ -5315,7 +5658,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 let merge_state = if why.starts_with("merge conflict:") { "conflict" } else { "gate_failed" };
                                 save_lane(db, &item.id, json!({ "state": "queued", "serial": true, "walk": null, "worktree": null,
                                     "requeues": requeues, "mergeState": merge_state, "evidence": why,
-                                    "queueReason": "requeued to run alone after a failed merge" })).await?;
+                                    "queueReason": "requeued to run alone after a failed merge",
+                                    // #45: which flag holds it, and how to clear it.
+                                    "holding": { "flag": "lane.serial", "remedy": REQUEUE_REMEDY } })).await?;
                                 lane_event(db, id, "requeued_serially", &item, Some(&format!("the touches declaration was wrong: {why}"))).await?;
                                 evidence.insert(item.id.clone(), why);
                             }
@@ -5329,10 +5674,23 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             LaneEnd::Blocked(why) => {
                                 // Worktree and lane checkpoint stay for the answer.
                                 update_item(db, &item.id, "pending", None, None, false).await?;
-                                save_lane(db, &item.id, json!({ "state": "blocked", "queueReason": null,
-                                    "block": { "kind": "paused", "reason": why, "at": now_iso() } })).await?;
+                                // An item hold (#3 #7) keeps its own record; a
+                                // deferral or a new dependency releases itself.
+                                let kind = lane_of(db, &item.id).await?["block"]["kind"].as_str().map(str::to_owned);
+                                // #43 #46: waiting on another item: released when it merges.
+                                let waiting = !crate::pipeline_sched::Plan::load(db, id).await?
+                                    .open_prerequisites(&item.id).is_empty();
+                                let own = waiting || matches!(kind.as_deref(), Some(crate::pipeline_sched::DECISION
+                                    | crate::pipeline_sched::DEFERRED | crate::pipeline_sched::QA_PARKED));
+                                let mut patch = json!({ "state": "blocked", "queueReason": null });
+                                if !own {
+                                    patch["block"] = json!({ "kind": "paused", "reason": why, "at": now_iso() });
+                                }
+                                save_lane(db, &item.id, patch).await?;
                                 lane_event(db, id, "blocked", &item, Some(&why)).await?;
-                                blocked.insert(item.id.clone(), format!("\"{}\" {why}", item.title));
+                                if !waiting && kind.as_deref() != Some(crate::pipeline_sched::DEFERRED) {
+                                    blocked.insert(item.id.clone(), format!("\"{}\" {why}", item.title));
+                                }
                             }
                             LaneEnd::Halted => {
                                 update_item(db, &item.id, "pending", None, None, false).await?;
@@ -5384,8 +5742,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
         lane_teardown(&self.db, &item.id, &wt, "lane").await;
         if !matches!(end, LaneEnd::Blocked(_) | LaneEnd::Halted) {
             let (git, iid) = (ctx.git.clone(), item.id.clone());
+            // #45: a requeued lane keeps its branch for the merge recheck.
+            let keep_branch = matches!(end, LaneEnd::Requeue(_));
             // ponytail: a failed removal is left to the next orphan sweep.
-            let _ = blocking(move || git.remove(&iid)).await;
+            let _ = blocking(move || {
+                if keep_branch {
+                    git.remove_worktree(&iid);
+                } else {
+                    git.remove(&iid);
+                }
+            })
+            .await;
         }
         LaneDone {
             item,
@@ -5423,6 +5790,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     lane_setup(db, &ctx.run.id, &ctx.git.repo, &item.id, &path).await?
             {
                 return Ok(LaneEnd::Blocked(why));
+            }
+            // #50: a scope rewritten while the lane was stopped restarts it
+            // at the first stage of the body.
+            if let Some(first) = self.scope_restart(ctx.run, ctx.head, &item.id).await? {
+                s.cursor = first;
+                s.attempt_id = None;
+                s.partial = None;
+                s.pending_feedback.clear();
             }
         } else {
             s.current_item_id = Some(item.id.clone());
@@ -5515,6 +5890,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
             if item_status(db, &item.id).await? == "skipped" {
                 return Ok(Some(LaneEnd::Skipped));
+            }
+            // #43 #46 #48: a dependency added while the lane runs ends the
+            // attempt at this boundary; the lane parks until it has merged.
+            if let Some(w) = crate::pipeline_sched::Plan::load(db, id)
+                .await?
+                .waits(&item.id, chrono::Utc::now())
+            {
+                return Ok(Some(LaneEnd::Blocked(w)));
             }
             let status = get_pipeline(db, id)
                 .await?
@@ -5647,6 +6030,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             "node '{cursor}' has no template stage"
                         ))));
                     };
+                    let before = self.effects.workspace_head(Some(cwd)).await;
                     // A refused spawn waits here, spending neither the lane's
                     // step budget nor a node visit; the stage reruns on the
                     // state it started from (R2).
@@ -5706,7 +6090,24 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             *unescalated = Some(short);
                             o
                         }
-                        StepVisit::Done(o) => o,
+                        StepVisit::Done(o) => {
+                            if let Some(to) = self
+                                .late_replay(
+                                    run,
+                                    ctx.head,
+                                    &node,
+                                    spec,
+                                    item,
+                                    Some(cwd),
+                                    before.as_deref(),
+                                )
+                                .await?
+                            {
+                                cursor = to;
+                                continue;
+                            }
+                            o
+                        }
                     }
                 }
                 NodeKind::Foreach => {
@@ -6123,6 +6524,13 @@ enum Lanes {
 
 /// How often the lane scheduler looks again while it waits (slots, budget,
 /// a changed limit).
+/// #50: lines a late stage may change before Testing and Code Review run
+/// again on them.
+const LATE_CHANGE_THRESHOLD: u64 = 200;
+
+/// #45: how a lane requeued to run alone after a failed merge is cleared.
+const REQUEUE_REMEDY: &str = "Runs alone because a failed merge requeued it (plan_items.lane.serial). Set parallel: \"auto\" on the item to clear it now; it also clears by itself once its branch merges cleanly into the current run branch.";
+
 const LANE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The run's lane count: `pipelines.max_parallel_items` (set at creation

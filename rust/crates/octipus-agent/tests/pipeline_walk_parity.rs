@@ -2197,26 +2197,9 @@ async fn reconcile_then_resume_reruns_only_the_interrupted_node() {
         .unwrap_err();
     assert!(error.to_string().contains("has no checkpoint"));
     assert_eq!(persisted(&pool, id).await, stopped);
-    sqlx::query("UPDATE pipelines SET metadata = metadata || '{\"resumeAfter\":\"2100-01-01T00:00:00Z\"}'::jsonb WHERE id = $1::uuid")
-        .bind(id).execute(&pool).await.unwrap();
-    let error = manager
-        .resume(&cfg, id, &specs, None, true)
-        .await
-        .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("Pipeline deferred until 2100-01-01")
-    );
-    // Only the deferral the test wrote differs.
-    let mut deferred = stopped.clone();
-    deferred["stops"]["resumeAfter"] = json!("2100-01-01T00:00:00Z");
-    assert_eq!(persisted(&pool, id).await, deferred);
-    sqlx::query("UPDATE pipelines SET metadata = metadata - 'resumeAfter' WHERE id = $1::uuid")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    // Known issue #7 (accepted deviation): a future `resumeAfter` no longer
+    // refuses a resume; the resume is the user's override
+    // (`pipeline_lanes.rs::a_deferred_item_lets_others_run_and_resume_releases_it_issue7`).
     let (saved_seq, saved_state): (i64, String) = sqlx::query_as("SELECT seq, state::text FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid ORDER BY seq DESC LIMIT 1")
         .bind(id).fetch_one(&pool).await.unwrap();
     sqlx::query("UPDATE pipeline_checkpoints SET state = jsonb_set(state, '{cursor}', '\"\"') WHERE seq = $1")
