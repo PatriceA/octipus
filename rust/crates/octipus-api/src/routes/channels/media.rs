@@ -133,7 +133,7 @@ fn is_image(a: &Attachment) -> bool {
 }
 
 /// `isAudioAttachment`.
-fn is_audio(a: &Attachment) -> bool {
+pub(crate) fn is_audio(a: &Attachment) -> bool {
     a.kind == "audio" || a.mime_type.starts_with("audio/")
 }
 
@@ -824,6 +824,100 @@ async fn describe_images(ctx: &Ctx<'_>, images: &[&Attachment]) -> Option<String
         }
     }
     (!seen.is_empty()).then(|| seen.join("\n\n"))
+}
+
+/// `MAX_VOICE_REPLY_CHARS`: a spoken reply is read to here, the text carries the rest.
+const MAX_VOICE_REPLY_CHARS: usize = 2000;
+
+/// The reply's attachments plus, for a turn that came in as a voice note,
+/// the reply spoken (`synthesizeVoiceReply`) unless the turn already spoke;
+/// Teams has no voice notes and no audio attachment.
+pub(crate) async fn with_spoken_reply(
+    ctx: &Ctx<'_>,
+    voice_in: bool,
+    mut media: Vec<Attachment>,
+    reply: &str,
+) -> Vec<Attachment> {
+    if voice_in && !media.iter().any(|a| a.voice) && ctx.channel.kind() != "teams" {
+        media.extend(synthesize_reply(ctx, reply).await);
+    }
+    media
+}
+
+/// `synthesizeVoiceReply`: best-effort through the Speech lane, gated on
+/// `speak`; a failure leaves the text reply on its own.
+async fn synthesize_reply(ctx: &Ctx<'_>, text: &str) -> Option<Attachment> {
+    use crate::routes::voice::engines::{SpeakReq, SpeechReq};
+    use crate::routes::voice::media::SentenceChunker;
+    use crate::routes::voice::speech::Speech;
+    let db = ctx.state.db().ok()?;
+    if !crate::routes::modules::capability_on(ctx.state, db, "speak").await {
+        return None;
+    }
+    // Said the way every other surface says it, cut at a sentence.
+    let mut chunker = SentenceChunker::default();
+    let mut sentences = chunker.push(text);
+    sentences.extend(chunker.flush());
+    let mut said = String::new();
+    for sentence in sentences {
+        if !said.is_empty()
+            && said.chars().count() + sentence.chars().count() + 1 > MAX_VOICE_REPLY_CHARS
+        {
+            break;
+        }
+        if !said.is_empty() {
+            said.push(' ');
+        }
+        said.push_str(&sentence);
+    }
+    if said.is_empty() {
+        said = crate::routes::voice::speech_text::for_speech(text);
+    }
+    let said: String = said.chars().take(MAX_VOICE_REPLY_CHARS).collect();
+    if said.is_empty() {
+        return None;
+    }
+    let sp = Speech::new(ctx.state).ok()?;
+    let allow_hosted = sp
+        .registry
+        .may_use_install_models(Some(ctx.user))
+        .await
+        .unwrap_or(false);
+    let req = SpeechReq {
+        user: Some(ctx.user),
+        session: Some(ctx.session),
+        overriding: None,
+        allow_hosted,
+    };
+    let speak = SpeakReq {
+        format: Some("mp3"),
+        ..SpeakReq::default()
+    };
+    match sp.synthesize_with_lane(&said, &req, &speak).await {
+        Ok(Ok(spoken)) => {
+            let ext = if spoken.format == "opus" {
+                "ogg"
+            } else {
+                spoken.format.as_str()
+            };
+            Some(Attachment {
+                kind: "audio",
+                url: None,
+                filename: Some(format!("reply.{ext}")),
+                data: Some(spoken.audio),
+                mime_type: spoken.content_type,
+                voice: true,
+            })
+        }
+        Ok(Err(err)) => {
+            tracing::error!(?err, "Voice-out synthesis failed");
+            None
+        }
+        Err(err) => {
+            tracing::error!(%err, "Voice-out synthesis failed");
+            None
+        }
+    }
 }
 
 /// `transcribeChannelAudio`: each voice note through the transcription

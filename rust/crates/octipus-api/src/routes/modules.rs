@@ -272,6 +272,11 @@ async fn resolve(state: &AppState, db: &PgPool, cap: &str) -> Result<(), Option<
     }
 }
 
+/// `isCapabilityOn(cap)`, computed now.
+pub(crate) async fn capability_on(state: &AppState, db: &PgPool, cap: &str) -> bool {
+    resolve(state, db, cap).await.is_ok()
+}
+
 /// `capabilityViews()`, computed now (Node reads its last snapshot, which a
 /// model or voice change refreshes).
 pub(crate) async fn capability_views(state: &AppState, db: &PgPool) -> Vec<Value> {

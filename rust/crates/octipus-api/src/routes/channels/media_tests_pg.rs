@@ -35,6 +35,8 @@ struct Seen {
     chat: Vec<Value>,
     /// Transcription requests.
     heard: usize,
+    /// Speech synthesis requests.
+    spoken: Vec<Value>,
 }
 
 type Shared = Arc<Mutex<Seen>>;
@@ -86,6 +88,18 @@ async fn fake() -> (String, Shared, tokio::task::JoinHandle<()>) {
                         "Turn done"
                     };
                     completion(&body, content)
+                },
+            ),
+        )
+        .route(
+            "/v1/audio/speech",
+            post(
+                |State(seen): State<Shared>, axum::Json(body): axum::Json<Value>| async move {
+                    seen.lock().unwrap().spoken.push(body);
+                    (
+                        [("content-type", "audio/mpeg")],
+                        b"ID3-spoken-reply".to_vec(),
+                    )
                 },
             ),
         )
@@ -297,6 +311,68 @@ async fn voice_notes_pass_the_module_and_hear_gates_and_become_the_turn_text() {
         kept.iter().any(|p| p.ends_with("voice-note.ogg")),
         "{kept:?}"
     );
+    server.abort();
+    drop(pg);
+}
+
+/// Review KI-C #6 (KI #68): a voice note's reply is spoken through the
+/// Speech lane and goes out as a voice note with the text; a typed message
+/// gets text only.
+#[tokio::test]
+async fn voice_notes_get_a_spoken_reply_issue68() {
+    let (pg, _, db) = common::start_pg().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (base, seen, server) = fake().await;
+    seed(&db, &base, dir.path()).await;
+    setting(&db, "modules.enabled", r#"["voice"]"#, "json").await;
+    bind_transcription(&db, &base).await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, topics, topic_roles, metadata, is_enabled)
+         VALUES ('media tts', 'custom-openai', 'media-tts', $1, ARRAY['speech'],
+                 '{\"speech\":\"primary\"}'::jsonb, '{\"speech\":{\"direction\":\"tts\",\"formats\":[\"mp3\"]}}'::jsonb, true)",
+    )
+    .bind(format!("{base}/v1"))
+    .execute(&db)
+    .await
+    .unwrap();
+    let (_state, tg) = app(&db, &base);
+    let sends = |seen: &Shared| {
+        seen.lock()
+            .unwrap()
+            .bot
+            .iter()
+            .map(|(m, _)| m.clone())
+            .filter(|m| m.starts_with("send"))
+            .collect::<Vec<_>>()
+    };
+
+    Arc::clone(&tg)
+        .handle(direct(
+            5,
+            &json!({ "voice": { "file_id": "note.oga", "mime_type": "audio/ogg" } }),
+        ))
+        .await;
+    wait_for(&seen, 42, "Turn done").await;
+    let mut methods = Vec::new();
+    for _ in 0..100 {
+        methods = sends(&seen);
+        if methods.iter().any(|m| m == "sendAudio" || m == "sendVoice") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        methods.iter().any(|m| m == "sendAudio" || m == "sendVoice"),
+        "{methods:?}"
+    );
+    let spoken = seen.lock().unwrap().spoken.clone();
+    assert_eq!(spoken.len(), 1, "{spoken:?}");
+    assert_eq!(spoken[0]["input"], json!("Turn done"));
+
+    // A typed message: no speech.
+    tg.handle(direct(6, &json!({ "text": "hello" }))).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen.lock().unwrap().spoken.len(), 1);
     server.abort();
     drop(pg);
 }

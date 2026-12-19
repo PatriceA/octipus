@@ -954,6 +954,10 @@ async fn public_reply(
                 return Ok(None);
             }
             let media = super::media::turn_media(turn.run_id.as_deref()).await;
+            // A voice note gets a spoken reply here too.
+            let voice_in = d.message.attachments.iter().any(super::media::is_audio);
+            let media =
+                super::media::with_spoken_reply(&ctx, voice_in, media, &turn.response).await;
             Ok(Some((without_mentions(&reply), media)))
         }
     }

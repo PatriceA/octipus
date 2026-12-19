@@ -45,6 +45,44 @@ struct Posted {
 
 static POSTED: LazyLock<Mutex<HashMap<String, Vec<Posted>>>> = LazyLock::new(Mutex::default);
 
+/// `attended`: the sessions whose chat a user is talking in right now, with
+/// how many messages hold each.
+static ATTENDED: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
+
+/// Held by the dispatcher while it handles a message for a session
+/// (`attendChat`): an approval raised meanwhile is posted in that chat even
+/// when it is shared, without its details. Dropping it releases the hold.
+pub(crate) struct Attending(String);
+
+/// `attendChat(sessionId)`.
+pub(crate) fn attend_chat(session: &str) -> Attending {
+    *ATTENDED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(session.to_owned())
+        .or_insert(0) += 1;
+    Attending(session.to_owned())
+}
+
+impl Drop for Attending {
+    fn drop(&mut self) {
+        let mut held = ATTENDED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = held.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                held.remove(&self.0);
+            }
+        }
+    }
+}
+
+fn attended(session: &str) -> bool {
+    ATTENDED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(session)
+}
+
 fn chat_key(user: &str, kind: &str, chat: &str, thread: Option<&str>) -> String {
     [user, kind, chat, thread.unwrap_or_default()].join("\0")
 }
@@ -220,10 +258,23 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
     match delivery::allowed(db, user, &kind, &chat).await.map_err(e)? {
         Ok(_) if is_live().await => post_details(db, user, &kind, &chat, data, gate).await?,
         Ok(_) => {} // answered in the web app meanwhile
-        // ponytail: Node also posts a prompt without details in a shared
-        // chat the user is talking in right now (`attendChat`); no Rust
-        // dispatcher marks attended chats yet, so such an approval is
-        // answered in the web app.
+        // A shared chat the user is talking in right now: everyone there
+        // reads it, so the prompt goes without its details.
+        Err(_) if attended(session) => {
+            if post_without_details(db, user, &kind, &chat, None).await? && is_live().await {
+                let entry = Posted {
+                    request_id: request.to_owned(),
+                    channel_type: kind.clone(),
+                    channel_id: chat.clone(),
+                    thread: None,
+                    shared: true,
+                    options: None,
+                    gate,
+                    closed_at: None,
+                };
+                record(user, entry, &live(db).await.map_err(e)?);
+            }
+        }
         Err((reason, _)) => {
             tracing::info!(
                 session,

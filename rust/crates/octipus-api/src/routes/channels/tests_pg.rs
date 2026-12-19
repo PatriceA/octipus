@@ -1092,6 +1092,91 @@ async fn browser_posts_in_a_bound_room_are_relayed_through_the_adapter() {
     drop(pg);
 }
 
+/// Review KI-C #6 (KI #68): an approval raised in a shared chat that is not
+/// the user's own reaches it only while the user is talking there
+/// (`attendChat`), and then without its details.
+#[tokio::test]
+async fn approvals_reach_an_attended_shared_chat_without_details_issue68() {
+    use crate::approvals::Ask;
+    use tokio_util::sync::CancellationToken;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "-100")
+        .await
+        .unwrap();
+    let ask = |question: &'static str| {
+        let state = Arc::clone(&rig.state);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68b",
+                summary: "Read the private mailbox",
+                question,
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_secs(5),
+                    CancellationToken::new(),
+                )
+                .await
+        })
+    };
+    let shared = |sent: &Calls| {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == -100)
+            .map(|(_, b)| b["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // Nobody is talking there: the approval waits in the web app.
+    let unattended = ask("Open the inbox?");
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert!(shared(&rig.sent).is_empty(), "{:?}", shared(&rig.sent));
+    unattended.abort();
+
+    // The user is in that chat now: a prompt without the details.
+    let attending = super::approvals::attend_chat(&session);
+    let attended = ask("Forward the mail?");
+    let mut posted = Vec::new();
+    for _ in 0..100 {
+        posted = shared(&rig.sent);
+        if !posted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    assert!(
+        posted[0].contains("a step needs your approval"),
+        "{posted:?}"
+    );
+    assert!(
+        !posted[0].contains("Read the private mailbox") && !posted[0].contains("Forward the mail?"),
+        "{posted:?}"
+    );
+    attended.abort();
+    drop(attending);
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
 /// KI #68 interaction and delivery callbacks: an approval raised in a
 /// linked chat's session is posted there and a typed reply answers it; a
 /// queued `approval` delivery is dropped once nobody waits for it

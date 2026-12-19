@@ -319,7 +319,11 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
         };
         let db = state.db().map_err(|e| e.to_string())?;
         let session = resolve_session(db, &msg.user, kind, &msg.chat).await?;
+        // The user is in this chat now: approvals the turn raises are posted here.
+        let _attending = super::approvals::attend_chat(&session);
         channel.typing(&msg.chat).await;
+        // A voice note gets a spoken reply.
+        let voice_in = msg.attachments.iter().any(super::media::is_audio);
         let ctx = super::media::Ctx {
             state: &state,
             channel: &channel,
@@ -349,12 +353,21 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
             .await;
         Ok(match turn {
             Ok(r) if r.response.is_empty() => None,
-            Ok(r) => Some(Outbound {
-                content: for_channel(&r.response),
-                thread_id: None,
-                reply_to: reply_to.clone(),
-                attachments: super::media::turn_media(r.run_id.as_deref()).await,
-            }),
+            Ok(r) => {
+                let media = super::media::turn_media(r.run_id.as_deref()).await;
+                Some(Outbound {
+                    content: for_channel(&r.response),
+                    thread_id: None,
+                    reply_to: reply_to.clone(),
+                    attachments: super::media::with_spoken_reply(
+                        &ctx,
+                        voice_in,
+                        media,
+                        &r.response,
+                    )
+                    .await,
+                })
+            }
             Err(_) => Some(Outbound {
                 content:
                     "Not run: /stop dropped this message while it waited for the previous one."
