@@ -277,3 +277,99 @@ async fn expired_cli_login_pauses_with_auth_required_and_resumes_the_attempt_iss
         assert!(again[1].excluded_providers.is_empty(), "same provider");
     }
 }
+
+/// Known issue #36, serial and lane paths. A primary that fails with
+/// `EAI_AGAIN` three times and then answers completes on the primary: no
+/// provider is excluded (no failover), the lane is never blocked and the
+/// first error is kept. Past the retry window the stage waits as
+/// `waiting_for_network` and resumes on its own once the probe passes.
+#[tokio::test]
+async fn dns_outage_retries_the_primary_then_waits_for_the_network_issue36() {
+    const DNS: &str = "getaddrinfo EAI_AGAIN api.anthropic.com";
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let meta = json!({ "maxParallelItems": parallel, "networkBackoffMs": 5 });
+        let script: Script = Box::new(|run, n| {
+            (key_of(run) == "Implement:A" && n <= 3).then(|| {
+                failed(
+                    octipus_agent::pipeline_walk::classify_failure(DNS, "claude"),
+                    DNS,
+                )
+            })
+        });
+        let (m, id, _dir) = rwalk(
+            &pool,
+            items,
+            meta,
+            &["Implement", "QA"],
+            Arc::default(),
+            script,
+        )
+        .await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let a = m.effects().calls_of("Implement:A");
+        assert_eq!(a.len(), 4);
+        assert!(a.iter().all(|r| r.excluded_providers.is_empty()));
+        assert!(
+            !o.history.iter().any(|h| h == "blocked:A"),
+            "{:?}",
+            o.history
+        );
+        assert_eq!(primary_error(&o), DNS, "parallel {parallel}");
+
+        // The outage outlasts the window.
+        let (_pg2, pool) = migrated().await;
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let meta = json!({ "maxParallelItems": parallel, "networkBackoffMs": 5,
+            "networkRetryWindowMs": 30, "networkProbeMs": 10 });
+        let online = Arc::new(AtomicBool::new(false));
+        let up = Arc::clone(&online);
+        let script: Script = Box::new(move |run, _| {
+            (key_of(run) == "Implement:A" && !up.load(Ordering::SeqCst))
+                .then(|| failed(FailureKind::Network, DNS))
+        });
+        let seen = Arc::new(Mutex::new(None::<(Value, Option<String>)>));
+        let watcher = {
+            let (pool, online, seen) = (pool.clone(), Arc::clone(&online), Arc::clone(&seen));
+            tokio::spawn(async move {
+                for _ in 0..2000 {
+                    let row: Option<(String, Option<String>)> = sqlx::query_as(
+                        "SELECT p.metadata->'waitingForNetwork' #>> '{}', i.lane->>'state'
+                           FROM pipelines p JOIN plan_items i ON i.pipeline_id = p.id AND i.title = 'A'
+                          WHERE p.metadata ? 'waitingForNetwork'",
+                    )
+                    .fetch_optional(&pool)
+                    .await
+                    .unwrap();
+                    if let Some((w, state)) = row {
+                        *seen.lock().unwrap() = Some((serde_json::from_str(&w).unwrap(), state));
+                        online.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+        };
+        let (_m, id, _dir) = rwalk(&pool, items, meta, &["Implement", "QA"], online, script).await;
+        watcher.await.unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let (waiting, state) = seen
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("never waited for the network");
+        assert_eq!(waiting["error"], DNS);
+        if parallel == 2 {
+            assert_eq!(state.as_deref(), Some("waiting_for_network"));
+        }
+        assert!(o.meta.get("waitingForNetwork").is_none());
+        assert!(
+            !o.history
+                .iter()
+                .any(|h| h == "blocked:A" || h == "failed:A")
+        );
+    }
+}
