@@ -1515,6 +1515,75 @@ async fn swarm_child_follows_session_protection_and_runs_role_tools() {
     drop(pg);
 }
 
+/// Review KI-C #1 (KI #67): a root turn of a level-2 session on a remote
+/// model sends personal data as placeholders (instrumented.ts `prepare`) and
+/// stores the reply with the real values back; at level 3 the remote call is
+/// refused at provider dispatch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn root_turn_pseudonymizes_at_provider_dispatch_issue67() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "PSEUDO-RUN", "content": "Done for [PERSON_1] at [EMAIL_1]."}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    setting(
+        &pool,
+        "modules.enabled",
+        &json!(["protection"]).to_string(),
+        "json",
+    )
+    .await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 2 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "PSEUDO-RUN Anna Schmidt schreibt an anna@example.org").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(!chats.is_empty(), "{body}");
+    for c in &chats {
+        let sent = c["messages"].to_string();
+        assert!(!sent.contains("Anna Schmidt"), "{sent}");
+        assert!(!sent.contains("anna@example.org"), "{sent}");
+    }
+    assert!(
+        chats[0]["messages"].to_string().contains("[PERSON_1]"),
+        "{}",
+        chats[0]["messages"]
+    );
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE session_id = $1::uuid AND role = 'assistant'",
+    )
+    .bind(CHAT)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        stored
+            .iter()
+            .any(|m| m.contains("Done for Anna Schmidt at anna@example.org.")),
+        "{stored:?} / {body}"
+    );
+
+    // Level 3 without `remoteAtLevel3`: no local row, so nothing leaves.
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let before = fake.chats.lock().unwrap().len();
+    let _ = chat(&app, "PSEUDO-RUN again").await;
+    assert_eq!(fake.chats.lock().unwrap().len(), before);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Review 553448b9 #2: a child that outlives its wall cap is stopped by the
 /// timeout: its agent leaves `running` and its attempt is recorded failed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

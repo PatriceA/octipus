@@ -67,6 +67,7 @@ impl SessionLevels {
             return;
         }
         let next = effective(level);
+        note_raised(session_id, next);
         {
             let mut guard = self
                 .levels
@@ -124,6 +125,34 @@ impl SessionLevels {
         writes.retain(|w| !w.is_finished());
         writes.push(write);
     }
+}
+
+/// The highest level each session was raised to in this process, over every
+/// [`SessionLevels`] (Node's one process-wide map): provider dispatch reads it
+/// before the write-through has landed.
+// ponytail: cleared when full; the stored level (written through) still holds.
+static RAISED: std::sync::LazyLock<Mutex<HashMap<String, i64>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn note_raised(session_id: &str, level: i64) {
+    let mut raised = RAISED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if raised.len() >= MAX_SESSIONS && !raised.contains_key(session_id) {
+        raised.clear();
+    }
+    let known = raised.entry(session_id.to_owned()).or_insert(level);
+    *known = (*known).max(level);
+}
+
+/// `sessionProtectionLevel`: the level this process raised `session_id` to.
+#[must_use]
+pub fn raised_level(session_id: &str) -> Option<i64> {
+    RAISED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(session_id)
+        .copied()
 }
 
 /// `effectiveProtectionLevel`: 1–4, anything else is unclear (4).

@@ -307,6 +307,9 @@ async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, St
 pub(crate) struct KeyedProvider {
     state: Weak<AppState>,
     row: ModelConfigRow,
+    /// The turn's session (Node's ambient `usageContext.sessionId`), for
+    /// requests that carry none: its level decides the egress.
+    session: Option<String>,
 }
 
 impl KeyedProvider {
@@ -314,7 +317,14 @@ impl KeyedProvider {
         Self {
             state: Arc::downgrade(state),
             row,
+            session: None,
         }
+    }
+
+    /// The provider for the calls of `session`.
+    pub(crate) fn in_session(mut self, session: impl Into<String>) -> Self {
+        self.session = Some(session.into());
+        self
     }
 }
 
@@ -326,9 +336,101 @@ impl ChatModel for KeyedProvider {
             .state
             .upgrade()
             .ok_or_else(|| fatal("front shut down".into()))?;
+        let session = req.session_id.as_deref().or(self.session.as_deref());
+        // Refused before any provider is built (instrumented.ts `prepare`).
+        let pseudonyms = egress(&state, &self.row, session).await.map_err(fatal)?;
         let client = provider(&state, &self.row).await.map_err(fatal)?;
-        client.complete(req).await
+        let Some(p) = pseudonyms else {
+            return client.complete(req).await;
+        };
+        let out = pseudonymize_request(req, &mut lock_pseudonyms(&p));
+        let done = client.complete(&out).await?;
+        Ok(restore_completion(done, &lock_pseudonyms(&p)))
     }
+}
+
+type SharedPseudonyms = Arc<Mutex<octipus_tools::pseudonymize::Pseudonyms>>;
+
+fn lock_pseudonyms(
+    p: &SharedPseudonyms,
+) -> std::sync::MutexGuard<'_, octipus_tools::pseudonymize::Pseudonyms> {
+    p.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `assertMayLeave` + `pseudonymsFor` (core/protection/routing.ts) at
+/// provider dispatch: with the protection module on, a remote row is refused
+/// at the local-only level (3, or 4 with `protection.remoteAtLevel3`) and
+/// gets the session's pseudonym mapping at level 2 and up. `None`: the call
+/// goes out as it is.
+///
+/// # Errors
+/// The protection refusal.
+async fn egress(
+    state: &AppState,
+    row: &ModelConfigRow,
+    session: Option<&str>,
+) -> Result<Option<SharedPseudonyms>, String> {
+    if crate::routes::voice::speech::runs_locally(row) {
+        return Ok(None);
+    }
+    let Some(native) = state.native.as_ref() else {
+        return Ok(None);
+    };
+    let Some(settings) = native.settings().current().await else {
+        return Ok(None);
+    };
+    if !crate::routes::tool_registry::modules_on(&settings.modules_enabled).contains("protection") {
+        return Ok(None);
+    }
+    // `carriedLevel`: the stored level, or one this process raised and has
+    // not written through yet.
+    let stored = i64::from(crate::routes::plugin_host::session_level_of(&native.db, session).await);
+    let level = session
+        .and_then(octipus_tools::session_level::raised_level)
+        .map_or(stored, |raised| raised.max(stored));
+    let remote_at_3 = settings.service.get("protection.remoteAtLevel3") == Some(&Value::Bool(true));
+    if level >= if remote_at_3 { 4 } else { 3 } {
+        return Err(crate::install_host::refusal(
+            level,
+            &format!("{} is not a local model", row.model_id),
+        ));
+    }
+    Ok((level >= 2).then(|| octipus_tools::pseudonymize::pseudonyms_of(session)))
+}
+
+/// `pseudonymizeMessages`: content, tool-call arguments and reasoning as
+/// placeholders; the raw provider payload is left out (it would carry the
+/// real values verbatim).
+fn pseudonymize_request(req: &Request, p: &mut octipus_tools::pseudonymize::Pseudonyms) -> Request {
+    let mut out = req.clone();
+    for m in &mut out.messages {
+        m.content = p.pseudonymize(&m.content);
+        for call in &mut m.tool_calls {
+            call.arguments = p.pseudonymize_deep(&call.arguments);
+        }
+        m.reasoning_content = m.reasoning_content.as_deref().map(|r| p.pseudonymize(r));
+        m.provider_raw = None;
+    }
+    out
+}
+
+/// `restoreResult`: the reply with the real values back.
+fn restore_completion(
+    mut done: Completion,
+    p: &octipus_tools::pseudonymize::Pseudonyms,
+) -> Completion {
+    done.content = p.restore(&done.content);
+    for call in &mut done.tool_calls {
+        call.arguments = p.restore_deep(&call.arguments);
+    }
+    done.reasoning_content = done.reasoning_content.as_deref().map(|r| p.restore(r));
+    done.provider_raw = done
+        .provider_raw
+        .map(|raw| match p.restore_deep(&Value::Object(raw)) {
+            Value::Object(m) => m,
+            _ => serde_json::Map::new(),
+        });
+    done
 }
 
 /// `prepareAttachmentProtection` (src/core/protection/attachments.ts):
@@ -578,7 +680,7 @@ async fn root_setup(
     }
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
-    let client = KeyedProvider::new(&state, row.clone());
+    let client = KeyedProvider::new(&state, row.clone()).in_session(session_id.clone());
     let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
@@ -1152,7 +1254,8 @@ impl AgentHost {
     pub(crate) async fn spawn_worker(&self, spec: WorkerSpec) -> Result<Arc<AgentHandle>, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
         let s = AgentSettings::read(&state).await;
-        let client = KeyedProvider::new(&state, spec.row.clone());
+        let client =
+            KeyedProvider::new(&state, spec.row.clone()).in_session(spec.session_id.clone());
         let caps = capabilities(&state, &self.db).await;
         let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
         let mut specs: Vec<_> = worker_global_tools(&caps)

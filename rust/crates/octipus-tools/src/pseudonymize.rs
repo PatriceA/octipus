@@ -464,6 +464,37 @@ impl Pseudonyms {
             .into_owned()
     }
 
+    /// `pseudonymizeDeep`: every string in `value` pseudonymized.
+    pub fn pseudonymize_deep(&mut self, value: &serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(s) => Value::String(self.pseudonymize(s)),
+            Value::Array(a) => Value::Array(a.iter().map(|v| self.pseudonymize_deep(v)).collect()),
+            Value::Object(o) => Value::Object(
+                o.iter()
+                    .map(|(k, v)| (k.clone(), self.pseudonymize_deep(v)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// `restoreDeep`: every string in `value` restored.
+    #[must_use]
+    pub fn restore_deep(&self, value: &serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(s) => Value::String(self.restore(s)),
+            Value::Array(a) => Value::Array(a.iter().map(|v| self.restore_deep(v)).collect()),
+            Value::Object(o) => Value::Object(
+                o.iter()
+                    .map(|(k, v)| (k.clone(), self.restore_deep(v)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
     /// `restore`: placeholders translated back; unknown ones stay.
     #[must_use]
     pub fn restore(&self, text: &str) -> String {
@@ -521,6 +552,15 @@ mod tests {
             .into_iter()
             .map(|s| (s.kind, s.value))
             .collect()
+    }
+
+    #[test]
+    fn deep_round_trip() {
+        let mut p = Pseudonyms::default();
+        let args = serde_json::json!({"to": ["anna@example.org"], "n": 2});
+        let out = p.pseudonymize_deep(&args);
+        assert_eq!(out, serde_json::json!({"to": ["[EMAIL_1]"], "n": 2}));
+        assert_eq!(p.restore_deep(&out), args);
     }
 
     #[test]

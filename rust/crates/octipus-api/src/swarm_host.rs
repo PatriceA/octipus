@@ -1066,7 +1066,8 @@ impl ChildRun<'_> {
         )
         .await;
         let mut agent = Agent::new(
-            KeyedProvider::new(self.state, self.row.clone()),
+            KeyedProvider::new(self.state, self.row.clone())
+                .in_session(self.caller.session_id.clone()),
             config,
             self.system.to_owned(),
             tools,
