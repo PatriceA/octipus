@@ -1047,6 +1047,7 @@ impl AgentHost {
         let store: Arc<dyn ChatStore> = Arc::new(PgChatStore(db.clone()));
         let weak = Arc::downgrade(state);
         let weak_root = Arc::downgrade(state);
+        let plugin_front = Arc::downgrade(state);
         let pool = db.clone();
         let factory = ComposingFactory::new_async(move |plan| {
             let (state, db) = (weak.upgrade(), pool.clone());
@@ -1073,7 +1074,7 @@ impl AgentHost {
                 .await
             })
         })
-        .with_additional_tools(|plan| {
+        .with_additional_tools(move |plan| {
             let remote = plan
                 .session
                 .context
@@ -1082,11 +1083,16 @@ impl AgentHost {
             let user = plan.user_id.to_owned();
             let session = plan.session.id.clone();
             let workspace = plan.session.workspace_id.clone();
+            let front = plugin_front.clone();
             Box::pin(async move {
                 if remote {
                     crate::federation::remote_spaces::agent::specs()
                 } else {
-                    crate::turn_tools::mcp_specs(user, session, workspace).await
+                    let mut specs = crate::turn_tools::mcp_specs(user, session, workspace).await;
+                    if let Some(state) = front.upgrade() {
+                        specs.extend(crate::turn_tools::plugin_specs(&state).await);
+                    }
+                    specs
                 }
             })
         });
@@ -1205,6 +1211,7 @@ impl AgentHost {
             )
             .await,
         );
+        specs.extend(crate::turn_tools::plugin_specs(&state).await);
         let tools = executed_tools(&specs, executor.as_ref());
         let usage = UsageContext {
             user_id: spec.user_id,

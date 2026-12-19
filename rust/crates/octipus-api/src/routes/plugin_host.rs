@@ -62,11 +62,10 @@ const EXTERNAL_SCOPES: [&str; 1] = ["mail:send"];
 
 /// What started a call (`HostCallKind`): only calls a user started carry a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// ponytail: `Agent`/`Command` come from the agent runtime's plugin tool calls
-// and command contributions, not wired here yet (owner N1 67921d0e).
-#[allow(dead_code)]
 pub(crate) enum HostCallKind {
+    /// A tool call of the user's own agent in their session ([`crate::turn_tools`]).
     Agent,
+    /// A plugin slash command the user typed ([`crate::plugin_runtime`]).
     Command,
     Page,
     Dashboard,

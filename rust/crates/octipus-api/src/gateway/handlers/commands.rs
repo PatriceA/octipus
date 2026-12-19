@@ -6,8 +6,9 @@
 //! Commands whose runtime is not in Rust yet are recorded deviations
 //! (docs/handoffs/f70ad975.md): `/mcp` and `/reload-extensions` answer as
 //! Node does with no MCP server and no extension loaded; `/compact` runs
-//! the Rust session compaction (2f5227f8). Commands contributed by plugin
-//! packages or extensions are not registered.
+//! the Rust session compaction (2f5227f8). Commands of plugin packages run
+//! their tool as the user who typed them ([`crate::plugin_runtime`]);
+//! extension commands are not registered.
 
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
@@ -139,6 +140,11 @@ static COMMANDS: &[Def] = &[
 ];
 
 /// `CommandRegistry.get` on the name or alias.
+/// A name a built-in command or its alias holds (`commandConflicts`'s host names).
+pub(crate) fn is_builtin(name: &str) -> bool {
+    find(&name.to_lowercase()).is_some() || name.eq_ignore_ascii_case("cancel")
+}
+
 fn find(name: &str) -> Option<&'static Def> {
     COMMANDS
         .iter()
@@ -357,6 +363,22 @@ impl Dispatcher {
             return Ok(None);
         }
         let Some(cmd) = find(&name) else {
+            // A plugin package's command (`bindCommand`): its tool, as this user.
+            if let Some((pkg, decl)) = crate::plugin_runtime::plugin_command(&name) {
+                let (state, _) = self.db()?;
+                let raw = parts[1..].join(" ");
+                let text = crate::plugin_runtime::run_plugin_command(
+                    &state,
+                    &pkg,
+                    &decl,
+                    &conn.user_id,
+                    session,
+                    conn.workspace_id.as_deref(),
+                    &raw,
+                )
+                .await;
+                return Ok(Some(Out { text, data: None }));
+            }
             return Ok(Some(Out {
                 text: format!("Unknown command: /{name}. Use /help to see available commands."),
                 data: None,
@@ -1000,6 +1022,11 @@ async fn help(ctx: &Ctx<'_>) -> Result<Out, String> {
             };
             format!("  /{}{aliases} — {}", c.name, c.description)
         })
+        .chain(
+            crate::plugin_runtime::plugin_command_list()
+                .into_iter()
+                .map(|(name, what)| format!("  /{name} — {what}")),
+        )
         .collect();
     text(format!("Available commands:\n{}", lines.join("\n")))
 }

@@ -60,6 +60,7 @@ pub(super) async fn call_tool(
     workspace: Option<&str>,
     kind: HostCallKind,
     confirmed: Option<&str>,
+    session: Option<&str>,
 ) -> Result<Value, CallError> {
     let server = server_id(&row.name);
     let action = format!("{server}.{tool}");
@@ -145,7 +146,7 @@ pub(super) async fn call_tool(
     let ctx = HostCallContext {
         user_id: user,
         workspace_id: workspace,
-        session_id: None,
+        session_id: session,
         kind,
     };
     // A token that cannot be issued sends the call without it, never fails it.
@@ -165,6 +166,33 @@ pub(super) async fn call_tool(
         .call(&rt.svc, &server, tool, &Value::Object(args.clone()), meta)
         .await
         .map_err(|e| CallError::Other(e.to_string()))
+}
+
+/// `callPluginTool` of a call a user started outside the app's page: a
+/// slash command (`kind` Command) or a tool call of the user's own agent
+/// (Agent, in `session`). Authorized as `user`; an ASK refuses, as nobody can
+/// confirm it here. `Err`: why it did not run or failed.
+#[allow(clippy::too_many_arguments)] // the acting context, field by field
+pub(crate) async fn call_as(
+    state: &Arc<AppState>,
+    pkg: &str,
+    tool: &str,
+    args: &Map<String, Value>,
+    user: &str,
+    workspace: Option<&str>,
+    session: Option<&str>,
+    kind: HostCallKind,
+) -> Result<Value, String> {
+    let rt = runtime(state).await.map_err(|f| f.to_string())?;
+    let row = find_row(&rt, pkg)
+        .await
+        .map_err(|f| f.to_string())?
+        .ok_or_else(|| format!("Plugin package {pkg} is not installed"))?;
+    call_tool(
+        state, &rt, &row, tool, args, user, workspace, kind, None, session,
+    )
+    .await
+    .map_err(|e| e.message().to_owned())
 }
 
 /// `callPluginTool` of a schedule (`actingContext({kind: 'schedule',
@@ -192,6 +220,7 @@ pub(crate) async fn call_unattended(
         actor,
         None,
         HostCallKind::Unattended,
+        None,
         None,
     )
     .await
@@ -338,6 +367,7 @@ pub(crate) async fn page_call(
         ws,
         HostCallKind::Page,
         confirm.then_some(prior.as_str()),
+        None,
     )
     .await;
     Ok(match out {
@@ -423,6 +453,7 @@ pub(crate) async fn widget(
         &user,
         workspace_id(&principal),
         HostCallKind::Dashboard,
+        None,
         None,
     )
     .await;
@@ -620,6 +651,7 @@ pub(crate) async fn protected_call(
         workspace_id(&principal),
         HostCallKind::Native,
         confirm.then_some(prior.as_str()),
+        None,
     )
     .await;
     Ok(match out {

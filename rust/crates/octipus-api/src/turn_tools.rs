@@ -941,6 +941,52 @@ pub(crate) async fn artifact_value(
     runtime.call_raw(Some(group), handler, args).await
 }
 
+/// The bridge's name of a plugin package's tool: `mcp__<server>__<tool>`,
+/// sanitized, cut to 64 with a hash as `routedTools` cuts it.
+fn plugin_tool_name(t: &octipus_plugins::registry::PluginTool) -> String {
+    let sanitize = |part: &str| -> String {
+        part.encode_utf16()
+            .map(|unit| match u8::try_from(unit) {
+                Ok(b) if b.is_ascii_alphanumeric() || b == b'_' => char::from(b),
+                _ => '_',
+            })
+            .collect()
+    };
+    let mut name = format!("mcp__{}__{}", sanitize(&t.server_id), sanitize(&t.name));
+    if name.len() > 64 {
+        use sha2::Digest as _;
+        use std::fmt::Write as _;
+        let digest = sha2::Sha256::digest(format!("{}\u{0}{}", t.server_id, t.name));
+        let hash = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
+        name.truncate(55);
+        let _ = write!(name, "_{hash:08x}");
+    }
+    name
+}
+
+/// The tools of the running plugin packages, for an agent turn (Node lists
+/// them with the bridge's other MCP servers). A runtime that cannot start
+/// lists none.
+pub(crate) async fn plugin_specs(state: &Arc<AppState>) -> Vec<octipus_models::ToolSpec> {
+    let Ok(rt) = state.plugins().await else {
+        return Vec::new();
+    };
+    rt.servers
+        .tools()
+        .into_iter()
+        .map(|t| octipus_models::ToolSpec {
+            name: plugin_tool_name(&t),
+            description: format!("[MCP:{}] {}", t.server_id, t.description),
+            parameters: if t.input_schema.is_object() {
+                t.input_schema
+            } else {
+                json!({"type": "object", "properties": {}})
+            },
+            strict: false,
+        })
+        .collect()
+}
+
 /// The visible MCP descriptors for one turn, with the same server access
 /// check discovery and dispatch use. Credential-bound tools stay deferred.
 pub(crate) async fn mcp_specs(
@@ -981,6 +1027,37 @@ pub(crate) async fn mcp_specs(
 }
 
 impl Tools {
+    /// A plugin package's tool called by this turn's agent: the bridge's
+    /// `callTool` for a plugin server, with the host token a tool call of the
+    /// user's own agent gets (`hostCallKind` `agent`: trigger `user`, a session).
+    async fn plugin_call(&self, name: &str, args: &Map<String, Value>) -> Result<Value, String> {
+        let state = self.state.upgrade().ok_or("server is shutting down")?;
+        let rt = state.plugins().await.map_err(|f| f.to_string())?;
+        let tool = rt
+            .servers
+            .tools()
+            .into_iter()
+            .find(|t| plugin_tool_name(t) == name)
+            .ok_or_else(|| format!("Unknown direct MCP tool: {name}"))?;
+        let t = &self.turn;
+        let kind = if t.trigger == "user" && !t.session_id.is_empty() {
+            crate::routes::plugin_host::HostCallKind::Agent
+        } else {
+            crate::routes::plugin_host::HostCallKind::Unattended
+        };
+        crate::routes::plugin_pages::call_as(
+            &state,
+            &tool.package,
+            &tool.name,
+            args,
+            &t.user_id,
+            t.workspace_id.as_deref(),
+            Some(&t.session_id),
+            kind,
+        )
+        .await
+    }
+
     /// The agent running the call.
     fn agent_id(&self) -> String {
         match &self.turn.agent {
@@ -1282,6 +1359,9 @@ impl Tools {
             Value::Object(o) => o,
             _ => Map::new(),
         };
+        if group.is_none() && name.starts_with("mcp__plugin_") {
+            return self.plugin_call(name, &args).await;
+        }
         let t = &self.turn;
         let agent_id = self.agent_id();
         // `executionEnvironmentFor(context)`, resolved for this call: an
@@ -1335,6 +1415,33 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// KI #67: an agent turn reaches a plugin package's tool under the name
+    /// Node's bridge gives it, cut and hashed past 64 characters.
+    #[test]
+    fn plugin_tools_are_named_as_the_bridge_names_them_issue67() {
+        let tool = |server: &str, name: &str| octipus_plugins::registry::PluginTool {
+            server_id: server.into(),
+            package: server.trim_start_matches("plugin-").into(),
+            name: name.into(),
+            effect: "read".into(),
+            description: String::new(),
+            input_schema: Value::Null,
+        };
+        assert_eq!(
+            plugin_tool_name(&tool("plugin-host-demo", "list.items")),
+            "mcp__plugin_host_demo__list_items"
+        );
+        let long = plugin_tool_name(&tool(
+            "plugin-a-very-long-package-name-for-testing",
+            "and_a_long_tool_name_too",
+        ));
+        assert_eq!(long.len(), 64);
+        assert!(
+            long.starts_with("mcp__plugin_a_very_long_package_name_for_testing__and_a_"),
+            "{long}"
+        );
+    }
 
     /// Known issue #5: a stage worker's calls carry its pipeline and item,
     /// so the open-question gate holds that item only; the scope ends with

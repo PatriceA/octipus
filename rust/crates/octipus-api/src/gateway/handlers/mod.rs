@@ -38,7 +38,7 @@ use octipus_agent::service::{
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-mod commands;
+pub(crate) mod commands;
 pub(crate) mod compaction;
 pub(crate) mod side_question;
 
