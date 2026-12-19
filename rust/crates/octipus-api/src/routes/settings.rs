@@ -955,6 +955,10 @@ pub(crate) async fn set_system_secret(
 }
 
 #[cfg(test)]
+#[path = "settings_secret_pg.rs"]
+mod secret_pg_tests;
+
+#[cfg(test)]
 mod qa_tests {
     use super::*;
 

@@ -440,9 +440,22 @@ impl Plan {
                     "touches": i.touches, "parallel": i.parallel, "createdByNodeKey": ctx.node_key })
             })
             .collect();
-        // `assertNoCredentialTemplates` on the rows (the node key comes from
-        // the context, not the arguments the middleware checked).
-        if credential_template(&Value::Array(rows.clone())) {
+        // `assertNoCredentialTemplates` on what the rows hand on (the node
+        // key comes from the context, not the arguments the middleware
+        // checked). Titles, details and acceptance are prose that may quote
+        // the syntax (known issue #83).
+        let handed_on: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                json!([
+                    r["dependsOn"],
+                    r["touches"],
+                    r["parallel"],
+                    r["createdByNodeKey"]
+                ])
+            })
+            .collect();
+        if credential_template(&Value::Array(handed_on)) {
             return Err(ToolError::Failed(CREDENTIAL_REFUSAL.into()));
         }
         // `if (beforeItemId)`: an empty id appends like an absent one.
@@ -594,9 +607,8 @@ impl Plan {
         if title.is_none() && detail.is_none() && status.is_none() {
             return Ok(json!({ "error": "Nothing to update." }));
         }
-        if credential_template(&json!({ "title": title, "detail": detail })) {
-            return Err(ToolError::Failed(CREDENTIAL_REFUSAL.into()));
-        }
+        // Title and detail are prose that may quote the vault syntax (known
+        // issue #83): nothing here is interpolated or handed to a tool.
         let mut tx = self.db.begin().await.map_err(|e| failed(&e))?;
         let row: Option<String> = sqlx::query_scalar(
             "UPDATE plan_items SET title = coalesce($1, title),

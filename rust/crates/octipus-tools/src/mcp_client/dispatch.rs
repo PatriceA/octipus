@@ -365,10 +365,8 @@ impl Bridge {
                 "MCP requires an authenticated execution context".into(),
             ));
         }
-        if crate::middleware::credential_template(&Value::Object(args.clone())) {
-            return Err(ToolError::NotExecuted(
-                crate::middleware::CREDENTIAL_REFUSAL.into(),
-            ));
+        if let Some(refusal) = crate::middleware::credential_refusal("mcp", name, args) {
+            return Err(ToolError::NotExecuted(refusal));
         }
         self.when_initially_connected().await;
         let wrapped;

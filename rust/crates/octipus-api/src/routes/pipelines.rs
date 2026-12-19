@@ -837,6 +837,11 @@ pub(crate) async fn resume_stored(state: &AppState, id: &str) -> Result<String, 
 }
 
 /// `GET /api/pipelines/{id}`: the run, its graph, its plan and the cost line.
+///
+/// Known issue #10 (accepted deviation): Node answers a malformed or unknown
+/// id with 200 `{error}` and, before its own id check, leaked the failed SQL.
+/// Here a non-UUID id is 400 and a run the caller cannot see is 404; a
+/// database error stays the generic 500 (`Failure::Internal`).
 pub(crate) async fn get_one(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -850,9 +855,15 @@ pub(crate) async fn get_one(
     done(
         async {
             let w = who(&p)?;
+            if !is_uuid(&id) {
+                return refused(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid pipeline id: expected a full UUID",
+                );
+            }
             let sp = Sp::new(&state).await?;
             let Some(pipeline) = find(sp.db, &w, &id).await? else {
-                return error("Pipeline not found");
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
             };
             if let Some(target) = q.get("text") {
                 return full_text(sp.db, &id, target, &q).await;
@@ -1334,13 +1345,8 @@ pub(crate) async fn add_items(
                 .filter_map(|i| i["ordinal"].as_i64())
                 .fold(-1, i64::max)
                 + 1;
-            let check = json!(
-                items
-                    .iter()
-                    .map(|(t, d, a)| json!([t, d, a]))
-                    .collect::<Vec<_>>()
-            );
-            assert_no_credential_templates([], Some(&check)).map_err(fail)?;
+            // Known issue #83: titles, details and acceptance criteria are
+            // prose that may quote the vault syntax; Node refused it here.
             if items.is_empty() {
                 return Ok(Reply::ok(json!({ "added": [] })));
             }
@@ -1478,13 +1484,9 @@ pub(crate) async fn update_item(
                 .acceptance
                 .as_ref()
                 .map(|a| normalize_acceptance(Some(a)).map_or(Value::Null, |list| json!(list)));
-            let check = json!([
-                &patch.title,
-                &patch.detail,
-                &acceptance,
-                &touches,
-                &patch.depends_on
-            ]);
+            // Title, detail and acceptance are prose that may quote the vault
+            // syntax (known issue #83); lane fields are handed on.
+            let check = json!([&touches, &patch.depends_on]);
             assert_no_credential_templates([], Some(&check)).map_err(fail)?;
             let mut tx = db.begin().await?;
             let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(

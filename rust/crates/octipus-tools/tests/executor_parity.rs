@@ -278,7 +278,7 @@ async fn rust(world: &World, db: &PgPool, ops: &[Value]) -> Vec<Value> {
             .await
             {
                 Ok(result) => json!({ "result": result }),
-                Err(DispatchError::NotExecuted(m)) => json!({ "notExecuted": m }),
+                Err(DispatchError::NotExecuted(m)) => json!({ "notExecuted": node_text(m) }),
                 Err(DispatchError::ApprovalBlocked(m)) => json!({ "blocked": m }),
                 Err(DispatchError::RecoveryReview(m)) => json!({ "recovery": m }),
                 Err(DispatchError::Failed(m)) => json!({ "error": m }),
@@ -286,6 +286,16 @@ async fn rust(world: &World, db: &PgPool, ops: &[Value]) -> Vec<Value> {
         );
     }
     answers
+}
+
+/// Known issue #83 (accepted deviation): Rust's credential refusal names the
+/// matched argument, Node's does not. The one template op here writes it in
+/// `content`; any other suffix is left in place and fails the comparison.
+fn node_text(m: String) -> String {
+    match m.strip_suffix(" Matched argument: content.") {
+        Some(base) if base == octipus_tools::middleware::CREDENTIAL_REFUSAL => base.to_owned(),
+        _ => m,
+    }
 }
 
 /// The rows the calls wrote, without random ids and times.

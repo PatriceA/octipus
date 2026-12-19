@@ -709,6 +709,11 @@ fn answer(group: &Git, op: &Value) -> Value {
 
 /// The Rust side, in a child test process with the isolated environment.
 fn rust(world: &World, ops: &[Value]) -> Vec<Value> {
+    rust_in(world, ops, &world.d)
+}
+
+/// [`rust`] with the child's process directory at `cwd`.
+fn rust_in(world: &World, ops: &[Value], cwd: &Path) -> Vec<Value> {
     let ops_file = world.d.join("home/ops.json");
     let out_file = world.d.join("home/answers.json");
     let ops = Value::Array(ops.iter().map(|o| world.subst(o)).collect());
@@ -717,7 +722,7 @@ fn rust(world: &World, ops: &[Value]) -> Vec<Value> {
     isolated(&mut cmd, &world.d);
     let out = cmd
         .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
-        .current_dir(&world.d)
+        .current_dir(cwd)
         .env(CHILD, &ops_file)
         .env("OCTIPUS_GIT_PARITY_OUT", &out_file)
         .output()
@@ -921,6 +926,44 @@ fn rust_matches_the_recorded_fixture() {
         .filter(|k| k.starts_with("marker") || k.as_str() == "pwned")
         .collect();
     assert!(markers.is_empty(), "programs ran: {markers:?}");
+}
+
+/// Known issue #21: `git__push` with `path` left out runs in the process
+/// directory. From a clone of a local bare repository it pushes, by remote
+/// name and by a relative path resolved against that directory, and the
+/// receiving repository's hooks never run.
+#[test]
+fn push_without_path_from_a_local_clone_skips_receiver_hooks() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let world = World::new();
+    world.reset();
+    let ops = [
+        op(
+            "push",
+            json!({ "remote": "origin", "branch": "HEAD:refs/heads/no-path" }),
+        ),
+        op(
+            "push",
+            json!({ "remote": "../origin.git", "branch": "HEAD:refs/heads/no-path-relative" }),
+        ),
+    ];
+    let answers = rust_in(&world, &ops, &world.p("work"));
+    for (op, answer) in ops.iter().zip(&answers) {
+        assert_eq!(answer["result"]["success"], json!(true), "{op} -> {answer}");
+    }
+    let refs = world.git("origin.git", &["for-each-ref", "--format=%(refname)"]);
+    for pushed in ["refs/heads/no-path", "refs/heads/no-path-relative"] {
+        assert!(
+            refs.lines().any(|r| r == pushed),
+            "{pushed} missing: {refs}"
+        );
+    }
+    assert!(
+        !world.p("marker-origin").exists(),
+        "the receiving repository's hooks ran"
+    );
 }
 
 /// The policy parser refuses whitespace in remotes, but git accepts it in
