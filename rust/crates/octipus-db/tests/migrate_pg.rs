@@ -327,7 +327,7 @@ async fn fresh_database_migrated_by_rust_equals_the_contract_dump() {
     );
     // The schema is owned by the SQL migrations (phase 7): after adding one,
     // re-record the contract dump from a fresh Rust migrate.
-    if std::env::var_os("RECORD_DB_SCHEMA").is_some() {
+    if std::env::var_os("RECORD_DB_SCHEMA").is_some_and(|v| v == "1") {
         fs::write(repo_root().join("contract/db-schema.sql"), pg.dump()).unwrap();
     }
     assert_contract_dump(&pg);
@@ -893,20 +893,22 @@ async fn node_starting_during_a_rust_migration_waits_and_applies_nothing() {
 }
 
 #[tokio::test]
-async fn rust_waits_for_a_node_migration_in_progress_and_applies_nothing() {
+async fn rust_waits_for_a_node_migration_in_progress_and_applies_only_its_own() {
     let pg = Pg::start();
     // Node's first migration keeps its transaction, and the DDL locks of its
     // new tables, open for a few seconds before Node inserts any journal row.
-    let work = migrations_copy(
-        read_migrations(&migrations_dir()).unwrap().len(),
-        |i, sql| {
-            if i == 0 {
-                format!("{sql}\n--> statement-breakpoint\nSELECT pg_sleep(3);")
-            } else {
-                sql.to_owned()
-            }
-        },
-    );
+    // Node knows only its own pinned journal; Rust then applies exactly the
+    // Rust-owned suffix past it (empty until the first such migration).
+    let node_len = read_migrations(&common::node_reference().join("src/db/migrations"))
+        .unwrap()
+        .len();
+    let work = migrations_copy(node_len, |i, sql| {
+        if i == 0 {
+            format!("{sql}\n--> statement-breakpoint\nSELECT pg_sleep(3);")
+        } else {
+            sql.to_owned()
+        }
+    });
     let mut node = pg.node_migrate_command(work.path()).spawn().unwrap();
 
     let migrations = read_migrations(&migrations_dir()).unwrap();
@@ -930,7 +932,11 @@ async fn rust_waits_for_a_node_migration_in_progress_and_applies_nothing() {
     }
     wait_for_foreign_ddl_lock(&mut conn, &[own_pid]).await;
     let report = migrate(&mut conn, &migrations).await.unwrap();
-    assert!(report.applied.is_empty(), "{:?}", report.applied);
+    let rust_only: Vec<_> = migrations[node_len..]
+        .iter()
+        .map(|m| m.tag.clone())
+        .collect();
+    assert_eq!(report.applied, rust_only);
     assert!(node.wait().unwrap().success(), "Node migrate failed");
     assert_each_migration_once(&mut conn, &migrations).await;
     assert_contract_dump(&pg);

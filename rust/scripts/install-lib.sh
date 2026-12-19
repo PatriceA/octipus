@@ -103,6 +103,36 @@ compose_up() { dc up -d --no-build --wait "$@" >"$work/up.log" 2>&1 || { cat "$w
 psql_db() { dc exec -T octipus-db psql -U octipus -d octipus -AtX -v ON_ERROR_STOP=1 "$@"; }
 
 # Snapshots contain one "<table> <row count> <digest>" line per table.
+# `octipus migrate` + `seed` on a Node-era database apply exactly the
+# Rust-owned migrations ($3 = Rust journal entries minus Node's): the journal
+# table grows by $3 rows. With none, every table stays byte for byte; with
+# some, they may add tables and rewrite rows (ALTER ... DEFAULT), so only the
+# row count of every existing table is kept.
+check_migrate_snapshot() {
+  awk -v delta="$3" '
+    FILENAME == ARGV[1] { before[$1] = $2; digest[$1] = $3; next }
+    {
+      seen[$1] = 1
+      if ($1 == "drizzle.__drizzle_migrations") {
+        if ($2 != before[$1] + delta) {
+          print "journal has " $2 " rows, expected " before[$1] " + " delta
+          failed = 1
+        }
+      } else if (!($1 in before)) {
+        if (delta == 0) { print "unexpected table " $1; failed = 1 }
+      } else if ($2 != before[$1] || (delta == 0 && $3 != digest[$1])) {
+        print $1 " rows changed by migrate (" before[$1] " " digest[$1] " -> " $2 " " $3 ")"
+        failed = 1
+      }
+    }
+    END {
+      if (!("drizzle.__drizzle_migrations" in before)) { print "no Node journal in the baseline"; failed = 1 }
+      for (table in before) if (!(table in seen)) { print "missing table " table; failed = 1 }
+      exit failed
+    }
+  ' "$1" "$2" >&2
+}
+
 # Boot writes runtime state into the tables of `boot_tables` (capability
 # probes, the mcp-bootstrap token and its audit row, the scheduled cleanup
 # run, queue jobs and the scheduler heartbeat), as Node's boot does: those may
