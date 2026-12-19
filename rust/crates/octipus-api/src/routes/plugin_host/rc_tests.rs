@@ -466,5 +466,68 @@ async fn web_connections_and_model_budget_against_postgres() {
         (&json!("remote"), &json!("protection_level"))
     );
 
+    // ── KI #67: level 2 on a remote lane is never sent in the clear ──
+    // Node pseudonymizes it (C6c); without a native pseudonymizer the call
+    // fails closed before any provider request.
+    sqlx::query("DELETE FROM kv_store WHERE key = $1")
+        .bind(format!("{}host-demo:{USER}", super::READ_LEVEL_PREFIX))
+        .execute(&pool)
+        .await
+        .unwrap();
+    record_read_level(&pool, "host-demo", USER, 2)
+        .await
+        .unwrap();
+    // The lane points at a recording server: nothing may reach it.
+    let reached = Arc::new(Mutex::new(Vec::new()));
+    sqlx::query("UPDATE model_config SET endpoint = $1 WHERE name = 'remote'")
+        .bind(echo_server(Arc::clone(&reached)).await)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // A fresh token: the earlier one carries the level 3 it read.
+    let h4 = headers(key.key(), &scopes, None);
+    let (s, b) = call(
+        &app,
+        &h4,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"prompt": "hi"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "The host API request failed"})
+        )
+    );
+    let a = audit_of(&pool, "model.complete").await;
+    assert_eq!(a["status"], 500, "{a}");
+    assert!(
+        reached.lock().unwrap().is_empty(),
+        "nothing reached the provider"
+    );
+
+    // ── KI #67: a CLI lane without model:cli-tools approval is refused ──
+    sqlx::query("UPDATE model_config SET provider = 'cli' WHERE name = 'remote'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, b) = call(
+        &app,
+        &h4,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"prompt": "hi"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": super::model::CLI_MODEL_REFUSAL, "code": "cli_model"})
+        )
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

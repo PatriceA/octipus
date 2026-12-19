@@ -38,7 +38,7 @@ const MODEL_CALLS_PER_MINUTE: f64 = 6.0;
 /// `TOKEN_BUDGET_DEFAULTS.pluginDaily`.
 const PLUGIN_DAILY_DEFAULT: f64 = 10_000_000.0;
 /// `CLI_MODEL_REFUSAL`.
-const CLI_MODEL_REFUSAL: &str = "The \"everyday\" lane runs on a CLI model, an agent with its own tools (shell, files) on the host. A plugin's model calls run there only when its manifest declares model.trustedInput and an admin approved model:cli-tools; otherwise bind an API or local model to the lane";
+pub(super) const CLI_MODEL_REFUSAL: &str = "The \"everyday\" lane runs on a CLI model, an agent with its own tools (shell, files) on the host. A plugin's model calls run there only when its manifest declares model.trustedInput and an admin approved model:cli-tools; otherwise bind an API or local model to the lane";
 
 /// `pluginTokensToday`: today's (UTC) tokens of the user's plugin model calls
 /// and plugin background runs, all packages together.
