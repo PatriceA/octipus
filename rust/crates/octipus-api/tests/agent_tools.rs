@@ -2142,9 +2142,12 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
     }
     let of = |s: &str| journal.iter().find(|(id, _, _)| id == s).cloned().unwrap();
     let (_, status, result) = of(&sid);
-    assert_eq!(
-        (status.as_str(), result.as_deref()),
-        ("completed", Some("Reindented the project.")),
+    // Node stores the turn's response, `_Sources: …_` footer included.
+    assert_eq!(status, "completed", "{journal:?}");
+    assert!(
+        result
+            .as_deref()
+            .is_some_and(|r| r.starts_with("Reindented the project.")),
         "{journal:?}"
     );
     assert_eq!(

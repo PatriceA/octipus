@@ -249,31 +249,42 @@ impl Host for PgHost {
         .await
         .map_err(e)?;
         tx.commit().await.map_err(e)?;
+        // Detached: the hub still holds this note's slot, and a task update
+        // writes its line back through the same hub, so awaiting it here
+        // deadlocks the save (Node queues reconciliation too).
         if r.origin == RevisionKind::Live
             && before.contains("^todo-")
-            && let (Some(state), Some(author)) = (self.state.upgrade(), r.authors.last())
+            && let (Some(state), Some(author)) = (self.state.upgrade(), r.authors.last().cloned())
         {
-            use crate::routes::tasks::note_lines::{TaskScope, Who, reconcile};
-            let space = crate::routes::notes_space::Space {
-                ws: r.workspace_id.clone(),
-                user: author.clone(),
-                role: "editor".into(),
-                archived: false,
-                folders: None,
-            };
-            let principal = space.principal();
-            reconcile(
-                Some(&state),
-                &self.db,
-                TaskScope::Space(&principal),
-                &r.note_id,
-                (&before, &r.body),
-                Who {
-                    user: author,
-                    on_behalf_of: None,
-                },
-            )
-            .await;
+            let (db, note_id, workspace_id, after) = (
+                self.db.clone(),
+                r.note_id.clone(),
+                r.workspace_id.clone(),
+                r.body.clone(),
+            );
+            tokio::spawn(async move {
+                use crate::routes::tasks::note_lines::{TaskScope, Who, reconcile};
+                let space = crate::routes::notes_space::Space {
+                    ws: workspace_id,
+                    user: author.clone(),
+                    role: "editor".into(),
+                    archived: false,
+                    folders: None,
+                };
+                let principal = space.principal();
+                reconcile(
+                    Some(&state),
+                    &db,
+                    TaskScope::Space(&principal),
+                    &note_id,
+                    (&before, &after),
+                    Who {
+                        user: &author,
+                        on_behalf_of: None,
+                    },
+                )
+                .await;
+            });
         }
         Ok(Some(id))
     }

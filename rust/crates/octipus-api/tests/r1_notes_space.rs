@@ -514,8 +514,14 @@ async fn a_typed_live_note_tick_completes_the_linked_task() {
                         .unwrap();
                 }
                 Some("doc.saved") => {
-                    assert_eq!(task_status().await, "done");
-                    return;
+                    // Reconciliation runs detached after the save.
+                    for _ in 0..100 {
+                        if task_status().await == "done" {
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
+                    panic!("the task never followed the ticked line");
                 }
                 Some("auth_error" | "doc.error" | "error") => panic!("{received}"),
                 _ => {}
