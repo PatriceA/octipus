@@ -170,12 +170,12 @@ fn fake_native(dir: &Path) {
     fs::write(dir.join("postgres.credentials"), "{}").unwrap();
 }
 
-/// Interrupted after verification, before (`data` still PGlite) or between
-/// the activation renames (`data` gone): the next run finishes the switch
-/// and the original ends up in the recorded backup.
+/// Interrupted after the guard wrote the marker, with the original still
+/// waiting beside `data` or already in the backup: the next run finishes the
+/// switch and the original ends up in the recorded backup.
 #[test]
 fn import_resumes_an_interrupted_activation() {
-    for moved_aside in [false, true] {
+    for in_backup in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let staging = tmp.path().join(".data.pglite-import");
@@ -191,17 +191,64 @@ fn import_resumes_an_interrupted_activation() {
             backup.to_str().unwrap(),
         )
         .unwrap();
-        if moved_aside {
-            fs::rename(&data, &backup).unwrap();
-        }
+        let aside = if in_backup {
+            backup.clone()
+        } else {
+            tmp.path().join(".data.pglite-import.original")
+        };
+        fs::rename(&data, &aside).unwrap();
         let out = octipus(&data, tmp.path())
             .arg("import-pglite")
             .output()
             .unwrap();
         ok(&out);
-        assert_eq!(tree(&data), imported, "moved_aside={moved_aside}");
-        assert_eq!(tree(&backup), original, "moved_aside={moved_aside}");
+        assert_eq!(tree(&data), imported, "in_backup={in_backup}");
+        assert_eq!(tree(&backup), original, "in_backup={in_backup}");
         assert_eq!(entries(tmp.path()), ["data", "data.pglite-backup-1"]);
+    }
+}
+
+/// Interrupted before the guard's verdict, after the original was moved
+/// aside (no marker yet), or with a marker an older binary wrote before its
+/// guard (`data` still PGlite): a write to the original during the
+/// conversion must not be left behind in a backup. The next run puts the
+/// written original back, drops the stale staging cluster and imports
+/// again (failing here on the stand-in, which has no `pg_control`).
+#[test]
+fn import_never_activates_staging_the_guard_did_not_pass() {
+    for legacy_marker in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let staging = tmp.path().join(".data.pglite-import");
+        let marker = tmp.path().join(".data.pglite-import.verified");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("PG_VERSION"), "18\n").unwrap();
+        fake_native(&staging);
+        // The late write the interrupted guard would have caught.
+        fs::write(data.join("late.bin"), [1, 2, 3]).unwrap();
+        let written = tree(&data);
+        if legacy_marker {
+            let backup = tmp.path().join("data.pglite-backup-1");
+            fs::write(&marker, backup.to_str().unwrap()).unwrap();
+        } else {
+            fs::rename(&data, tmp.path().join(".data.pglite-import.original")).unwrap();
+        }
+        let out = octipus(&data, tmp.path())
+            .arg("import-pglite")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "legacy_marker={legacy_marker}");
+        assert!(
+            error.contains("pg_control"),
+            "legacy_marker={legacy_marker}: {error}"
+        );
+        assert_eq!(tree(&data), written, "legacy_marker={legacy_marker}");
+        assert_eq!(
+            entries(tmp.path()),
+            ["data"],
+            "legacy_marker={legacy_marker}"
+        );
     }
 }
 
