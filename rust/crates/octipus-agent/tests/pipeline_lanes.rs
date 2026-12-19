@@ -155,6 +155,9 @@ struct Item {
     clean: bool,
     /// Implement sets `parallel: auto` on its own item (#45).
     auto_self: bool,
+    /// The first Implement queues an edit making its own item depend on
+    /// this one (#46).
+    depend_on_later: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -256,9 +259,14 @@ impl Fx {
         }
         for i in self.items.iter().filter(|i| !i.queued) {
             if let Some(criteria) = self.meta["criteria"].get(i.title) {
+                // `{T}` names item T by the first 8 characters of its id (#46).
+                let mut text = criteria.to_string();
+                for (t, id) in &ids {
+                    text = text.replace(&format!("{{{t}}}"), &id[..8]);
+                }
                 sqlx::query("UPDATE plan_items SET acceptance = $2::jsonb WHERE id = $1::uuid")
                     .bind(&ids[i.title])
-                    .bind(criteria.to_string())
+                    .bind(text)
                     .execute(&self.pool)
                     .await
                     .unwrap();
@@ -528,6 +536,22 @@ impl Fx {
                         .await
                         .unwrap();
                 }
+                let first_try = self.log.lock().unwrap().implement_inputs[&title].len() == 1;
+                if let (Some(later), true) = (item.depend_on_later, first_try) {
+                    let edit = json!([{ "update": [{ "id": run.item.as_ref().unwrap().0, "dependsOn": [
+                        sqlx::query_scalar::<_, String>("SELECT id::text FROM plan_items WHERE pipeline_id = $1::uuid AND title = $2")
+                            .bind(&run.pipeline_id).bind(later).fetch_one(&self.pool).await.unwrap()
+                    ] }], "evidence": "needs the later item first" }]);
+                    sqlx::query(
+                        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{pendingItemEdits}',
+                            COALESCE(metadata->'pendingItemEdits', '[]'::jsonb) || $2::jsonb) WHERE id = $1::uuid",
+                    )
+                    .bind(&run.pipeline_id)
+                    .bind(edit.to_string())
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+                }
                 if item.auto_self {
                     let edit = json!([{ "update": [{ "id": run.item.as_ref().unwrap().0, "parallel": "auto" }],
                         "evidence": "the conflict is resolved" }]);
@@ -656,6 +680,25 @@ impl Fx {
                 files.sort();
                 self.log.lock().unwrap().seen.insert(title.clone(), files);
                 reply(format!("tested {title}"))
+            }
+            "QA" if self.meta["criteriaPass"] == true => {
+                self.log.lock().unwrap().runs.push(format!("QA-criteria:{title}"));
+                let acceptance: Vec<String> = sqlx::query_scalar(
+                    "SELECT jsonb_array_elements_text(COALESCE(acceptance, '[]'::jsonb)) FROM plan_items WHERE id = $1::uuid",
+                )
+                .bind(&run.item.as_ref().unwrap().0)
+                .fetch_all(&self.pool)
+                .await
+                .unwrap();
+                let criteria: Vec<Value> = acceptance
+                    .iter()
+                    .map(|c| json!({ "criterion": c, "met": true, "evidence": format!("checked: {c}") }))
+                    .collect();
+                reply(format!(
+                    "```json\n{}\n```",
+                    json!({ "passed": true, "issues": [], "feedback": "ok", "whatIDidNotCheck": ["load"],
+                        "confidence": "high", "criteria": criteria })
+                ))
             }
             "QA" => {
                 let mut l = self.log.lock().unwrap();
@@ -1969,6 +2012,101 @@ async fn a_stage_wait_on_an_item_is_a_dependency_and_breaks_the_cycle_issue43() 
             let h = &o.history;
             assert!(at(h, "merged:Y") < at(h, "merged:L"), "{h:?}");
             assert!(at(h, "merged:L") < at(h, "started:X"), "{h:?}");
+        }
+    }
+}
+
+/// Known issue #46, serial and lane paths: a run-alone gate ordered first
+/// whose acceptance names two pending items does not start until both are
+/// merged; the other items run meanwhile.
+#[tokio::test]
+async fn a_gate_waits_for_the_items_its_acceptance_names_issue46() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            item("G", lane(&["db-schema"])),
+            item("P1", lane(&["p1"])),
+            item("P2", lane(&["p2"])),
+        ];
+        let meta = json!({ "maxParallelItems": parallel, "criteriaPass": true,
+            "criteria": { "G": ["{P1} is merged", "{P2} is merged"] } });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let log = manager.effects().log.lock().unwrap();
+        let implements: Vec<&str> = log.runs.iter().filter_map(|r| r.strip_prefix("Implement:")).collect();
+        assert_eq!(implements.last(), Some(&"G"), "parallel {parallel}: {implements:?}");
+        assert_eq!(implements.len(), 3, "the gate ran once: {implements:?}");
+        if parallel > 1 {
+            let h = &o.history;
+            assert!(at(h, "started:G") > at(h, "merged:P1") && at(h, "started:G") > at(h, "merged:P2"), "{h:?}");
+            let named = o.meta["laneHistory"].as_array().unwrap().iter().any(|e| {
+                e["event"] == "queued" && e["item"] == "G" && e["reason"].as_str().is_some_and(|r| r.contains("dependency"))
+            });
+            assert!(named, "{:?}", o.meta["laneHistory"]);
+        }
+    }
+}
+
+/// Known issue #46, serial and lane paths: QA failing with the same
+/// findings and no new commit parks the item at the limit; its lane is
+/// freed, the next item runs, and nothing escalates.
+#[tokio::test]
+async fn identical_qa_failures_without_commits_park_the_item_issue46() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                qa_fail: true,
+                ..item("Q", lane(&["q"]))
+            },
+            item("R", lane(&["r"])),
+        ];
+        let meta = json!({ "maxParallelItems": parallel, "qaRepeatLimit": 3 });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert_eq!((o.items["Q"].as_str(), o.items["R"].as_str()), ("pending", "done"));
+        assert_eq!(o.lanes["Q"]["block"]["kind"], "qa_parked", "{}", o.lanes["Q"]);
+        assert_eq!(o.lanes["Q"]["qaRepeat"]["count"], 3);
+        let log = manager.effects().log.lock().unwrap();
+        assert_eq!(log.runs.iter().filter(|r| *r == "QA:Q").count(), 3, "parallel {parallel}");
+        assert_eq!(log.escalations, 0, "parked, not escalated");
+    }
+}
+
+/// Known issue #46, serial and lane paths: a `dependsOn` edit on the
+/// active item ends its attempt at the next boundary and requeues it; it
+/// continues from its saved stage once the new prerequisite has merged.
+#[tokio::test]
+async fn a_dependency_edit_requeues_the_active_item_issue46() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                depend_on_later: Some("B"),
+                ..item("A", lane(&["a"]))
+            },
+            Item {
+                implement_ms: 300,
+                ..item("B", lane(&["b"]))
+            },
+        ];
+        let meta = json!({ "maxParallelItems": parallel });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let log = manager.effects().log.lock().unwrap();
+        let qa_a = log.runs.iter().position(|r| r == "QA:A").unwrap();
+        let qa_b = log.runs.iter().position(|r| r == "QA:B").unwrap();
+        assert!(qa_b < qa_a, "A waits for B: {:?}", log.runs);
+        assert_eq!(log.implement_inputs["A"].len(), 1, "resumed from its saved stage");
+        if parallel > 1 {
+            let h = &o.history;
+            assert!(at(h, "blocked:A") < at(h, "merged:B") && at(h, "merged:B") < at(h, "merged:A"), "{h:?}");
         }
     }
 }

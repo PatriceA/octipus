@@ -352,6 +352,55 @@ pub async fn add_dependencies(
     Ok(added)
 }
 
+/// #46: count a QA failure of `item`. The same findings (`fingerprint`)
+/// at the same workspace head as last time extend the streak; anything
+/// else starts it again. At the limit (`metadata.qaRepeatLimit`, default
+/// [`QA_REPEAT_LIMIT`]) the item is held as [`QA_PARKED`] and the reason
+/// returned.
+///
+/// # Errors
+/// The database refuses a read or the write.
+pub async fn qa_repeat(
+    db: &PgPool,
+    pipeline: &str,
+    item: &str,
+    fingerprint: &str,
+    head: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
+    let (lane, limit): (Option<String>, Option<i64>) = sqlx::query_as(
+        "SELECT i.lane::text, (p.metadata->>'qaRepeatLimit')::bigint FROM plan_items i
+           JOIN pipelines p ON p.id = i.pipeline_id WHERE i.id = $1::uuid AND p.id = $2::uuid",
+    )
+    .bind(item)
+    .bind(pipeline)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or((None, None));
+    let last = lane
+        .and_then(|l| serde_json::from_str::<Value>(&l).ok())
+        .map(|l| l["qaRepeat"].clone())
+        .unwrap_or(Value::Null);
+    let same = last["fingerprint"].as_str() == Some(fingerprint) && last["head"].as_str() == head;
+    let n = if same { last["count"].as_u64().unwrap_or(0) + 1 } else { 1 };
+    sqlx::query(
+        "UPDATE plan_items SET lane = COALESCE(lane, '{}'::jsonb) || jsonb_build_object('qaRepeat', $2::jsonb)
+          WHERE id = $1::uuid",
+    )
+    .bind(item)
+    .bind(json!({ "fingerprint": fingerprint, "head": head, "count": n }).to_string())
+    .execute(db)
+    .await?;
+    let limit = limit.and_then(|l| u64::try_from(l).ok()).filter(|l| *l > 0).unwrap_or(QA_REPEAT_LIMIT);
+    if n < limit {
+        return Ok(None);
+    }
+    let reason = format!(
+        "parked: QA failed {n} times in a row with the same findings and no new commit; fix the cause or change the item's scope, then resume"
+    );
+    set_hold(db, item, QA_PARKED, &reason, None).await?;
+    Ok(Some(reason))
+}
+
 /// Record a hold on an item (`kind`: [`DECISION`], [`DEFERRED`] with
 /// `until`, [`QA_PARKED`]).
 ///

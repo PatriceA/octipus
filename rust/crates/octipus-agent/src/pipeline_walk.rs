@@ -3725,6 +3725,33 @@ impl<E: PipelineEffects> PipelineManager<E> {
         } else {
             NodeOutcome::QaFail
         };
+        // #46: the same unmet verdict again and again with no new commit is
+        // a loop, not progress: the item parks and its lane is freed.
+        if outcome == NodeOutcome::QaFail
+            && let Some(item) = in_loop
+        {
+            let head = self
+                .effects
+                .workspace_head(lane_env.map(|(cwd, _)| cwd))
+                .await;
+            let mut fingerprint = verdict.issues.clone();
+            fingerprint.sort();
+            if let Some(reason) =
+                crate::pipeline_sched::qa_repeat(db, &run.id, &item.id, &fingerprint.join("\n"), head.as_deref())
+                    .await?
+            {
+                update_node(
+                    db,
+                    &node.id,
+                    NodeUpdate {
+                        status: Some("pending"),
+                        ..NodeUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok(StepVisit::Blocked(reason));
+            }
+        }
         if outcome != NodeOutcome::QaPass {
             if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)) {
                 s.pending_feedback.insert(next.to.clone(), verdict);
