@@ -20,6 +20,7 @@ pub mod narration;
 pub mod permissions;
 pub mod persistence;
 pub mod pipeline;
+pub mod pipeline_budget;
 pub mod pipeline_evidence;
 pub mod pipeline_lanes;
 pub mod pipeline_sched;

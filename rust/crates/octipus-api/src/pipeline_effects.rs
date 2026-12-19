@@ -21,8 +21,8 @@ use octipus_agent::agent_manager::SpawnOptions;
 use octipus_agent::handoff::strip_pipeline_control_blocks;
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, AutonomyEnvironment, FailureKind, PipelineEffects, PipelineManager, StageResult,
-    StageRun, StageSpec, get_plan_items,
+    Answer, Ask, AutonomyEnvironment, FailureKind, Notice, PipelineEffects, PipelineManager,
+    StageResult, StageRun, StageSpec, VerifyRun, get_plan_items, verify_without_shell,
 };
 use octipus_agent::service::ToolExecutor;
 use octipus_agent::service::compose::{CatalogTool, registered_root_tools, worker_global_tools};
@@ -322,18 +322,65 @@ async fn owner(db: &PgPool, pipeline_id: &str) -> Result<Option<Owner>, sqlx::Er
 }
 
 /// `resolveStageModel` through the role's topic.
-async fn stage_row(db: &PgPool, user: &str, topic: &str) -> Result<ModelConfigRow, String> {
+/// Known issue #12: a provider in `excluded` (it refused this attempt) is
+/// replaced by the topic's Backup binding; with no other backup the attempt
+/// cannot run.
+async fn stage_row(
+    db: &PgPool,
+    user: &str,
+    topic: &str,
+    excluded: &[String],
+) -> Result<ModelConfigRow, String> {
     let registry = ModelRegistry::new(db.clone());
-    let who = Requester {
+    let who = || Requester {
         user_id: Some(user),
         in_space: false,
         space_role: None,
         sponsor: None,
     };
-    resolve_by_topic(&registry, &|_| false, who, topic, false, true)
+    let primary = resolve_by_topic(&registry, &|_| false, who(), topic, false, true)
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("No model bound to topic '{topic}'"))
+        .ok_or_else(|| format!("No model bound to topic '{topic}'"))?;
+    if !excluded.contains(&primary.name) {
+        return Ok(primary);
+    }
+    resolve_by_topic(&registry, &|_| false, who(), topic, true, false)
+        .await
+        .map_err(|e| e.to_string())?
+        .filter(|b| !excluded.contains(&b.name))
+        .ok_or_else(|| {
+            format!(
+                "Every provider bound to topic '{topic}' refused this attempt ({}).",
+                excluded.join(", ")
+            )
+        })
+}
+
+/// Known issue #19: a stage worker's usage by token class and cost, from
+/// the `cost_log` rows its usage sink wrote.
+async fn worker_usage(
+    db: &PgPool,
+    agent: &str,
+) -> Option<octipus_agent::pipeline_budget::TokenClasses> {
+    let (input, cache_write, cache_read, output, cost): (i64, i64, i64, i64, f64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(input_tokens), 0)::bigint, COALESCE(SUM(cache_creation_tokens), 0)::bigint,
+                COALESCE(SUM(cached_input_tokens), 0)::bigint, COALESCE(SUM(output_tokens), 0)::bigint,
+                COALESCE(SUM(total_cost), 0)::float8
+           FROM cost_log WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .fetch_one(db)
+    .await
+    .inspect_err(|err| tracing::warn!(%err, agent, "Stage usage unavailable"))
+    .ok()?;
+    Some(octipus_agent::pipeline_budget::TokenClasses {
+        input,
+        cache_write,
+        cache_read,
+        output,
+        cost,
+    })
 }
 
 fn failed(message: impl Into<String>) -> StageResult {
@@ -370,9 +417,18 @@ impl NativeEffects {
             }
             Err(e) => return failed(e.to_string()),
         };
-        let row = match stage_row(db, &o.user, &role.topic).await {
+        let row = match stage_row(db, &o.user, &role.topic, &run.excluded_providers).await {
             Ok(r) => r,
-            Err(e) => return failed(e),
+            Err(e) if run.excluded_providers.is_empty() => return failed(e),
+            Err(e) => {
+                return StageResult::Failed {
+                    message: e,
+                    tokens: 0,
+                    kind: FailureKind::Refusal {
+                        provider: run.excluded_providers.join(", "),
+                    },
+                };
+            }
         };
         // Protected session content stays on local models, as for any agent.
         let row = match crate::routes::voice::speech::Speech::new(&state) {
@@ -442,6 +498,8 @@ impl NativeEffects {
             model_name: Some(row.name.clone()),
             parent_agent_id: Some(o.root_agent.clone()),
             keep_chat_slot: run.keep_free_slots > 0,
+            // Known issue #28: the pipeline, not the coordinator turn, owns it.
+            pipeline_owned: true,
             origin: Some(octipus_agent::persistence::resolve_agent_origin(
                 Some(&o.root_agent),
                 "user",
@@ -527,6 +585,9 @@ impl NativeEffects {
             provider: row.provider.clone(),
         };
         let store = Arc::clone(&host.store);
+        // #15: model calls this worker made; none = no agent turn ran.
+        let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = Arc::clone(&calls);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
         let mut agent = Agent::new(
             KeyedProvider::new(&state, row.clone()),
@@ -537,6 +598,7 @@ impl NativeEffects {
         .with_handle(Arc::clone(&handle))
         .with_tool_sink(tools_sink)
         .with_usage_sink(Arc::new(move |call| {
+            counted.fetch_add(1, Ordering::Relaxed);
             let (store, usage) = (Arc::clone(&store), usage.clone());
             Box::pin(async move {
                 if let Err(err) = store.log_usage(&usage, &call).await {
@@ -597,10 +659,12 @@ impl NativeEffects {
             }
             Err(e) => {
                 handle.fail(&e.to_string());
+                // Known issues #12/#26/#36: refusals, logins and outages are
+                // not the item's failure.
                 return StageResult::Failed {
+                    kind: octipus_agent::pipeline_walk::classify_failure(&e.to_string(), &row.name),
                     message: e.to_string(),
                     tokens,
-                    kind: FailureKind::Other,
                 };
             }
         };
@@ -622,6 +686,8 @@ impl NativeEffects {
         let counters = StageCounters {
             commands_run: tally.commands.load(Ordering::Relaxed),
             workspace_observed: before.is_some() && after.is_some(),
+            model_calls: Some(calls.load(Ordering::Relaxed)),
+            usage: worker_usage(db, &id).await,
             ..StageCounters::default()
         };
         // `assertStageEvidence`'s read-only and file-change rules.
@@ -956,9 +1022,78 @@ async fn unpublish(db: &PgPool, pipeline_id: &str, request_id: &str) -> Result<(
     Ok(())
 }
 
+impl NativeEffects {
+    /// Known issue #57: a QA stage's `verifyCommand` through the role's own
+    /// `shell__run`, under the same policy as the stage worker's calls.
+    async fn run_verify(&self, run: &VerifyRun) -> Result<String, String> {
+        let state = self.state.upgrade().ok_or("front shut down")?;
+        let o = owner(&self.db, &run.pipeline_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("Pipeline {} not found.", run.pipeline_id))?;
+        let exec = crate::agent_host::tools(
+            &state,
+            crate::turn_tools::Turn {
+                agent: crate::turn_tools::AgentRef::Fixed(o.root_agent),
+                user_id: o.user,
+                session_id: o.session,
+                workspace_id: o.workspace,
+                role: run.role.clone(),
+                root: false,
+                topic: None,
+                model_name: None,
+                funding: Some("own".into()),
+                trigger: "user".into(),
+            },
+        )
+        .await
+        .ok_or("no tool runtime for this stage")?;
+        // The template's command (not the model's) may use shell features.
+        let call = exec(
+            "shell__run",
+            json!({ "command": run.command, "useShell": true }),
+        )
+        .ok_or("the shell tool is not available to this stage")?;
+        call.await
+    }
+}
+
 impl PipelineEffects for NativeEffects {
     async fn run_stage(&self, run: StageRun) -> StageResult {
         self.run_worker(run).await
+    }
+
+    /// Known issue #57: overnight, budget, completion and failure notices
+    /// land in the owner's notifications.
+    async fn notify(&self, notice: Notice) {
+        if let Err(err) = sqlx::query(
+            "INSERT INTO notifications (user_id, type, title, body, metadata)
+             VALUES ($1::uuid, $2, $3, $4, $5::jsonb)",
+        )
+        .bind(&notice.user_id)
+        .bind(notice.kind)
+        .bind(&notice.title)
+        .bind(&notice.body)
+        .bind(json!({ "pipelineId": notice.pipeline_id }).to_string())
+        .execute(&self.db)
+        .await
+        {
+            tracing::warn!(%err, pipeline_id = notice.pipeline_id, "Pipeline notice not delivered");
+        }
+    }
+
+    async fn verify_command(&self, run: VerifyRun) -> String {
+        if !run.tool_ids.iter().any(|t| t == "shell") {
+            return verify_without_shell(&run.command);
+        }
+        let header = format!(
+            "VERIFY COMMAND (from the pipeline, not the model): `{}`",
+            run.command
+        );
+        match self.run_verify(&run).await {
+            Ok(out) => format!("{header}\n{out}"),
+            Err(e) => format!("{header}\nENVIRONMENT BLOCKED: Could not be run: {e}"),
+        }
     }
 
     async fn ask(&self, pipeline_id: &str, ask: Ask) -> Answer {
@@ -1086,7 +1221,7 @@ impl PipelineEffects for NativeEffects {
         let Ok(Some(role)) = role_row(&self.db, &run.role).await else {
             return out;
         };
-        if let Ok(row) = stage_row(&self.db, &o.user, &role.topic).await {
+        if let Ok(row) = stage_row(&self.db, &o.user, &role.topic, &run.excluded_providers).await {
             out.insert("model".into(), json!(row.model_id));
             out.insert("modelName".into(), json!(row.name));
             out.insert("provider".into(), json!(row.provider));

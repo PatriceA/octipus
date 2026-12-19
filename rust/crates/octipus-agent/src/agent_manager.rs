@@ -132,6 +132,11 @@ pub struct SpawnOptions {
     /// The id to register under; `None`: a fresh one. A swarm child takes
     /// the id its node was admitted with (Node's node id is the worker id).
     pub id: Option<String>,
+    /// A pipeline stage worker (known issue #28): the pipeline owns it, so
+    /// neither a cascade from `parent_agent_id` (the coordinator) nor a
+    /// chat/session stop reaches it; only a pipeline stop or a stop of the
+    /// worker itself does.
+    pub pipeline_owned: bool,
 }
 
 /// The agent's context as handlers see it (`AgentContext`).
@@ -153,6 +158,7 @@ pub struct AgentContext {
     pub content_storage_off: bool,
     pub companion_briefing: bool,
     pub execution_environment_id: Option<String>,
+    pub pipeline_owned: bool,
     pub status: AgentStatus,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -642,6 +648,7 @@ impl AgentManager {
                     content_storage_off: opts.content_storage_off,
                     companion_briefing: opts.companion_briefing,
                     execution_environment_id: opts.execution_environment_id.clone(),
+                    pipeline_owned: opts.pipeline_owned,
                     status: AgentStatus::Idle,
                     created_at: now,
                     updated_at: now,
@@ -656,7 +663,11 @@ impl AgentManager {
             cancel: CancellationToken::new(),
             manager: Arc::downgrade(&self.0),
         });
-        if let Some(parent) = &opts.parent_agent_id {
+        if let Some(parent) = opts
+            .parent_agent_id
+            .as_ref()
+            .filter(|_| !opts.pipeline_owned)
+        {
             r.children
                 .entry(parent.clone())
                 .or_default()
@@ -741,6 +752,13 @@ impl AgentManager {
     #[must_use]
     pub fn get_by_session(&self, session_id: &str) -> Vec<Arc<AgentHandle>> {
         self.matching(|c| c.session_id == session_id)
+    }
+
+    /// The session's agents a chat or session stop may end: all but the
+    /// pipeline-owned stage workers (known issue #28).
+    #[must_use]
+    pub fn turn_agents(&self, session_id: &str) -> Vec<Arc<AgentHandle>> {
+        self.matching(|c| c.session_id == session_id && !c.pipeline_owned)
     }
 
     #[must_use]
@@ -892,10 +910,11 @@ impl AgentManager {
         agents.len()
     }
 
-    /// Stop every agent of a session.
+    /// Stop every agent of a session's turns; a pipeline's stage workers
+    /// are left to the pipeline (known issue #28).
     #[must_use = "the count/flag reports what was stopped"]
     pub fn stop_session(&self, session_id: &str, actor: Option<&str>) -> usize {
-        self.stop_all_of(&self.get_by_session(session_id), actor)
+        self.stop_all_of(&self.turn_agents(session_id), actor)
     }
 
     /// Stop every agent of a user.

@@ -71,6 +71,13 @@ use crate::text::{js_tail, js_trim};
 
 mod control;
 pub use control::{DecisionPrompt, LaneResume, open_decisions, recovery_records, resolve_recovery};
+mod delivery;
+mod stage_guard;
+pub use stage_guard::ran_no_turn;
+mod resilience;
+mod retained;
+pub use resilience::{auth_remediation, classify_failure};
+pub use retained::accept_retained_verdict;
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
@@ -367,6 +374,10 @@ pub struct StageRun {
     pub framework_verified: bool,
     /// The stage's template declaration: role tools, purpose, read-only.
     pub spec: StageSpec,
+    /// Providers that must not run this attempt (known issue #12: they
+    /// refused it). The effect moves to the next configured provider; when
+    /// none is left the attempt fails with the refusal again.
+    pub excluded_providers: Vec<String>,
 }
 
 /// One evidence-hook visit, for [`PipelineEffects::run_evidence_hooks`].
@@ -473,6 +484,18 @@ pub enum FailureKind {
     /// `StageReadOnlyViolation`: a read-only stage changed files. `report`
     /// is the stage's raw reply, kept for the coordinator.
     ReadOnly { report: String },
+    /// Known issue #12: the provider refused the content. Retried once on
+    /// the next provider; then only the item pauses.
+    Refusal { provider: String },
+    /// Known issue #26: the provider's login or key failed. No backup is
+    /// tried; the run pauses with `auth_required` and the remediation.
+    Auth {
+        provider: String,
+        remediation: String,
+    },
+    /// Known issue #36: a resolver or connection error. The same provider is
+    /// retried with backoff, then the stage waits for the network.
+    Network,
 }
 
 /// A question for a person (`requestPipelineApproval`).
@@ -657,6 +680,12 @@ pub trait PipelineEffects: Send + Sync {
     /// Deliver a notification; failures are the effect's to log.
     fn notify(&self, _notice: Notice) -> impl Future<Output = ()> + Send {
         async {}
+    }
+
+    /// Known issue #36: whether the providers are reachable again. A stage
+    /// waiting for the network reruns once this passes.
+    fn network_probe(&self) -> impl Future<Output = bool> + Send {
+        async { true }
     }
     /// The required gates on the run branch after a lane merged into it
     /// (`cwd` is the run checkout). Runs under the heavy-gate semaphore.
@@ -1858,8 +1887,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
             Ok(p) => p.map_or(0, |p| denial_records(&p.metadata).len()),
             Err(_) => 0,
         };
-        let outcome = self.walk(run, resume).await;
+        let outcome = match self.settle_auth(run).await {
+            Ok(()) => Box::pin(self.walk(run, resume)).await,
+            Err(e) => Err(e),
+        };
         let result = self.settle(run, outcome).await;
+        if let Err(err) = self.deliver_result(run).await {
+            tracing::error!(%err, pipeline_id = run.id, "Could not deliver the pipeline result to its session");
+        }
         if let Err(err) = self.publish_overnight_summary(run, previous_denials).await {
             tracing::error!(%err, pipeline_id = run.id, "Could not publish overnight denial summary");
         }
@@ -3030,7 +3065,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let run_meta = get_pipeline(db, &run.id)
             .await?
             .map_or(Value::Null, |p| p.metadata);
-        input.push_str(&run_decisions_brief(&run_meta));
+        input.push_str(&run_decisions_brief(
+            &run_meta,
+            &node.name,
+            &node.role,
+            item.map(|i| i.id.as_str()),
+        ));
+        if let Some(i) = item {
+            input.push_str(&item_edits_brief(&run_meta, &i.id));
+        }
         let feedback = s.pending_feedback.remove(cur);
         if let Some(f) = &feedback {
             input = format!(
@@ -3350,8 +3393,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             verification_only,
             framework_verified,
             spec: spec.clone(),
+            excluded_providers: Vec::new(),
         };
         let mut recheck_corrected = false;
+        let mut redispatched = false;
         // One attempt may run the worker more than once: after a recorded
         // user decision and after one environment-report correction
         // (`runStepNode` calling itself).
@@ -3386,7 +3431,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .bind(Value::Object(provider).to_string())
             .execute(db)
             .await?;
-            let result = self.effects.run_stage(stage.clone()).await;
+            let result = match self.take_retained(&run.id, cur, item_id).await? {
+                Some(retained) => retained,
+                None => self.effects.run_stage(stage.clone()).await,
+            };
             let tokens = match &result {
                 StageResult::Reply { tokens, .. }
                 | StageResult::ContractFailure { tokens, .. }
@@ -3419,6 +3467,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .execute(db)
                     .await?;
                 }
+            }
+            // Known issue #19: usage by token class and cost, per item and run.
+            if let StageResult::Reply { counters, .. } = &result
+                && let Some(u) = &counters.usage
+            {
+                crate::pipeline_budget::add_usage(db, &run.id, item.map(|i| i.id.as_str()), u)
+                    .await?;
             }
             let status_now = get_pipeline(db, &run.id)
                 .await?
@@ -3470,44 +3525,61 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         }
                         return Ok(StepVisit::Stopped(STOPPED_SUMMARY.to_owned()));
                     }
-                    match Box::pin(
-                        self.after_reply(
-                            run, node, spec, item_id, attempt_id, &raw, &counters, lane,
-                        ),
-                    )
+                    if let Some(after) = Box::pin(self.work_guard(
+                        run,
+                        s,
+                        node,
+                        spec,
+                        item_id,
+                        &raw,
+                        tokens,
+                        &counters,
+                        &mut redispatched,
+                        lane,
+                    ))
                     .await?
                     {
-                        After::Environment(_)
-                            if rechecking && counters.commands_run == 0 && !recheck_corrected =>
+                        after
+                    } else {
+                        match Box::pin(self.after_reply(
+                            run, node, spec, item_id, attempt_id, &raw, &counters, lane,
+                        ))
+                        .await?
                         {
-                            // The recheck ran nothing: one more try, then the
-                            // coordinator checks the stage's execution tool.
-                            recheck_corrected = true;
-                            After::Rerun("\n\nThe environment recheck produced no new command execution. Do not reuse the historical failure. Run the required gate now and report its new result; do not change product files to satisfy this check.".to_owned(), false)
-                        }
-                        After::Environment(_) if rechecking && counters.commands_run == 0 => {
-                            let p = get_pipeline(db, &run.id).await?;
-                            let previous = p
-                                .as_ref()
-                                .map_or(Value::Null, |p| p.metadata["environmentBlock"].clone());
-                            update_pipeline(
-                                db,
-                                &run.id,
-                                PipelineUpdate {
-                                    merge: Some(json!({ "lastEnvironmentBlock": previous })),
-                                    drop: &["environmentBlock"],
-                                    ..PipelineUpdate::default()
-                                },
-                            )
-                            .await?;
-                            After::Visit(
+                            After::Environment(_)
+                                if rechecking
+                                    && counters.commands_run == 0
+                                    && !recheck_corrected =>
+                            {
+                                // The recheck ran nothing: one more try, then the
+                                // coordinator checks the stage's execution tool.
+                                recheck_corrected = true;
+                                After::Rerun("\n\nThe environment recheck produced no new command execution. Do not reuse the historical failure. Run the required gate now and report its new result; do not change product files to satisfy this check.".to_owned(), false)
+                            }
+                            After::Environment(_) if rechecking && counters.commands_run == 0 => {
+                                let p = get_pipeline(db, &run.id).await?;
+                                let previous = p.as_ref().map_or(Value::Null, |p| {
+                                    p.metadata["environmentBlock"].clone()
+                                });
+                                update_pipeline(
+                                    db,
+                                    &run.id,
+                                    PipelineUpdate {
+                                        merge: Some(json!({ "lastEnvironmentBlock": previous })),
+                                        drop: &["environmentBlock"],
+                                        ..PipelineUpdate::default()
+                                    },
+                                )
+                                .await?;
+                                After::Visit(
                                 self.pause_for(run, node, Pause::Coordinator("Check this stage's available execution tool. Resume for a fresh required-gate execution; do not classify the old log as a new environment failure."),
                                     "The environment recheck did not execute the required command. The old error is historical; current environment status is unverified.", attempt_id, item_id, lane)
                                     .await?,
                             )
+                            }
+                            After::Complete => break (raw, output),
+                            other => other,
                         }
-                        After::Complete => break (raw, output),
-                        other => other,
                     }
                 }
                 StageResult::ContractFailure { message, .. } => {
@@ -3551,7 +3623,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         }).await?;
                         return Ok(StepVisit::Blocked("Read-only write flagged; verdict retained. Coordinator must inspect the write before resuming verification.".to_owned()));
                     }
-                    if tool_unavailable(&message) {
+                    if let Some(after) = Box::pin(
+                        self.resilient(run, node, &mut stage, &kind, &message, item_id, lane),
+                    )
+                    .await?
+                    {
+                        after
+                    } else if tool_unavailable(&message) {
                         After::Visit(
                             self.pause_for(
                                 run,
@@ -3688,6 +3766,24 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .await?;
         };
         self.settle_blocks(run, node, item_id, attempt_id).await?;
+        // Known issue #20: the item's latest commit, for the live plan view.
+        if let Some(i) = item_id
+            && let Some(head) = self
+                .effects
+                .workspace_head(lane_env.map(|(cwd, _)| cwd))
+                .await
+        {
+            sqlx::query(
+                "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{itemCommits}',
+                    COALESCE(metadata->'itemCommits', '{}'::jsonb) || jsonb_build_object($2::text, $3::text))
+                  WHERE id = $1::uuid",
+            )
+            .bind(&run.id)
+            .bind(i)
+            .bind(head)
+            .execute(db)
+            .await?;
+        }
         update_node(
             db,
             &node.id,
@@ -4275,6 +4371,16 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 merge: Some(json!({ "pendingDecision": record })),
                 ..PipelineUpdate::default()
             },
+        )
+        .await?;
+        self.post_event(
+            run,
+            "awaiting_decision",
+            &format!(
+                "Pipeline \"{}\" is waiting for your decision on \"{}\": {}",
+                run.cfg.title, target.title, pending.question
+            ),
+            json!({ "itemId": target.id, "options": pending.options }),
         )
         .await?;
         // #8: every open decision is kept by its item, so a prompt that
@@ -4999,6 +5105,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let id = run.id.as_str();
         let current = get_pipeline(db, id).await?;
         let meta = current.as_ref().map_or(Value::Null, |p| p.metadata.clone());
+        // Known issue #19: an explicit "no limit", and a money cap.
+        if crate::pipeline_budget::budget_mode(&meta) == "none" {
+            return Ok(None);
+        }
+        if let Some(summary) = crate::pipeline_budget::money_exhausted(&meta) {
+            set_status(db, id, "paused", &summary).await?;
+            return Ok(Some(summary));
+        }
         let budget = pipeline_budget(
             &meta,
             &get_nodes(db, id).await?,
@@ -5046,7 +5160,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         js_round(budget["percent"].as_f64()),
                         budget["projectionBasis"].as_str().unwrap_or_default()
                     ),
-                    question: "Continue with the next item? Its implementation, review and QA may exceed the pool. The run will stop before starting another item; resume_pipeline can raise tokenBudget.".to_owned(),
+                    question: format!(
+                        "Continue with the next item? Its implementation, review and QA may exceed the pool. The run will stop before starting another item; resume_pipeline can raise tokenBudget. {}",
+                        crate::pipeline_budget::prompt_disclosure(
+                            &meta,
+                            budget["projectionBasis"].as_str().unwrap_or_default()
+                        )
+                    ),
                 })
                 .await;
             answer.approved
@@ -5909,6 +6029,14 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 return Ok(Some(LaneEnd::Halted));
             }
+            // Known issue #19: a money cap pauses the run, also from a lane.
+            if let Some(summary) = get_pipeline(db, id)
+                .await?
+                .and_then(|p| crate::pipeline_budget::money_exhausted(&p.metadata))
+            {
+                set_status(db, id, "paused", &summary).await?;
+                return Ok(Some(LaneEnd::Halted));
+            }
             // The supervising goal's budget pauses the whole run, also from a lane (R5).
             if companion_stage::exhausted(db, id).await? {
                 set_status(db, id, "paused", companion_stage::BUDGET_EXHAUSTED).await?;
@@ -5956,7 +6084,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 json!({ "stage": node.name, "queueReason": null }),
             )
             .await?;
-            let attempt_id = uuid::Uuid::new_v4().to_string();
+            let attempt_id = match self.held_attempt(&item.id, &cursor).await? {
+                Some(held) => held,
+                None => uuid::Uuid::new_v4().to_string(),
+            };
             s.attempt_id = Some(attempt_id.clone());
             let spec = run.spec(&gnode).cloned();
             // The serial walker's sign-off gate, answered per lane (R5).
@@ -6085,7 +6216,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 short.node, short.outcome
                             ))));
                         }
-                        StepVisit::Again | StepVisit::AtCapacity | StepVisit::Goto(_) => continue,
+                        // #15: a stage sends the item back to its producer.
+                        StepVisit::Goto(to) => {
+                            cursor = to;
+                            continue;
+                        }
+                        StepVisit::Again | StepVisit::AtCapacity => continue,
                         StepVisit::Unescalated(o, short) => {
                             *unescalated = Some(short);
                             o
@@ -6624,7 +6760,7 @@ pub async fn load_item_lanes(db: &PgPool, pipeline_id: &str) -> Result<HashMap<S
 
 /// Known issue #17: the run-level decisions (`metadata.runDecisions`: id,
 /// the user's wording, scope, time) as a brief section; empty when none.
-fn run_decisions_brief(metadata: &Value) -> String {
+fn run_decisions_brief(metadata: &Value, stage: &str, role: &str, item: Option<&str>) -> String {
     let lines: Vec<String> = metadata
         .get("runDecisions")
         .and_then(Value::as_array)
@@ -6637,7 +6773,7 @@ fn run_decisions_brief(metadata: &Value) -> String {
                 .get("scope")
                 .and_then(Value::as_str)
                 .unwrap_or("whole run");
-            Some(format!("- {id} [{scope}]: {text}"))
+            decision_applies(scope, stage, role, item).then(|| format!("- {id} [{scope}]: {text}"))
         })
         .collect();
     if lines.is_empty() {
@@ -6645,6 +6781,61 @@ fn run_decisions_brief(metadata: &Value) -> String {
     }
     format!(
         "\n\nRECORDED RUN DECISIONS (the user's standing decisions for this run; a stage rule such as \"ask before an outward action\" is satisfied by a matching decision: act on it and do not ask again):\n{}",
+        lines.join("\n")
+    )
+}
+
+/// Known issue #17: whether a run decision's scope covers this stage visit:
+/// the whole run, or a scope naming the stage, its role or the item
+/// (`stage:<name>`, `role:<role>`, `item:<id>` or the bare name).
+fn decision_applies(scope: &str, stage: &str, role: &str, item: Option<&str>) -> bool {
+    let scope = js_trim(scope).to_lowercase();
+    if matches!(scope.as_str(), "" | "*" | "run" | "whole run" | "all") {
+        return true;
+    }
+    let (kind, name) = scope
+        .split_once(':')
+        .map_or(("", scope.as_str()), |(k, n)| (k, n.trim()));
+    let hit = |v: &str| v.to_lowercase() == name;
+    match kind {
+        "stage" => hit(stage),
+        "role" => hit(role),
+        "item" => item.is_some_and(hit),
+        _ => hit(stage) || hit(role) || item.is_some_and(hit),
+    }
+}
+
+/// Known issue #17: the coordinator's applied edits of this item
+/// (`itemEditHistory`) with their evidence, so a resumed stage sees why its
+/// item changed instead of treating the edit as unexplained.
+fn item_edits_brief(metadata: &Value, item: &str) -> String {
+    let lines: Vec<String> = metadata
+        .get("itemEditHistory")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|e| {
+            let named = |k: &str| {
+                e.get(k).and_then(Value::as_array).is_some_and(|a| {
+                    a.iter()
+                        .any(|v| v.as_str() == Some(item) || v["id"].as_str() == Some(item))
+                })
+            };
+            named("update") || named("reopen")
+        })
+        .map(|e| {
+            format!(
+                "- {}: {}",
+                e["appliedAt"].as_str().unwrap_or("earlier"),
+                e["evidence"].as_str().unwrap_or("(no evidence recorded)")
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nCOORDINATOR EDITS OF THIS ITEM (made on purpose by the coordinator, with the user's authority; not a new question):\n{}",
         lines.join("\n")
     )
 }

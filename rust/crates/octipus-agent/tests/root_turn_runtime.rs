@@ -784,6 +784,42 @@ fn a_cascading_stop_reaches_every_descendant() {
     assert_eq!(m.list().len(), 4);
 }
 
+/// Known issue #28: ending, stopping or interrupting the coordinator turn
+/// that started or resumed a pipeline never reaches the pipeline's stage
+/// worker; stopping the worker itself still does.
+#[test]
+fn a_coordinator_stop_never_reaches_a_pipeline_stage_worker_issue28() {
+    let m = AgentManager::new(10);
+    let spawn = |parent: Option<String>, root: bool, pipeline_owned: bool| {
+        let h = m
+            .spawn(SpawnOptions {
+                session_id: "s".into(),
+                user_id: "u".into(),
+                root,
+                parent_agent_id: parent,
+                pipeline_owned,
+                ..SpawnOptions::default()
+            })
+            .unwrap();
+        h.start();
+        h
+    };
+    let coordinator = spawn(None, true, false);
+    let child = spawn(Some(coordinator.id()), false, false);
+    let stage = spawn(Some(coordinator.id()), false, true);
+    let mut turn: Vec<String> = m.turn_agents("s").iter().map(|a| a.id()).collect();
+    turn.sort();
+    let mut expected = vec![coordinator.id(), child.id()];
+    expected.sort();
+    assert_eq!(turn, expected);
+    m.stop(&coordinator.id(), true, Some("u"));
+    assert_eq!(child.status(), AgentStatus::Stopped);
+    assert_eq!(stage.status(), AgentStatus::Running);
+    assert!(!stage.cancelled().is_cancelled());
+    m.stop(&stage.id(), false, None);
+    assert!(stage.cancelled().is_cancelled());
+}
+
 #[test]
 fn cleanup_forgets_finished_agents_and_the_bridge_drops_their_events() {
     let m = AgentManager::new(10);

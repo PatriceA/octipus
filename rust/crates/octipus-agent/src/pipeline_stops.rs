@@ -25,6 +25,11 @@ pub struct StageCounters {
     /// The stage's workspace snapshot could see its files (`onObserved`):
     /// passing evidence survives a read-only stage only then.
     pub workspace_observed: bool,
+    /// Model calls the worker made (known issue #15); `None` when the
+    /// effect does not count them.
+    pub model_calls: Option<u32>,
+    /// The stage's usage by token class and its cost (known issue #19).
+    pub usage: Option<crate::pipeline_budget::TokenClasses>,
 }
 
 /// `stageEnvironmentReason`: the reply's last 4,000 UTF-16 units when it

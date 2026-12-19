@@ -492,7 +492,7 @@ impl Dispatcher {
         }
         let running: Vec<_> = self
             .agents
-            .get_by_session(session)
+            .turn_agents(session)
             .into_iter()
             .filter(|a| a.context().user_id == ctx.user_id && a.status() == AgentStatus::Running)
             .collect();

@@ -13,6 +13,9 @@
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+/// KI-C W1d: stage resilience and result delivery, serial and lane paths.
+#[path = "pipeline_lanes/resilience.rs"]
+mod resilience;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -5112,7 +5115,17 @@ async fn overnight_summary_reports_new_denials_on_serial_and_lane_paths() {
         if label == "lanes" {
             assert!(o.meta.get("laneHistory").is_some(), "{label} ran in lanes");
         }
-        let notices = manager.effects().log.lock().unwrap().notices.clone();
+        // Only the overnight summary: every run also reports its result (#1).
+        let notices: Vec<_> = manager
+            .effects()
+            .log
+            .lock()
+            .unwrap()
+            .notices
+            .iter()
+            .filter(|n| n.0 == "pipeline_summary")
+            .cloned()
+            .collect();
         let posted: Vec<(String, Value)> = sqlx::query_as::<_, (String, String)>(
             "SELECT content, metadata::text FROM messages WHERE role = 'system' AND metadata->>'pipelineEvent' = 'overnight_summary'",
         )
