@@ -566,9 +566,12 @@ async fn hook_runtime(
     }
     let rt = state.plugins().await.map_err(|f| f.to_string())?;
     let known = rt.servers.servers();
+    // An enabled package whose entry is missing, or still the disabled one
+    // a sync in flight has not replaced, would let this call run unhooked.
+    // ponytail: a package that fails to load syncs on every dispatch.
     if names.iter().any(|n| {
         let id = octipus_plugins::registry::server_id(n);
-        !known.iter().any(|s| s.id == id)
+        !known.iter().any(|s| s.id == id && s.enabled && s.connected)
     }) {
         rt.servers
             .sync_with(&rt.svc)
@@ -1150,6 +1153,12 @@ impl Tools {
     /// The handlers' `ToolContext` of one call.
     fn context(&self, agent_id: String, selected: Option<Selected>) -> ToolContext {
         let t = &self.turn;
+        let egress_role_chain = self
+            .state
+            .upgrade()
+            .and_then(|s| crate::agent_host::live_manager(&s))
+            .map(|m| m.ancestor_roles(&agent_id))
+            .unwrap_or_default();
         ToolContext {
             agent_id,
             user_id: t.user_id.clone(),
@@ -1162,8 +1171,8 @@ impl Tools {
             funding: t.funding.clone(),
             model_name: t.model_name.clone(),
             // The spawn chain's roles (`egressRoleChain`): a root or REST
-            // worker has no ancestors.
-            egress_role_chain: Vec::new(),
+            // worker has no ancestors; a spawned worker judges under all.
+            egress_role_chain,
             remote_trigger: t.trigger == "remote",
             // A personal turn has no federated audience.
             audience_federated: false,

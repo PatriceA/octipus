@@ -729,6 +729,40 @@ impl AgentManager {
         false
     }
 
+    /// `egressRoleChain` of `agent_id`: its live ancestors' roles, root
+    /// first (Node's `withEgressRoleChain` at every spawn), so a spawned
+    /// worker's egress is judged under every role above it.
+    // ponytail: walks the children map per call (O(agents) per level);
+    // keep a parent index if spawn trees ever get large.
+    #[must_use]
+    pub fn ancestor_roles(&self, agent_id: &str) -> Vec<String> {
+        let r = lock(&self.0.registry);
+        let mut roles = Vec::new();
+        let mut seen = HashSet::new();
+        let mut current = agent_id.to_owned();
+        while let Some(parent) = r
+            .children
+            .iter()
+            .find(|(_, kids)| kids.contains(&current))
+            .map(|(p, _)| p.clone())
+        {
+            if !seen.insert(parent.clone()) {
+                break;
+            }
+            if let Some(role) = r
+                .agents
+                .get(&parent)
+                .map(|a| a.context().role)
+                .filter(|role| !role.is_empty())
+            {
+                roles.push(role);
+            }
+            current = parent;
+        }
+        roles.reverse();
+        roles
+    }
+
     fn matching(&self, keep: impl Fn(&AgentContext) -> bool) -> Vec<Arc<AgentHandle>> {
         lock(&self.0.registry)
             .agents
