@@ -1964,23 +1964,27 @@ async fn check_conflict_requeue(merge_first: Option<&str>) {
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
     let h = &o.history;
-    let first = h
+    // The coordinator logs lane ends in the order it collects them, so a
+    // loser's requeue may be logged before the winner's merge; the requeue,
+    // not the first `merged:` event, names the loser.
+    let loser = h
         .iter()
-        .find_map(|e| e.strip_prefix("merged:"))
-        .unwrap_or_else(|| panic!("no merge in {h:?}"));
-    assert!(matches!(first, "A" | "B"), "unexpected winner: {h:?}");
+        .find_map(|e| e.strip_prefix("requeued_serially:"))
+        .unwrap_or_else(|| panic!("no requeue in {h:?}"));
+    assert!(matches!(loser, "A" | "B"), "unexpected loser: {h:?}");
+    let winner = if loser == "A" { "B" } else { "A" };
     if let Some(expected) = merge_first {
-        assert_eq!(first, expected, "{h:?}");
+        assert_eq!(winner, expected, "{h:?}");
     }
-    let (winner, loser) = if first == "A" { ("A", "B") } else { ("B", "A") };
     // Both lanes ran side by side off the old tip, so the second merge must conflict.
-    assert!(
-        at(h, &format!("started:{loser}")) < at(h, &format!("merged:{winner}")),
-        "{h:?}"
-    );
+    assert!(h.contains(&format!("merged:{winner}")), "{h:?}");
     let requeued = format!("requeued_serially:{loser}");
     assert!(
-        at(h, &format!("merged:{winner}")) < at(h, &requeued),
+        at(h, &format!("started:{loser}")) < at(h, &requeued),
+        "{h:?}"
+    );
+    assert!(
+        at(h, &format!("started:{winner}")) < at(h, &requeued),
         "{h:?}"
     );
     assert!(
