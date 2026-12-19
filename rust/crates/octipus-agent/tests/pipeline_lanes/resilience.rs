@@ -94,6 +94,17 @@ pub(super) async fn rwalk(
     online: Arc<AtomicBool>,
     script: Script,
 ) -> (Arc<PipelineManager<Rx>>, String, tempfile::TempDir) {
+    rwalk_specs(pool, items, meta, &specs(body), online, script).await
+}
+
+pub(super) async fn rwalk_specs(
+    pool: &PgPool,
+    items: Vec<Item>,
+    meta: Value,
+    specs: &[StageSpec],
+    online: Arc<AtomicBool>,
+    script: Script,
+) -> (Arc<PipelineManager<Rx>>, String, tempfile::TempDir) {
     let (dir, git) = repo();
     let rx = Rx {
         fx: Fx::new(pool, git, items, meta),
@@ -103,7 +114,7 @@ pub(super) async fn rwalk(
     };
     let manager = Arc::new(PipelineManager::new(pool.clone(), rx));
     let (id, _) = manager
-        .create_and_run(&config(), &specs(body), |_| {})
+        .create_and_run(&config(), specs, |_| {})
         .await
         .unwrap();
     (manager, id, dir)
@@ -445,6 +456,81 @@ async fn results_reach_the_session_without_a_waiting_parent_issue1() {
                     assert!(asked[0].0.contains("Which way?"), "{}", asked[0].0);
                 }
                 _ => {}
+            }
+        }
+    }
+}
+
+fn worked(text: &str, tokens: i64, calls: u32) -> StageResult {
+    StageResult::Reply {
+        output: text.into(),
+        raw: text.into(),
+        tokens,
+        counters: StageCounters {
+            model_calls: Some(calls),
+            ..StageCounters::default()
+        },
+    }
+}
+
+/// Known issue #15, serial and lane paths. A coding stage that returns at
+/// once with an object and no model turn is re-dispatched once (never
+/// completed); a second idle run pauses only its item; a later stage that
+/// finds nothing to test sends the item back to Implement. The run never
+/// fails.
+#[tokio::test]
+async fn idle_stage_is_redispatched_and_nothing_to_test_returns_to_implement_issue15() {
+    let mut body = specs(&["Implement", "Check"]);
+    body[1].produces_artifacts = true;
+    for parallel in [1, 2] {
+        for case in ["once", "always", "nothing"] {
+            let (_pg, pool) = migrated().await;
+            let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+            let meta = json!({ "maxParallelItems": parallel });
+            let script: Script = Box::new(move |run, n| match (key_of(run).as_str(), case) {
+                ("Implement:A", "once") if n == 1 => Some(worked("{\"status\":\"ok\"}", 0, 0)),
+                ("Implement:A", "always") => Some(worked("{\"status\":\"ok\"}", 0, 0)),
+                ("Implement:A", _) => Some(worked("implemented A", 120, 2)),
+                ("Check:A", "nothing") if n == 1 => Some(reply(
+                    "Nothing to test: implementation still absent at afe3c590; working tree clean."
+                        .into(),
+                )),
+                _ => None,
+            });
+            let (m, id, _dir) =
+                rwalk_specs(&pool, items, meta, &body, Arc::default(), script).await;
+            let o = outcome(&pool, &id).await;
+            let label = format!("parallel {parallel} {case}");
+            assert_ne!(o.status, "failed", "{label}: {}", o.summary);
+            let implement = m.effects().calls_of("Implement:A");
+            match case {
+                "once" => {
+                    assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+                    assert_eq!(implement.len(), 2, "{label}");
+                    assert!(implement[1].input.contains("WITHOUT A MODEL TURN"));
+                    assert_eq!(implement[0].attempt_id, implement[1].attempt_id);
+                }
+                "always" => {
+                    assert_eq!(implement.len(), 2, "{label}: re-dispatched once");
+                    assert_ne!(o.items["A"], "done");
+                    assert_eq!(o.meta["idleStage"]["output"], "{\"status\":\"ok\"}");
+                    if parallel == 2 {
+                        assert_eq!(o.items["B"], "done", "{label}: the sibling continues");
+                    } else {
+                        assert_eq!(o.status, "paused");
+                    }
+                }
+                _ => {
+                    assert_eq!(o.status, "completed", "{label}: {}", o.summary);
+                    assert_eq!(implement.len(), 2, "{label}");
+                    assert_eq!(m.effects().calls_of("Check:A").len(), 2, "{label}");
+                    assert!(
+                        implement[1].input.contains("found nothing to test"),
+                        "{}",
+                        implement[1].input
+                    );
+                    assert_eq!(o.meta["nothingToTest"][&o.ids["A"]], 1);
+                }
             }
         }
     }

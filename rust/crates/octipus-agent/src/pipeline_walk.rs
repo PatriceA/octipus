@@ -70,6 +70,8 @@ use crate::qa_gate::{
 use crate::text::{js_tail, js_trim};
 
 mod delivery;
+mod stage_guard;
+pub use stage_guard::ran_no_turn;
 mod resilience;
 pub use resilience::{auth_remediation, classify_failure};
 
@@ -3289,6 +3291,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             excluded_providers: Vec::new(),
         };
         let mut recheck_corrected = false;
+        let mut redispatched = false;
         // One attempt may run the worker more than once: after a recorded
         // user decision and after one environment-report correction
         // (`runStepNode` calling itself).
@@ -3407,44 +3410,61 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         }
                         return Ok(StepVisit::Stopped(STOPPED_SUMMARY.to_owned()));
                     }
-                    match Box::pin(
-                        self.after_reply(
-                            run, node, spec, item_id, attempt_id, &raw, &counters, lane,
-                        ),
-                    )
+                    if let Some(after) = Box::pin(self.work_guard(
+                        run,
+                        s,
+                        node,
+                        spec,
+                        item_id,
+                        &raw,
+                        tokens,
+                        &counters,
+                        &mut redispatched,
+                        lane,
+                    ))
                     .await?
                     {
-                        After::Environment(_)
-                            if rechecking && counters.commands_run == 0 && !recheck_corrected =>
+                        after
+                    } else {
+                        match Box::pin(self.after_reply(
+                            run, node, spec, item_id, attempt_id, &raw, &counters, lane,
+                        ))
+                        .await?
                         {
-                            // The recheck ran nothing: one more try, then the
-                            // coordinator checks the stage's execution tool.
-                            recheck_corrected = true;
-                            After::Rerun("\n\nThe environment recheck produced no new command execution. Do not reuse the historical failure. Run the required gate now and report its new result; do not change product files to satisfy this check.".to_owned(), false)
-                        }
-                        After::Environment(_) if rechecking && counters.commands_run == 0 => {
-                            let p = get_pipeline(db, &run.id).await?;
-                            let previous = p
-                                .as_ref()
-                                .map_or(Value::Null, |p| p.metadata["environmentBlock"].clone());
-                            update_pipeline(
-                                db,
-                                &run.id,
-                                PipelineUpdate {
-                                    merge: Some(json!({ "lastEnvironmentBlock": previous })),
-                                    drop: &["environmentBlock"],
-                                    ..PipelineUpdate::default()
-                                },
-                            )
-                            .await?;
-                            After::Visit(
+                            After::Environment(_)
+                                if rechecking
+                                    && counters.commands_run == 0
+                                    && !recheck_corrected =>
+                            {
+                                // The recheck ran nothing: one more try, then the
+                                // coordinator checks the stage's execution tool.
+                                recheck_corrected = true;
+                                After::Rerun("\n\nThe environment recheck produced no new command execution. Do not reuse the historical failure. Run the required gate now and report its new result; do not change product files to satisfy this check.".to_owned(), false)
+                            }
+                            After::Environment(_) if rechecking && counters.commands_run == 0 => {
+                                let p = get_pipeline(db, &run.id).await?;
+                                let previous = p.as_ref().map_or(Value::Null, |p| {
+                                    p.metadata["environmentBlock"].clone()
+                                });
+                                update_pipeline(
+                                    db,
+                                    &run.id,
+                                    PipelineUpdate {
+                                        merge: Some(json!({ "lastEnvironmentBlock": previous })),
+                                        drop: &["environmentBlock"],
+                                        ..PipelineUpdate::default()
+                                    },
+                                )
+                                .await?;
+                                After::Visit(
                                 self.pause_for(run, node, Pause::Coordinator("Check this stage's available execution tool. Resume for a fresh required-gate execution; do not classify the old log as a new environment failure."),
                                     "The environment recheck did not execute the required command. The old error is historical; current environment status is unverified.", attempt_id, item_id, lane)
                                     .await?,
                             )
+                            }
+                            After::Complete => break (raw, output),
+                            other => other,
                         }
-                        After::Complete => break (raw, output),
-                        other => other,
                     }
                 }
                 StageResult::ContractFailure { message, .. } => {
@@ -5667,7 +5687,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 short.node, short.outcome
                             ))));
                         }
-                        StepVisit::Again | StepVisit::AtCapacity | StepVisit::Goto(_) => continue,
+                        // #15: a stage sends the item back to its producer.
+                        StepVisit::Goto(to) => {
+                            cursor = to;
+                            continue;
+                        }
+                        StepVisit::Again | StepVisit::AtCapacity => continue,
                         StepVisit::Unescalated(o, short) => {
                             *unescalated = Some(short);
                             o

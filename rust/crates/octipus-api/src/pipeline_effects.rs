@@ -541,6 +541,9 @@ impl NativeEffects {
             provider: row.provider.clone(),
         };
         let store = Arc::clone(&host.store);
+        // #15: model calls this worker made; none = no agent turn ran.
+        let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = Arc::clone(&calls);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
         let mut agent = Agent::new(
             KeyedProvider::new(&state, row.clone()),
@@ -551,6 +554,7 @@ impl NativeEffects {
         .with_handle(Arc::clone(&handle))
         .with_tool_sink(tools_sink)
         .with_usage_sink(Arc::new(move |call| {
+            counted.fetch_add(1, Ordering::Relaxed);
             let (store, usage) = (Arc::clone(&store), usage.clone());
             Box::pin(async move {
                 if let Err(err) = store.log_usage(&usage, &call).await {
@@ -630,6 +634,7 @@ impl NativeEffects {
         let counters = StageCounters {
             commands_run: tally.commands.load(Ordering::Relaxed),
             workspace_observed: before.is_some() && after.is_some(),
+            model_calls: Some(calls.load(Ordering::Relaxed)),
             ..StageCounters::default()
         };
         // `assertStageEvidence`'s read-only and file-change rules.
