@@ -227,3 +227,54 @@ async fn run_repository_is_set_validated_and_required_for_lanes_issue32() {
     let (_, body) = call(&app, "PATCH", &uri, "bob", Some(json!({"repoPath": repo}))).await;
     assert_eq!(body["error"], "Pipeline not found", "{body}");
 }
+
+/// #39: the owner's partial close over the settings route rewrites the
+/// item's acceptance, moves the deferred criterion and refuses a criterion
+/// the item does not hold.
+#[tokio::test]
+async fn scope_decision_moves_deferred_criteria_issue39() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let ids: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO plan_items (pipeline_id, ordinal, title, acceptance) VALUES
+           ($1::uuid, 0, 'A', '[\"works\",\"broken\"]'::jsonb), ($1::uuid, 1, 'B', '[]'::jsonb)
+         RETURNING id::text",
+    )
+    .bind(PAUSED)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let uri = format!("/api/pipelines/{PAUSED}/settings");
+    let decision = |keep: Value| {
+        json!({"scopeDecision": {"itemId": ids[0], "deferTo": ids[1], "keep": keep,
+            "decision": "Close A partially"}})
+    };
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &uri,
+        "alice",
+        Some(decision(json!(["nope"]))),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &uri,
+        "alice",
+        Some(decision(json!(["works"]))),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["scopeDecision"]["deferred"], json!(["broken"]));
+    let acceptance: Vec<String> = sqlx::query_scalar(
+        "SELECT acceptance::text FROM plan_items WHERE pipeline_id = $1::uuid ORDER BY ordinal",
+    )
+    .bind(PAUSED)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(acceptance, ["[\"works\"]", "[\"broken\"]"]);
+}

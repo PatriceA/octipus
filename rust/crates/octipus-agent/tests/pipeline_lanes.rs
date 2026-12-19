@@ -191,6 +191,8 @@ struct Log {
     decision_asks: usize,
     /// QA escalations shown.
     escalations: usize,
+    /// The feedback each QA escalation carried (#39).
+    escalation_feedback: Vec<String>,
 }
 
 struct Fx {
@@ -251,6 +253,21 @@ impl Fx {
                     .await
                     .unwrap();
             }
+        }
+        // `meta.scopeDecision` (#39): the owner's partial close, by titles.
+        let d = &self.meta["scopeDecision"];
+        if d.is_object() {
+            let keep: Vec<String> = serde_json::from_value(d["keep"].clone()).unwrap();
+            octipus_agent::pipeline_scope::apply_scope_decision(
+                &self.pool,
+                pipeline,
+                &ids[d["item"].as_str().unwrap()],
+                &keep,
+                &ids[d["deferTo"].as_str().unwrap()],
+                d["decision"].as_str().unwrap(),
+            )
+            .await
+            .unwrap();
         }
         let mut tokens = serde_json::Map::new();
         for i in self.items.iter().filter(|i| !i.queued) {
@@ -808,9 +825,10 @@ impl PipelineEffects for Fx {
                     reason: None,
                 };
             }
-            Ask::QaEscalation { .. } => {
+            Ask::QaEscalation { verdict, .. } => {
                 let mut l = self.log.lock().unwrap();
                 l.escalations += 1;
+                l.escalation_feedback.push(verdict.feedback);
                 // `meta.qaRework`: answer the first N escalations with rework.
                 if l.escalations as u64 <= self.meta["qaRework"].as_u64().unwrap_or(0) {
                     return Answer {
@@ -915,6 +933,11 @@ impl PipelineEffects for Fx {
 
     fn lanes(&self) -> Option<GitLanes> {
         Some(self.git.clone())
+    }
+
+    /// `meta.head`: every QA attempt sees this one clean tree (#39).
+    async fn workspace_head(&self, _cwd: Option<&str>) -> Option<String> {
+        self.meta["head"].as_str().map(str::to_owned)
     }
 
     /// `meta.runRepository`: bind lanes the production way (#32), from the
@@ -2771,6 +2794,69 @@ async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
 /// Known issue #84, serial and lane paths: "rework with these findings"
 /// sends the QA findings back to Implementation with exactly one more QA
 /// attempt; a later Abort leaves the run `failed`.
+/// #39: the owner closes A partially, deferring "broken" to B. A's
+/// acceptance is rewritten, B carries the deferred criterion, a QA failure
+/// on the same unchanged tree escalates at once instead of looping again,
+/// and the escalation names the owner decision. Serial and lane paths.
+#[tokio::test]
+async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                qa_fail: true,
+                ..item("A", lane(&["a.txt"]))
+            },
+            item("B", lane(&["b.txt"])),
+        ];
+        let decision = "Close A partially; the broken path moves to B";
+        let meta = json!({
+            "maxParallelItems": parallel, "head": "3bbb4c1",
+            "criteria": { "A": ["works", "broken"], "B": ["b works"] },
+            "scopeDecision": { "item": "A", "keep": ["works"], "deferTo": "B", "decision": decision },
+        });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        let a: (String,) =
+            sqlx::query_as("SELECT acceptance::text FROM plan_items WHERE id = $1::uuid")
+                .bind(&o.ids["A"])
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let b: (String,) =
+            sqlx::query_as("SELECT acceptance::text FROM plan_items WHERE id = $1::uuid")
+                .bind(&o.ids["B"])
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&a.0).unwrap(),
+            json!(["works"])
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&b.0).unwrap(),
+            json!(["b works", "broken"])
+        );
+        assert_eq!(
+            o.meta["scopeDecisions"][&o.ids["A"]]["deferred"],
+            json!(["broken"])
+        );
+        let log = manager.effects().log.lock().unwrap();
+        let qa_runs = log.runs.iter().filter(|r| *r == "QA:A").count();
+        // Two failures on one tree: no third loop (the retry budget allows more).
+        assert_eq!(qa_runs, 2, "parallel {parallel}: {:?}", log.runs);
+        assert_eq!(log.implement_inputs["A"].len(), 2, "parallel {parallel}");
+        assert_eq!(log.escalations, 1, "parallel {parallel}");
+        let feedback = &log.escalation_feedback[0];
+        assert!(
+            feedback.contains(decision) && feedback.contains("\"broken\""),
+            "parallel {parallel}: {feedback}"
+        );
+        assert_eq!(o.items["A"], "failed", "parallel {parallel}");
+    }
+}
+
 #[tokio::test]
 async fn qa_escalation_rework_grants_one_attempt_and_abort_fails_the_run_issue84() {
     for parallel in [1, 2] {

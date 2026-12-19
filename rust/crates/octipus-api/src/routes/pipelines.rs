@@ -1625,6 +1625,37 @@ pub(crate) async fn delete_item(
     )
 }
 
+/// `scopeDecision` of `PATCH …/settings` (#39): `{itemId, keep, deferTo,
+/// decision}`; the item's acceptance becomes `keep`, the rest moves to
+/// `deferTo`.
+async fn set_scope_decision(state: &AppState, p: &Principal, id: &str, d: &Value) -> Out<Reply> {
+    let text = |k: &str| d.get(k).and_then(Value::as_str);
+    let keep: Option<Vec<String>> = d
+        .get("keep")
+        .and_then(|k| serde_json::from_value(k.clone()).ok());
+    let (Some(item), Some(defer_to), Some(decision), Some(keep)) =
+        (text("itemId"), text("deferTo"), text("decision"), keep)
+    else {
+        return Err(invalid());
+    };
+    let w = who(p)?;
+    let db = db(state)?;
+    if find(db, &w, id).await?.is_none() {
+        return error("Pipeline not found");
+    }
+    match octipus_agent::pipeline_scope::apply_scope_decision(
+        db, id, item, &keep, defer_to, decision,
+    )
+    .await
+    {
+        Ok(record) => Ok(Reply::ok(json!({ "scopeDecision": record }))),
+        Err(octipus_agent::pipeline_walk::PipelineError::Invalid(m)) => {
+            refused(StatusCode::BAD_REQUEST, m)
+        }
+        Err(e) => Err(fail(e)),
+    }
+}
+
 /// The run's repository checked for lanes: `Err` names what is missing.
 async fn usable_repository(db: &PgPool, id: &str) -> Out<Result<(), String>> {
     use octipus_agent::pipeline_lanes as lanes;
@@ -1685,7 +1716,17 @@ pub(crate) async fn settings(
 ) -> Result<Reply, Failure> {
     done(
         async {
-            let b = object(&bytes, &["maxParallelItems", "tokenBudget", "runDecision", "repoPath"])?;
+            let b = object(
+                &bytes,
+                &["maxParallelItems", "tokenBudget", "runDecision", "repoPath", "scopeDecision"],
+            )?;
+            // Known issue #39: the owner's partial close of one item.
+            if let Some(d) = b.get("scopeDecision") {
+                if b.len() != 1 {
+                    return Err(invalid());
+                }
+                return set_scope_decision(&state, &p, &id, d).await;
+            }
             // Known issue #32: the run's repository, set explicitly.
             if let Some(repo) = b.get("repoPath") {
                 let Some(repo) = repo.as_str().filter(|_| b.len() == 1) else {

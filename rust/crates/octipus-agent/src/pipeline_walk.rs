@@ -569,6 +569,15 @@ pub trait PipelineEffects: Send + Sync {
     fn workspace_head(&self, _cwd: Option<&str>) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
+    /// [`Self::workspace_head`] for run `pipeline_id`, which may know the
+    /// run's own repository when `cwd` is `None` (#32, #39).
+    fn workspace_head_for(
+        &self,
+        _pipeline_id: &str,
+        cwd: Option<&str>,
+    ) -> impl Future<Output = Option<String>> + Send {
+        self.workspace_head(cwd)
+    }
     /// The git worktrees plan-item lanes run in. Without them items run
     /// one at a time, whatever `maxParallelItems` says.
     fn lanes(&self) -> Option<GitLanes> {
@@ -3686,7 +3695,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             let mut ledger = qa_ledger(s, cur);
             let head = self
                 .effects
-                .workspace_head(lane_env.map(|(cwd, _)| cwd))
+                .workspace_head_for(&run.id, lane_env.map(|(cwd, _)| cwd))
                 .await;
             let n = u32::try_from(ledger.len() + 1).unwrap_or(u32::MAX);
             ledger.push(attempt_from_verdict(&qa, &acceptance, n, head));
@@ -3722,11 +3731,29 @@ impl<E: PipelineEffects> PipelineManager<E> {
             NodeOutcome::QaFail
         };
         if outcome != NodeOutcome::QaPass {
-            if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)) {
+            // #39: a failure on the same clean tree and criteria as the last
+            // one escalates now; another loop would judge the same work.
+            let repeat = outcome == NodeOutcome::QaFail
+                && crate::pipeline_scope::unchanged_failure(&qa_ledger(s, cur));
+            if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)).filter(|_| !repeat)
+            {
                 s.pending_feedback.insert(next.to.clone(), verdict);
             } else if outcome == NodeOutcome::QaFail
-                && is_retry_exhausted(&run.graph, cur, &trav(s))
+                && (repeat || is_retry_exhausted(&run.graph, cur, &trav(s)))
             {
+                // #39: name the owner decision the failures conflict with.
+                let mut verdict = verdict;
+                if let Some(item) = in_loop
+                    && let Some(note) = crate::pipeline_scope::conflicting_decision(
+                        db,
+                        &run.id,
+                        &item.id,
+                        &verdict.issues,
+                    )
+                    .await?
+                {
+                    verdict.feedback = format!("{}\n\n{note}", verdict.feedback);
+                }
                 let retry = run
                     .graph
                     .edges

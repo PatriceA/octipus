@@ -22,6 +22,7 @@ pub mod persistence;
 pub mod pipeline;
 pub mod pipeline_evidence;
 pub mod pipeline_lanes;
+pub mod pipeline_scope;
 pub mod pipeline_stops;
 pub mod pipeline_walk;
 pub mod prompt;

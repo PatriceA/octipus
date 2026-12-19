@@ -1002,6 +1002,18 @@ impl PipelineEffects for NativeEffects {
         }
     }
 
+    /// The run's own repository when no lane worktree is given (#32, #39).
+    async fn workspace_head_for(&self, pipeline_id: &str, cwd: Option<&str>) -> Option<String> {
+        let repo = match cwd {
+            Some(cwd) => cwd.to_owned(),
+            None => octipus_agent::pipeline_lanes::run_repository(&self.db, pipeline_id)
+                .await
+                .ok()
+                .flatten()?,
+        };
+        self.workspace_head(Some(&repo)).await
+    }
+
     /// `workspaceHead` for a lane's worktree; the run's own workspace is not
     /// known to this call.
     async fn workspace_head(&self, cwd: Option<&str>) -> Option<String> {
