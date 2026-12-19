@@ -832,6 +832,10 @@ impl PipelineEffects for Fx {
                     l.decision_asks += 1;
                     l.decision_asks
                 };
+                // `meta.decisionHold`: nobody answers; only a withdrawal ends it.
+                if self.meta["decisionHold"] == true {
+                    std::future::pending::<()>().await;
+                }
                 // `meta.decisionExpires`: the first N decision prompts expire.
                 if asked as u64 <= self.meta["decisionExpires"].as_u64().unwrap_or(0) {
                     return Answer {
@@ -2602,6 +2606,110 @@ async fn answering_a_lane_decision_while_siblings_run_unblocks_it_issue49() {
         1,
         "not asked again"
     );
+}
+
+/// Known issue #9: while the run waits on a decision nobody answers, the
+/// user skips (or edits) the item behind it. The prompt is withdrawn and
+/// the run goes on at once, without an answer: a skip ends the item, an
+/// edit reruns the stage told why the question is gone.
+async fn check_withdrawal(lane_path: bool, edit: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let (a, b) = if lane_path {
+        (item("A", lane(&["a"])), item("B", lane(&["b"])))
+    } else {
+        (item("A", None), item("B", None))
+    };
+    let items = vec![Item { decide: true, ..a }, b];
+    let fx = Fx::new(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2, "decisionHold": true }),
+    );
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    let m = manager.clone();
+    let walker = tokio::spawn(async move {
+        m.create_and_run(&config(), &specs(&body), |_| {})
+            .await
+            .unwrap()
+    });
+    let id = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let row: Option<String> = sqlx::query_scalar("SELECT id::text FROM pipelines LIMIT 1")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            if let Some(id) = row
+                && !open_decisions(&outcome(&pool, &id).await.meta).is_empty()
+            {
+                break id;
+            }
+        }
+    })
+    .await
+    .expect("the decision was never asked");
+    let change = if edit {
+        "UPDATE plan_items SET detail = 'narrowed: no choice needed', updated_at = now() WHERE title = 'A'"
+    } else {
+        "UPDATE plan_items SET status = 'skipped', updated_at = now() WHERE title = 'A'"
+    };
+    sqlx::query(change).execute(&pool).await.unwrap();
+    if let Ok(done) = tokio::time::timeout(Duration::from_secs(30), walker).await {
+        done.unwrap();
+    } else {
+        let o = outcome(&pool, &id).await;
+        let log = manager.effects().log.lock().unwrap();
+        panic!(
+            "the wait was not released: {} {:?} {:?} {}",
+            o.status, o.items, log.runs, o.meta
+        );
+    }
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert!(
+        o.meta.get("userDecisions").is_none(),
+        "nobody answered: {}",
+        o.meta
+    );
+    assert_eq!(o.items["B"], "done");
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1);
+    if edit {
+        assert_eq!(o.items["A"], "done");
+        assert!(
+            log.implement_inputs["A"][1].contains("DECISION WITHDRAWN"),
+            "{:?}",
+            log.implement_inputs["A"]
+        );
+    } else {
+        assert_eq!(o.items["A"], "skipped");
+        assert_eq!(log.implement_inputs["A"].len(), 1);
+        assert!(!log.runs.contains(&"QA:A".to_owned()), "{:?}", log.runs);
+    }
+}
+
+#[tokio::test]
+async fn skipping_the_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(false, false).await;
+}
+
+#[tokio::test]
+async fn skipping_the_lane_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(true, false).await;
+}
+
+#[tokio::test]
+async fn editing_the_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(false, true).await;
+}
+
+#[tokio::test]
+async fn editing_the_lane_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(true, true).await;
 }
 
 /// Item #77: lane decisions expose the same metadata as serial decisions,

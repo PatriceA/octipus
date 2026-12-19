@@ -677,8 +677,12 @@ impl NativeEffects {
             .into_iter()
             .map(|p| p.id)
             .collect();
+        // Known issue #9: a walker that withdraws the question drops this
+        // future; the prompt is then expired instead of left waiting.
+        let asked = cancel.child_token();
+        let _withdrawn = asked.clone().drop_guard();
         let asking = {
-            let (state, cancel) = (Arc::clone(&state), cancel.clone());
+            let (state, cancel) = (Arc::clone(&state), asked.clone());
             let (user, session, agent) = (o.user.clone(), o.session.clone(), o.root_agent.clone());
             let (summary, question) = (summary.clone(), question.clone());
             tokio::spawn(async move {

@@ -588,7 +588,9 @@ pub(super) async fn record_open_decision(
     pipeline_id: &str,
     item: &str,
     record: &Value,
-) -> Result<()> {
+) -> Result<ItemText> {
+    // Taken before the prompt is visible, so no edit can slip in unseen.
+    let asked = item_text(db, item).await?;
     sqlx::query(
         "UPDATE pipelines SET metadata = jsonb_set(
             jsonb_set(COALESCE(metadata, '{}'::jsonb), '{openDecisions}',
@@ -601,7 +603,7 @@ pub(super) async fn record_open_decision(
     .bind(record.to_string())
     .execute(db)
     .await?;
-    Ok(())
+    Ok(asked)
 }
 
 /// A run's unanswered decisions: `openDecisions`, plus a `pendingDecision`
@@ -844,4 +846,108 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
             },
         ))
     }
+}
+
+// ── withdrawing an open decision (#9) ────────────────────────────────────
+
+/// Why an open decision prompt was withdrawn.
+pub(super) enum Withdrawal {
+    /// The item the stage works on was skipped.
+    BlockedSkipped,
+    /// The decision item itself was settled (done or skipped).
+    Settled(String),
+    /// The decision item's title, detail or acceptance changed.
+    Edited,
+}
+
+/// A decision item's status and its text as the person answering sees it.
+pub(super) type ItemText = Option<(String, String)>;
+
+async fn item_text(db: &PgPool, item: &str) -> Result<ItemText> {
+    Ok(sqlx::query_as(
+        "SELECT status::text, concat_ws(chr(31), title, detail, acceptance::text)
+           FROM plan_items WHERE id = $1::uuid",
+    )
+    .bind(item)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Resolves once the user edited or skipped the item a decision prompt is
+/// about (or the item the stage works on), applying queued plan edits at
+/// once instead of at the next stage boundary. Never resolves otherwise.
+pub(super) async fn decision_withdrawn(
+    db: &PgPool,
+    pipeline_id: &str,
+    target: &str,
+    blocked: Option<&str>,
+    asked: &ItemText,
+) -> Result<Withdrawal> {
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let queued = get_pipeline(db, pipeline_id).await?.is_some_and(|p| {
+            super::truthy(p.metadata.get("pendingItemEdits").unwrap_or(&Value::Null))
+        });
+        if queued {
+            Box::pin(super::apply_item_edits(db, pipeline_id))
+                .await
+                .map_err(invalid)?;
+        }
+        if let Some(b) = blocked
+            && super::item_status(db, b).await? == "skipped"
+        {
+            return Ok(Withdrawal::BlockedSkipped);
+        }
+        let now = item_text(db, target).await?;
+        match (&now, asked) {
+            (None, _) => return Ok(Withdrawal::Settled("deleted".to_owned())),
+            (Some((status, _)), _) if matches!(status.as_str(), "done" | "skipped") => {
+                return Ok(Withdrawal::Settled(status.clone()));
+            }
+            (Some((_, text)), Some((_, before))) if text != before => {
+                return Ok(Withdrawal::Edited);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The prompt leaves the run (`pendingDecision`, `openDecisions[target]`,
+/// the approval channel's `pendingApproval`), the run stops waiting, and
+/// the stage goes on: back to the loop head when its own item was skipped,
+/// else a rerun told why the question is gone.
+pub(super) async fn withdraw_decision(
+    db: &PgPool,
+    pipeline_id: &str,
+    target: &str,
+    why: Withdrawal,
+    spec: &StageSpec,
+) -> Result<super::After> {
+    sqlx::query(
+        "UPDATE pipelines SET updated_at = now(),
+            status = CASE WHEN status = 'awaiting_approval' THEN 'running'::pipeline_status ELSE status END,
+            metadata = ((CASE WHEN metadata->'pendingDecision'->>'itemId' = $2
+                              THEN metadata - 'pendingDecision' - 'pendingApproval' ELSE metadata END)
+                        #- ARRAY['openDecisions', $2])
+          WHERE id = $1::uuid",
+    )
+    .bind(pipeline_id)
+    .bind(target)
+    .execute(db)
+    .await?;
+    Ok(match why {
+        Withdrawal::BlockedSkipped => super::After::Visit(super::StepVisit::Again),
+        Withdrawal::Settled(status) => super::After::Rerun(
+            format!(
+                "\n\nDECISION WITHDRAWN: the user {status} plan item {target}, so its question no longer applies. Continue without it and do not ask it again."
+            ),
+            spec.produces_artifacts,
+        ),
+        Withdrawal::Edited => super::After::Rerun(
+            format!(
+                "\n\nDECISION WITHDRAWN: the user edited plan item {target} while its question was open. Re-read the item; raise blockedOnDecision again only if the edited item still needs a user choice."
+            ),
+            spec.produces_artifacts,
+        ),
+    })
 }

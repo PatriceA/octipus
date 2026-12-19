@@ -2066,6 +2066,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     }
                 }
             }
+            // #9: an item skipped directly (not through a queued edit), as
+            // when a skip withdraws the decision it waits on, leaves here.
+            if let Some(item) = &current_item
+                && let Some(head) = run.node(&cur).and_then(|n| n.parent_key.clone())
+                && item_status(db, &item.id).await? == "skipped"
+            {
+                cur = head;
+                current_item = None;
+                resumed_attempt = None;
+                resumed_partial = None;
+            }
             let is_resumed_attempt = resumed_attempt.is_some();
             let attempt_id = resumed_attempt
                 .take()
@@ -4101,22 +4112,28 @@ impl<E: PipelineEffects> PipelineManager<E> {
         .await?;
         // #8: every open decision is kept by its item, so a prompt that
         // expired can be shown again without a stage attempt.
-        control::record_open_decision(db, &run.id, &target.id, &record).await?;
-        let answer = self
-            .effects
-            .ask(
-                &run.id,
-                Ask::Decision {
-                    node: node.name.clone(),
-                    title: format!(
-                        "User decision required before this item can proceed: {}",
-                        target.title
-                    ),
-                    question: pending.question.clone(),
-                    options: pending.options.clone(),
-                },
-            )
-            .await;
+        let asked = control::record_open_decision(db, &run.id, &target.id, &record).await?;
+        let asking = self.effects.ask(
+            &run.id,
+            Ask::Decision {
+                node: node.name.clone(),
+                title: format!(
+                    "User decision required before this item can proceed: {}",
+                    target.title
+                ),
+                question: pending.question.clone(),
+                options: pending.options.clone(),
+            },
+        );
+        // #9: editing or skipping the item behind the question withdraws
+        // the prompt and releases the wait at once.
+        let answer = tokio::select! {
+            answer = asking => answer,
+            withdrawn = control::decision_withdrawn(db, &run.id, &target.id, item_id, &asked) => {
+                return control::withdraw_decision(db, &run.id, &target.id, withdrawn?, spec)
+                    .await;
+            }
+        };
         let has_options = pending.options.as_ref().is_some_and(|o| !o.is_empty());
         if decision_declined(answer.approved, answer.response.as_deref(), has_options) {
             let summary = format!(
