@@ -373,3 +373,79 @@ async fn dns_outage_retries_the_primary_then_waits_for_the_network_issue36() {
         );
     }
 }
+
+/// `pipeline_event` messages in the run's session: (content, metadata).
+pub(super) async fn events(pool: &PgPool, id: &str, event: &str) -> Vec<(String, Value)> {
+    sqlx::query_as::<_, (String, String)>(
+        "SELECT content, metadata::text FROM messages WHERE session_id = $1::uuid AND role = 'system'
+           AND metadata->>'pipelineId' = $2 AND metadata->>'pipelineEvent' = $3 ORDER BY created_at",
+    )
+    .bind(SESSION)
+    .bind(id)
+    .bind(event)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(c, m)| (c, serde_json::from_str(&m).unwrap()))
+    .collect()
+}
+
+/// Known issue #1, serial and lane paths: nobody waits on the walk (no
+/// parent turn), yet the session receives the completed, failed or paused
+/// result with its summary, and a decision prompt is announced there too.
+#[tokio::test]
+async fn results_reach_the_session_without_a_waiting_parent_issue1() {
+    for parallel in [1, 2] {
+        for case in ["completed", "failed", "decision"] {
+            let (_pg, pool) = migrated().await;
+            let mut a = item("A", lane(&["a"]));
+            a.decide = case == "decision";
+            let items = vec![a, item("B", lane(&["b"]))];
+            let meta = json!({ "maxParallelItems": parallel });
+            let script: Script = Box::new(move |run, _| {
+                (case == "failed" && key_of(run) == "Implement:A")
+                    .then(|| failed(FailureKind::Other, "cargo test: 3 failed"))
+            });
+            let (m, id, _dir) = rwalk(
+                &pool,
+                items,
+                meta,
+                &["Implement", "QA"],
+                Arc::default(),
+                script,
+            )
+            .await;
+            let o = outcome(&pool, &id).await;
+            let posted = events(&pool, &id, "pipeline_result").await;
+            assert_eq!(posted.len(), 1, "parallel {parallel} {case}: {posted:?}");
+            let (content, meta) = &posted[0];
+            assert_eq!(
+                meta["status"],
+                json!(o.status),
+                "parallel {parallel} {case}"
+            );
+            assert!(content.contains(&o.summary), "{content} / {}", o.summary);
+            assert!(content.contains("items done"), "{content}");
+            let notices = m.effects().fx.log.lock().unwrap().notices.clone();
+            let kind = format!(
+                "pipeline_{}",
+                if o.status == "completed" || o.status == "failed" {
+                    o.status.as_str()
+                } else {
+                    "paused"
+                }
+            );
+            assert!(notices.iter().any(|(k, _, _)| *k == kind), "{notices:?}");
+            match case {
+                "failed" if parallel == 1 => assert_eq!(o.status, "failed"),
+                "decision" => {
+                    let asked = events(&pool, &id, "awaiting_decision").await;
+                    assert_eq!(asked.len(), 1, "parallel {parallel}");
+                    assert!(asked[0].0.contains("Which way?"), "{}", asked[0].0);
+                }
+                _ => {}
+            }
+        }
+    }
+}

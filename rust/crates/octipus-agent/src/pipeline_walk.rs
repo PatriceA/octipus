@@ -69,6 +69,7 @@ use crate::qa_gate::{
 };
 use crate::text::{js_tail, js_trim};
 
+mod delivery;
 mod resilience;
 pub use resilience::{auth_remediation, classify_failure};
 
@@ -1860,6 +1861,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             Err(e) => Err(e),
         };
         let result = self.settle(run, outcome).await;
+        if let Err(err) = self.deliver_result(run).await {
+            tracing::error!(%err, pipeline_id = run.id, "Could not deliver the pipeline result to its session");
+        }
         if let Err(err) = self.publish_overnight_summary(run, previous_denials).await {
             tracing::error!(%err, pipeline_id = run.id, "Could not publish overnight denial summary");
         }
@@ -4123,6 +4127,16 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 merge: Some(json!({ "pendingDecision": record })),
                 ..PipelineUpdate::default()
             },
+        )
+        .await?;
+        self.post_event(
+            run,
+            "awaiting_decision",
+            &format!(
+                "Pipeline \"{}\" is waiting for your decision on \"{}\": {}",
+                run.cfg.title, target.title, pending.question
+            ),
+            json!({ "itemId": target.id, "options": pending.options }),
         )
         .await?;
         let answer = self
