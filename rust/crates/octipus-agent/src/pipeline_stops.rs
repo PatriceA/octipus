@@ -505,7 +505,7 @@ pub async fn settle_user_decision(
     }
     sqlx::query(
         "UPDATE pipelines SET status = 'running', summary = 'User decision recorded; continuing the saved stage.', updated_at = now(),
-            metadata = jsonb_set(metadata - 'pendingDecision', '{userDecisions}',
+            metadata = jsonb_set((metadata - 'pendingDecision') #- ARRAY['openDecisions', $2::jsonb->>'itemId'], '{userDecisions}',
               (CASE WHEN jsonb_typeof(metadata->'userDecisions') = 'array' THEN metadata->'userDecisions' ELSE '[]'::jsonb END)
                 || jsonb_build_array($2::jsonb))
           WHERE id = $1::uuid",

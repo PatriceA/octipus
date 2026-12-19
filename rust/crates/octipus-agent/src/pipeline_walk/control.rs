@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{
-    PipelineEffects, PipelineManager, PlanItem, Result, RunConfig, StageSpec, WalkState, compile,
-    get_checkpoint, get_nodes, get_pipeline, get_plan_items, invalid, lane_of, lane_walks,
-    save_lane,
+    Ask, PipelineEffects, PipelineManager, PlanItem, Result, RunConfig, StageSpec, WalkState,
+    compile, decision_declined, get_checkpoint, get_nodes, get_pipeline, get_plan_items, invalid,
+    lane_of, lane_walks, lock, save_lane,
 };
 
 /// How long [`PipelineManager::resume_lanes`] waits for a lane's next stage
@@ -564,4 +564,239 @@ pub async fn resolve_recovery(
         .await?;
     }
     Ok(updated)
+}
+
+// ── decisions (#8, #49) ──────────────────────────────────────────────────
+
+/// What showing a saved decision again did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionPrompt {
+    /// The decision item.
+    pub item_id: String,
+    /// The prompt is still open on the live walk; nothing new was shown.
+    pub already_open: bool,
+    /// The answer was recorded.
+    pub answered: bool,
+    /// What the answer unblocked (the run or the item's lane), if anything.
+    pub unblocked: Option<String>,
+}
+
+/// Keep `record` under `openDecisions[item]`, atomically (lanes write
+/// concurrently).
+pub(super) async fn record_open_decision(
+    db: &PgPool,
+    pipeline_id: &str,
+    item: &str,
+    record: &Value,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(
+            jsonb_set(COALESCE(metadata, '{}'::jsonb), '{openDecisions}',
+              CASE WHEN jsonb_typeof(metadata->'openDecisions') = 'object' THEN metadata->'openDecisions' ELSE '{}'::jsonb END),
+            ARRAY['openDecisions', $2], $3::jsonb)
+          WHERE id = $1::uuid",
+    )
+    .bind(pipeline_id)
+    .bind(item)
+    .bind(record.to_string())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A run's unanswered decisions: `openDecisions`, plus a `pendingDecision`
+/// written before that map existed.
+#[must_use]
+pub fn open_decisions(meta: &Value) -> Vec<Value> {
+    let mut out: Vec<Value> = meta["openDecisions"]
+        .as_object()
+        .map(|m| m.values().cloned().collect())
+        .unwrap_or_default();
+    let pending = &meta["pendingDecision"];
+    if pending.is_object() && !out.iter().any(|d| d["itemId"] == pending["itemId"]) {
+        out.push(pending.clone());
+    }
+    out
+}
+
+fn pick_decision(meta: &Value, item: Option<&str>) -> Result<Value> {
+    let open = open_decisions(meta);
+    let found: Vec<&Value> = open
+        .iter()
+        .filter(|d| {
+            item.is_none_or(|i| {
+                d["itemId"]
+                    .as_str()
+                    .is_some_and(|id| id == i || id.starts_with(i))
+            })
+        })
+        .collect();
+    match found.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(invalid(match item {
+            Some(i) => format!("No open decision on plan item {i}."),
+            None => "This pipeline has no open decision.".to_owned(),
+        })),
+        many => Err(invalid(format!(
+            "Several decisions are open; name the item: {}.",
+            many.iter()
+                .filter_map(|d| d["itemId"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+impl<E: PipelineEffects + 'static> PipelineManager<E> {
+    /// Show a saved decision again (#8), whatever the run's status and
+    /// without a stage visit or attempt: the question is asked as it was
+    /// recorded, and an answer is recorded as the user's decision
+    /// ([`Self::answer_decision`]). A prompt the live walk still holds open
+    /// is not asked twice.
+    ///
+    /// # Errors
+    /// No such open decision, or database failures.
+    pub async fn present_decision(
+        self: &Arc<Self>,
+        cfg: &RunConfig,
+        pipeline_id: &str,
+        specs: &[StageSpec],
+        item: Option<&str>,
+    ) -> Result<DecisionPrompt> {
+        let db = &self.db;
+        let p = get_pipeline(db, pipeline_id)
+            .await?
+            .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
+        let record = pick_decision(&p.metadata, item)?;
+        let item_id = record["itemId"].as_str().unwrap_or_default().to_owned();
+        let live = lock(&self.walking).contains(pipeline_id);
+        if live
+            && p.status == "awaiting_approval"
+            && p.metadata["pendingDecision"]["itemId"] == item_id.as_str()
+        {
+            return Ok(DecisionPrompt {
+                item_id,
+                already_open: true,
+                answered: false,
+                unblocked: None,
+            });
+        }
+        let node = get_nodes(db, pipeline_id)
+            .await?
+            .into_iter()
+            .find(|n| record["nodeKey"] == n.node_key.as_str())
+            .map_or_else(|| "Decision".to_owned(), |n| n.name);
+        let title = get_plan_items(db, pipeline_id)
+            .await?
+            .into_iter()
+            .find(|i| i.id == item_id)
+            .map_or_else(|| item_id.clone(), |i| i.title);
+        let options: Option<Vec<String>> = record["options"].as_array().map(|o| {
+            o.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        });
+        let has_options = options.as_ref().is_some_and(|o| !o.is_empty());
+        let answer = self
+            .effects
+            .ask(
+                pipeline_id,
+                Ask::Decision {
+                    node,
+                    title: format!("User decision required before this item can proceed: {title}"),
+                    question: record["question"].as_str().unwrap_or_default().to_owned(),
+                    options,
+                },
+            )
+            .await;
+        if !lock(&self.walking).contains(pipeline_id) {
+            // The approval channel marks a prompting run as waiting; a run
+            // no walk holds keeps the status it had.
+            sqlx::query(
+                "UPDATE pipelines SET status = $2::pipeline_status, summary = $3
+                  WHERE id = $1::uuid AND status IN ('running', 'awaiting_approval')",
+            )
+            .bind(pipeline_id)
+            .bind(&p.status)
+            .bind(&p.summary)
+            .execute(db)
+            .await?;
+        }
+        if decision_declined(answer.approved, answer.response.as_deref(), has_options) {
+            return Ok(DecisionPrompt {
+                item_id,
+                already_open: false,
+                answered: false,
+                unblocked: None,
+            });
+        }
+        let response = answer.response.unwrap_or_default();
+        self.answer_decision(cfg, pipeline_id, specs, &item_id, &response, &cfg.user_id)
+            .await
+    }
+
+    /// Record the user's answer to an open decision (#8, #49), whatever the
+    /// run's status: it joins `userDecisions` (the stage that asked reuses
+    /// it), and the open prompt is withdrawn.
+    ///
+    /// # Errors
+    /// No such open decision, a settled decision item, or database
+    /// failures.
+    pub async fn answer_decision(
+        self: &Arc<Self>,
+        _cfg: &RunConfig,
+        pipeline_id: &str,
+        _specs: &[StageSpec],
+        item: &str,
+        response: &str,
+        decided_by: &str,
+    ) -> Result<DecisionPrompt> {
+        let db = &self.db;
+        let p = get_pipeline(db, pipeline_id)
+            .await?
+            .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
+        let record = pick_decision(&p.metadata, Some(item))?;
+        let item_id = record["itemId"].as_str().unwrap_or_default().to_owned();
+        let items = get_plan_items(db, pipeline_id).await?;
+        if let Some(why) = items.iter().find(|i| i.id == item_id).and_then(settled) {
+            return Err(invalid(why));
+        }
+        let decision = json!({
+            "itemId": item_id,
+            "blockedItemId": record["blockedItemId"],
+            "nodeKey": record["nodeKey"],
+            "attemptId": record["attemptId"],
+            "question": record["question"],
+            "response": response,
+            "decidedBy": decided_by,
+            "decidedAt": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        });
+        let recorded: Option<String> = sqlx::query_scalar(
+            "UPDATE pipelines SET updated_at = now(), metadata = jsonb_set(
+                (CASE WHEN metadata->'pendingDecision'->>'itemId' = $2 THEN metadata - 'pendingDecision' ELSE metadata END)
+                  #- ARRAY['openDecisions', $2],
+                '{userDecisions}',
+                (CASE WHEN jsonb_typeof(metadata->'userDecisions') = 'array' THEN metadata->'userDecisions' ELSE '[]'::jsonb END)
+                  || jsonb_build_array($3::jsonb))
+              WHERE id = $1::uuid AND (metadata->'openDecisions' ? $2 OR metadata->'pendingDecision'->>'itemId' = $2)
+              RETURNING id::text",
+        )
+        .bind(pipeline_id)
+        .bind(&item_id)
+        .bind(decision.to_string())
+        .fetch_optional(db)
+        .await?;
+        if recorded.is_none() {
+            return Err(invalid(format!(
+                "The decision on {item_id} was already answered."
+            )));
+        }
+        Ok(DecisionPrompt {
+            item_id,
+            already_open: false,
+            answered: true,
+            unblocked: None,
+        })
+    }
 }

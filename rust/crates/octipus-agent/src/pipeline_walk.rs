@@ -70,7 +70,7 @@ use crate::qa_gate::{
 use crate::text::{js_tail, js_trim};
 
 mod control;
-pub use control::{LaneResume, recovery_records, resolve_recovery};
+pub use control::{DecisionPrompt, LaneResume, open_decisions, recovery_records, resolve_recovery};
 
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
@@ -4099,6 +4099,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
         )
         .await?;
+        // #8: every open decision is kept by its item, so a prompt that
+        // expired can be shown again without a stage attempt.
+        control::record_open_decision(db, &run.id, &target.id, &record).await?;
         let answer = self
             .effects
             .ask(

@@ -28,7 +28,7 @@ use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
     Answer, Ask, AutonomyEnvironment, EvidenceRequest, FailureKind, HumanField, Notice,
     PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun, StageSpec, VerifyRun,
-    load_item_lanes, recovery_records, resolve_recovery,
+    load_item_lanes, open_decisions, recovery_records, resolve_recovery,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -827,7 +827,19 @@ impl PipelineEffects for Fx {
                 };
             }
             Ask::Decision { .. } if self.items.iter().any(|i| i.decide) => {
-                self.log.lock().unwrap().decision_asks += 1;
+                let asked = {
+                    let mut l = self.log.lock().unwrap();
+                    l.decision_asks += 1;
+                    l.decision_asks
+                };
+                // `meta.decisionExpires`: the first N decision prompts expire.
+                if asked as u64 <= self.meta["decisionExpires"].as_u64().unwrap_or(0) {
+                    return Answer {
+                        approved: false,
+                        response: None,
+                        reason: Some("Approval expired".into()),
+                    };
+                }
                 return Answer {
                     approved: true,
                     response: Some("left".into()),
@@ -2430,6 +2442,91 @@ async fn uncertain_record_keeps_its_lane_blocked_until_resolved_issue27() {
     let o = settled(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
     assert!(o.meta.get("coordinatorRequest").is_none());
+}
+
+/// Known issue #8: an expired decision prompt is shown again on request,
+/// whatever the run's status, without a stage visit or attempt; an answer
+/// given there is recorded and reused when the run goes on. `lane` runs the
+/// item in a lane next to a sibling, else serially.
+async fn check_decision_shown_again(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = if lane_path {
+        vec![
+            Item {
+                decide: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ]
+    } else {
+        vec![Item {
+            decide: true,
+            ..item("A", None)
+        }]
+    };
+    let meta = json!({ "maxParallelItems": 2, "decisionExpires": 2 });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let a = item_id(&o, "A");
+    assert_eq!(open_decisions(&o.meta).len(), 1, "{}", o.meta);
+    let visits = node_visits(&pool, &id, "Implement").await;
+    let attempts = ran(&manager, "Implement:A");
+
+    // Shown again and expired again: nothing ran, nothing changed.
+    let shown = manager
+        .present_decision(&config(), &id, &specs(&body), None)
+        .await
+        .unwrap();
+    assert!(!shown.answered && !shown.already_open, "{shown:?}");
+    assert_eq!(manager.effects().log.lock().unwrap().decision_asks, 2);
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "the run keeps its status");
+    assert_eq!(open_decisions(&o.meta).len(), 1);
+    assert_eq!(node_visits(&pool, &id, "Implement").await, visits);
+    assert_eq!(ran(&manager, "Implement:A"), attempts, "no stage attempt");
+
+    // Shown again and answered: recorded on the run, still no attempt.
+    let shown = manager
+        .present_decision(&config(), &id, &specs(&body), Some(&a))
+        .await
+        .unwrap();
+    assert!(shown.answered, "{shown:?}");
+    let o = outcome(&pool, &id).await;
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert_eq!(o.meta["userDecisions"][0]["response"], "left");
+    assert_eq!(node_visits(&pool, &id, "Implement").await, visits);
+    assert_eq!(ran(&manager, "Implement:A"), attempts, "no stage attempt");
+    let missing = manager
+        .present_decision(&config(), &id, &specs(&body), None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("no open decision"), "{missing}");
+
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(
+        manager.effects().log.lock().unwrap().decision_asks,
+        3,
+        "never asked again"
+    );
+}
+
+#[tokio::test]
+async fn expired_decision_is_shown_again_without_a_stage_attempt_issue8() {
+    check_decision_shown_again(false).await;
+}
+
+#[tokio::test]
+async fn expired_lane_decision_is_shown_again_without_a_stage_attempt_issue8() {
+    check_decision_shown_again(true).await;
 }
 
 /// Item #77: lane decisions expose the same metadata as serial decisions,
