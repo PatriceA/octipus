@@ -894,7 +894,10 @@ pub(super) fn resolve_executable(binary: &str, path: &str) -> Option<PathBuf> {
 }
 
 /// `VertexTokenManager.mint()`.
-async fn mint_vertex_token(http: &reqwest::Client, sa: &Value) -> Result<String, String> {
+pub(crate) async fn mint_vertex_token(
+    http: &reqwest::Client,
+    sa: &Value,
+) -> Result<String, String> {
     let token_uri = sa["token_uri"]
         .as_str()
         .filter(|s| !s.is_empty())

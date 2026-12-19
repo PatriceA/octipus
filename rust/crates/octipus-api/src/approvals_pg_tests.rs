@@ -1,0 +1,231 @@
+//! Known issues #51 / #52 on a real Postgres (Docker, label
+//! `octipus-rust-test=1`): an owner prompt raised by the backend is listed by
+//! the endpoint the mobile client polls, pushed to the paired phone (a fake
+//! Appwrite Messaging server records the push) and answered over the API.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../tests/common/mod.rs"]
+#[allow(clippy::duplicate_mod)]
+mod common;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::State;
+use octipus_agent::pipeline_walk::{Ask, PipelineEffects, Verdict};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::pipeline::{Credential, Native, Principal, User, Workspace};
+use crate::routes::{chat, vault};
+
+const OWNER: &str = "51515151-5151-4515-8515-000000000001";
+const WS: &str = "51515151-5151-4515-8515-000000000002";
+const SESSION: &str = "51515151-5151-4515-8515-000000000003";
+const TOKEN: &str = "fcm-device-token-of-the-owner-phone-0001";
+const MASTER: &str = "test-only-master-key-0123456789abcdef";
+
+type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+
+fn principal() -> Principal {
+    Principal {
+        user: Some(User {
+            id: OWNER.into(),
+            username: "owner".into(),
+            is_admin: false,
+            scopes: vec![],
+            credential: Credential::ApiToken,
+            actor_user_id: None,
+        }),
+        workspace: Some(Workspace::Personal { id: WS.into() }),
+    }
+}
+
+/// A fake Appwrite: every request's path and JSON body is recorded, answered 201.
+async fn fake_appwrite() -> (String, Seen, tokio::task::JoinHandle<()>) {
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: Bytes| {
+        let log = Arc::clone(&log);
+        async move {
+            let v = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            log.lock().unwrap().push((uri.path().to_owned(), v));
+            (axum::http::StatusCode::CREATED, "{}")
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{addr}"), seen, task)
+}
+
+async fn setup(db: &PgPool, endpoint: &str) -> Arc<AppState> {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        r"INSERT INTO users (id, username, preferences) VALUES ('{OWNER}', 'owner', '{{}}');
+           INSERT INTO workspaces (id, user_id, created_by, slug, name, files_dir, is_default, kind)
+             VALUES ('{WS}', '{OWNER}', '{OWNER}', 'default', 'Default', 'default', true, 'personal');
+           INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+             VALUES ('{SESSION}', '{OWNER}', '{WS}', 'mobile', 'phone');
+           INSERT INTO push_tokens (user_id, token, platform) VALUES ('{OWNER}', '{TOKEN}', 'android');"
+    )))
+    .execute(db)
+    .await
+    .unwrap();
+    let native = Native::new(
+        db.clone(),
+        [("MASTER_KEY".to_owned(), MASTER.to_owned())].into(),
+    );
+    let keys = native.vault_keys().await.unwrap();
+    let cfg = json!({"endpoint":endpoint,"projectId":"p","providerId":"fcm","apiKey":"k"});
+    vault::store(
+        db,
+        &keys,
+        vault::Owner {
+            user: "system",
+            scope: "system",
+            workspace: None,
+        },
+        "appwrite_push",
+        &cfg.to_string(),
+        "api_key",
+        None,
+        [None, None, None],
+        vault::Expiry::Unset,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    Arc::new(AppState::new(None, None).unwrap().with_native(native))
+}
+
+/// The pending list the mobile client polls, until it holds one prompt.
+async fn poll_pending(state: &Arc<AppState>) -> Value {
+    for _ in 0..500 {
+        let reply = chat::pending(State(Arc::clone(state)), Extension(principal()))
+            .await
+            .unwrap();
+        let list = reply.body()["approvals"].clone();
+        if list.as_array().is_some_and(|a| !a.is_empty()) {
+            return list;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no pending approval appeared");
+}
+
+/// The push the fake Appwrite received, waiting for the spawned send.
+async fn pushed(seen: &Seen) -> Value {
+    for _ in 0..500 {
+        if let Some((_, body)) = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(path, _)| path == "/messaging/messages/push")
+        {
+            return body.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no push reached Appwrite");
+}
+
+#[tokio::test]
+async fn a_qa_escalation_is_pushed_listed_and_answered_over_the_api_issue51() {
+    let (pg, _url, db) = common::start_pg().await;
+    let (endpoint, seen, server) = fake_appwrite().await;
+    let state = setup(&db, &endpoint).await;
+    let pipeline: String = sqlx::query_scalar(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type, status)
+         VALUES ('root', $1::uuid, $2::uuid, $3::uuid, 'Port', 'test', 'running') RETURNING id::text",
+    )
+    .bind(SESSION)
+    .bind(OWNER)
+    .bind(WS)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let manager = crate::agent_host::pipeline_effects::manager(&state, db.clone());
+
+    // The walker's real escalation after QA retries ran out.
+    let asking = {
+        let (manager, pipeline) = (Arc::clone(&manager), pipeline.clone());
+        tokio::spawn(async move {
+            let verdict = Verdict {
+                issues: vec!["criterion 2 unmet".into()],
+                feedback: "missing test".into(),
+                ..Verdict::default()
+            };
+            let ask = Ask::QaEscalation {
+                node: "QA Validation".into(),
+                attempts: 3,
+                verdict,
+                best_attempt: String::new(),
+            };
+            manager.effects().ask(&pipeline, ask).await
+        })
+    };
+
+    // Listed for the mobile client with both actionable options.
+    let list = poll_pending(&state).await;
+    let prompt = &list[0];
+    assert_eq!(prompt["kind"], "gate");
+    assert_eq!(
+        prompt["options"],
+        json!([
+            "Continue Anyway",
+            octipus_agent::pipeline_walk::QA_REWORK,
+            "Abort Pipeline"
+        ])
+    );
+    let request = prompt["requestId"].as_str().unwrap().to_owned();
+
+    // Pushed to the paired phone, deep-linked to the request.
+    let push = pushed(&seen).await;
+    assert_eq!(push["title"], "Approval Required");
+    assert_eq!(
+        push["targets"],
+        json!([&crate::routes::devices::target_id(TOKEN)])
+    );
+    assert_eq!(push["data"]["requestId"], request.as_str());
+    assert_eq!(push["data"]["kind"], "approval");
+    assert!(
+        push["body"]
+            .as_str()
+            .unwrap()
+            .contains("QA validation failed after 3 attempts"),
+        "{push}"
+    );
+
+    // Answered over the mobile decision endpoint.
+    let body = json!({"requestId":request,"approved":true,"response":"Abort Pipeline"});
+    let reply = chat::approve(
+        State(Arc::clone(&state)),
+        Extension(principal()),
+        Bytes::from(body.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.body(), &json!({"resolved":true}));
+    let answer = tokio::time::timeout(Duration::from_secs(10), asking)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(answer.approved);
+    assert_eq!(answer.response.as_deref(), Some("Abort Pipeline"));
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM agent_approvals WHERE id = $1::uuid")
+            .bind(&request)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "approved");
+
+    server.abort();
+    db.close().await;
+    drop(pg);
+}
