@@ -207,3 +207,73 @@ async fn provider_refusal_retries_on_the_next_provider_and_isolates_the_item_iss
         }
     }
 }
+
+/// Known issue #26 (fake CLI provider whose login expired, backup
+/// configured but quota-exhausted), serial and lane paths: the run pauses
+/// with `auth_required` naming the primary and its remediation, the owner is
+/// notified, no backup is spawned, and resuming after the login is restored
+/// continues the same attempt on the same provider.
+#[tokio::test]
+async fn expired_cli_login_pauses_with_auth_required_and_resumes_the_attempt_issue26() {
+    const LOGIN: &str = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login";
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        let meta = json!({ "maxParallelItems": parallel,
+            "stageProviders": { "backup": { "provider": "cli/gemini", "quota": "exhausted" } } });
+        let script: Script = Box::new(|run, n| {
+            (key_of(run) == "Implement:A" && n == 1).then(|| {
+                let kind = octipus_agent::pipeline_walk::classify_failure(LOGIN, "cli/claude");
+                failed(kind, LOGIN)
+            })
+        });
+        let (m, id, _dir) = rwalk(
+            &pool,
+            items,
+            meta,
+            &["Implement", "QA"],
+            Arc::default(),
+            script,
+        )
+        .await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(o.summary.starts_with("auth_required"), "{}", o.summary);
+        assert!(o.summary.contains("claude auth login"), "{}", o.summary);
+        assert_eq!(o.meta["authRequired"]["reason"], "auth_required");
+        assert_eq!(o.meta["authRequired"]["provider"], "cli/claude");
+        assert_eq!(
+            o.meta["stageErrors"]
+                .as_object()
+                .unwrap()
+                .values()
+                .next()
+                .unwrap()["kind"],
+            "auth_required"
+        );
+        let notices = m.effects().fx.log.lock().unwrap().notices.clone();
+        assert!(
+            notices
+                .iter()
+                .any(|(k, _, b)| k == "pipeline_auth_required" && b.contains("claude auth login")),
+            "{notices:?}"
+        );
+        let first = m.effects().calls_of("Implement:A");
+        assert_eq!(first.len(), 1, "no backup spawn");
+        assert!(first[0].excluded_providers.is_empty());
+
+        m.resume(&config(), &id, &specs(&["Implement", "QA"]), None, false)
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        assert!(o.meta.get("authRequired").is_none());
+        let again = m.effects().calls_of("Implement:A");
+        assert_eq!(again.len(), 2);
+        assert_eq!(
+            again[1].attempt_id, first[0].attempt_id,
+            "parallel {parallel}: same attempt"
+        );
+        assert!(again[1].excluded_providers.is_empty(), "same provider");
+    }
+}
