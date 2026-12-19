@@ -100,6 +100,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 88 | The MCP capability path deviation now reaches every recording | deferred: accepted deliberate conformance deviation, wider scope of #79 D-R1-3 (b5fb2e55 W1); nothing to change in Rust |
 | 89 | The backend no longer runs natively on Windows | deferred: user decision of 18 Dec 2026, Windows is supported through WSL2 or Docker only (25b4ec7c); native Windows comes later |
 | 90 | A secret setting's `settings:changed` event carries no value | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F6 (API and tool boundary fixes) |
+| 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; belongs with group F1/F5 of KI-C `ad09077b` if that item takes it, otherwise the final summary lists it |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -941,3 +942,13 @@ Before the cutover Node booted the conformance stack, so its own probe wrote the
 **Rust behaviour.** For a key the settings registry marks `isSecret`, `rust/crates/octipus-api/src/routes/settings.rs` publishes only `{"key", "updatedBy"}`, deletes the cache entry `settings:<key>` instead of writing it, and redacts the value in a write error. The settings listener in `rust/crates/octipus-api/src/pipeline/settings.rs` reloads its snapshot from the `settings` table when an event has no value. Stored rows are unchanged (same format and upsert), so existing keys keep working. Test: `tests/soak_boot_workers.rs::artifact_signing_key_is_stored_but_never_published_or_cached`.
 
 **Deliberate deviation.** A Node subscriber on the same database would no longer receive secret values; after the cutover there is none.
+
+
+## 91. The next item does not start after a lane merges while a stale decision is still recorded
+
+**Symptom.** Pipeline `1b1a42d5`, 19 Dec 2026. The known-issues gate (`7b18a5ce`) asked the owner a question and the run paused. The owner answered by editing the plan (`update_pipeline_items`: skip F1–F8 and add KI-C `ad09077b`), and the run was resumed at 10:18 UTC. The gate then passed QA at 10:49:16 UTC and its lane merged into `rust-port` (`4d8a6a07`). After that the run reported `running` with no current item and no new history events for 16 minutes. `get_pipeline_status` still listed the old `pendingDecision` (item `bba0f02f`, the same question), and KI-C stayed queued with "dependency not merged" although its only dependency had merged. A `stop_pipeline` followed by `resume_pipeline` at 11:05 UTC started KI-C immediately.
+
+**Cause (suspected).** Answering a decision through a plan edit plus resume does not clear the recorded `pendingDecision`. The lane scheduler also does not reevaluate queued items after a merge until the next resume.
+
+**Rust requirement.** Settle or withdraw a pending decision when the owner resolves it through a plan edit or a resume (see #9). Reevaluate queued lanes right after every merge, so dependent items start without a manual restart. Regression: a run with a decision answered by a plan edit, whose blocked item then merges, starts the dependent item without a resume and shows no pending decision.
+
