@@ -32,7 +32,8 @@ use octipus_models::ToolSpec;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_tools::workspace_snapshot::{
-    SNAPSHOT_MAX_FILES, WorkspaceSnapshot, count_changed_files, snapshot_workspace,
+    SNAPSHOT_MAX_FILES, WorkspaceSnapshot, changed_paths, count_changed_files, git_snapshot,
+    item_commit, snapshot_workspace,
 };
 use octipus_tools::{Plan, ToolContext, ToolGroup};
 use serde_json::{Map, Value, json};
@@ -544,6 +545,12 @@ impl NativeEffects {
         );
         let watched = read_only || spec.produces_artifacts;
         let before = if watched { snapshot(&root).await } else { None };
+        // #34/#37: a read-only stage is judged by git content, not mtimes.
+        let git_before = if read_only {
+            git_snap(&root).await
+        } else {
+            None
+        };
         handle.start();
         let outcome = tokio::select! {
             biased;
@@ -575,26 +582,54 @@ impl NativeEffects {
         };
         let after = if watched { snapshot(&root).await } else { None };
         let touched = count_changed_files(before.as_ref(), after.as_ref(), false);
+        let git_after = if git_before.is_some() {
+            git_snap(&root).await
+        } else {
+            None
+        };
+        let (read_only_touched, changed_list) = if git_after.is_some() {
+            (
+                count_changed_files(git_before.as_ref(), git_after.as_ref(), false),
+                changed_paths(git_before.as_ref(), git_after.as_ref()),
+            )
+        } else {
+            (touched, changed_paths(before.as_ref(), after.as_ref()))
+        };
         let counters = StageCounters {
             commands_run: tally.commands.load(Ordering::Relaxed),
             workspace_observed: before.is_some() && after.is_some(),
             ..StageCounters::default()
         };
         // `assertStageEvidence`'s read-only and file-change rules.
-        if read_only && touched.is_some_and(|n| n > 0) {
+        if read_only && read_only_touched.is_some_and(|n| n > 0) {
+            let shown: Vec<&str> = changed_list.iter().take(10).map(String::as_str).collect();
             return StageResult::Failed {
                 message: format!(
-                    "changed {} file(s) in a read-only stage — it was asked to inspect and report, and a validator that edits what it is validating has invalidated its own verdict",
-                    touched.unwrap_or_default()
+                    "changed {} file(s) in a read-only stage ({}) — it was asked to inspect and report, and a validator that edits what it is validating has invalidated its own verdict",
+                    read_only_touched.unwrap_or_default(),
+                    shown.join(", ")
                 ),
                 tokens,
                 kind: FailureKind::ReadOnly { report: raw },
             };
         }
+        // Known issue #4: a commit on the branch that names the item (an
+        // earlier attempt's, or this one's) is evidence of done work.
+        let committed = match (&run.item, spec.produces_artifacts && touched == Some(0)) {
+            (Some((item, _)), true) => {
+                let (root, item) = (root.clone(), item.clone());
+                tokio::task::spawn_blocking(move || item_commit(&root, &item))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            _ => None,
+        };
         if spec.produces_artifacts
             && !run.verification_only
             && touched == Some(0)
             && tally.writes.load(Ordering::Relaxed) == 0
+            && committed.is_none()
         {
             return StageResult::ContractFailure {
                 message: format!(
@@ -699,6 +734,14 @@ impl NativeEffects {
     }
 }
 
+async fn git_snap(root: &str) -> Option<WorkspaceSnapshot> {
+    let root = root.to_owned();
+    tokio::task::spawn_blocking(move || git_snapshot(&root))
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn snapshot(root: &str) -> Option<WorkspaceSnapshot> {
     let root = root.to_owned();
     tokio::task::spawn_blocking(move || snapshot_workspace(&root, SNAPSHOT_MAX_FILES))
@@ -797,8 +840,13 @@ pub(crate) fn render(
                     verdict.issues.join("\n"),
                     verdict.feedback
                 ),
-                "Continue pipeline despite QA failures, or abort?".into(),
-                opts(&["Continue Anyway", "Abort Pipeline"]),
+                "Continue pipeline despite QA failures, rework with these findings, or abort?"
+                    .into(),
+                opts(&[
+                    "Continue Anyway",
+                    octipus_agent::pipeline_walk::QA_REWORK,
+                    "Abort Pipeline",
+                ]),
                 "gate",
             )
         }
