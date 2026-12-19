@@ -7846,9 +7846,11 @@ async fn vault_writes_logins_connections_and_telephony_are_native() {
     }
     let r = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
     assert_eq!(r.1["value"], json!("••••••••"));
+    // The write reads twice (hot reload, then its own `settings:changed`, as
+    // Node's 32-settings-native records), each masked read once.
     assert_eq!(
         w.scalar(&format!("SELECT access_count || ' ' || (SELECT count(*) FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_accessed') FROM vault WHERE id = '{id}'")).await,
-        Some("5 5".to_owned())
+        Some("6 6".to_owned())
     );
     // An empty value keeps the ciphertext (`if (updates.value)`); the row is updated in place.
     let r = w
