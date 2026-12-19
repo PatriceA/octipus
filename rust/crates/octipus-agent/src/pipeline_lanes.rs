@@ -254,6 +254,21 @@ fn glob_test(pattern: &str, text: &str) -> bool {
     glob_to_regex(pattern).is_none_or(|re| re.is_match(text))
 }
 
+/// Known issue #41 (deviation from Node, which treats any two glob segments
+/// as overlapping): two valid glob segments are disjoint when their literal
+/// prefixes (before the first wildcard) or literal suffixes (after the last
+/// wildcard or class) cannot both match one name, e.g. `shell_*` / `tasks*`.
+fn literal_ends_disjoint(x: &str, y: &str) -> bool {
+    if glob_to_regex(x).is_none() || glob_to_regex(y).is_none() {
+        return false;
+    }
+    let prefix = |s: &str| s.find(['*', '?', '[']).unwrap_or(s.len());
+    let suffix = |s: &str| s.rfind(['*', '?', ']']).map_or(0, |i| i + 1);
+    let (px, py) = (&x[..prefix(x)], &y[..prefix(y)]);
+    let (sx, sy) = (&x[suffix(x)..], &y[suffix(y)..]);
+    !(px.starts_with(py) || py.starts_with(px)) || !(sx.ends_with(sy) || sy.ends_with(sx))
+}
+
 fn ancestor_or_self(ancestor: &[&str], path: &[&str]) -> bool {
     ancestor.len() <= path.len() && ancestor.iter().zip(path).all(|(a, b)| a == b)
 }
@@ -307,6 +322,9 @@ pub fn touches_overlap(a: &str, b: &str) -> bool {
                 return false;
             }
             if gx != gy && !(if gx { glob_test(x, y) } else { glob_test(y, x) }) {
+                return false;
+            }
+            if gx && gy && literal_ends_disjoint(x, y) {
                 return false;
             }
         }
@@ -526,7 +544,8 @@ mod tests {
             "rust/crates/a/src/x.rs"
         ));
         assert!(touches_overlap("CHANGELOG", "CHANGELOG"));
-        assert!(touches_overlap("src/*.ts", "src/*.md"));
+        // #41: disjoint literal suffixes (a deliberate deviation from Node).
+        assert!(!touches_overlap("src/*.ts", "src/*.md"));
         assert!(!touches_overlap("rust/crates/a", "rust/crates/ab"));
         assert!(!touches_overlap("a.txt", "b.txt"));
         assert!(!touches_overlap("src/*.ts", "src/a.md"));

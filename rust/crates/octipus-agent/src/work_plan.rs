@@ -550,7 +550,9 @@ pub fn project_pipeline_plan(
     // Node skips the revision when the stored steps stringify equal to the
     // new ones; the stored steps are parsed in schema key order
     // (`pipelineItemId` first) and the new ones start with `id`, so that
-    // comparison never holds and every sync revises. Ported as such.
+    // comparison never holds and every sync revises. Known issue #24
+    // (accepted deviation): Rust compares by value, below, once the title
+    // and goal are known.
 
     let (title, goal) = if let Some(c) = current.filter(|_| in_place) {
         (c.title.clone(), c.goal.clone())
@@ -571,6 +573,14 @@ pub fn project_pipeline_plan(
     // `reviseWorkPlan` with an in-place base of `{ ...current, steps: [] }`
     // (no completed-step guard) or no base at all (a new plan).
     let old = current.filter(|_| in_place);
+    if old.is_some_and(|o| {
+        o.title == title
+            && o.goal == goal
+            && o.details.as_deref() == Some(details.as_str())
+            && o.steps == steps
+    }) {
+        return Ok(None);
+    }
     if !in_place && current.is_some_and(WorkPlan::has_pending_feedback) {
         return Err("Handle pending feedback before starting a new plan.".into());
     }
@@ -1303,6 +1313,30 @@ mod tests {
             c.details.as_deref(),
             Some("- [running] Item a\n\n- [failed] Item b")
         );
+    }
+
+    /// Known issue #24: a sync whose projection equals the stored plan by
+    /// value writes no revision; a real change still revises.
+    #[test]
+    fn identical_projection_keeps_the_revision_issue24() {
+        let p = pipeline("p1", "running", 1);
+        let items = [item("a", "running"), item("b", "pending")];
+        let state = project_pipeline_plan(&WorkPlanState::default(), &p, &items, None, "t1")
+            .unwrap()
+            .unwrap();
+        // Round-trip through storage, as `sync_work_plan` reads it back.
+        let stored = serde_json::to_value(&state).unwrap();
+        let state = WorkPlanState::from_stored(Some(&stored)).unwrap();
+        assert!(
+            project_pipeline_plan(&state, &p, &items, None, "t2")
+                .unwrap()
+                .is_none()
+        );
+        let changed = [item("a", "done"), item("b", "pending")];
+        let next = project_pipeline_plan(&state, &p, &changed, None, "t3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.revision, state.revision + 1);
     }
 
     #[test]

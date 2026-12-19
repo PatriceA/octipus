@@ -187,6 +187,10 @@ struct Log {
     /// `Stage:title`, the stage's token cap and its companion reservation
     /// while it ran.
     stage_caps: Vec<(String, Option<i32>, Option<i32>)>,
+    /// `Ask::Decision` prompts shown.
+    decision_asks: usize,
+    /// QA escalations shown.
+    escalations: usize,
 }
 
 struct Fx {
@@ -273,6 +277,15 @@ impl Fx {
         }
         let mut meta = self.meta.clone();
         meta["tokensByItem"] = Value::Object(tokens);
+        // Decisions the user answered before (`meta.answered`: titles).
+        if let Some(answered) = meta.as_object_mut().unwrap().remove("answered") {
+            meta["userDecisions"] = answered
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| json!({ "itemId": ids[t.as_str().unwrap()], "response": "left" }))
+                .collect();
+        }
         // The user's lane count lives in the column, as Node's create_pipeline
         // and PATCH /api/pipelines/:id/settings write it.
         if let Some(n) = meta.as_object_mut().unwrap().remove("maxParallelItems") {
@@ -356,6 +369,24 @@ impl Fx {
     async fn work(&self, run: StageRun) -> StageResult {
         if run.name == "Plan" {
             self.plan(&run.pipeline_id).await;
+            // The owner records a run decision while the run goes (#17).
+            if let Some(text) = self.meta["recordDecision"].as_str() {
+                octipus_agent::pipeline_walk::record_run_decision(
+                    &self.pool,
+                    &run.pipeline_id,
+                    text,
+                    None,
+                    USER,
+                )
+                .await
+                .unwrap();
+            }
+            // The owner raises the pool while the run is running (#6).
+            if let Some(b) = self.meta["raiseBudgetTo"].as_i64() {
+                octipus_agent::pipeline_walk::set_token_budget(&self.pool, &run.pipeline_id, b)
+                    .await
+                    .unwrap();
+            }
             // Another supervised session of the goal takes the rest of its budget.
             if let Some(cap) = self.meta["exhaustAfterPlan"].as_i64() {
                 sqlx::query(
@@ -740,13 +771,27 @@ impl PipelineEffects for Fx {
                 };
             }
             Ask::Decision { .. } if self.items.iter().any(|i| i.decide) => {
+                self.log.lock().unwrap().decision_asks += 1;
                 return Answer {
                     approved: true,
                     response: Some("left".into()),
                     reason: None,
                 };
             }
-            Ask::QaEscalation { .. } | Ask::Decision { .. } | Ask::Provider { .. } => {
+            Ask::QaEscalation { .. } => {
+                let mut l = self.log.lock().unwrap();
+                l.escalations += 1;
+                // `meta.qaRework`: answer the first N escalations with rework.
+                if l.escalations as u64 <= self.meta["qaRework"].as_u64().unwrap_or(0) {
+                    return Answer {
+                        approved: true,
+                        response: Some(octipus_agent::pipeline_walk::QA_REWORK.into()),
+                        reason: None,
+                    };
+                }
+                return Answer::default();
+            }
+            Ask::Decision { .. } | Ask::Provider { .. } => {
                 return Answer::default();
             }
         };
@@ -1275,6 +1320,44 @@ async fn r1_depends_on_and_touches_order_lanes() {
     assert!(o.items.values().all(|s| s == "done"));
 }
 
+/// #40: a ready exclusive item holds the next opening; a later parallel
+/// item that does not overlap anything waits behind it instead of starving it.
+#[tokio::test]
+async fn exclusive_item_holds_the_next_opening_issue40() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let items = vec![
+        Item {
+            title: "A",
+            lane: lane(&["src/a.rs"]),
+            implement_ms: 150,
+            ..Item::default()
+        },
+        item("X", lane(&["db-schema"])),
+        item("C", lane(&["src/c.rs"])),
+    ];
+    let (_manager, id) = walk(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 3 }),
+        &["Implement", "QA"],
+    )
+    .await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    let h = &o.history;
+    assert!(at(h, "started:X") > at(h, "merged:A"), "{h:?}");
+    assert!(at(h, "started:C") > at(h, "merged:X"), "{h:?}");
+    let reserved = o.meta["laneHistory"].as_array().unwrap().iter().any(|e| {
+        e["event"] == "queued"
+            && e["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("reserved for serial item \"X\""))
+    });
+    assert!(reserved, "{:?}", o.meta["laneHistory"]);
+}
+
 /// R2: five independent items with `maxParallelItems=3`: at most three at
 /// once, the next starts when one finishes, starts in ordinal order. A
 /// spawn refused by the concurrency cap waits and keeps its place.
@@ -1728,6 +1811,113 @@ async fn decision_rerun_persists_the_node_as_running_with_the_decision() {
         "{input:?}"
     );
     assert_eq!(output, None);
+}
+
+/// Known issue #2, serial and lane paths: an `openQuestions` note naming
+/// a decision item never pauses, and a decision the user already answered
+/// is resolved from the stored answer without asking again.
+#[tokio::test]
+async fn open_questions_never_pause_and_answered_decisions_are_reused_issue2() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                implement_reply: Some(
+                    "done\n```handoff\n{\"completedWork\": \"a\", \"openQuestions\": [\"user decision 1234abcd still pending approval\"]}\n```",
+                ),
+                ..item("A", lane(&["a"]))
+            },
+            Item {
+                decide: true,
+                ..item("B", lane(&["b"]))
+            },
+        ];
+        let meta = json!({ "maxParallelItems": parallel, "answered": ["B"] });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        assert!(o.meta.get("pendingDecision").is_none());
+        let log = manager.effects().log.lock().unwrap();
+        assert_eq!(log.decision_asks, 0, "parallel {parallel}");
+        assert!(log.asks.is_empty(), "parallel {parallel}: {:?}", log.asks);
+        let inputs = &log.implement_inputs["B"];
+        assert_eq!(inputs.len(), 2, "parallel {parallel}");
+        assert!(
+            inputs[1].contains("RECORDED USER DECISION") && inputs[1].contains("left"),
+            "{inputs:?}"
+        );
+    }
+}
+
+/// Known issue #6, serial and lane paths: raising the token pool of a
+/// running pipeline applies at once, with no pause or resume; a pool below
+/// the spent amount is refused.
+#[tokio::test]
+async fn raised_pool_applies_to_a_running_pipeline_issue6() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+        // Plan spends 100 of a 50-token pool: without the raise the first
+        // item boundary pauses on the exhausted pool.
+        let meta = json!({ "maxParallelItems": parallel, "tokenBudget": 50,
+            "planTokens": 100, "raiseBudgetTo": 10_000 });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        assert_eq!(o.meta["tokenBudget"], 10_000);
+        assert_eq!(manager.effects().log.lock().unwrap().budget_asks, 0);
+        let low = octipus_agent::pipeline_walk::set_token_budget(&pool, &id, 10).await;
+        assert!(
+            low.as_ref()
+                .is_err_and(|e| e.to_string().contains("already spent")),
+            "{low:?}"
+        );
+        assert!(
+            octipus_agent::pipeline_walk::set_token_budget(&pool, &id, 0)
+                .await
+                .is_ok()
+        );
+    }
+}
+
+/// Known issue #17, serial and lane paths: a run decision recorded while
+/// the run goes reaches every later stage brief, and a stage note about the
+/// decided matter never pauses the run.
+#[tokio::test]
+async fn run_decisions_reach_every_stage_brief_issue17() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                implement_reply: Some(
+                    "done\n```handoff\n{\"completedWork\": \"a\", \"openQuestions\": [\"confirm the user's approval before opening the upstream PR\"]}\n```",
+                ),
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ];
+        let meta = json!({ "maxParallelItems": parallel, "recordDecision": "Upstream PRs are authorized" });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        assert_eq!(
+            o.meta["runDecisions"][0]["text"],
+            "Upstream PRs are authorized"
+        );
+        let log = manager.effects().log.lock().unwrap();
+        assert!(log.asks.is_empty() && log.decision_asks == 0);
+        for title in ["A", "B"] {
+            let input = &log.implement_inputs[title][0];
+            assert!(
+                input.contains("RECORDED RUN DECISIONS")
+                    && input.contains("Upstream PRs are authorized"),
+                "parallel {parallel} {title}: {input}"
+            );
+        }
+    }
 }
 
 /// R6: a pool that fits two more items with three lanes free starts
@@ -2257,6 +2447,37 @@ async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
     assert_eq!(worktrees.lines().count(), 1, "{worktrees}");
 }
 
+/// Known issue #84, serial and lane paths: "rework with these findings"
+/// sends the QA findings back to Implementation with exactly one more QA
+/// attempt; a later Abort leaves the run `failed`.
+#[tokio::test]
+async fn qa_escalation_rework_grants_one_attempt_and_abort_fails_the_run_issue84() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                qa_fail: true,
+                ..item("A", lane(&["a.txt"]))
+            },
+            item("B", lane(&["b.txt"])),
+        ];
+        let meta = json!({ "maxParallelItems": parallel, "qaRework": 1 });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "failed", "parallel {parallel}: {}", o.summary);
+        assert_eq!(o.items["A"], "failed", "parallel {parallel}");
+        let log = manager.effects().log.lock().unwrap();
+        assert_eq!(log.escalations, 2, "parallel {parallel}");
+        let qa_runs = log.runs.iter().filter(|r| *r == "QA:A").count();
+        let inputs = &log.implement_inputs["A"];
+        // One more Implement and one more QA than the retry budget allows.
+        assert_eq!(qa_runs, 4, "parallel {parallel}: {:?}", log.runs);
+        assert_eq!(inputs.len(), 4, "parallel {parallel}");
+        assert!(inputs[3].contains("broken"), "{}", inputs[3]);
+    }
+}
+
 /// Real QA gate failures stay scoped to their lane; `PostgreSQL` evidence
 /// retains each retry while a passing sibling merges independently.
 #[tokio::test]
@@ -2598,6 +2819,50 @@ async fn lane_columns_reload_and_retry_override_preserves_owner_choice() {
     );
 }
 
+/// Known issue #45: an explicit `parallel: auto` (a queued edit, applied the
+/// same way on the serial and lane paths) clears the run-alone flag a merge
+/// conflict set, so the item is scheduled as a normal lane again.
+#[tokio::test]
+async fn explicit_auto_clears_the_conflict_requeue_flag_issue45() {
+    let (_pg, pool) = migrated().await;
+    let pipeline = lane_fixture_pipeline(&pool, "requeue").await;
+    let item = lane_fixture_item(&pool, &pipeline).await;
+    sqlx::query("UPDATE plan_items SET lane = '{\"state\": \"queued\", \"serial\": true}' WHERE id = $1::uuid")
+        .bind(&item)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        load_item_lanes(&pool, &pipeline).await.unwrap()[&item].parallel,
+        Parallel::Serial
+    );
+    let edit = json!([{ "update": [{ "id": item, "parallel": "auto" }], "evidence": "merge is clean now" }]);
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{pendingItemEdits}', $2::jsonb) WHERE id = $1::uuid",
+    )
+    .bind(&pipeline)
+    .bind(edit.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    octipus_agent::pipeline_stops::apply_item_edits(&pool, &pipeline)
+        .await
+        .unwrap();
+    assert_eq!(
+        load_item_lanes(&pool, &pipeline).await.unwrap()[&item].parallel,
+        Parallel::Auto
+    );
+    let lane: String = sqlx::query_scalar("SELECT lane::text FROM plan_items WHERE id = $1::uuid")
+        .bind(&item)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&lane).unwrap(),
+        json!({ "state": "queued" })
+    );
+}
+
 async fn lane_fixture_pipeline(pool: &PgPool, title: &str) -> String {
     sqlx::query_scalar(
         "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status, metadata)
@@ -2887,14 +3152,23 @@ fn touches_overlap_matches_node_vectors() {
     for v in table["overlap"].as_array().unwrap() {
         let (a, b) = (v["a"].as_str().unwrap(), v["b"].as_str().unwrap());
         let want = v["overlap"].as_bool().unwrap_or(true);
-        if touches_overlap(a, b) != want {
+        let got = touches_overlap(a, b);
+        // Known issue #41: Rust proves two wildcard segments disjoint by their
+        // literal prefixes/suffixes where Node overlaps every glob pair.
+        if got != want && !(want && !got && wildcard_deviation(a, b)) {
             mismatches.push(format!("overlap({a}, {b}) Node {}", v["overlap"]));
         }
     }
     for v in table["alwaysSerial"].as_array().unwrap() {
         let entry = v["entry"].as_str().unwrap().to_owned();
         let want = v["serial"].as_bool().unwrap_or(true);
-        if touches_always_serial(Some(std::slice::from_ref(&entry))) != want {
+        let got = touches_always_serial(Some(std::slice::from_ref(&entry)));
+        let deviation = want
+            && !got
+            && octipus_agent::pipeline_lanes::ALWAYS_SERIAL_TOUCHES
+                .iter()
+                .any(|s| wildcard_deviation(&entry, s));
+        if got != want && !deviation {
             mismatches.push(format!("alwaysSerial({entry}) Node {}", v["serial"]));
         }
     }
@@ -2905,6 +3179,30 @@ fn touches_overlap_matches_node_vectors() {
     // Not degenerate: both answers occur, and both for glob pairs.
     let count = |want: bool| pairs.iter().filter(|v| v["overlap"] == want).count();
     assert!(count(true) > 100 && count(false) > 100);
+}
+
+/// The #41 deviation: both entries have a wildcard in the same segment.
+fn wildcard_deviation(a: &str, b: &str) -> bool {
+    let glob = |s: &str| s.contains(['*', '?', '[']);
+    a.split('/')
+        .zip(b.split('/'))
+        .any(|(x, y)| glob(x) && glob(y) && x != "**" && y != "**")
+}
+
+/// Known issue #41: wildcard segments in one folder overlap only when their
+/// literal prefixes and suffixes can match the same name.
+#[test]
+fn disjoint_wildcard_prefixes_and_suffixes_do_not_overlap_issue41() {
+    use octipus_agent::pipeline_lanes::touches_overlap;
+    assert!(!touches_overlap("x/tests/shell_*", "x/tests/tasks*"));
+    assert!(touches_overlap("x/tests/shell_*", "x/tests/sh*"));
+    assert!(touches_overlap("x/**", "x/tests/tasks*"));
+    assert!(!touches_overlap("x/tests/*.rs", "x/tests/*.ts"));
+    assert!(touches_overlap("x/tests/a*.rs", "x/tests/*b.rs"));
+    assert!(
+        touches_overlap("x/tests/[", "x/tests/a*"),
+        "invalid glob overlaps"
+    );
 }
 
 /// A failed git subprocess must release the shared lock, including the
@@ -3874,10 +4172,23 @@ fn qa_overlap_table_benchmark() {
     let table: Value =
         serde_json::from_str(&std::fs::read_to_string(touches_fixture()).unwrap()).unwrap();
     let pairs = table["overlap"].as_array().unwrap();
+    // Node's answers, less the pairs #41 proves disjoint.
     let expected = pairs
         .iter()
-        .filter(|v| v["overlap"].as_bool().unwrap_or(true))
-        .count();
+        .filter(|v| {
+            let (a, b) = (v["a"].as_str().unwrap(), v["b"].as_str().unwrap());
+            v["overlap"].as_bool().unwrap_or(true) && !wildcard_deviation(a, b)
+        })
+        .count()
+        + pairs
+            .iter()
+            .filter(|v| {
+                let (a, b) = (v["a"].as_str().unwrap(), v["b"].as_str().unwrap());
+                v["overlap"].as_bool().unwrap_or(true)
+                    && wildcard_deviation(a, b)
+                    && touches_overlap(a, b)
+            })
+            .count();
     let start = Instant::now();
     for _ in 0..5 {
         let actual = pairs

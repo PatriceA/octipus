@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock};
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{Method, StatusCode};
 use axum::routing::{MethodRouter, get, patch, post};
 use octipus_agent::pipeline_lanes::{check_dependencies, normalize_touches};
@@ -841,7 +841,12 @@ pub(crate) async fn get_one(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
+    let q: std::collections::HashMap<String, String> =
+        url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
+            .into_owned()
+            .collect();
     done(
         async {
             let w = who(&p)?;
@@ -849,6 +854,9 @@ pub(crate) async fn get_one(
             let Some(pipeline) = find(sp.db, &w, &id).await? else {
                 return error("Pipeline not found");
             };
+            if let Some(target) = q.get("text") {
+                return full_text(sp.db, &id, target, &q).await;
+            }
             let nodes: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT {} FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
                 node_json()
@@ -920,6 +928,55 @@ pub(crate) async fn get_one(
         }
         .await,
     )
+}
+
+/// Known issue #53: `GET /api/pipelines/{id}?text=<node id or key | item
+/// id>&offset=&limit=` returns one stage output or item result in full,
+/// paged by characters, where status views show it clipped.
+async fn full_text(
+    db: &PgPool,
+    pipeline: &str,
+    target: &str,
+    q: &std::collections::HashMap<String, String>,
+) -> Out<Reply> {
+    let text: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT output FROM pipeline_nodes WHERE pipeline_id = $1::uuid AND (id::text = $2 OR node_key = $2)
+         UNION ALL SELECT result FROM plan_items WHERE pipeline_id = $1::uuid AND id::text = $2 LIMIT 1",
+    )
+    .bind(pipeline)
+    .bind(target)
+    .fetch_optional(db)
+    .await?;
+    let Some(text) = text else {
+        return refused(
+            StatusCode::NOT_FOUND,
+            "No stage output or item result with that id",
+        );
+    };
+    let number = |k: &str, d: usize| match q.get(k) {
+        None => Ok(d),
+        Some(v) => v.parse::<usize>().map_err(|_| invalid()),
+    };
+    let page = text_page(
+        text.as_deref().unwrap_or_default(),
+        number("offset", 0)?,
+        number("limit", TEXT_PAGE)?.clamp(1, TEXT_PAGE),
+    );
+    Ok(Reply::ok(json!({ "id": target, "page": page })))
+}
+
+/// Characters per full-text page at most.
+const TEXT_PAGE: usize = 100_000;
+
+/// One page of `text`: `offset`/`limit` in characters, `nextOffset` null on
+/// the last page.
+fn text_page(text: &str, offset: usize, limit: usize) -> Value {
+    let total = text.chars().count();
+    let start = offset.min(total);
+    let page: String = text.chars().skip(start).take(limit).collect();
+    let end = start + page.chars().count();
+    json!({ "text": page, "offset": start, "total": total,
+        "nextOffset": (end < total).then_some(end) })
 }
 
 /// `POST /api/pipelines/{id}/approve/{stageId}`: a pointer to the chat
@@ -1437,6 +1494,7 @@ pub(crate) async fn update_item(
                     ordinal = CASE WHEN $6 THEN $7::text::integer ELSE ordinal END,
                     status = CASE WHEN $8 THEN $9::plan_item_status ELSE status END,
                     parallel = CASE WHEN $10 THEN $11 ELSE parallel END,
+                    lane = CASE WHEN $10 AND $11 = 'auto' THEN lane - 'serial' ELSE lane END,
                     touches = CASE WHEN $12 THEN $13::jsonb ELSE touches END,
                     depends_on = CASE WHEN $14 THEN $15::jsonb ELSE depends_on END,
                     acceptance = CASE WHEN $16 THEN $17::jsonb ELSE acceptance END,
@@ -1575,7 +1633,50 @@ pub(crate) async fn settings(
 ) -> Result<Reply, Failure> {
     done(
         async {
-            let b = object(&bytes, &["maxParallelItems"])?;
+            let b = object(&bytes, &["maxParallelItems", "tokenBudget", "runDecision"])?;
+            // Known issue #17: a standing user decision for the whole run.
+            if let Some(d) = b.get("runDecision") {
+                let text = d.get("text").and_then(Value::as_str);
+                let scope = d.get("scope").and_then(Value::as_str);
+                if b.len() != 1 || text.is_none() || d.get("scope").is_some_and(|s| !s.is_string()) {
+                    return Err(invalid());
+                }
+                let w = who(&p)?;
+                let db = db(&state)?;
+                if find(db, &w, &id).await?.is_none() {
+                    return error("Pipeline not found");
+                }
+                let text = text.unwrap_or_default();
+                return match octipus_agent::pipeline_walk::record_run_decision(db, &id, text, scope, &w.id)
+                    .await
+                {
+                    Ok(decision) => Ok(Reply::ok(json!({ "runDecision": decision }))),
+                    Err(octipus_agent::pipeline_walk::PipelineError::Invalid(m)) => {
+                        refused(StatusCode::BAD_REQUEST, m)
+                    }
+                    Err(e) => Err(fail(e)),
+                };
+            }
+            // Known issue #6: the token pool changes live, in any status.
+            if let Some(budget) = opt_number(&b, "tokenBudget")? {
+                if b.contains_key("maxParallelItems") || budget.fract() != 0.0 || budget < 0.0 {
+                    return Err(invalid());
+                }
+                let w = who(&p)?;
+                let db = db(&state)?;
+                if find(db, &w, &id).await?.is_none() {
+                    return error("Pipeline not found");
+                }
+                #[allow(clippy::cast_possible_truncation)] // integral, checked above
+                let budget = budget as i64;
+                return match octipus_agent::pipeline_walk::set_token_budget(db, &id, budget).await {
+                    Ok(spent) => Ok(Reply::ok(json!({ "tokenBudget": budget, "spent": spent }))),
+                    Err(octipus_agent::pipeline_walk::PipelineError::Invalid(m)) => {
+                        refused(StatusCode::BAD_REQUEST, m)
+                    }
+                    Err(e) => Err(fail(e)),
+                };
+            }
             let max = opt_number(&b, "maxParallelItems")?
                 .filter(|n| n.fract() == 0.0 && (1.0..=32.0).contains(n))
                 .ok_or_else(invalid)?;
@@ -2366,6 +2467,27 @@ pub(crate) async fn import_template(
 
 #[cfg(test)]
 mod tests {
+    /// Known issue #53: a 20 kB stage output read page by page comes back
+    /// whole and unchanged.
+    #[test]
+    fn full_text_pages_return_a_20kb_output_unchanged_issue53() {
+        let text: String = (0..20_000)
+            .map(|i| if i % 97 == 0 { 'é' } else { 'x' })
+            .collect();
+        let (mut got, mut offset) = (String::new(), 0);
+        loop {
+            let page = text_page(&text, offset, 7_000);
+            assert_eq!(page["total"], 20_000);
+            got.push_str(page["text"].as_str().unwrap());
+            match page["nextOffset"].as_u64() {
+                Some(n) => offset = usize::try_from(n).unwrap(),
+                None => break,
+            }
+        }
+        assert_eq!(got, text);
+        assert_eq!(text_page(&text, 99_999, 10)["text"], "");
+    }
+
     use super::*;
 
     fn steps(v: Value) -> Vec<Map<String, Value>> {

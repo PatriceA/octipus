@@ -59,8 +59,8 @@ use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 use crate::pipeline_stops::{
     StageCounters, apply_item_edits, coordinator_criterion, coordinator_criterion_satisfied,
     decision_declined, js_round, pending_decision, pipeline_budget, provider_reset_at,
-    read_work_plan_steps, reply_answer, settle_user_decision, stage_environment_reason,
-    stage_policy_repair_reason,
+    read_work_plan_steps, recorded_decision, reply_answer, settle_user_decision,
+    stage_environment_reason, stage_policy_repair_reason,
 };
 use crate::qa_gate::{
     EvidenceRow, GateScope, QaAttempt, attempt_from_verdict, audit_scope_before,
@@ -2930,6 +2930,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
             input.push_str("\n\nWork ONLY on this item. Anything else you discover: add it to the plan with `plan__add_items` instead of doing it here.");
         }
+        // Known issue #17: the user's run-level decisions reach every brief.
+        let run_meta = get_pipeline(db, &run.id)
+            .await?
+            .map_or(Value::Null, |p| p.metadata);
+        input.push_str(&run_decisions_brief(&run_meta));
         let feedback = s.pending_feedback.remove(cur);
         if let Some(f) = &feedback {
             input = format!(
@@ -3725,16 +3730,31 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .and_then(|e| s.traversals.get(&e.id()).copied())
                     .unwrap_or(0);
                 let best = describe_best_attempt(&qa_ledger(s, cur));
-                if let Some(stopped) = self
-                    .escalate(&run.id, node, verdict, attempts, &best, lane)
+                match self
+                    .escalate(&run.id, node, verdict.clone(), attempts, &best, lane)
                     .await?
                 {
-                    // A lane's abort fails its item only (R5).
-                    return Ok(if lane {
-                        StepVisit::Failed(stopped)
-                    } else {
-                        StepVisit::Stopped(stopped)
-                    });
+                    // A lane's abort fails its item only (R5); the run then
+                    // ends failed once its other lanes are done.
+                    Escalated::Stop(stopped) => {
+                        return Ok(if lane {
+                            StepVisit::Failed(stopped)
+                        } else {
+                            StepVisit::Stopped(stopped)
+                        });
+                    }
+                    // Known issue #84: rework sends the findings back along
+                    // the QA-fail edge with exactly one more attempt.
+                    Escalated::Rework => {
+                        if let Some(t) = retry.and_then(|e| s.traversals.get_mut(&e.id())) {
+                            *t = t.saturating_sub(1);
+                        }
+                        if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)) {
+                            s.pending_feedback.insert(next.to.clone(), verdict);
+                        }
+                        return Ok(StepVisit::Done(outcome));
+                    }
+                    Escalated::Continue => {}
                 }
                 return Ok(StepVisit::Unescalated(
                     NodeOutcome::QaPass,
@@ -3908,7 +3928,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         } else {
             Vec::new()
         };
-        if let Some(pending) = pending_decision(handoff.as_ref(), &items, item_id) {
+        if let Some(pending) = pending_decision(handoff.as_ref()) {
             return self
                 .ask_decision(
                     run, node, spec, item_id, attempt_id, raw, &stripped, &items, pending, lane,
@@ -3967,6 +3987,52 @@ impl<E: PipelineEffects> PipelineManager<E> {
         lane: bool,
     ) -> Result<After> {
         let db = &self.db;
+        // Known issue #2: a decision the user already answered is resolved
+        // from the stored answer, never asked again. A stage that raises it
+        // again after being given the answer goes to the coordinator.
+        let p = get_pipeline(db, &run.id).await?;
+        let meta = p.as_ref().map_or(Value::Null, |p| p.metadata.clone());
+        if let Some(stored) = recorded_decision(&meta, &pending.item_id) {
+            let reused = meta
+                .get("decisionReuse")
+                .and_then(|r| r.get(attempt_id))
+                .and_then(Value::as_str)
+                == Some(pending.item_id.as_str());
+            if reused {
+                let reason = format!(
+                    "Stage raised decision {} again although the user already answered it: {}",
+                    pending.item_id,
+                    stored
+                        .get("response")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                );
+                return self
+                    .pause_for(
+                        run,
+                        node,
+                        Pause::Coordinator(COORDINATOR_ACTION),
+                        &reason,
+                        attempt_id,
+                        item_id,
+                        lane,
+                    )
+                    .await
+                    .map(After::Visit);
+            }
+            update_pipeline(db, &run.id, PipelineUpdate {
+                merge: Some(json!({ "decisionReuse": merged(p.as_ref(), "decisionReuse", attempt_id, json!(pending.item_id)) })),
+                ..PipelineUpdate::default()
+            })
+            .await?;
+            return Ok(After::Rerun(
+                format!(
+                    "\n\nRECORDED USER DECISION: {}\nThe user already answered this decision; use the recorded answer and do not ask it again.",
+                    octipus_models::js::stringify(stored)
+                ),
+                spec.produces_artifacts,
+            ));
+        }
         let matches: Vec<&PlanItem> = items
             .iter()
             .filter(|i| i.id == pending.item_id || i.id.starts_with(&pending.item_id))
@@ -5020,6 +5086,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 let mut waiting: Vec<String> = Vec::new();
                 let mut budget_blocked = false;
                 let mut cap_reached = false;
+                // #40: the oldest ready exclusive item holds the next opening,
+                // so later parallel items cannot starve it.
+                let mut reserved_for: Option<&str> = None;
                 // Agent slots are not checked here: each stage spawn takes its
                 // slot atomically and a refused one waits in its lane (R2).
                 for item in items
@@ -5036,7 +5105,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         cap_reached = true;
                         Some("the loop's item cap is reached".to_owned())
                     } else if let Some(r) = wait_reason(&spec, &running_refs, &settled) {
+                        if reserved_for.is_none()
+                            && spec.exclusive()
+                            && spec.depends_on.iter().all(|d| settled.contains(d))
+                        {
+                            reserved_for = Some(item.title.as_str());
+                        }
                         Some(r)
+                    } else if let Some(x) = reserved_for {
+                        Some(format!(
+                            "waiting: the next opening is reserved for serial item \"{x}\""
+                        ))
                     } else if in_lane.len() >= limit {
                         Some(format!("waiting for a lane (maxParallelItems {limit})"))
                     } else if pool > 0 && spent + reserved + forecast > pool {
@@ -5821,7 +5900,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         attempts: u32,
         best_attempt: &str,
         lane: bool,
-    ) -> Result<Option<String>> {
+    ) -> Result<Escalated> {
         let best = if best_attempt.is_empty() {
             String::new()
         } else {
@@ -5840,9 +5919,23 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 },
             )
             .await;
+        if answer.approved && answer.response.as_deref() == Some(QA_REWORK) {
+            if !lane {
+                update_pipeline(
+                    &self.db,
+                    id,
+                    PipelineUpdate {
+                        status: Some("running"),
+                        ..PipelineUpdate::default()
+                    },
+                )
+                .await?;
+            }
+            return Ok(Escalated::Rework);
+        }
         if !answer.approved || answer.response.as_deref() == Some("Abort Pipeline") {
             if lane {
-                return Ok(Some(format!(
+                return Ok(Escalated::Stop(format!(
                     "QA failed after {attempts} attempts and was not continued.\n\nUnresolved issues:\n{issues}"
                 )));
             }
@@ -5855,7 +5948,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 ),
             )
             .await?;
-            return Ok(Some(format!(
+            return Ok(Escalated::Stop(format!(
                 "Pipeline aborted: QA failed after {attempts} attempts.\n\nUnresolved issues:\n{issues}"
             )));
         }
@@ -5870,8 +5963,21 @@ impl<E: PipelineEffects> PipelineManager<E> {
             )
             .await?;
         }
-        Ok(None)
+        Ok(Escalated::Continue)
     }
+}
+
+/// The QA escalation's rework button (known issue #84).
+pub const QA_REWORK: &str = "Rework with Findings";
+
+/// The owner's answer to a QA escalation.
+enum Escalated {
+    /// Merge despite the failures.
+    Continue,
+    /// Back to the QA-fail target with the findings and one more attempt.
+    Rework,
+    /// Abort: the run (serial) or the item (lane) fails.
+    Stop(String),
 }
 
 /// Shared by the lanes of one loop.
@@ -6020,6 +6126,101 @@ pub async fn load_item_lanes(db: &PgPool, pipeline_id: &str) -> Result<HashMap<S
             (r.get(0), spec)
         })
         .collect())
+}
+
+/// Known issue #17: the run-level decisions (`metadata.runDecisions`: id,
+/// the user's wording, scope, time) as a brief section; empty when none.
+fn run_decisions_brief(metadata: &Value) -> String {
+    let lines: Vec<String> = metadata
+        .get("runDecisions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let text = d.get("text").and_then(Value::as_str)?;
+            let id = d.get("id").and_then(Value::as_str).unwrap_or("decision");
+            let scope = d
+                .get("scope")
+                .and_then(Value::as_str)
+                .unwrap_or("whole run");
+            Some(format!("- {id} [{scope}]: {text}"))
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nRECORDED RUN DECISIONS (the user's standing decisions for this run; a stage rule such as \"ask before an outward action\" is satisfied by a matching decision: act on it and do not ask again):\n{}",
+        lines.join("\n")
+    )
+}
+
+/// Known issue #17: record a run-level decision of the user, shown to every
+/// later stage.
+///
+/// # Errors
+/// An empty text, an unknown pipeline, or a database error.
+pub async fn record_run_decision(
+    db: &PgPool,
+    id: &str,
+    text: &str,
+    scope: Option<&str>,
+    by: &str,
+) -> Result<Value> {
+    let text = js_trim(text);
+    if text.is_empty() {
+        return Err(invalid("A run decision needs its text."));
+    }
+    let decision = json!({
+        "id": format!("RD-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
+        "text": text,
+        "scope": scope.unwrap_or("whole run"),
+        "decidedBy": by,
+        "decidedAt": now_iso(),
+    });
+    let updated = sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{runDecisions}',
+            (CASE WHEN jsonb_typeof(metadata->'runDecisions') = 'array' THEN metadata->'runDecisions' ELSE '[]'::jsonb END)
+              || jsonb_build_array($2::jsonb)), updated_at = now() WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(decision.to_string())
+    .execute(db)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Err(invalid(format!("Pipeline {id} not found")));
+    }
+    Ok(decision)
+}
+
+/// Known issue #6: change the token pool of a pipeline in any state, with
+/// no stop or resume. The walker reads `metadata.tokenBudget` at every item
+/// boundary and lane start, so the new pool applies at once. `0` keeps
+/// Node's "no limit"; a pool below what the run already spent is refused.
+///
+/// # Errors
+/// A pool under the spent amount, an unknown pipeline, or a database error.
+pub async fn set_token_budget(db: &PgPool, id: &str, budget: i64) -> Result<i64> {
+    let spent = spent_tokens(db, id).await?;
+    if budget < 0 || (budget > 0 && budget < spent) {
+        return Err(invalid(format!(
+            "tokenBudget {budget} is below the {spent} tokens this pipeline already spent. Choose at least {spent}, or 0 for no limit."
+        )));
+    }
+    let updated = sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{tokenBudget}', to_jsonb($2::bigint)),
+            updated_at = now() WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(budget)
+    .execute(db)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Err(invalid(format!("Pipeline {id} not found")));
+    }
+    Ok(spent)
 }
 
 async fn spent_tokens(db: &PgPool, id: &str) -> Result<i64> {
