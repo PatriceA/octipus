@@ -336,6 +336,16 @@ pub async fn route_approval(
             source: Some("space-role".into()),
         });
     }
+    if let Some(reason) =
+        run_grants::open_question_refusal(db, caller, tool_id, action, call.args.as_ref()).await
+    {
+        return Ok(Routed {
+            route: Route::Deny,
+            level: Level::Deny,
+            reason: Some(reason),
+            source: Some("open-question".into()),
+        });
+    }
     let remote = caller.trigger == "remote";
     let flow_guard = source.as_deref() == Some("flow-guard");
     let pipeline = |level| Routed {
@@ -1191,7 +1201,12 @@ pub async fn dispatch(
                 };
                 let result = run_handler(nest, group, name, args, ctx).await;
                 let status = match &result {
-                    Ok(v) if recovery::uncertain_result(group.id(), v) => Outcome::Uncertain,
+                    Ok(v)
+                        if recovery::uncertain_result(group.id(), v)
+                            && !recovery::retryable_timeout(group.id(), args, v) =>
+                    {
+                        Outcome::Uncertain
+                    }
                     Ok(_) => Outcome::Completed,
                     Err(ToolError::NotExecuted(_)) => Outcome::NotExecuted,
                     Err(ToolError::Failed(_)) => Outcome::Uncertain,

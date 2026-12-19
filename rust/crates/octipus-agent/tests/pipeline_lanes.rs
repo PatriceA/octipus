@@ -26,8 +26,9 @@ use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_lanes::{self, GitLanes, Parallel};
 use octipus_agent::pipeline_stops::StageCounters;
 use octipus_agent::pipeline_walk::{
-    Answer, Ask, AutonomyEnvironment, EvidenceRequest, HumanField, Notice, PipelineEffects,
-    PipelineManager, RunConfig, StageResult, StageRun, StageSpec, VerifyRun, load_item_lanes,
+    Answer, Ask, AutonomyEnvironment, EvidenceRequest, FailureKind, HumanField, Notice,
+    PipelineEffects, PipelineManager, RunConfig, StageResult, StageRun, StageSpec, VerifyRun,
+    load_item_lanes, open_decisions, recovery_records, resolve_recovery,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -383,6 +384,58 @@ fn reply(text: String) -> StageResult {
 }
 
 impl Fx {
+    /// KI-C W1b fixtures, on the first visit of `Stage:title`:
+    /// `meta.failOnce` fails it with that message; `meta.uncertainOnce`
+    /// records an uncertain action for the run and reports it.
+    async fn scripted_once(&self, run: &StageRun, title: &str) -> Option<StageResult> {
+        let key = format!("{}:{title}", run.name);
+        let first = self
+            .log
+            .lock()
+            .unwrap()
+            .runs
+            .iter()
+            .filter(|r| **r == key)
+            .count()
+            == 1;
+        if !first {
+            return None;
+        }
+        if self.meta["uncertainOnce"][&key] == true {
+            // A shell command the stage worker could not confirm (#27).
+            let rid: String = sqlx::query_scalar(
+                "INSERT INTO tool_actions (id, user_id, session_id, agent_id, pipeline_id, node_key, attempt_id,
+                    tool_id, tool_name, argument_hash, status)
+                 VALUES (gen_random_uuid(), $1, $2, 'stage-agent', $3, $4, $5, 'shell', 'shell__run', 'h', 'uncertain')
+                 RETURNING id::text",
+            )
+            .bind(USER)
+            .bind(SESSION)
+            .bind(&run.pipeline_id)
+            .bind(&run.node_key)
+            .bind(&run.attempt_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            return Some(StageResult::Reply {
+                output: "ran a deploy".into(),
+                raw: "ran a deploy".into(),
+                tokens: 0,
+                counters: StageCounters {
+                    uncertain_action_ids: vec![rid],
+                    ..StageCounters::default()
+                },
+            });
+        }
+        self.meta["failOnce"][&key]
+            .as_str()
+            .map(|m| StageResult::Failed {
+                message: m.to_owned(),
+                tokens: 0,
+                kind: FailureKind::Other,
+            })
+    }
+
     async fn work(&self, run: StageRun) -> StageResult {
         if run.name == "Plan" {
             self.plan(&run.pipeline_id).await;
@@ -460,6 +513,9 @@ impl Fx {
             .unwrap()
             .runs
             .push(format!("{}:{title}", run.name));
+        if let Some(early) = self.scripted_once(&run, &title).await {
+            return early;
+        }
         if run.name == "Implement" && self.meta["denyIn"].get(&title) == Some(&json!(true)) {
             // A tool call the overnight profile refused during this stage.
             sqlx::query(
@@ -572,8 +628,14 @@ impl Fx {
                     let asked = self.log.lock().unwrap().implement_inputs[&title].len();
                     if asked == 1 {
                         let item_id = &run.item.as_ref().unwrap().0;
+                        // `meta.decisionNoOptions`: an open question (#11).
+                        let options = if self.meta["decisionNoOptions"] == true {
+                            String::new()
+                        } else {
+                            ", \"options\": [\"left\", \"right\"]".to_owned()
+                        };
                         return reply(format!(
-                            "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{item_id}\", \"question\": \"Which way?\", \"options\": [\"left\", \"right\"]}}}}\n```"
+                            "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{item_id}\", \"question\": \"Which way?\"{options}}}}}\n```"
                         ));
                     }
                     let row: (String, Option<String>, Option<String>) = sqlx::query_as(
@@ -817,11 +879,32 @@ impl PipelineEffects for Fx {
                     reason: None,
                 };
             }
-            Ask::Decision { .. } if self.items.iter().any(|i| i.decide) => {
-                self.log.lock().unwrap().decision_asks += 1;
+            Ask::Decision { options, .. } if self.items.iter().any(|i| i.decide) => {
+                if self.meta["decisionNoOptions"] == true {
+                    assert_eq!(options, None, "an open question offers no buttons");
+                }
+                let asked = {
+                    let mut l = self.log.lock().unwrap();
+                    l.decision_asks += 1;
+                    l.decision_asks
+                };
+                // `meta.decisionHold`: nobody answers; only a withdrawal ends it.
+                if self.meta["decisionHold"] == true {
+                    std::future::pending::<()>().await;
+                }
+                // `meta.decisionExpires`: the first N decision prompts expire.
+                if asked as u64 <= self.meta["decisionExpires"].as_u64().unwrap_or(0) {
+                    return Answer {
+                        approved: false,
+                        response: None,
+                        reason: Some("Approval expired".into()),
+                    };
+                }
+                // `meta.decisionText`: the typed answer (#11).
+                let typed = self.meta["decisionText"].as_str().unwrap_or("left");
                 return Answer {
                     approved: true,
-                    response: Some("left".into()),
+                    response: Some(typed.into()),
                     reason: None,
                 };
             }
@@ -2476,6 +2559,559 @@ async fn expired_decision_resumes_only_its_lane_from_its_stage() {
     }
     assert_eq!(log.asks["A"], 2);
     assert_eq!((log.asks["B"], log.asks["C"]), (1, 1));
+}
+
+/// KI-C W1b fixture: the coordinator-only tool is gone at this stage.
+const TOOL_GONE: &str = "update_work_plan tool is not available to this agent";
+
+/// Polls until the walk spawned by a targeted resume has ended.
+async fn settled(pool: &PgPool, id: &str) -> Outcome {
+    tokio::time::timeout(Duration::from_mins(1), async {
+        loop {
+            let o = outcome(pool, id).await;
+            if matches!(
+                o.status.as_str(),
+                "completed" | "failed" | "paused" | "stopped"
+            ) {
+                return o;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the resumed walk never ended")
+}
+
+fn ran(manager: &PipelineManager<Fx>, run: &str) -> usize {
+    let log = manager.effects().log.lock().unwrap();
+    log.runs.iter().filter(|r| *r == run).count()
+}
+
+/// Known issue #35, lane path: B's lane blocks at Review (stage 3) while A
+/// completed. A stage rewind without an item is refused naming B, a done
+/// item is never re-entered, and `itemId: B, fromStage: Testing` continues
+/// B's lane at Testing without a new attempt for A.
+#[tokio::test]
+async fn targeted_resume_names_the_lane_and_spares_done_items_issue35() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Testing", "QA"];
+    let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+    let meta = json!({ "maxParallelItems": 2, "failOnce": { "Review:B": TOOL_GONE } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(
+        (o.items["A"].as_str(), o.items["B"].as_str()),
+        ("done", "pending")
+    );
+    assert_eq!(o.lanes["B"]["state"], "blocked");
+    let (a, b) = (item_id(&o, "A"), item_id(&o, "B"));
+
+    let untargeted = manager
+        .resume_target(&config(), &id, &specs(&body), None, Some("Testing"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        untargeted.contains(&b) && untargeted.contains("itemId"),
+        "{untargeted}"
+    );
+    let done = manager
+        .resume_target(&config(), &id, &specs(&body), Some(&a), Some("Implement"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(done.contains("is done"), "{done}");
+    assert_eq!(
+        outcome(&pool, &id).await.status,
+        "paused",
+        "refusals change nothing"
+    );
+
+    manager
+        .resume_target(&config(), &id, &specs(&body), Some(&b), Some("Testing"))
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.items.values().all(|s| s == "done"));
+    assert_eq!(ran(&manager, "Review:B"), 1, "Review is not run again");
+    assert_eq!(ran(&manager, "Testing:B"), 1);
+    assert_eq!(ran(&manager, "Implement:A"), 1, "A has no new attempt");
+    assert_eq!(ran(&manager, "Testing:A"), 1);
+}
+
+/// Known issue #35, serial path: the same rewind on a run without lanes
+/// applies to its one saved item; a done item is still refused.
+#[tokio::test]
+async fn targeted_resume_rewinds_the_serial_item_and_spares_done_items_issue35() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Check", "QA"];
+    let items = vec![item("A", None), item("B", None)];
+    let meta = json!({ "failOnce": { "Review:B": TOOL_GONE } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(o.items["A"], "done");
+    let a = item_id(&o, "A");
+    let done = manager
+        .resume_target(&config(), &id, &specs(&body), Some(&a), Some("Check"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(done.contains("is done"), "{done}");
+    manager
+        .resume_target(&config(), &id, &specs(&body), None, Some("Check"))
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(ran(&manager, "Review:B"), 1, "Review is not run again");
+    assert_eq!(ran(&manager, "Check:B"), 1);
+    assert_eq!(ran(&manager, "Implement:A"), 1, "A has no new attempt");
+}
+
+/// Known issue #35 second gap: `resumeLanes` on a run paused as a whole
+/// resumes the run and answers only once the lane was scheduled; a done
+/// item and an unknown id come back with their reason.
+#[tokio::test]
+async fn resume_lanes_on_a_paused_run_schedules_the_lane_issue35() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Testing", "QA"];
+    let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+    let meta = json!({ "maxParallelItems": 2, "failOnce": { "Review:B": TOOL_GONE } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let (a, b) = (item_id(&o, "A"), item_id(&o, "B"));
+    let report = manager
+        .resume_lanes(
+            &config(),
+            &id,
+            &specs(&body),
+            &[a.clone(), b.clone(), "nope".into()],
+        )
+        .await
+        .unwrap();
+    let get = |i: &str| report.iter().find(|r| r.item_id == i).unwrap().clone();
+    assert!(get(&b).resumed, "{report:?}");
+    assert!(!get(&a).resumed && get(&a).reason.unwrap().contains("is done"));
+    assert!(!get("nope").resumed);
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(
+        ran(&manager, "Review:B"),
+        2,
+        "B continues at its saved stage"
+    );
+    assert_eq!(ran(&manager, "Implement:B"), 1);
+}
+
+/// Known issue #27, serial path: a stage's uncertain action pauses the run
+/// with the record named in `coordinatorRequest.recoveryRequired`. The
+/// run's coordinator lists it (scoped by pipeline, not by the stage agent),
+/// a resume is refused until it is resolved, resolving clears the request,
+/// and the run then resumes.
+#[tokio::test]
+async fn uncertain_record_gates_resume_until_the_coordinator_resolves_it_issue27() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Check", "QA"];
+    let items = vec![item("A", None), item("B", None)];
+    let meta = json!({ "uncertainOnce": { "Review:B": true } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let rid = o.meta["coordinatorRequest"]["recoveryRequired"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let records = recovery_records(&pool, &id).await.unwrap();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["id"], json!(rid));
+    assert_eq!(records[0]["named"], true);
+    let refused = manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains(&rid), "{refused}");
+    assert_eq!(outcome(&pool, &id).await.status, "paused");
+    let stranger = "00000000-0000-4000-8000-000000000000";
+    assert!(!resolve_recovery(&pool, &id, stranger, USER).await.unwrap());
+    assert!(resolve_recovery(&pool, &id, &rid, USER).await.unwrap());
+    assert!(
+        outcome(&pool, &id)
+            .await
+            .meta
+            .get("coordinatorRequest")
+            .is_none()
+    );
+    assert!(
+        !resolve_recovery(&pool, &id, &rid, USER).await.unwrap(),
+        "resolved once"
+    );
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(ran(&manager, "Review:B"), 2);
+}
+
+/// Known issues #27 and #49, lane path: `resumeLanes` refuses a lane whose
+/// coordinator request names an unresolved record, with that reason; after
+/// the coordinator resolves it the lane is scheduled again.
+#[tokio::test]
+async fn uncertain_record_keeps_its_lane_blocked_until_resolved_issue27() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Testing", "QA"];
+    let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+    let meta = json!({ "maxParallelItems": 2, "uncertainOnce": { "Review:B": true } });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(o.lanes["B"]["state"], "blocked");
+    let b = item_id(&o, "B");
+    let rid = o.meta["coordinatorRequest"]["recoveryRequired"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let report = manager
+        .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&b))
+        .await
+        .unwrap();
+    assert!(!report[0].resumed, "{report:?}");
+    assert!(
+        report[0].reason.as_deref().unwrap().contains(&rid),
+        "{report:?}"
+    );
+    assert_eq!(outcome(&pool, &id).await.status, "paused");
+    assert!(resolve_recovery(&pool, &id, &rid, USER).await.unwrap());
+    let report = manager
+        .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&b))
+        .await
+        .unwrap();
+    assert!(report[0].resumed, "{report:?}");
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.meta.get("coordinatorRequest").is_none());
+}
+
+/// Known issue #8: an expired decision prompt is shown again on request,
+/// whatever the run's status, without a stage visit or attempt; an answer
+/// given there is recorded and reused when the run goes on. `lane` runs the
+/// item in a lane next to a sibling, else serially.
+async fn check_decision_shown_again(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = if lane_path {
+        vec![
+            Item {
+                decide: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ]
+    } else {
+        vec![Item {
+            decide: true,
+            ..item("A", None)
+        }]
+    };
+    let meta = json!({ "maxParallelItems": 2, "decisionExpires": 2 });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let a = item_id(&o, "A");
+    assert_eq!(open_decisions(&o.meta).len(), 1, "{}", o.meta);
+    let visits = node_visits(&pool, &id, "Implement").await;
+    let attempts = ran(&manager, "Implement:A");
+
+    // Shown again and expired again: nothing ran, nothing changed.
+    let shown = manager
+        .present_decision(&config(), &id, &specs(&body), None)
+        .await
+        .unwrap();
+    assert!(!shown.answered && !shown.already_open, "{shown:?}");
+    assert_eq!(manager.effects().log.lock().unwrap().decision_asks, 2);
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "the run keeps its status");
+    assert_eq!(open_decisions(&o.meta).len(), 1);
+    assert_eq!(node_visits(&pool, &id, "Implement").await, visits);
+    assert_eq!(ran(&manager, "Implement:A"), attempts, "no stage attempt");
+
+    // Shown again and answered: recorded on the run, and (#49) the answer
+    // unblocks what waited on it, without being asked again.
+    let shown = manager
+        .present_decision(&config(), &id, &specs(&body), Some(&a))
+        .await
+        .unwrap();
+    assert!(shown.answered, "{shown:?}");
+    assert!(
+        shown
+            .unblocked
+            .as_deref()
+            .is_some_and(|u| u.contains("resumed")),
+        "{shown:?}"
+    );
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert_eq!(o.meta["userDecisions"][0]["response"], "left");
+    assert_eq!(
+        ran(&manager, "Implement:A"),
+        attempts + 1,
+        "one rerun with the answer"
+    );
+    assert_eq!(
+        manager.effects().log.lock().unwrap().decision_asks,
+        3,
+        "never asked again"
+    );
+    let missing = manager
+        .present_decision(&config(), &id, &specs(&body), None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("no open decision"), "{missing}");
+}
+
+#[tokio::test]
+async fn expired_decision_is_shown_again_without_a_stage_attempt_issue8() {
+    check_decision_shown_again(false).await;
+}
+
+#[tokio::test]
+async fn expired_lane_decision_is_shown_again_without_a_stage_attempt_issue8() {
+    check_decision_shown_again(true).await;
+}
+
+/// Known issue #49, lane path while the run still runs: answering the
+/// decision a lane is blocked on unblocks that lane at once (the lane loop
+/// takes it up again) and the answer reports it scheduled.
+#[tokio::test]
+async fn answering_a_lane_decision_while_siblings_run_unblocks_it_issue49() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = vec![
+        Item {
+            decide: true,
+            ..item("A", lane(&["a"]))
+        },
+        Item {
+            implement_ms: 6000,
+            ..item("B", lane(&["b"]))
+        },
+    ];
+    let fx = Fx::new(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2, "decisionExpires": 1 }),
+    );
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    let m = manager.clone();
+    let walker = tokio::spawn(async move {
+        m.create_and_run(&config(), &specs(&body), |_| {})
+            .await
+            .unwrap()
+    });
+    let id = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let row: Option<String> = sqlx::query_scalar("SELECT id::text FROM pipelines LIMIT 1")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            if let Some(id) = row {
+                let o = outcome(&pool, &id).await;
+                if o.lanes.get("A").is_some_and(|l| l["state"] == "blocked") {
+                    assert_eq!(o.status, "running", "B still works");
+                    break id;
+                }
+            }
+        }
+    })
+    .await
+    .expect("A never blocked");
+    let a = item_id(&outcome(&pool, &id).await, "A");
+    let answered = manager
+        .answer_decision(&config(), &id, &specs(&body), &a, "left", USER)
+        .await
+        .unwrap();
+    assert_eq!(
+        answered.unblocked.as_deref(),
+        Some(format!("Lane {a} resumed.").as_str())
+    );
+    walker.await.unwrap();
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.history.iter().filter(|h| *h == "started:A").count(), 2);
+    assert_eq!(ran(&manager, "Implement:A"), 2);
+    assert_eq!(
+        manager.effects().log.lock().unwrap().decision_asks,
+        1,
+        "not asked again"
+    );
+}
+
+/// Known issue #9: while the run waits on a decision nobody answers, the
+/// user skips (or edits) the item behind it. The prompt is withdrawn and
+/// the run goes on at once, without an answer: a skip ends the item, an
+/// edit reruns the stage told why the question is gone.
+async fn check_withdrawal(lane_path: bool, edit: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let (a, b) = if lane_path {
+        (item("A", lane(&["a"])), item("B", lane(&["b"])))
+    } else {
+        (item("A", None), item("B", None))
+    };
+    let items = vec![Item { decide: true, ..a }, b];
+    let fx = Fx::new(
+        &pool,
+        git,
+        items,
+        json!({ "maxParallelItems": 2, "decisionHold": true }),
+    );
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    let m = manager.clone();
+    let walker = tokio::spawn(async move {
+        m.create_and_run(&config(), &specs(&body), |_| {})
+            .await
+            .unwrap()
+    });
+    let id = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let row: Option<String> = sqlx::query_scalar("SELECT id::text FROM pipelines LIMIT 1")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            if let Some(id) = row
+                && !open_decisions(&outcome(&pool, &id).await.meta).is_empty()
+            {
+                break id;
+            }
+        }
+    })
+    .await
+    .expect("the decision was never asked");
+    let change = if edit {
+        "UPDATE plan_items SET detail = 'narrowed: no choice needed', updated_at = now() WHERE title = 'A'"
+    } else {
+        "UPDATE plan_items SET status = 'skipped', updated_at = now() WHERE title = 'A'"
+    };
+    sqlx::query(change).execute(&pool).await.unwrap();
+    if let Ok(done) = tokio::time::timeout(Duration::from_secs(30), walker).await {
+        done.unwrap();
+    } else {
+        let o = outcome(&pool, &id).await;
+        let log = manager.effects().log.lock().unwrap();
+        panic!(
+            "the wait was not released: {} {:?} {:?} {}",
+            o.status, o.items, log.runs, o.meta
+        );
+    }
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert!(
+        o.meta.get("userDecisions").is_none(),
+        "nobody answered: {}",
+        o.meta
+    );
+    assert_eq!(o.items["B"], "done");
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1);
+    if edit {
+        assert_eq!(o.items["A"], "done");
+        assert!(
+            log.implement_inputs["A"][1].contains("DECISION WITHDRAWN"),
+            "{:?}",
+            log.implement_inputs["A"]
+        );
+    } else {
+        assert_eq!(o.items["A"], "skipped");
+        assert_eq!(log.implement_inputs["A"].len(), 1);
+        assert!(!log.runs.contains(&"QA:A".to_owned()), "{:?}", log.runs);
+    }
+}
+
+#[tokio::test]
+async fn skipping_the_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(false, false).await;
+}
+
+#[tokio::test]
+async fn skipping_the_lane_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(true, false).await;
+}
+
+#[tokio::test]
+async fn editing_the_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(false, true).await;
+}
+
+#[tokio::test]
+async fn editing_the_lane_item_behind_an_open_decision_withdraws_it_issue9() {
+    check_withdrawal(true, true).await;
+}
+
+/// Known issue #11: a decision without options takes a typed answer. The
+/// text is stored on the decision item and in `userDecisions`, and it
+/// reaches the stage as the recorded decision.
+async fn check_free_text_decision(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let text = "The user submits the patch upstream themselves; do not open a PR.";
+    let a = if lane_path {
+        item("A", lane(&["a"]))
+    } else {
+        item("A", None)
+    };
+    let items = vec![
+        Item { decide: true, ..a },
+        item("B", if lane_path { lane(&["b"]) } else { None }),
+    ];
+    let meta = json!({ "maxParallelItems": 2, "decisionNoOptions": true, "decisionText": text });
+    let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.meta["userDecisions"][0]["response"], text);
+    assert_eq!(
+        o.lanes["A"]["decision"]["response"], text,
+        "{}",
+        o.lanes["A"]
+    );
+    assert_eq!(o.lanes["A"]["decision"]["question"], "Which way?");
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1);
+    assert!(
+        log.implement_inputs["A"][1].contains("RECORDED USER DECISION")
+            && log.implement_inputs["A"][1].contains(text),
+        "{:?}",
+        log.implement_inputs["A"]
+    );
+}
+
+#[tokio::test]
+async fn open_question_takes_a_typed_answer_issue11() {
+    check_free_text_decision(false).await;
+}
+
+#[tokio::test]
+async fn open_lane_question_takes_a_typed_answer_issue11() {
+    check_free_text_decision(true).await;
 }
 
 /// Item #77: lane decisions expose the same metadata as serial decisions,

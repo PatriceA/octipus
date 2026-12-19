@@ -464,6 +464,11 @@ impl NativeEffects {
                     octipus_agent::lane_teardown::lane_env(item, cwd),
                 )
             });
+        let _scope = crate::turn_tools::stage_scope(
+            &id,
+            &run.pipeline_id,
+            run.item.as_ref().map(|(item, _)| item.as_str()),
+        );
         let inner = crate::agent_host::tools(
             &state,
             crate::turn_tools::Turn {
@@ -696,8 +701,12 @@ impl NativeEffects {
             .into_iter()
             .map(|p| p.id)
             .collect();
+        // Known issue #9: a walker that withdraws the question drops this
+        // future; the prompt is then expired instead of left waiting.
+        let asked = cancel.child_token();
+        let _withdrawn = asked.clone().drop_guard();
         let asking = {
-            let (state, cancel) = (Arc::clone(&state), cancel.clone());
+            let (state, cancel) = (Arc::clone(&state), asked.clone());
             let (user, session, agent) = (o.user.clone(), o.session.clone(), o.root_agent.clone());
             let (summary, question) = (summary.clone(), question.clone());
             tokio::spawn(async move {

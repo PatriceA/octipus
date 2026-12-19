@@ -69,6 +69,9 @@ use crate::qa_gate::{
 };
 use crate::text::{js_tail, js_trim};
 
+mod control;
+pub use control::{DecisionPrompt, LaneResume, open_decisions, recovery_records, resolve_recovery};
+
 /// `MAX_STEPS`: node visits before a run is declared not converging.
 pub const MAX_STEPS: u32 = 500;
 /// `VERDICT_REPAIR_LIMIT`.
@@ -1699,6 +1702,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "Pipeline {pipeline_id} is already being walked in this process."
             )));
         }
+        // #27: a recovery record the coordinator request names must be
+        // resolved first.
+        control::refuse_unresolved_recovery(&self.db, pipeline_id, &p.metadata).await?;
         let (seq, state) = get_checkpoint(&self.db, pipeline_id, from_seq)
             .await?
             .ok_or_else(|| {
@@ -2074,6 +2080,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         resumed_partial = None;
                     }
                 }
+            }
+            // #9: an item skipped directly (not through a queued edit), as
+            // when a skip withdraws the decision it waits on, leaves here.
+            if let Some(item) = &current_item
+                && let Some(head) = run.node(&cur).and_then(|n| n.parent_key.clone())
+                && item_status(db, &item.id).await? == "skipped"
+            {
+                cur = head;
+                current_item = None;
+                resumed_attempt = None;
+                resumed_partial = None;
             }
             let is_resumed_attempt = resumed_attempt.is_some();
             let attempt_id = resumed_attempt
@@ -3899,7 +3916,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .map(After::Visit)
         };
         if !counters.uncertain_action_ids.is_empty() {
-            return coordinator(
+            let paused = coordinator(
                 format!(
                     "Stage ran commands/actions whose outcomes are uncertain. Inspect and resolve recovery records before retrying: {}. Stage report: {}",
                     counters.uncertain_action_ids.join(", "),
@@ -3907,7 +3924,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 ),
                 "Inspect uncertain actions and their external effects, resolve the named records through resolve_tool_action, then resume the saved stage.",
             )
-            .await;
+            .await?;
+            // #27: the named records gate the resume, scoped to this run.
+            control::require_recovery(db, &run.id, &counters.uncertain_action_ids).await?;
+            return Ok(paused);
         }
         let handoff = parse_structured_handoff(raw);
         let stripped = strip_pipeline_control_blocks(raw);
@@ -4123,21 +4143,30 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
         )
         .await?;
-        let answer = self
-            .effects
-            .ask(
-                &run.id,
-                Ask::Decision {
-                    node: node.name.clone(),
-                    title: format!(
-                        "User decision required before this item can proceed: {}",
-                        target.title
-                    ),
-                    question: pending.question.clone(),
-                    options: pending.options.clone(),
-                },
-            )
-            .await;
+        // #8: every open decision is kept by its item, so a prompt that
+        // expired can be shown again without a stage attempt.
+        let asked = control::record_open_decision(db, &run.id, &target.id, &record).await?;
+        let asking = self.effects.ask(
+            &run.id,
+            Ask::Decision {
+                node: node.name.clone(),
+                title: format!(
+                    "User decision required before this item can proceed: {}",
+                    target.title
+                ),
+                question: pending.question.clone(),
+                options: pending.options.clone(),
+            },
+        );
+        // #9: editing or skipping the item behind the question withdraws
+        // the prompt and releases the wait at once.
+        let answer = tokio::select! {
+            answer = asking => answer,
+            withdrawn = control::decision_withdrawn(db, &run.id, &target.id, item_id, &asked) => {
+                return control::withdraw_decision(db, &run.id, &target.id, withdrawn?, spec)
+                    .await;
+            }
+        };
         let has_options = pending.options.as_ref().is_some_and(|o| !o.is_empty());
         if decision_declined(answer.approved, answer.response.as_deref(), has_options) {
             let summary = format!(
@@ -4167,6 +4196,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 "Decision was not applied: the pipeline was paused/stopped or the pending decision changed. Inspect status before resuming.".to_owned(),
             )));
         }
+        // #11: the answer is kept on the decision item too.
+        control::store_answer(db, &target.id, &decision).await?;
         Ok(After::Rerun(
             format!(
                 "\n\nRECORDED USER DECISION: {}\nUse this decision for the required work. Verification-only work is valid for this approved decision: do not manufacture file changes. Run the previously blocked required gate once and report evidence; do not relax acceptance criteria.",
@@ -5081,6 +5112,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         .await?
                         .map(|p| p.metadata)
                         .unwrap_or_default();
+                }
+                // `resumeLanes` (#35, #49): a blocked lane asked to go on is
+                // dispatched again, from its saved lane checkpoint.
+                for requested in control::resume_requests(db, id).await? {
+                    blocked.remove(&requested);
                 }
                 let items = get_plan_items(db, id).await?;
                 let lanes = Box::pin(load_item_lanes(db, id)).await?;
