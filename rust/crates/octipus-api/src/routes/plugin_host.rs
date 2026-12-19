@@ -762,6 +762,8 @@ mod families_tests;
 #[cfg(test)]
 mod collector_tests;
 #[cfg(test)]
+mod isolation_tests;
+#[cfg(test)]
 mod inbox_tests;
 #[cfg(test)]
 mod rc_tests;
