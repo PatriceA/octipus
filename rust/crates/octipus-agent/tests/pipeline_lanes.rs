@@ -865,6 +865,9 @@ impl Fx {
                 l.active.remove(&title);
                 l.events.push(format!("qa:{title}"));
                 if item.qa_fail {
+                    if let Some(v) = self.meta.get("qaFail") {
+                        return reply(format!("```json\n{v}\n```"));
+                    }
                     return reply(QA_FAIL.into());
                 }
                 if self.meta["hooks"] == true {
@@ -4707,11 +4710,27 @@ async fn lane_error_and_qa_abort_do_not_stop_sibling_lanes() {
 /// attempt; a later Abort leaves the run `failed`.
 /// #39: the owner closes A partially, deferring "broken" to B. A's
 /// acceptance is rewritten, B carries the deferred criterion, a QA failure
-/// on the same unchanged tree escalates at once instead of looping again,
-/// and the escalation names the owner decision. Serial and lane paths.
+/// whose verdict explicitly marks only the deferred criterion unmet
+/// escalates at once instead of looping again, and the escalation names the
+/// owner decision. A mixed finding (deferred and kept criterion) or one
+/// without explicit criteria entries loops once first. Serial and lane paths.
 #[tokio::test]
 async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39() {
-    for parallel in [1, 2] {
+    let explicit = json!({ "passed": false, "feedback": "no",
+        "issues": ["The broken path still fails"],
+        "criteria": [{ "criterion": "works", "met": true, "evidence": "ran it" },
+                     { "criterion": "broken", "met": false, "evidence": "ran it" }] });
+    let mixed = json!({ "passed": false, "feedback": "no",
+        "issues": ["broken and works both fail"],
+        "criteria": [{ "criterion": "broken", "met": false, "evidence": "ran it" }] });
+    for (parallel, verdict, loops) in [
+        (1, explicit.clone(), 1),
+        (2, explicit, 1),
+        (1, mixed.clone(), 2),
+        (2, mixed, 2),
+        (1, Value::Null, 2),
+        (2, Value::Null, 2),
+    ] {
         let (_pg, pool) = migrated().await;
         let (_dir, git) = repo();
         let items = vec![
@@ -4722,11 +4741,14 @@ async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39
             item("B", lane(&["b.txt"])),
         ];
         let decision = "Close A partially; the broken path moves to B";
-        let meta = json!({
+        let mut meta = json!({
             "maxParallelItems": parallel, "head": "3bbb4c1",
             "criteria": { "A": ["works", "broken"], "B": ["b works"] },
             "scopeDecision": { "item": "A", "keep": ["works"], "deferTo": "B", "decision": decision },
         });
+        if !verdict.is_null() {
+            meta["qaFail"] = verdict;
+        }
         let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
         let o = outcome(&pool, &id).await;
         let a: (String,) =
@@ -4753,16 +4775,15 @@ async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39
             o.meta["scopeDecisions"][&o.ids["A"]]["deferred"],
             json!(["broken"])
         );
-        for (issues, expected) in [
-            (vec![], None),
-            (vec![""], None),
-            (vec!["works"], None),
-            (vec!["BROKEN was reported"], Some(true)),
-            (vec!["broken", "works"], Some(false)),
-            (vec!["broken", ""], Some(false)),
+        for (issues, named) in [
+            (vec![], false),
+            (vec![""], false),
+            (vec!["works"], false),
+            (vec!["BROKEN was reported"], true),
+            (vec!["broken", "works"], true),
         ] {
             let issues: Vec<String> = issues.into_iter().map(str::to_owned).collect();
-            let conflict = octipus_agent::pipeline_scope::conflicting_decision(
+            let note: Option<String> = octipus_agent::pipeline_scope::conflicting_decision(
                 &pool,
                 &id,
                 &o.ids["A"],
@@ -4770,17 +4791,17 @@ async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39
             )
             .await
             .unwrap();
-            assert_eq!(
-                conflict.map(|(_, deferred_only)| deferred_only),
-                expected,
-                "{issues:?}"
-            );
+            assert_eq!(note.is_some(), named, "{issues:?}");
         }
         let log = manager.effects().log.lock().unwrap();
         let qa_runs = log.runs.iter().filter(|r| *r == "QA:A").count();
-        // The only failure concerns the deferred criterion: no second loop.
-        assert_eq!(qa_runs, 1, "parallel {parallel}: {:?}", log.runs);
-        assert_eq!(log.implement_inputs["A"].len(), 1, "parallel {parallel}");
+        // Only an explicitly deferred-only failure skips the second loop.
+        assert_eq!(qa_runs, loops, "parallel {parallel}: {:?}", log.runs);
+        assert_eq!(
+            log.implement_inputs["A"].len(),
+            loops,
+            "parallel {parallel}"
+        );
         assert_eq!(log.escalations, 1, "parallel {parallel}");
         let feedback = &log.escalation_feedback[0];
         assert!(

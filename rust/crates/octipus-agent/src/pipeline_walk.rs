@@ -4050,11 +4050,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
             // another implementation loop would judge the same work again.
             let conflict = match in_loop {
                 Some(item) if outcome == NodeOutcome::QaFail => {
-                    crate::pipeline_scope::conflicting_decision(
+                    crate::pipeline_scope::scope_conflict(
                         db,
                         &run.id,
                         &item.id,
                         &verdict.issues,
+                        qa.criteria.as_deref(),
                     )
                     .await?
                 }

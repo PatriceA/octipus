@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::pipeline_walk::PipelineError;
+use crate::qa_gate::CriterionVerdict;
 
 type Result<T> = std::result::Result<T, PipelineError>;
 
@@ -96,8 +97,6 @@ pub async fn apply_scope_decision(
 
 /// The escalation line naming the owner decision that `issues` conflict
 /// with: some failing issue concerns a criterion that decision deferred.
-/// The flag is true when every failing issue does: no implementation loop
-/// can fix a conflict with the owner's decision, so QA escalates at once.
 /// `None` when the item has no scope decision or nothing overlaps.
 ///
 /// # Errors
@@ -107,6 +106,21 @@ pub async fn conflicting_decision(
     pipeline: &str,
     item: &str,
     issues: &[String],
+) -> Result<Option<String>> {
+    Ok(scope_conflict(db, pipeline, item, issues, None)
+        .await?
+        .map(|(note, _)| note))
+}
+
+/// [`conflicting_decision`], plus whether the failure concerns only
+/// owner-deferred criteria (see [`deferred_only`]): no implementation loop
+/// can fix a conflict with the owner's decision, so QA escalates at once.
+pub(crate) async fn scope_conflict(
+    db: &PgPool,
+    pipeline: &str,
+    item: &str,
+    issues: &[String],
+    criteria: Option<&[CriterionVerdict]>,
 ) -> Result<Option<(String, bool)>> {
     let record: Option<Option<String>> = sqlx::query_scalar(
         "SELECT (metadata->'scopeDecisions'->$2)::text FROM pipelines WHERE id = $1::uuid",
@@ -121,29 +135,23 @@ pub async fn conflicting_decision(
     else {
         return Ok(None);
     };
-    let deferred: Vec<&str> = record["deferred"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
+    let deferred = strings(&record["deferred"]);
     let lower: Vec<String> = issues.iter().map(|i| i.to_lowercase()).collect();
-    let deferred_lower: Vec<String> = deferred.iter().map(|c| c.to_lowercase()).collect();
-    let concerns = |i: &str, c: &str| {
-        !i.trim().is_empty() && !c.trim().is_empty() && (i.contains(c) || c.contains(i))
-    };
     let hits: Vec<&str> = deferred
         .iter()
-        .zip(&deferred_lower)
-        .filter(|(_, c)| lower.iter().any(|i| concerns(i, c)))
-        .map(|(d, _)| *d)
+        .copied()
+        .filter(|c| {
+            let c = c.to_lowercase();
+            !c.trim().is_empty()
+                && lower
+                    .iter()
+                    .any(|i| !i.trim().is_empty() && (i.contains(&c) || c.contains(i.as_str())))
+        })
         .collect();
     if hits.is_empty() {
         return Ok(None);
     }
-    let only = lower
-        .iter()
-        .all(|i| deferred_lower.iter().any(|c| concerns(i, c)));
+    let only = deferred_only(&deferred, &strings(&record["kept"]), issues, criteria);
     Ok(Some((
         format!(
             "These failures conflict with the owner decision \"{}\" ({}), which deferred {} to \"{}\". Continue Anyway accepts that decision.",
@@ -159,11 +167,63 @@ pub async fn conflicting_decision(
     )))
 }
 
+fn strings(v: &Value) -> Vec<&str> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn norm(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// A failure concerns only owner-deferred criteria when the verdict says so
+/// explicitly: it has unmet `criteria` entries and each names a deferred
+/// criterion exactly, and every issue names a deferred criterion and no
+/// criterion the item kept. Anything else (no entries, an unmet kept or
+/// unknown criterion, an issue naming none or both) stays on the rework path.
+fn deferred_only(
+    deferred: &[&str],
+    kept: &[&str],
+    issues: &[String],
+    criteria: Option<&[CriterionVerdict]>,
+) -> bool {
+    let deferred: Vec<String> = deferred
+        .iter()
+        .map(|c| norm(c))
+        .filter(|c| !c.is_empty())
+        .collect();
+    let kept: Vec<String> = kept
+        .iter()
+        .map(|c| norm(c))
+        .filter(|c| !c.is_empty())
+        .collect();
+    let unmet: Vec<String> = criteria
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| !c.met)
+        .map(|c| norm(&c.criterion))
+        .collect();
+    let names = |i: &str, list: &[String]| list.iter().any(|c| i.contains(c.as_str()));
+    !unmet.is_empty()
+        && unmet.iter().all(|c| deferred.contains(c))
+        && !issues.is_empty()
+        && issues.iter().all(|i| {
+            let i = norm(i);
+            names(&i, &deferred) && !names(&i, &kept)
+        })
+}
+
 /// Whether the newest QA attempt failed on the same clean tree, with the
 /// same criteria count, as the one before it: another implementation loop
 /// would judge the same work again, so the run escalates instead. A first
 /// failure that only concerns owner-deferred criteria escalates without
-/// this ledger check (`conflicting_decision`).
+/// this ledger check (`scope_conflict`).
 #[must_use]
 pub fn unchanged_failure(ledger: &[crate::qa_gate::QaAttempt]) -> bool {
     let [.., before, last] = ledger else {
@@ -191,6 +251,45 @@ mod tests {
             issues: 1,
             head: head.map(str::to_owned),
         }
+    }
+
+    fn entry(criterion: &str, met: bool) -> CriterionVerdict {
+        CriterionVerdict {
+            criterion: criterion.into(),
+            met,
+            evidence: "e".into(),
+        }
+    }
+
+    #[test]
+    fn only_explicitly_deferred_failures_skip_rework_issue39() {
+        let (deferred, kept) = (["broken path"], ["works"]);
+        let issues = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let only = |i: &[&str], c: Option<&[CriterionVerdict]>| {
+            deferred_only(&deferred, &kept, &issues(i), c)
+        };
+        let explicit = [entry("works", true), entry("Broken  Path", false)];
+        assert!(only(&["The broken path still fails"], Some(&explicit)));
+        // No explicit classification: ambiguous, rework.
+        assert!(!only(&["The broken path still fails"], None));
+        assert!(!only(
+            &["The broken path still fails"],
+            Some(&[entry("works", true)])
+        ));
+        // A finding naming both a deferred and a kept criterion is mixed.
+        assert!(!only(&["broken path and works both fail"], Some(&explicit)));
+        // An issue naming no criterion, or a blank one, is ambiguous.
+        assert!(!only(
+            &["broken path fails", "clippy fails"],
+            Some(&explicit)
+        ));
+        assert!(!only(&["broken path fails", ""], Some(&explicit)));
+        assert!(!only(&[], Some(&explicit)));
+        // An unmet kept or unknown criterion keeps the rework path.
+        let kept_unmet = [entry("works", false), entry("broken path", false)];
+        assert!(!only(&["broken path fails"], Some(&kept_unmet)));
+        let unknown = [entry("broken path", false), entry("docs", false)];
+        assert!(!only(&["broken path fails"], Some(&unknown)));
     }
 
     #[test]
