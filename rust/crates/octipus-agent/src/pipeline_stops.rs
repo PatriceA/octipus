@@ -498,14 +498,11 @@ pub async fn settle_user_decision(
     {
         return Ok(false);
     }
-    let open: Option<bool> = sqlx::query_scalar(
-        "SELECT status::text NOT IN ('done', 'skipped') FROM plan_items WHERE id::text = $1 AND pipeline_id = $2::uuid",
-    )
-    .bind(decision.get("itemId").and_then(Value::as_str))
-    .bind(pipeline_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if open != Some(true) {
+    // #9: the answer is to the prompt as published; an item edited or
+    // queued for skipping since then withdraws it instead.
+    if skip_queued(&meta, decision.get("itemId"))
+        || !decision_item_current(&mut tx, pipeline_id, pending).await?
+    {
         return Ok(false);
     }
     sqlx::query(
@@ -522,6 +519,43 @@ pub async fn settle_user_decision(
     clear_settled_environment_block(&mut tx, pipeline_id).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// #9: a queued plan edit (`pendingItemEdits`) skips `item`.
+fn skip_queued(meta: &Value, item: Option<&Value>) -> bool {
+    item.is_some_and(|item| {
+        meta["pendingItemEdits"].as_array().is_some_and(|edits| {
+            edits
+                .iter()
+                .any(|e| e["skip"].as_array().is_some_and(|s| s.contains(item)))
+        })
+    })
+}
+
+/// #9: the decision item of `record` is still open and reads as it did
+/// when the prompt was published (`itemRevision`; a record written before
+/// revisions existed checks the status only). The share lock keeps an
+/// edit from landing before the caller commits.
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn decision_item_current(
+    tx: &mut sqlx::PgConnection,
+    pipeline_id: &str,
+    record: &Value,
+) -> sqlx::Result<bool> {
+    // Same revision expression as `control::item_text`.
+    let current: Option<bool> = sqlx::query_scalar(
+        "SELECT status::text NOT IN ('done', 'skipped')
+                AND ($3::text IS NULL OR md5(concat_ws(chr(31), title, detail, acceptance::text)) = $3)
+           FROM plan_items WHERE id::text = $1 AND pipeline_id = $2::uuid FOR SHARE",
+    )
+    .bind(record.get("itemId").and_then(Value::as_str))
+    .bind(pipeline_id)
+    .bind(record.get("itemRevision").and_then(Value::as_str))
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok(current == Some(true))
 }
 
 /// `providerResetAt`: the reset time a quota message names, as an ISO

@@ -1093,6 +1093,16 @@ impl PipelineEffects for Fx {
                         reason: Some("Approval expired".into()),
                     };
                 }
+                // `meta.decisionEditFirst`: the item is edited just before
+                // the answer to the old prompt arrives (#9).
+                if self.meta["decisionEditFirst"] == true {
+                    sqlx::query(
+                        "UPDATE plan_items SET detail = 'narrowed: no choice needed', updated_at = now() WHERE title = 'A'",
+                    )
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+                }
                 // `meta.decisionText`: the typed answer (#11).
                 let typed = self.meta["decisionText"].as_str().unwrap_or("left");
                 return Answer {
@@ -3888,6 +3898,124 @@ async fn editing_the_item_behind_an_open_decision_withdraws_it_issue9() {
 #[tokio::test]
 async fn editing_the_lane_item_behind_an_open_decision_withdraws_it_issue9() {
     check_withdrawal(true, true).await;
+}
+
+/// Known issue #9, live answer: the item behind the prompt is edited and
+/// the answer to the old prompt arrives at once, before the withdrawal
+/// poll looks. The answer is refused (the prompt's item revision changed),
+/// the prompt is withdrawn and the stage reruns told why.
+async fn check_answer_after_edit(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let (a, b) = if lane_path {
+        (item("A", lane(&["a"])), item("B", lane(&["b"])))
+    } else {
+        (item("A", None), item("B", None))
+    };
+    let items = vec![Item { decide: true, ..a }, b];
+    let meta = json!({ "maxParallelItems": 2, "decisionEditFirst": true });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert!(
+        o.meta.get("userDecisions").is_none(),
+        "the answer to the old prompt was applied: {}",
+        o.meta
+    );
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1);
+    assert!(
+        log.implement_inputs["A"][1].contains("DECISION WITHDRAWN"),
+        "{:?}",
+        log.implement_inputs["A"]
+    );
+    assert!(
+        !log.implement_inputs["A"][1].contains("RECORDED USER DECISION"),
+        "{:?}",
+        log.implement_inputs["A"]
+    );
+}
+
+#[tokio::test]
+async fn an_answer_after_an_edit_is_refused_issue9() {
+    check_answer_after_edit(false).await;
+}
+
+#[tokio::test]
+async fn a_lane_answer_after_an_edit_is_refused_issue9() {
+    check_answer_after_edit(true).await;
+}
+
+/// Known issue #9, explicit answer: the run paused on an expired prompt,
+/// the item behind it is edited, and the user answers the old prompt.
+/// The answer is refused, the stale prompt is dropped, and a resume reruns
+/// the stage without the answer.
+async fn check_explicit_answer_after_edit(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = if lane_path {
+        vec![
+            Item {
+                decide: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ]
+    } else {
+        vec![Item {
+            decide: true,
+            ..item("A", None)
+        }]
+    };
+    let meta = json!({ "maxParallelItems": 2, "decisionExpires": 1 });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(open_decisions(&o.meta).len(), 1, "{}", o.meta);
+    let a = item_id(&o, "A");
+    sqlx::query(
+        "UPDATE plan_items SET detail = 'narrowed: no choice needed', updated_at = now() WHERE title = 'A'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let err = manager
+        .answer_decision(&config(), &id, &specs(&body), &a, "left", USER)
+        .await
+        .expect_err("an answer to the old prompt is refused");
+    assert!(err.to_string().contains("withdrawn"), "{err}");
+    let o = outcome(&pool, &id).await;
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1, "not asked again");
+    assert!(
+        log.implement_inputs["A"]
+            .iter()
+            .all(|i| !i.contains("RECORDED USER DECISION")),
+        "{:?}",
+        log.implement_inputs["A"]
+    );
+}
+
+#[tokio::test]
+async fn an_explicit_answer_after_an_edit_is_refused_issue9() {
+    check_explicit_answer_after_edit(false).await;
+}
+
+#[tokio::test]
+async fn an_explicit_lane_answer_after_an_edit_is_refused_issue9() {
+    check_explicit_answer_after_edit(true).await;
 }
 
 /// Known issue #11: a decision without options takes a typed answer. The

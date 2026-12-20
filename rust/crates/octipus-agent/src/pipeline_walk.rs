@@ -4548,6 +4548,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
             "decidedAt": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
         });
         if !settle_user_decision(db, &run.id, &decision).await? {
+            // #9: refused because the item changed since the prompt.
+            if let Some(why) =
+                control::withdrawal_now(db, &run.id, &target.id, item_id, &asked).await?
+            {
+                return control::withdraw_decision(db, &run.id, &target.id, why, spec).await;
+            }
             return Ok(After::Visit(StepVisit::Stopped(
                 "Decision was not applied: the pipeline was paused/stopped or the pending decision changed. Inspect status before resuming.".to_owned(),
             )));

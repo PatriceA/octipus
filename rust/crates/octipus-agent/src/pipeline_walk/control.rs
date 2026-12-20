@@ -663,6 +663,12 @@ pub(super) async fn record_open_decision(
     record: &Value,
 ) -> Result<ItemText> {
     let asked = item_text(db, item).await?;
+    // #9: the prompt is bound to this revision; an answer settles only
+    // while the item still has it.
+    let mut record = record.clone();
+    if let Some((_, revision)) = &asked {
+        record["itemRevision"] = json!(revision);
+    }
     let (db, pipeline_id, item, record) = (
         db.clone(),
         pipeline_id.to_owned(),
@@ -845,11 +851,48 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
         let p = get_pipeline(db, pipeline_id)
             .await?
             .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
-        let record = pick_decision(&p.metadata, Some(item))?;
-        let item_id = record["itemId"].as_str().unwrap_or_default().to_owned();
+        let item_id = pick_decision(&p.metadata, Some(item))?["itemId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let items = get_plan_items(db, pipeline_id).await?;
         if let Some(why) = items.iter().find(|i| i.id == item_id).and_then(settled) {
             return Err(invalid(why));
+        }
+        // #9: the run row is locked and the prompt read again, and the item
+        // is share-locked while its revision is compared, so an edit lands
+        // either before (the answer is refused) or after the answer.
+        let mut tx = db.begin().await?;
+        let meta: Option<String> = sqlx::query_scalar(
+            "SELECT COALESCE(metadata, '{}'::jsonb)::text FROM pipelines WHERE id = $1::uuid FOR UPDATE",
+        )
+        .bind(pipeline_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let meta: Value = meta
+            .and_then(|m| serde_json::from_str(&m).ok())
+            .unwrap_or_default();
+        let record = pick_decision(&meta, Some(&item_id))
+            .map_err(|_| invalid(format!("The decision on {item_id} was already answered.")))?;
+        if !crate::pipeline_stops::decision_item_current(&mut tx, pipeline_id, &record).await? {
+            // A live walk withdraws its own prompt and reruns the stage.
+            if !lock(&self.walking).contains(pipeline_id) {
+                sqlx::query(
+                    "UPDATE pipelines SET updated_at = now(),
+                        metadata = (CASE WHEN metadata->'pendingDecision'->>'itemId' = $2
+                                         THEN metadata - 'pendingDecision' ELSE metadata END)
+                                   #- ARRAY['openDecisions', $2]
+                      WHERE id = $1::uuid",
+                )
+                .bind(pipeline_id)
+                .bind(&item_id)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+            }
+            return Err(invalid(format!(
+                "The decision on {item_id} was withdrawn: the item changed after the question was asked. Resume the run so the stage re-reads it."
+            )));
         }
         let decision = json!({
             "itemId": item_id,
@@ -874,13 +917,14 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
         .bind(pipeline_id)
         .bind(&item_id)
         .bind(decision.to_string())
-        .fetch_optional(db)
+        .fetch_optional(&mut *tx)
         .await?;
         if recorded.is_none() {
             return Err(invalid(format!(
                 "The decision on {item_id} was already answered."
             )));
         }
+        tx.commit().await?;
         store_answer(db, &item_id, &decision).await?;
         let unblocked = self
             .unblock_after_answer(cfg, pipeline_id, specs, &record, &p)
@@ -948,12 +992,14 @@ pub(super) enum Withdrawal {
     Edited,
 }
 
-/// A decision item's status and its text as the person answering sees it.
+/// A decision item's status and the revision of its text as the person
+/// answering sees it (title, detail, acceptance).
 pub(super) type ItemText = Option<(String, String)>;
 
 async fn item_text(db: &PgPool, item: &str) -> Result<ItemText> {
+    // Same revision expression as `pipeline_stops::decision_item_current`.
     Ok(sqlx::query_as(
-        "SELECT status::text, concat_ws(chr(31), title, detail, acceptance::text)
+        "SELECT status::text, md5(concat_ws(chr(31), title, detail, acceptance::text))
            FROM plan_items WHERE id = $1::uuid",
     )
     .bind(item)
@@ -973,31 +1019,43 @@ pub(super) async fn decision_withdrawn(
 ) -> Result<Withdrawal> {
     loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let queued = get_pipeline(db, pipeline_id).await?.is_some_and(|p| {
-            super::truthy(p.metadata.get("pendingItemEdits").unwrap_or(&Value::Null))
-        });
-        if queued {
-            Box::pin(super::apply_item_edits(db, pipeline_id))
-                .await
-                .map_err(invalid)?;
-        }
-        if let Some(b) = blocked
-            && super::item_status(db, b).await? == "skipped"
-        {
-            return Ok(Withdrawal::BlockedSkipped);
-        }
-        let now = item_text(db, target).await?;
-        match (&now, asked) {
-            (None, _) => return Ok(Withdrawal::Settled("deleted".to_owned())),
-            (Some((status, _)), _) if matches!(status.as_str(), "done" | "skipped") => {
-                return Ok(Withdrawal::Settled(status.clone()));
-            }
-            (Some((_, text)), Some((_, before))) if text != before => {
-                return Ok(Withdrawal::Edited);
-            }
-            _ => {}
+        if let Some(why) = withdrawal_now(db, pipeline_id, target, blocked, asked).await? {
+            return Ok(why);
         }
     }
+}
+
+/// One look for [`decision_withdrawn`]: queued plan edits are applied
+/// first, then the items are compared with the prompt as it was asked.
+pub(super) async fn withdrawal_now(
+    db: &PgPool,
+    pipeline_id: &str,
+    target: &str,
+    blocked: Option<&str>,
+    asked: &ItemText,
+) -> Result<Option<Withdrawal>> {
+    let queued = get_pipeline(db, pipeline_id)
+        .await?
+        .is_some_and(|p| super::truthy(p.metadata.get("pendingItemEdits").unwrap_or(&Value::Null)));
+    if queued {
+        Box::pin(super::apply_item_edits(db, pipeline_id))
+            .await
+            .map_err(invalid)?;
+    }
+    if let Some(b) = blocked
+        && super::item_status(db, b).await? == "skipped"
+    {
+        return Ok(Some(Withdrawal::BlockedSkipped));
+    }
+    let now = item_text(db, target).await?;
+    Ok(match (&now, asked) {
+        (None, _) => Some(Withdrawal::Settled("deleted".to_owned())),
+        (Some((status, _)), _) if matches!(status.as_str(), "done" | "skipped") => {
+            Some(Withdrawal::Settled(status.clone()))
+        }
+        (Some((_, text)), Some((_, before))) if text != before => Some(Withdrawal::Edited),
+        _ => None,
+    })
 }
 
 /// The prompt leaves the run (`pendingDecision`, `openDecisions[target]`,
