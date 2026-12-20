@@ -18,7 +18,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 6 | Token budget cannot be changed while the pipeline runs | fixed in `6efcb4cb`; tests in `docs/handoffs/ad09077b.md` |
 | 7 | A deferred item blocks the whole run | fixed in `c12da7b1`; tests in `docs/handoffs/ad09077b.md` |
 | 8 | An expired decision prompt cannot be presented again | fixed in `6467cd31`; tests in `docs/handoffs/ad09077b.md` |
-| 9 | Item edits wait while an approval is open | fixed in `0aaa055c`, `27978bf5`, `cebe9930`; tests in `docs/handoffs/ad09077b.md` |
+| 9 | Item edits wait while an approval is open | fixed in `0aaa055c`, `27978bf5`, `cebe9930`, `c7fe20fb`; tests in `docs/handoffs/ad09077b.md` |
 | 10 | A short id leaks the SQL query in the error | fixed in `7c558984`; tests in `docs/handoffs/ad09077b.md` |
 | 11 | A question without options can only be approved or declined | fixed in `ba2eeb4e`; tests in `docs/handoffs/ad09077b.md` |
 | 12 | A model provider's safety refusal fails the whole run | fixed in `90f6dfc5`; tests in `docs/handoffs/ad09077b.md` |
