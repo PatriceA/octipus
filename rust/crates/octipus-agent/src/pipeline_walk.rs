@@ -4478,15 +4478,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
         ] {
             record[k] = v;
         }
-        update_pipeline(
-            db,
-            &run.id,
-            PipelineUpdate {
-                merge: Some(json!({ "pendingDecision": record })),
-                ..PipelineUpdate::default()
-            },
-        )
-        .await?;
+        // Capture the item's text before publishing the decision. An edit
+        // triggered by the event must be visible to the withdrawal check.
+        let asked = control::record_open_decision(db, &run.id, &target.id, &record).await?;
         self.post_event(
             run,
             "awaiting_decision",
@@ -4497,9 +4491,6 @@ impl<E: PipelineEffects> PipelineManager<E> {
             json!({ "itemId": target.id, "options": pending.options }),
         )
         .await?;
-        // #8: every open decision is kept by its item, so a prompt that
-        // expired can be shown again without a stage attempt.
-        let asked = control::record_open_decision(db, &run.id, &target.id, &record).await?;
         let asking = self.effects.ask(
             &run.id,
             Ask::Decision {

@@ -662,20 +662,34 @@ pub(super) async fn record_open_decision(
     item: &str,
     record: &Value,
 ) -> Result<ItemText> {
-    // Taken before the prompt is visible, so no edit can slip in unseen.
     let asked = item_text(db, item).await?;
-    sqlx::query(
-        "UPDATE pipelines SET metadata = jsonb_set(
-            jsonb_set(COALESCE(metadata, '{}'::jsonb), '{openDecisions}',
-              CASE WHEN jsonb_typeof(metadata->'openDecisions') = 'object' THEN metadata->'openDecisions' ELSE '{}'::jsonb END),
-            ARRAY['openDecisions', $2], $3::jsonb)
-          WHERE id = $1::uuid",
-    )
-    .bind(pipeline_id)
-    .bind(item)
-    .bind(record.to_string())
-    .execute(db)
-    .await?;
+    let (db, pipeline_id, item, record) = (
+        db.clone(),
+        pipeline_id.to_owned(),
+        item.to_owned(),
+        record.to_string(),
+    );
+    // Let the work-plan transaction finish if the walker is cancelled.
+    tokio::spawn(async move {
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "UPDATE pipelines SET updated_at = now(), metadata = jsonb_set(
+                jsonb_set(COALESCE(metadata, '{}'::jsonb), '{openDecisions}',
+                  CASE WHEN jsonb_typeof(metadata->'openDecisions') = 'object' THEN metadata->'openDecisions' ELSE '{}'::jsonb END),
+                ARRAY['openDecisions', $2], $3::jsonb) || jsonb_build_object('pendingDecision', $3::jsonb)
+              WHERE id = $1::uuid",
+        )
+        .bind(&pipeline_id)
+        .bind(item)
+        .bind(record)
+        .execute(&mut *tx)
+        .await?;
+        crate::work_plan::sync_work_plan(&mut tx, &pipeline_id).await?;
+        tx.commit().await?;
+        Ok::<(), super::PipelineError>(())
+    })
+    .await
+    .map_err(|e| invalid(format!("decision update task failed: {e}")))??;
     Ok(asked)
 }
 

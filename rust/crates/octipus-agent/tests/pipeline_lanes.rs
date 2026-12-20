@@ -3776,6 +3776,25 @@ async fn answering_a_lane_decision_while_siblings_run_unblocks_it_issue49() {
 /// edit reruns the stage told why the question is gone.
 async fn check_withdrawal(lane_path: bool, edit: bool) {
     let (_pg, pool) = migrated().await;
+    if edit {
+        // Simulate an edit as soon as the awaiting-decision event is sent,
+        // before the walker can finish entering its wait.
+        sqlx::raw_sql(
+            "CREATE FUNCTION edit_published_decision() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+                 UPDATE plan_items SET detail = 'narrowed: no choice needed', updated_at = now()
+                 WHERE id = (NEW.metadata->>'itemId')::uuid;
+                 RETURN NEW;
+             END;
+             $$;
+             CREATE TRIGGER edit_published_decision AFTER INSERT ON messages
+             FOR EACH ROW WHEN (NEW.metadata->>'pipelineEvent' = 'awaiting_decision')
+             EXECUTE FUNCTION edit_published_decision();",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
     let (_dir, git) = repo();
     let body = ["Implement", "QA"];
     let (a, b) = if lane_path {
@@ -3797,38 +3816,35 @@ async fn check_withdrawal(lane_path: bool, edit: bool) {
             .await
             .unwrap()
     });
-    let id = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            let row: Option<String> = sqlx::query_scalar("SELECT id::text FROM pipelines LIMIT 1")
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-            if let Some(id) = row
-                && !open_decisions(&outcome(&pool, &id).await.meta).is_empty()
-            {
-                break id;
+    if !edit {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                let row: Option<String> =
+                    sqlx::query_scalar("SELECT id::text FROM pipelines LIMIT 1")
+                        .fetch_optional(&pool)
+                        .await
+                        .unwrap();
+                if let Some(id) = row
+                    && !open_decisions(&outcome(&pool, &id).await.meta).is_empty()
+                {
+                    break;
+                }
             }
-        }
-    })
-    .await
-    .expect("the decision was never asked");
-    let change = if edit {
-        "UPDATE plan_items SET detail = 'narrowed: no choice needed', updated_at = now() WHERE title = 'A'"
-    } else {
-        "UPDATE plan_items SET status = 'skipped', updated_at = now() WHERE title = 'A'"
-    };
-    sqlx::query(change).execute(&pool).await.unwrap();
-    if let Ok(done) = tokio::time::timeout(Duration::from_secs(30), walker).await {
-        done.unwrap();
-    } else {
-        let o = outcome(&pool, &id).await;
-        let log = manager.effects().log.lock().unwrap();
-        panic!(
-            "the wait was not released: {} {:?} {:?} {}",
-            o.status, o.items, log.runs, o.meta
-        );
+        })
+        .await
+        .expect("the decision was never asked");
+        sqlx::query(
+            "UPDATE plan_items SET status = 'skipped', updated_at = now() WHERE title = 'A'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
     }
+    let (id, _) = tokio::time::timeout(Duration::from_secs(30), walker)
+        .await
+        .expect("the decision wait was not released")
+        .unwrap();
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "completed", "{}", o.summary);
     assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
