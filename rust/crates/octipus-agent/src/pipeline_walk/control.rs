@@ -714,6 +714,17 @@ pub fn open_decisions(meta: &Value) -> Vec<Value> {
     out
 }
 
+/// The fields that make an open decision record the prompt a user saw.
+const PROMPT_IDENTITY: [&str; 7] = [
+    "itemId",
+    "blockedItemId",
+    "nodeKey",
+    "attemptId",
+    "question",
+    "options",
+    "itemRevision",
+];
+
 fn pick_decision(meta: &Value, item: Option<&str>) -> Result<Value> {
     let open = open_decisions(meta);
     let found: Vec<&Value> = open
@@ -827,8 +838,16 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
             });
         }
         let response = answer.response.unwrap_or_default();
-        self.answer_decision(cfg, pipeline_id, specs, &item_id, &response, &cfg.user_id)
-            .await
+        self.settle_answer(
+            cfg,
+            pipeline_id,
+            specs,
+            &item_id,
+            &response,
+            &cfg.user_id,
+            Some(&record),
+        )
+        .await
     }
 
     /// Record the user's answer to an open decision (#8, #49), whatever the
@@ -846,6 +865,23 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
         item: &str,
         response: &str,
         decided_by: &str,
+    ) -> Result<DecisionPrompt> {
+        self.settle_answer(cfg, pipeline_id, specs, item, response, decided_by, None)
+            .await
+    }
+
+    /// [`Self::answer_decision`]; `shown` is the prompt as the user saw it
+    /// (#9): the answer settles only while that same prompt is open.
+    #[allow(clippy::too_many_arguments)]
+    async fn settle_answer(
+        self: &Arc<Self>,
+        cfg: &RunConfig,
+        pipeline_id: &str,
+        specs: &[StageSpec],
+        item: &str,
+        response: &str,
+        decided_by: &str,
+        shown: Option<&Value>,
     ) -> Result<DecisionPrompt> {
         let db = &self.db;
         let p = get_pipeline(db, pipeline_id)
@@ -874,7 +910,20 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
             .unwrap_or_default();
         let record = pick_decision(&meta, Some(&item_id))
             .map_err(|_| invalid(format!("The decision on {item_id} was already answered.")))?;
-        if !crate::pipeline_stops::decision_item_current(&mut tx, pipeline_id, &record).await? {
+        // #9: a prompt replaced while the user answered the one shown.
+        if shown.is_some_and(|shown| {
+            PROMPT_IDENTITY
+                .iter()
+                .any(|k| shown.get(*k) != record.get(*k))
+        }) {
+            return Err(invalid(format!(
+                "The decision on {item_id} was replaced by a newer question after this one was shown. Answer the current question."
+            )));
+        }
+        let skipped = crate::pipeline_stops::skip_queued(&meta, &record);
+        if skipped
+            || !crate::pipeline_stops::decision_item_current(&mut tx, pipeline_id, &record).await?
+        {
             // A live walk withdraws its own prompt and reruns the stage.
             if !lock(&self.walking).contains(pipeline_id) {
                 sqlx::query(
@@ -890,8 +939,13 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
                 .await?;
                 tx.commit().await?;
             }
+            let why = if skipped {
+                "a queued plan edit skips the item"
+            } else {
+                "the item changed after the question was asked"
+            };
             return Err(invalid(format!(
-                "The decision on {item_id} was withdrawn: the item changed after the question was asked. Resume the run so the stage re-reads it."
+                "The decision on {item_id} was withdrawn: {why}. Resume the run so the stage re-reads it."
             )));
         }
         let decision = json!({

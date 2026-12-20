@@ -1103,6 +1103,20 @@ impl PipelineEffects for Fx {
                     .await
                     .unwrap();
                 }
+                // `meta.decisionReplaceFirst`: a newer prompt on item A
+                // replaces the one shown before its answer arrives (#9).
+                if self.meta["decisionReplaceFirst"] == true {
+                    sqlx::query(
+                        "UPDATE pipelines SET metadata = jsonb_set(
+                            CASE WHEN metadata->'pendingDecision' IS NULL THEN metadata
+                                 ELSE jsonb_set(metadata, '{pendingDecision,question}', '\"a newer question\"') END,
+                            ARRAY['openDecisions', (SELECT id::text FROM plan_items WHERE title = 'A'), 'question'],
+                            '\"a newer question\"')",
+                    )
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+                }
                 // `meta.decisionText`: the typed answer (#11).
                 let typed = self.meta["decisionText"].as_str().unwrap_or("left");
                 return Answer {
@@ -4016,6 +4030,130 @@ async fn an_explicit_answer_after_an_edit_is_refused_issue9() {
 #[tokio::test]
 async fn an_explicit_lane_answer_after_an_edit_is_refused_issue9() {
     check_explicit_answer_after_edit(true).await;
+}
+
+/// Known issue #9, shown prompt replaced: the run paused on an expired
+/// prompt, the prompt is shown again, and a newer question replaces it
+/// before the answer arrives. The answer to the shown prompt is refused and
+/// the newer question stays open.
+async fn check_answer_to_a_replaced_prompt(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = if lane_path {
+        vec![
+            Item {
+                decide: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ]
+    } else {
+        vec![Item {
+            decide: true,
+            ..item("A", None)
+        }]
+    };
+    let meta = json!({ "maxParallelItems": 2, "decisionExpires": 1, "decisionReplaceFirst": true });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let a = item_id(&o, "A");
+    let err = manager
+        .present_decision(&config(), &id, &specs(&body), Some(&a))
+        .await
+        .expect_err("the answer to the replaced prompt is refused");
+    assert!(err.to_string().contains("replaced"), "{err}");
+    let o = outcome(&pool, &id).await;
+    assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
+    let open = open_decisions(&o.meta);
+    assert_eq!(open.len(), 1, "{}", o.meta);
+    assert_eq!(open[0]["question"], "a newer question");
+    assert_eq!(manager.effects().log.lock().unwrap().decision_asks, 2);
+}
+
+#[tokio::test]
+async fn an_answer_to_a_replaced_prompt_is_refused_issue9() {
+    check_answer_to_a_replaced_prompt(false).await;
+}
+
+#[tokio::test]
+async fn a_lane_answer_to_a_replaced_prompt_is_refused_issue9() {
+    check_answer_to_a_replaced_prompt(true).await;
+}
+
+/// Known issue #9, explicit answer with a skip queued: the run paused on
+/// an expired prompt, a plan edit that skips the item is queued but not
+/// applied yet, and the user answers. The answer is refused, the prompt is
+/// dropped, and a resume applies the skip without the answer.
+async fn check_explicit_answer_with_a_queued_skip(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = if lane_path {
+        vec![
+            Item {
+                decide: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ]
+    } else {
+        vec![
+            Item {
+                decide: true,
+                ..item("A", None)
+            },
+            item("B", None),
+        ]
+    };
+    let meta = json!({ "maxParallelItems": 2, "decisionExpires": 1 });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let a = item_id(&o, "A");
+    let edit = json!([{ "skip": [a], "evidence": "no longer needed" }]);
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{pendingItemEdits}', $2::jsonb) WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .bind(edit.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let err = manager
+        .answer_decision(&config(), &id, &specs(&body), &a, "left", USER)
+        .await
+        .expect_err("an answer to a prompt whose item is being skipped is refused");
+    assert!(err.to_string().contains("skips the item"), "{err}");
+    let o = outcome(&pool, &id).await;
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
+    let status: String =
+        sqlx::query_scalar("SELECT status::text FROM plan_items WHERE id = $1::uuid")
+            .bind(&a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "skipped");
+    assert_eq!(manager.effects().log.lock().unwrap().decision_asks, 1);
+}
+
+#[tokio::test]
+async fn an_explicit_answer_with_a_queued_skip_is_refused_issue9() {
+    check_explicit_answer_with_a_queued_skip(false).await;
+}
+
+#[tokio::test]
+async fn an_explicit_lane_answer_with_a_queued_skip_is_refused_issue9() {
+    check_explicit_answer_with_a_queued_skip(true).await;
 }
 
 /// Known issue #11: a decision without options takes a typed answer. The

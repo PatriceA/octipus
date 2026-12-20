@@ -500,9 +500,7 @@ pub async fn settle_user_decision(
     }
     // #9: the answer is to the prompt as published; an item edited or
     // queued for skipping since then withdraws it instead.
-    if skip_queued(&meta, decision.get("itemId"))
-        || !decision_item_current(&mut tx, pipeline_id, pending).await?
-    {
+    if skip_queued(&meta, pending) || !decision_item_current(&mut tx, pipeline_id, pending).await? {
         return Ok(false);
     }
     sqlx::query(
@@ -521,15 +519,20 @@ pub async fn settle_user_decision(
     Ok(true)
 }
 
-/// #9: a queued plan edit (`pendingItemEdits`) skips `item`.
-fn skip_queued(meta: &Value, item: Option<&Value>) -> bool {
-    item.is_some_and(|item| {
-        meta["pendingItemEdits"].as_array().is_some_and(|edits| {
-            edits
-                .iter()
-                .any(|e| e["skip"].as_array().is_some_and(|s| s.contains(item)))
+/// #9: a queued plan edit (`pendingItemEdits`) skips the decision item or
+/// the item blocked on it of `record`.
+pub(crate) fn skip_queued(meta: &Value, record: &Value) -> bool {
+    let edits = meta["pendingItemEdits"].as_array();
+    ["itemId", "blockedItemId"]
+        .iter()
+        .filter_map(|k| record.get(*k).filter(|v| v.is_string()))
+        .any(|item| {
+            edits.is_some_and(|edits| {
+                edits
+                    .iter()
+                    .any(|e| e["skip"].as_array().is_some_and(|s| s.contains(item)))
+            })
         })
-    })
 }
 
 /// #9: the decision item of `record` is still open and reads as it did
