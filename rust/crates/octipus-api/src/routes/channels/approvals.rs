@@ -770,6 +770,29 @@ mod tests {
     }
 
     #[test]
+    fn queued_questions_keep_owner_scope_and_reject_invalid_request_ids() {
+        for meta in [json!({}), json!({ "requestId": 42 })] {
+            assert!(queued_entry("telegram", "42", &meta).is_none());
+        }
+
+        let meta = json!({
+            "requestId": "request-68",
+            "ownerChats": true,
+            "kind": "question",
+            "options": ["No preference", "Ship it"]
+        });
+        let Some(entry) = queued_entry("telegram", "42", &meta) else {
+            panic!("valid question metadata did not produce an approval entry");
+        };
+        assert_eq!(entry.request_id, "request-68");
+        assert_eq!(entry.channel_id, OWNER_CHATS);
+        assert_eq!(
+            answer_for("no preference", &entry),
+            Some((true, "No preference".into(), Some("No preference".into())))
+        );
+    }
+
+    #[test]
     fn typed_replies_answer_like_node() {
         let shared = entry(true, None, true);
         assert_eq!(answer_for("yes", &shared), Some((true, "yes".into(), None)));

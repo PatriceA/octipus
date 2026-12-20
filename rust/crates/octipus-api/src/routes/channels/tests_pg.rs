@@ -1346,21 +1346,49 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
             .any(|t| t.contains("retried prompt")),
         "the prompt was sent although it could not be recorded"
     );
-    assert_eq!(row(&db, &queued).await.0, "pending");
-    sqlx::query("UPDATE channel_deliveries SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'")
-        .execute(&db)
-        .await
-        .unwrap();
-    let out = delivery::flush(&db, false).await.unwrap();
+    let (status, attempts, error, sent_at, _) = row(&db, &queued).await;
+    assert_eq!((status.as_str(), attempts, sent_at), ("pending", 2, false));
+    assert!(error.is_some());
+    assert!(!super::approvals::any_posted());
+
+    // Let only this delivery run. The view permits one statement to read
+    // approvals from the pool. The previous retry used up that read to
+    // check whether the request was waiting, then failed to record it.
+    sqlx::query(
+        "UPDATE channel_deliveries SET next_attempt_at = CASE WHEN id = $1::uuid
+             THEN now() ELSE 'infinity'::timestamptz END
+         WHERE id IN ($1::uuid, $2::uuid)",
+    )
+    .bind(&queued)
+    .bind(&gone)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE SEQUENCE test_approval_read AS integer MINVALUE 0 MAXVALUE 1 START WITH 1;
+         ALTER TABLE agent_approvals RENAME TO agent_approvals_away;
+         CREATE VIEW agent_approvals AS
+            SELECT id, status FROM agent_approvals_away
+            WHERE (SELECT nextval('test_approval_read')) = 1;",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let out = delivery::flush(&db, false).await;
+    sqlx::raw_sql(
+        "ALTER VIEW agent_approvals RENAME TO test_approval_view;
+         ALTER TABLE agent_approvals_away RENAME TO agent_approvals;",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
     assert_eq!(
-        out,
+        out.unwrap(),
         Flushed {
             sent: 1,
-            dropped: 1,
             ..Flushed::default()
         }
     );
-    assert_eq!(row(&db, &gone).await.2.as_deref(), Some("no longer wanted"));
     assert_eq!(row(&db, &queued).await.0, "sent");
     // The retry records its prompt before the platform sees it, so a reply
     // typed while the delivery is in flight answers it (KI #68).
@@ -1375,6 +1403,20 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     let answer = second.await.unwrap();
     assert_eq!(answer["approved"], false, "{answer}");
     wait_for("Declined.").await;
+
+    sqlx::query("UPDATE channel_deliveries SET next_attempt_at = now() WHERE id = $1::uuid")
+        .bind(&gone)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        delivery::flush(&db, false).await.unwrap(),
+        Flushed {
+            dropped: 1,
+            ..Flushed::default()
+        }
+    );
+    assert_eq!(row(&db, &gone).await.2.as_deref(), Some("no longer wanted"));
     rig.serving.abort();
     rig.bot.abort();
     drop(pg);
