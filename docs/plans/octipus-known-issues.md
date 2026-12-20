@@ -77,10 +77,10 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 65 | Native tool scopes, hooks and execution environments | fixed in `a4a335f7`, `078f3968`; tests in `docs/handoffs/ad09077b.md` |
 | 66 | Companion, swarm, learning and background agent lifecycle | fixed in `127a6327`, `62b2890f`, `555a54ff`, `db1c2185`, `ad1a2b7a`, `4674a728`; tests in `docs/handoffs/ad09077b.md` |
 | 67 | Plugin host capabilities still refuse supported requests | fixed in `1d20d25f` … `46931401`; tests in `docs/handoffs/ad09077b.md` |
-| 68 | Channel adapter and addressed room-turn parity | fixed in `70e1505f` … `3e4f53a6`; tests in `docs/handoffs/ad09077b.md` |
+| 68 | Channel adapter and addressed room-turn parity | fixed in `70e1505f` … `3e4f53a6`, `6ffc955e`, `3d9fad51`; tests in `docs/handoffs/ad09077b.md` |
 | 69 | Notes tool and background embedding gaps | fixed in `b7faa28a`, `4a223391`; tests in `docs/handoffs/ad09077b.md` |
 | 70 | Credential diagnostics and egress address-family semantics | fixed in `077b5540`; tests in `docs/handoffs/ad09077b.md` |
-| 71 | Load-sensitive gate checks still need recurrence evidence | closed without a code change in KI-C `ad09077b`: no recurrence in 10 isolated runs of each load-sensitive check (run `20261219T115027Z-1527010-1641`); guards from #59/#61/#63 stay in the gate |
+| 71 | Load-sensitive gate checks still need recurrence evidence | fixed in `f7f79d2c`: `rust/scripts/ki71-stress.sh` runs the five load-sensitive checks side by side 10 times; 10/10 iterations passed in run `20261219T235202Z-750877-23029`; tests in `docs/handoffs/ad09077b.md` |
 | 72 | Embedded Postgres bundle review and PGlite upgrade | deferred: import tests pass (`embedded.rs`), but the license review of the redistributed Postgres shared libraries is still open (docs/handoffs/9ad3da88.md) and needs an owner sign-off |
 | 73 | Local engine behavior deviations | fixed in `8f5ca500`; tests in `docs/handoffs/ad09077b.md` |
 | 74 | OpenAI-compatible request transport and provider behavior | fixed in `b27f9fe3` |
@@ -95,7 +95,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 83 | The credential-boundary check refuses text that only mentions a vault or secret placeholder | fixed in `f15cf30a`; tests in `docs/handoffs/ad09077b.md` |
 | 84 | A QA escalation offers no rework option, and "Abort" only pauses the run | fixed in `6efcb4cb`; tests in `docs/handoffs/ad09077b.md` |
 | 85 | Model health reports the bootstrap provider that Node's stale cache hides | deferred: accepted deliberate conformance deviation (Node bug not reproduced, b5fb2e55 W1); nothing to change in Rust |
-| 86 | Writing a secret setting audits one vault read, Node audits two | deferred: accepted deliberate conformance deviation (Node bug not reproduced, b5fb2e55 W1); nothing to change in Rust |
+| 86 | Writing a secret setting audits one vault read, Node audits two | no longer a deviation: since `1c4a47da` (KI-C review) Rust reads the secret twice per `set`, as Node does; the `32`–`43` audit delta is gone |
 | 87 | A scheduled backup without `pg_dump` reports a different error text | deferred: accepted deliberate conformance deviation (b5fb2e55 W1); nothing to change in Rust |
 | 88 | The MCP capability path deviation now reaches every recording | deferred: accepted deliberate conformance deviation, wider scope of #79 D-R1-3 (b5fb2e55 W1); nothing to change in Rust |
 | 89 | The backend no longer runs natively on Windows | deferred: user decision of 18 Dec 2026, Windows is supported through WSL2 or Docker only (25b4ec7c); native Windows comes later |
@@ -900,6 +900,8 @@ Fix in Rust: a native decision call over the `decision` topic model wired into `
 Node starts `HealthChecker.startPeriodicChecks` in `gateway.start`, before `bootstrapDefaultModel` writes the `BOOTSTRAP_PROVIDER` row. The first periodic check caches `health:all` with no providers for its 30 second TTL, so the recorded response lists `providers: []` although the `custom-openai fake-model` row exists and answers. Rust writes the bootstrap model in `boot_workers::bootstrap_default_model` and reports the live provider list, so its response contains the `custom-openai` provider with `fake-model` healthy. Everything else in the response is identical.
 
 ## 86. Writing a secret setting audits one vault read, Node audits two
+
+**Update (KI-C `ad09077b`, 20 Dec 2026).** The KI-C code review asked for the Node count. Since `1c4a47da` Rust runs the reload twice per secret `set` and audits two reads, so this deviation no longer appears in the recordings. Test: `pipeline_pg::settings_secret_lifecycle_counts_access_and_keeps_empty_update_ciphertext`.
 
 **Status** Accepted deliberate conformance deviation (Node bug, not reproduced; b5fb2e55 W1, 18 Dec 2026). The known-issues gate has nothing to change in Rust.
 
