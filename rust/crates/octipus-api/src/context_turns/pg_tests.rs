@@ -282,12 +282,13 @@ async fn a_space_session_recalls_the_space_and_a_guest_only_their_folders() {
     .await;
     let state = state(&db, r#"["recall"]"#).await;
 
-    let guest = Start {
+    let guest = || Start {
         user_id: G.into(),
-        workspace_id: Some(S.into()),
+        // The saved session workspace wins even if the caller supplies a
+        // personal workspace as its fallback.
         ..start(GUEST_SESSION, Some("web"))
     };
-    let mut out = context_for_agent_start(&state, guest).await;
+    let mut out = context_for_agent_start(&state, guest()).await;
     assert!(out.text.contains("4,950"), "{}", out.text);
     assert!(
         !out.text.contains("9,999") && !out.text.contains("1,111"),
@@ -298,6 +299,7 @@ async fn a_space_session_recalls_the_space_and_a_guest_only_their_folders() {
     let hooks = record(&db, out.turn.as_mut().unwrap()).await;
     assert_eq!(hooks[0]["status"], "injected", "{hooks}");
     assert_eq!(hooks[0]["degraded"], "embedding_failed");
+    eprintln!("Guest space recall: {} ms", hooks[0]["latencyMs"]);
     assert_eq!(
         (hooks[1]["status"].as_str(), hooks[1]["reason"].as_str()),
         (Some("skipped"), Some("space"))
@@ -319,6 +321,16 @@ async fn a_space_session_recalls_the_space_and_a_guest_only_their_folders() {
         "{}",
         out.text
     );
+
+    sqlx::query("UPDATE workspace_members SET scope = '{\"folders\":[]}' WHERE user_id = $1::uuid")
+        .bind(G)
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut out = context_for_agent_start(&state, guest()).await;
+    assert!(out.text.is_empty(), "{}", out.text);
+    let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+    assert_eq!(hooks[0]["reason"], "nothing_relevant", "{hooks}");
 }
 
 #[tokio::test]
@@ -338,7 +350,11 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     sqlx::query(
         "INSERT INTO messages (id, session_id, role, content, metadata, created_at) VALUES
            ('55555555-5555-4555-8555-0000000000c1', $1::uuid, 'user'::message_role,
-            'What does the enterprise plan cost per year?', '{}'::jsonb, now() - interval '1 minute')",
+            'What does the enterprise plan cost per year?', '{}'::jsonb, '2026-01-01 00:01:00+00'),
+           ('55555555-5555-4555-8555-0000000000c2', $1::uuid, 'assistant'::message_role,
+            'A newer reply must not become the search subject.', '{}'::jsonb, '2026-01-01 00:02:00+00'),
+           ('55555555-5555-4555-8555-0000000000c3', $1::uuid, 'user'::message_role,
+            'And for teams?', '{}'::jsonb, '2026-01-01 00:03:00+00')",
     )
     .bind(OWN)
     .execute(&db)
@@ -360,6 +376,7 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
         "{hooks}"
     );
     assert!(!out.text.contains("1,200"));
+    eprintln!("Single-query recall: {} ms", hooks[0]["latencyMs"]);
 
     // Typed by the user: the slots left go to the search with the previous message.
     let out = context_for_agent_start(&state, follow_up(true)).await;
@@ -367,8 +384,23 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     let mut turn = out.turn.unwrap();
     let hooks = record(&db, &mut turn).await;
     assert_eq!(hooks[0]["status"], "injected", "{hooks}");
+    eprintln!("Combined-query recall: {} ms", hooks[0]["latencyMs"]);
     assert_eq!(
         turn.shown[0].1,
         "What does the enterprise plan cost per year?\nAnd for teams?"
     );
+
+    // A clear between messages invalidates the old subject, even when the
+    // current message has already been saved.
+    sqlx::query(
+        "UPDATE sessions SET context = '{\"clearedAt\":\"2026-01-01T00:02:30Z\"}' WHERE id = $1::uuid",
+    )
+    .bind(OWN)
+    .execute(&db)
+    .await
+    .unwrap();
+    let mut out = context_for_agent_start(&state, follow_up(true)).await;
+    let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+    assert_eq!(hooks[0]["reason"], "nothing_relevant", "{hooks}");
+    assert!(!out.text.contains("1,200"));
 }

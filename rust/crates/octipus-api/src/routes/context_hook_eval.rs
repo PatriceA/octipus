@@ -859,6 +859,67 @@ fn sweep_result(config: &Config, summary: &[(f64, Summary)], degraded: usize) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn candidate(source: &str, content: &str, lexemes: &[&str]) -> AnyTermCandidate {
+        AnyTermCandidate {
+            result: octipus_rag::SearchResult {
+                id: source.into(),
+                content: content.into(),
+                abstract_text: None,
+                purpose: "note".into(),
+                source_id: source.into(),
+                similarity: 0.8,
+                metadata: json!({}),
+                section_path: None,
+                heading_level: None,
+                repo_id: None,
+                last_verified_at: None,
+                age_days: None,
+            },
+            cosine: Some(0.8),
+            matched_lexemes: lexemes.iter().map(|term| (*term).into()).collect(),
+        }
+    }
+
+    #[test]
+    fn combined_recall_fills_only_free_slots_with_new_relevant_sources() {
+        let question = "Enterprise?";
+        let own = AnyTermSearch {
+            candidates: vec![candidate("direct", "Enterprise pricing.", &["enterpris"])],
+            query_lexemes: vec!["enterpris".into()],
+            keyword_lexemes: vec!["enterpris".into()],
+            embedding_error: None,
+        };
+        let combined = AnyTermSearch {
+            candidates: vec![
+                candidate("stale", "Website pricing.", &["websit"]),
+                candidate("direct", "Enterprise website.", &["enterpris", "websit"]),
+                candidate("related", "Enterprise terms.", &["enterpris"]),
+            ],
+            query_lexemes: vec!["enterpris".into(), "websit".into()],
+            keyword_lexemes: vec!["enterpris".into(), "websit".into()],
+            embedding_error: None,
+        };
+        let config = Config {
+            limit: 3,
+            ..Config::default()
+        };
+        let combined = Some(("How much is a website?\nEnterprise?", &combined));
+        assert_eq!(own_hits(question, &own, &config), 1);
+        let (passages, _, _) = select(question, &own, combined, &config, config.min_similarity);
+        let selected: Vec<_> = passages
+            .iter()
+            .map(|passage| (passage.hit.result.source_id.as_str(), passage.follow_up))
+            .collect();
+        assert_eq!(selected, [("direct", false), ("related", true)]);
+
+        let config = Config { limit: 1, ..config };
+        let (passages, _, _) = select(question, &own, combined, &config, config.min_similarity);
+        assert_eq!(passages.len(), 1);
+        assert_eq!(passages[0].hit.result.source_id, "direct");
+        assert!(!passages[0].follow_up);
+    }
+
     #[test]
     fn recall_only_searches_meaningful_queries_and_preserves_identifier_boundaries() {
         assert!(short("yes please"));
