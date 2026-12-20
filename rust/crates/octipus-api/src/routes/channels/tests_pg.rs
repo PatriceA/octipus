@@ -1421,3 +1421,149 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     rig.bot.abort();
     drop(pg);
 }
+
+/// KI #68: an ASK-level permission request of a Telegram session is posted
+/// in its chat and answered by a typed reply there; the waiting agent wakes
+/// with the answer, and the confirmation names the tool. A newer agent
+/// approval in the same chat is answered first. A prompt that cannot be
+/// delivered (chat 77 fails) is denied, so the turn does not hang.
+#[tokio::test]
+async fn permission_prompts_are_answered_by_typed_replies_issue68() {
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    super::permission_prompts::forget_all();
+    let pm = rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(db.clone());
+            super::permission_prompts::listen(&rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    let texts = |chat: i64| {
+        rig.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == chat)
+            .map(|(_, b)| b["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let wait_for = |chat: i64, needle: &'static str| {
+        let sent = Arc::clone(&rig.sent);
+        async move {
+            for _ in 0..200 {
+                let hit = sent.lock().unwrap().iter().any(|(m, b)| {
+                    m == "sendMessage"
+                        && b["chat_id"] == chat
+                        && b["text"].as_str().is_some_and(|t| t.contains(needle))
+                });
+                if hit {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("{needle:?} was not sent to {chat}");
+        }
+    };
+    let reply = |text: &'static str| {
+        super::inbound::route(
+            Arc::clone(&rig.state),
+            Arc::clone(&rig.channel),
+            super::inbound::Inbound {
+                chat: "42".into(),
+                user: USER.into(),
+                text: text.into(),
+                message_id: None,
+                attachments: Vec::new(),
+            },
+        )
+    };
+    let request = |session: String, command: &str| ApprovalRequest {
+        user_id: USER.into(),
+        agent_id: "agent-68".into(),
+        tool_id: "shell".into(),
+        action: "execute".into(),
+        tool_name: Some("shell".into()),
+        args: json!({ "command": command }),
+        session_id: Some(session),
+        ..ApprovalRequest::default()
+    };
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+
+    // Posted with its details; "yes" approves it and wakes the agent.
+    let id = pm
+        .request_approval(request(session.clone(), "ls -la"))
+        .await
+        .unwrap();
+    wait_for(42, "Command: ls -la").await;
+    assert!(
+        texts(42)
+            .iter()
+            .any(|t| t.starts_with("🔒 Permission required: the agent wants to use \"shell\"."))
+    );
+    reply("yes").await;
+    let (approved, _) = pm
+        .wait_for_approval(&id, None, None, Some(std::time::Duration::from_secs(5)))
+        .await;
+    assert!(approved, "the typed yes did not approve the request");
+    wait_for(42, "Permission granted for \"shell\". Continuing...").await;
+    assert_eq!(
+        rig.requested.lock().unwrap().len(),
+        0,
+        "the reply started a turn"
+    );
+
+    // Resolved in the web app: forgotten, so the next "no" is not an answer
+    // to it (it goes on as an ordinary message).
+    let id = pm
+        .request_approval(request(session.clone(), "rm -rf build"))
+        .await
+        .unwrap();
+    wait_for(42, "Command: rm -rf build").await;
+    assert!(pm.deny(&id, USER, None).await.unwrap());
+    let before = texts(42).len();
+    let reply_task = tokio::spawn(reply("no"));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    reply_task.abort();
+    assert!(
+        !texts(42)[before..]
+            .iter()
+            .any(|t| t.contains("Permission denied")),
+        "a prompt resolved elsewhere was answered again"
+    );
+
+    // An undeliverable prompt is denied, not left to stall.
+    let failing = super::inbound::resolve_session(&db, USER, "telegram", "77")
+        .await
+        .unwrap();
+    let id = pm
+        .request_approval(request(failing, "make deploy"))
+        .await
+        .unwrap();
+    let (approved, resolution) = pm
+        .wait_for_approval(&id, None, None, Some(std::time::Duration::from_secs(5)))
+        .await;
+    assert!(!approved);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "denied", "{resolution:?}");
+    super::permission_prompts::forget_all();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}

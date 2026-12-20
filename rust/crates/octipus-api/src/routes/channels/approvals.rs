@@ -41,6 +41,8 @@ struct Posted {
     options: Option<Vec<String>>,
     gate: bool,
     closed_at: Option<i64>,
+    /// When it was recorded (ms): a reply answers the newest prompt, approval or permission.
+    shown_at: i64,
 }
 
 static POSTED: LazyLock<Mutex<HashMap<String, Vec<Posted>>>> = LazyLock::new(Mutex::default);
@@ -114,7 +116,8 @@ fn prune(book: &mut HashMap<String, Vec<Posted>>, live: &HashSet<String>, now: i
     });
 }
 
-fn record(user: &str, entry: Posted, live: &HashSet<String>) {
+fn record(user: &str, mut entry: Posted, live: &HashSet<String>) {
+    entry.shown_at = now_ms();
     let key = chat_key(
         user,
         &entry.channel_type,
@@ -205,7 +208,7 @@ fn reply_how(d: &Value) -> &'static str {
     }
 }
 
-async fn channels_on(state: &AppState) -> bool {
+pub(crate) async fn channels_on(state: &AppState) -> bool {
     match &state.native {
         Some(n) => n.settings().current().await.is_some_and(|s| {
             crate::routes::tool_registry::modules_on(&s.modules_enabled).contains("channels")
@@ -288,6 +291,7 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
             options: None,
             gate,
             closed_at: None,
+            shown_at: 0,
         };
         let post = post_without_details(db, user, &kind, &chat, thread.as_deref());
         return post_recorded(db, user, entry, post).await;
@@ -306,6 +310,7 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
                 options: None,
                 gate,
                 closed_at: None,
+                shown_at: 0,
             };
             let post = post_without_details(db, user, &kind, &chat, None);
             post_recorded(db, user, entry, post).await?;
@@ -345,6 +350,7 @@ async fn post_details(
         options: options_of(data),
         gate,
         closed_at: None,
+        shown_at: 0,
     };
     // Queued on failure: recorded by `claim_send` when a retry sends it.
     let post = async {
@@ -368,7 +374,7 @@ async fn post_details(
 
 /// `findGroupChannel` + `isGroupChannelActive`: the session's channel is
 /// still enrolled in this chat and its owner active.
-async fn group_active(
+pub(crate) async fn group_active(
     db: &PgPool,
     group: &str,
     kind: &str,
@@ -436,6 +442,7 @@ async fn forward_to_owner_chats(
                 options: options_of(data),
                 gate,
                 closed_at: None,
+                shown_at: 0,
             };
             record(user, entry.clone(), &live);
             tried.push(entry);
@@ -515,6 +522,7 @@ fn queued_entry(kind: &str, chat: &str, meta: &Value) -> Option<Posted> {
         options: options_of(meta),
         gate: meta["kind"] != "question",
         closed_at: None,
+        shown_at: 0,
     })
 }
 
@@ -718,6 +726,27 @@ pub(crate) async fn try_resolve(state: &AppState, r: &Reply<'_>) -> Result<bool,
     Ok(true)
 }
 
+/// `newestApprovalPostedAt`: when the newest open approval waiting in this
+/// chat for this user was posted (ms), or 0.
+pub(crate) async fn newest_shown_at(state: &AppState, r: &Reply<'_>) -> Result<i64, String> {
+    let db = state.db().map_err(|f| format!("{f:?}"))?;
+    let key = lookup_key(db, r).await.map_err(|e| e.to_string())?;
+    if !POSTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(&key)
+    {
+        return Ok(0);
+    }
+    let live = live(db).await.map_err(|e| e.to_string())?;
+    let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
+    prune(&mut book, &live, now_ms());
+    Ok(book
+        .get(&key)
+        .and_then(|l| l.iter().rev().find(|p| p.closed_at.is_none()))
+        .map_or(0, |p| p.shown_at))
+}
+
 /// The answer's confirmation in the chat; a failure is only logged.
 async fn confirm(kind: &str, chat: &str, msg: &Outbound) {
     let Some(channel) = registry::get(kind) else {
@@ -766,6 +795,7 @@ mod tests {
             options: options.map(|o| o.into_iter().map(str::to_owned).collect()),
             gate,
             closed_at: None,
+            shown_at: 0,
         }
     }
 

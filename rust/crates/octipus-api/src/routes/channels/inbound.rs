@@ -308,7 +308,7 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
         text: &msg.text,
         has_attachments: !msg.attachments.is_empty(),
     };
-    match super::approvals::try_resolve(&state, &reply).await {
+    match super::permission_prompts::try_resolve_prompt_reply(&state, &reply).await {
         Ok(true) => return,
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),

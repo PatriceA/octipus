@@ -798,7 +798,7 @@ pub(crate) async fn run_turn(state: &Arc<AppState>, channel: &Arc<dyn Channel>, 
         text: &d.text,
         has_attachments: d.message.has_files,
     };
-    match super::approvals::try_resolve(state, &reply).await {
+    match super::permission_prompts::try_resolve_prompt_reply(state, &reply).await {
         Ok(true) => return,
         Ok(false) => {}
         Err(error) => {

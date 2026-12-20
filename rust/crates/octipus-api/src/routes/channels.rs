@@ -13,6 +13,7 @@ pub(crate) mod inbound;
 pub(crate) mod media;
 #[cfg(test)]
 mod media_tests_pg;
+pub(crate) mod permission_prompts;
 pub(crate) mod registry;
 pub(crate) mod relay;
 pub(crate) mod slack;
