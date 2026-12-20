@@ -48,7 +48,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 36 | A transient DNS outage fails stages over to a provider whose login is broken, and blocks the lanes | fixed in `fe146cc7`; tests in `docs/handoffs/ad09077b.md` |
 | 37 | The read-only stage check counts byte-identical rewrites of tracked files as edits | fixed in `7f391692`, `e1c43e87`; tests in `docs/handoffs/ad09077b.md` |
 | 38 | TUI resize e2e test flakes: the final-size frame is sometimes never drawn | deferred: TypeScript TUI test flake; TUIs stay unchanged by the port (plan §1, D3), owner is the TUI renderer, not the Rust backend |
-| 39 | QA keeps failing an item against acceptance criteria the owner already waived | fixed in `0583f31a`, `644187d4`; tests in `docs/handoffs/ad09077b.md` |
+| 39 | QA keeps failing an item against acceptance criteria the owner already waived | fixed in `0583f31a`, `644187d4`, `1c0f3219`; tests in `docs/handoffs/ad09077b.md` |
 | 40 | An item requeued to run alone starves behind earlier items that start one by one | fixed in `3269e44f`, `f0f8d623`; tests in `docs/handoffs/ad09077b.md` |
 | 41 | Lane footprints with wildcards in the same folder always count as overlapping | fixed in `7fadd03d`; tests in `docs/handoffs/ad09077b.md` |
 | 42 | Lane worktrees lack the repository's installed dependencies | fixed in `2f33651c`; tests in `docs/handoffs/ad09077b.md` |
