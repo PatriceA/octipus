@@ -96,6 +96,8 @@ pub async fn apply_scope_decision(
 
 /// The escalation line naming the owner decision that `issues` conflict
 /// with: some failing issue concerns a criterion that decision deferred.
+/// The flag is true when every failing issue does: no implementation loop
+/// can fix a conflict with the owner's decision, so QA escalates at once.
 /// `None` when the item has no scope decision or nothing overlaps.
 ///
 /// # Errors
@@ -105,7 +107,7 @@ pub async fn conflicting_decision(
     pipeline: &str,
     item: &str,
     issues: &[String],
-) -> Result<Option<String>> {
+) -> Result<Option<(String, bool)>> {
     let record: Option<Option<String>> = sqlx::query_scalar(
         "SELECT (metadata->'scopeDecisions'->$2)::text FROM pipelines WHERE id = $1::uuid",
     )
@@ -126,34 +128,40 @@ pub async fn conflicting_decision(
         .filter_map(Value::as_str)
         .collect();
     let lower: Vec<String> = issues.iter().map(|i| i.to_lowercase()).collect();
+    let deferred_lower: Vec<String> = deferred.iter().map(|c| c.to_lowercase()).collect();
+    let concerns = |i: &str, c: &str| i.contains(c) || c.contains(i);
     let hits: Vec<&str> = deferred
         .iter()
-        .copied()
-        .filter(|c| {
-            let c = c.to_lowercase();
-            lower
-                .iter()
-                .any(|i| i.contains(&c) || c.contains(i.as_str()))
-        })
+        .zip(&deferred_lower)
+        .filter(|(_, c)| lower.iter().any(|i| concerns(i, c)))
+        .map(|(d, _)| *d)
         .collect();
     if hits.is_empty() {
         return Ok(None);
     }
-    Ok(Some(format!(
-        "These failures conflict with the owner decision \"{}\" ({}), which deferred {} to \"{}\". Continue Anyway accepts that decision.",
-        record["decision"].as_str().unwrap_or_default(),
-        record["at"].as_str().unwrap_or_default(),
-        hits.iter()
-            .map(|h| format!("\"{h}\""))
-            .collect::<Vec<_>>()
-            .join(", "),
-        record["deferredToTitle"].as_str().unwrap_or_default(),
+    let only = lower
+        .iter()
+        .all(|i| deferred_lower.iter().any(|c| concerns(i, c)));
+    Ok(Some((
+        format!(
+            "These failures conflict with the owner decision \"{}\" ({}), which deferred {} to \"{}\". Continue Anyway accepts that decision.",
+            record["decision"].as_str().unwrap_or_default(),
+            record["at"].as_str().unwrap_or_default(),
+            hits.iter()
+                .map(|h| format!("\"{h}\""))
+                .collect::<Vec<_>>()
+                .join(", "),
+            record["deferredToTitle"].as_str().unwrap_or_default(),
+        ),
+        only,
     )))
 }
 
 /// Whether the newest QA attempt failed on the same clean tree, with the
 /// same criteria count, as the one before it: another implementation loop
-/// would judge the same work again, so the run escalates instead.
+/// would judge the same work again, so the run escalates instead. A first
+/// failure that only concerns owner-deferred criteria escalates without
+/// this ledger check (`conflicting_decision`).
 #[must_use]
 pub fn unchanged_failure(ledger: &[crate::qa_gate::QaAttempt]) -> bool {
     let [.., before, last] = ledger else {

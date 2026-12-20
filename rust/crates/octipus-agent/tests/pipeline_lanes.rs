@@ -4755,15 +4755,45 @@ async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39
         );
         let log = manager.effects().log.lock().unwrap();
         let qa_runs = log.runs.iter().filter(|r| *r == "QA:A").count();
-        // Two failures on one tree: no third loop (the retry budget allows more).
-        assert_eq!(qa_runs, 2, "parallel {parallel}: {:?}", log.runs);
-        assert_eq!(log.implement_inputs["A"].len(), 2, "parallel {parallel}");
+        // The only failure concerns the deferred criterion: no second loop.
+        assert_eq!(qa_runs, 1, "parallel {parallel}: {:?}", log.runs);
+        assert_eq!(log.implement_inputs["A"].len(), 1, "parallel {parallel}");
         assert_eq!(log.escalations, 1, "parallel {parallel}");
         let feedback = &log.escalation_feedback[0];
         assert!(
             feedback.contains(decision) && feedback.contains("\"broken\""),
             "parallel {parallel}: {feedback}"
         );
+        assert_eq!(o.items["A"], "failed", "parallel {parallel}");
+    }
+}
+
+/// #39 without an owner decision: a failure on a criterion the item still
+/// holds loops once; the second failure on the same unchanged tree and
+/// criteria escalates instead of a third loop. Serial and lane paths.
+#[tokio::test]
+async fn repeat_failure_on_an_unchanged_tree_escalates_after_one_loop_issue39() {
+    for parallel in [1, 2] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                qa_fail: true,
+                ..item("A", lane(&["a.txt"]))
+            },
+            item("B", lane(&["b.txt"])),
+        ];
+        let meta = json!({
+            "maxParallelItems": parallel, "head": "3bbb4c1",
+            "criteria": { "A": ["works", "broken"], "B": ["b works"] },
+        });
+        let (manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+        let o = outcome(&pool, &id).await;
+        let log = manager.effects().log.lock().unwrap();
+        let qa_runs = log.runs.iter().filter(|r| *r == "QA:A").count();
+        assert_eq!(qa_runs, 2, "parallel {parallel}: {:?}", log.runs);
+        assert_eq!(log.implement_inputs["A"].len(), 2, "parallel {parallel}");
+        assert_eq!(log.escalations, 1, "parallel {parallel}");
         assert_eq!(o.items["A"], "failed", "parallel {parallel}");
     }
 }

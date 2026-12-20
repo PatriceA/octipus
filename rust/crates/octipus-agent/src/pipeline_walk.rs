@@ -4044,10 +4044,25 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
         }
         if outcome != NodeOutcome::QaPass {
-            // #39: a failure on the same clean tree and criteria as the last
-            // one escalates now; another loop would judge the same work.
+            // #39: the owner decision the failures conflict with. A failure
+            // that only concerns criteria the owner deferred, or one on the
+            // same clean tree and criteria as the last, escalates now:
+            // another implementation loop would judge the same work again.
+            let conflict = match in_loop {
+                Some(item) if outcome == NodeOutcome::QaFail => {
+                    crate::pipeline_scope::conflicting_decision(
+                        db,
+                        &run.id,
+                        &item.id,
+                        &verdict.issues,
+                    )
+                    .await?
+                }
+                _ => None,
+            };
             let repeat = outcome == NodeOutcome::QaFail
-                && crate::pipeline_scope::unchanged_failure(&qa_ledger(s, cur));
+                && (conflict.as_ref().is_some_and(|(_, only)| *only)
+                    || crate::pipeline_scope::unchanged_failure(&qa_ledger(s, cur)));
             if let Some(next) = select_edge(&run.graph, cur, outcome, &trav(s)).filter(|_| !repeat)
             {
                 s.pending_feedback.insert(next.to.clone(), verdict);
@@ -4056,15 +4071,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             {
                 // #39: name the owner decision the failures conflict with.
                 let mut verdict = verdict;
-                if let Some(item) = in_loop
-                    && let Some(note) = crate::pipeline_scope::conflicting_decision(
-                        db,
-                        &run.id,
-                        &item.id,
-                        &verdict.issues,
-                    )
-                    .await?
-                {
+                if let Some((note, _)) = conflict {
                     verdict.feedback = format!("{}\n\n{note}", verdict.feedback);
                 }
                 let retry = run
