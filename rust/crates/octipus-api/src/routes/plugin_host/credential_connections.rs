@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::pipeline::{Failure, Native};
 use crate::routes::vault;
 
+pub(crate) mod git;
 pub(crate) mod mcp;
 
 /// `connectionAuthSchema`.
@@ -140,13 +141,11 @@ pub(crate) struct Http {
     #[serde(default = "d_root")]
     pub(crate) path_prefix: String,
     pub(crate) methods: Vec<String>,
-    // Read only by the schema (`deny_unknown_fields`); the git use of a
-    // profile is not wired here.
+    /// Connection Git ([`git::fetch`]) is enabled for this profile.
     #[serde(default)]
-    #[allow(dead_code)]
     git: bool,
+    /// Where Connection Git may work without account authority.
     #[serde(default)]
-    #[allow(dead_code)]
     repository_roots: Vec<String>,
     /// The MCP servers whose HTTP transport this profile authenticates.
     #[serde(default)]
@@ -1068,7 +1067,7 @@ async fn request(
 }
 
 /// `readBoundedResponse`: the whole body as UTF-8, or an error past `max` bytes.
-async fn read_bounded(mut res: reqwest::Response, max: usize) -> Result<String, String> {
+pub(super) async fn read_bounded(mut res: reqwest::Response, max: usize) -> Result<String, String> {
     let mut all = vec![];
     while let Some(c) = res.chunk().await.map_err(|e| e.without_url().to_string())? {
         all.extend_from_slice(&c);
@@ -1153,6 +1152,7 @@ impl Secrets for Native {
                 &p.credential,
                 origin,
                 c.tool,
+                None,
             )
             .await
             .map_err(|e| e.to_string())

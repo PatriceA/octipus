@@ -25,6 +25,11 @@ pub struct StageCounters {
     /// The stage's workspace snapshot could see its files (`onObserved`):
     /// passing evidence survives a read-only stage only then.
     pub workspace_observed: bool,
+    /// Model calls the worker made (known issue #15); `None` when the
+    /// effect does not count them.
+    pub model_calls: Option<u32>,
+    /// The stage's usage by token class and its cost (known issue #19).
+    pub usage: Option<crate::pipeline_budget::TokenClasses>,
 }
 
 /// `stageEnvironmentReason`: the reply's last 4,000 UTF-16 units when it
@@ -73,8 +78,7 @@ pub fn stage_policy_repair_reason(
     (POLICY.test(question) && REPAIR.test(question)).then(|| question.to_owned())
 }
 
-/// A decision the stage is blocked on: the declared `blockedOnDecision`, or
-/// an open question that names another open decision item by id.
+/// A decision the stage is blocked on: only the declared `blockedOnDecision`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingDecision {
     pub item_id: String,
@@ -82,55 +86,38 @@ pub struct PendingDecision {
     pub options: Option<Vec<String>>,
 }
 
-fn open(item: &PlanItem, own: Option<&str>) -> bool {
-    Some(item.id.as_str()) != own && item.status != "done" && item.status != "skipped"
-}
-
-fn names(text: &str, item: &PlanItem) -> bool {
-    text.contains(&item.id) || item.id.get(..8).is_some_and(|p| text.contains(p))
-}
-
-fn decision_item(item: &PlanItem) -> bool {
-    static RE: std::sync::LazyLock<JsRegex> =
-        std::sync::LazyLock::new(|| JsRegex::new("decision|user|approval|rule", "i"));
-    RE.test(&format!(
-        "{} {}",
-        item.title,
-        item.detail.as_deref().unwrap_or_default()
-    ))
-}
-
-/// `pendingDecision` in `runStepNode`.
+/// `pendingDecision` in `runStepNode`. Known issue #2 (deviation from Node,
+/// which promotes an `openQuestions` entry naming another open decision
+/// item to a blocking decision): only an explicit, structured
+/// `blockedOnDecision` pauses; `openQuestions` stay informational notes.
 #[must_use]
-pub fn pending_decision(
-    handoff: Option<&StructuredHandoff>,
-    items: &[PlanItem],
-    own: Option<&str>,
-) -> Option<PendingDecision> {
-    static QUESTION: std::sync::LazyLock<JsRegex> =
-        std::sync::LazyLock::new(|| JsRegex::new("user|decision|approval|rule|blocked", "i"));
-    let handoff = handoff?;
-    if let Some(d) = &handoff.blocked_on_decision {
-        return Some(PendingDecision {
-            item_id: d.item_id.clone(),
-            question: d.question.clone(),
-            options: d.options.clone(),
-        });
-    }
-    let referenced = handoff.open_questions.iter().find(|q| {
-        QUESTION.test(q)
-            && items
-                .iter()
-                .any(|i| open(i, own) && names(q, i) && decision_item(i))
-    })?;
-    let item = items
-        .iter()
-        .find(|i| open(i, own) && decision_item(i) && names(referenced, i))?;
+pub fn pending_decision(handoff: Option<&StructuredHandoff>) -> Option<PendingDecision> {
+    let d = handoff?.blocked_on_decision.as_ref()?;
     Some(PendingDecision {
-        item_id: item.id.clone(),
-        question: referenced.clone(),
-        options: None,
+        item_id: d.item_id.clone(),
+        question: d.question.clone(),
+        options: d.options.clone(),
     })
+}
+
+/// The answer the user already recorded for decision item `item_id` (an
+/// id or its prefix) in `metadata.userDecisions`, newest first (#2: an
+/// answered decision is never asked again).
+#[must_use]
+pub fn recorded_decision<'a>(metadata: &'a Value, item_id: &str) -> Option<&'a Value> {
+    metadata
+        .get("userDecisions")
+        .and_then(Value::as_array)?
+        .iter()
+        .rev()
+        .find(|d| {
+            d.get("itemId")
+                .and_then(Value::as_str)
+                .is_some_and(|i| !item_id.is_empty() && i.starts_with(item_id))
+                && d.get("response")
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| !js_trim(r).is_empty())
+        })
 }
 
 /// Whether an answer leaves the decision open (`runStepNode`): unanswered,
@@ -362,6 +349,8 @@ pub async fn apply_item_edits(db: &PgPool, pipeline_id: &str) -> Result<(), Stri
                     depends_on = CASE WHEN $3::jsonb ? 'dependsOn' THEN $3::jsonb->'dependsOn' ELSE depends_on END,
                     touches = CASE WHEN $3::jsonb ? 'touches' THEN NULLIF($3::jsonb->'touches', 'null'::jsonb) ELSE touches END,
                     parallel = CASE WHEN $3::jsonb ? 'parallel' THEN $3::jsonb->>'parallel' ELSE parallel END,
+                    -- #45: an explicit `auto` also clears the conflict requeue.
+                    lane = CASE WHEN $3::jsonb->>'parallel' = 'auto' THEN lane - 'serial' - 'holding' ELSE lane END,
                     updated_at = now()
                   WHERE pipeline_id = $1::uuid AND id::text = $2",
             )
@@ -488,6 +477,20 @@ pub async fn settle_user_decision(
     pipeline_id: &str,
     decision: &Value,
 ) -> sqlx::Result<bool> {
+    settle_shown_decision(db, pipeline_id, decision, None).await
+}
+
+/// [`settle_user_decision`]; `shown` is the prompt the walker published
+/// (#9): the answer settles only while that same prompt is open.
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn settle_shown_decision(
+    db: &PgPool,
+    pipeline_id: &str,
+    decision: &Value,
+    shown: Option<&Value>,
+) -> sqlx::Result<bool> {
     let mut tx = db.begin().await?;
     let row: Option<(String, String)> = sqlx::query_as(
         "SELECT status::text, COALESCE(metadata, '{}'::jsonb)::text FROM pipelines WHERE id = $1::uuid FOR UPDATE",
@@ -509,19 +512,25 @@ pub async fn settle_user_decision(
     {
         return Ok(false);
     }
-    let open: Option<bool> = sqlx::query_scalar(
-        "SELECT status::text NOT IN ('done', 'skipped') FROM plan_items WHERE id::text = $1 AND pipeline_id = $2::uuid",
-    )
-    .bind(decision.get("itemId").and_then(Value::as_str))
-    .bind(pipeline_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if open != Some(true) {
+    // #9: the answer is to the prompt shown; a newer question on the same
+    // item replaced it.
+    let open = &meta["openDecisions"][pending["itemId"].as_str().unwrap_or_default()];
+    if shown.is_some_and(|shown| {
+        [pending, open]
+            .iter()
+            .filter(|r| r.is_object())
+            .any(|r| PROMPT_IDENTITY.iter().any(|k| r.get(*k) != shown.get(*k)))
+    }) {
+        return Ok(false);
+    }
+    // #9: the answer is to the prompt as published; an item edited or
+    // queued for skipping since then withdraws it instead.
+    if skip_queued(&meta, pending) || !decision_item_current(&mut tx, pipeline_id, pending).await? {
         return Ok(false);
     }
     sqlx::query(
         "UPDATE pipelines SET status = 'running', summary = 'User decision recorded; continuing the saved stage.', updated_at = now(),
-            metadata = jsonb_set(metadata - 'pendingDecision', '{userDecisions}',
+            metadata = jsonb_set((metadata - 'pendingDecision') #- ARRAY['openDecisions', $2::jsonb->>'itemId'], '{userDecisions}',
               (CASE WHEN jsonb_typeof(metadata->'userDecisions') = 'array' THEN metadata->'userDecisions' ELSE '[]'::jsonb END)
                 || jsonb_build_array($2::jsonb))
           WHERE id = $1::uuid",
@@ -533,6 +542,68 @@ pub async fn settle_user_decision(
     clear_settled_environment_block(&mut tx, pipeline_id).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// #9: the fields that make an open decision record the prompt a user saw.
+pub(crate) const PROMPT_IDENTITY: [&str; 7] = [
+    "itemId",
+    "blockedItemId",
+    "nodeKey",
+    "attemptId",
+    "question",
+    "options",
+    "itemRevision",
+];
+
+/// #9: a queued plan edit (`pendingItemEdits`) skips the decision item or
+/// the item blocked on it of `record`.
+pub(crate) fn skip_queued(meta: &Value, record: &Value) -> bool {
+    let edits = meta["pendingItemEdits"].as_array();
+    ["itemId", "blockedItemId"]
+        .iter()
+        .filter_map(|k| record.get(*k).filter(|v| v.is_string()))
+        .any(|item| {
+            edits.is_some_and(|edits| {
+                edits
+                    .iter()
+                    .any(|e| e["skip"].as_array().is_some_and(|s| s.contains(item)))
+            })
+        })
+}
+
+/// #9: the decision item of `record` is still open and reads as it did
+/// when the prompt was published (`itemRevision`; a record written before
+/// revisions existed checks the status only), and the item blocked on it
+/// is not done or skipped either. The share lock keeps an edit or an
+/// applied skip from landing before the caller commits.
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn decision_item_current(
+    tx: &mut sqlx::PgConnection,
+    pipeline_id: &str,
+    record: &Value,
+) -> sqlx::Result<bool> {
+    let mut ids: Vec<&str> = ["itemId", "blockedItemId"]
+        .iter()
+        .filter_map(|k| record.get(*k).and_then(Value::as_str))
+        .collect();
+    ids.dedup();
+    // Same revision expression as `control::item_text`; the revision is
+    // the decision item's only.
+    let current: Vec<bool> = sqlx::query_scalar(
+        "SELECT status::text NOT IN ('done', 'skipped')
+                AND (id::text <> $1 OR $3::text IS NULL
+                     OR md5(concat_ws(chr(31), title, detail, acceptance::text)) = $3)
+           FROM plan_items WHERE id::text = ANY($4) AND pipeline_id = $2::uuid FOR SHARE",
+    )
+    .bind(record.get("itemId").and_then(Value::as_str))
+    .bind(pipeline_id)
+    .bind(record.get("itemRevision").and_then(Value::as_str))
+    .bind(&ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    Ok(!ids.is_empty() && current.len() == ids.len() && current.iter().all(|c| *c))
 }
 
 /// `providerResetAt`: the reset time a quota message names, as an ISO
@@ -631,6 +702,28 @@ pub async fn read_work_plan_steps(
 mod tests {
     use super::*;
     use crate::handoff::HandoffDecision;
+
+    #[test]
+    fn queued_skip_withdraws_only_matching_decisions_issue9() {
+        let record = json!({"itemId": "decision", "blockedItemId": "work"});
+        for item in ["decision", "work"] {
+            assert!(skip_queued(
+                &json!({"pendingItemEdits": [{"skip": []}, {"skip": [item]}]}),
+                &record,
+            ));
+        }
+        for meta in [
+            json!({}),
+            json!({"pendingItemEdits": []}),
+            json!({"pendingItemEdits": [{"skip": "decision"}, {"skip": ["other", null]}]}),
+        ] {
+            assert!(!skip_queued(&meta, &record), "{meta}");
+        }
+        assert!(!skip_queued(
+            &json!({"pendingItemEdits": [{"skip": [null]}]}),
+            &json!({"itemId": "decision", "blockedItemId": null}),
+        ));
+    }
 
     #[test]
     fn coordinator_criteria_name_a_visible_plan_step_and_status() {
@@ -735,32 +828,30 @@ mod tests {
         );
     }
 
+    /// Known issue #2: an `openQuestions` entry naming an open decision item
+    /// is a note, never a pause; only `blockedOnDecision` pauses, and a
+    /// recorded answer is found by the decision item's id or prefix.
     #[test]
     fn referenced_decisions_need_an_open_decision_item() {
-        let id = "1234abcd-0000-4000-8000-000000000001";
-        let items = [
-            item("own", "own item", "running"),
-            item(id, "User decision: colour", "pending"),
-        ];
         let h = |q: &str| StructuredHandoff {
             open_questions: vec![q.into()],
             ..StructuredHandoff::default()
         };
-        let found = pending_decision(
-            Some(&h("blocked on user decision 1234abcd")),
-            &items,
-            Some("own"),
-        );
-        assert_eq!(found.map(|d| d.item_id).as_deref(), Some(id));
         assert_eq!(
-            pending_decision(Some(&h("what about 1234abcd?")), &items, Some("own")),
+            pending_decision(Some(&h("blocked on user decision 1234abcd"))),
             None
         );
-        let done = [item(id, "User decision: colour", "done")];
+        let meta = json!({ "userDecisions": [
+            { "itemId": "1234abcd-0000-4000-8000-000000000001", "response": "  " },
+            { "itemId": "1234abcd-0000-4000-8000-000000000001", "response": "blue" },
+            { "itemId": "99999999-0000-4000-8000-000000000001", "response": "red" },
+        ] });
         assert_eq!(
-            pending_decision(Some(&h("user decision 1234abcd")), &done, None),
-            None
+            recorded_decision(&meta, "1234abcd").and_then(|d| d["response"].as_str()),
+            Some("blue")
         );
+        assert!(recorded_decision(&meta, "").is_none());
+        assert!(recorded_decision(&json!({}), "1234abcd").is_none());
     }
 
     #[test]

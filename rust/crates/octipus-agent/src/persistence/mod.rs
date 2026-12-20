@@ -278,7 +278,7 @@ async fn write_event(
     .bind(&ctx.workspace_id)
     .bind(&ctx.run_id)
     .bind(event.kind.as_str())
-    .bind(event.data.to_string())
+    .bind(crate::text::storable_json(&event.data))
     .execute(pool)
     .await
     .map(drop)
@@ -321,7 +321,7 @@ async fn write_terminal(pool: &PgPool, t: &Terminal) -> Result<(), sqlx::Error> 
     .bind(int(t.total_tokens))
     .bind(int(t.billable_tokens))
     .bind(i32::try_from(duration).unwrap_or(i32::MAX))
-    .bind(&t.error)
+    .bind(t.error.as_deref().map(crate::text::storable))
     .execute(pool)
     .await
     .map(drop)
@@ -351,7 +351,7 @@ async fn audit(
     .bind(action)
     .bind(agent_id)
     .bind(uuid::Uuid::try_parse(session_id).ok().map(|_| session_id))
-    .bind(details.to_string())
+    .bind(crate::text::storable_json(&details))
     .execute(pool)
     .await
     .map(drop)

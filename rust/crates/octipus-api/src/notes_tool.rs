@@ -495,6 +495,62 @@ fn credentials_refused() -> ToolError {
 /// One attendee as `parseAttendees` reads it: `(name, email)`.
 type Attendee = (Option<String>, Option<String>);
 
+/// `MeetingInput` of one `ingestMeeting` write.
+struct Meeting<'a> {
+    title: &'a str,
+    at: String,
+    attendees: Vec<Attendee>,
+    source: &'a str,
+    body: Option<&'a str>,
+    external_id: Option<&'a str>,
+    /// `baseSha256`: the body the importer read; a change since refuses.
+    if_sha: Option<&'a str>,
+}
+
+/// The placeholder an imported meeting body ends with (`hasOwnNotes`).
+const MEETING_PLACEHOLDER: &str = "_Add what was decided and who owns what._";
+
+/// `eventBody`: the invite text an event carries.
+fn event_body(e: &Value) -> String {
+    let text = |k: &str| e[k].as_str().filter(|v| !v.is_empty());
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(l) = text("location") {
+        lines.push(format!("**Where:** {l}"));
+    }
+    if let Some(end) = text("end") {
+        lines.push(format!("**Until:** {end}"));
+    }
+    if e["organizer"].is_object() {
+        let o = &e["organizer"];
+        let who = o["name"]
+            .as_str()
+            .or(o["email"].as_str())
+            .unwrap_or("unknown");
+        lines.push(format!("**Organiser:** {who}"));
+    }
+    if let Some(d) = text("description") {
+        lines.extend(["", "## From the invite", "", d].map(str::to_owned));
+    }
+    lines.extend(["", "## Notes", "", MEETING_PLACEHOLDER].map(str::to_owned));
+    lines.join("\n")
+}
+
+/// `clampDays`.
+fn clamp_days(raw: Option<&Value>, fallback: f64) -> f64 {
+    let n = match raw {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(Value::String(s)) => js::trim(s).parse().unwrap_or(f64::NAN),
+        Some(Value::Null) => 0.0,
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        _ => f64::NAN,
+    };
+    if n.is_finite() {
+        n.floor().clamp(0.0, 60.0)
+    } else {
+        fallback
+    }
+}
+
 /// `parseAttendees`: a bare name, an address, or `Name <email>`.
 fn parse_attendees(raw: Option<&Value>) -> Vec<Attendee> {
     let Some(Value::Array(items)) = raw else {
@@ -1023,7 +1079,6 @@ impl Notes {
                 "write_meeting_note requires an authenticated user context".into(),
             ));
         }
-        let user = ctx.user_id.as_str();
         let title = args
             .get("title")
             .map_or_else(|| "undefined".to_owned(), js_string);
@@ -1031,23 +1086,46 @@ impl Notes {
             Some(at) if !js::trim(at).is_empty() => iso_of(at)?,
             _ => now_iso(),
         };
-        let attendees = parse_attendees(args.get("attendees"));
         let source = match args.get("source") {
             Some(Value::String(s)) => s.clone(),
             _ => "pasted".to_owned(),
         };
+        self.ingest_meeting(
+            ctx,
+            Meeting {
+                title: &title,
+                at,
+                attendees: parse_attendees(args.get("attendees")),
+                source: &source,
+                body: args.get("body").and_then(Value::as_str),
+                external_id: None,
+                if_sha: None,
+            },
+        )
+        .await
+    }
+
+    /// `ingestMeeting`: the note at the meeting's slug, an edge per attendee.
+    async fn ingest_meeting(&self, ctx: &ToolContext, m: Meeting<'_>) -> Result<Value, ToolError> {
+        let Meeting {
+            title,
+            at,
+            attendees,
+            source,
+            body,
+            external_id,
+            if_sha,
+        } = m;
+        let user = ctx.user_id.as_str();
+        let title = title.to_owned();
+        let source = source.to_owned();
         let names: Vec<String> = attendees.iter().map(attendee_name).collect();
         let slug = meeting_slug(&title, &at);
         let mut tags = vec!["meeting".to_owned()];
         if !source.is_empty() {
             tags.push(format!("source/{}", slugify(&source)));
         }
-        let body = render_meeting(
-            &at,
-            &names,
-            Some(&source),
-            args.get("body").and_then(Value::as_str),
-        );
+        let body = render_meeting(&at, &names, Some(&source), body);
         let mut frontmatter = Map::new();
         frontmatter.insert("meetingAt".into(), at.clone().into());
         frontmatter.insert(
@@ -1060,6 +1138,9 @@ impl Notes {
         );
         if !source.is_empty() {
             frontmatter.insert("source".into(), source.clone().into());
+        }
+        if let Some(id) = external_id.filter(|id| !id.is_empty()) {
+            frontmatter.insert("externalId".into(), id.into());
         }
         let ws = ctx.workspace_id.as_deref();
         let saved = save(
@@ -1074,6 +1155,7 @@ impl Notes {
                 tags,
                 frontmatter: Some(frontmatter),
                 created_by_agent_id: agent_of(ctx),
+                if_sha,
                 ..SaveInput::default()
             },
         )
@@ -1105,6 +1187,118 @@ impl Notes {
             out["hint"] = "Some attendees have no profile yet. Create one with profiles.create_profile and the meeting links to it automatically.".into();
         }
         Ok(out)
+    }
+
+    /// `import_calendar_meetings` (src/core/calendar/import-meetings.ts):
+    /// a meeting note per event on the calendars the user shows, never over
+    /// a note somebody already wrote into.
+    #[allow(clippy::too_many_lines)] // one pass in Node's order
+    async fn import_calendar_meetings(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        if ctx.user_id.is_empty() {
+            return Err(ToolError::Failed(
+                "import_calendar_meetings requires an authenticated user context".into(),
+            ));
+        }
+        let Some(state) = self.state.as_ref() else {
+            return Err(ToolError::Failed(
+                "Calendar access is not available here".into(),
+            ));
+        };
+        let day = 86_400_000.0;
+        let now = chrono::Utc::now();
+        #[allow(clippy::cast_possible_truncation)] // ponytail: clamped to 0..=60 days
+        let at = |days: f64| {
+            (now + chrono::Duration::milliseconds((days * day) as i64))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        };
+        let from = at(-clamp_days(args.get("days_back"), 1.0));
+        let to = at(clamp_days(args.get("days_ahead"), 1.0));
+        let include_all_day = args.get("include_all_day") == Some(&Value::Bool(true));
+        let listed = crate::routes::calendar::shown_events(state, &ctx.user_id, &from, &to)
+            .await
+            .map_err(|e| failed(&e))?;
+        let providers = listed["providers"].clone();
+        let partial = listed["partial"] == Value::Bool(true);
+        if providers.as_array().is_none_or(Vec::is_empty) && !partial {
+            return Ok(json!({
+                "imported": [],
+                "skipped": [],
+                "message": "No calendar is connected for this user. Connect Google or Microsoft in Settings > Integrations first.",
+            }));
+        }
+        let ws = ctx.workspace_id.as_deref();
+        let (mut imported, mut skipped) = (Vec::new(), Vec::new());
+        for event in listed["events"].as_array().into_iter().flatten() {
+            let title = event["title"].as_str().unwrap_or_default();
+            let start = event["start"].as_str().unwrap_or_default();
+            let skip = |reason: &str| json!({ "title": title, "at": start, "reason": reason });
+            if event["allDay"] == Value::Bool(true) && !include_all_day {
+                skipped.push(skip("all-day entry"));
+                continue;
+            }
+            let existing = crate::routes::notes::by_slug(
+                &self.db,
+                &ctx.user_id,
+                ws,
+                &meeting_slug(title, start),
+            )
+            .await
+            .ok()
+            .flatten();
+            if existing.as_ref().is_some_and(|n| {
+                !n["body"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(MEETING_PLACEHOLDER)
+            }) {
+                skipped.push(skip("note already has your own notes"));
+                continue;
+            }
+            let attendees = event["attendees"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| {
+                    let field = |k: &str| a[k].as_str().map(str::to_owned);
+                    (field("name"), field("email"))
+                })
+                .collect();
+            let provider = event["provider"].as_str().unwrap_or_default();
+            let meeting = Meeting {
+                title,
+                at: start.to_owned(),
+                attendees,
+                source: provider,
+                body: Some(&event_body(event)),
+                external_id: event["id"].as_str(),
+                if_sha: existing.as_ref().and_then(|n| n["bodySha256"].as_str()),
+            };
+            match self.ingest_meeting(ctx, meeting).await {
+                Ok(mut result) => {
+                    result.as_object_mut().map(|r| r.remove("hint"));
+                    result["title"] = title.into();
+                    result["at"] = start.into();
+                    result["provider"] = provider.into();
+                    imported.push(result);
+                }
+                // One unwritable event must not abort the rest of the import.
+                Err(e) => {
+                    let reason = e.to_string();
+                    tracing::warn!(err = %reason, user = %ctx.user_id, "calendar: failed to import meeting");
+                    skipped.push(skip(&reason));
+                }
+            }
+        }
+        Ok(json!({
+            "imported": imported,
+            "skipped": skipped,
+            "providers": providers,
+            "partial": partial,
+        }))
     }
 
     async fn link_meeting_attendees(
@@ -1249,10 +1443,7 @@ impl Notes {
             "search_notes" => self.search_notes(args, ctx).await,
             "suggest_links" => self.suggest_links(args, ctx).await,
             "write_meeting_note" => self.write_meeting_note(args, ctx).await,
-            "import_calendar_meetings" => Err(not_ported(
-                name,
-                "the calendar providers (src/core/calendar/import-meetings.ts)",
-            )),
+            "import_calendar_meetings" => self.import_calendar_meetings(args, ctx).await,
             "export_canvas" => self.export_canvas(args, ctx).await,
             "sync_vault" => Err(self.sync_vault()),
             _ => Ok(json!({ "error": format!("Tool '{ID}__{name}' not found") })),
@@ -1391,3 +1582,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "notes_tool_import_tests.rs"]
+mod import_tests;

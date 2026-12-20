@@ -854,6 +854,8 @@ fn run_options(
         extra_read_write.extend(runtime.extra_read_write.iter().cloned());
         extra_read_only.extend(runtime.extra_read_only.iter().cloned());
     }
+    // `laneEnv(context.metadata)` last, as Node (#44).
+    set_all(&mut merged, super::lane_env_of(&ctx.agent_id));
     extra_read_write.extend(space.extra_read_write);
     extra_read_write.extend(cache_paths);
     let mut allowed = roots;

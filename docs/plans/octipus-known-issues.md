@@ -6,101 +6,102 @@ Conformance rule: the differential suite compares Rust against the Node baseline
 
 Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 
-Status format: `fixed in <commit>` means the Rust fix and its named regression test are on `rust-port` and the test passed in the latest known-issues gate; `deferred: <reason>` names why the entry is open and which follow-up item owns it. All open Rust gaps are owned by item KI-C (`ad09077b`), which closes them in one item; the group names F1–F8 match the sections of the gate handoff. The known-issues gate (item `7b18a5ce`, 19 Dec 2026, at `213400ae`) set every status below; its evidence and the per-entry gaps are in `docs/handoffs/7b18a5ce.md`. A later item that fixes an entry updates its row.
+Status format: `fixed in <commit>` means the Rust fix and its named regression test are on `rust-port` and the test passed in the latest known-issues gate; `deferred: <reason>` names why the entry is open and which follow-up item owns it. All open Rust gaps are owned by item KI-C (`ad09077b`), which closes them in one item; the group names F1–F8 match the sections of the gate handoff. The known-issues gate (item `7b18a5ce`, 19 Dec 2026, at `213400ae`) set every status below; its evidence and the per-entry gaps are in `docs/handoffs/7b18a5ce.md`. A later item that fixes an entry updates its row. KI-C (`ad09077b`, 19 Dec 2026) closed every entry it owned. Its per-entry commits, regression tests and gate record are in `docs/handoffs/ad09077b.md`. Only the mobile-client halves of #51 and #52 remain deferred.
 
 | # | Entry | Status |
 |---|---|---|
-| 1 | Pipeline results are lost when the parent turn's wait runs out | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
-| 2 | User decisions inferred from free-text stage notes | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 3 | One pending decision pauses every item | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 4 | Contract retry ignores work committed by an earlier attempt | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F4 (stage contract, read-only check and resume target) |
-| 5 | Outward actions are not gated by an unanswered question | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 6 | Token budget cannot be changed while the pipeline runs | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F2 (budget, status and work-plan visibility) |
-| 7 | A deferred item blocks the whole run | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 8 | An expired decision prompt cannot be presented again | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 9 | Item edits wait while an approval is open | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 10 | A short id leaks the SQL query in the error | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F6 (API and tool boundary fixes) |
-| 11 | A question without options can only be approved or declined | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 12 | A model provider's safety refusal fails the whole run | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
+| 1 | Pipeline results are lost when the parent turn's wait runs out | fixed in `17a4de67`; tests in `docs/handoffs/ad09077b.md` |
+| 2 | User decisions inferred from free-text stage notes | fixed in `3d51909c`; tests in `docs/handoffs/ad09077b.md` |
+| 3 | One pending decision pauses every item | fixed in `ffe73713`, `c177b10c`; tests in `docs/handoffs/ad09077b.md` |
+| 4 | Contract retry ignores work committed by an earlier attempt | fixed in `7f391692`; tests in `docs/handoffs/ad09077b.md` |
+| 5 | Outward actions are not gated by an unanswered question | fixed in `e838cbd6`, `91e04d7c`; tests in `docs/handoffs/ad09077b.md` |
+| 6 | Token budget cannot be changed while the pipeline runs | fixed in `6efcb4cb`; tests in `docs/handoffs/ad09077b.md` |
+| 7 | A deferred item blocks the whole run | fixed in `c12da7b1`; tests in `docs/handoffs/ad09077b.md` |
+| 8 | An expired decision prompt cannot be presented again | fixed in `6467cd31`; tests in `docs/handoffs/ad09077b.md` |
+| 9 | Item edits wait while an approval is open | fixed in `0aaa055c`, `27978bf5`, `cebe9930`, `c7fe20fb`, `b40ee3c3`; tests in `docs/handoffs/ad09077b.md` |
+| 10 | A short id leaks the SQL query in the error | fixed in `7c558984`; tests in `docs/handoffs/ad09077b.md` |
+| 11 | A question without options can only be approved or declined | fixed in `ba2eeb4e`; tests in `docs/handoffs/ad09077b.md` |
+| 12 | A model provider's safety refusal fails the whole run | fixed in `90f6dfc5`; tests in `docs/handoffs/ad09077b.md` |
 | 13 | A streamed zero-argument Claude tool call throws | fixed in `3ce2bac3` |
 | 14 | Streamed Ollama reasoning is cut to its last piece | fixed in `3ce2bac3` |
-| 15 | A stage that does no work is accepted as completed | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
+| 15 | A stage that does no work is accepted as completed | fixed in `6659bb33`; tests in `docs/handoffs/ad09077b.md` |
 | 16 | Truncating text that contains a special token throws | fixed in `e5171708` |
-| 17 | A standing user authorization does not reach the stages, and a resumed stage re-raises its old open question | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 18 | A NUL byte in a tool result kills the worker and pauses the run | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
-| 19 | The pipeline token budget does not match what the user is spending | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F2 (budget, status and work-plan visibility) |
-| 20 | The visible work plan does not show the pipeline's items, so the user cannot see progress | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F2 (budget, status and work-plan visibility) |
-| 21 | A git push to a repository on this machine fails without `path` | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F6 (API and tool boundary fixes) |
+| 17 | A standing user authorization does not reach the stages, and a resumed stage re-raises its old open question | fixed in `6efcb4cb`, `74e3be55`; tests in `docs/handoffs/ad09077b.md` |
+| 18 | A NUL byte in a tool result kills the worker and pauses the run | fixed in `c99bcdc8`; tests in `docs/handoffs/ad09077b.md` |
+| 19 | The pipeline token budget does not match what the user is spending | fixed in `0eb92073`, `ad1a2b7a`; tests in `docs/handoffs/ad09077b.md` |
+| 20 | The visible work plan does not show the pipeline's items, so the user cannot see progress | fixed in `ec22015d`; tests in `docs/handoffs/ad09077b.md` |
+| 21 | A git push to a repository on this machine fails without `path` | fixed in `ae670f3c`; tests in `docs/handoffs/ad09077b.md` |
 | 22 | Local git receivers with whitespace skip repository hardening | fixed in `8bafd282` |
 | 23 | The profiles tool reads and changes any user's profile by id | fixed in `fccd3a0f` |
-| 24 | Every plan-item write bumps the visible work plan's revision, even when nothing changed | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F2 (budget, status and work-plan visibility) |
+| 24 | Every plan-item write bumps the visible work plan's revision, even when nothing changed | fixed in `7fadd03d`, `b42ca03e`; tests in `docs/handoffs/ad09077b.md` |
 | 25 | Compose merge keys hide `extends`, env files and build paths from the raw-file guard | fixed in `bff3db26` |
-| 26 | An expired CLI login is reported as "provider quota unavailable" | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
-| 27 | A stage's uncertain-action record cannot be resolved by the coordinator it is handed to | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 28 | Ending the chat turn that resumed a pipeline kills the running stage's shell command | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
+| 26 | An expired CLI login is reported as "provider quota unavailable" | fixed in `4a99fa47`; tests in `docs/handoffs/ad09077b.md` |
+| 27 | A stage's uncertain-action record cannot be resolved by the coordinator it is handed to | fixed in `87ae3ce6`, `2c7428f8`, `57930a05`; tests in `docs/handoffs/ad09077b.md` |
+| 28 | Ending the chat turn that resumed a pipeline kills the running stage's shell command | fixed in `46c3d9fa`; tests in `docs/handoffs/ad09077b.md` |
 | 29 | A failed swarm child keeps its brief hash, so a refused retry wedges the brief for the session | fixed in `a21ad54a` |
 | 30 | Resuming after an unanswered or rejected plan approval runs every item without sign-off | fixed in `79e4c353` |
-| 31 | A short user message during a running turn fails the turn with `[ede_diagnostic] … stop_reason=null` | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
-| 32 | Parallel lanes use the chat session's project folder, not the repository the run works in | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
+| 31 | A short user message during a running turn fails the turn with `[ede_diagnostic] … stop_reason=null` | fixed in `39054a5c`; tests in `docs/handoffs/ad09077b.md` |
+| 32 | Parallel lanes use the chat session's project folder, not the repository the run works in | fixed in `ae6403b0`, `7bdf3d03`; tests in `docs/handoffs/ad09077b.md` |
 | 33 | A POSIX link name containing a backslash escapes the workspace | fixed in `1e14cd98` |
-| 34 | The read-only stage check counts gitignored build output as edits | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F4 (stage contract, read-only check and resume target) |
-| 35 | `resume_pipeline fromStage` re-enters the legacy serial checkpoint, not the blocked lane | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F4 (stage contract, read-only check and resume target) |
-| 36 | A transient DNS outage fails stages over to a provider whose login is broken, and blocks the lanes | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
-| 37 | The read-only stage check counts byte-identical rewrites of tracked files as edits | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F4 (stage contract, read-only check and resume target) |
+| 34 | The read-only stage check counts gitignored build output as edits | fixed in `7f391692`; tests in `docs/handoffs/ad09077b.md` |
+| 35 | `resume_pipeline fromStage` re-enters the legacy serial checkpoint, not the blocked lane | fixed in `aa33407b`; tests in `docs/handoffs/ad09077b.md` |
+| 36 | A transient DNS outage fails stages over to a provider whose login is broken, and blocks the lanes | fixed in `fe146cc7`; tests in `docs/handoffs/ad09077b.md` |
+| 37 | The read-only stage check counts byte-identical rewrites of tracked files as edits | fixed in `7f391692`, `e1c43e87`; tests in `docs/handoffs/ad09077b.md` |
 | 38 | TUI resize e2e test flakes: the final-size frame is sometimes never drawn | deferred: TypeScript TUI test flake; TUIs stay unchanged by the port (plan §1, D3), owner is the TUI renderer, not the Rust backend |
-| 39 | QA keeps failing an item against acceptance criteria the owner already waived | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
-| 40 | An item requeued to run alone starves behind earlier items that start one by one | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 41 | Lane footprints with wildcards in the same folder always count as overlapping | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 42 | Lane worktrees lack the repository's installed dependencies | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 43 | A clock-deferred lane deadlocks the run behind an item that must run alone | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 44 | Lanes leave test containers and processes behind | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 45 | A lane requeued to run alone after a merge conflict ignores a later `parallel: auto` | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 46 | A gate item ordered before its prerequisites loops without limit and starves every lane | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
+| 39 | QA keeps failing an item against acceptance criteria the owner already waived | fixed in `0583f31a`, `644187d4`, `1c0f3219`, `ad3c3488`; tests in `docs/handoffs/ad09077b.md` |
+| 40 | An item requeued to run alone starves behind earlier items that start one by one | fixed in `3269e44f`, `f0f8d623`; tests in `docs/handoffs/ad09077b.md` |
+| 41 | Lane footprints with wildcards in the same folder always count as overlapping | fixed in `7fadd03d`; tests in `docs/handoffs/ad09077b.md` |
+| 42 | Lane worktrees lack the repository's installed dependencies | fixed in `2f33651c`; tests in `docs/handoffs/ad09077b.md` |
+| 43 | A clock-deferred lane deadlocks the run behind an item that must run alone | fixed in `637722e1`; tests in `docs/handoffs/ad09077b.md` |
+| 44 | Lanes leave test containers and processes behind | fixed in `b447c025`; tests in `docs/handoffs/ad09077b.md` |
+| 45 | A lane requeued to run alone after a merge conflict ignores a later `parallel: auto` | fixed in `6efcb4cb`, `f39b9d4d`; tests in `docs/handoffs/ad09077b.md` |
+| 46 | A gate item ordered before its prerequisites loops without limit and starves every lane | fixed in `be98bfac`; tests in `docs/handoffs/ad09077b.md` |
 | 47 | `octi plugin keygen` leaves a private key behind when the public key file exists | fixed in `96ebc80d` |
-| 48 | A stage cannot set `dependsOn` when it splits an item, so the split does not hold the parent back | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F5 (lane scheduling and lane hygiene) |
-| 49 | `resumeLanes` reports lanes as resumed but blocked lanes stay blocked | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F4 (stage contract, read-only check and resume target) |
-| 50 | A resumed item restarts at its saved stage, so a rewritten scope runs in the wrong stage and skips Testing and Code Review | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F4 (stage contract, read-only check and resume target) |
-| 51 | The QA escalation prompt is not visible in the mobile app | deferred: mobile client rendering is outside the Rust port (clients unchanged); the backend half (escalation listed and answerable over the API) is in follow-up item KI-C `ad09077b`, group F1 |
-| 52 | An agent's question dialog is not shown in the mobile app | deferred: mobile client rendering is outside the Rust port (clients unchanged); the backend half (session question exposure, numbered-text answer) is in follow-up item KI-C `ad09077b`, group F1 |
-| 53 | Pipeline status clips stage outputs at about 200 characters with no way to read the full text | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F2 (budget, status and work-plan visibility) |
-| 54 | Space-note live refresh and task reconciliation | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 55 | Room leave, reconnect and federation notices | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 56 | Browser hidden selectors and CLI approval timeout | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 57 | Production pipeline effects and foreach recovery | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F3 (result delivery and stage resilience) |
-| 58 | Calendar web test uses the host locale | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
-| 59 | Vault conformance seed failure lacks diagnostics | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
-| 60 | MCP discovery contract text is stale | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
-| 61 | Gateway conformance can record an extra agent | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
-| 62 | Biome schema versions drift from the installed CLI | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
-| 63 | Gate subprocesses and containers need lane-wide isolation | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
-| 64 | Partial Node migration fixture fails at pg_dump | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
-| 65 | Native tool scopes, hooks and execution environments | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 66 | Companion, swarm, learning and background agent lifecycle | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 67 | Plugin host capabilities still refuse supported requests | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 68 | Channel adapter and addressed room-turn parity | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 69 | Notes tool and background embedding gaps | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 70 | Credential diagnostics and egress address-family semantics | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 71 | Load-sensitive gate checks still need recurrence evidence | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F8 (test infrastructure) |
+| 48 | A stage cannot set `dependsOn` when it splits an item, so the split does not hold the parent back | fixed in `2fa8be83`, `ad1a2b7a`; tests in `docs/handoffs/ad09077b.md` |
+| 49 | `resumeLanes` reports lanes as resumed but blocked lanes stay blocked | fixed in `bd731bd7`, `c177b10c`; tests in `docs/handoffs/ad09077b.md` |
+| 50 | A resumed item restarts at its saved stage, so a rewritten scope runs in the wrong stage and skips Testing and Code Review | fixed in `e1a6cfdd`; tests in `docs/handoffs/ad09077b.md` |
+| 51 | The QA escalation prompt is not visible in the mobile app | backend half fixed in `4cad87b3` (escalation pushed, listed and answered over the API); deferred: mobile client rendering is outside the Rust port (clients unchanged) |
+| 52 | An agent's question dialog is not shown in the mobile app | backend half fixed in `3269e44f`, `410c5cdb` (session question polled and answered with a numbered reply); deferred: mobile client rendering is outside the Rust port (clients unchanged) |
+| 53 | Pipeline status clips stage outputs at about 200 characters with no way to read the full text | fixed in `6efcb4cb`; tests in `docs/handoffs/ad09077b.md` |
+| 54 | Space-note live refresh and task reconciliation | fixed in `ec3416f4`, `a9328030`, `4674a728`; tests in `docs/handoffs/ad09077b.md` |
+| 55 | Room leave, reconnect and federation notices | fixed in `17d8b738`; tests in `docs/handoffs/ad09077b.md` |
+| 56 | Browser hidden selectors and CLI approval timeout | fixed in `f8a2f95f`; tests in `docs/handoffs/ad09077b.md` |
+| 57 | Production pipeline effects and foreach recovery | fixed in `238122d5`, `ce5d087a`; tests in `docs/handoffs/ad09077b.md` |
+| 58 | Calendar web test uses the host locale | fixed in `8d763059`; tests in `docs/handoffs/ad09077b.md` |
+| 59 | Vault conformance seed failure lacks diagnostics | fixed in `d655d507`, `accf1e96`; tests in `docs/handoffs/ad09077b.md` |
+| 60 | MCP discovery contract text is stale | fixed in `0d1d5908`; tests in `docs/handoffs/ad09077b.md` |
+| 61 | Gateway conformance can record an extra agent | fixed in `28d04e3c`, `accf1e96`; tests in `docs/handoffs/ad09077b.md` |
+| 62 | Biome schema versions drift from the installed CLI | fixed in `d655d507`; tests in `docs/handoffs/ad09077b.md` |
+| 63 | Gate subprocesses and containers need lane-wide isolation | fixed in `d655d507`, `9a542a04`; tests in `docs/handoffs/ad09077b.md` |
+| 64 | Partial Node migration fixture fails at pg_dump | fixed in `b282293c`; tests in `docs/handoffs/ad09077b.md` |
+| 65 | Native tool scopes, hooks and execution environments | fixed in `a4a335f7`, `078f3968`; tests in `docs/handoffs/ad09077b.md` |
+| 66 | Companion, swarm, learning and background agent lifecycle | fixed in `127a6327`, `62b2890f`, `555a54ff`, `db1c2185`, `ad1a2b7a`, `4674a728`; tests in `docs/handoffs/ad09077b.md` |
+| 67 | Plugin host capabilities still refuse supported requests | fixed in `1d20d25f` … `46931401`; tests in `docs/handoffs/ad09077b.md` |
+| 68 | Channel adapter and addressed room-turn parity | fixed in `70e1505f` … `3e4f53a6`, `6ffc955e`, `3d9fad51`, `b0d02378`, `94e706b2`, `a0734a64`, `d91781a9`, `00ba357b`, `bf8f59f8`; tests in `docs/handoffs/ad09077b.md` |
+| 69 | Notes tool and background embedding gaps | fixed in `b7faa28a`, `4a223391`; tests in `docs/handoffs/ad09077b.md` |
+| 70 | Credential diagnostics and egress address-family semantics | fixed in `077b5540`; tests in `docs/handoffs/ad09077b.md` |
+| 71 | Load-sensitive gate checks still need recurrence evidence | fixed in `f7f79d2c`: `rust/scripts/ki71-stress.sh` runs the five load-sensitive checks side by side 10 times; 10/10 iterations passed in run `20261219T235202Z-750877-23029`; tests in `docs/handoffs/ad09077b.md` |
 | 72 | Embedded Postgres bundle review and PGlite upgrade | deferred: import tests pass (`embedded.rs`), but the license review of the redistributed Postgres shared libraries is still open (docs/handoffs/9ad3da88.md) and needs an owner sign-off |
-| 73 | Local engine behavior deviations | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
+| 73 | Local engine behavior deviations | fixed in `8f5ca500`; tests in `docs/handoffs/ad09077b.md` |
 | 74 | OpenAI-compatible request transport and provider behavior | fixed in `b27f9fe3` |
 | 75 | Scan-folder ingestion can outlive an incomplete claim | fixed in `2648a3b2` |
-| 76 | Native scheduled module actions and eval workflow gaps | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 77 | Native room routing, companion settings and extension funding coverage | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
+| 76 | Native scheduled module actions and eval workflow gaps | fixed in `8dac6f7c`; tests in `docs/handoffs/ad09077b.md` |
+| 77 | Native room routing, companion settings and extension funding coverage | fixed in `575cd67f`; tests in `docs/handoffs/ad09077b.md` |
 | 78 | Document download response differs from the Node recording | fixed in `45e79a28` |
 | 79 | Native recordings and the Node reference differ on audit and runtime representation | fixed in `45e79a28` |
 | 80 | Channel unbind decodes `externalId` once; Node decodes twice | fixed in `b27f9fe3` |
-| 81 | The native cron tick skips several of Node's sweeps | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 82 | Production knowledge tools run without relevance filtering and file-index abstracts | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F7 (residual native-subsystem gaps from R1) |
-| 83 | The credential-boundary check refuses text that only mentions a vault or secret placeholder | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F6 (API and tool boundary fixes) |
-| 84 | A QA escalation offers no rework option, and "Abort" only pauses the run | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F1 (decisions, approvals and QA escalation) |
+| 81 | The native cron tick skips several of Node's sweeps | fixed in `196d3721`; tests in `docs/handoffs/ad09077b.md` |
+| 82 | Production knowledge tools run without relevance filtering and file-index abstracts | fixed in `4a223391`; tests in `docs/handoffs/ad09077b.md` |
+| 83 | The credential-boundary check refuses text that only mentions a vault or secret placeholder | fixed in `f15cf30a`; tests in `docs/handoffs/ad09077b.md` |
+| 84 | A QA escalation offers no rework option, and "Abort" only pauses the run | fixed in `6efcb4cb`; tests in `docs/handoffs/ad09077b.md` |
 | 85 | Model health reports the bootstrap provider that Node's stale cache hides | deferred: accepted deliberate conformance deviation (Node bug not reproduced, b5fb2e55 W1); nothing to change in Rust |
-| 86 | Writing a secret setting audits one vault read, Node audits two | deferred: accepted deliberate conformance deviation (Node bug not reproduced, b5fb2e55 W1); nothing to change in Rust |
+| 86 | Writing a secret setting audits one vault read, Node audits two | no longer a deviation: since `1c4a47da` (KI-C review) Rust reads the secret twice per `set`, as Node does; the `32`–`43` audit delta is gone |
 | 87 | A scheduled backup without `pg_dump` reports a different error text | deferred: accepted deliberate conformance deviation (b5fb2e55 W1); nothing to change in Rust |
 | 88 | The MCP capability path deviation now reaches every recording | deferred: accepted deliberate conformance deviation, wider scope of #79 D-R1-3 (b5fb2e55 W1); nothing to change in Rust |
 | 89 | The backend no longer runs natively on Windows | deferred: user decision of 18 Dec 2026, Windows is supported through WSL2 or Docker only (25b4ec7c); native Windows comes later |
-| 90 | A secret setting's `settings:changed` event carries no value | deferred: required Rust behaviour or its regression test is missing; follow-up item KI-C `ad09077b`, group F6 (API and tool boundary fixes) |
+| 90 | A secret setting's `settings:changed` event carries no value | fixed in `4288d6d0`; tests in `docs/handoffs/ad09077b.md` |
 | 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; belongs with group F1/F5 of KI-C `ad09077b` if that item takes it, otherwise the final summary lists it |
+| 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; host-side mitigation in place, the final summary lists it |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -901,6 +902,8 @@ Fix in Rust: a native decision call over the `decision` topic model wired into `
 Node starts `HealthChecker.startPeriodicChecks` in `gateway.start`, before `bootstrapDefaultModel` writes the `BOOTSTRAP_PROVIDER` row. The first periodic check caches `health:all` with no providers for its 30 second TTL, so the recorded response lists `providers: []` although the `custom-openai fake-model` row exists and answers. Rust writes the bootstrap model in `boot_workers::bootstrap_default_model` and reports the live provider list, so its response contains the `custom-openai` provider with `fake-model` healthy. Everything else in the response is identical.
 
 ## 86. Writing a secret setting audits one vault read, Node audits two
+
+**Update (KI-C `ad09077b`, 20 Dec 2026).** The KI-C code review asked for the Node count. Since `1c4a47da` Rust runs the reload twice per secret `set` and audits two reads, so this deviation no longer appears in the recordings. Test: `pipeline_pg::settings_secret_lifecycle_counts_access_and_keeps_empty_update_ciphertext`.
 
 **Status** Accepted deliberate conformance deviation (Node bug, not reproduced; b5fb2e55 W1, 18 Dec 2026). The known-issues gate has nothing to change in Rust.
 

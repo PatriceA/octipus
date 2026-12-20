@@ -62,6 +62,12 @@ impl Prompt {
         if let Some(options) = &self.options {
             v["options"] = json!(options);
         }
+        // Known issue #11 (accepted deviation, Node has no such field): a
+        // question always takes a typed answer as well as its options, and
+        // one without options takes only that, never just approve/decline.
+        if self.kind == "question" {
+            v["freeText"] = json!(true);
+        }
         if matches!(audience, Audience::Rest | Audience::Admin) {
             v["createdAt"] = json!(
                 self.created
@@ -69,6 +75,29 @@ impl Prompt {
             );
         }
         v
+    }
+
+    /// The option a bare numbered reply (`"1"`) picks on an open prompt with
+    /// options in `session`, for channels that cannot render buttons (#52).
+    /// Any kind: the agent's own `request_user_approval` asks as a `gate`.
+    pub(crate) fn numbered_answer(&self, session: &str, text: &str) -> Option<String> {
+        if self.session != session {
+            return None;
+        }
+        let n: usize = text.trim().trim_end_matches('.').parse().ok()?;
+        self.options.as_ref()?.get(n.checked_sub(1)?).cloned()
+    }
+
+    /// The options as plain numbered lines, the text fallback of a client
+    /// that renders no buttons (#52); a bare number reply answers it.
+    pub(crate) fn numbered_text(&self) -> Option<String> {
+        let options = self.options.as_ref().filter(|o| !o.is_empty())?;
+        let lines: Vec<String> = options
+            .iter()
+            .enumerate()
+            .map(|(n, o)| format!("{}. {o}", n + 1))
+            .collect();
+        Some(format!("{}\nReply with the number.", lines.join("\n")))
     }
 
     fn emit(&self, state: &AppState, kind: &str, body: Value) {
@@ -198,24 +227,32 @@ impl Manager {
                 "agent.approval_required",
                 prompt.public(Audience::Event),
             );
-            let notify = sqlx::query(
+            // `startApprovalPrompts`: posted in the session's chat too.
+            crate::routes::channels::approvals::announce(
+                Arc::clone(state),
+                prompt.user.clone(),
+                prompt.public(Audience::Event),
+            );
+            let notify: Result<String, sqlx::Error> = sqlx::query_scalar(
                 "INSERT INTO notifications (user_id, type, title, body, metadata)
                  VALUES ($1::uuid, 'approval_required', 'Approval Required',
                    CASE WHEN EXISTS (
                      SELECT 1 FROM sessions WHERE id = $4::uuid AND user_id = $1::uuid
                        AND NOT coalesce(context ? 'remoteRoom', false)
                        AND context->'contentStorageOff' IS DISTINCT FROM 'true'::jsonb
-                   ) THEN $2 || chr(10) || chr(10) || $5 ELSE $2 END, $3::jsonb)",
+                   ) THEN $2 || chr(10) || chr(10) || $5 ELSE $2 END, $3::jsonb)
+                 RETURNING body",
             )
             .bind(input.user)
             .bind(input.summary)
             .bind(json!({"requestId":prompt.id,"sessionId":input.session}).to_string())
             .bind(input.session)
             .bind(input.question)
-            .execute(db)
+            .fetch_one(db)
             .await;
-            if let Err(err) = notify {
-                tracing::warn!(%err, "Could not save an approval notification");
+            match notify {
+                Ok(body) => push(state, &prompt, body),
+                Err(err) => tracing::warn!(%err, "Could not save an approval notification"),
             }
         }
         let (detail, recorded) = tokio::select! {
@@ -456,6 +493,34 @@ pub(crate) async fn admin_visible(db: &PgPool, session: &str) -> Result<bool, Fa
     Ok(!hidden)
 }
 
+/// Paired phones get the approval as a push (#51), best effort and off the
+/// waiting path, as Node's `notify` does for `approval_*` notifications.
+fn push(state: &Arc<AppState>, prompt: &Prompt, body: String) {
+    let state = Arc::clone(state);
+    let (user, request, session) = (
+        prompt.user.clone(),
+        prompt.id.clone(),
+        prompt.session.clone(),
+    );
+    let body = match prompt.numbered_text() {
+        Some(list) => format!("{body}\n\n{list}"),
+        None => body,
+    };
+    tokio::spawn(async move {
+        let Some(native) = state.native.as_ref() else {
+            return;
+        };
+        let data = serde_json::Map::from_iter([
+            ("requestId".into(), Value::from(request)),
+            ("sessionId".into(), Value::from(session)),
+            ("kind".into(), Value::from("approval")),
+            ("type".into(), Value::from("approval_required")),
+        ]);
+        crate::routes::devices::send_to_user(native, &user, "Approval Required", &body, &data)
+            .await;
+    });
+}
+
 fn announce(state: &AppState, prompt: &Prompt, status: &str) {
     prompt.emit(
         state,
@@ -464,4 +529,69 @@ fn announce(state: &AppState, prompt: &Prompt, status: &str) {
             "requestId":prompt.id,"userId":prompt.user,"sessionId":prompt.session,"status":status
         }),
     );
+}
+
+#[cfg(test)]
+#[path = "approvals_pg_tests.rs"]
+mod pg_tests;
+
+#[cfg(test)]
+mod numbered_tests {
+    use super::*;
+
+    fn prompt(kind: &'static str) -> Prompt {
+        Prompt {
+            id: "a".into(),
+            user: "u".into(),
+            session: "s".into(),
+            summary: String::new(),
+            question: "Pick".into(),
+            options: Some(vec!["Left".into(), "Right".into()]),
+            kind,
+            created: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_numbered_reply_picks_the_option_issue52() {
+        let q = prompt("question");
+        assert_eq!(q.numbered_answer("s", " 1 ").as_deref(), Some("Left"));
+        assert_eq!(q.numbered_answer("s", "2.").as_deref(), Some("Right"));
+        assert_eq!(q.numbered_answer("s", "0"), None);
+        assert_eq!(q.numbered_answer("s", "3"), None);
+        assert_eq!(q.numbered_answer("s", "one"), None);
+        assert_eq!(q.numbered_answer("other", "1"), None);
+        assert_eq!(
+            prompt("gate").numbered_answer("s", "1").as_deref(),
+            Some("Left")
+        );
+        let mut bare = prompt("gate");
+        bare.options = None;
+        assert_eq!(bare.numbered_answer("s", "1"), None);
+    }
+
+    #[test]
+    fn questions_carry_a_free_text_field_issue11() {
+        let mut q = prompt("question");
+        for audience in [
+            Audience::Rest,
+            Audience::Snapshot,
+            Audience::Admin,
+            Audience::Event,
+        ] {
+            assert_eq!(q.public(audience)["freeText"], true);
+        }
+        q.options = None;
+        let v = q.public(Audience::Rest);
+        assert_eq!(
+            (v["freeText"].clone(), v.get("options")),
+            (json!(true), None)
+        );
+        assert!(
+            prompt("gate")
+                .public(Audience::Rest)
+                .get("freeText")
+                .is_none()
+        );
+    }
 }

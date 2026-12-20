@@ -264,3 +264,85 @@ pub(crate) async fn approved_flow_consent(db: &PgPool, caller: &Caller, id: &str
             .all(|k| c.get(k).is_some_and(Value::is_boolean))
     })
 }
+
+/// Known issue #5: whether a call reaches outside the workspace (a push,
+/// opening or commenting on an issue or PR, an external message). Shell
+/// commands count when they run such a CLI.
+#[must_use]
+pub fn outward_action(tool_id: &str, action: &str, args: Option<&Map<String, Value>>) -> bool {
+    static OUTWARD: std::sync::LazyLock<Option<regress::Regex>> = std::sync::LazyLock::new(|| {
+        regress::Regex::new(
+            r"\bgit\s+(?:-C\s+\S+\s+)?push\b|\bgh\s+(?:pr|issue|release|repo|gist)\s+(?:create|comment|merge|edit|close|reopen|review|delete|fork)\b|\bgh\s+api\b[^\n]*(?:-X|--method)\s*['\x22]?(?:POST|PATCH|PUT|DELETE)|\bglab\s+(?:mr|issue|release)\s+(?:create|note|merge|update|close)\b|\bcurl\b[^\n]*(?:-X|--request)\s*['\x22]?(?:POST|PATCH|PUT|DELETE)",
+        )
+        .ok()
+    });
+    match tool_id {
+        "git" => action == "push",
+        "github" => action != "read",
+        "messaging" | "mail" | "microsoft365" | "google-workspace" => action == "send",
+        "shell" => args
+            .and_then(|a| a.get("command"))
+            .and_then(Value::as_str)
+            .is_some_and(|c| OUTWARD.as_ref().is_none_or(|re| re.find(c).is_some())),
+        _ => false,
+    }
+}
+
+/// Known issue #5: while an item of the caller's pipeline has an unanswered
+/// question, an outward action for that item (or, when the call names no
+/// item, for any item of the run) is refused. The question may decide
+/// whether the action is wanted at all. The root agent, acting for the
+/// user, is not held. A lookup that fails refuses (fail closed).
+pub async fn open_question_refusal(
+    db: &PgPool,
+    caller: &Caller,
+    tool_id: &str,
+    action: &str,
+    args: Option<&Map<String, Value>>,
+) -> Option<String> {
+    if caller.root || !outward_action(tool_id, action, args) {
+        return None;
+    }
+    let pipeline = caller.metadata.get("pipelineId").and_then(Value::as_str);
+    let item = caller.metadata.get("itemId").and_then(Value::as_str);
+    let rows: Result<Vec<(String, String)>, sqlx::Error> = sqlx::query_as(
+        "SELECT id::text, COALESCE(metadata, '{}'::jsonb)::text FROM pipelines
+          WHERE user_id::text = $1 AND status IN ('running', 'awaiting_approval')
+            AND (($2::text IS NOT NULL AND id::text = $2) OR ($2::text IS NULL AND session_id::text = $3))",
+    )
+    .bind(&caller.user_id)
+    .bind(pipeline)
+    .bind(&caller.session_id)
+    .fetch_all(db)
+    .await;
+    let rows = match rows {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::warn!(%err, "Open-question lookup failed; refusing the outward action");
+            return Some(format!(
+                "{tool_id}.{action} reaches outside the workspace and the run's open questions could not be checked. Not executed."
+            ));
+        }
+    };
+    for (id, meta) in rows {
+        let meta: Value = serde_json::from_str(&meta).unwrap_or(Value::Null);
+        let mut open: Vec<&Value> = meta["openDecisions"]
+            .as_object()
+            .map(|m| m.values().collect())
+            .unwrap_or_default();
+        if meta["pendingDecision"].is_object() {
+            open.push(&meta["pendingDecision"]);
+        }
+        let blocking = open
+            .into_iter()
+            .find(|d| item.is_none_or(|i| d["itemId"] == i || d["blockedItemId"] == i));
+        if let Some(d) = blocking {
+            return Some(format!(
+                "plan item {} of pipeline {id} has an unanswered question (\"{}\"). Outward actions (push, PR, issue, external message) for it wait until the user answers. Not executed.",
+                d["itemId"].as_str().unwrap_or("?"),
+                d["question"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    None
+}

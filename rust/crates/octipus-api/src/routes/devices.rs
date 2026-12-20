@@ -624,7 +624,8 @@ struct Appwrite {
 #[derive(Clone)]
 struct PushConfig {
     appwrite: Option<Appwrite>,
-    fcm: bool,
+    /// The Firebase service account, when one is stored and usable.
+    fcm: Option<Value>,
 }
 
 /// The push config this process loaded, with the `notifications.*` settings
@@ -697,7 +698,7 @@ async fn load_push(native: &Native) -> PushConfig {
         "FCM service account unavailable; push disabled",
     )
     .await
-    .is_some_and(|sa| {
+    .filter(|sa| {
         let shaped = sa.get("client_email").is_some_and(Value::is_string)
             && sa.get("private_key").is_some_and(Value::is_string);
         if !shaped {
@@ -726,7 +727,7 @@ async fn push_config(native: &Native) -> PushConfig {
 }
 
 /// `appwriteTargetId`: the first 32 hex chars of the token's sha256.
-fn target_id(token: &str) -> String {
+pub(crate) fn target_id(token: &str) -> String {
     sha256_hex(token.as_bytes())[..32].to_owned()
 }
 
@@ -861,12 +862,146 @@ pub(crate) async fn put_push_token(
         Some(aw) => appwrite_register(aw, prev.as_deref(), &user.id, token, device_name).await,
         None => None,
     };
-    let configured = cfg.appwrite.is_some() || cfg.fcm;
+    let configured = cfg.appwrite.is_some() || cfg.fcm.is_some();
     let mut out = json!({ "registered": error.is_none(), "pushConfigured": configured });
     if let Some(e) = error {
         out["error"] = e.into();
     }
     Ok(Reply::ok(out))
+}
+
+/// `FcmPushService.sendToUser`: push `title`/`body`/`data` to every paired
+/// device of `user`, through Appwrite Messaging when configured, else FCM v1.
+/// Best effort like Node: failures are logged, never returned. Returns the
+/// number of accepted sends.
+pub(crate) async fn send_to_user(
+    native: &Native,
+    user: &str,
+    title: &str,
+    body: &str,
+    data: &Map<String, Value>,
+) -> usize {
+    let tokens: Vec<String> =
+        match sqlx::query_scalar("SELECT token FROM push_tokens WHERE user_id = $1::uuid")
+            .bind(user)
+            .fetch_all(&native.db)
+            .await
+        {
+            Ok(t) => t,
+            Err(err) => {
+                tracing::warn!(%err, "Push tokens unreadable");
+                return 0;
+            }
+        };
+    if tokens.is_empty() {
+        return 0;
+    }
+    let cfg = push_config(native).await;
+    if let Some(aw) = &cfg.appwrite {
+        let msg = json!({
+            "messageId": uuid::Uuid::new_v4().to_string(),
+            "title": title,
+            "body": body,
+            "data": data,
+            "targets": tokens.iter().map(|t| target_id(t)).collect::<Vec<_>>(),
+            "priority": "high",
+        });
+        match appwrite_call(
+            aw,
+            reqwest::Method::POST,
+            "/messaging/messages/push",
+            Some(msg),
+        )
+        .await
+        {
+            Ok(res) if res.status().is_success() => return tokens.len(),
+            Ok(res) => {
+                let detail = http_error("Appwrite push", res).await;
+                tracing::warn!(detail, "Appwrite push rejected");
+            }
+            Err(err) => tracing::warn!(%err, "Appwrite push failed"),
+        }
+        // ponytail: Appwrite delivers asynchronously, so dead tokens are not pruned here (as Node).
+        return 0;
+    }
+    match &cfg.fcm {
+        Some(sa) => fcm_send(native, sa, &tokens, title, body, data).await,
+        None => 0,
+    }
+}
+
+/// The FCM v1 half of [`send_to_user`]: one send per device token; tokens
+/// FCM reports as gone are deleted.
+async fn fcm_send(
+    native: &Native,
+    sa: &Value,
+    tokens: &[String],
+    title: &str,
+    body: &str,
+    data: &Map<String, Value>,
+) -> usize {
+    let http = reqwest::Client::new();
+    // ponytail: one token mint per send (Node caches it ~1 h); cache when push volume matters.
+    let access = match super::health_checker::mint_vertex_token(&http, sa).await {
+        Ok(t) => t,
+        Err(err) => {
+            tracing::error!(err, "FCM: could not mint an access token");
+            return 0;
+        }
+    };
+    let url = format!(
+        "https://fcm.googleapis.com/v1/projects/{}/messages:send",
+        sa["project_id"].as_str().unwrap_or_default()
+    );
+    let (mut accepted, mut dead) = (0, Vec::new());
+    for token in tokens {
+        let mut notification = json!({ "title": title });
+        if !body.is_empty() {
+            notification["body"] = body.into();
+        }
+        let message = json!({ "message": {
+            "token": token, "notification": notification, "data": data,
+            "android": { "priority": "high" },
+            "apns": { "payload": { "aps": { "sound": "default", "interruption-level": "time-sensitive" } } },
+        }});
+        let sent = http
+            .post(&url)
+            .bearer_auth(&access)
+            .json(&message)
+            .timeout(APPWRITE_TIMEOUT)
+            .send()
+            .await;
+        match sent {
+            Ok(res) if res.status().is_success() => accepted += 1,
+            Ok(res) => {
+                let status = res.status().as_u16();
+                let detail = res.text().await.unwrap_or_default();
+                let gone = serde_json::from_str::<Value>(&detail)
+                    .ok()
+                    .is_some_and(|v| {
+                        v["error"]["details"]
+                            .as_array()
+                            .is_some_and(|d| d.iter().any(|d| d["errorCode"] == "UNREGISTERED"))
+                    });
+                if status == 404 || gone {
+                    dead.push(token.clone());
+                } else {
+                    tracing::warn!(status, "FCM send rejected");
+                }
+            }
+            Err(err) => tracing::warn!(%err, "FCM send failed"),
+        }
+    }
+    if !dead.is_empty() {
+        let removed = sqlx::query("DELETE FROM push_tokens WHERE token = ANY($1)")
+            .bind(&dead)
+            .execute(&native.db)
+            .await;
+        if let Err(err) = removed {
+            tracing::warn!(%err, "Could not drop unregistered device tokens");
+        }
+    }
+    accepted
 }
 
 /// `DELETE /api/devices/push-token/{token}`: forget the caller's token

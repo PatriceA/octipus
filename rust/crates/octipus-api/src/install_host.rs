@@ -9,10 +9,8 @@
 //! synchronous, so the install keys they carry are read up front.
 //!
 //! Not ported here (each fails closed, never open):
-//! - spend budgets (`checkSpend`): a user with any personal budget row is
-//!   refused an image instead of being checked against it;
-//! - saved browser Logins (`getLoginAuthorized`) and the decision model
-//!   (`decide`): a Login use is refused, page-state questions go unanswered;
+//! - sponsored image budgets: spaces with an applicable budget need native
+//!   sponsor spend accounting;
 //! - the document processor (`extractText`): text files are read as they
 //!   are, any other format is refused.
 
@@ -42,6 +40,8 @@ use sqlx::PgPool;
 use crate::AppState;
 use crate::routes::voice::engines::LEVEL_LABELS;
 use crate::routes::voice::speech::is_private_endpoint;
+
+pub(crate) mod decision;
 
 /// `SYSTEM_USAGE_USER`: the `cost_log.user_id` of an unattributed call.
 const SYSTEM_USAGE_USER: &str = octipus_models::embed::SYSTEM_USAGE_USER;
@@ -351,28 +351,51 @@ impl LaneHost for InstallHost {
         self.runs_on_premises(row, None)
     }
     async fn check_spend(&self, ctx: &LaneContext) -> Result<(), LaneError> {
-        let (Some(user), Some(_)) = (ctx.user_id.as_deref(), ctx.funding.as_deref()) else {
+        let (Some(user), Some(funding)) = (ctx.user_id.as_deref(), ctx.funding.as_deref()) else {
             return Ok(());
         };
         if !crate::pipeline::workspace::is_uuid(user) {
             return Ok(());
         }
-        // ponytail: any personal budget refuses (fail closed); port
-        // `checkSpend`'s per-period sums with the spend-budget enforcement.
-        let budgeted = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM spend_budgets WHERE user_id = $1::uuid
-               AND scope_kind NOT IN ('space', 'space_member'))",
-        )
-        .bind(user)
-        .fetch_one(&self.db)
-        .await
-        .unwrap_or(true);
-        if budgeted {
-            return Err(LaneError::SpendExceeded(
-                "A spend budget applies to this account; image generation under a budget is not available on this backend yet.".into(),
-            ));
+        if funding == "sponsor" {
+            let Some(space) = ctx
+                .space_id
+                .as_deref()
+                .filter(|id| crate::pipeline::workspace::is_uuid(id))
+            else {
+                return Err(LaneError::SpendExceeded(
+                    "A sponsored invocation needs its space".into(),
+                ));
+            };
+            let budgeted = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM spend_budgets WHERE scope_ref = lower($1)
+                   AND scope_kind IN ('space', 'space_member'))",
+            )
+            .bind(space)
+            .fetch_one(&self.db)
+            .await
+            .unwrap_or(true);
+            return if budgeted {
+                Err(LaneError::SpendExceeded(
+                    "Image generation under a sponsored spend budget is unavailable".into(),
+                ))
+            } else {
+                Ok(())
+            };
         }
-        Ok(())
+        let refusal = crate::routes::plugin_host::check_spend_for_role(
+            &self.db,
+            user,
+            ctx.workspace_id.as_deref(),
+            ctx.session_id.as_deref(),
+            ctx.role.as_deref(),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(?error, "Could not check the image spend budget");
+            LaneError::SpendExceeded("Could not check the image spend budget".into())
+        })?;
+        refusal.map_or(Ok(()), |message| Err(LaneError::SpendExceeded(message)))
     }
     async fn resolve_key(
         &self,
@@ -626,27 +649,70 @@ impl BrowserHost for InstallHost {
     }
     async fn login(
         &self,
-        _ctx: &ToolContext,
+        ctx: &ToolContext,
         name: &str,
-        _origin: &str,
+        origin: &str,
     ) -> Result<Option<SavedLogin>, String> {
-        // ponytail: saved Logins stay Node's (vault Login writes are Node's
-        // too); port `getLoginAuthorized` with them.
-        Err(format!(
-            "The saved Login \"{name}\" cannot be used on this backend yet."
-        ))
+        // `getLoginAuthorized({...context, toolId: 'browser', agentId}, name, origin)`:
+        // never in a space, only a Login bound to exactly this origin.
+        if ctx.in_space {
+            return Ok(None);
+        }
+        let keys = self.keys.as_ref().ok_or("The vault is not available")?;
+        let value = crate::routes::vault::get_login_authorized(
+            &self.db,
+            keys,
+            &ctx.user_id,
+            ctx.workspace_id.as_deref(),
+            name,
+            origin,
+            "browser",
+            Some(&ctx.agent_id)
+                .filter(|a| !a.is_empty())
+                .map(String::as_str),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(value.and_then(|v| saved_login(&v, origin)))
     }
     async fn decision_model_bound(&self) -> bool {
-        false
+        self.decision_bound().await
     }
-    async fn decide_page_state(&self, _state: Value, _questions: Value) -> Option<Value> {
-        None
+    async fn decide_page_state(&self, state: Value, questions: Value) -> Option<Value> {
+        let questions = questions.as_object().cloned()?;
+        self.decide(decision::BROWSER, None, state, questions)
+            .await
+            .map(Value::Object)
     }
 }
+
+/// `parseLoginRecord`, kept only when bound to `origin`.
+fn saved_login(value: &str, origin: &str) -> Option<SavedLogin> {
+    let v: Value = serde_json::from_str(value).ok()?;
+    let field = |k: &str| v.get(k).and_then(Value::as_str);
+    (field("origin") == Some(origin)).then_some(())?;
+    Some(SavedLogin {
+        username: field("username")?.to_owned(),
+        password: field("password")?.to_owned(),
+    })
+}
+
+#[cfg(test)]
+#[path = "install_host_login_tests.rs"]
+mod login_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_login_is_kept_only_for_its_own_origin() {
+        let v = r#"{"version":1,"origin":"https://a.example","username":"u","password":"p"}"#;
+        let l = saved_login(v, "https://a.example").unwrap();
+        assert_eq!((l.username.as_str(), l.password.as_str()), ("u", "p"));
+        assert!(saved_login(v, "https://b.example").is_none());
+        assert!(saved_login("not json", "https://a.example").is_none());
+    }
 
     #[test]
     fn refusal_names_the_level_like_node() {

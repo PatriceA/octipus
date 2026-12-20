@@ -452,8 +452,7 @@ impl LocalEngine {
             let status = tokio::select! {
                 s = child.wait() => s.ok(),
                 _ = &mut kill_rx => {
-                    // ponytail: SIGKILL only (Node sends SIGTERM, then SIGKILL after 5 s); llama-server keeps no state.
-                    let _ = child.kill().await;
+                    terminate(&mut child, STOP_GRACE).await;
                     None
                 }
             };
@@ -584,4 +583,28 @@ fn random_key() -> String {
     let a = uuid::Uuid::new_v4().simple().to_string();
     let b = uuid::Uuid::new_v4().simple().to_string();
     format!("{a}{}", &b[..16])
+}
+
+/// `stopLocalEngine`'s grace: SIGTERM, then SIGKILL after 5 s.
+const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// Node's stop: SIGTERM, wait up to `grace` for the exit, then SIGKILL.
+/// The signal goes through `kill(1)` (no unsafe code in this crate); where
+/// it cannot be sent the engine is killed at once.
+pub(crate) async fn terminate(child: &mut tokio::process::Child, grace: Duration) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        let sent = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .is_ok_and(|s| s.success());
+        if sent && tokio::time::timeout(grace, child.wait()).await.is_ok() {
+            return;
+        }
+    }
+    let _ = child.kill().await;
 }

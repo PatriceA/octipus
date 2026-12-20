@@ -64,14 +64,17 @@ export async function startDatabase(base: string): Promise<Database> {
   const stop = () => { try { docker(['rm', '-f', '-v', id]); } catch (err) { process.stderr.write(`[db] could not remove ${name} (${id}): ${(err as Error).message}\n`); } };
   try {
     const port = docker(['port', id, '5432/tcp']).trim().split('\n')[0].split(':').pop();
-    const deadline = Date.now() + 60_000;
+    // Three minutes by default, as the Rust harness (`start_pg`): beside other lanes' gates a fresh container has
+    // taken over 60 s to answer. CONFORMANCE_PG_READY_MS overrides it (tests).
+    const readyMs = Number(process.env.CONFORMANCE_PG_READY_MS ?? 180_000);
+    const deadline = Date.now() + readyMs;
     // pg_isready flips true once during init (before the init script runs); require a real query as `octipus`.
     for (;;) {
       try {
         docker(['exec', '-e', 'PGPASSWORD=test', id, 'psql', '-h', '127.0.0.1', '-U', 'octipus', '-d', 'octipus_test', '-Atc', 'select 1']);
         break;
       } catch (err) {
-        if (Date.now() > deadline) throw new Error(`Postgres in ${name} not ready after 60s: ${(err as Error).message}`);
+        if (Date.now() > deadline) throw new Error(`Postgres in ${name} not ready after ${readyMs / 1000}s: ${(err as Error).message}`);
         await new Promise((r) => setTimeout(r, 500));
       }
     }
@@ -135,7 +138,27 @@ export function snapshot(db: Database, ctx: NormalizeContext, previous?: DbState
  * creates on request. Throws on the first failing statement.
  */
 export function seedSql(sql: string): void {
-  scenarioPsql(['-v', 'ON_ERROR_STOP=1', '-q', '-c', sql]);
+  try {
+    scenarioPsql(['-v', 'ON_ERROR_STOP=1', '-q', '-c', sql]);
+  } catch (err) {
+    // execFileSync's own message repeats the argv, i.e. the whole statement with its ciphertexts and secrets; keep
+    // psql's stderr (the ERROR/DETAIL/LINE that names the cause) and the statement's start, with every value masked.
+    const e = err as { status?: number | null; signal?: string | null; code?: string; stderr?: string };
+    const stderr = redactSql(String(e.stderr ?? '').trim()) || '(no stderr)';
+    const head = redactSql(sql.trim().split('\n')[0]).slice(0, 120);
+    throw new Error(`seed SQL failed (psql ${e.status ?? e.signal ?? e.code ?? 'error'}): ${head}\n${stderr}`);
+  }
+}
+
+/**
+ * `text` (SQL or psql's error output) with every value masked: quoted literals (also a literal psql's LINE echo cut
+ * off), key values in `Key (…)=(…)` and the row in `Failing row contains (…)`. Names, SQLSTATE text and positions stay.
+ */
+export function redactSql(text: string): string {
+  return text
+    .replace(/'(?:[^']|'')*(?:'|$)/gm, "'…'")
+    .replace(/(Key \([^)]*\))=\(.*\)/g, '$1=(…)')
+    .replace(/Failing row contains \(.*\)/g, 'Failing row contains (…)');
 }
 
 /** Whether a process with this pid exists (EPERM: it does, as another user's). */

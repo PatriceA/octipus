@@ -1153,10 +1153,9 @@ impl Bridge {
     ) -> Result<Value, crate::ToolError> {
         use crate::ToolError;
 
-        if crate::middleware::credential_template(&args) {
-            return Err(ToolError::NotExecuted(
-                crate::middleware::CREDENTIAL_REFUSAL.into(),
-            ));
+        let wrapped = serde_json::Map::from_iter([("arguments".to_owned(), args.clone())]);
+        if let Some(refusal) = crate::middleware::credential_refusal("mcp", tool, &wrapped) {
+            return Err(ToolError::NotExecuted(refusal));
         }
         let hidden = || {
             ToolError::NotExecuted(format!(

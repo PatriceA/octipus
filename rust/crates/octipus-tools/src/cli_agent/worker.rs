@@ -134,11 +134,6 @@ static BRIDGED_TOOL: LazyLock<regress::Regex> = LazyLock::new(|| {
     regress::Regex::new(r"^mcp__octipus(?:_run_[a-f0-9]+)?__|^octipus[_.]|^octipus_run_[a-f0-9]+\.")
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
-static INTERRUPTED: LazyLock<regress::Regex> = LazyLock::new(|| {
-    js_regex(
-        r"^(?:error:\s*)?(?:\[request interrupted by user\]|(?:(?:execution|request|turn|operation|run|task)\s+(?:was\s+)?)?(?:interrupted|aborted)(?: by user)?)[.!]?$",
-    )
-});
 static TURN_LIMIT: LazyLock<regress::Regex> = LazyLock::new(|| {
     regress::Regex::new("max-turns limit").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
@@ -1533,33 +1528,17 @@ impl RunHooks for Invocation {
             && sh.interrupt.is_some()
             && event.get("subtype").and_then(Value::as_str) == Some("error_during_execution")
         {
-            let result = event.get("result");
-            let errors = event.get("errors");
-            let diagnostics: Vec<&str> = std::iter::once(result)
-                .flatten()
-                .chain(errors.and_then(Value::as_array).into_iter().flatten())
-                .filter_map(Value::as_str)
-                .filter(|s| !octipus_models::js::trim(s).is_empty())
-                .collect();
-            let null_or = |v: Option<&Value>| v.is_none_or(Value::is_null);
-            let no_diagnostics = (null_or(result) || result == Some(&json!("")))
-                && (null_or(errors) || errors.and_then(Value::as_array).is_some_and(Vec::is_empty));
-            let expected = !diagnostics.is_empty()
-                && (null_or(result) || result.is_some_and(Value::is_string))
-                && (null_or(errors) || errors.and_then(Value::as_array).is_some_and(|a| a.iter().all(Value::is_string)))
-                && diagnostics.iter().all(|d| {
-                    let d = octipus_models::js::trim(d);
-                    matches(&INTERRUPTED, d) || d == "[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"
-                });
-            if no_diagnostics || expected {
-                if let Some(i) = sh.interrupt.as_mut() {
-                    i.cancellation_reported = true;
-                }
-                let mut replaced = event.clone();
-                replaced["subtype"] = json!("success");
-                replaced["is_error"] = json!(false);
-                out = Before::Replace(replaced);
+            // Known issue #31: the interrupt is ours and still outstanding, so
+            // this result is its cancellation whatever the vendor's diagnostic
+            // says (`stop_reason=null`, `tool_use`, none). An interrupt that is
+            // never acknowledged still fails through the ack timeout.
+            if let Some(i) = sh.interrupt.as_mut() {
+                i.cancellation_reported = true;
             }
+            let mut replaced = event.clone();
+            replaced["subtype"] = json!("success");
+            replaced["is_error"] = json!(false);
+            out = Before::Replace(replaced);
         }
         drop(sh);
         self.flush();

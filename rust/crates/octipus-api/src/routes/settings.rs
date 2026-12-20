@@ -433,13 +433,16 @@ impl Ctx<'_> {
             }
         }
         self.store(key, value, user_id).await?;
-        // `set` also calls its own process's hot-reload handlers directly, and
-        // a vault secret's handler reads the vault (access count, audit row).
-        // Node's subscriber does the same read again on the NOTIFY.
+        // `set` calls its process's hot-reload handlers directly, and a vault
+        // secret's handler reads the vault (access count, audit row). Node's
+        // own `settings:changed` subscriber then runs the same handlers again
+        // (`pubsub` delivers locally too): a second read, with no Node left
+        // to make it.
         if let Some(name) = def
             .filter(|d| d.is_secret)
             .and_then(|d| d.vault_name.as_deref())
         {
+            self.system_secret(name).await;
             self.system_secret(name).await;
         }
         Ok(Ok(()))
@@ -953,6 +956,10 @@ pub(crate) async fn set_system_secret(
         .map(|_| ())
         .ok_or_else(|| "A vault entry with this name already exists in this scope".into()))
 }
+
+#[cfg(test)]
+#[path = "settings_secret_pg.rs"]
+mod secret_pg_tests;
 
 #[cfg(test)]
 mod qa_tests {

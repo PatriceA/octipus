@@ -803,6 +803,12 @@ async fn post_and_queue(
     Ok(body)
 }
 
+tokio::task_local! {
+    /// `postRoomMessage`'s `bridged` input: set around [`post`] by the group
+    /// bridge for a member's message from the platform, never by a request.
+    pub(crate) static BRIDGED: Value;
+}
+
 /// `postRoomMessage` after the access read: stored, read position moved,
 /// fanned out. `(message id, view, addressed)`.
 // ponytail: the member's companion identity on an addressed post and
@@ -841,6 +847,9 @@ async fn store_post(
     }
     if let Some(answer) = answer {
         metadata.insert("inlineUiAction".into(), answer);
+    }
+    if let Ok(bridged) = BRIDGED.try_with(Value::clone) {
+        metadata.insert("bridged".into(), bridged);
     }
     metadata.insert("addressed".into(), json!(addressed));
     let mut c = sp.db.acquire().await?;
@@ -919,6 +928,12 @@ async fn fan_out(sp: &Sp<'_>, c: &mut PgConnection, room: &Room, author: &str, m
         payload["clientId"] = cid.clone();
     }
     publish_room_event(sp, &room.id, "room.message", payload);
+    // `startGroupBridgeRelay`: nothing reaches a chat while channels are off.
+    if crate::routes::tool_registry::modules_on(&sp.settings().modules_enabled).contains("channels")
+        && let Some(id) = message["id"].as_str()
+    {
+        super::channels::relay::relay_room_message(sp.db.clone(), room.id.clone(), id.to_owned());
+    }
     let notified = async {
         let members: Vec<(String, String, String, bool)> = sqlx::query_as(
             "SELECT u.id::text, u.kind, lower(u.username), coalesce(rr.muted, false)

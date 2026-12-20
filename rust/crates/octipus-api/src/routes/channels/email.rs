@@ -782,6 +782,7 @@ impl EmailChannel {
                         user: t.user_id,
                         text: t.content,
                         message_id: Some(t.record_id),
+                        attachments: Vec::new(),
                     };
                     tokio::spawn(inbound::route(Arc::clone(&state), channel, msg));
                 }

@@ -1,9 +1,9 @@
 //! Repository evidence (`host-collector.ts`, `setup-repositories.ts`): the
 //! caller's environments with the folders and connections both the admin and
 //! the environment's owner approved, a bounded repository/ref picker, and the
-//! background runs read back and cancelled by id. Starting a run refuses as
-//! Node does, then is not native: the evidence engine (fixed Git reads,
-//! paginated connection GETs, the evidence budget) is not ported yet.
+//! background runs read back and cancelled by id. A run is the evidence
+//! engine ([`engine`]): fixed Git reads, paginated connection GETs, the
+//! evidence budget.
 
 use std::collections::HashSet;
 use std::path::Path as FsPath;
@@ -19,12 +19,14 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::agent::{cancel_row, view_status};
-use super::authz::{Authorized, Host, Out, not_native, run};
+use super::authz::{Authorized, Host, Out, run};
 use super::mail::{Outcome, Refusal, denies, denies_with, invalid, limited, native, note_read};
 use super::{HostGrant, data_approval, note_host_read, validate as v};
 use crate::AppState;
 use crate::pipeline::{Failure, Native};
 use crate::routes::sessions::{configured_environments, environment_for};
+
+mod engine;
 
 const SETTING_ROOTS: &str = "collector_roots";
 const SETTING_CONNECTIONS: &str = "collector_connections";
@@ -108,6 +110,10 @@ struct Policy {
     roots: Vec<String>,
     connections: Vec<String>,
     level: u8,
+    /// The environment's `pathDirectories`, for Git's PATH.
+    dirs: Vec<String>,
+    /// `hasAccountAuthority`: Connection Git may then work in any folder.
+    account: bool,
 }
 
 /// `resolvePolicy(plugin, callerOf(grant, workspaceId, environmentId))`.
@@ -233,6 +239,8 @@ async fn resolve_policy(
         roots,
         connections,
         level,
+        dirs: env_dirs(environment),
+        account: s_of(environment, "authority") == Some("account"),
     }))
 }
 
@@ -645,6 +653,17 @@ async fn run_git(
     args: &[&str],
     ok: &[i32],
 ) -> Result<(i32, String), Refusal> {
+    run_git_within(dirs, cwd, args, ok, PICKER_TIMEOUT).await
+}
+
+/// [`run_git`] with its own deadline (`COLLECTOR_GIT_OP_TIMEOUT_MS` for a run).
+async fn run_git_within(
+    dirs: &[String],
+    cwd: &str,
+    args: &[&str],
+    ok: &[i32],
+    timeout: Duration,
+) -> Result<(i32, String), Refusal> {
     let fail =
         |why: &str| Refusal::new(502, "git_failed", format!("git {} failed: {why}", args[0]));
     let path = dirs
@@ -676,7 +695,7 @@ async fn run_git(
         ])
         .kill_on_drop(true)
         .output();
-    let out = match tokio::time::timeout(PICKER_TIMEOUT, child).await {
+    let out = match tokio::time::timeout(timeout, child).await {
         Err(_) => return Err(fail("cancelled or timed out")),
         Ok(Err(e)) => return Err(fail(&e.to_string())),
         Ok(Ok(out)) => out,
@@ -692,9 +711,10 @@ async fn run_git(
     Err(fail(&stderr.trim().chars().take(500).collect::<String>()))
 }
 
-/// `POST /collector/runs` (`startCollectorRun`): Node's first refusals, then
-/// not native (owner N1 67921d0e): the evidence engine is not ported.
-pub(crate) async fn collector_start(h: Host, _bytes: Bytes) -> Response {
+/// `POST /collector/runs` (`startCollectorRun`): the refusals, then a
+/// background run of the evidence engine ([`engine`]).
+pub(crate) async fn collector_start(h: Host, bytes: Bytes) -> Response {
+    let state = Arc::clone(&h.state);
     run(&h, "collector.start", Some("repos:collect"), false, |a| async move {
         let g = &a.grant;
         if g.effect != "write" && g.effect != "external" {
@@ -708,7 +728,10 @@ pub(crate) async fn collector_start(h: Host, _bytes: Bytes) -> Response {
         if a.principal.is_shared() {
             return Ok(space().out());
         }
-        Err(not_native("collector.start: the evidence engine (Git reads, paginated connection GETs)"))
+        Ok(match engine::start(&state, a, &bytes).await? {
+            Ok(v) => Out::ok(v),
+            Err(r) => r.out(),
+        })
     })
     .await
 }

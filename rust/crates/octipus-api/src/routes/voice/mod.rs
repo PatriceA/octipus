@@ -19,14 +19,14 @@ mod talk;
 pub use local::stop_workers as stop_speech_workers;
 #[cfg(test)]
 mod conversation_parity;
-mod media;
+pub(crate) mod media;
 mod media_call;
 #[cfg(test)]
 mod media_parity;
 mod profiles;
 pub(crate) mod reply;
 pub(crate) mod speech;
-mod speech_text;
+pub(crate) mod speech_text;
 pub(crate) mod telephony;
 
 use std::collections::HashMap;

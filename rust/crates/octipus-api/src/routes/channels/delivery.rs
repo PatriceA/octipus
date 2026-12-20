@@ -6,10 +6,12 @@
 //! longer owns is dropped, an unresolved one fails and tells the user, and
 //! the seventh failed attempt gives up and tells the user.
 //!
-//! Not ported (row f3d28736): delivery kinds (`registerDeliveryKind`'s
-//! `stillWanted` / `onSent`, used by approval prompts) and the Slack `D…`
-//! DM owner lookup; such targets resolve as Node resolves them without the
-//! adapter's knowledge.
+//! A row's kind may check before a retry that it is still wanted and act
+//! once it is sent (`registerDeliveryKind`'s `stillWanted` / `onSent`): the
+//! only kind with hooks is `approval` (`super::approvals`).
+//!
+//! Not ported (row f3d28736): the Slack `D…` DM owner lookup; such targets
+//! resolve as Node resolves them without the adapter's knowledge.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -135,6 +137,38 @@ pub(crate) async fn allowed(
     Ok(Err(blocked(&target, reason)))
 }
 
+/// The chat is one of `user`'s own verified private chats now: the chat
+/// itself is a verified identity, or for Teams a stored 1:1 conversation
+/// with one. An approved shared destination does not count.
+pub(crate) async fn owns_chat(
+    db: &PgPool,
+    user: &str,
+    kind: &str,
+    chat: &str,
+) -> Result<bool, sqlx::Error> {
+    let owned = |ext: String| {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM channel_identities WHERE user_id = $1::uuid AND channel_type = $2
+                 AND external_id = $3 AND verified_at IS NOT NULL)",
+        )
+        .bind(user)
+        .bind(kind)
+        .bind(ext)
+        .fetch_one(db)
+    };
+    if kind.is_empty() || chat.is_empty() {
+        return Ok(false);
+    }
+    if kind != "teams" {
+        return owned(chat.to_owned()).await;
+    }
+    teams::ensure_loaded(db).await;
+    match teams::personal_conversation_user(chat) {
+        Some(teams_user) => owned(teams_user).await,
+        None => Ok(false),
+    }
+}
+
 /// `deliver(scope, channelType, channelId, message)`.
 pub(crate) async fn deliver(
     db: &PgPool,
@@ -162,9 +196,7 @@ pub(crate) async fn deliver(
 
 /// `deliverDurably`: send now; a failed send to a registered outside
 /// channel is queued for retry. `Ok(Some(id))` names the queued row.
-// ponytail: no Rust caller queues yet (approval prompts and notification
-// fan-out land with row f3d28736); the consumer below drains every row.
-#[expect(dead_code)]
+#[allow(clippy::too_many_arguments)] // `deliverDurably`'s input, flattened
 pub(crate) async fn deliver_durably(
     db: &PgPool,
     user: &str,
@@ -173,6 +205,7 @@ pub(crate) async fn deliver_durably(
     msg: &Outbound,
     job_kind: &str,
     process_local: bool,
+    job_meta: &serde_json::Value,
 ) -> (Delivery, Option<String>) {
     let result = deliver(db, user, kind, id, msg).await;
     let Err((Reason::SendFailed, error)) = &result else {
@@ -181,11 +214,14 @@ pub(crate) async fn deliver_durably(
     if !EXTERNAL.contains(&kind) || registry::get(kind).is_none() {
         return (result, None);
     }
-    let meta = if process_local {
-        json!({ PROCESS_KEY: PROCESS_ID.as_str() })
+    let mut meta = if job_meta.is_object() {
+        job_meta.clone()
     } else {
         json!({})
     };
+    if process_local {
+        meta[PROCESS_KEY] = json!(PROCESS_ID.as_str());
+    }
     let row: Result<String, sqlx::Error> = sqlx::query_scalar(
         "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, thread_id, kind, meta,
            attempts, last_error, next_attempt_at)
@@ -228,6 +264,7 @@ struct Row {
     owner: Option<String>,
     attempts: i32,
     minutes: i64,
+    meta: serde_json::Value,
 }
 
 /// `FlushResult`.
@@ -353,12 +390,43 @@ async fn attempt(db: &PgPool, row: &Row) -> Result<Outcome, sqlx::Error> {
         .await?;
         return Ok(Outcome::Dropped);
     }
+    // ponytail: kinds are matched here; a registry when a second kind has hooks.
+    let approval = row.kind == "approval";
+    // KI #68: the prompt is recorded before it can be seen, so a reply
+    // typed while the send is in flight answers it. A failed record is an
+    // error here: `flush` requeues the row and nothing is sent.
+    if approval
+        && !super::approvals::claim_send(
+            db,
+            &row.user_id,
+            &row.channel_type,
+            &row.channel_id,
+            &row.meta,
+        )
+        .await?
+    {
+        finish(
+            db,
+            &row.id,
+            "dropped",
+            None,
+            Some("no longer wanted"),
+            false,
+        )
+        .await?;
+        return Ok(Outcome::Dropped);
+    }
     let msg = Outbound {
         content: row.content.clone(),
         thread_id: row.thread_id.clone(),
         reply_to: None,
+        attachments: Vec::new(),
     };
-    match deliver(db, &row.user_id, &row.channel_type, &row.channel_id, &msg).await {
+    let sent = deliver(db, &row.user_id, &row.channel_type, &row.channel_id, &msg).await;
+    if approval && sent.is_err() {
+        super::approvals::unsent(&row.user_id, &row.channel_type, &row.channel_id, &row.meta);
+    }
+    match sent {
         Ok(_) => {
             finish(db, &row.id, "sent", Some(row.attempts + 1), None, true).await?;
             Ok(Outcome::Sent)
@@ -396,6 +464,7 @@ type Claimed = (
     Option<String>,
     i32,
     i64,
+    String,
 );
 
 /// `flushDeliveries()`: one batch of due rows; `sweep` also drops settled
@@ -409,7 +478,8 @@ pub(crate) async fn flush(db: &PgPool, sweep: bool) -> Result<Flushed, sqlx::Err
                                OR created_at < now() - $3::bigint * interval '1 millisecond')
                         ORDER BY next_attempt_at LIMIT $4 FOR UPDATE SKIP LOCKED)
           RETURNING id::text, user_id::text, channel_type, channel_id, content, thread_id, kind,
-            meta ->> $1, attempts, (extract(epoch FROM now() - created_at) / 60)::bigint",
+            meta ->> $1, attempts, (extract(epoch FROM now() - created_at) / 60)::bigint,
+            coalesce(meta, '{}'::jsonb)::text",
     )
     .bind(PROCESS_KEY)
     .bind(PROCESS_ID.as_str())
@@ -430,6 +500,7 @@ pub(crate) async fn flush(db: &PgPool, sweep: bool) -> Result<Flushed, sqlx::Err
         owner,
         attempts,
         minutes,
+        meta,
     ) in rows
     {
         let row = Row {
@@ -443,6 +514,7 @@ pub(crate) async fn flush(db: &PgPool, sweep: bool) -> Result<Flushed, sqlx::Err
             owner,
             attempts,
             minutes,
+            meta: serde_json::from_str(&meta).unwrap_or_default(),
         };
         let _ = sqlx::query("UPDATE channel_deliveries SET updated_at = now() WHERE id = $1::uuid")
             .bind(&row.id)

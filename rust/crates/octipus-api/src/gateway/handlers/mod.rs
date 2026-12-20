@@ -38,7 +38,7 @@ use octipus_agent::service::{
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-mod commands;
+pub(crate) mod commands;
 pub(crate) mod compaction;
 pub(crate) mod side_question;
 
@@ -492,7 +492,7 @@ impl Dispatcher {
         }
         let running: Vec<_> = self
             .agents
-            .get_by_session(session)
+            .turn_agents(session)
             .into_iter()
             .filter(|a| a.context().user_id == ctx.user_id && a.status() == AgentStatus::Running)
             .collect();
@@ -937,6 +937,7 @@ pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> A
     let agents = AgentManager::new(MAX_AGENTS);
     let permissions = PermissionManager::new(db);
     bridge_permissions(&permissions, gw.hub(), Some(&agents));
+    crate::routes::channels::permission_prompts::listen(state, &permissions);
     let dispatcher = Dispatcher::new(state, agents, permissions, SessionTurns::default());
     let _ = dispatcher.gateway.set(Arc::downgrade(gw));
     if dispatcher.docs_enabled {

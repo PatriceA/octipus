@@ -4,6 +4,13 @@ import { json, stubAllDefaults } from './fixtures/api-stubs';
 import type { CalendarEvent, CalendarEventDetails, CalendarInfo, FreeBusyResponse } from '../../src/shared/calendar';
 import { findFreeSlots, nextDays } from '../../src/shared/calendar-free';
 
+/**
+ * The browser's locale, pinned: labels this file computes (weekday names, times) must be formatted in the locale
+ * the page renders them in, not in the host's (KI #58). E2E_LOCALE runs the suite under another one.
+ */
+const LOCALE = process.env.E2E_LOCALE ?? 'en-US';
+test.use({ locale: LOCALE });
+
 const pad = (n: number) => String(n).padStart(2, '0');
 const dayOf = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 const TODAY = dayOf(new Date());
@@ -540,7 +547,7 @@ test('editing reads the whole description and guest list, and sends only what ch
   await expect(series.getByText('To change the repeat, choose “All events”', { exact: false })).toBeVisible();
   await series.getByRole('radio', { name: 'All events' }).check();
   await expect(series.getByLabel('Repeat', { exact: true })).toHaveValue('weekly');
-  await series.getByRole('group', { name: 'Repeat on' }).getByRole('button', { name: new Date(2026, 10, 19).toLocaleDateString(undefined, { weekday: 'long' }) }).click();
+  await series.getByRole('group', { name: 'Repeat on' }).getByRole('button', { name: new Date(2026, 10, 19).toLocaleDateString(LOCALE, { weekday: 'long' }) }).click();
   await series.getByRole('button', { name: 'Save changes' }).click();
   await page.getByRole('button', { name: 'Notify 2 guests' }).click();
   await expect(page.getByRole('status')).toContainText('Event saved.');
@@ -565,7 +572,7 @@ test('a new repeating event with a reminder and guests: their busy time, a free 
   expect(api.freebusy[0]).toMatchObject({ provider: 'google', attendees: ['ada@x.dev', 'bob@x.dev'] });
   await panel.getByRole('button', { name: 'Find a time' }).click();
   const expected = findFreeSlots([...busy['ada@x.dev'], { start: at('13:00'), end: at('14:00') }], { days: nextDays(TODAY, 7), durationMin: 60, notBefore: Date.now() })[0];
-  await panel.getByRole('button', { name: new RegExp(new Date(expected.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '.')) }).first().click();
+  await panel.getByRole('button', { name: new RegExp(new Date(expected.start).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '.')) }).first().click();
   await expect(panel.getByText('Not counted: bob@x.dev', { exact: false })).toBeVisible();
 
   await form.getByLabel('Repeat', { exact: true }).selectOption('weekly');

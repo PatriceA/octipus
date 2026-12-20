@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock};
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{Method, StatusCode};
 use axum::routing::{MethodRouter, get, patch, post};
 use octipus_agent::pipeline_lanes::{check_dependencies, normalize_touches};
@@ -471,10 +471,32 @@ fn create_body(b: &Map<String, Value>) -> Out<CreateBody> {
 }
 
 /// `t.Optional(t.Object({ fromSeq: t.Optional(t.Number()) }))`.
-fn resume_body(v: &Value) -> Out<Option<f64>> {
+/// `POST /resume`: Node's `{ fromSeq? }`, plus the coordinator targets the
+/// root pipeline tools need (known issues #35, #49): `itemId` and
+/// `fromStage` rewind one item, `resumeLanes` picks blocked lanes up again.
+/// `fromSeq` does not combine with them.
+#[derive(Default)]
+struct ResumeBody {
+    from_seq: Option<f64>,
+    item: Option<String>,
+    from_stage: Option<String>,
+    lanes: Option<Vec<String>>,
+}
+
+fn resume_body(v: &Value) -> Out<ResumeBody> {
     let b = v.as_object().ok_or_else(invalid)?;
-    only(b, &["fromSeq"])?;
-    opt_number(b, "fromSeq")
+    only(b, &["fromSeq", "itemId", "fromStage", "resumeLanes"])?;
+    let body = ResumeBody {
+        from_seq: opt_number(b, "fromSeq")?,
+        item: opt_string(b, "itemId")?,
+        from_stage: opt_string(b, "fromStage")?,
+        lanes: opt_strings(b, "resumeLanes")?,
+    };
+    let targeted = body.item.is_some() || body.from_stage.is_some() || body.lanes.is_some();
+    if body.from_seq.is_some() && targeted {
+        return Err(invalid());
+    }
+    Ok(body)
 }
 
 /// `{ profile: t.Unknown(), confirmed: t.Literal(true) }`.
@@ -722,7 +744,7 @@ pub(crate) async fn create(
                     walk.effects().set_approval_timeout(id, timeout);
                     send_id(Ok(id.to_owned()));
                 };
-                match walk.create_and_run(&cfg, &specs, created).await {
+                match Box::pin(walk.create_and_run(&cfg, &specs, created)).await {
                     Ok(_) => tracing::info!(session_id = log_session, template = log_template, "API-started pipeline finished"),
                     Err(err) => {
                         tracing::error!(%err, session_id = log_session, template = log_template, "API-started pipeline failed");
@@ -837,18 +859,37 @@ pub(crate) async fn resume_stored(state: &AppState, id: &str) -> Result<String, 
 }
 
 /// `GET /api/pipelines/{id}`: the run, its graph, its plan and the cost line.
+///
+/// Known issue #10 (accepted deviation): Node answers a malformed or unknown
+/// id with 200 `{error}` and, before its own id check, leaked the failed SQL.
+/// Here a non-UUID id is 400 and a run the caller cannot see is 404; a
+/// database error stays the generic 500 (`Failure::Internal`).
 pub(crate) async fn get_one(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
+    let q: std::collections::HashMap<String, String> =
+        url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
+            .into_owned()
+            .collect();
     done(
         async {
             let w = who(&p)?;
+            if !is_uuid(&id) {
+                return refused(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid pipeline id: expected a full UUID",
+                );
+            }
             let sp = Sp::new(&state).await?;
             let Some(pipeline) = find(sp.db, &w, &id).await? else {
-                return error("Pipeline not found");
+                return refused(StatusCode::NOT_FOUND, "Pipeline not found");
             };
+            if let Some(target) = q.get("text") {
+                return full_text(sp.db, &id, target, &q).await;
+            }
             let nodes: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT {} FROM pipeline_nodes WHERE pipeline_id = $1::uuid ORDER BY ordinal",
                 node_json()
@@ -916,10 +957,63 @@ pub(crate) async fn get_one(
                 "edges": parse_all(&edges)?,
                 "plan": plan,
                 "budget": budget,
+                // Known issue #20: every item, uncapped, with progress totals.
+                "planView": octipus_agent::work_plan::load_plan_view(sp.db, &id).await?,
+                // Known issue #19: spend by token class and cost, with scope.
+                "usage": octipus_agent::pipeline_budget::budget_report(sp.db, &id).await?,
             })))
         }
         .await,
     )
+}
+
+/// Known issue #53: `GET /api/pipelines/{id}?text=<node id or key | item
+/// id>&offset=&limit=` returns one stage output or item result in full,
+/// paged by characters, where status views show it clipped.
+async fn full_text(
+    db: &PgPool,
+    pipeline: &str,
+    target: &str,
+    q: &std::collections::HashMap<String, String>,
+) -> Out<Reply> {
+    let text: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT output FROM pipeline_nodes WHERE pipeline_id = $1::uuid AND (id::text = $2 OR node_key = $2)
+         UNION ALL SELECT result FROM plan_items WHERE pipeline_id = $1::uuid AND id::text = $2 LIMIT 1",
+    )
+    .bind(pipeline)
+    .bind(target)
+    .fetch_optional(db)
+    .await?;
+    let Some(text) = text else {
+        return refused(
+            StatusCode::NOT_FOUND,
+            "No stage output or item result with that id",
+        );
+    };
+    let number = |k: &str, d: usize| match q.get(k) {
+        None => Ok(d),
+        Some(v) => v.parse::<usize>().map_err(|_| invalid()),
+    };
+    let page = text_page(
+        text.as_deref().unwrap_or_default(),
+        number("offset", 0)?,
+        number("limit", TEXT_PAGE)?.clamp(1, TEXT_PAGE),
+    );
+    Ok(Reply::ok(json!({ "id": target, "page": page })))
+}
+
+/// Characters per full-text page at most.
+const TEXT_PAGE: usize = 100_000;
+
+/// One page of `text`: `offset`/`limit` in characters, `nextOffset` null on
+/// the last page.
+fn text_page(text: &str, offset: usize, limit: usize) -> Value {
+    let total = text.chars().count();
+    let start = offset.min(total);
+    let page: String = text.chars().skip(start).take(limit).collect();
+    let end = start + page.chars().count();
+    json!({ "text": page, "offset": start, "total": total,
+        "nextOffset": (end < total).then_some(end) })
 }
 
 /// `POST /api/pipelines/{id}/approve/{stageId}`: a pointer to the chat
@@ -993,19 +1087,23 @@ pub(crate) async fn resume(
 ) -> Result<Reply, Failure> {
     done(
         async {
-            let from = if bytes.is_empty() {
-                None
+            let body = if bytes.is_empty() {
+                ResumeBody::default()
             } else {
                 let v = serde_json::from_slice(&bytes)
                     .map(js::normalize)
                     .map_err(|_| invalid())?;
                 resume_body(&v)?
             };
+            let from = body.from_seq;
             let w = who(&p)?;
             let db = db(&state)?;
             let Some(pipeline) = find(db, &w, &id).await? else {
                 return refused(StatusCode::NOT_FOUND, "Pipeline not found");
             };
+            if body.item.is_some() || body.from_stage.is_some() || body.lanes.is_some() {
+                return resume_targeted(&state, db, &pipeline, &id, body).await;
+            }
             if let Some(seq) = from {
                 let exists: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND seq::float8 = $2)",
@@ -1048,6 +1146,71 @@ pub(crate) async fn resume(
         }
         .await,
     )
+}
+
+/// The targeted resume (#35, #49): answered after the walker scheduled the
+/// work, with the refusal reasons of what it did not resume.
+async fn resume_targeted(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    pipeline: &Value,
+    id: &str,
+    body: ResumeBody,
+) -> Out<Reply> {
+    let manager = walker(state)?;
+    let sp = Sp::new(state).await?;
+    #[allow(clippy::cast_possible_truncation)] // a configured token count
+    let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
+    let cfg = resume_config(db, pipeline, budget).await?;
+    let specs = match template_steps(db, &cfg.user_id, &cfg.type_).await? {
+        Some(steps) => crate::agent_host::pipeline_effects::template_specs(db, &steps)
+            .await
+            .map_err(fail)?,
+        None => {
+            return refused(
+                StatusCode::CONFLICT,
+                format!("Pipeline template \"{}\" not found", cfg.type_),
+            );
+        }
+    };
+    if let Some(lanes) = &body.lanes {
+        let report = manager
+            .resume_lanes(&cfg, id, &specs, lanes)
+            .await
+            .map_err(fail)?;
+        let resumed: Vec<&str> = report
+            .iter()
+            .filter(|r| r.resumed)
+            .map(|r| r.item_id.as_str())
+            .collect();
+        let refused: Vec<Value> = report
+            .iter()
+            .filter(|r| !r.resumed)
+            .map(|r| json!({ "itemId": r.item_id, "reason": r.reason }))
+            .collect();
+        return Ok(Reply::ok(
+            json!({ "resumedLanes": resumed, "notResumed": refused }),
+        ));
+    }
+    let status = str_of(pipeline, "status");
+    if body.from_stage.is_some() && matches!(status, "running" | "awaiting_approval") {
+        return refused(StatusCode::CONFLICT, format!("Pipeline is {status}"));
+    }
+    match manager
+        .resume_target(
+            &cfg,
+            id,
+            &specs,
+            body.item.as_deref(),
+            body.from_stage.as_deref(),
+        )
+        .await
+    {
+        Ok(message) => Ok(Reply::ok(json!({
+            "resuming": true, "itemId": body.item, "fromStage": body.from_stage, "message": message,
+        }))),
+        Err(e) => refused(StatusCode::CONFLICT, e.to_string()),
+    }
 }
 
 /// `PUT /api/pipelines/{id}/permission-profile`: save the owner's approved
@@ -1277,13 +1440,8 @@ pub(crate) async fn add_items(
                 .filter_map(|i| i["ordinal"].as_i64())
                 .fold(-1, i64::max)
                 + 1;
-            let check = json!(
-                items
-                    .iter()
-                    .map(|(t, d, a)| json!([t, d, a]))
-                    .collect::<Vec<_>>()
-            );
-            assert_no_credential_templates([], Some(&check)).map_err(fail)?;
+            // Known issue #83: titles, details and acceptance criteria are
+            // prose that may quote the vault syntax; Node refused it here.
             if items.is_empty() {
                 return Ok(Reply::ok(json!({ "added": [] })));
             }
@@ -1421,13 +1579,9 @@ pub(crate) async fn update_item(
                 .acceptance
                 .as_ref()
                 .map(|a| normalize_acceptance(Some(a)).map_or(Value::Null, |list| json!(list)));
-            let check = json!([
-                &patch.title,
-                &patch.detail,
-                &acceptance,
-                &touches,
-                &patch.depends_on
-            ]);
+            // Title, detail and acceptance are prose that may quote the vault
+            // syntax (known issue #83); lane fields are handed on.
+            let check = json!([&touches, &patch.depends_on]);
             assert_no_credential_templates([], Some(&check)).map_err(fail)?;
             let mut tx = db.begin().await?;
             let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -1437,6 +1591,7 @@ pub(crate) async fn update_item(
                     ordinal = CASE WHEN $6 THEN $7::text::integer ELSE ordinal END,
                     status = CASE WHEN $8 THEN $9::plan_item_status ELSE status END,
                     parallel = CASE WHEN $10 THEN $11 ELSE parallel END,
+                    lane = CASE WHEN $10 AND $11 = 'auto' THEN lane - 'serial' ELSE lane END,
                     touches = CASE WHEN $12 THEN $13::jsonb ELSE touches END,
                     depends_on = CASE WHEN $14 THEN $15::jsonb ELSE depends_on END,
                     acceptance = CASE WHEN $16 THEN $17::jsonb ELSE acceptance END,
@@ -1565,6 +1720,87 @@ pub(crate) async fn delete_item(
     )
 }
 
+/// `scopeDecision` of `PATCH …/settings` (#39): `{itemId, keep, deferTo,
+/// decision}`; the item's acceptance becomes `keep`, the rest moves to
+/// `deferTo`.
+async fn set_scope_decision(state: &AppState, p: &Principal, id: &str, d: &Value) -> Out<Reply> {
+    let text = |k: &str| d.get(k).and_then(Value::as_str);
+    let keep: Option<Vec<String>> = d
+        .get("keep")
+        .and_then(|k| serde_json::from_value(k.clone()).ok());
+    let (Some(item), Some(defer_to), Some(decision), Some(keep)) =
+        (text("itemId"), text("deferTo"), text("decision"), keep)
+    else {
+        return Err(invalid());
+    };
+    let w = who(p)?;
+    let db = db(state)?;
+    if find(db, &w, id).await?.is_none() {
+        return error("Pipeline not found");
+    }
+    match octipus_agent::pipeline_scope::apply_scope_decision(
+        db, id, item, &keep, defer_to, decision,
+    )
+    .await
+    {
+        Ok(record) => Ok(Reply::ok(json!({ "scopeDecision": record }))),
+        Err(octipus_agent::pipeline_walk::PipelineError::Invalid(m)) => {
+            refused(StatusCode::BAD_REQUEST, m)
+        }
+        Err(e) => Err(fail(e)),
+    }
+}
+
+/// The run's repository checked for lanes: `Err` names what is missing.
+async fn usable_repository(db: &PgPool, id: &str) -> Out<Result<(), String>> {
+    use octipus_agent::pipeline_lanes as lanes;
+    let Some(repo) = lanes::run_repository(db, id).await? else {
+        return Ok(Err(format!(
+            "{}: none is set. Set the run's repoPath, or keep maxParallelItems at 1.",
+            lanes::NEEDS_REPOSITORY
+        )));
+    };
+    let checked = tokio::task::spawn_blocking(move || lanes::validate_repository(&repo))
+        .await
+        .map_err(|e| Failure::internal(e.to_string()))?;
+    Ok(checked.map(drop))
+}
+
+/// `repoPath` of `PATCH …/settings` (#32): validated, stored on the run as
+/// `metadata.repoPath`; not while a stage is running.
+async fn set_repository(state: &AppState, p: &Principal, id: &str, repo: &str) -> Out<Reply> {
+    let w = who(p)?;
+    let db = db(state)?;
+    let Some(pipeline) = find(db, &w, id).await? else {
+        return error("Pipeline not found");
+    };
+    if str_of(&pipeline, "status") == "running" {
+        return refused(
+            StatusCode::CONFLICT,
+            "Pause the pipeline before changing its repository",
+        );
+    }
+    let owned = repo.to_owned();
+    let checked = tokio::task::spawn_blocking(move || {
+        octipus_agent::pipeline_lanes::validate_repository(&owned)
+    })
+    .await
+    .map_err(|e| Failure::internal(e.to_string()))?;
+    let canonical = match checked {
+        Ok(path) => path.to_string_lossy().into_owned(),
+        Err(why) => return refused(StatusCode::BAD_REQUEST, why),
+    };
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{repoPath}', to_jsonb($2::text)),
+           updated_at = now() WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(&canonical)
+    .execute(db)
+    .await?;
+    Ok(Reply::ok(json!({ "repoPath": canonical })))
+}
+
 /// `PATCH /api/pipelines/{id}/settings`: the lane count, read by the walker
 /// every round.
 pub(crate) async fn settings(
@@ -1575,7 +1811,67 @@ pub(crate) async fn settings(
 ) -> Result<Reply, Failure> {
     done(
         async {
-            let b = object(&bytes, &["maxParallelItems"])?;
+            let b = object(
+                &bytes,
+                &["maxParallelItems", "tokenBudget", "runDecision", "repoPath", "scopeDecision"],
+            )?;
+            // Known issue #39: the owner's partial close of one item.
+            if let Some(d) = b.get("scopeDecision") {
+                if b.len() != 1 {
+                    return Err(invalid());
+                }
+                return set_scope_decision(&state, &p, &id, d).await;
+            }
+            // Known issue #32: the run's repository, set explicitly.
+            if let Some(repo) = b.get("repoPath") {
+                let Some(repo) = repo.as_str().filter(|_| b.len() == 1) else {
+                    return Err(invalid());
+                };
+                return set_repository(&state, &p, &id, repo).await;
+            }
+            // Known issue #17: a standing user decision for the whole run.
+            if let Some(d) = b.get("runDecision") {
+                let text = d.get("text").and_then(Value::as_str);
+                let scope = d.get("scope").and_then(Value::as_str);
+                if b.len() != 1 || text.is_none() || d.get("scope").is_some_and(|s| !s.is_string()) {
+                    return Err(invalid());
+                }
+                let w = who(&p)?;
+                let db = db(&state)?;
+                if find(db, &w, &id).await?.is_none() {
+                    return error("Pipeline not found");
+                }
+                let text = text.unwrap_or_default();
+                return match octipus_agent::pipeline_walk::record_run_decision(db, &id, text, scope, &w.id)
+                    .await
+                {
+                    Ok(decision) => Ok(Reply::ok(json!({ "runDecision": decision }))),
+                    Err(octipus_agent::pipeline_walk::PipelineError::Invalid(m)) => {
+                        refused(StatusCode::BAD_REQUEST, m)
+                    }
+                    Err(e) => Err(fail(e)),
+                };
+            }
+            // Known issue #6: the token pool changes live, in any status.
+            if let Some(budget) = opt_number(&b, "tokenBudget")? {
+                if b.contains_key("maxParallelItems") || budget.fract() != 0.0 || budget < 0.0 {
+                    return Err(invalid());
+                }
+                let w = who(&p)?;
+                let db = db(&state)?;
+                if find(db, &w, &id).await?.is_none() {
+                    return error("Pipeline not found");
+                }
+                #[allow(clippy::cast_possible_truncation)] // integral, checked above
+                let budget = budget as i64;
+                return match octipus_agent::pipeline_walk::set_token_budget(db, &id, budget).await {
+                    Ok(spent) => Ok(Reply::ok(json!({ "tokenBudget": budget, "spent": spent }))),
+                    Err(octipus_agent::pipeline_walk::PipelineError::Invalid(m)) => {
+                        refused(StatusCode::BAD_REQUEST, m)
+                    }
+                    Err(e) => Err(fail(e)),
+                };
+            }
             let max = opt_number(&b, "maxParallelItems")?
                 .filter(|n| n.fract() == 0.0 && (1.0..=32.0).contains(n))
                 .ok_or_else(invalid)?;
@@ -1586,6 +1882,13 @@ pub(crate) async fn settings(
             let Some(pipeline) = find(db, &w, &id).await? else {
                 return error("Pipeline not found");
             };
+            // #32: lanes need the run's repository; refuse the raise now
+            // instead of pausing the run at its next round.
+            if max > 1
+                && let Err(why) = usable_repository(db, &id).await?
+            {
+                return refused(StatusCode::BAD_REQUEST, why);
+            }
             sqlx::query(
                 "UPDATE pipelines SET max_parallel_items = $2, updated_at = now() WHERE id = $1::uuid",
             )
@@ -2366,6 +2669,27 @@ pub(crate) async fn import_template(
 
 #[cfg(test)]
 mod tests {
+    /// Known issue #53: a 20 kB stage output read page by page comes back
+    /// whole and unchanged.
+    #[test]
+    fn full_text_pages_return_a_20kb_output_unchanged_issue53() {
+        let text: String = (0..20_000)
+            .map(|i| if i % 97 == 0 { 'é' } else { 'x' })
+            .collect();
+        let (mut got, mut offset) = (String::new(), 0);
+        loop {
+            let page = text_page(&text, offset, 7_000);
+            assert_eq!(page["total"], 20_000);
+            got.push_str(page["text"].as_str().unwrap());
+            match page["nextOffset"].as_u64() {
+                Some(n) => offset = usize::try_from(n).unwrap(),
+                None => break,
+            }
+        }
+        assert_eq!(got, text);
+        assert_eq!(text_page(&text, 99_999, 10)["text"], "");
+    }
+
     use super::*;
 
     fn steps(v: Value) -> Vec<Map<String, Value>> {
@@ -2527,14 +2851,37 @@ mod tests {
                 .extend(patch.as_object().unwrap().clone());
             assert!(create_body(body.as_object().unwrap()).is_err(), "{body}");
         }
-        assert!(matches!(resume_body(&json!({})), Ok(None)));
-        assert!(matches!(resume_body(&json!({"fromSeq": 0})), Ok(Some(0.0))));
+        assert!(matches!(
+            resume_body(&json!({})),
+            Ok(ResumeBody { from_seq: None, .. })
+        ));
+        assert!(matches!(
+            resume_body(&json!({"fromSeq": 0})),
+            Ok(ResumeBody {
+                from_seq: Some(0.0),
+                ..
+            })
+        ));
+        // Known issue #35: the coordinator targets.
+        let targeted =
+            resume_body(&json!({"itemId": "b", "fromStage": "n4", "resumeLanes": ["c"]}))
+                .unwrap_or_else(|_| panic!("targets parse"));
+        assert_eq!(
+            (
+                targeted.item.as_deref(),
+                targeted.from_stage.as_deref(),
+                targeted.lanes
+            ),
+            (Some("b"), Some("n4"), Some(vec!["c".to_owned()]))
+        );
         for body in [
             Value::Null,
             json!([]),
             json!({"fromSeq": "1"}),
             json!({"fromSeq": null}),
             json!({"extra": 1}),
+            json!({"fromSeq": 1, "fromStage": "n4"}),
+            json!({"resumeLanes": "c"}),
         ] {
             assert!(resume_body(&body).is_err(), "{body}");
         }

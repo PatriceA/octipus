@@ -102,6 +102,64 @@ struct Selected {
     project_path: Option<String>,
 }
 
+/// Known issue #5: the pipeline and plan item each stage worker acts for,
+/// keyed by its agent id (Node's `metadata.pipelineId` / `itemId`). Every
+/// call of that agent carries them, so the open-question gate is scoped to
+/// the item.
+// ponytail: process-wide map instead of a `Turn` field, which would touch
+// every turn constructor; move into `Turn` when turns carry metadata.
+static STAGE_SCOPE: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<String, Map<String, Value>>>,
+> = std::sync::LazyLock::new(Mutex::default);
+
+/// Holds a stage worker's scope; dropping it forgets the scope.
+pub struct StageScope(String);
+
+impl Drop for StageScope {
+    fn drop(&mut self) {
+        STAGE_SCOPE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+/// Records that `agent_id` works on `item_id` of `pipeline_id`, in the
+/// item's lane worktree `lane` when it runs in one (`inheritedTreeMetadata`:
+/// `worktreePath` and `projectPath`, so its tools start in the lane).
+pub fn stage_scope(
+    agent_id: &str,
+    pipeline_id: &str,
+    item_id: Option<&str>,
+    lane: Option<&str>,
+) -> StageScope {
+    let mut meta = Map::new();
+    meta.insert("pipelineId".into(), Value::from(pipeline_id));
+    if let Some(item) = item_id {
+        meta.insert("itemId".into(), Value::from(item));
+    }
+    if let Some(lane) = lane.filter(|l| !l.is_empty()) {
+        let root = std::fs::canonicalize(lane)
+            .map_or_else(|_| lane.to_owned(), |p| p.to_string_lossy().into_owned());
+        meta.insert("worktreePath".into(), Value::from(root.clone()));
+        meta.insert("projectPath".into(), Value::from(root));
+    }
+    STAGE_SCOPE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(agent_id.to_owned(), meta);
+    StageScope(agent_id.to_owned())
+}
+
+fn stage_metadata(agent_id: &str) -> Map<String, Value> {
+    STAGE_SCOPE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(agent_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// The turn's groups and what a dispatch reads.
 struct Tools {
     state: std::sync::Weak<AppState>,
@@ -111,6 +169,9 @@ struct Tools {
     turn: Turn,
     segment: Option<String>,
     email: bool,
+    /// `context.space`: the turn runs in a shared space (a room turn), so
+    /// the approval route takes the space branch for its requester.
+    space: Option<octipus_tools::space_route::SpaceScope>,
 }
 
 /// One headless browser per process (Node's singleton), rebuilt when the
@@ -163,8 +224,26 @@ fn prefix(row: Option<&octipus_models::image_lane::ModelRow>, side: &str) -> Str
         .to_owned()
 }
 
+/// `filterRelevance`'s `decide(RELEVANCE_SITE, …)` for the turn's session.
+fn relevance(host: InstallHost, session: Option<String>) -> Arc<octipus_tools::RelevanceDecision> {
+    Arc::new(move |state: Value, questions: Value| {
+        let (host, session) = (host.clone(), session.clone());
+        Box::pin(async move {
+            let questions = questions.as_object().cloned()?;
+            host.decide(
+                crate::install_host::decision::RELEVANCE,
+                session.as_deref(),
+                state,
+                questions,
+            )
+            .await
+        })
+    })
+}
+
 /// The `knowledge` group with the install's embedder, indexer and repos.
 async fn knowledge(
+    state: &Arc<AppState>,
     db: PgPool,
     host: &InstallHost,
     turn: &Turn,
@@ -244,10 +323,15 @@ async fn knowledge(
                 .collect())
         })
     });
-    // ponytail: no relevance filter (`decide` is not native); a missing
-    // decision model leaves the hits unfiltered in Node too.
+    let relevance = relevance(
+        host.clone(),
+        Some(turn.session_id.clone()).filter(|s| !s.is_empty()),
+    );
+    let summarize =
+        crate::note_embed::summarizer(state, &turn.user_id, turn.workspace_id.as_deref()).await;
     Knowledge::new(db.clone(), docs, bound)
         .with_query_embedding(query)
+        .with_relevance(relevance)
         .with_indexer(FileIndexer {
             model: EmbeddingModel {
                 model_id: row.map_or_else(|| "unknown".to_owned(), |r| r.model_id),
@@ -255,7 +339,7 @@ async fn knowledge(
                 query_prefix,
             },
             embed: batch,
-            summarize: None,
+            summarize,
         })
         .with_repos(repos)
         .with_session_levels(Arc::new(SessionLevels::new(db, protection_on)))
@@ -314,9 +398,9 @@ async fn build_groups(
         Arc::new(search),
         Arc::new(imagegen),
         Arc::new(vision),
-        Arc::new(knowledge(db.clone(), &host, turn, &workspace, protection_on).await),
+        Arc::new(knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await),
         Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
-        Arc::new(crate::notes_tool::Notes::new(db.clone())),
+        Arc::new(crate::notes_tool::Notes::new(db.clone()).with_state(Arc::clone(state))),
         Arc::new(Profiles::new(db.clone())),
         Arc::new(Plan::new(db.clone())),
         Arc::new(Scheduling::new(db.clone())),
@@ -543,9 +627,12 @@ async fn hook_runtime(
     }
     let rt = state.plugins().await.map_err(|f| f.to_string())?;
     let known = rt.servers.servers();
+    // An enabled package whose entry is missing, or still the disabled one
+    // a sync in flight has not replaced, would let this call run unhooked.
+    // ponytail: a package that fails to load syncs on every dispatch.
     if names.iter().any(|n| {
         let id = octipus_plugins::registry::server_id(n);
-        !known.iter().any(|s| s.id == id)
+        !known.iter().any(|s| s.id == id && s.enabled && s.connected)
     }) {
         rt.servers
             .sync_with(&rt.svc)
@@ -765,6 +852,34 @@ async fn build_runtime(
         .map_err(|e| e.to_string())?,
         None => None,
     };
+    // `context.space` of a turn in a shared workspace (KI #65): membership,
+    // role and room door are read again by the approval route at every call.
+    let shared = match &turn.workspace_id {
+        Some(ws) => sqlx::query_scalar::<_, bool>(
+            "SELECT kind = 'shared' FROM workspaces WHERE id::text = $1",
+        )
+        .bind(ws)
+        .fetch_optional(&db)
+        .await
+        .map_err(|e| e.to_string())?
+        .unwrap_or(false),
+        None => false,
+    };
+    let space = turn
+        .workspace_id
+        .clone()
+        .filter(|_| shared)
+        .map(|workspace_id| octipus_tools::space_route::SpaceScope {
+            workspace_id,
+            hosts: matches!(
+                settings
+                    .service
+                    .get("federation.mode")
+                    .and_then(Value::as_str),
+                Some("host" | "both")
+            ),
+            audience_federated: false,
+        });
     Ok(Tools {
         state: Arc::downgrade(state),
         db,
@@ -773,6 +888,7 @@ async fn build_runtime(
         turn,
         segment,
         email,
+        space,
     })
 }
 
@@ -838,6 +954,52 @@ pub(crate) async fn artifact_value(
     runtime.call_raw(Some(group), handler, args).await
 }
 
+/// The bridge's name of a plugin package's tool: `mcp__<server>__<tool>`,
+/// sanitized, cut to 64 with a hash as `routedTools` cuts it.
+fn plugin_tool_name(t: &octipus_plugins::registry::PluginTool) -> String {
+    let sanitize = |part: &str| -> String {
+        part.encode_utf16()
+            .map(|unit| match u8::try_from(unit) {
+                Ok(b) if b.is_ascii_alphanumeric() || b == b'_' => char::from(b),
+                _ => '_',
+            })
+            .collect()
+    };
+    let mut name = format!("mcp__{}__{}", sanitize(&t.server_id), sanitize(&t.name));
+    if name.len() > 64 {
+        use sha2::Digest as _;
+        use std::fmt::Write as _;
+        let digest = sha2::Sha256::digest(format!("{}\u{0}{}", t.server_id, t.name));
+        let hash = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
+        name.truncate(55);
+        let _ = write!(name, "_{hash:08x}");
+    }
+    name
+}
+
+/// The tools of the running plugin packages, for an agent turn (Node lists
+/// them with the bridge's other MCP servers). A runtime that cannot start
+/// lists none.
+pub(crate) async fn plugin_specs(state: &Arc<AppState>) -> Vec<octipus_models::ToolSpec> {
+    let Ok(rt) = state.plugins().await else {
+        return Vec::new();
+    };
+    rt.servers
+        .tools()
+        .into_iter()
+        .map(|t| octipus_models::ToolSpec {
+            name: plugin_tool_name(&t),
+            description: format!("[MCP:{}] {}", t.server_id, t.description),
+            parameters: if t.input_schema.is_object() {
+                t.input_schema
+            } else {
+                json!({"type": "object", "properties": {}})
+            },
+            strict: false,
+        })
+        .collect()
+}
+
 /// The visible MCP descriptors for one turn, with the same server access
 /// check discovery and dispatch use. Credential-bound tools stay deferred.
 pub(crate) async fn mcp_specs(
@@ -878,6 +1040,37 @@ pub(crate) async fn mcp_specs(
 }
 
 impl Tools {
+    /// A plugin package's tool called by this turn's agent: the bridge's
+    /// `callTool` for a plugin server, with the host token a tool call of the
+    /// user's own agent gets (`hostCallKind` `agent`: trigger `user`, a session).
+    async fn plugin_call(&self, name: &str, args: &Map<String, Value>) -> Result<Value, String> {
+        let state = self.state.upgrade().ok_or("server is shutting down")?;
+        let rt = state.plugins().await.map_err(|f| f.to_string())?;
+        let tool = rt
+            .servers
+            .tools()
+            .into_iter()
+            .find(|t| plugin_tool_name(t) == name)
+            .ok_or_else(|| format!("Unknown direct MCP tool: {name}"))?;
+        let t = &self.turn;
+        let kind = if t.trigger == "user" && !t.session_id.is_empty() {
+            crate::routes::plugin_host::HostCallKind::Agent
+        } else {
+            crate::routes::plugin_host::HostCallKind::Unattended
+        };
+        crate::routes::plugin_pages::call_as(
+            &state,
+            &tool.package,
+            &tool.name,
+            args,
+            &t.user_id,
+            t.workspace_id.as_deref(),
+            Some(&t.session_id),
+            kind,
+        )
+        .await
+    }
+
     /// The agent running the call.
     fn agent_id(&self) -> String {
         match &self.turn.agent {
@@ -936,6 +1129,11 @@ impl Tools {
     /// `executionEnvironmentFor` refuses (removed, disabled or ambiguous
     /// environment), or the settings, session or vault cannot be read.
     async fn environment(&self, group: &str, agent_id: &str) -> Result<Option<Selected>, String> {
+        // `executionEnvironmentFor`: none for a space turn; the space's
+        // membership enforcement stays authoritative.
+        if self.space.is_some() {
+            return Ok(None);
+        }
         let state = self.state.upgrade().ok_or("server is shutting down")?;
         let t = &self.turn;
         let Some((profile, context)) = crate::routes::sessions::turn_environment(
@@ -1114,8 +1312,8 @@ impl Tools {
             // Node's `/api/tools` runs `BaseTool` alone: no flow guard.
             flow: None,
             environment: selected.as_ref().map(|s| s.policy.clone()),
-            environment_now: Some(self.environment_lookup()),
-            space: None,
+            environment_now: self.space.is_none().then(|| self.environment_lookup()),
+            space: self.space.clone(),
         };
         let ctx = self.context(agent_id, selected);
         with_hooks(state, &self.db, group.id(), name, args, |args| async move {
@@ -1127,6 +1325,13 @@ impl Tools {
     /// The handlers' `ToolContext` of one call.
     fn context(&self, agent_id: String, selected: Option<Selected>) -> ToolContext {
         let t = &self.turn;
+        let egress_role_chain = self
+            .state
+            .upgrade()
+            .and_then(|s| crate::agent_host::live_manager(&s))
+            .map(|m| m.ancestor_roles(&agent_id))
+            .unwrap_or_default();
+        let agent_id_for_lane = agent_id.clone();
         ToolContext {
             agent_id,
             user_id: t.user_id.clone(),
@@ -1139,8 +1344,8 @@ impl Tools {
             funding: t.funding.clone(),
             model_name: t.model_name.clone(),
             // The spawn chain's roles (`egressRoleChain`): a root or REST
-            // worker has no ancestors.
-            egress_role_chain: Vec::new(),
+            // worker has no ancestors; a spawned worker judges under all.
+            egress_role_chain,
             remote_trigger: t.trigger == "remote",
             // A personal turn has no federated audience.
             audience_federated: false,
@@ -1151,8 +1356,15 @@ impl Tools {
                 s.environment.backend == octipus_tools::environment::Backend::Host
                     && s.policy.host_services
             }),
-            project_path: selected.as_ref().and_then(|s| s.project_path.clone()),
+            // A lane stage's tools work in its worktree; the environment's
+            // folders still bound it (`WorkspaceFs::for_environment`).
+            project_path: stage_metadata(&agent_id_for_lane)
+                .get("projectPath")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| selected.as_ref().and_then(|s| s.project_path.clone())),
             environment: selected.map(|s| s.environment),
+            in_space: self.space.is_some(),
             ..ToolContext::default()
         }
     }
@@ -1167,6 +1379,9 @@ impl Tools {
             Value::Object(o) => o,
             _ => Map::new(),
         };
+        if group.is_none() && name.starts_with("mcp__plugin_") {
+            return self.plugin_call(name, &args).await;
+        }
         let t = &self.turn;
         let agent_id = self.agent_id();
         // `executionEnvironmentFor(context)`, resolved for this call: an
@@ -1182,13 +1397,12 @@ impl Tools {
             root: t.root,
             attended: self.email.then_some(false),
             trigger: t.trigger.clone(),
-            metadata: Map::new(),
+            metadata: stage_metadata(&agent_id),
             companion_maintenance: self.companion_maintenance().await,
             flow: Some(self.flow_mode().await),
             environment: selected.as_ref().map(|s| s.policy.clone()),
-            environment_now: Some(self.environment_lookup()),
-            // A native turn is personal: a space turn keeps the no-scope denial.
-            space: None,
+            environment_now: self.space.is_none().then(|| self.environment_lookup()),
+            space: self.space.clone(),
         };
         let ctx = self.context(agent_id, selected);
         if let Some(group) = group {
@@ -1221,6 +1435,52 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// KI #67: an agent turn reaches a plugin package's tool under the name
+    /// Node's bridge gives it, cut and hashed past 64 characters.
+    #[test]
+    fn plugin_tools_are_named_as_the_bridge_names_them_issue67() {
+        let tool = |server: &str, name: &str| octipus_plugins::registry::PluginTool {
+            server_id: server.into(),
+            package: server.trim_start_matches("plugin-").into(),
+            name: name.into(),
+            effect: "read".into(),
+            description: String::new(),
+            input_schema: Value::Null,
+        };
+        assert_eq!(
+            plugin_tool_name(&tool("plugin-host-demo", "list.items")),
+            "mcp__plugin_host_demo__list_items"
+        );
+        let long = plugin_tool_name(&tool(
+            "plugin-a-very-long-package-name-for-testing",
+            "and_a_long_tool_name_too",
+        ));
+        assert_eq!(long.len(), 64);
+        assert!(
+            long.starts_with("mcp__plugin_a_very_long_package_name_for_testing__and_a_"),
+            "{long}"
+        );
+    }
+
+    /// Known issue #5: a stage worker's calls carry its pipeline and item,
+    /// so the open-question gate holds that item only; the scope ends with
+    /// the stage.
+    #[test]
+    fn stage_workers_carry_their_item_issue5() {
+        assert!(stage_metadata("agent-issue5").is_empty());
+        {
+            let _scope = stage_scope("agent-issue5", "pipe-1", Some("item-1"), None);
+            let meta = stage_metadata("agent-issue5");
+            assert_eq!(meta["pipelineId"], "pipe-1");
+            assert_eq!(meta["itemId"], "item-1");
+            assert!(!meta.contains_key("projectPath"));
+            let _bare = stage_scope("agent-issue5-b", "pipe-1", None, None);
+            assert!(!stage_metadata("agent-issue5-b").contains_key("itemId"));
+        }
+        assert!(stage_metadata("agent-issue5").is_empty());
+        assert!(stage_metadata("agent-issue5-b").is_empty());
+    }
 
     /// `toolOffMessage` / `isToolOn`: `build_groups` drops the groups of a
     /// module that is off, so a turn or a direct call never reaches them.

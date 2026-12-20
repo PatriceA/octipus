@@ -20,11 +20,11 @@ use super::{approval_stamp, mint_host_token, now_ms, record_read_level};
 use crate::AppState;
 use crate::pipeline::Native;
 
-const MASTER: &str = "test-only-master-key-0123456789abcdef";
+pub(super) const MASTER: &str = "test-only-master-key-0123456789abcdef";
 const SECRET: &str = "s3cret-token-value";
 const HASH: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
-fn app(pool: PgPool, env: Env) -> Router {
+pub(super) fn app(pool: PgPool, env: Env) -> Router {
     let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(pool, env));
@@ -36,6 +36,37 @@ fn app(pool: PgPool, env: Env) -> Router {
 }
 
 /// A server that answers `/api/echo` with the Authorization it received.
+/// An OpenAI-compatible chat endpoint that records each request's
+/// messages and answers in the placeholders it was sent.
+async fn chat_server(seen: Arc<Mutex<Vec<String>>>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let seen = Arc::clone(&seen);
+            async move {
+                seen.lock().unwrap().push(body["messages"].to_string());
+                let content = "Reply to [PERSON_1] at [EMAIL_1]";
+                let usage = json!({"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8});
+                if body["stream"] == json!(true) {
+                    let chunk = json!({"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": body["model"],
+                        "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                        "usage": usage});
+                    let sse = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+                    axum::response::IntoResponse::into_response(([("content-type", "text/event-stream")], sse))
+                } else {
+                    axum::response::IntoResponse::into_response(axum::Json(json!({"id": "c1", "object": "chat.completion", "created": 0, "model": body["model"],
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                        "usage": usage})))
+                }
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    origin
+}
+
 async fn echo_server(seen: Arc<Mutex<Vec<String>>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -79,7 +110,7 @@ async fn call(
     (s, b)
 }
 
-async fn vault_row(pool: &PgPool, name: &str, plain: &str, metadata: &Value) {
+pub(super) async fn vault_row(pool: &PgPool, name: &str, plain: &str, metadata: &Value) {
     let keys = octipus_security::vault::VaultKeys::new(MASTER).unwrap();
     let row = VaultKeyRow {
         scope: "user",
@@ -114,6 +145,52 @@ async fn audit_of(pool: &PgPool, op: &str) -> Value {
     .await
     .unwrap();
     serde_json::from_str(&raw).unwrap()
+}
+
+#[tokio::test]
+async fn install_image_host_admits_unspent_budgets_and_pauses_exhausted_ones() {
+    use octipus_models::image_lane::{LaneContext, LaneError, LaneHost};
+
+    let (pg, pool) = start_pg_as("install-image-budget").await;
+    seed(&pool).await;
+    let state = AppState::new(None, None)
+        .unwrap()
+        .with_native(Native::new(pool.clone(), Env::new()));
+    let host = crate::install_host::InstallHost::load(&state)
+        .await
+        .unwrap();
+    let ctx = LaneContext {
+        user_id: Some(USER.into()),
+        workspace_id: Some(WS.into()),
+        funding: Some("own".into()),
+        ..LaneContext::default()
+    };
+    sqlx::query(
+        "INSERT INTO spend_budgets (user_id, scope_kind, period, limit_usd)
+                 VALUES ($1::uuid, 'user', 'day', 1)",
+    )
+    .bind(USER)
+    .execute(&pool)
+    .await
+    .unwrap();
+    host.check_spend(&ctx).await.unwrap();
+
+    sqlx::query("INSERT INTO cost_log (user_id, model_name, input_tokens, output_tokens, total_cost, request_type, funding)
+                 VALUES ($1::uuid, 'image', 0, 0, 1.25, 'image_generation', 'own')")
+        .bind(USER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = host.check_spend(&ctx).await.unwrap_err();
+    assert!(matches!(error, LaneError::SpendExceeded(message)
+        if message.starts_with("Spend budget exceeded for user (per day): $1.25/$1.00")));
+    let paused: bool = sqlx::query_scalar("SELECT paused_at IS NOT NULL FROM spend_budgets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(paused);
+    pool.close().await;
+    drop(pg);
 }
 
 #[tokio::test]
@@ -165,6 +242,27 @@ async fn web_connections_and_model_budget_against_postgres() {
            ('security.egressPolicy', '{\"default\":\"deny\"}', 'json', 'security'),
            ('modules.enabled', '[\"protection\"]', 'json', 'modules');",
     )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // KI #67 CLI lane: a fake `claude`: records its argv, cwd and stdin, answers in placeholders.
+    let fake = dir.join("fake-claude");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{d}/args'\npwd > '{d}/cwd'\ncat > '{d}/stdin'\nprintf '%s' '{{\"result\":\" Reply to [PERSON_1] \",\"usage\":{{\"input_tokens\":4,\"output_tokens\":2}}}}'\n",
+            d = dir.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('cliModels.claudeCode.binaryPath', $1, 'string', 'cliModels')",
+    )
+    .bind(fake.to_string_lossy().as_ref())
     .execute(&pool)
     .await
     .unwrap();
@@ -465,6 +563,136 @@ async fn web_connections_and_model_budget_against_postgres() {
         (&a["model"], &a["code"]),
         (&json!("remote"), &json!("protection_level"))
     );
+
+    // ── KI #67: level 2 on a remote lane leaves pseudonymized ──
+    // Node pseudonymizes it (C6c): the provider sees placeholders only, and
+    // the answer's placeholders are translated back.
+    sqlx::query("DELETE FROM kv_store WHERE key = $1")
+        .bind(format!("{}host-demo:{USER}", super::READ_LEVEL_PREFIX))
+        .execute(&pool)
+        .await
+        .unwrap();
+    record_read_level(&pool, "host-demo", USER, 2)
+        .await
+        .unwrap();
+    let reached = Arc::new(Mutex::new(Vec::new()));
+    sqlx::query(
+        "UPDATE model_config SET provider = 'custom-openai', endpoint = $1, metadata = $2::jsonb WHERE name = 'remote'",
+    )
+    .bind(format!("{}/v1", chat_server(Arc::clone(&reached)).await))
+    .bind(
+        json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+               "dataPolicy": {"hosting": "cloud"}})
+        .to_string(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // A fresh token: the earlier one carries the level 3 it read.
+    let h4 = headers(key.key(), &scopes, None);
+    let (s, b) = call(
+        &app,
+        &h4,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"prompt": "Summarise: Anna Schmidt wrote from anna@example.org."})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let sent = reached.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("[PERSON_1]") && sent.contains("[EMAIL_1]"),
+        "{sent}"
+    );
+    assert!(
+        !sent.contains("Anna") && !sent.contains("anna@example.org"),
+        "{sent}"
+    );
+    assert_eq!(
+        b["output"], "Reply to Anna Schmidt at anna@example.org",
+        "{b}"
+    );
+
+    // ── KI #67: a CLI lane without model:cli-tools approval is refused ──
+    sqlx::query("UPDATE model_config SET provider = 'cli' WHERE name = 'remote'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, b) = call(
+        &app,
+        &h4,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"prompt": "hi"})),
+    )
+    .await;
+    assert_eq!(
+        (s, b),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": super::model::CLI_MODEL_REFUSAL, "code": "cli_model"})
+        )
+    );
+
+    // ── KI #67: an approved CLI lane runs the CLI's one-shot completion ──
+    sqlx::query("UPDATE model_config SET model_id = 'cli/claude' WHERE name = 'remote'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut cli_grant = grant("host-demo", USER, &scopes);
+    cli_grant.workspace_id = Some(WS.into());
+    cli_grant.max_protection = 4;
+    cli_grant.model_cli_tools = true;
+    let (token, _) = mint_host_token(cli_grant, 30_000, now_ms()).unwrap();
+    let approved = vec![
+        (HOST_API_EGRESS_HEADER, "host-demo".into()),
+        (HOST_API_EGRESS_KEY_HEADER, key.key().to_owned()),
+        ("authorization", format!("Bearer {token}")),
+    ];
+    let (s, b) = call(
+        &app,
+        &approved,
+        "POST",
+        "/api/plugin-host/model/complete",
+        Some(json!({"system": "Be brief.", "prompt": "Summarise: Anna Schmidt wrote."})),
+    )
+    .await;
+    assert_eq!(
+        (s, &b),
+        (
+            StatusCode::OK,
+            &json!({"output": "Reply to Anna Schmidt", "model": "remote", "cliTools": true})
+        )
+    );
+    let stdin = std::fs::read_to_string(dir.join("stdin")).unwrap();
+    // The prompt goes on stdin, pseudonymized at level 2, never in argv.
+    assert!(
+        stdin.starts_with("[System] Be brief.\n\nSummarise: [PERSON_1]"),
+        "{stdin}"
+    );
+    let args = std::fs::read_to_string(dir.join("args")).unwrap();
+    assert!(
+        args.contains("--tools=\n") && !args.contains("Anna") && !args.contains("PERSON"),
+        "{args}"
+    );
+    let cwd = std::fs::read_to_string(dir.join("cwd")).unwrap();
+    assert!(
+        cwd.trim_end().ends_with("octipus-cli/completion-cwd"),
+        "{cwd}"
+    );
+    let a = audit_of(&pool, "model.complete").await;
+    assert_eq!(
+        (&a["model"], &a["cliTools"]),
+        (&json!("remote"), &json!(true))
+    );
+    let logged: (i32, i32, String) = sqlx::query_as(
+        "SELECT input_tokens, output_tokens, metadata->>'cliTools' FROM cost_log
+          WHERE request_type = 'plugin:host-demo' ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(logged, (4, 2, "true".into()));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

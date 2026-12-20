@@ -521,3 +521,83 @@ fn detached_gate_survives_caller() {
         "gate-out"
     );
 }
+
+const FIXTURES_ENV: &str = "OCTIPUS_CANCELLATION_FIXTURES";
+
+/// Runs only as the child of `killed_run_leaves_no_network_or_process_group`:
+/// a `PublicNet`-style network and a Node-style process group with its work
+/// directory, each with its reaper armed, held until the child is killed.
+#[test]
+#[ignore = "helper process of killed_run_leaves_no_network_or_process_group"]
+fn child_holds_fixtures() {
+    if std::env::var(FIXTURES_ENV).is_err() {
+        return;
+    }
+    let net = format!("octipus-rust-db-test-net-{}", std::process::id());
+    let net_reaper = Reaper::arm_network(&net);
+    let mut create = vec!["network", "create", "--label", "octipus-rust-test=1"];
+    let lane = std::env::var("OCTIPUS_LANE_ID").map(|l| format!("octipus.lane={l}"));
+    if let Ok(lane) = &lane {
+        create.extend(["--label", lane]);
+    }
+    create.push(&net);
+    docker(&create);
+    let work = tempfile::tempdir().unwrap().keep();
+    let mut peer = Command::new("sleep")
+        .arg("600")
+        .current_dir(&work)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let peer_reaper = Reaper::arm_process_group(peer.id(), &work);
+    println!("{MARK}{net} {} {}", peer.id(), work.display());
+    std::thread::sleep(Duration::from_mins(10));
+    let _ = peer.kill();
+    let _ = peer.wait();
+    drop((net_reaper, peer_reaper));
+}
+
+/// KI #63: a test killed while it holds a Node peer (own process group) and a
+/// `PublicNet` network leaves neither behind, nor the peer's work directory.
+#[test]
+fn killed_run_leaves_no_network_or_process_group() {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "child_holds_fixtures",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(FIXTURES_ENV, "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let mark = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| l.strip_prefix(MARK).map(str::to_owned));
+    let Some(mark) = mark else {
+        kill_group(&mut child);
+        panic!("fixtures child exited before announcing its fixtures");
+    };
+    let [net, pid, work] = mark.splitn(3, ' ').collect::<Vec<_>>()[..] else {
+        panic!("bad mark {mark}");
+    };
+    let alive = || Path::new(&format!("/proc/{pid}")).exists();
+    assert!(exists("network", net) && alive() && Path::new(work).exists());
+
+    kill_group(&mut child);
+    let deadline = Instant::now() + Duration::from_mins(4);
+    while exists("network", net) || alive() || Path::new(work).exists() {
+        assert!(
+            Instant::now() < deadline,
+            "4 min after the kill: network {net} {}, peer {pid} {}, work dir {}",
+            exists("network", net),
+            alive(),
+            Path::new(work).exists()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}

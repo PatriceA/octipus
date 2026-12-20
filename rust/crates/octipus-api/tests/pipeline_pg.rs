@@ -7846,9 +7846,11 @@ async fn vault_writes_logins_connections_and_telephony_are_native() {
     }
     let r = w.call("GET", "/api/settings/litellm.apiKey", &admin).await;
     assert_eq!(r.1["value"], json!("••••••••"));
+    // The write reads twice (hot reload, then its own `settings:changed`, as
+    // Node's 32-settings-native records), each masked read once.
     assert_eq!(
         w.scalar(&format!("SELECT access_count || ' ' || (SELECT count(*) FROM audit_log WHERE resource_id = '{id}' AND action = 'credential_accessed') FROM vault WHERE id = '{id}'")).await,
-        Some("5 5".to_owned())
+        Some("6 6".to_owned())
     );
     // An empty value keeps the ciphertext (`if (updates.value)`); the row is updated in place.
     let r = w
@@ -8579,7 +8581,7 @@ async fn assert_settings_secret_reads(w: &World, admin: &[(&str, &str)]) {
         if index == 0 {
             assert_eq!(body["value"], json!("••••••••"));
         }
-        assert_settings_secret_counts(w, i64::try_from(index + 2).unwrap(), 1, 0).await;
+        assert_settings_secret_counts(w, i64::try_from(index + 3).unwrap(), 1, 0).await;
     }
 }
 
@@ -8629,7 +8631,9 @@ async fn settings_secret_lifecycle_counts_access_and_keeps_empty_update_cipherte
             .as_deref(),
         Some("litellm_api_key")
     );
-    assert_settings_secret_counts(&w, 1, 1, 0).await;
+    // Node runs the hot-reload handler twice per `set` (direct call plus its
+    // own pubsub delivery): two vault reads per write, empty update and reset.
+    assert_settings_secret_counts(&w, 2, 1, 0).await;
 
     assert_settings_secret_reads(&w, &admin).await;
 
@@ -8655,7 +8659,7 @@ async fn settings_secret_lifecycle_counts_access_and_keeps_empty_update_cipherte
             .as_deref(),
         Some("1")
     );
-    assert_settings_secret_counts(&w, 5, 1, 1).await;
+    assert_settings_secret_counts(&w, 7, 1, 1).await;
 
     let (status, body, kind) = w
         .call_json(
@@ -8674,7 +8678,7 @@ async fn settings_secret_lifecycle_counts_access_and_keeps_empty_update_cipherte
         )
     );
     assert_eq!(vault_plain(&w, &keys, &id).await.0, "qa-settings-first");
-    assert_settings_secret_counts(&w, 6, 1, 1).await;
+    assert_settings_secret_counts(&w, 9, 1, 1).await;
     assert_eq!(
         w.scalar("SELECT value FROM settings WHERE key = 'litellm.apiKey'")
             .await

@@ -709,3 +709,137 @@ async fn pipeline_dispatch_uses_effective_args_and_records_authorization() {
         .unwrap();
     assert_eq!(states, ["completed"]);
 }
+
+fn tool(tool_id: &str, action: &str, name: &str) -> ApprovalCall {
+    ApprovalCall {
+        tool_id: tool_id.into(),
+        action: action.into(),
+        tool_name: Some(name.into()),
+        args: Some(Map::new()),
+        scoped_args: Map::new(),
+    }
+}
+
+/// Known issue #5: the implementation stage asked whether to open an
+/// upstream PR; until the user answers, a later stage of the same item
+/// (here Code Review) is refused `gh pr create`, the GitHub write tool, a
+/// push and an external message, with the question as the reason. Other
+/// items and read-only calls are not held, and the answer lifts the gate.
+#[tokio::test(flavor = "multi_thread")]
+async fn open_question_refuses_later_outward_actions_for_its_item_issue5() {
+    const ITEM: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const OTHER: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let (_pg, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    let question = json!({ "openDecisions": { ITEM: {
+        "itemId": ITEM, "blockedItemId": ITEM, "nodeKey": "build", "attemptId": "a1",
+        "question": "Does the user submit the patch upstream, or may an agent open the PR?" } } });
+    sqlx::query("UPDATE pipelines SET metadata = metadata || $2::jsonb WHERE id = $1::uuid")
+        .bind(P1)
+        .bind(question.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    let stage = |item: Option<&str>| {
+        let mut c = caller(U1, "review");
+        if let Some(i) = item {
+            c.metadata.insert("itemId".into(), json!(i));
+        }
+        c
+    };
+    let review = stage(Some(ITEM));
+    for call in [
+        shell("gh pr create --fill --base main"),
+        shell("cd repo && git push origin HEAD"),
+        tool("github", "write", "create_pull_request"),
+        tool("git", "push", "push"),
+        tool("messaging", "send", "send_message"),
+    ] {
+        let (r, s, reason) = route(&db, &review, &call, Level::Ask, None).await;
+        assert_eq!(
+            (r, s.as_deref()),
+            (Route::Deny, Some("open-question")),
+            "{}",
+            call.tool_id
+        );
+        assert!(reason.unwrap().contains("may an agent open the PR?"));
+    }
+    // Not outward: the profile's own command still runs for the item.
+    let (r, s, _) = route(&db, &review, &shell("npm test"), Level::Ask, None).await;
+    assert_eq!(
+        (r, s.as_deref()),
+        (Route::Execute, Some("pipeline-approval"))
+    );
+    let (_, s, _) = route(
+        &db,
+        &review,
+        &tool("github", "read", "list_pulls"),
+        Level::Allow,
+        None,
+    )
+    .await;
+    assert_ne!(s.as_deref(), Some("open-question"));
+    // Another item of the run is not held; a stage naming no item is.
+    let (_, s, _) = route(
+        &db,
+        &stage(Some(OTHER)),
+        &shell("gh pr create"),
+        Level::Ask,
+        None,
+    )
+    .await;
+    assert_ne!(s.as_deref(), Some("open-question"));
+    let (_, s, _) = route(&db, &stage(None), &shell("gh pr create"), Level::Ask, None).await;
+    assert_eq!(s.as_deref(), Some("open-question"));
+    // The root agent acts for the user.
+    let root = Caller {
+        root: true,
+        ..review.clone()
+    };
+    let (_, s, _) = route(&db, &root, &shell("gh pr create"), Level::Ask, None).await;
+    assert_ne!(s.as_deref(), Some("open-question"));
+    // Answered: the gate lifts.
+    sqlx::query("UPDATE pipelines SET metadata = metadata - 'openDecisions' WHERE id = $1::uuid")
+        .bind(P1)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, s, _) = route(&db, &review, &shell("gh pr create"), Level::Ask, None).await;
+    assert_ne!(s.as_deref(), Some("open-question"));
+}
+
+#[test]
+fn outward_actions_are_classified_issue5() {
+    let cmd = |c: &str| obj(&json!({ "command": c }));
+    for c in [
+        "git push",
+        "git -C repo push origin main",
+        "gh pr create --fill",
+        "gh issue comment 5 --body x",
+        "gh api repos/o/r/pulls -X POST -f title=x",
+        "glab mr create",
+        "curl -X POST https://hooks.example/x",
+    ] {
+        assert!(
+            run_grants::outward_action("shell", "execute", Some(&cmd(c))),
+            "{c}"
+        );
+    }
+    for c in [
+        "git status",
+        "gh pr list",
+        "gh api repos/o/r/pulls",
+        "curl https://x",
+        "cargo test",
+    ] {
+        assert!(
+            !run_grants::outward_action("shell", "execute", Some(&cmd(c))),
+            "{c}"
+        );
+    }
+    assert!(run_grants::outward_action("github", "manage", None));
+    assert!(!run_grants::outward_action("github", "read", None));
+    assert!(run_grants::outward_action("mail", "send", None));
+    assert!(!run_grants::outward_action("mail", "draft", None));
+    assert!(!run_grants::outward_action("git", "write", None));
+}

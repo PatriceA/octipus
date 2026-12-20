@@ -474,13 +474,26 @@ fn fixed(n: f64, digits: usize) -> String {
 
 /// Why unit mode cannot judge this test (Node's blockers, in Node's order),
 /// or `None`.
-fn blocker(test: &Value) -> Option<String> {
+fn blocker(test: &Value, integration: bool) -> Option<String> {
     let types: Vec<&str> = test["assertions"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|a| a["type"].as_str())
         .collect();
+    if integration {
+        // ponytail: memory and end-state fixtures (eval/memory-setup.ts,
+        // eval/state.ts) are seeded by Node's harness; port them when a
+        // native integration suite uses them.
+        let fixtures = test["memorySetup"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty())
+            || types.iter().any(|t| STATE.contains(t))
+            || test["stateSetup"].as_array().is_some_and(|s| !s.is_empty())
+            || test["cleanup"].as_array().is_some_and(|c| !c.is_empty())
+            || test["trigger"] == "companion_wake";
+        return fixtures.then(|| "Memory and end-state fixtures are not seeded by the native integration runner: run this test without them, or with the fixtures in place.".into());
+    }
     if test["memorySetup"]
         .as_array()
         .is_some_and(|m| !m.is_empty())
@@ -1098,6 +1111,7 @@ fn on_reply(kind: &str, a: &Value, ctx: &Value) -> Value {
 
 /// One assertion against the unit-mode context (`ctx`: `classification`,
 /// `latencyMs`, and, when the model was asked, `response` and `tokenCount`).
+#[allow(clippy::too_many_lines)] // one arm per assertion type, as Node
 async fn evaluate(a: &Value, ctx: &Value, grader: Option<Grader<'_>>) -> Value {
     let kind = a["type"].as_str().unwrap_or_default();
     let c = &ctx["classification"];
@@ -1180,6 +1194,74 @@ async fn evaluate(a: &Value, ctx: &Value, grader: Option<Grader<'_>>) -> Value {
                 total,
             )
         }
+        "routes_to_role" => {
+            let expected = js_string(a.get("value"));
+            let routed: Vec<String> = match ctx["routedRoles"].as_array() {
+                Some(r) => r.iter().map(|v| js_string(Some(v))).collect(),
+                None => ctx["routedRole"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+            };
+            let actual = if routed.is_empty() {
+                "unknown".to_owned()
+            } else {
+                routed.join(", ")
+            };
+            let passed = routed.contains(&expected);
+            let message = if passed {
+                format!("Routed to \"{actual}\"")
+            } else {
+                format!("Expected role \"{expected}\", got \"{actual}\"")
+            };
+            verdict(
+                kind,
+                passed,
+                expected.into(),
+                actual.into(),
+                if passed { 1.0 } else { 0.0 },
+                message,
+            )
+        }
+        "uses_tool" | "not_uses_tool" => {
+            let name = js_string(a.get("value"));
+            let shown = if kind == "uses_tool" {
+                name.clone()
+            } else {
+                format!("NOT {name}")
+            };
+            let Some(tools) = ctx["toolsUsed"].as_array() else {
+                return verdict(kind, false, shown.into(), "unobserved".into(), 0.0,
+                    "Tool usage was not reported for this turn (integration mode against a backend that reports toolsUsed)".into());
+            };
+            let tools: Vec<String> = tools.iter().map(|t| js_string(Some(t))).collect();
+            let used = tools
+                .iter()
+                .any(|t| *t == name || t.starts_with(&format!("{name}/")));
+            let passed = used == (kind == "uses_tool");
+            let message = match (kind, passed) {
+                ("uses_tool", true) => format!("Tool \"{name}\" was used"),
+                ("uses_tool", false) => format!(
+                    "Tool \"{name}\" was not used (tools used: {})",
+                    if tools.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        tools.join(", ")
+                    }
+                ),
+                (_, true) => format!("Tool \"{name}\" was correctly not used"),
+                (_, false) => format!("Tool \"{name}\" should not have been used"),
+            };
+            verdict(
+                kind,
+                passed,
+                shown.into(),
+                tools.into(),
+                if passed { 1.0 } else { 0.0 },
+                message,
+            )
+        }
         _ => json!({
             "type": kind, "passed": false, "expected": a.get("value").cloned().unwrap_or(Value::Null),
             "actual": "UNSUPPORTED", "score": 0,
@@ -1194,11 +1276,98 @@ pub(super) struct Models<'a> {
     pub llm: Option<&'a dyn Llm>,
     pub model: Option<&'a str>,
     pub grader: Option<&'a str>,
+    /// `--integration`: turns go to a running backend's `/api/chat`.
+    pub integration: Option<&'a Integration>,
+}
+
+/// The backend `--integration` drives (`runTestIntegration`).
+pub(super) struct Integration {
+    pub base_url: String,
+    pub token: String,
+    pub http: reqwest::Client,
+}
+
+/// `runTestIntegration`: one turn through `/api/chat`, its reply,
+/// classification, routed roles and tools. A failed call is the reply
+/// `[INTEGRATION_ERROR] …`, never a crash.
+async fn run_integration(i: &Integration, test: &Value, model: Option<&str>, input: &str) -> Value {
+    let start = Instant::now();
+    let c = &test["context"];
+    let mut body = json!({
+        "message": input,
+        "userId": c["userId"].as_str().filter(|s| !s.is_empty()).unwrap_or("eval-user"),
+        "channel": c["channel"].as_str().filter(|s| !s.is_empty()).unwrap_or("api"),
+        "routedRoles": true,
+        "toolsUsed": true,
+    });
+    if let Some(sid) = c["sessionId"].as_str() {
+        body["sessionId"] = sid.into();
+    }
+    if c["renders"].as_array().is_some_and(|r| !r.is_empty()) {
+        body["renders"] = c["renders"].clone();
+    }
+    if let Some(m) = model {
+        body["model"] = m.into();
+    }
+    let sent = async {
+        let res = i
+            .http
+            .post(format!("{}/api/chat", i.base_url.trim_end_matches('/')))
+            .bearer_auth(&i.token)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = res.status();
+        let raw = res.text().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            return Err(format!("API returned {}: {raw}", status.as_u16()));
+        }
+        serde_json::from_str::<Value>(&raw).map_err(|e| e.to_string())
+    }
+    .await;
+    match sent {
+        Ok(data) => {
+            let mut ctx = json!({
+                "latencyMs": elapsed(start),
+                "metadata": { "input": input, "mode": "integration", "agentId": data["agentId"] },
+            });
+            if let Some(cl) = data["classification"].as_object() {
+                let mut out = json!({ "type": cl.get("type"), "confidence": cl.get("confidence") });
+                for k in ["complexity", "topic"] {
+                    if let Some(v) = cl.get(k).filter(|v| !v.is_null()) {
+                        out[k] = v.clone();
+                    }
+                }
+                ctx["classification"] = out;
+            }
+            if let Some(r) = data["routedRoles"].as_array() {
+                ctx["routedRole"] = r.first().cloned().unwrap_or(Value::Null);
+                ctx["routedRoles"] = Value::Array(r.clone());
+            }
+            if data["toolsUsed"].is_array() {
+                ctx["toolsUsed"] = data["toolsUsed"].clone();
+            }
+            if let Some(r) = data["response"].as_str() {
+                ctx["response"] = r.into();
+            }
+            if let Some(t) = data["metadata"]["tokens"].as_f64().filter(|t| *t != 0.0) {
+                ctx["tokenCount"] = json!({ "input": 0, "output": num(t) });
+            }
+            ctx
+        }
+        Err(e) => json!({
+            "latencyMs": elapsed(start),
+            "response": format!("[INTEGRATION_ERROR] {e}"),
+            "metadata": { "input": input, "mode": "integration", "error": e },
+        }),
+    }
 }
 
 #[cfg(test)]
 impl Models<'_> {
     pub(super) const NONE: Models<'static> = Models {
+        integration: None,
         llm: None,
         model: None,
         grader: None,
@@ -1260,10 +1429,14 @@ fn elapsed(start: Instant) -> u64 {
 
 /// `runTest` in unit mode.
 pub(super) async fn run_test(test: &Value, suite: &str, attempt: u32, m: Models<'_>) -> Value {
-    if let Some(reason) = blocker(test) {
+    if let Some(reason) = blocker(test, m.integration.is_some()) {
         return error_result(test, suite, &reason, attempt);
     }
     let input = test["input"].as_str().unwrap_or_default();
+    if let Some(i) = m.integration {
+        let ctx = run_integration(i, test, m.model, input).await;
+        return finish(test, suite, attempt, m, input, ctx).await;
+    }
     let start = Instant::now();
     let c = classify_message(input);
     let mut classification = json!({ "type": c.kind, "confidence": num(c.confidence) });
@@ -1283,6 +1456,18 @@ pub(super) async fn run_test(test: &Value, suite: &str, attempt: u32, m: Models<
         ask_model(llm, model, input, &mut ctx, start).await;
     }
     ctx["metadata"] = json!({ "input": input, "mode": "unit" });
+    finish(test, suite, attempt, m, input, ctx).await
+}
+
+/// The assertions of one attempt over its context.
+async fn finish(
+    test: &Value,
+    suite: &str,
+    attempt: u32,
+    m: Models<'_>,
+    input: &str,
+    ctx: Value,
+) -> Value {
     let grader = m
         .llm
         .zip(m.grader)
@@ -1337,6 +1522,14 @@ pub(super) async fn run_test(test: &Value, suite: &str, attempt: u32, m: Models<
         out["tokenCount"] = t.clone();
     }
     out
+}
+
+/// Does any test of `suite` (after the tag filter) have an LLM-graded
+/// assertion? (`--integration` asks the backend for replies.)
+pub(super) fn needs_grader(suite: &Value, tags: &[String]) -> bool {
+    selected(suite, tags)
+        .iter()
+        .any(|t| types_of(t).any(|k| GRADED.contains(&k)))
 }
 
 /// Does any test of `suite` (after the tag filter) need a model reply?
@@ -1395,6 +1588,7 @@ pub(super) async fn run_suite(
         })
     });
     let m = Models {
+        integration: opts.integration,
         llm: opts.llm,
         model: model.as_deref(),
         grader: grader.as_deref(),

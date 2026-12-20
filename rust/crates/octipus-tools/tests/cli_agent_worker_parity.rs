@@ -1586,3 +1586,54 @@ async fn permission_round_trip_benchmark() {
         samples[9], samples[18], samples[19]
     );
 }
+
+/// Known issue #31: an interrupted Claude turn is classified by the worker's
+/// own interrupt state, not by the vendor's diagnostic text. A cancellation
+/// result with `stop_reason=null` (not on Node's list) or `tool_use`, and no
+/// content, delivers the queued steering and finishes the turn without an
+/// error.
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_turn_with_any_stop_reason_delivers_steering_issue31() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    let base = scenarios()
+        .into_iter()
+        .find(|s| s["name"] == "claude-steering")
+        .unwrap();
+    for reason in ["null", "tool_use"] {
+        let mut s = base.clone();
+        s["name"] = json!(format!("claude-steering-stop-{reason}"));
+        let diagnostic =
+            format!("[ede_diagnostic] result_type=user last_content_type=n/a stop_reason={reason}");
+        let mut lines = s["spawns"][0].as_array().unwrap().clone();
+        let at = lines
+            .iter()
+            .position(|l| {
+                l.as_str()
+                    .is_some_and(|l| l.contains("error_during_execution"))
+            })
+            .unwrap();
+        lines[at] = json!(
+            json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+                "errors": [diagnostic] })
+            .to_string()
+        );
+        s["spawns"][0] = Value::Array(lines);
+        prepare(&root, &s);
+        let trace = rust_trace(&root, &s).await;
+        assert!(
+            trace["turns"][0].get("error").is_none(),
+            "{reason}: {}",
+            trace["turns"][0]
+        );
+        assert_eq!(trace["turns"][0]["result"], "Fixed and README updated.");
+        assert_eq!(trace["state"]["steeringQueue"], json!([]), "{reason}");
+        let delivered = trace["state"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "user" && m["content"] == "Also update the README.")
+            .count();
+        assert_eq!(delivered, 1, "{reason}");
+    }
+}

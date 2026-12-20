@@ -30,6 +30,10 @@ impl Pg {
 
     /// `pg_dump` exactly as `contract/scripts/db.ts` runs and filters it.
     fn dump(&self) -> String {
+        self.dump_of(DB)
+    }
+
+    fn dump_of(&self, db: &str) -> String {
         let dump = docker(&[
             "exec",
             &self.name,
@@ -37,7 +41,7 @@ impl Pg {
             "-U",
             "postgres",
             "-d",
-            DB,
+            db,
             "--schema-only",
             "--no-owner",
             "--no-privileges",
@@ -55,6 +59,38 @@ impl Pg {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// A real backup of the whole database (schema and data, custom format)
+    /// restored into a new database `db` of the same server; the source is
+    /// only read. Returns the restored database's URL.
+    fn dump_and_restore(&self, db: &str) -> String {
+        let file = format!("/tmp/{db}.dump");
+        docker(&[
+            "exec", &self.name, "pg_dump", "-U", "postgres", "-d", DB, "-Fc", "-f", &file,
+        ]);
+        docker(&[
+            "exec",
+            &self.name,
+            "createdb",
+            "-U",
+            "postgres",
+            "-T",
+            "template0",
+            db,
+        ]);
+        docker(&[
+            "exec",
+            &self.name,
+            "pg_restore",
+            "-U",
+            "postgres",
+            "-d",
+            db,
+            "--exit-on-error",
+            &file,
+        ]);
+        self.url.replace(&format!("/{DB}"), &format!("/{db}"))
     }
 
     fn node_migrate_command(&self, cwd: &Path) -> Command {
@@ -406,6 +442,43 @@ async fn rust_completes_a_database_partially_migrated_by_node() {
 
     let mut conn = pg.conn().await;
     assert_eq!(journal_rows(&mut conn).await.len(), NODE_APPLIES);
+    sqlx::query(
+        "INSERT INTO settings (key, value, category) VALUES ('ki64.fixture', 'restore me', 'qa')",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    let node_journal = journal_rows(&mut conn).await;
+
+    // KI #64: the upgrade also holds for a backup of that database. A real
+    // dump with data, restored into a copy, which Rust completes; the source
+    // copy is left exactly as Node migrated it.
+    let restored_url = pg.dump_and_restore("restored");
+    let mut restored = PgConnection::connect(&restored_url).await.unwrap();
+    assert_eq!(journal_rows(&mut restored).await, node_journal);
+    let report = migrate(&mut restored, &migrations).await.unwrap();
+    assert_eq!(report.previous, Some(migrations[NODE_APPLIES - 1].when));
+    assert_eq!(report.applied.len(), migrations.len() - NODE_APPLIES);
+    assert_eq!(
+        without_ids(journal_rows(&mut restored).await),
+        expected_rows(&migrations)
+    );
+    let value: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'ki64.fixture'")
+        .fetch_one(&mut restored)
+        .await
+        .unwrap();
+    assert_eq!(value, "restore me");
+    assert!(
+        pg.dump_of("restored") == contract_dump(),
+        "restored copy's schema differs from contract/db-schema.sql"
+    );
+    restored.close().await.unwrap();
+    assert_eq!(
+        journal_rows(&mut conn).await,
+        node_journal,
+        "source copy changed"
+    );
+
     let report = migrate(&mut conn, &migrations).await.unwrap();
     assert_eq!(report.previous, Some(migrations[NODE_APPLIES - 1].when));
     let rest: Vec<_> = migrations[NODE_APPLIES..]

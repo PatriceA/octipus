@@ -53,6 +53,8 @@ pub(crate) struct GroupInbound {
     pub(crate) replied_to_bot: bool,
     pub(crate) reply_to: Option<Post>,
     pub(crate) has_files: bool,
+    /// The files themselves, read when the message becomes a turn.
+    pub(crate) attachments: Vec<super::media::Attachment>,
 }
 
 /// `HintTarget`.
@@ -309,13 +311,6 @@ fn paused_text(bot: &str) -> String {
 }
 
 /// `answerHow`: how a member answers a prompt in a group chat.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the group approval prompts use it once they are ported"
-    )
-)]
 pub(crate) fn answer_how(kind: &str, thread: Option<&str>) -> &'static str {
     let in_thread = thread.is_some_and(|t| t != MAIN_THREAD);
     match kind {
@@ -794,12 +789,32 @@ async fn leave<D: GroupDeps + ?Sized>(msg: &GroupInbound, deps: &D) -> R<Outcome
 
 /// Run a linked member's public turn and send its answer to the same thread.
 pub(crate) async fn run_turn(state: &Arc<AppState>, channel: &Arc<dyn Channel>, d: Dispatch) {
-    let response = match public_reply(state, channel, &d).await {
+    // A yes/no reply to an approval posted in this thread (`tryResolvePromptReply`).
+    let reply = super::approvals::Reply {
+        user: &d.member.id,
+        kind: channel.kind(),
+        chat: &d.group.channel_id,
+        thread: Some(&d.thread),
+        text: &d.text,
+        has_attachments: d.message.has_files,
+    };
+    match super::permission_prompts::try_resolve_prompt_reply(state, &reply).await {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            tracing::warn!(%error, group_id = %d.group.id, "Could not read an approval reply");
+        }
+    }
+    let (response, attachments) = match public_reply(state, channel, &d).await {
         Ok(Some(reply)) => reply,
         Ok(None) => return,
         Err(err) => {
             tracing::error!(%err, kind = channel.kind(), group_id = %d.group.id, "Failed to process channel message");
-            "Sorry, I encountered an error processing your message. Please try again later.".into()
+            (
+                "Sorry, I encountered an error processing your message. Please try again later."
+                    .into(),
+                Vec::new(),
+            )
         }
     };
     if !dispatch_active(state, channel.kind(), &d)
@@ -812,6 +827,7 @@ pub(crate) async fn run_turn(state: &Arc<AppState>, channel: &Arc<dyn Channel>, 
         content: response.clone(),
         thread_id: Some(d.thread.clone()),
         reply_to: Some(d.message.message.clone()),
+        attachments,
     };
     match channel.send(&d.group.channel_id, &out).await {
         Ok(id) => record(
@@ -838,7 +854,12 @@ async fn dispatch_active(state: &AppState, kind: &str, d: &Dispatch) -> Result<b
     let user = super::inbound::find_user(db, kind, &d.message.user)
         .await
         .map_err(|error| error.to_string())?;
-    if user.as_deref() != Some(&d.member.id) {
+    if user.as_deref() != Some(&d.member.id)
+        || group_store::bridge_access(db, &d.group, &d.member.id)
+            .await
+            .map_err(|error| error.to_string())?
+            != group_store::Access::Ok
+    {
         return Ok(false);
     }
     sqlx::query_scalar(
@@ -860,21 +881,27 @@ async fn dispatch_active(state: &AppState, kind: &str, d: &Dispatch) -> Result<b
     .map_err(|error| error.to_string())
 }
 
+/// The answer to a public turn, with the files the turn made.
 async fn public_reply(
     state: &Arc<AppState>,
     channel: &Arc<dyn Channel>,
     d: &Dispatch,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Vec<super::media::Attachment>)>, String> {
     use octipus_agent::root_turn::TurnOutcome;
 
     if !dispatch_active(state, channel.kind(), d).await? {
         return Ok(None);
     }
     if d.take.is_some() {
-        return Ok(Some("Open Octipus to take this on as a task.".into()));
+        return Ok(Some((
+            "Open Octipus to take this on as a task.".into(),
+            Vec::new(),
+        )));
     }
     if d.group.workspace_id.is_some() {
-        return bridged_reply(state, d).await;
+        return Ok(bridged_reply(state, d)
+            .await?
+            .map(|text| (text, Vec::new())));
     }
     let host = state
         .agents
@@ -884,6 +911,20 @@ async fn public_reply(
     let session = group_store::resolve_session(db, &d.member.id, &d.group, &d.thread, None, false)
         .await
         .map_err(|error| error.to_string())?;
+    let ctx = super::media::Ctx {
+        state,
+        channel,
+        user: &d.member.id,
+        chat: &d.group.channel_id,
+        session: &session,
+        reply_to: Some(&d.message.message),
+        thread: Some(&d.thread),
+    };
+    let Some(prepared) =
+        super::media::prepare(&ctx, d.text.clone(), d.message.attachments.clone()).await
+    else {
+        return Ok(None);
+    };
     let requester = utf16_prefix(&flatten_line(&d.user_name).replace('"', "'"), 200);
     let context = format!(
         "The message is from member \"{requester}\".\n\n{}",
@@ -894,9 +935,10 @@ async fn public_reply(
         .handle_message(
             &session,
             &d.member.id,
-            &d.text,
+            &prepared.text,
             octipus_agent::service::MessageOptions {
                 channel: Some(channel.kind().to_owned()),
+                attached_files: prepared.files,
                 group_context: Some(context),
                 ..Default::default()
             },
@@ -908,7 +950,15 @@ async fn public_reply(
         Some(TurnOutcome::Cancelled) => Ok(None),
         _ => {
             let reply = super::inbound::for_channel(&turn.response);
-            Ok((!reply.trim().is_empty()).then(|| without_mentions(&reply)))
+            if reply.trim().is_empty() {
+                return Ok(None);
+            }
+            let media = super::media::turn_media(turn.run_id.as_deref()).await;
+            // A voice note gets a spoken reply here too.
+            let voice_in = d.message.attachments.iter().any(super::media::is_audio);
+            let media =
+                super::media::with_spoken_reply(&ctx, voice_in, media, &turn.response).await;
+            Ok(Some((without_mentions(&reply), media)))
         }
     }
 }
@@ -924,14 +974,6 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
     use axum::extract::{Path, State};
 
     let db = state.db().map_err(|error| error.to_string())?;
-    // Their access is read again here (D5); the hint went out before dispatch.
-    let access = group_store::bridge_access(db, &d.group, &d.member.id)
-        .await
-        .map_err(|error| error.to_string())?;
-    if access != group_store::Access::Ok {
-        tracing::info!(group_id = %d.group.id, user = %d.member.id, "Bridged turn refused: no access to the space");
-        return Ok(None);
-    }
     let ws = d.group.workspace_id.clone().unwrap_or_default();
     let title = utf16_prefix(&d.text, 60).replace('\n', " ");
     let room =
@@ -953,14 +995,20 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
         d.text.as_str()
     };
     let body = serde_json::json!({ "content": content, "addressed": true }).to_string();
-    let posted = crate::routes::rooms::post(
-        State(Arc::clone(state)),
-        axum::Extension(principal),
-        Path((ws, room.clone())),
-        axum::body::Bytes::from(body),
-    )
-    .await
-    .map_err(|f| format!("{f:?}"))?;
+    let bridged =
+        serde_json::json!({ "channelType": d.group.channel_type, "messageId": d.message.message });
+    let posted = crate::routes::rooms::BRIDGED
+        .scope(
+            bridged,
+            crate::routes::rooms::post(
+                State(Arc::clone(state)),
+                axum::Extension(principal),
+                Path((ws, room.clone())),
+                axum::body::Bytes::from(body),
+            ),
+        )
+        .await
+        .map_err(|f| format!("{f:?}"))?;
     let posted = posted.body();
     let Some(post_id) = posted.get("messageId").and_then(serde_json::Value::as_str) else {
         let why = posted
@@ -973,10 +1021,9 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
         tracing::info!(%why, group_id = %d.group.id, "Bridged turn not queued");
         return Ok(None);
     }
-    // ponytail: the room's answer is polled for (1 s, up to 15 min) and
-    // relayed here; Node relays every room row as it is created
-    // (`relayRoomMessage`), web posts included — that needs a hook on room
-    // message inserts (rooms.rs / rooms_queue.rs).
+    // ponytail: the answer to this post is polled for (1 s, up to 15 min)
+    // and sent as a reply here, after the member's access is read again;
+    // every other room row reaches the thread through `relay`.
     let deadline = tokio::time::Instant::now() + BRIDGED_ANSWER_WAIT;
     while tokio::time::Instant::now() < deadline {
         let answer: Option<String> = sqlx::query_scalar(
@@ -998,7 +1045,7 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
     Ok(None)
 }
 
-fn without_mentions(text: &str) -> String {
+pub(crate) fn without_mentions(text: &str) -> String {
     text.replace("<@", "< @")
         .replace("<!", "< !")
         .replace("<at>", "< at>")

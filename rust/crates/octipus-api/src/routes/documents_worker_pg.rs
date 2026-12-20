@@ -192,3 +192,75 @@ async fn document_completion_records_model_id_and_provider_metadata() {
     }
     drop(pg);
 }
+
+/// KI #67: the `documents.categorize` decision site is asked first and its
+/// label files the document (Node's live `preferDecision`); no chat model is
+/// configured, so the LLM classifier could only have answered `other`.
+#[tokio::test]
+async fn the_decision_model_categorises_documents_first() {
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
+
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, email) VALUES ($1::uuid, 'd', 'd@example.test')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    // Ollama's decision stand-in: `/api/show` marks the model local, `/api/chat`
+    // answers the letter the prompt gives to the invoices criterion.
+    let app = Router::new()
+        .route(
+            "/api/show",
+            post(|| async { Json(json!({"model_info": {}})) }),
+        )
+        .route(
+            "/api/chat",
+            post(|Json(body): Json<Value>| async move {
+                let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+                let letter = user
+                    .lines()
+                    .find(|l| l.ends_with("= invoices: a bill requesting payment"))
+                    .and_then(|l| l.split(' ').next())
+                    .unwrap_or("Z")
+                    .to_owned();
+                Json(json!({"message": {"role": "assistant", "content": letter},
+                    "logprobs": [{"token": letter, "logprob": 0.99_f64.ln(), "top_logprobs": [
+                        {"token": letter, "logprob": 0.99_f64.ln()}]}]}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('decider', 'ollama', 'decide-model', $1, '{}'::jsonb, true, ARRAY['decision'], '{\"decision\": \"primary\"}')",
+    )
+    .bind(&endpoint)
+    .execute(&db)
+    .await
+    .unwrap();
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("uncategorized");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let file = inbox.join("bill.txt");
+    std::fs::write(&file, "Invoice 2026-17: please pay EUR 120 by Friday.").unwrap();
+    let (id, _) = doc(&db, file.to_str().unwrap(), "text/plain", "bill.txt").await;
+
+    drain(&state, &db).await.unwrap();
+
+    let category: Option<String> =
+        sqlx::query_scalar("SELECT category FROM documents WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(category.as_deref(), Some("invoices"));
+    assert!(dir.path().join("invoices").join("bill.txt").exists());
+    drop(pg);
+}

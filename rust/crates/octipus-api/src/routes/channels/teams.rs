@@ -227,6 +227,8 @@ pub(crate) struct Teams {
     me: Weak<Self>,
     /// Display names of the users seen in group chats (`accounts`).
     names: std::sync::Mutex<HashMap<String, String>>,
+    /// The group chats and team channels seen (`groupConversations`).
+    groups: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Teams {
@@ -258,6 +260,7 @@ impl Teams {
             token: tokio::sync::Mutex::default(),
             state,
             names: std::sync::Mutex::default(),
+            groups: std::sync::Mutex::default(),
         })
     }
 
@@ -288,6 +291,7 @@ impl Teams {
                 content: text.into(),
                 thread_id: None,
                 reply_to: None,
+                attachments: Vec::new(),
             };
             match self.send(&conv, &out).await {
                 Ok(_) => return true,
@@ -295,6 +299,19 @@ impl Teams {
             }
         }
         false
+    }
+
+    /// `groupConversations.add` / `.delete`.
+    fn mark_group(&self, chat: &str, seen: bool) {
+        let mut groups = self
+            .groups
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seen {
+            groups.insert(chat.to_owned());
+        } else {
+            groups.remove(chat);
+        }
     }
 
     async fn get_json(&self, url: &str) -> Result<Value, String> {
@@ -635,6 +652,9 @@ impl Teams {
             user,
             text,
             message_id: s("/id").map(str::to_owned),
+            // ponytail: Teams files stay out of the turn (KI #68 covers
+            // Telegram, WhatsApp and Slack); add with the Teams media download.
+            attachments: Vec::new(),
         };
         tokio::spawn(inbound::route(Arc::clone(state), me, msg));
         Ok(())
@@ -736,13 +756,40 @@ impl Channel for Teams {
                 .unwrap_or(channel_id)
                 .to_owned(),
         };
-        self.post(
-            &stored,
-            &conversation,
-            message(&msg.content),
-            msg.reply_to.as_deref(),
-        )
-        .await
+        let id = self
+            .post(
+                &stored,
+                &conversation,
+                message(&msg.content),
+                msg.reply_to.as_deref(),
+            )
+            .await?;
+        let group = self
+            .groups
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(channel_id);
+        if group && (msg.thread_id.is_some() || !in_channel) {
+            // A question the bot answered is not "unanswered" (listen probe).
+            super::group::record(
+                "teams",
+                channel_id,
+                msg.thread_id.as_deref().unwrap_or(super::MAIN_THREAD),
+                super::group::Buffered {
+                    id: if id.is_empty() {
+                        format!("sent-{}", chrono::Utc::now().timestamp_millis())
+                    } else {
+                        id.clone()
+                    },
+                    author: "Octipus".into(),
+                    author_id: Some(super::group::BUFFER_BOT_ID.into()),
+                    text: msg.content.clone(),
+                    at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    addressed: false,
+                },
+            );
+        }
+        Ok(id)
     }
 
     async fn typing(&self, channel_id: &str) {
@@ -1044,6 +1091,7 @@ mod tests {
             content: "done".into(),
             thread_id: Some("42".into()),
             reply_to: None,
+            attachments: Vec::new(),
         };
         assert_eq!(
             teams.send("19:ch@thread.tacv2", &out).await.unwrap(),
@@ -1078,5 +1126,52 @@ mod tests {
             "Teams adapter not connected"
         );
         assert_eq!(rig.connector_posts().len(), 2);
+    }
+
+    /// KI #68 listen delivery: the bot's post in a group conversation it has
+    /// seen is kept in the thread's group buffer as the bot's (Node's
+    /// `groupConversations`); a top-level team-channel post is not.
+    #[tokio::test]
+    async fn posts_in_a_seen_group_conversation_are_kept_as_the_bots() {
+        let rig = Rig::start().await;
+        let st = state();
+        let endpoints = Some((format!("{}/openid", rig.base), rig.base.clone()));
+        let teams = Teams::new(
+            "app-1".into(),
+            Some("pw".into()),
+            None,
+            endpoints,
+            Arc::downgrade(&st),
+        );
+        let chat = "19:listen68@thread.tacv2";
+        remember(
+            chat,
+            json!({
+                "activityId": "9", "user": { "id": "29:u" }, "bot": { "id": "28:bot" }, "channelId": "msteams",
+                "serviceUrl": rig.service(), "conversation": { "id": chat, "conversationType": "channel" },
+            }),
+        );
+        let reply = Outbound {
+            content: "the answer".into(),
+            thread_id: Some("42".into()),
+            reply_to: None,
+            attachments: Vec::new(),
+        };
+        teams.send(chat, &reply).await.unwrap();
+        assert!(super::super::group::messages("teams", chat, "42").is_empty());
+        teams.mark_group(chat, true);
+        teams.send(chat, &reply).await.unwrap();
+        teams
+            .send(chat, &Outbound::text("top level"))
+            .await
+            .unwrap();
+        let kept = super::super::group::messages("teams", chat, "42");
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(
+            kept[0].author_id.as_deref(),
+            Some(super::super::group::BUFFER_BOT_ID)
+        );
+        assert_eq!(kept[0].text, "the answer");
+        assert!(super::super::group::messages("teams", chat, super::super::MAIN_THREAD).is_empty());
     }
 }

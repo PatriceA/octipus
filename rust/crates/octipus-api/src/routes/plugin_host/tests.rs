@@ -141,7 +141,7 @@ pub(super) fn app(pool: PgPool) -> Router {
 }
 
 /// The contract's `{*}` as axum writes a named catch-all.
-fn axum_path(p: &str) -> &str {
+pub(super) fn axum_path(p: &str) -> &str {
     if p.ends_with("{*}") {
         Box::leak(p.replace("{*}", "{*key}").into_boxed_str())
     } else {
@@ -1035,6 +1035,31 @@ async fn mail_calendar_agent_collector_against_postgres() {
             .await
             .unwrap();
     assert_eq!(err.as_deref(), Some("Cancelled by host-demo"));
+    // KI #67: an invalid run request is refused before any job is queued
+    // (the engine itself: collector_tests).
+    let before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM background_jobs WHERE kind = 'collector'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (s, b, _) = call(
+        &app,
+        "POST",
+        "/api/plugin-host/collector/runs".into(),
+        Some(json!({"environmentId": "env1", "repositories": [], "connections": []})),
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid")),
+        "{b}"
+    );
+    let after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM background_jobs WHERE kind = 'collector'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(after, before);
     // An agent run is not a collector run.
     let (s, b, _) = call(
         &app,

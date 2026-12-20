@@ -254,6 +254,21 @@ fn glob_test(pattern: &str, text: &str) -> bool {
     glob_to_regex(pattern).is_none_or(|re| re.is_match(text))
 }
 
+/// Known issue #41 (deviation from Node, which treats any two glob segments
+/// as overlapping): two valid glob segments are disjoint when their literal
+/// prefixes (before the first wildcard) or literal suffixes (after the last
+/// wildcard or class) cannot both match one name, e.g. `shell_*` / `tasks*`.
+fn literal_ends_disjoint(x: &str, y: &str) -> bool {
+    if glob_to_regex(x).is_none() || glob_to_regex(y).is_none() {
+        return false;
+    }
+    let prefix = |s: &str| s.find(['*', '?', '[']).unwrap_or(s.len());
+    let suffix = |s: &str| s.rfind(['*', '?', ']']).map_or(0, |i| i + 1);
+    let (px, py) = (&x[..prefix(x)], &y[..prefix(y)]);
+    let (sx, sy) = (&x[suffix(x)..], &y[suffix(y)..]);
+    !(px.starts_with(py) || py.starts_with(px)) || !(sx.ends_with(sy) || sy.ends_with(sx))
+}
+
 fn ancestor_or_self(ancestor: &[&str], path: &[&str]) -> bool {
     ancestor.len() <= path.len() && ancestor.iter().zip(path).all(|(a, b)| a == b)
 }
@@ -307,6 +322,9 @@ pub fn touches_overlap(a: &str, b: &str) -> bool {
                 return false;
             }
             if gx != gy && !(if gx { glob_test(x, y) } else { glob_test(y, x) }) {
+                return false;
+            }
+            if gx && gy && literal_ends_disjoint(x, y) {
                 return false;
             }
         }
@@ -476,6 +494,23 @@ impl GitLanes {
         git(&self.repo, &["reset", "-q", "--hard", green]).map(drop)
     }
 
+    /// #45: whether `item`'s lane branch still merges into the run branch
+    /// without a conflict; `None` when it has no branch.
+    #[must_use]
+    pub fn merges_cleanly(&self, item: &str) -> Option<bool> {
+        let branch = Self::branch(item);
+        git(&self.repo, &["rev-parse", "--verify", "-q", &branch]).ok()?;
+        Some(git(&self.repo, &["merge-tree", "--write-tree", "HEAD", &branch]).is_ok())
+    }
+
+    /// Remove `item`'s worktree but keep its branch (a requeued lane's
+    /// branch stays for the merge recheck).
+    pub fn remove_worktree(&self, item: &str) {
+        let p = self.path(item).to_string_lossy().into_owned();
+        let _ = git(&self.repo, &["worktree", "remove", "--force", &p]);
+        let _ = git(&self.repo, &["worktree", "prune"]);
+    }
+
     /// Remove `item`'s worktree and branch; missing ones are fine.
     pub fn remove(&self, item: &str) {
         let p = self.path(item).to_string_lossy().into_owned();
@@ -504,6 +539,73 @@ impl GitLanes {
     }
 }
 
+// ── the run's repository (#32) ──────────────────────────────────────────
+
+/// The refusal prefix of every repository check: why lanes need one.
+pub const NEEDS_REPOSITORY: &str =
+    "Parallel plan items run each item in its own git worktree, so the run needs a repository root";
+
+/// The repository a run works in: `metadata.repoPath` set on the run, else
+/// the `repoPath` of its approved permission profile. `None` when neither
+/// is set; the session's project folder is never used (#32).
+///
+/// # Errors
+/// Database failures.
+pub async fn run_repository(
+    db: &sqlx::PgPool,
+    pipeline_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let repo: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT coalesce(nullif(metadata->>'repoPath', ''),
+                         nullif(metadata#>>'{permissionProfile,repoPath}', ''))
+           FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(pipeline_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(repo.flatten())
+}
+
+/// `path` as a usable run repository: an existing absolute directory that is
+/// the root of a git work tree. Returns the canonical path.
+///
+/// # Errors
+/// What is wrong, prefixed with [`NEEDS_REPOSITORY`].
+pub fn validate_repository(path: &str) -> Result<PathBuf, String> {
+    let refuse = |why: String| Err(format!("{NEEDS_REPOSITORY}: {why}"));
+    if !Path::new(path).is_absolute() {
+        return refuse(format!("{path} is not an absolute path."));
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return refuse(format!("{path} does not exist."));
+    };
+    if !canonical.is_dir() {
+        return refuse(format!("{path} is not a directory."));
+    }
+    let Ok(top) = git(&canonical, &["rev-parse", "--show-toplevel"]) else {
+        return refuse(format!("{path} is not a git repository."));
+    };
+    let top = std::fs::canonicalize(top.trim()).unwrap_or_default();
+    if top != canonical {
+        return refuse(format!(
+            "{path} is inside the repository {}; use its root.",
+            top.display()
+        ));
+    }
+    Ok(canonical)
+}
+
+/// The lanes of run `pipeline_id` in `repo`: worktrees under
+/// `<lanes_home>/lanes-<run id>`, one folder per run so the orphan sweep
+/// never touches another run's worktrees.
+#[must_use]
+pub fn lanes_for(repo: PathBuf, lanes_home: &Path, pipeline_id: &str) -> GitLanes {
+    GitLanes {
+        repo,
+        root: lanes_home.join(format!("lanes-{}", short(pipeline_id))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,7 +628,8 @@ mod tests {
             "rust/crates/a/src/x.rs"
         ));
         assert!(touches_overlap("CHANGELOG", "CHANGELOG"));
-        assert!(touches_overlap("src/*.ts", "src/*.md"));
+        // #41: disjoint literal suffixes (a deliberate deviation from Node).
+        assert!(!touches_overlap("src/*.ts", "src/*.md"));
         assert!(!touches_overlap("rust/crates/a", "rust/crates/ab"));
         assert!(!touches_overlap("a.txt", "b.txt"));
         assert!(!touches_overlap("src/*.ts", "src/a.md"));

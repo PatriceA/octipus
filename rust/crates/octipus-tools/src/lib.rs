@@ -46,6 +46,7 @@ pub mod permissions;
 pub mod plan;
 pub mod product_docs;
 pub mod profiles;
+pub mod pseudonymize;
 pub mod recovery;
 pub mod remote_fs;
 pub mod repos;

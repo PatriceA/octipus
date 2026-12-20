@@ -841,6 +841,7 @@ impl Deps for ChannelDeps {
             content: text.to_owned(),
             thread_id: Some(c.thread.clone()),
             reply_to: Some(c.message.id.clone()),
+            attachments: Vec::new(),
         };
         channel.send(&t.channel_id, &msg).await.map(|_| ())
     }

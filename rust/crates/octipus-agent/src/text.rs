@@ -149,6 +149,42 @@ impl JsRegex {
     }
 }
 
+/// Known issue #18: text from outside the process made storable in a
+/// Postgres `text` column, which rejects NUL: every NUL becomes U+FFFD.
+#[must_use]
+pub fn storable(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\0') {
+        std::borrow::Cow::Owned(s.replace('\0', "\u{FFFD}"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
+/// [`storable`] for a `json`/`jsonb` column (which rejects `\u0000`):
+/// every string and key of `v`, serialised.
+#[must_use]
+pub fn storable_json(v: &serde_json::Value) -> String {
+    fn clean(v: &serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match v {
+            Value::String(s) => Value::String(storable(s).into_owned()),
+            Value::Array(a) => Value::Array(a.iter().map(clean).collect()),
+            Value::Object(m) => Value::Object(
+                m.iter()
+                    .map(|(k, v)| (storable(k).into_owned(), clean(v)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    let text = v.to_string();
+    if text.contains("\\u0000") {
+        clean(v).to_string()
+    } else {
+        text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

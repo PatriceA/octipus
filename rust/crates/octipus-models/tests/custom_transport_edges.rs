@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use octipus_models::{CustomEndpoint, Dialect, Message, Provider, Request, collect};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::oneshot;
 
 struct Server {
@@ -211,9 +211,11 @@ fn benchmark_custom_request_preparation() {
 /// A query-auth key is part of the URL; transport failures must not echo it.
 #[tokio::test]
 async fn transport_errors_do_not_disclose_query_credentials() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    // Keep the address bound without listening so parallel fake providers
+    // cannot acquire it while the client is testing connection refusal.
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
     // Public synthetic test value.
     let provider = Provider::new(
         "custom-openai",
@@ -230,6 +232,7 @@ async fn transport_errors_do_not_disclose_query_credentials() {
     let whole = provider.complete(&req).await.err().unwrap();
     let stream = provider.stream(&req).await.err().unwrap();
     for err in [whole, stream] {
+        assert_eq!(err.code.as_deref(), Some("ECONNREFUSED"), "{err:?}");
         assert!(!err.message.contains("qa-secret-key"), "{}", err.message);
         assert!(!err.message.contains("api_key="), "{}", err.message);
     }

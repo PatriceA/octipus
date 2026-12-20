@@ -26,7 +26,7 @@ use octipus_tools::permissions::{Rules, Scope};
 use octipus_tools::session_level::SessionLevels;
 use serde_json::{Map, Value, json};
 
-use super::authz::{Authorized, Host, LIMITS, Out, not_native, run};
+use super::authz::{Authorized, Host, LIMITS, Out, run};
 use super::validate as v;
 use super::{HostGrant, note_host_read, now_ms, raise_session_level};
 use crate::AppState;
@@ -621,12 +621,17 @@ pub(crate) async fn mail_list(h: Host, RawQuery(q): RawQuery) -> Response {
     let state = Arc::clone(&h.state);
     run(&h, "mail.list", Some("mail:read"), false, |a| async move {
         let native = native(&state)?;
-        Ok(answer(list_mail(native, &a, &q).await?, &[]))
+        Ok(answer(list_mail(&state, native, &a, &q).await?, &[]))
     })
     .await
 }
 
-async fn list_mail(native: &Native, a: &Authorized, q: &Obj) -> Outcome<Value> {
+async fn list_mail(
+    state: &Arc<AppState>,
+    native: &Native,
+    a: &Authorized,
+    q: &Obj,
+) -> Outcome<Value> {
     let g = &a.grant;
     // `Number.parseInt(limit, 10) || undefined`, then `max(1, min(100, limit ?? 25))`.
     let limit = text(q, "limit")
@@ -651,7 +656,7 @@ async fn list_mail(native: &Native, a: &Authorized, q: &Obj) -> Outcome<Value> {
         {
             return Ok(Err(bad("The inbox lists by page only (limit, cursor)")));
         }
-        return Err(not_native("mail.list from the connected inbox"));
+        return list_inbox(state, a, q, limit).await;
     }
     if let Some(r) = mail_module_refusal(native, g, "read").await? {
         return Ok(Err(r));
@@ -705,6 +710,58 @@ async fn list_mail(native: &Native, a: &Authorized, q: &Obj) -> Outcome<Value> {
     Ok(Ok(json!({"messages": messages, "next": next})))
 }
 
+/// `listMail` on the connected inbox: one provider page, newest first.
+async fn list_inbox(state: &Arc<AppState>, a: &Authorized, q: &Obj, limit: i64) -> Outcome<Value> {
+    let limit = usize::try_from(limit).unwrap_or(25);
+    let page = inbox(
+        state,
+        a,
+        "",
+        crate::routes::email::InboxOp::List {
+            limit,
+            page_token: text(q, "cursor").filter(|c| !c.is_empty()),
+        },
+    )
+    .await?;
+    note_read(a, INBOX_LEVEL).await?;
+    let messages: Vec<Value> = page
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            json!({
+                "id": m["id"], "source": "inbox", "provider": page["provider"], "from": m["from"],
+                "subject": m["subject"], "preview": m["snippet"], "date": m["receivedAt"],
+                "unread": m["unread"], "protectionLevel": INBOX_LEVEL,
+            })
+        })
+        .collect();
+    let next = page.get("nextPageToken").cloned().unwrap_or(Value::Null);
+    Ok(Ok(json!({"messages": messages, "next": next})))
+}
+
+/// One connected-inbox call (`InboxDeps`); a provider failure is thrown,
+/// as Node's `run` answers it.
+async fn inbox(
+    state: &Arc<AppState>,
+    a: &Authorized,
+    provider: &str,
+    op: crate::routes::email::InboxOp<'_>,
+) -> Result<Value, Failure> {
+    crate::routes::email::plugin_inbox(state, &a.grant.user_id, provider, op)
+        .await
+        .map_err(Failure::internal)
+}
+
+/// A saved inbox draft as the host answers it.
+fn inbox_draft(saved: &Value, provider: &str) -> Value {
+    json!({
+        "id": saved.get("draftId").and_then(Value::as_str).unwrap_or_default(),
+        "source": "inbox", "provider": provider, "protectionLevel": INBOX_LEVEL,
+    })
+}
+
 /// `PROVIDER_ID_RE`: `/^[A-Za-z0-9_=+/-]{1,1024}$/`.
 fn provider_id(id: &str) -> bool {
     (1..=1024).contains(&id.len())
@@ -724,7 +781,7 @@ pub(crate) async fn mail_read(h: Host, Path(id): Path<String>, RawQuery(q): RawQ
     run(&h, "mail.read", Some("mail:read"), false, |a| async move {
         let native = native(&state)?;
         Ok(answer(
-            read_mail(native, &a, text(&q, "source"), &id).await?,
+            read_mail(&state, native, &a, text(&q, "source"), &id).await?,
             &[],
         ))
     })
@@ -732,6 +789,7 @@ pub(crate) async fn mail_read(h: Host, Path(id): Path<String>, RawQuery(q): RawQ
 }
 
 async fn read_mail(
+    state: &Arc<AppState>,
     native: &Native,
     a: &Authorized,
     source: Option<&str>,
@@ -739,16 +797,31 @@ async fn read_mail(
 ) -> Outcome<Value> {
     let g = &a.grant;
     if source == Some("inbox") {
-        if let Err(r) = inbox_provider(native, a, "read").await? {
-            return Ok(Err(r));
-        }
+        let provider = match inbox_provider(native, a, "read").await? {
+            Ok(p) => p,
+            Err(r) => return Ok(Err(r)),
+        };
         if INBOX_LEVEL > g.max_protection {
             return Ok(Err(above_max(INBOX_LEVEL, g.max_protection)));
         }
         if !provider_id(id) {
             return Ok(Err(not_found("Message")));
         }
-        return Err(not_native("mail.read from the connected inbox"));
+        let m = inbox(
+            state,
+            a,
+            provider,
+            crate::routes::email::InboxOp::Read { id },
+        )
+        .await?;
+        note_read(a, INBOX_LEVEL).await?;
+        let (text, truncated) = cut(m["body"].as_str().unwrap_or_default(), MAIL_TEXT_MAX);
+        return Ok(Ok(json!({
+            "id": m["id"], "source": "inbox", "provider": provider, "from": m["from"],
+            "to": m.get("to").filter(|t| !t.is_null()).cloned().unwrap_or_else(|| json!([])),
+            "subject": m["subject"], "date": m["receivedAt"], "unread": m["unread"],
+            "text": text, "truncated": truncated, "protectionLevel": INBOX_LEVEL,
+        })));
     }
     if let Some(r) = mail_module_refusal(native, g, "read").await? {
         return Ok(Err(r));
@@ -946,7 +1019,7 @@ pub(crate) async fn mail_draft(h: Host, bytes: Bytes) -> Response {
         false,
         |a| async move {
             let native = native(&state)?;
-            let out = create_draft(native, &a, &b).await?;
+            let out = create_draft(&state, native, &a, &b).await?;
             let id = out.as_ref().ok().map(|v| v["id"].clone());
             Ok(answer(
                 out,
@@ -957,12 +1030,18 @@ pub(crate) async fn mail_draft(h: Host, bytes: Bytes) -> Response {
     .await
 }
 
-async fn create_draft(native: &Native, a: &Authorized, b: &Obj) -> Outcome<Value> {
+async fn create_draft(
+    state: &Arc<AppState>,
+    native: &Native,
+    a: &Authorized,
+    b: &Obj,
+) -> Outcome<Value> {
     let g = &a.grant;
     if text(b, "source") == Some("inbox") {
-        if let Err(r) = inbox_provider(native, a, "draft").await? {
-            return Ok(Err(r));
-        }
+        let provider = match inbox_provider(native, a, "draft").await? {
+            Ok(p) => p,
+            Err(r) => return Ok(Err(r)),
+        };
         let body = clean_body(b.get("body"));
         if js::trim(&body).is_empty() {
             return Ok(Err(bad("A draft needs a body")));
@@ -985,7 +1064,18 @@ async fn create_draft(native: &Native, a: &Authorized, b: &Obj) -> Outcome<Value
             if INBOX_LEVEL > g.max_protection {
                 return Ok(Err(above_max(INBOX_LEVEL, g.max_protection)));
             }
-            return Err(not_native("mail.draft reply in the connected inbox"));
+            let saved = inbox(
+                state,
+                a,
+                provider,
+                crate::routes::email::InboxOp::ReplyDraft {
+                    id: reply_to,
+                    body: &body,
+                },
+            )
+            .await?;
+            note_read(a, INBOX_LEVEL).await?;
+            return Ok(Ok(inbox_draft(&saved, provider)));
         }
         if ["accountId", "cc", "replyAll"].iter().any(|k| truthy(b, k)) {
             return Ok(Err(bad("An inbox draft takes to, subject and body")));
@@ -1003,7 +1093,18 @@ async fn create_draft(native: &Native, a: &Authorized, b: &Obj) -> Outcome<Value
                 octipus_tools::mail::MAX_RECIPIENTS
             ))));
         }
-        return Err(not_native("mail.draft in the connected inbox"));
+        let saved = inbox(
+            state,
+            a,
+            provider,
+            crate::routes::email::InboxOp::NewDraft {
+                to: &to,
+                subject: &clean_subject(b.get("subject")),
+                body: &body,
+            },
+        )
+        .await?;
+        return Ok(Ok(inbox_draft(&saved, provider)));
     }
     if let Some(r) = mail_module_refusal(native, g, "draft").await? {
         return Ok(Err(r));
@@ -1197,7 +1298,7 @@ pub(crate) async fn mail_send(h: Host, bytes: Bytes) -> Response {
     let state = Arc::clone(&h.state);
     run(&h, "mail.send", Some("mail:send"), false, |a| async move {
         let native = native(&state)?;
-        let out = send_mail(native, &a, &b).await?;
+        let out = send_mail(&state, native, &a, &b).await?;
         let details: Vec<(&str, Value)> = match &out {
             Ok(v) => std::iter::once(("source", v["source"].clone()))
                 .chain(v["id"].is_string().then(|| ("messageId", v["id"].clone())))
@@ -1209,12 +1310,18 @@ pub(crate) async fn mail_send(h: Host, bytes: Bytes) -> Response {
     .await
 }
 
-async fn send_mail(native: &Native, a: &Authorized, b: &Obj) -> Outcome<Value> {
+async fn send_mail(
+    state: &Arc<AppState>,
+    native: &Native,
+    a: &Authorized,
+    b: &Obj,
+) -> Outcome<Value> {
     let g = &a.grant;
     if text(b, "source") == Some("inbox") {
-        if let Err(r) = inbox_provider(native, a, "send").await? {
-            return Ok(Err(r));
-        }
+        let provider = match inbox_provider(native, a, "send").await? {
+            Ok(p) => p,
+            Err(r) => return Ok(Err(r)),
+        };
         if let Some(r) = send_refusal(g) {
             return Ok(Err(r));
         }
@@ -1233,13 +1340,27 @@ async fn send_mail(native: &Native, a: &Authorized, b: &Obj) -> Outcome<Value> {
         if to.len() != 1 {
             return Ok(Err(bad("An inbox send goes to exactly one recipient")));
         }
-        if js::trim(&clean_body(b.get("body"))).is_empty() {
+        let body = clean_body(b.get("body"));
+        if js::trim(&body).is_empty() {
             return Ok(Err(bad("A message needs a body")));
         }
         if let Some(r) = claim_send(g) {
             return Ok(Err(r));
         }
-        return Err(not_native("mail.send from the connected inbox"));
+        inbox(
+            state,
+            a,
+            provider,
+            crate::routes::email::InboxOp::Send {
+                to: &to[0],
+                subject: &clean_subject(b.get("subject")),
+                body: &body,
+            },
+        )
+        .await?;
+        return Ok(Ok(
+            json!({"id": null, "source": "inbox", "provider": provider}),
+        ));
     }
     let refused = match mail_module_refusal(native, g, "send").await? {
         Some(r) => Some(r),

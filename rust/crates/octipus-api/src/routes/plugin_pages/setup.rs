@@ -1104,6 +1104,7 @@ pub(crate) async fn check_route(
         workspace_id(&principal),
         HostCallKind::Native,
         None,
+        None,
     )
     .await
     {

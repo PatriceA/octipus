@@ -1,5 +1,7 @@
-//! Removes a test's Docker container when the test process dies without
-//! running `Drop` (SIGKILL, nextest's `terminate-after`, a cancelled runner).
+//! Removes a test's Docker container (or network, or process group with its
+//! work directory: [`Reaper::arm_network`], [`Reaper::arm_process_group`])
+//! when the test process dies without running `Drop` (SIGKILL, nextest's
+//! `terminate-after`, a cancelled runner).
 //!
 //! [`Reaper::arm`] starts `sh` in its own process group, blocked reading a
 //! pipe whose only write end this process holds. Any death of this process
@@ -33,27 +35,54 @@ pub struct Reaper {
 
 impl Reaper {
     pub fn arm(container: &str) -> Self {
+        // `docker rm -f` of a missing container exits 0.
+        Self::arm_cleanup(r#"docker rm -f -v "$1""#, &[container])
+    }
+
+    /// A Docker network (`PublicNet`): removed, or already gone.
+    pub fn arm_network(network: &str) -> Self {
+        Self::arm_cleanup(
+            r#"docker network rm "$1" >/dev/null 2>&1 || ! docker network inspect "$1" >/dev/null 2>&1"#,
+            &[network],
+        )
+    }
+
+    /// A process group the test started (a Node peer in its own group) and
+    /// its work directory. ponytail: a group id reused after the group ended
+    /// and before `disarm` is killed too; disarm right after the group's
+    /// own teardown to keep that window to the test's death.
+    pub fn arm_process_group(pgid: u32, dir: &std::path::Path) -> Self {
+        Self::arm_cleanup(
+            r#"kill -KILL -- "-$1" 2>/dev/null; rm -rf -- "$2""#,
+            &[&pgid.to_string(), &dir.to_string_lossy()],
+        )
+    }
+
+    /// [`Self::arm`] for any resource: on the test's death `sh` runs
+    /// `cleanup` (`$1`… = `args`) until it exits 0, with the same retry
+    /// budget. [`Self::remove`] treats `args[0]` as a container name.
+    pub fn arm_cleanup(cleanup: &str, args: &[&str]) -> Self {
         let child = Command::new("sh")
             .args([
                 "-c",
-                // `docker rm -f` of a missing container exits 0.
                 r#"read -r _ && exit 0
 i=0
-until docker rm -f -v "$1" >/dev/null 2>&1; do
+until sh -c "$OCTIPUS_REAPER_CLEANUP" octipus-test-reaper "$@" >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -ge 60 ] && exit 1; sleep 2
 done"#,
                 "octipus-test-reaper",
-                container,
             ])
+            .args(args)
+            .env("OCTIPUS_REAPER_CLEANUP", cleanup)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()
-            .expect("sh must be installed for the container reaper");
+            .expect("sh must be installed for the test reaper");
         Self {
             child,
-            container: container.to_owned(),
+            container: args.first().copied().unwrap_or_default().to_owned(),
         }
     }
 

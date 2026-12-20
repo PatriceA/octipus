@@ -32,6 +32,8 @@ const WS_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
 const STUB: &str = "not available on this backend yet";
 const QUERY_PREFIX: &str = "search_query: ";
+/// Decision calls the fake Ollama answered (one per question).
+static DECIDES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A fake OpenAI-compatible provider: chat calls answer the scripted
 /// messages in order (then plain text), embedding calls one vector per input.
@@ -149,6 +151,37 @@ impl Fake {
                         axum::Json(json!({"object": "list", "data": data, "model": body["model"],
                                           "usage": {"prompt_tokens": 3, "total_tokens": 3}}))
                     }
+                }),
+            )
+            // Ollama's decision stand-in (local-decision.ts): `/api/show`
+            // marks the model local; `/api/chat` answers one letter whose
+            // logprobs say "false" for a passage marked IRRELEVANT.
+            .route(
+                "/api/show",
+                axum::routing::post(|| async { axum::Json(json!({"model_info": {}})) }),
+            )
+            .route(
+                "/api/chat",
+                axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+                    DECIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+                    let state = user
+                        .strip_prefix("STATE:\n")
+                        .and_then(|s| s.split("\n\nQUESTION: Passage ").next())
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .unwrap_or_default();
+                    let n = user
+                        .split("QUESTION: Passage ")
+                        .nth(1)
+                        .and_then(|s| s.split(' ').next())
+                        .unwrap_or_default();
+                    let irrelevant = state["passages"][n]
+                        .as_str()
+                        .is_some_and(|p| p.contains("IRRELEVANT"));
+                    let (a, b) = if irrelevant { (0.05_f64, 0.95_f64) } else { (0.95, 0.05) };
+                    axum::Json(json!({"message": {"role": "assistant", "content": "A"},
+                        "logprobs": [{"token": "A", "logprob": a.ln(), "top_logprobs": [
+                            {"token": "A", "logprob": a.ln()}, {"token": "B", "logprob": b.ln()}]}]}))
                 }),
             )
             .route(
@@ -871,6 +904,60 @@ async fn native_dispatch_benchmark_records_every_call() {
     drop(pg);
 }
 
+fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| {
+            let p = e.path();
+            if p.is_dir() { walkdir(&p) } else { vec![p] }
+        })
+        .collect()
+}
+
+/// Review KI-C #2 (KI #32): a lane stage's tools work in the lane worktree,
+/// not the shared tree: a relative write lands there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lane_stage_tools_work_in_the_lane_worktree_issue32() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let lane = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let run = executor(&state, turn()).await.unwrap();
+    {
+        let _scope = octipus_api::turn_tools::stage_scope(
+            "agent-1",
+            "pipe-1",
+            Some("item-1"),
+            Some(&lane.path().to_string_lossy()),
+        );
+        let wrote = run(
+            "filesystem__write_file",
+            json!({"path": "lane.txt", "content": "in the lane"}),
+        )
+        .unwrap()
+        .await
+        .unwrap();
+        let landed = lane.path().join("lane.txt");
+        assert_eq!(
+            std::fs::read_to_string(&landed).unwrap_or_default(),
+            "in the lane",
+            "{wrote}"
+        );
+    }
+    let stray: Vec<_> = walkdir(root.path())
+        .into_iter()
+        .filter(|p| p.ends_with("lane.txt"))
+        .collect();
+    assert!(stray.is_empty(), "{stray:?}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 fn turn() -> Turn {
     Turn {
         agent: AgentRef::Fixed("agent-1".into()),
@@ -1482,6 +1569,75 @@ async fn swarm_child_follows_session_protection_and_runs_role_tools() {
     drop(pg);
 }
 
+/// Review KI-C #1 (KI #67): a root turn of a level-2 session on a remote
+/// model sends personal data as placeholders (instrumented.ts `prepare`) and
+/// stores the reply with the real values back; at level 3 the remote call is
+/// refused at provider dispatch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn root_turn_pseudonymizes_at_provider_dispatch_issue67() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "PSEUDO-RUN", "content": "Done for [PERSON_1] at [EMAIL_1]."}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    setting(
+        &pool,
+        "modules.enabled",
+        &json!(["protection"]).to_string(),
+        "json",
+    )
+    .await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 2 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "PSEUDO-RUN Anna Schmidt schreibt an anna@example.org").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(!chats.is_empty(), "{body}");
+    for c in &chats {
+        let sent = c["messages"].to_string();
+        assert!(!sent.contains("Anna Schmidt"), "{sent}");
+        assert!(!sent.contains("anna@example.org"), "{sent}");
+    }
+    assert!(
+        chats[0]["messages"].to_string().contains("[PERSON_1]"),
+        "{}",
+        chats[0]["messages"]
+    );
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE session_id = $1::uuid AND role = 'assistant'",
+    )
+    .bind(CHAT)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        stored
+            .iter()
+            .any(|m| m.contains("Done for Anna Schmidt at anna@example.org.")),
+        "{stored:?} / {body}"
+    );
+
+    // Level 3 without `remoteAtLevel3`: no local row, so nothing leaves.
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let before = fake.chats.lock().unwrap().len();
+    let _ = chat(&app, "PSEUDO-RUN again").await;
+    assert_eq!(fake.chats.lock().unwrap().len(), before);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Review 553448b9 #2: a child that outlives its wall cap is stopped by the
 /// timeout: its agent leaves `running` and its attempt is recorded failed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1635,6 +1791,516 @@ async fn notes_index_and_suggest_with_the_bound_embedder() {
         json!([{"type": "note", "id": ids[1], "title": "Beta plan", "similarity": 1.0}]),
         "{body}"
     );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// KI #82 (and #69's long-chunk abstracts): `index_file` stores the
+/// `background` model's abstract for a long chunk while a short chunk keeps
+/// its own first 150 characters, and `search_knowledge` with two hits asks
+/// the bound `decision` model (site `knowledge.relevance`) and drops only
+/// the passage it confidently calls irrelevant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn knowledge_relevance_and_abstracts_use_the_bound_topic_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "Zebrafish husbandry", "content": "MODEL ABSTRACT about zebrafish care."}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('summarizer', 'custom-openai', 'bg-model', $1, $2::jsonb, true, ARRAY['background'], '{\"background\": \"primary\"}'),
+                ('decider', 'ollama', 'decide-model', $3, '{}'::jsonb, true, ARRAY['decision'], '{\"decision\": \"primary\"}')",
+    )
+    .bind(format!("{}/v1", fake.root))
+    .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"}}).to_string())
+    .bind(&fake.root)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let long = format!(
+        "Zebrafish husbandry guide. {}",
+        "Water quality and feeding schedules matter. ".repeat(8)
+    );
+    let short = "IRRELEVANT zebrafish trivia.";
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("long.md"), &long).unwrap();
+    std::fs::write(files.join("short.md"), short).unwrap();
+
+    let run = executor(&state(&pool), turn()).await.unwrap();
+    for file in ["long.md", "short.md"] {
+        let out = run("knowledge__index_file", json!({"path": file}))
+            .unwrap()
+            .await;
+        assert!(out.is_ok(), "{file}: {out:?}");
+    }
+    let abstracts: Vec<(String, Option<String>)> =
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+                    "SELECT content, abstract FROM embeddings ORDER BY length(content) DESC",
+                )
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+                if rows.len() == 2 && rows.iter().all(|r| r.1.is_some()) {
+                    break rows;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("abstracts were not written");
+    assert_eq!(
+        abstracts[0].1.as_deref(),
+        Some("MODEL ABSTRACT about zebrafish care.")
+    );
+    assert_eq!(abstracts[1].1.as_deref(), Some(short));
+    let summarized: Vec<Value> = fake.chats.lock().unwrap().clone();
+    assert_eq!(summarized.len(), 1, "{summarized:?}");
+    assert_eq!(summarized[0]["model"], "bg-model");
+    assert_eq!(
+        summarized[0]["messages"][0]["content"],
+        "Summarize the following text in 1-2 sentences. Be concise and factual. Output only the summary."
+    );
+
+    let out = run(
+        "knowledge__search_knowledge",
+        json!({"query": "zebrafish", "mode": "keyword"}),
+    )
+    .unwrap()
+    .await
+    .unwrap();
+    assert!(
+        out.contains("MODEL ABSTRACT") || out.contains("husbandry"),
+        "{out}"
+    );
+    assert!(!out.contains("IRRELEVANT"), "{out}");
+    // Two hits, one question each: the drop came from the decision model.
+    assert_eq!(DECIDES.load(std::sync::atomic::Ordering::SeqCst), 2);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// KI #69: a ghost wikilink with no note at its slug gets one similarity
+/// guess. The candidates come from the note embeddings and the `background`
+/// model adjudicates: its pick fills the edge with the score as confidence,
+/// its `null` leaves the ghost, and a note later created at the exact slug
+/// takes the guessed binding back.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn ghost_links_bind_by_the_background_models_guess_until_an_exact_note_exists() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "LINK TEXT:\\nOctipus Architecture", "content": "```json\n{\"match\": \"1\"}\n```"}),
+        json!({"when": "LINK TEXT:\\nGardening tips", "content": "{\"match\": null}"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('resolver', 'custom-openai', 'bg-model', $1, $2::jsonb, true, ARRAY['background'], '{\"background\": \"primary\"}')",
+    )
+    .bind(format!("{}/v1", fake.root))
+    .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"}}).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = state(&pool);
+    // The router binds the install the note service embeds and guesses with.
+    let _app = router(Arc::clone(&state));
+    let run = executor(&state, turn()).await.unwrap();
+    let write = |title: &str, body: &str| {
+        run("notes__write_note", json!({"title": title, "body": body})).unwrap()
+    };
+    let overview: Value = serde_json::from_str(
+        &write(
+            "Octipus architecture overview",
+            "How the services fit together.",
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let overview_id = overview["id"].as_str().unwrap().to_owned();
+    write(
+        "Weekly plan",
+        "Read [[Octipus Architecture]] first, then [[Gardening tips]].",
+    )
+    .await
+    .unwrap();
+    let edge = |r: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<String>, Option<f64>)>(
+                "SELECT to_id::text, confidence::float8 FROM knowledge_links
+                 WHERE to_ref = $1 AND origin = 'wikilink'",
+            )
+            .bind(r)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let (bound, confidence) = edge("octipus-architecture").await;
+    assert_eq!(
+        bound.as_deref(),
+        Some(overview_id.as_str()),
+        "the guess binds the edge"
+    );
+    assert!(confidence.is_some_and(|c| c > 0.35), "{confidence:?}");
+    assert_eq!(
+        edge("gardening-tips").await,
+        (None, None),
+        "null leaves the ghost"
+    );
+    let asked: Vec<Value> = fake
+        .chats
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c["model"] == "bg-model")
+        .cloned()
+        .collect();
+    assert_eq!(asked.len(), 2, "one guess per ghost ref: {asked:?}");
+    assert_eq!(asked[0]["temperature"], 0.0);
+    assert!(
+        asked[0]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("SECURITY RULES:"),
+        "{}",
+        asked[0]["messages"][0]
+    );
+    assert_eq!(
+        asked[0]["messages"][1]["content"],
+        "LINK TEXT:\nOctipus Architecture\n\nCANDIDATES:\n1. Octipus architecture overview"
+    );
+
+    let exact: Value = serde_json::from_str(
+        &write("Octipus Architecture", "The canonical page.")
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let exact_id = exact["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        edge("octipus-architecture").await,
+        (Some(exact_id), None),
+        "an exact slug takes the guessed binding back"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// KI #66: the root's `remember_this`, `update_work_plan` and
+/// `get_work_plan` run natively in a real turn: a fact quoted from the
+/// owner's own message is judged and stored (an exact repeat is a NOOP, a
+/// quote the owner never wrote is refused), and the work plan is saved on
+/// the session and read back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn root_meta_tools_remember_and_track_the_work_plan() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fact = json!({"fact": "The user prefers tabs for indentation", "fact_type": "preference",
+                      "quote": "I prefer tabs for indentation", "kind": "preference"});
+    let fake = Fake::start(vec![
+        json!({"content": "", "tool_calls": [
+            call("r1", "remember_this", &fact),
+            call("w1", "update_work_plan", &json!({"revision": 0, "title": "Tabs", "goal": "Use tabs",
+                "summary": "start", "kind": "execution",
+                "steps": [{"id": "s1", "title": "Reindent", "status": "working", "evidence": "started"}]})),
+        ]}),
+        json!({"content": "", "tool_calls": [
+            call("r2", "remember_this", &fact),
+            call("r3", "remember_this", &json!({"fact": "The user owns a red bicycle", "fact_type": "profile",
+                "quote": "I own a red bicycle"})),
+            call("g1", "get_work_plan", &json!({})),
+        ]}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "Please remember: I prefer tabs for indentation.").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(chats.len() >= 3, "{body}");
+    let first = tool_results(&chats[1]);
+    let second = tool_results(&chats[2]);
+    let r1: Value = serde_json::from_str(&first["r1"]).unwrap();
+    assert_eq!(r1["stored"], true, "{r1}");
+    assert_eq!(r1["action"], "ADD");
+    assert_eq!(r1["fact"], "The user prefers tabs for indentation");
+    let stored: Vec<(String, String)> =
+        sqlx::query_as("SELECT id::text, content FROM memories WHERE user_id::text = $1")
+            .bind(ALICE)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(r1["memory_id"], stored[0].0.as_str());
+    let w1: Value = serde_json::from_str(&first["w1"]).unwrap();
+    assert_eq!(w1["revision"], 1, "{w1}");
+    assert_eq!(w1["kind"], "execution");
+    assert_eq!(
+        w1["changedSteps"],
+        json!([{"id": "s1", "title": "Reindent", "status": "working"}])
+    );
+
+    let r2: Value = serde_json::from_str(&second["r2"]).unwrap();
+    assert_eq!(
+        r2,
+        json!({"stored": false, "action": "NOOP", "reason": "already handled this fact earlier in the session"})
+    );
+    let r3: Value = serde_json::from_str(&second["r3"]).unwrap();
+    assert_eq!(r3["stored"], false, "{r3}");
+    assert!(
+        r3["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("quote not accepted ("),
+        "{r3}"
+    );
+    let plan: Value = serde_json::from_str(&second["g1"]).unwrap();
+    assert_eq!(plan["revision"], 1, "{plan}");
+    assert_eq!(plan["current"]["steps"][0]["title"], "Reindent");
+    let saved: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->'workPlan'->'current'->>'title' FROM sessions WHERE id::text = $1",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved.as_deref(), Some("Tabs"));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// KI #66 `fireMemoryUpdate`: after a root turn the owner's own message is
+/// sent to the background extractor and a quoted fact is judged and stored;
+/// a fact whose quote the owner never wrote is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_root_turn_learns_from_the_owners_own_words() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let facts = json!({"facts": [
+        {"fact_type": "preference", "content": "The user prefers tabs for indentation",
+         "confidence": 0.9, "kind": "preference", "quote": "I prefer tabs for indentation", "m": ["m1"]},
+        {"fact_type": "profile", "content": "The user owns a red bicycle",
+         "confidence": 0.9, "quote": "I own a red bicycle", "m": ["m1"]},
+    ]});
+    let fake = Fake::start(vec![
+        json!({"when": "Today:", "content": facts.to_string()}),
+        json!({"content": "Noted."}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        "UPDATE model_config SET topics = ARRAY['background'] WHERE name = 'chat-model'",
+    )
+    .await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "By the way, I prefer tabs for indentation.").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut stored: Vec<String> = Vec::new();
+    for _ in 0..100 {
+        stored = sqlx::query_scalar("SELECT content FROM memories WHERE user_id::text = $1")
+            .bind(ALICE)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        if !stored.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT role::text, content, author_user_id::text, metadata::text FROM messages ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let n = fake.chats.lock().unwrap().len();
+    assert_eq!(
+        stored,
+        vec!["The user prefers tabs for indentation".to_owned()],
+        "{n} model calls; {rows:?}"
+    );
+    let asked = fake.chats.lock().unwrap().clone();
+    let extractor = asked
+        .iter()
+        .find(|c| c.to_string().contains("Today:"))
+        .expect("extractor called");
+    assert!(
+        extractor
+            .to_string()
+            .contains("[m1] By the way, I prefer tabs for indentation.")
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// KI #66 `CompanionDispatcher.tick`: the owner's started session runs as a
+/// delegated `monitor` turn and its receipt is saved; an expired lease turns
+/// `unknown` and a delegation whose authority is gone is cancelled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)]
+async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "Reindented the project."})]).await;
+    seed(&pool, &fake, root.path()).await;
+    let repo = root
+        .path()
+        .join("users")
+        .join(ALICE)
+        .join("workspaces/default/files/project");
+    std::fs::create_dir_all(&repo).unwrap();
+    let st = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    );
+    let app = router(Arc::clone(&st));
+    let (status, goal) = request(
+        &app,
+        "POST",
+        "/api/companion/goals",
+        json!({"requestKey":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "title":"Tabs",
+               "request":"Reindent with tabs", "outcome":"Tabs everywhere", "acceptanceCriteria":["No spaces"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    let uri = format!("/api/companion/goals/{}", goal["id"].as_str().unwrap());
+    let (status, authorized) = request(
+        &app,
+        "PUT",
+        &format!("{uri}/authorization"),
+        json!({"expectedRevision":goal["revision"],"profile":{"executionScope":"run","repoPath":repo}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{authorized}");
+    let (status, started) = request(
+        &app,
+        "POST",
+        &format!("{uri}/sessions"),
+        json!({"requestKey":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+               "expectedRevision":authorized["revision"], "projectPath":repo}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let sid = started["sessionId"].as_str().unwrap().to_owned();
+    // Two journal rows Node's tick also settles: an expired lease and a
+    // delegation under a settings revision that no longer exists.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind) VALUES
+           ('22222222-2222-4222-8222-222222222222', '{ALICE}', '{WS_A}', 'webchat', 'c2', 'chat'),
+           ('33333333-3333-4333-8333-333333333333', '{ALICE}', '{WS_A}', 'webchat', 'c3', 'chat');
+         INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, status, lease_token, lease_until)
+           VALUES ('{g}', gen_random_uuid(), '22222222-2222-4222-8222-222222222222', 'message_session', 'x',
+                   'running', gen_random_uuid(), now() - interval '1 minute');
+         INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, authority_settings_id, authority_revision)
+           VALUES ('{g}', gen_random_uuid(), '33333333-3333-4333-8333-333333333333', 'message_session', 'y',
+                   gen_random_uuid(), 7);",
+        g = goal["id"].as_str().unwrap()
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let goal_id = goal["id"].as_str().unwrap();
+    sqlx::query("UPDATE companion_goals SET token_budget = 1000 WHERE id = $1::uuid")
+        .bind(goal_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    let (status, wait): (String, String) =
+        sqlx::query_as("SELECT status, result FROM companion_actions WHERE session_id = $1::uuid")
+            .bind(&sid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "queued");
+    assert_eq!(
+        wait,
+        "Waiting: explicit goal token budget needs native reservation"
+    );
+
+    sqlx::query("UPDATE companion_goals SET token_budget = NULL WHERE id = $1::uuid")
+        .bind(goal_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    let mut journal: Vec<(String, String, Option<String>)> = Vec::new();
+    for _ in 0..150 {
+        journal = sqlx::query_as(
+            "SELECT session_id::text, status, result FROM companion_actions ORDER BY session_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        if journal
+            .iter()
+            .all(|(_, s, _)| s != "running" && s != "queued")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let of = |s: &str| journal.iter().find(|(id, _, _)| id == s).cloned().unwrap();
+    let (_, status, result) = of(&sid);
+    // Node stores the turn's response, `_Sources: …_` footer included.
+    assert_eq!(status, "completed", "{journal:?}");
+    assert!(
+        result
+            .as_deref()
+            .is_some_and(|r| r.starts_with("Reindented the project.")),
+        "{journal:?}"
+    );
+    assert_eq!(
+        of("22222222-2222-4222-8222-222222222222").1,
+        "unknown",
+        "{journal:?}"
+    );
+    assert_eq!(
+        of("33333333-3333-4333-8333-333333333333"),
+        (
+            "33333333-3333-4333-8333-333333333333".into(),
+            "cancelled".into(),
+            Some("Automatic delegation was revoked or reconfigured.".into())
+        )
+    );
+    let asked = fake.chats.lock().unwrap().clone();
+    let turn = asked.last().unwrap().to_string();
+    assert!(
+        turn.contains("[From Companion, the owner's coordinator."),
+        "{turn}"
+    );
+    assert!(turn.contains("Companion goal: Tabs"), "{turn}");
+    let trigger: String = sqlx::query_scalar(
+        "SELECT metadata->>'trigger' FROM messages WHERE session_id = $1::uuid AND role = 'user'",
+    )
+    .bind(&sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(trigger, "monitor");
     drop(fake);
     pool.close().await;
     drop(pg);

@@ -8,17 +8,15 @@
 //! ([`crate::gateway::handlers`]);
 //! without it Node's hub owns every live document.
 //!
-//! Deviations from Node, each dark only (see docs/handoffs/e9093200.md):
-//! typed ticks do not reach their to-dos ([`Host::ticks`] is a no-op until
-//! `reconcileNoteTasks` is ported, 5d658c67), and a refresh neither heals
-//! owed ticks nor guesses ghost links; chunks go to the catch-up backlog as
-//! the personal re-index does without an embedding client.
+//! Typed ticks reach their tasks on live revision commit. A refresh heals
+//! owed ticks and resolves exact ghost links. Space indexing records a
+//! catch-up backlog entry when no embedding model is available.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use async_trait::async_trait;
-use octipus_collab::hub::{DocumentHub, Host, Member, Revision, Role, StoredNote};
+use octipus_collab::hub::{DocumentHub, Host, Member, Revision, RevisionKind, Role, StoredNote};
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -206,21 +204,26 @@ impl Host for PgHost {
         }
         let e = |e: sqlx::Error| e.to_string();
         let mut tx = self.db.begin().await.map_err(e)?;
-        let written = sqlx::query(
-            "UPDATE notes SET body = $4, body_sha256 = $5, updated_at = now()
-             WHERE id = $1::uuid AND workspace_id = $2::uuid AND body_sha256 = $3",
+        let before: Option<String> = sqlx::query_scalar(
+            "WITH previous AS (
+                SELECT id, body FROM notes
+                WHERE id = $1::uuid AND workspace_id = $2::uuid AND body_sha256 = $3
+                FOR UPDATE
+             )
+             UPDATE notes n SET body = $4, body_sha256 = $5, updated_at = now()
+             FROM previous WHERE n.id = previous.id RETURNING previous.body",
         )
         .bind(&r.note_id)
         .bind(&r.workspace_id)
         .bind(expected_sha)
         .bind(&r.body)
         .bind(&r.sha256)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(e)?;
-        if written.rows_affected() == 0 {
+        let Some(before) = before else {
             return Ok(None);
-        }
+        };
         let mut authors: Vec<&str> = vec![];
         for a in &r.authors {
             if !authors.contains(&a.as_str()) {
@@ -246,6 +249,43 @@ impl Host for PgHost {
         .await
         .map_err(e)?;
         tx.commit().await.map_err(e)?;
+        // Detached: the hub still holds this note's slot, and a task update
+        // writes its line back through the same hub, so awaiting it here
+        // deadlocks the save (Node queues reconciliation too).
+        if r.origin == RevisionKind::Live
+            && before.contains("^todo-")
+            && let (Some(state), Some(author)) = (self.state.upgrade(), r.authors.last().cloned())
+        {
+            let (db, note_id, workspace_id, after) = (
+                self.db.clone(),
+                r.note_id.clone(),
+                r.workspace_id.clone(),
+                r.body.clone(),
+            );
+            tokio::spawn(async move {
+                use crate::routes::tasks::note_lines::{TaskScope, Who, reconcile};
+                let space = crate::routes::notes_space::Space {
+                    ws: workspace_id,
+                    user: author.clone(),
+                    role: "editor".into(),
+                    archived: false,
+                    folders: None,
+                };
+                let principal = space.principal();
+                reconcile(
+                    Some(&state),
+                    &db,
+                    TaskScope::Space(&principal),
+                    &note_id,
+                    (&before, &after),
+                    Who {
+                        user: &author,
+                        on_behalf_of: None,
+                    },
+                )
+                .await;
+            });
+        }
         Ok(Some(id))
     }
 
@@ -256,9 +296,16 @@ impl Host for PgHost {
         user_id: &str,
         previous_body: &str,
     ) -> Result<Option<String>, String> {
-        crate::routes::notes_write::refresh_space_note(&self.db, note_id, user_id, previous_body)
-            .await
-            .map_err(|f| format!("{f:?}"))
+        let state = self.state.upgrade();
+        crate::routes::notes_write::refresh_space_note(
+            state.as_deref(),
+            &self.db,
+            note_id,
+            user_id,
+            previous_body,
+        )
+        .await
+        .map_err(|f| format!("{f:?}"))
     }
 
     fn send(&self, connection_id: &str, message: Value) {

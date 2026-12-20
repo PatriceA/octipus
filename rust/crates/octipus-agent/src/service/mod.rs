@@ -288,6 +288,8 @@ pub struct MessageResult {
     /// The concurrent-agent cap refused the spawn and nothing was stored.
     pub not_started: bool,
     pub spoken: bool,
+    /// The turn's run id: its media (`takeTurnMedia`) are filed under it.
+    pub run_id: Option<String>,
 }
 
 impl MessageResult {
@@ -306,6 +308,7 @@ impl MessageResult {
             limit: None,
             not_started: false,
             spoken: false,
+            run_id: None,
         }
     }
 
@@ -908,10 +911,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
         };
         let channel = opts.channel.as_deref().unwrap_or("api");
-        let trigger = if opts.group_context.is_some() {
-            "room"
-        } else {
-            "user"
+        let trigger = match (opts.group_context.is_some(), channel) {
+            (true, _) => "room",
+            (false, "monitor") => "monitor",
+            (false, _) => "user",
         };
         let extras = TurnExtras {
             model_name: built.model_name.clone(),
@@ -1160,6 +1163,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             limit: None,
             not_started: false,
             spoken: false,
+            run_id: extras.run_id.clone(),
         })
     }
 
@@ -1309,7 +1313,7 @@ impl<F: RootAgentFactory> AgentService<F> {
     /// Stop the session's running turn for a `restart` send (only the
     /// caller's own turn, and only the caller's agents).
     fn interrupt(&self, session_id: &str, user_id: &str) -> &'static str {
-        let agents = self.runner.manager.get_by_session(session_id);
+        let agents = self.runner.manager.turn_agents(session_id);
         let Some(root) = agents
             .iter()
             .find(|a| a.status() == AgentStatus::Running && a.context().root)

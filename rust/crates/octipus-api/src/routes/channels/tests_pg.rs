@@ -71,6 +71,14 @@ async fn fake_telegram() -> (String, Calls, tokio::task::JoinHandle<()>) {
         Path((_bot, method)): Path<(String, String)>,
         Json(body): Json<Value>,
     ) -> Json<Value> {
+        let mut body = body;
+        // A prompt must be answerable the moment it shows (KI #68).
+        if body["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Approval Required"))
+        {
+            body["recordedAtSend"] = json!(super::approvals::any_posted());
+        }
         calls.lock().unwrap().push((method.clone(), body.clone()));
         if body["chat_id"] == 77 {
             return Json(
@@ -122,19 +130,37 @@ struct Rig {
     bot: tokio::task::JoinHandle<()>,
 }
 
+type ReplyGate = Arc<(tokio::sync::Notify, tokio::sync::Notify)>;
+
 async fn rig(db: &PgPool) -> Rig {
+    rig_with_reply_gate(db, None).await
+}
+
+async fn rig_with_reply_gate(db: &PgPool, gate: Option<ReplyGate>) -> Rig {
     use axum::response::IntoResponse as _;
     let db = db.clone();
     let (bot_api, sent, bot) = fake_telegram().await;
     let requested = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&requested);
+    let gate = Arc::new(Mutex::new(gate));
     let provider = axum::Router::new().route(
         "/v1/chat/completions",
         post(move |Json(body): Json<Value>| {
             let recorded = Arc::clone(&recorded);
+            let gate = Arc::clone(&gate);
             async move {
                 let stream = body["stream"] == json!(true);
+                let is_room_turn = body["messages"].to_string().contains("Bridged question");
                 recorded.lock().unwrap().push(body);
+                let reply_gate = if is_room_turn {
+                    gate.lock().unwrap().take()
+                } else {
+                    None
+                };
+                if let Some(gate) = reply_gate {
+                    gate.0.notify_one();
+                    gate.1.notified().await;
+                }
                 if !stream {
                     return Json(json!({"id":"group-test","object":"chat.completion",
                         "model":"group-test","created":0,"choices":[{"index":0,
@@ -296,6 +322,15 @@ async fn public_group_turn_uses_only_public_context_and_requires_current_link() 
 /// back to the thread, and a second message of the thread reuses the room.
 #[tokio::test]
 async fn bound_channel_turns_run_in_the_threads_room() {
+    Box::pin(run_bound_channel_turn(false)).await;
+}
+
+#[tokio::test]
+async fn bound_channel_membership_revoked_mid_turn_suppresses_reply() {
+    Box::pin(run_bound_channel_turn(true)).await;
+}
+
+async fn run_bound_channel_turn(revoke_membership: bool) {
     use super::group::{Dispatch, GroupInbound, Member, run_turn};
     use super::group_store::{Join, join, resolve_bridged_room};
 
@@ -311,6 +346,7 @@ async fn bound_channel_turns_run_in_the_threads_room() {
     .execute(&db)
     .await
     .unwrap();
+    let gate: Option<ReplyGate> = revoke_membership.then(Arc::default);
     let Rig {
         state,
         channel,
@@ -318,7 +354,7 @@ async fn bound_channel_turns_run_in_the_threads_room() {
         requested,
         serving,
         bot,
-    } = rig(&db).await;
+    } = rig_with_reply_gate(&db, gate.clone()).await;
     let Join::Enrolled(mut group) = join(&db, "telegram", "-420043", Some("Crew"), USER)
         .await
         .unwrap()
@@ -355,10 +391,22 @@ async fn bound_channel_turns_run_in_the_threads_room() {
         },
         take: None,
     };
-    tokio::time::timeout(
-        std::time::Duration::from_mins(1),
-        run_turn(&state, &channel, dispatch),
-    )
+    let turn = Box::pin(run_turn(&state, &channel, dispatch));
+    let revoke = async {
+        if let Some(gate) = gate {
+            gate.0.notified().await;
+            sqlx::query("DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid")
+                .bind(SPACE)
+                .bind(USER)
+                .execute(&db)
+                .await
+                .unwrap();
+            gate.1.notify_one();
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_mins(1), async {
+        tokio::join!(turn, revoke);
+    })
     .await
     .expect("the bridged turn ended");
 
@@ -400,7 +448,8 @@ async fn bound_channel_turns_run_in_the_threads_room() {
             sent.iter().any(|(method, body)| method == "sendMessage"
                 && body["chat_id"] == -420_043
                 && body["text"] == "Public answer"
-                && body["reply_to_message_id"] == 12),
+                && body["reply_to_message_id"] == 12)
+                != revoke_membership,
             "{sent:?}"
         );
         assert!(
@@ -851,5 +900,1121 @@ async fn a_secret_channel_setting_never_comes_from_the_settings_table() {
     )
     .await;
     assert_eq!(app.as_deref(), Some("stored-app"));
+    drop(pg);
+}
+
+/// KI #81: the cron owner's tick (`cron::state_tick`, cron.rs) runs the
+/// channel listen tick: a group chat in listen mode with a question left
+/// unanswered for 15 minutes gets one offer of help from the `background`
+/// model through the Telegram adapter, threaded to the question, with the
+/// listen handover appended; the slot is claimed (count 1), and a second
+/// tick inside `min_minutes_between` posts nothing more.
+#[tokio::test]
+async fn cron_tick_runs_the_channel_listen_tick_through_the_adapter() {
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query(
+        "UPDATE model_config SET topics = ARRAY['background'], topic_roles = '{\"background\": \"primary\"}' WHERE name = 'group-test'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    for (key, value, kind) in [
+        ("groupChannels.unpromptedEnabled", "true", "boolean"),
+        ("modules.enabled", "[\"channels\"]", "json"),
+    ] {
+        sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+            .bind(key).bind(value).bind(kind).execute(&db).await.unwrap();
+    }
+    // Before the front boots: its settings snapshot is read then.
+    let rig = rig(&db).await;
+    let chat = "-100777";
+    let group: String = sqlx::query_scalar(
+        "INSERT INTO group_channels (channel_type, channel_id, label, owner_user_id, mode)
+         VALUES ('telegram', $1, 'Ops', $2::uuid, 'listen') RETURNING id::text",
+    )
+    .bind(chat)
+    .bind(USER)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    registry::register(Arc::clone(&rig.channel));
+    let at = (chrono::Utc::now() - chrono::Duration::minutes(15))
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    super::group::record(
+        "telegram",
+        chat,
+        "501",
+        super::group::Buffered {
+            id: "501".into(),
+            author: "bob".into(),
+            author_id: Some("9001".into()),
+            text: "Does anyone know why the staging DB is slow?".into(),
+            at,
+            addressed: false,
+        },
+    );
+    crate::cron::state_tick(&rig.state).await;
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let found: Vec<Value> = rig
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(m, b)| m == "sendMessage" && b["chat_id"].to_string().contains("100777"))
+                .map(|(_, b)| b.clone())
+                .collect();
+            if !found.is_empty() {
+                break found;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the cron tick posted nothing");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0]["text"],
+        "Public answer Mention me to hand it to me."
+    );
+    assert_eq!(
+        sent[0]["reply_to_message_id"].to_string().trim_matches('"'),
+        "501"
+    );
+    let (count, mode): (i32, String) = sqlx::query_as(
+        "SELECT unprompted_count::int4, mode FROM group_channels WHERE id = $1::uuid",
+    )
+    .bind(&group)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!((count, mode.as_str()), (1, "listen"));
+    // A second tick inside the minimum gap posts nothing more.
+    crate::cron::state_tick(&rig.state).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let posts = rig
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "sendMessage")
+        .count();
+    assert_eq!(posts, 1);
+    registry::unregister("telegram");
+    rig.serving.abort();
+    rig.bot.abort();
+    db.close().await;
+    drop(pg);
+}
+
+/// KI #68 browser relay (`relayRoomMessage`): a member's post in the web room
+/// of a bound thread goes out through the channel's adapter, then the room's
+/// answer to it; nothing is relayed while the channels module is off.
+#[tokio::test]
+async fn browser_posts_in_a_bound_room_are_relayed_through_the_adapter() {
+    use super::group_store::{Join, join, resolve_bridged_room};
+    use crate::pipeline::auth::{Credential, Principal, User};
+
+    const SPACE: &str = "33333333-3333-4333-8333-333333333334";
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "INSERT INTO workspaces (user_id, slug, name, files_dir, is_default, kind)
+           VALUES ('{USER}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared');
+         INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{USER}', 'owner');
+         INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test');"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let rig = rig(&db).await;
+    let Join::Enrolled(mut group) = join(&db, "telegram", "-420044", Some("Crew"), USER)
+        .await
+        .unwrap()
+    else {
+        panic!("group was not enrolled");
+    };
+    sqlx::query("UPDATE group_channels SET workspace_id = $2::uuid WHERE id = $1::uuid")
+        .bind(&group.id)
+        .bind(SPACE)
+        .execute(&db)
+        .await
+        .unwrap();
+    group.workspace_id = Some(SPACE.into());
+    let room = resolve_bridged_room(&db, &group, super::MAIN_THREAD, Some("Web"))
+        .await
+        .unwrap();
+    registry::register(Arc::clone(&rig.channel));
+    let principal = Principal {
+        user: Some(User {
+            id: USER.into(),
+            username: "u".into(),
+            is_admin: false,
+            scopes: Vec::new(),
+            credential: Credential::Session { user_agent: None },
+            actor_user_id: None,
+        }),
+        workspace: None,
+    };
+    let posted = crate::routes::rooms::post(
+        State(Arc::clone(&rig.state)),
+        axum::Extension(principal),
+        Path((SPACE.to_owned(), room.clone())),
+        axum::body::Bytes::from(
+            json!({ "content": "from the web Bridged question", "addressed": true }).to_string(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(
+        posted.body()["messageId"].is_string(),
+        "{:?}",
+        posted.body()
+    );
+    let relayed = |sent: &[(String, Value)]| {
+        sent.iter()
+            .filter(|(method, body)| method == "sendMessage" && body["chat_id"] == -420_044)
+            .map(|(_, body)| body["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_mins(1);
+    loop {
+        let texts = relayed(&rig.sent.lock().unwrap());
+        if texts.len() >= 2 || tokio::time::Instant::now() > deadline {
+            assert_eq!(
+                texts,
+                [
+                    "*u* (in the web room): from the web Bridged question",
+                    "Public answer"
+                ]
+            );
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// Review KI-C #6 (KI #68): an approval raised in a shared chat that is not
+/// the user's own reaches it only while the user is talking there
+/// (`attendChat`), and then without its details.
+#[tokio::test]
+async fn approvals_reach_an_attended_shared_chat_without_details_issue68() {
+    use crate::approvals::Ask;
+    use tokio_util::sync::CancellationToken;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "-100")
+        .await
+        .unwrap();
+    let ask = |question: &'static str| {
+        let state = Arc::clone(&rig.state);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68b",
+                summary: "Read the private mailbox",
+                question,
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_secs(5),
+                    CancellationToken::new(),
+                )
+                .await
+        })
+    };
+    let shared = |sent: &Calls| {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == -100)
+            .map(|(_, b)| b["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // Nobody is talking there: the approval waits in the web app.
+    let unattended = ask("Open the inbox?");
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert!(shared(&rig.sent).is_empty(), "{:?}", shared(&rig.sent));
+    unattended.abort();
+
+    // The user is in that chat now: a prompt without the details.
+    let attending = super::approvals::attend_chat(&session);
+    let attended = ask("Forward the mail?");
+    let mut posted = Vec::new();
+    for _ in 0..100 {
+        posted = shared(&rig.sent);
+        if !posted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    assert!(
+        posted[0].contains("a step needs your approval"),
+        "{posted:?}"
+    );
+    assert!(
+        !posted[0].contains("Read the private mailbox") && !posted[0].contains("Forward the mail?"),
+        "{posted:?}"
+    );
+    attended.abort();
+    drop(attending);
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// KI #68 interaction and delivery callbacks: an approval raised in a
+/// linked chat's session is posted there and a typed reply answers it; a
+/// queued `approval` delivery is dropped once nobody waits for it
+/// (`stillWanted`) and, sent on retry, is recorded so a reply in that chat
+/// answers it (`onSent`); when the record cannot be made it is requeued,
+/// not sent.
+#[tokio::test]
+async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_their_request() {
+    use crate::approvals::Ask;
+    use tokio_util::sync::CancellationToken;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    let ask = |question: &'static str| {
+        let state = Arc::clone(&rig.state);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68",
+                summary: "Deploy the release",
+                question,
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_mins(1),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap()
+        })
+    };
+    let texts = |sent: &Calls| {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == 42)
+            .map(|(_, b)| b["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let wait_for = |needle: &'static str| {
+        let sent = Arc::clone(&rig.sent);
+        async move {
+            for _ in 0..200 {
+                if texts(&sent).iter().any(|t| t.contains(needle)) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("{needle:?} was not sent: {:?}", texts(&sent));
+        }
+    };
+    let reply = |text: &'static str| {
+        super::inbound::route(
+            Arc::clone(&rig.state),
+            Arc::clone(&rig.channel),
+            super::inbound::Inbound {
+                chat: "42".into(),
+                user: USER.into(),
+                text: text.into(),
+                message_id: None,
+                attachments: Vec::new(),
+            },
+        )
+    };
+
+    // Posted with its details in the user's own chat; "yes" approves it.
+    let first = ask("Ship it?");
+    wait_for("Ship it?").await;
+    assert!(
+        texts(&rig.sent)
+            .iter()
+            .any(|t| t.contains("Approval Required") && t.contains("Deploy the release"))
+    );
+    // Recorded before it reached the platform, so the reply below, sent at
+    // once, cannot land between the send and the record (KI #68).
+    assert!(
+        rig.sent.lock().unwrap().iter().any(|(_, b)| b["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Ship it?"))
+            && b["recordedAtSend"] == true),
+        "the prompt was sent before it was recorded"
+    );
+    reply("yes").await;
+    let answer = first.await.unwrap();
+    assert_eq!(answer["approved"], true, "{answer}");
+    wait_for("Approved. Continuing...").await;
+    let turns = rig.requested.lock().unwrap().len();
+    assert_eq!(turns, 0, "the reply started no agent turn");
+
+    // A queued prompt whose request stopped waiting is dropped, not sent.
+    let gone: String = sqlx::query_scalar(
+        "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, kind, meta, attempts, next_attempt_at)
+         VALUES ($1::uuid, 'telegram', '42', 'stale prompt', 'approval', $2::jsonb, 1, now() - interval '1 second')
+         RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(json!({ "requestId": answer["requestId"] }).to_string())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // A prompt for a waiting request, sent on retry, is answerable there.
+    let second = ask("Migrate the database?");
+    wait_for("Migrate the database?").await;
+    let pending: String = sqlx::query_scalar(
+        "SELECT id::text FROM agent_approvals WHERE status = 'pending' AND question = 'Migrate the database?'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // Forget the direct post: only the retried delivery records it now.
+    super::approvals::forget_all();
+    let queued: String = sqlx::query_scalar(
+        "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, kind, meta, attempts, next_attempt_at)
+         VALUES ($1::uuid, 'telegram', '42', 'Approval Required: retried prompt', 'approval', $2::jsonb, 1, now() - interval '1 second')
+         RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(json!({ "requestId": pending, "kind": "gate" }).to_string())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // The record cannot be made (the waiting requests cannot be read): the
+    // prompt is not sent unanswerable but requeued for the next retry (KI #68).
+    sqlx::query("ALTER TABLE agent_approvals RENAME TO agent_approvals_away")
+        .execute(&db)
+        .await
+        .unwrap();
+    let out = delivery::flush(&db, false).await;
+    sqlx::query("ALTER TABLE agent_approvals_away RENAME TO agent_approvals")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        out.unwrap(),
+        Flushed {
+            retry: 2,
+            ..Flushed::default()
+        }
+    );
+    assert!(
+        !texts(&rig.sent)
+            .iter()
+            .any(|t| t.contains("retried prompt")),
+        "the prompt was sent although it could not be recorded"
+    );
+    let (status, attempts, error, sent_at, _) = row(&db, &queued).await;
+    assert_eq!((status.as_str(), attempts, sent_at), ("pending", 2, false));
+    assert!(error.is_some());
+    assert!(!super::approvals::any_posted());
+
+    // Let only this delivery run. The view permits one statement to read
+    // approvals from the pool. The previous retry used up that read to
+    // check whether the request was waiting, then failed to record it.
+    sqlx::query(
+        "UPDATE channel_deliveries SET next_attempt_at = CASE WHEN id = $1::uuid
+             THEN now() ELSE 'infinity'::timestamptz END
+         WHERE id IN ($1::uuid, $2::uuid)",
+    )
+    .bind(&queued)
+    .bind(&gone)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE SEQUENCE test_approval_read AS integer MINVALUE 0 MAXVALUE 1 START WITH 1;
+         ALTER TABLE agent_approvals RENAME TO agent_approvals_away;
+         CREATE VIEW agent_approvals AS
+            SELECT id, status FROM agent_approvals_away
+            WHERE (SELECT nextval('test_approval_read')) = 1;",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let out = delivery::flush(&db, false).await;
+    sqlx::raw_sql(
+        "ALTER VIEW agent_approvals RENAME TO test_approval_view;
+         ALTER TABLE agent_approvals_away RENAME TO agent_approvals;",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        out.unwrap(),
+        Flushed {
+            sent: 1,
+            ..Flushed::default()
+        }
+    );
+    assert_eq!(row(&db, &queued).await.0, "sent");
+    // The retry records its prompt before the platform sees it, so a reply
+    // typed while the delivery is in flight answers it (KI #68).
+    assert!(
+        rig.sent.lock().unwrap().iter().any(|(_, b)| b["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("retried prompt"))
+            && b["recordedAtSend"] == true),
+        "the retried prompt was sent before it was recorded"
+    );
+    reply("no").await;
+    let answer = second.await.unwrap();
+    assert_eq!(answer["approved"], false, "{answer}");
+    wait_for("Declined.").await;
+
+    sqlx::query("UPDATE channel_deliveries SET next_attempt_at = now() WHERE id = $1::uuid")
+        .bind(&gone)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        delivery::flush(&db, false).await.unwrap(),
+        Flushed {
+            dropped: 1,
+            ..Flushed::default()
+        }
+    );
+    assert_eq!(row(&db, &gone).await.2.as_deref(), Some("no longer wanted"));
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// KI #68: an ASK-level permission request of a Telegram session is posted
+/// in its chat and answered by a typed reply there; the waiting agent wakes
+/// with the answer, and the confirmation names the tool. A CLI question
+/// stays pending until it gets a valid answer or is declined. A prompt
+/// that cannot be delivered is denied so the turn does not hang.
+#[tokio::test]
+async fn permission_prompts_are_answered_by_typed_replies_issue68() {
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    super::permission_prompts::forget_all();
+    let pm = rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(db.clone());
+            super::permission_prompts::listen(&rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    let texts = |chat: i64| {
+        rig.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, b)| m == "sendMessage" && b["chat_id"] == chat)
+            .map(|(_, b)| b["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let wait_for = |chat: i64, needle: &'static str| {
+        let sent = Arc::clone(&rig.sent);
+        async move {
+            for _ in 0..200 {
+                let hit = sent.lock().unwrap().iter().any(|(m, b)| {
+                    m == "sendMessage"
+                        && b["chat_id"] == chat
+                        && b["text"].as_str().is_some_and(|t| t.contains(needle))
+                });
+                if hit {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("{needle:?} was not sent to {chat}");
+        }
+    };
+    let reply = |text: &'static str| {
+        super::inbound::route(
+            Arc::clone(&rig.state),
+            Arc::clone(&rig.channel),
+            super::inbound::Inbound {
+                chat: "42".into(),
+                user: USER.into(),
+                text: text.into(),
+                message_id: None,
+                attachments: Vec::new(),
+            },
+        )
+    };
+    let request = |session: String, command: &str| ApprovalRequest {
+        user_id: USER.into(),
+        agent_id: "agent-68".into(),
+        tool_id: "shell".into(),
+        action: "execute".into(),
+        tool_name: Some("shell".into()),
+        args: json!({ "command": command }),
+        session_id: Some(session),
+        ..ApprovalRequest::default()
+    };
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+
+    // Posted with its details; "yes" approves it and wakes the agent.
+    let id = pm
+        .request_approval(request(session.clone(), "ls -la"))
+        .await
+        .unwrap();
+    wait_for(42, "Command: ls -la").await;
+    assert!(
+        texts(42)
+            .iter()
+            .any(|t| t.starts_with("🔒 Permission required: the agent wants to use \"shell\"."))
+    );
+    reply("yes").await;
+    let (approved, _) = pm
+        .wait_for_approval(&id, None, None, Some(std::time::Duration::from_secs(5)))
+        .await;
+    assert!(approved, "the typed yes did not approve the request");
+    wait_for(42, "Permission granted for \"shell\". Continuing...").await;
+    assert_eq!(
+        rig.requested.lock().unwrap().len(),
+        0,
+        "the reply started a turn"
+    );
+
+    let question = pm
+        .request_approval(ApprovalRequest {
+            tool_id: octipus_agent::swarm::CLI_QUESTION_TOOL.into(),
+            tool_name: Some("ask".into()),
+            args: json!({ "questions": [{ "question": "Which database?" }] }),
+            ..request(session.clone(), "")
+        })
+        .await
+        .unwrap();
+    wait_for(42, "Which database?").await;
+    let state = &rig.state;
+    let try_reply = |chat: &'static str, text: &'static str, has_attachments| async move {
+        super::permission_prompts::try_resolve_prompt_reply(
+            state,
+            &super::approvals::Reply {
+                user: USER,
+                kind: "telegram",
+                chat,
+                thread: None,
+                text,
+                has_attachments,
+            },
+        )
+        .await
+        .unwrap()
+    };
+    assert!(!try_reply("43", "no", false).await);
+    assert!(!try_reply("42", "no", true).await);
+    assert!(!try_reply("42", "maybe", false).await);
+    reply("yes").await;
+    wait_for(42, "\"yes\" alone does not answer them").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(&question)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "pending");
+    reply("no").await;
+    wait_for(42, "Permission denied for \"ask\".").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(&question)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "denied");
+
+    // Resolution from the web app removes the prompt from the chat too.
+    let id = pm
+        .request_approval(request(session.clone(), "rm -rf build"))
+        .await
+        .unwrap();
+    wait_for(42, "Command: rm -rf build").await;
+    assert!(pm.deny(&id, USER, None).await.unwrap());
+    assert!(!try_reply("42", "no", false).await);
+
+    // An undeliverable prompt is denied, not left to stall.
+    let failing = super::inbound::resolve_session(&db, USER, "telegram", "77")
+        .await
+        .unwrap();
+    let id = pm
+        .request_approval(request(failing, "make deploy"))
+        .await
+        .unwrap();
+    let (approved, resolution) = pm
+        .wait_for_approval(&id, None, None, Some(std::time::Duration::from_secs(5)))
+        .await;
+    assert!(!approved);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "denied", "{resolution:?}");
+    super::permission_prompts::forget_all();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// KI #68 review: permission details go only to a chat that is still the
+/// user's verified own (not after the binding is revoked or moved to
+/// another user), and a reply is bound to the prompts that were newest when
+/// it came in: a prompt posted later is never answered by it, and one
+/// resolved meanwhile is reported as stale. Both prompt kinds are pending.
+#[tokio::test]
+async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue68() {
+    use crate::approvals::{Ask, Decision, Responder};
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+    use tokio_util::sync::CancellationToken;
+
+    const OTHER: &str = "33333333-3333-4333-8333-333333333333";
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, username, email) VALUES ($1::uuid, 'other', 'o@example.test')",
+    )
+    .bind(OTHER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    super::permission_prompts::forget_all();
+    let pm = rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(db.clone());
+            super::permission_prompts::listen(&rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    let sent_with = |needle: &str| {
+        rig.sent.lock().unwrap().iter().any(|(m, b)| {
+            m == "sendMessage"
+                && b["chat_id"] == 42
+                && b["text"].as_str().is_some_and(|t| t.contains(needle))
+        })
+    };
+    let wait_for = |needle: &'static str| async move {
+        for _ in 0..200 {
+            if sent_with(needle) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("{needle:?} was not sent to 42");
+    };
+    let status = |id: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT status FROM permission_requests WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    let request = |command: &str| ApprovalRequest {
+        user_id: USER.into(),
+        agent_id: "agent-68".into(),
+        tool_id: "shell".into(),
+        action: "execute".into(),
+        tool_name: Some("shell".into()),
+        args: json!({ "command": command }),
+        session_id: Some(session.clone()),
+        ..ApprovalRequest::default()
+    };
+    let reply = |text: &'static str| super::approvals::Reply {
+        user: USER,
+        kind: "telegram",
+        chat: "42",
+        thread: None,
+        text,
+        has_attachments: false,
+    };
+    let state = &rig.state;
+
+    // Both kinds pending: an older permission prompt and a newer approval.
+    let first = pm.request_approval(request("ls first")).await.unwrap();
+    wait_for("Command: ls first").await;
+    let before_approval = super::approvals::seen();
+    let ask = |question: &'static str| {
+        let state = Arc::clone(&rig.state);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68",
+                summary: "Deploy the release",
+                question,
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_mins(1),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap()
+        })
+    };
+    let approval = ask("Ship it?");
+    wait_for("Ship it?").await;
+    // A reply that came in before the approval was recorded never picks it,
+    // though the choice is made after the database reads.
+    let early = reply("no");
+    assert!(
+        super::approvals::newest_shown(state, &early, before_approval)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !super::approvals::try_resolve(state, &early, None, before_approval)
+            .await
+            .unwrap()
+    );
+    // The reply comes in now; both prompts are chosen at this point.
+    let r = reply("no");
+    let seen = super::approvals::seen();
+    let shown = super::approvals::newest_shown(state, &r, seen)
+        .await
+        .unwrap();
+    let chosen = super::permission_prompts::newest(&r);
+    assert!(shown.is_some() && chosen.is_some());
+    // A newer permission prompt arrives while the reply is handled, and the
+    // chosen one is resolved in the web app.
+    let later = pm.request_approval(request("rm -rf later")).await.unwrap();
+    wait_for("Command: rm -rf later").await;
+    assert!(pm.approve(&first, USER, None).await.unwrap());
+    // The approval answer goes to the approval shown, not to the new prompt.
+    assert!(
+        super::approvals::try_resolve(state, &r, shown, seen)
+            .await
+            .unwrap()
+    );
+    let answer = approval.await.unwrap();
+    assert_eq!(answer["approved"], false, "{answer}");
+    assert_eq!(status(later.clone()).await, "pending");
+    // The chosen permission prompt was resolved meanwhile: stale, the new
+    // prompt is untouched; with nothing chosen the reply is not consumed.
+    assert!(
+        super::permission_prompts::try_resolve(&r, chosen)
+            .await
+            .unwrap()
+    );
+    wait_for("was already answered elsewhere or has expired").await;
+    assert_eq!(status(later.clone()).await, "pending");
+    assert!(
+        !super::permission_prompts::try_resolve(&r, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !super::approvals::try_resolve(state, &reply("yes"), None, seen)
+            .await
+            .unwrap()
+    );
+    assert_eq!(status(later.clone()).await, "pending");
+    assert!(pm.deny(&later, USER, None).await.unwrap());
+
+    // Close two posted approvals through the web decision path. The earlier
+    // reply can acknowledge the first closure only. A later reply still
+    // gets its own late notice, even though neither request is pending.
+    let close = |question: &'static str| async move {
+        let approval = ask(question);
+        wait_for(question).await;
+        let id: String = sqlx::query_scalar(
+            "SELECT id::text FROM agent_approvals WHERE question = $1 AND status = 'pending'",
+        )
+        .bind(question)
+        .fetch_one(state.db().unwrap())
+        .await
+        .unwrap();
+        let decision = state
+            .approvals
+            .decide(state, &id, Responder::Owner(USER), false, None)
+            .await
+            .unwrap();
+        assert!(matches!(decision, Decision::Resolved(_)));
+        assert_eq!(approval.await.unwrap()["approved"], false);
+    };
+    close("Close first in the web app?").await;
+    let seen_first = super::approvals::seen();
+    close("Close second in the web app?").await;
+    let seen_second = super::approvals::seen();
+    let late = reply("yes");
+    assert!(
+        super::approvals::try_resolve(state, &late, None, seen_first)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !super::approvals::try_resolve(state, &late, None, seen_first)
+            .await
+            .unwrap()
+    );
+    assert!(
+        super::approvals::try_resolve(state, &late, None, seen_second)
+            .await
+            .unwrap()
+    );
+
+    // Revoked: the session keeps chat 42, but it is no longer the user's.
+    sqlx::query("DELETE FROM channel_identities WHERE user_id = $1::uuid AND external_id = '42'")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let revoked = pm
+        .request_approval(request("cat revoked-secret"))
+        .await
+        .unwrap();
+    // Reassigned: chat 42 now belongs to another user.
+    sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+         VALUES ($1::uuid, 'telegram', '42', now())",
+    )
+    .bind(OTHER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let moved = pm
+        .request_approval(request("cat moved-secret"))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(!sent_with("revoked-secret") && !sent_with("moved-secret"));
+    assert!(!sent_with(
+        "Permission required: the agent wants to use \"shell\".\nCommand: cat"
+    ));
+    // Left to the web app, not denied.
+    assert_eq!(status(revoked.clone()).await, "pending");
+    assert_eq!(status(moved.clone()).await, "pending");
+    assert!(super::permission_prompts::newest(&reply("yes")).is_none());
+    for id in [revoked, moved] {
+        assert!(pm.deny(&id, USER, None).await.unwrap());
+    }
+    super::permission_prompts::forget_all();
+    super::approvals::forget_all();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// KI #68 review: a reply in the owner's private chat answers the forwarded
+/// background approval it came in for, even when a direct approval is
+/// recorded in that chat while the reply is handled. The bucket is chosen
+/// from prompts recorded by the reply's cutoff, for open approvals and for
+/// late notices alike.
+#[tokio::test]
+async fn forwarded_approvals_keep_their_bucket_at_the_reply_cutoff_issue68() {
+    use crate::approvals::{Ask, Decision, Responder};
+    use tokio_util::sync::CancellationToken;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    super::approvals::forget_all();
+    let sent_with = |needle: &str| {
+        rig.sent.lock().unwrap().iter().any(|(m, b)| {
+            m == "sendMessage"
+                && b["chat_id"] == 42
+                && b["text"].as_str().is_some_and(|t| t.contains(needle))
+        })
+    };
+    let wait_for = |needle: &'static str| async move {
+        for _ in 0..200 {
+            if sent_with(needle) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("{needle:?} was not sent to 42");
+    };
+    let direct = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    let ws = crate::pipeline::workspace::ensure_personal_default(&db, USER)
+        .await
+        .unwrap();
+    let background: String = sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, workspace_id, channel_type, channel_id, title, status)
+         VALUES ($1::uuid, $2::uuid, 'heartbeat', 'heartbeat', 'heartbeat', 'active') RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(&ws)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let state = &rig.state;
+    let ask = |session: String, question: &'static str| {
+        let state = Arc::clone(&rig.state);
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68",
+                summary: "Deploy the release",
+                question,
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_mins(1),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap()
+        })
+    };
+    let id_of = |question: &'static str| async move {
+        sqlx::query_scalar::<_, String>("SELECT id::text FROM agent_approvals WHERE question = $1")
+            .bind(question)
+            .fetch_one(state.db().unwrap())
+            .await
+            .unwrap()
+    };
+    let deny = |question: &'static str| async move {
+        let id = id_of(question).await;
+        let decision = state
+            .approvals
+            .decide(state, &id, Responder::Owner(USER), false, None)
+            .await
+            .unwrap();
+        assert!(matches!(decision, Decision::Resolved(_)), "{question}");
+    };
+    let reply = super::approvals::Reply {
+        user: USER,
+        kind: "telegram",
+        chat: "42",
+        thread: None,
+        text: "yes",
+        has_attachments: false,
+    };
+
+    // Open: the forwarded approval is waiting when the reply comes in; a
+    // direct one is recorded in the same chat while the reply is handled.
+    let forwarded = ask(background.clone(), "Background deploy?");
+    wait_for("Background deploy?").await;
+    let seen = super::approvals::seen();
+    let late_direct = ask(direct.clone(), "Direct deploy?");
+    wait_for("Direct deploy?").await;
+    let shown = super::approvals::newest_shown(state, &reply, seen)
+        .await
+        .unwrap();
+    assert!(shown.is_some(), "the forwarded approval was not chosen");
+    assert!(
+        super::approvals::try_resolve(state, &reply, shown, seen)
+            .await
+            .unwrap()
+    );
+    assert_eq!(forwarded.await.unwrap()["approved"], true);
+    let status = |question: &'static str| async move {
+        sqlx::query_scalar::<_, String>("SELECT status FROM agent_approvals WHERE question = $1")
+            .bind(question)
+            .fetch_one(state.db().unwrap())
+            .await
+            .unwrap()
+    };
+    assert_eq!(status("Direct deploy?").await, "pending");
+    deny("Direct deploy?").await;
+    assert_eq!(late_direct.await.unwrap()["approved"], false);
+    super::approvals::forget_all();
+
+    // Late notice: the forwarded approval was closed in the web app before
+    // the reply came in; a direct one is recorded after it.
+    let forwarded = ask(background, "Background restart?");
+    wait_for("Background restart?").await;
+    deny("Background restart?").await;
+    assert_eq!(forwarded.await.unwrap()["approved"], false);
+    let seen = super::approvals::seen();
+    let late_direct = ask(direct, "Direct restart?");
+    wait_for("Direct restart?").await;
+    assert!(
+        super::approvals::try_resolve(state, &reply, None, seen)
+            .await
+            .unwrap(),
+        "the forwarded approval's late notice was not given"
+    );
+    assert_eq!(status("Direct restart?").await, "pending");
+    deny("Direct restart?").await;
+    assert_eq!(late_direct.await.unwrap()["approved"], false);
+    super::approvals::forget_all();
+    rig.serving.abort();
+    rig.bot.abort();
     drop(pg);
 }

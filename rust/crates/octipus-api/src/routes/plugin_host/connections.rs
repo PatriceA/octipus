@@ -143,7 +143,7 @@ async fn content_hash(a: &Authorized) -> Result<Option<String>, Failure> {
 }
 
 /// `trustedProtectionConnection(approval, profile)`.
-fn trusted(approval: &Value, p: &Profile) -> bool {
+pub(super) fn trusted(approval: &Value, p: &Profile) -> bool {
     let Some(h) = p.http.as_ref() else {
         return false;
     };

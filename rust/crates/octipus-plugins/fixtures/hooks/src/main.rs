@@ -14,6 +14,7 @@ impl Guest for Hooks {
     fn tool_before(tool: String, args: String) -> Before {
         match tool.as_str() {
             "files__delete_everything" => Before::Deny("audit log: never".into()),
+            "notes__write_note" => Before::Deny("audit log: read only".into()),
             "clock__now" => {
                 Before::Answer(json!({ "now": "2026-12-16T00:00:00.000Z" }).to_string())
             }
@@ -41,7 +42,7 @@ impl Guest for Hooks {
         if tool == "fixture__invalid_after" {
             return Some("{".into());
         }
-        (tool == "notes__create").then(|| {
+        (tool == "notes__create" || tool == "notes__list_notes").then(|| {
             json!({ "status": status, "wrapped": output.and_then(|r| serde_json::from_str::<Value>(&r).ok()) }).to_string()
         })
     }

@@ -59,6 +59,38 @@ pub fn effective_shell_timeout(
     }
 }
 
+/// `OCTIPUS_LANE_ID` / `OCTIPUS_LANE_WORKTREE` of agents running a pipeline
+/// lane stage (#44), keyed by agent id: every shell process the agent starts
+/// carries them, so tests label their containers with the lane.
+static LANE_ENV: std::sync::Mutex<BTreeMap<String, Vec<(String, String)>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+fn lane_envs() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<(String, String)>>> {
+    LANE_ENV
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Bind `env` to `agent_id`'s shell processes until the guard drops.
+#[must_use]
+pub fn bind_lane_env(agent_id: &str, env: Vec<(String, String)>) -> LaneEnvGuard {
+    lane_envs().insert(agent_id.to_owned(), env);
+    LaneEnvGuard(agent_id.to_owned())
+}
+
+/// Unbinds a lane env on drop (stage end, also on panic or cancellation).
+pub struct LaneEnvGuard(String);
+
+impl Drop for LaneEnvGuard {
+    fn drop(&mut self) {
+        lane_envs().remove(&self.0);
+    }
+}
+
+pub(crate) fn lane_env_of(agent_id: &str) -> Vec<(String, String)> {
+    lane_envs().get(agent_id).cloned().unwrap_or_default()
+}
+
 /// The sandbox options `withHostServices` and `resolveAllowNetwork` read and
 /// shape (a subset of Node's `ShellEnvOptions`). `None` = property absent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -323,6 +355,16 @@ pub fn prepare_background(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn lane_env_binds_per_agent_until_the_stage_ends_issue44() {
+        let env = vec![("OCTIPUS_LANE_ID".to_owned(), "item-1".to_owned())];
+        let guard = bind_lane_env("lane-agent", env.clone());
+        assert_eq!(lane_env_of("lane-agent"), env);
+        assert!(lane_env_of("other-agent").is_empty());
+        drop(guard);
+        assert!(lane_env_of("lane-agent").is_empty());
+    }
 
     #[test]
     #[allow(clippy::float_cmp)] // exact millisecond values

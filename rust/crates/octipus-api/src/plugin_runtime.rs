@@ -319,10 +319,171 @@ impl PluginVault for ApiVault {
     }
 }
 
+/// The slash commands packages registered (`bindCommand`): name → (package, declaration).
+static COMMANDS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, Value)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn commands() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, (String, Value)>>
+{
+    COMMANDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `bindCommand`: `/name` and `/<package>:name`, unless the host or another
+/// package holds one of them. The disposer frees only what is still this package's.
+fn bind_plugin_command(pkg: &str, decl: &Value) -> Result<Disposer, String> {
+    let name = decl.get("name").and_then(Value::as_str).unwrap_or_default();
+    let names = [name.to_owned(), format!("{pkg}:{name}")];
+    let mut registry = commands();
+    let taken = names.iter().find(|n| {
+        crate::gateway::handlers::commands::is_builtin(n)
+            || registry.get(*n).is_some_and(|(owner, _)| owner != pkg)
+    });
+    if let Some(n) = taken {
+        return Err(format!(
+            "/{n} is taken by another command; the package's command is not registered"
+        ));
+    }
+    for n in &names {
+        registry.insert(n.clone(), (pkg.to_owned(), decl.clone()));
+    }
+    let pkg = pkg.to_owned();
+    Ok(Box::new(move || {
+        let mut registry = commands();
+        for n in &names {
+            if registry.get(n).is_some_and(|(owner, _)| *owner == pkg) {
+                registry.remove(n);
+            }
+        }
+    }))
+}
+
+/// The package command registered as `name`: (package, declaration).
+pub(crate) fn plugin_command(name: &str) -> Option<(String, Value)> {
+    commands().get(name).cloned()
+}
+
+/// Every package command as `/help` lists it: (name, description).
+pub(crate) fn plugin_command_list() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = commands()
+        .iter()
+        .map(|(n, (pkg, d))| {
+            let what = d
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            (n.clone(), format!("{what} (plugin {pkg})"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// `expandInput`: every string `"$args"` in `template`, nested too, becomes `args`.
+fn expand_input(template: &Value, args: &str) -> Value {
+    match template {
+        Value::String(s) if s == "$args" => Value::String(args.to_owned()),
+        Value::Array(a) => Value::Array(a.iter().map(|v| expand_input(v, args)).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, v)| (k.clone(), expand_input(v, args)))
+                .collect(),
+        ),
+        v => v.clone(),
+    }
+}
+
+/// `resultText`: the text parts of an MCP result (8000 chars at most) and `isError`.
+pub(crate) fn result_text(result: &Value) -> (String, bool) {
+    let is_error = result.get("isError") == Some(&Value::Bool(true));
+    let text = result
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|c| c.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .or_else(|| result.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    (
+        octipus_agent::text::js_slice(&text, 0, 8000).to_owned(),
+        is_error,
+    )
+}
+
+/// `runCommand`: the answer to `/name args`, as the user who typed it.
+/// A session the user does not own is treated as none. Never fails.
+pub(crate) async fn run_plugin_command(
+    state: &Arc<AppState>,
+    pkg: &str,
+    decl: &Value,
+    user: &str,
+    session: Option<&str>,
+    workspace: Option<&str>,
+    raw: &str,
+) -> String {
+    let name = decl.get("name").and_then(Value::as_str).unwrap_or_default();
+    let tool = decl.get("tool").and_then(Value::as_str).unwrap_or_default();
+    let own = match (session, state.native.as_ref()) {
+        (Some(s), Some(native)) => sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id::text = $1 AND user_id::text = $2)",
+        )
+        .bind(s)
+        .bind(user)
+        .fetch_one(&native.db)
+        .await
+        .unwrap_or(false)
+        .then_some(s),
+        _ => None,
+    };
+    let template = decl
+        .get("input")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({"text": "$args"}));
+    let args = match expand_input(&template, crate::pipeline::js_trim(raw)) {
+        Value::Object(o) => o,
+        _ => serde_json::Map::new(),
+    };
+    let called = crate::routes::plugin_pages::call_as(
+        state,
+        pkg,
+        tool,
+        &args,
+        user,
+        workspace,
+        own,
+        crate::routes::plugin_host::HostCallKind::Command,
+    )
+    .await;
+    match called.map(|r| result_text(&r)) {
+        Ok((text, true)) => format!(
+            "/{name} failed: {}",
+            if text.is_empty() {
+                "the tool reported an error"
+            } else {
+                &text
+            }
+        ),
+        Ok((text, false)) if text.is_empty() => format!("/{name} done."),
+        Ok((text, false)) => text,
+        Err(err) => {
+            tracing::warn!(err, pkg, command = name, "Plugin command failed");
+            format!("/{name} failed: {err}")
+        }
+    }
+}
+
 /// Where contributions bind on this front.
 ///
 /// Roles bind only while the installer is an active admin
-/// (`isAdminInDatabase`). Schedules bind to [`crate::plugin_ticks`]. Commands, events and context are refused
+/// (`isAdminInDatabase`). Schedules bind to [`crate::plugin_ticks`]. Commands
+/// register with the gateway's command path ([`plugin_command`]). Events and context are refused
 /// with a binding problem until the native command registry, scheduler, event
 /// bus and turn context take them (owner: the N1 all-native item, see
 /// docs/handoffs/292b58ab.md); the package card shows the problem.
@@ -335,10 +496,10 @@ const NOT_BOUND: &str = "Plugin contributions of this kind are not bound on this
 impl ContributionBinder for ApiBinder {
     fn bind_command<'a>(
         &'a self,
-        _pkg: &'a str,
-        _decl: &'a Value,
+        pkg: &'a str,
+        decl: &'a Value,
     ) -> BindFuture<'a, Result<Disposer, String>> {
-        Box::pin(async { Err(NOT_BOUND.to_owned()) })
+        Box::pin(async move { bind_plugin_command(pkg, decl) })
     }
 
     fn bind_schedule(&self, pkg: &str, decl: &Value, installed_by: Option<&str>) -> Disposer {
@@ -377,5 +538,49 @@ impl ContributionBinder for ApiBinder {
             .await
             .unwrap_or(false)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use serde_json::json;
+
+    use super::*;
+
+    /// KI #67: a package's slash command binds as `/name` and
+    /// `/<package>:name`, never over a built-in or another package's command,
+    /// and its disposer frees only its own names.
+    #[test]
+    fn plugin_commands_bind_under_both_names_and_refuse_taken_ones_issue67() {
+        let decl = json!({"name": "brief", "description": "Brief me", "tool": "summarize"});
+        let dispose = bind_plugin_command("acme", &decl).unwrap();
+        assert_eq!(plugin_command("brief").unwrap().0, "acme");
+        assert_eq!(plugin_command("acme:brief").unwrap().1["tool"], "summarize");
+        assert!(plugin_command_list().contains(&("brief".into(), "Brief me (plugin acme)".into())));
+        let taken = bind_plugin_command("other", &decl).err().unwrap();
+        assert_eq!(
+            taken,
+            "/brief is taken by another command; the package's command is not registered"
+        );
+        assert!(bind_plugin_command("x", &json!({"name": "help", "tool": "t"})).is_err());
+        assert!(bind_plugin_command("x", &json!({"name": "cancel", "tool": "t"})).is_err());
+        dispose();
+        assert!(plugin_command("brief").is_none() && plugin_command("acme:brief").is_none());
+        let again = bind_plugin_command("other", &decl).unwrap();
+        assert_eq!(plugin_command("brief").unwrap().0, "other");
+        again();
+    }
+
+    #[test]
+    fn command_input_expands_args_and_results_read_as_text_issue67() {
+        let t = json!({"q": "$args", "n": [1, "$args"], "deep": {"x": "$args", "y": "keep"}});
+        assert_eq!(
+            expand_input(&t, "hello"),
+            json!({"q": "hello", "n": [1, "hello"], "deep": {"x": "hello", "y": "keep"}})
+        );
+        let r = json!({"content": [{"type": "text", "text": "a"}, {"type": "image"}, {"type": "text", "text": "b"}], "isError": true});
+        assert_eq!(result_text(&r), ("a\nb".into(), true));
+        assert_eq!(result_text(&json!({})), (String::new(), false));
     }
 }

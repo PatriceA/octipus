@@ -3,9 +3,14 @@
 //! chunks with Node's Markdown / reply fallback on a 400.
 //!
 //! Groups follow the group-channel rules ([`group`], `telegram_group.rs`).
+//! A photo, document or voice note is resolved with `getFile` and handed to
+//! [`super::media`]; a reply's files go out first (`sendPhoto`,
+//! `sendDocument`, `sendAudio` / `sendVoice`, `sendVideo`).
 //!
-//! Not ported (row f3d28736): listen/proactive posts, attachments (photo,
-//! document, voice in and out) and reactions.
+//! Deviation: a spoken reply goes out as a voice note only when it already
+//! is OGG (no `toVoiceNote` conversion), otherwise as an audio file.
+//!
+//! Not ported: listen/proactive posts and reactions.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +29,7 @@ mod group;
 use super::MAIN_THREAD;
 use super::group as rules;
 use super::inbound::{self, Inbound};
+use super::media::{self, Attachment};
 use super::registry::{Channel, Outbound};
 use crate::AppState;
 
@@ -119,6 +125,36 @@ impl Telegram {
                 format!("Telegram {method} failed: {}", e.without_url()),
             )
         })?;
+        Self::result(method, res).await
+    }
+
+    /// A Bot API upload (`InputFile`): `fields`, then the file as `field`.
+    async fn upload(
+        &self,
+        method: &str,
+        fields: &[(&str, &str)],
+        field: &str,
+        a: &Attachment,
+    ) -> Result<Value, (Option<i64>, String)> {
+        let url = format!("{}/bot{}/{method}", self.base, self.token);
+        let (content_type, body) = media::multipart(fields, (field, a));
+        let res = self
+            .http
+            .post(&url)
+            .header("content-type", content_type)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| {
+                (
+                    None,
+                    format!("Telegram {method} failed: {}", e.without_url()),
+                )
+            })?;
+        Self::result(method, res).await
+    }
+
+    async fn result(method: &str, res: reqwest::Response) -> Result<Value, (Option<i64>, String)> {
         let v: Value = res.json().await.map_err(|e| {
             (
                 None,
@@ -140,6 +176,132 @@ impl Telegram {
                     .map_or_else(|| "?".into(), Value::to_string)
             ),
         ))
+    }
+
+    /// `extractAttachments`: the message's photo (largest size), document or
+    /// voice note, by its `getFile` download URL.
+    pub(super) async fn attachments(&self, m: &Value) -> Vec<Attachment> {
+        let photo = m
+            .get("photo")
+            .and_then(Value::as_array)
+            .and_then(|sizes| sizes.last());
+        let document = m.get("document").filter(|d| d.is_object());
+        let voice = m.get("voice").filter(|v| v.is_object());
+        let mut out = Vec::new();
+        for (kind, item, mime) in [
+            ("image", photo, Some("image/jpeg")),
+            ("file", document, None),
+            ("audio", voice, None),
+        ] {
+            let Some(item) = item else {
+                continue;
+            };
+            let Some(id) = item.get("file_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let path = match self.call("getFile", &json!({ "file_id": id })).await {
+                Ok(file) => file
+                    .get("file_path")
+                    .and_then(Value::as_str)
+                    .filter(|p| safe_file_path(p))
+                    .map(str::to_owned),
+                Err((_, err)) => {
+                    tracing::warn!(%err, "Telegram getFile failed");
+                    None
+                }
+            };
+            let Some(path) = path else {
+                continue;
+            };
+            let declared = item.get("mime_type").and_then(Value::as_str);
+            out.push(Attachment {
+                kind,
+                url: Some(format!("{}/file/bot{}/{path}", self.base, self.token)),
+                data: None,
+                mime_type: mime
+                    .or(declared)
+                    .unwrap_or(if kind == "audio" {
+                        "audio/ogg"
+                    } else {
+                        "application/octet-stream"
+                    })
+                    .to_owned(),
+                filename: item
+                    .get("file_name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                voice: false,
+            });
+        }
+        out
+    }
+
+    /// `sendAttachment`: bytes are uploaded, a URL is sent by reference.
+    async fn send_attachment(
+        &self,
+        chat: i64,
+        a: &Attachment,
+        reply_to: Option<&str>,
+        thread: Option<&str>,
+    ) -> Result<(), String> {
+        let ogg = a.mime_type.starts_with("audio/ogg") || a.mime_type.starts_with("audio/opus");
+        let (method, field) = match a.kind {
+            "image" => ("sendPhoto", "photo"),
+            "audio" if a.voice && ogg && a.data.is_some() => ("sendVoice", "voice"),
+            "audio" => ("sendAudio", "audio"),
+            "video" => ("sendVideo", "video"),
+            _ => ("sendDocument", "document"),
+        };
+        let chat_id = chat.to_string();
+        let reply = reply_to.filter(|r| r.parse::<i64>().is_ok());
+        let thread = thread.filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()));
+        if let Some(url) = a.url.as_deref() {
+            let mut body = json!({ "chat_id": chat, field: url });
+            if let Some(r) = reply.and_then(|r| r.parse::<i64>().ok()) {
+                body["reply_to_message_id"] = json!(r);
+            }
+            if let Some(t) = thread.and_then(|t| t.parse::<i64>().ok()) {
+                body["message_thread_id"] = json!(t);
+            }
+            if field == "document"
+                && let Some(name) = &a.filename
+            {
+                body["caption"] = json!(name);
+            }
+            return self.call(method, &body).await.map(drop).map_err(|(_, e)| e);
+        }
+        // A video goes only by URL, as in Node.
+        if a.data.is_none() || field == "video" {
+            return Ok(());
+        }
+        let mut fields = vec![("chat_id", chat_id.as_str())];
+        if let Some(r) = reply {
+            fields.push(("reply_to_message_id", r));
+        }
+        if let Some(t) = thread {
+            fields.push(("message_thread_id", t));
+        }
+        let named;
+        let file = if a.filename.is_none() {
+            named = Attachment {
+                filename: Some(
+                    match field {
+                        "photo" => "image.png",
+                        "voice" => "reply.ogg",
+                        _ => "file",
+                    }
+                    .into(),
+                ),
+                ..a.clone()
+            };
+            &named
+        } else {
+            a
+        };
+        self.upload(method, &fields, field, file)
+            .await
+            .map(drop)
+            .map_err(|(_, e)| e)
     }
 
     async fn reply(&self, chat: &str, text: &str) {
@@ -240,12 +402,7 @@ impl Telegram {
                 .await;
             return;
         }
-        let content = m
-            .get("text")
-            .or_else(|| m.get("caption"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let content = message_text(&m);
         let Ok(db) = state.db() else {
             return;
         };
@@ -279,7 +436,8 @@ impl Telegram {
                 return;
             }
         }
-        if content.is_empty() {
+        let attachments = self.attachments(&m).await;
+        if content.is_empty() && attachments.is_empty() {
             return;
         }
         let me: Arc<dyn Channel> = self.clone();
@@ -291,10 +449,31 @@ impl Telegram {
                 user: linked,
                 text: content,
                 message_id: num("/message_id"),
+                attachments,
             },
         )
         .await;
     }
+}
+
+/// Telegram's `file_path` is server-controlled and goes into the download
+/// URL: only the shape Telegram serves, never a `..` segment.
+fn safe_file_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains("..")
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
+}
+
+/// A message's text, or a photo's or document's caption (the media itself
+/// comes from [`Telegram::attachments`]).
+fn message_text(m: &Value) -> String {
+    m.get("text")
+        .or_else(|| m.get("caption"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 #[async_trait]
@@ -325,6 +504,19 @@ impl Channel for Telegram {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .contains(channel_id);
+        // Files first. One that cannot be sent (too large, a format Telegram
+        // refuses) never loses the reply: logged, and the text goes out.
+        for a in &msg.attachments {
+            if let Err(err) = self
+                .send_attachment(chat, a, msg.reply_to.as_deref(), msg.thread_id.as_deref())
+                .await
+            {
+                tracing::warn!(%err, kind = a.kind, filename = ?a.filename, "Telegram attachment could not be sent");
+            }
+        }
+        if msg.content.is_empty() && !msg.attachments.is_empty() {
+            return Ok(last);
+        }
         for (i, chunk) in inbound::split_message(&msg.content, MAX_LEN)
             .into_iter()
             .enumerate()
@@ -390,5 +582,135 @@ impl Channel for Telegram {
                 )
                 .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, Weak};
+
+    use axum::body::Bytes;
+    use axum::extract::{Path, State};
+    use axum::routing::{get, post};
+    use serde_json::{Value, json};
+
+    use super::{Attachment, Channel, Outbound, Telegram, message_text, safe_file_path};
+
+    #[test]
+    fn captions_are_the_text_and_file_paths_are_checked() {
+        assert_eq!(message_text(&json!({"text": "hi"})), "hi");
+        assert_eq!(
+            message_text(&json!({"photo": [{"file_id": "p1"}], "caption": "receipt"})),
+            "receipt"
+        );
+        assert_eq!(message_text(&json!({"voice": {"file_id": "v1"}})), "");
+        assert!(safe_file_path("photos/file_1.jpg"));
+        assert!(!safe_file_path("../etc/passwd"));
+        assert!(!safe_file_path("a b"));
+        assert!(!safe_file_path(""));
+    }
+
+    type Calls = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+    /// KI #68 media in and out against a fake Bot API: a photo (largest
+    /// size), document and voice note resolve through `getFile` to
+    /// downloadable URLs (a traversal path is refused); a reply's bytes go
+    /// out with `sendPhoto` before the text.
+    #[tokio::test]
+    async fn media_messages_resolve_their_files_and_replies_send_theirs() {
+        let calls: Calls = Arc::default();
+        let app = axum::Router::new()
+            .route(
+                "/file/{bot}/{*path}",
+                get(|Path((bot, path)): Path<(String, String)>| async move {
+                    assert_eq!(bot, "botTOKEN");
+                    format!("content of {path}")
+                }),
+            )
+            .route(
+                "/{bot}/{method}",
+                post(
+                    |State(calls): State<Calls>,
+                     Path((_bot, method)): Path<(String, String)>,
+                     body: Bytes| async move {
+                        calls.lock().unwrap().push((method.clone(), body.to_vec()));
+                        let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                        let result = match (method.as_str(), parsed["file_id"].as_str()) {
+                            ("getFile", Some("bad")) => json!({ "file_path": "../../secret" }),
+                            ("getFile", Some(id)) => {
+                                json!({ "file_path": format!("files/{id}.bin") })
+                            }
+                            _ => json!({ "message_id": 9 }),
+                        };
+                        axum::Json(json!({ "ok": true, "result": result }))
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&calls));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let tg = Telegram::new(
+            "TOKEN".into(),
+            std::collections::HashSet::default(),
+            Some(base),
+            Weak::new(),
+        );
+
+        let m = json!({
+            "photo": [{ "file_id": "small" }, { "file_id": "large" }],
+            "document": { "file_id": "doc", "mime_type": "application/pdf", "file_name": "a.pdf" },
+            "voice": { "file_id": "bad" },
+        });
+        let found = tg.attachments(&m).await;
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(
+            (found[0].kind, found[0].mime_type.as_str()),
+            ("image", "image/jpeg")
+        );
+        assert_eq!(
+            (found[1].kind, found[1].filename.as_deref()),
+            ("file", Some("a.pdf"))
+        );
+        let photo = tg
+            .fetch_media(found[0].url.as_deref().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(photo, b"content of files/large.bin");
+        let voice = tg
+            .attachments(&json!({ "voice": { "file_id": "v1", "mime_type": "audio/ogg" } }))
+            .await;
+        assert_eq!(
+            (voice[0].kind, voice[0].mime_type.as_str()),
+            ("audio", "audio/ogg")
+        );
+
+        calls.lock().unwrap().clear();
+        let out = Outbound {
+            content: "Your chart".into(),
+            reply_to: Some("5".into()),
+            attachments: vec![Attachment {
+                kind: "image",
+                data: Some(b"PNGDATA".to_vec()),
+                mime_type: "image/png".into(),
+                ..Attachment::default()
+            }],
+            ..Outbound::default()
+        };
+        tg.send("42", &out).await.unwrap();
+        let calls = calls.lock().unwrap();
+        let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, ["sendPhoto", "sendMessage"]);
+        let upload = String::from_utf8_lossy(&calls[0].1);
+        assert!(upload.contains("name=\"chat_id\"\r\n\r\n42"), "{upload}");
+        assert!(
+            upload.contains("name=\"reply_to_message_id\"\r\n\r\n5"),
+            "{upload}"
+        );
+        assert!(
+            upload.contains("name=\"photo\"; filename=\"image.png\"") && upload.contains("PNGDATA"),
+            "{upload}"
+        );
+        server.abort();
     }
 }

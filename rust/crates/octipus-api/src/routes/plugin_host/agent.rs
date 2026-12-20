@@ -123,25 +123,6 @@ async fn plugin_tokens_today(db: &PgPool, user_id: &str) -> Result<i64, Failure>
     Ok(total)
 }
 
-/// `checkSpend` for the user's own funding.
-///
-/// ponytail: any personal spend budget refuses (fail closed), as the image
-/// lane does; the per-period sums come with the spend-budget port (N1 67921d0e).
-async fn spend_refusal(db: &PgPool, user_id: &str) -> Result<Option<Refusal>, Failure> {
-    let budgeted: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM spend_budgets WHERE user_id = $1::uuid
-           AND scope_kind NOT IN ('space', 'space_member'))",
-    )
-    .bind(user_id)
-    .fetch_one(db)
-    .await?;
-    Ok(budgeted.then(|| Refusal::new(
-        429,
-        "spend_budget",
-        "A spend budget applies to this account; plugin background runs under a budget are not available on this backend yet.",
-    )))
-}
-
 fn text<'a>(b: &'a Obj, k: &str) -> Option<&'a str> {
     b.get(k).and_then(Value::as_str)
 }
@@ -293,8 +274,15 @@ async fn start(state: &Arc<AppState>, a: &Authorized, b: &Obj) -> Outcome<(Strin
             ),
         )));
     }
-    if let Some(r) = spend_refusal(&a.db, &g.user_id).await? {
-        return Ok(Err(r));
+    if let Some(message) = super::check_spend(
+        &a.db,
+        &g.user_id,
+        Some(a.principal.workspace_id()),
+        g.session_id.as_deref(),
+    )
+    .await?
+    {
+        return Ok(Err(Refusal::new(429, "spend_budget", message)));
     }
     if state.agents.get().is_none() {
         return Err(not_native("agent.start without the agent runtime"));

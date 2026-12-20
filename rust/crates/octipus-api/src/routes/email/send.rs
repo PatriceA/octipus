@@ -987,6 +987,49 @@ pub(crate) async fn save_reply_draft(
     }))
 }
 
+/// The plugin host's `saveInboxDraft`: a new plain-text draft in the
+/// connected provider's mailbox (`buildGmailRaw` / Graph `POST
+/// /me/messages`). Never sends.
+pub(crate) async fn save_new_draft(
+    m: &Mail,
+    provider: &str,
+    to: &[String],
+    subject: &str,
+    body: &str,
+) -> Result<Value, MErr> {
+    let draft = if provider == "google" {
+        let raw = [
+            format!("To: {}", flat(&to.join(", "))),
+            format!("Subject: {}", flat(subject)),
+            "Content-Type: text/plain; charset=utf-8".into(),
+            String::new(),
+            body.to_owned(),
+        ]
+        .join("\r\n");
+        m.gmail(
+            "POST",
+            "/drafts",
+            Some(&json!({ "message": { "raw": b64url(&raw) } })),
+        )
+        .await?
+    } else {
+        let recipients: Vec<String> = to.to_vec();
+        m.graph(
+            "POST",
+            "/me/messages",
+            Some(&json!({
+                "subject": subject,
+                "body": { "contentType": "Text", "content": body },
+                "toRecipients": graph_list(&recipients),
+            })),
+        )
+        .await?
+    };
+    // No address, subject or body logged.
+    tracing::info!(user = m.user, provider, "plugin-host: inbox draft saved");
+    Ok(json!({ "draftId": draft.get("id").and_then(Value::as_str).unwrap_or_default() }))
+}
+
 // ── held uploads (outgoing.ts) ───────────────────────────────────────────
 
 const UPLOAD_TTL_MS: i64 = 60 * 60_000;

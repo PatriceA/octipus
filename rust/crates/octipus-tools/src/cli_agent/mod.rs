@@ -17,6 +17,7 @@ pub mod args;
 pub mod bridge;
 pub mod codex_context;
 pub mod command;
+pub mod complete;
 pub mod parser;
 pub mod run;
 pub mod session_store;

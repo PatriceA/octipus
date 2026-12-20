@@ -101,7 +101,7 @@ impl Space {
     }
 
     /// `memberPrincipal(user, ws)`: the member acting in the space.
-    fn principal(&self) -> Principal {
+    pub(crate) fn principal(&self) -> Principal {
         Principal {
             user: Some(crate::pipeline::User {
                 id: self.user.clone(),
@@ -1162,6 +1162,7 @@ async fn accept_pending(
                 && w.changed
                 && !docs.is_open(note_id).await
                 && let Err(err) = super::notes_write::refresh_space_note(
+                    Some(sp.state),
                     sp.db,
                     note_id,
                     &s.user,

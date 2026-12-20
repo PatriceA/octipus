@@ -270,9 +270,196 @@ pub fn count_changed_files(
     u64::try_from(changed).ok()
 }
 
+/// The key under which [`git_snapshot`] records `HEAD`.
+const HEAD_KEY: &str = "\0HEAD";
+
+/// Known issues #34 and #37: a snapshot judged by git instead of by
+/// mtime. It holds `HEAD` and, for each path `git status` reports (tracked
+/// changes and untracked files that are not ignored), a hash of its content
+/// or `deleted`. Gitignored build output never appears, a byte-identical
+/// rewrite of a tracked file leaves it clean, and a commit changes `HEAD`.
+/// `None` when `root` is not inside a git work tree.
+#[must_use]
+pub fn git_snapshot(root: &str) -> Option<WorkspaceSnapshot> {
+    use std::hash::{Hash, Hasher};
+    let git = |args: &[&str]| -> Option<Vec<u8>> {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .ok()?;
+        out.status.success().then_some(out.stdout)
+    };
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    let top = Path::new(String::from_utf8_lossy(&top).trim()).to_path_buf();
+    let head = git(&["rev-parse", "--verify", "-q", "HEAD"])
+        .map(|h| String::from_utf8_lossy(&h).trim().to_owned())
+        .unwrap_or_default();
+    let status = git(&[
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--",
+        ".",
+    ])?;
+    let mut files = HashMap::from([(HEAD_KEY.to_owned(), head)]);
+    let mut entries = status.split(|b| *b == 0).filter(|e| e.len() > 3);
+    while let Some(entry) = entries.next() {
+        if matches!(entry[0], b'R' | b'C') {
+            // The rename's source path follows as its own entry.
+            entries.next();
+        }
+        let path = String::from_utf8_lossy(&entry[3..]).into_owned();
+        let stamp = std::fs::read(top.join(&path)).map_or_else(
+            |_| "deleted".to_owned(),
+            |bytes| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                bytes.hash(&mut h);
+                format!("{:016x}:{}", h.finish(), bytes.len())
+            },
+        );
+        files.insert(path, stamp);
+    }
+    Some(WorkspaceSnapshot {
+        files,
+        truncated: false,
+    })
+}
+
+/// Known issue #4: the newest commit reachable from `HEAD` in `root` whose
+/// message names plan item `item_id` (its full id or 8-character prefix).
+#[must_use]
+pub fn item_commit(root: &str, item_id: &str) -> Option<String> {
+    let short = item_id.get(..8).filter(|s| s.len() == 8)?;
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["log", "-n", "1", "--format=%H", "--fixed-strings"])
+        .arg(format!("--grep={short}"))
+        .output()
+        .ok()?;
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !sha.is_empty()).then_some(sha)
+}
+
+/// The paths that differ between two snapshots, sorted; a new commit is
+/// named `HEAD (new commit)`. Empty when either side is missing or cut.
+#[must_use]
+pub fn changed_paths(
+    before: Option<&WorkspaceSnapshot>,
+    after: Option<&WorkspaceSnapshot>,
+) -> Vec<String> {
+    let (Some(before), Some(after)) = (before, after) else {
+        return Vec::new();
+    };
+    if before.truncated || after.truncated {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = after
+        .files
+        .iter()
+        .filter(|(p, s)| before.files.get(*p) != Some(*s))
+        .map(|(p, _)| p.clone())
+        .chain(
+            before
+                .files
+                .keys()
+                .filter(|p| !after.files.contains_key(*p))
+                .cloned(),
+        )
+        .map(|p| {
+            if p == HEAD_KEY {
+                "HEAD (new commit)".to_owned()
+            } else {
+                p
+            }
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// Known issues #34 and #37: ignored output and identical rewrites are
+    /// no change; a one-byte edit is exactly one named file; a commit counts.
+    #[test]
+    fn git_snapshot_counts_content_and_commits_not_ignored_output_issue34_issue37() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+        std::fs::write(root.join("coverage.json"), "{\"a\":1}\n").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "base"]);
+        let snap = || git_snapshot(root.to_str().unwrap());
+        let before = snap();
+        std::fs::create_dir(root.join("target")).unwrap();
+        for i in 0..600 {
+            std::fs::write(root.join(format!("target/{i}.o.d")), "x").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(root.join("coverage.json"), "{\"a\":1}\n").unwrap();
+        let after = snap();
+        assert_eq!(
+            count_changed_files(before.as_ref(), after.as_ref(), false),
+            Some(0)
+        );
+        std::fs::write(root.join("coverage.json"), "{\"a\":2}\n").unwrap();
+        let edited = snap();
+        assert_eq!(
+            count_changed_files(after.as_ref(), edited.as_ref(), false),
+            Some(1)
+        );
+        assert_eq!(
+            changed_paths(after.as_ref(), edited.as_ref()),
+            ["coverage.json"]
+        );
+        git(root, &["commit", "-q", "-am", "edit"]);
+        let committed = snap();
+        assert_eq!(
+            changed_paths(after.as_ref(), committed.as_ref()),
+            ["HEAD (new commit)"]
+        );
+        assert!(git_snapshot(dir.path().join("nowhere").to_str().unwrap()).is_none());
+    }
+
+    /// Known issue #4: an item whose work an earlier attempt committed is
+    /// found by its id in the branch history.
+    #[test]
+    fn earlier_commit_naming_the_item_is_found_issue4() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join("a"), "a").unwrap();
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &["commit", "-q", "-m", "Implement the thing (e82f1476)"],
+        );
+        std::fs::write(root.join("b"), "b").unwrap();
+        git(root, &["commit", "-q", "-am", "unrelated", "--allow-empty"]);
+        let r = root.to_str().unwrap();
+        assert!(item_commit(r, "e82f1476-0000-4000-8000-000000000001").is_some());
+        assert!(item_commit(r, "deadbeef-0000-4000-8000-000000000001").is_none());
+        assert!(item_commit(r, "short").is_none());
+    }
 
     #[test]
     fn windows_separators_match_filters() {

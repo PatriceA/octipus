@@ -544,6 +544,33 @@ pub fn uncertain_result(tool_id: &str, result: &Value) -> bool {
             || (shell && result.get("signal").is_some_and(Value::is_string)))
 }
 
+/// Known issue #27 (accepted deviation from Node): a shell command that
+/// only timed out and has no external effects (a test, build or lint run,
+/// or a read-only git query) is a retryable timeout, not an uncertain
+/// external action: rerunning it is safe, so it never needs a recovery
+/// review. Anything that may push, publish, deploy or write elsewhere
+/// stays uncertain.
+#[must_use]
+pub fn retryable_timeout(tool_id: &str, args: &Map<String, Value>, result: &Value) -> bool {
+    static SAFE: std::sync::LazyLock<Option<regress::Regex>> = std::sync::LazyLock::new(|| {
+        regress::Regex::new(
+            r"^\s*(?:cd\s+\S+\s*&&\s*)?(?:(?:[A-Z_][A-Z0-9_]*=\S*\s+)*)(?:cargo\s+(?:test|nextest\s+run|check|clippy|build|fmt\s+(?:--all\s+)?--check|bench)|npm\s+(?:test|run\s+(?:test|lint|typecheck|check|build|coverage))|npx\s+(?:vitest|jest|tsc|biome\s+check|eslint|playwright\s+test)|bun\s+test|pytest|python3?\s+-m\s+pytest|go\s+(?:test|vet|build)|make\s+(?:test|check|lint)|mvn\s+(?:-q\s+)?(?:test|verify)|gradle\s+test|git\s+(?:status|diff|log|show))\b",
+        )
+        .ok()
+    });
+    let timed_out = result.get("timedOut") == Some(&Value::Bool(true));
+    let command = args.get("command").and_then(Value::as_str).unwrap_or("");
+    let chained = [";", "|", "`", "$(", ">", "&&"]
+        .iter()
+        .filter(|op| command.contains(**op))
+        .count();
+    let only_cd_chain = chained == 1 && command.trim_start().starts_with("cd ");
+    tool_id == "shell"
+        && timed_out
+        && (chained == 0 || only_cd_chain)
+        && SAFE.as_ref().is_some_and(|re| re.find(command).is_some())
+}
+
 /// `repository.finish`; a failure is logged (the `started` row then gates
 /// the next mutation, as in Node).
 pub async fn finish(db: &PgPool, caller: &Caller, started: &Started, outcome: Outcome) {
@@ -574,6 +601,46 @@ pub async fn finish(db: &PgPool, caller: &Caller, started: &Started, outcome: Ou
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_effect_free_timeouts_are_retryable_issue27() {
+        let cmd = |c: &str| {
+            json!({ "command": c })
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        };
+        let timed_out = json!({"timedOut": true, "exitCode": null, "signal": "SIGKILL"});
+        for c in [
+            "cargo test",
+            "cd rust && cargo nextest run -p octipus-agent",
+            "RUST_LOG=info cargo test --workspace",
+            "npm test",
+            "pytest -q",
+        ] {
+            assert!(retryable_timeout("shell", &cmd(c), &timed_out), "{c}");
+        }
+        for c in [
+            "git push origin main",
+            "gh pr create --fill",
+            "cargo test && git push",
+            "cargo test; curl -X POST https://x",
+            "npm publish",
+            "cargo test > /etc/x",
+        ] {
+            assert!(!retryable_timeout("shell", &cmd(c), &timed_out), "{c}");
+        }
+        assert!(!retryable_timeout(
+            "shell",
+            &cmd("cargo test"),
+            &json!({"exitCode": 1})
+        ));
+        assert!(!retryable_timeout(
+            "filesystem",
+            &cmd("cargo test"),
+            &timed_out
+        ));
+    }
 
     #[test]
     fn hashes_and_record_ids_match_node() {

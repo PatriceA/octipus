@@ -150,11 +150,14 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
     );
     assert_eq!(work_plan_revision(&pool).await, 1);
 
-    // Bob does not see Alice's run.
+    // Bob does not see Alice's run (404 since known issue #10).
     let (st, body) = call(&app, "GET", &p, "bob", None).await;
     assert_eq!(
         (st, body),
-        (StatusCode::OK, json!({ "error": "Pipeline not found" }))
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Pipeline not found" })
+        )
     );
 
     // Lane override: normalized touches, recorded in the run log.
@@ -194,8 +197,9 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
     .unwrap();
     assert_eq!(lane["decision"], "user_override");
     assert_eq!(lane["parallel"], "serial");
-    // Every successful plan write revises the mirrored plan, as in Node.
-    assert_eq!(work_plan_revision(&pool).await, 2);
+    // #24 (accepted deviation from Node): a lane-only edit leaves the
+    // projected plan unchanged, so the revision stays.
+    assert_eq!(work_plan_revision(&pool).await, 1);
 
     // A running pipeline's state is not editable; a paused one's is.
     let (st, _) = call(
@@ -223,8 +227,9 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
         json!({ "previousOutput": "edited", "visits": { "n1": 1 } })
     );
 
-    // Pause of a paused run is a no-op; stop records the interruption and
-    // revises the work plan (the run's status is part of the projection).
+    // Pause of a paused run is a no-op; stop records the interruption. No
+    // item is running, so the projection is unchanged and (#24) the work
+    // plan keeps its revision.
     let (_, body) = call(&app, "POST", &format!("{p}/pause"), "alice", None).await;
     assert_eq!(body["pausing"], json!(false));
     let (st, body) = call(&app, "POST", &format!("{p}/stop"), "alice", None).await;
@@ -241,7 +246,7 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
         "n2"
     );
     assert_eq!(body["budget"]["pool"], json!(10_000_000));
-    assert_eq!(work_plan_revision(&pool).await, 3);
+    assert_eq!(work_plan_revision(&pool).await, 1);
 
     // A live run's stop is answered here.
     let (st, body) = call(
@@ -350,6 +355,22 @@ async fn settings_boundaries_reject_without_writes_and_record_valid_overrides() 
         .await
         .unwrap();
     assert_eq!(count, 0, "invalid settings must not emit override events");
+    // #32: lanes need the run's repository; raising the count names it.
+    let repo = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .status()
+        .unwrap();
+    assert!(init.success());
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{repoPath}', to_jsonb($2::text)) WHERE id = $1::uuid",
+    )
+    .bind(PAUSED)
+    .bind(repo.path().to_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
     for max in [1, 32] {
         let (st, body) = call(
             &app,
@@ -577,6 +598,171 @@ async fn checkpoint_and_resume_refusals_preserve_state() {
     assert_eq!(
         body["checkpoint"]["state"],
         json!({"previousOutput": "", "visits": {"n1": 1}})
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+/// Known issue #83: plan item text may quote the vault placeholder syntax
+/// over REST; a lane field that is handed on still may not.
+#[tokio::test]
+async fn plan_item_text_may_quote_vault_syntax() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let p = format!("/api/pipelines/{PAUSED}/plan");
+    let quoted = "Never put `{{ secret:key }}` or `${vault.token}` in a command";
+    let (st, body) = call(
+        &app,
+        "POST",
+        &p,
+        "alice",
+        Some(json!({"items": [{"title": quoted, "detail": quoted, "acceptance": [quoted]}]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["added"][0]["detail"], quoted);
+    assert_eq!(body["added"][0]["acceptance"], json!([quoted]));
+    let item = format!("{p}/{}", body["added"][0]["id"].as_str().unwrap());
+    let (st, body) = call(
+        &app,
+        "PATCH",
+        &item,
+        "alice",
+        Some(json!({"detail": format!("{quoted}!"), "acceptance": [quoted]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["item"]["detail"], format!("{quoted}!"));
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &item,
+        "alice",
+        Some(json!({"touches": ["{{secret:k}}/**"]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Known issue #10: a malformed id is 400, an unknown one 404, and neither
+/// that nor a failing query ever puts SQL text in the body.
+#[tokio::test]
+async fn pipeline_lookup_rejects_malformed_ids_and_never_leaks_sql() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool);
+    let no_sql = |body: &Value| {
+        let text = body.to_string().to_lowercase();
+        for leak in ["select", "failed query", "pipelines\"", "params:", "$1"] {
+            assert!(!text.contains(leak), "SQL leaked ({leak}): {body}");
+        }
+    };
+    for id in [
+        "e975a9be",
+        "not-a-uuid",
+        "cccccccc-0000-4000-8000-00000000000z",
+        "%20",
+    ] {
+        let (st, body) = call(&app, "GET", &format!("/api/pipelines/{id}"), "alice", None).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{id}: {body}");
+        assert_eq!(
+            body,
+            json!({"error": "Invalid pipeline id: expected a full UUID"})
+        );
+        no_sql(&body);
+    }
+    let unknown = "cccccccc-0000-4000-8000-0000000000ff";
+    let (st, body) = call(
+        &app,
+        "GET",
+        &format!("/api/pipelines/{unknown}"),
+        "alice",
+        None,
+    )
+    .await;
+    assert_eq!(
+        (st, &body),
+        (
+            StatusCode::NOT_FOUND,
+            &json!({"error": "Pipeline not found"})
+        )
+    );
+    // Forced database error: the table is gone, the query fails.
+    sqlx::query("ALTER TABLE pipelines RENAME TO pipelines_gone")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (st, body) = call(
+        &app,
+        "GET",
+        &format!("/api/pipelines/{PAUSED}"),
+        "alice",
+        None,
+    )
+    .await;
+    assert_eq!(
+        (st, &body),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &json!({"error": "Internal server error"})
+        )
+    );
+    no_sql(&body);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn pipeline_output_pages_use_character_offsets_and_check_ownership_issue53() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query(
+        "INSERT INTO pipeline_nodes (pipeline_id, node_key, name, role, system_prompt, ordinal, output)
+         VALUES ($2::uuid, 'n1', 'Test stage', 'general', '', 0, $1)",
+    )
+    .bind("a😀é")
+    .bind(PAUSED)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = app(&pool);
+    let read = |user, query| {
+        let uri = format!("/api/pipelines/{PAUSED}?{query}");
+        let app = &app;
+        async move { call(app, "GET", &uri, user, None).await }
+    };
+
+    for (query, expected) in [
+        (
+            "text=n1&limit=2",
+            json!({"text":"a😀","offset":0,"total":3,"nextOffset":2}),
+        ),
+        (
+            "text=n1&offset=2",
+            json!({"text":"é","offset":2,"total":3,"nextOffset":null}),
+        ),
+        (
+            "text=n1&offset=4",
+            json!({"text":"","offset":3,"total":3,"nextOffset":null}),
+        ),
+    ] {
+        let (st, body) = read("alice", query).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"id":"n1","page":expected}));
+    }
+
+    let (st, body) = read("alice", "text=n1&offset=-1").await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body, json!({"error":"Invalid request data"}));
+    let missing = read("alice", "text=missing").await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND, "{}", missing.1);
+    let foreign = read("bob", "text=n1").await;
+    assert_eq!(
+        foreign,
+        (StatusCode::NOT_FOUND, json!({"error":"Pipeline not found"}))
     );
     pool.close().await;
     drop(pg);

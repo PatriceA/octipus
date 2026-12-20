@@ -16,10 +16,10 @@
 //!   [`ZIP_TOTAL_MAX`]): a zip bomb fails the document instead of the process.
 //! - `docx` becomes plain paragraphs with `#` headings and `-` list items
 //!   rather than mammoth's full markdown.
-//! - Categorising uses the LLM classifier only (the `documents.categorize`
-//!   decision site is not consulted), and a protected document (level ≥ 2,
-//!   protection module on) is only sent to models that run locally; with
-//!   none, it is filed as `other` without a summary.
+//! - A protected document (level ≥ 2, protection module on) is categorised
+//!   and summarised only by models that run locally; with none, it is filed
+//!   as `other` without a summary (the `documents.categorize` decision site
+//!   is asked first, under its own privacy gate, as in Node).
 //! - Provider-native OCR endpoints (`provider.ocr`) are not called; the OCR
 //!   lane runs through `completeVision`.
 
@@ -1281,6 +1281,59 @@ fn category_of(answer: &str) -> &'static str {
         .unwrap_or("other")
 }
 
+/// `CATEGORY_CRITERIA`.
+const CATEGORY_CRITERIA: [(&str, &str); 10] = [
+    ("invoices", "a bill requesting payment"),
+    (
+        "contracts",
+        "an agreement between parties, signed or to be signed",
+    ),
+    ("reports", "a report, analysis or study"),
+    ("correspondence", "a letter or message addressed to someone"),
+    (
+        "technical",
+        "technical documentation, manuals, specifications, code",
+    ),
+    ("receipts", "proof of a payment already made"),
+    (
+        "legal",
+        "court, authority or legal documents that are not contracts",
+    ),
+    ("medical", "health records, prescriptions, medical findings"),
+    (
+        "financial",
+        "bank statements, tax documents, payslips, investments",
+    ),
+    ("other", "none of the above"),
+];
+
+/// `decide(DOC_CATEGORY_SITE, …)` then `choiceOf(…, 'category')`: the
+/// decision model's label, `None` when it is unbound, unsure or blocked.
+async fn decided_category(state: &AppState, text: &str, filename: &str) -> Option<String> {
+    let host = InstallHost::load(state).await.ok()?;
+    let criteria: Map<String, Value> = CATEGORY_CRITERIA
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), Value::from(*v)))
+        .collect();
+    let mut questions = Map::new();
+    questions.insert(
+        "category".into(),
+        json!({ "type": "choice", "instructions": "Which kind of document is this?", "criteria": criteria }),
+    );
+    let answers = host
+        .decide(
+            crate::install_host::decision::DOC_CATEGORY,
+            None,
+            json!({ "filename": filename, "content": head(text, 20_000) }),
+            questions,
+        )
+        .await?;
+    let label = answers.get("category").filter(|a| a["type"] == "choice")?["choice"].as_str()?;
+    CATEGORIES.contains(&label).then(|| label.to_owned())
+}
+
+/// `categorize`: the live decision site first (`preferDecision`), else the
+/// LLM classifier.
 async fn categorize(
     state: &Arc<AppState>,
     row: Option<&ModelConfigRow>,
@@ -1288,6 +1341,9 @@ async fn categorize(
     filename: &str,
     user: &str,
 ) -> String {
+    if let Some(category) = decided_category(state, text, filename).await {
+        return category;
+    }
     let Some(row) = row else {
         tracing::warn!(
             "Categorization failed, defaulting to \"other\": no model may read this document"

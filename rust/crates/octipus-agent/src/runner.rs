@@ -217,8 +217,12 @@ pub type UsageSink =
 
 /// Awaited for every tool result (Node's `messageRepository.create` of the
 /// `tool` row in `buildToolMessages`): tool call id, tool name, content.
+/// `Some(reason)` when the row could not be saved: the agent sees it as a
+/// tool error and the turn goes on (known issue #18).
 pub type ToolSink = Arc<
-    dyn Fn(String, String, String) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync,
+    dyn Fn(String, String, String) -> futures_util::future::BoxFuture<'static, Option<String>>
+        + Send
+        + Sync,
 >;
 
 /// One agent: its history, tools and steering queue. A root turn is
@@ -567,12 +571,18 @@ impl<M: ChatModel> Agent<M> {
         }
         let mut errors = Vec::new();
         for (call, result) in calls.iter().zip(outcomes) {
-            let content = result.unwrap_or_else(|e| {
+            let mut content = result.unwrap_or_else(|e| {
                 errors.push(e.clone());
                 e
             });
-            if let Some(sink) = &self.tool_sink {
-                sink(call.id.clone(), call.name.clone(), content.clone()).await;
+            if let Some(sink) = &self.tool_sink
+                && let Some(reason) =
+                    sink(call.id.clone(), call.name.clone(), content.clone()).await
+            {
+                let note = format!("Tool error: the result could not be saved ({reason}).");
+                errors.push(note.clone());
+                content.push_str("\n\n");
+                content.push_str(&note);
             }
             self.messages.push(Message::tool_result(call, content));
         }

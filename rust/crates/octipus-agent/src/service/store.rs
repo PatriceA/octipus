@@ -147,9 +147,14 @@ pub fn tool_sink(store: std::sync::Arc<dyn ChatStore>, ctx: UsageContext) -> cra
     std::sync::Arc::new(move |id, name, content| {
         let (store, ctx) = (std::sync::Arc::clone(&store), ctx.clone());
         Box::pin(async move {
-            // A database outage must not fail the turn (Node's would).
-            if let Err(err) = store.log_tool_message(&ctx, id, name, content).await {
-                tracing::error!(%err, "Tool message persistence failed");
+            // A database outage must not fail the turn (Node's would); the
+            // agent is told, without the payload that caused it (#18).
+            match store.log_tool_message(&ctx, id, name, content).await {
+                Ok(()) => None,
+                Err(err) => {
+                    tracing::error!(%err, "Tool message persistence failed");
+                    Some("tool message persistence failed".to_owned())
+                }
             }
         })
     })
@@ -240,9 +245,9 @@ impl ChatStore for PgChatStore {
                 let row: (String, String) = sqlx::query_as(INSERT)
                     .bind(&message.session_id)
                     .bind(message.role)
-                    .bind(&message.content)
+                    .bind(crate::text::storable(&message.content).as_ref())
                     .bind(&message.agent_id)
-                    .bind(metadata.to_string())
+                    .bind(crate::text::storable_json(&metadata))
                     .fetch_one(&self.0)
                     .await
                     .map_err(|e| err(&e))?;
@@ -266,9 +271,9 @@ impl ChatStore for PgChatStore {
             let row: (String, String) = sqlx::query_as(INSERT)
                 .bind(&message.session_id)
                 .bind(message.role)
-                .bind(&message.content)
+                .bind(crate::text::storable(&message.content).as_ref())
                 .bind(&message.agent_id)
-                .bind(metadata.to_string())
+                .bind(crate::text::storable_json(&metadata))
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|e| err(&e))?;
@@ -363,7 +368,7 @@ impl ChatStore for PgChatStore {
                  VALUES ($1::uuid, 'tool', $2, $3, $4, $5, '{}'::jsonb)",
             )
             .bind(&ctx.session_id)
-            .bind(content.replace('\0', ""))
+            .bind(crate::text::storable(&content).as_ref())
             .bind(tool_call_id)
             .bind(tool_name)
             .bind(&ctx.agent_id)

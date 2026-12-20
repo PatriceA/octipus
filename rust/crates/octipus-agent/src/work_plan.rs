@@ -550,7 +550,9 @@ pub fn project_pipeline_plan(
     // Node skips the revision when the stored steps stringify equal to the
     // new ones; the stored steps are parsed in schema key order
     // (`pipelineItemId` first) and the new ones start with `id`, so that
-    // comparison never holds and every sync revises. Ported as such.
+    // comparison never holds and every sync revises. Known issue #24
+    // (accepted deviation): Rust compares by value, below, once the title
+    // and goal are known.
 
     let (title, goal) = if let Some(c) = current.filter(|_| in_place) {
         (c.title.clone(), c.goal.clone())
@@ -571,6 +573,14 @@ pub fn project_pipeline_plan(
     // `reviseWorkPlan` with an in-place base of `{ ...current, steps: [] }`
     // (no completed-step guard) or no base at all (a new plan).
     let old = current.filter(|_| in_place);
+    if old.is_some_and(|o| {
+        o.title == title
+            && o.goal == goal
+            && o.details.as_deref() == Some(details.as_str())
+            && o.steps == steps
+    }) {
+        return Ok(None);
+    }
     if !in_place && current.is_some_and(WorkPlan::has_pending_feedback) {
         return Err("Handle pending feedback before starting a new plan.".into());
     }
@@ -1305,6 +1315,30 @@ mod tests {
         );
     }
 
+    /// Known issue #24: a sync whose projection equals the stored plan by
+    /// value writes no revision; a real change still revises.
+    #[test]
+    fn identical_projection_keeps_the_revision_issue24() {
+        let p = pipeline("p1", "running", 1);
+        let items = [item("a", "running"), item("b", "pending")];
+        let state = project_pipeline_plan(&WorkPlanState::default(), &p, &items, None, "t1")
+            .unwrap()
+            .unwrap();
+        // Round-trip through storage, as `sync_work_plan` reads it back.
+        let stored = serde_json::to_value(&state).unwrap();
+        let state = WorkPlanState::from_stored(Some(&stored)).unwrap();
+        assert!(
+            project_pipeline_plan(&state, &p, &items, None, "t2")
+                .unwrap()
+                .is_none()
+        );
+        let changed = [item("a", "done"), item("b", "pending")];
+        let next = project_pipeline_plan(&state, &p, &changed, None, "t3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.revision, state.revision + 1);
+    }
+
     #[test]
     fn a_foreign_plan_is_kept_and_more_than_twenty_items_fold() {
         let mut state = WorkPlanState::default();
@@ -1342,5 +1376,134 @@ mod tests {
             WorkPlanState::from_stored(None).unwrap(),
             WorkPlanState::default()
         );
+    }
+}
+
+/// Known issue #20: one plan item in the live, uncapped view of a run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemProgress {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    /// The stage it is in or last ran (`lane.stage`, else the run's current
+    /// stage while it runs).
+    pub phase: Option<String>,
+    pub commit: Option<String>,
+    pub tokens: i64,
+}
+
+/// Known issue #20: every item of the run with its status, phase, commit and
+/// tokens, plus totals and per-phase progress. Never paged or folded: the
+/// visible work plan keeps Node's 20-step fold; this view is the complete one.
+#[must_use]
+pub fn plan_view(items: &[ItemProgress]) -> Value {
+    let count = |s: &str| items.iter().filter(|i| i.status == s).count();
+    let mut phases: Map<String, Value> = Map::new();
+    for i in items {
+        let key = i.phase.clone().unwrap_or_else(|| "not started".to_owned());
+        let entry = phases
+            .entry(key)
+            .or_insert_with(|| serde_json::json!({ "done": 0, "total": 0 }));
+        entry["total"] = (entry["total"].as_u64().unwrap_or(0) + 1).into();
+        if i.status == "done" {
+            entry["done"] = (entry["done"].as_u64().unwrap_or(0) + 1).into();
+        }
+    }
+    serde_json::json!({
+        "items": items,
+        "totals": {
+            "total": items.len(), "done": count("done"), "working": count("running"),
+            "pending": count("pending"), "failed": count("failed"), "skipped": count("skipped"),
+            "tokens": items.iter().map(|i| i.tokens).sum::<i64>(),
+        },
+        "byPhase": phases,
+    })
+}
+
+/// Loads [`plan_view`] for a pipeline from its items and metadata.
+///
+/// # Errors
+/// A database error.
+pub async fn load_plan_view(db: &sqlx::PgPool, pipeline_id: &str) -> Result<Value, sqlx::Error> {
+    let meta: Option<String> = sqlx::query_scalar(
+        "SELECT json_build_object('metadata', metadata, 'node',
+            (SELECT name FROM pipeline_nodes n WHERE n.pipeline_id = p.id AND n.node_key = p.current_node_key LIMIT 1))::text
+           FROM pipelines p WHERE id = $1::uuid",
+    )
+    .bind(pipeline_id)
+    .fetch_optional(db)
+    .await?;
+    let meta: Value = meta
+        .and_then(|m| serde_json::from_str(&m).ok())
+        .unwrap_or(Value::Null);
+    let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id::text, title, status::text, lane->>'stage' FROM plan_items
+          WHERE pipeline_id = $1::uuid ORDER BY ordinal, created_at",
+    )
+    .bind(pipeline_id)
+    .fetch_all(db)
+    .await?;
+    let m = &meta["metadata"];
+    let items: Vec<ItemProgress> = rows
+        .into_iter()
+        .map(|(id, title, status, stage)| ItemProgress {
+            phase: match status.as_str() {
+                "done" | "skipped" | "failed" => Some(status.clone()),
+                "running" => stage.or_else(|| meta["node"].as_str().map(str::to_owned)),
+                _ => stage,
+            },
+            commit: m["itemCommits"][&id].as_str().map(str::to_owned),
+            tokens: m["tokensByItem"][&id].as_i64().unwrap_or(0),
+            id,
+            title,
+            status,
+        })
+        .collect();
+    Ok(plan_view(&items))
+}
+
+#[cfg(test)]
+mod plan_view_tests {
+    use super::*;
+
+    /// Known issue #20: 120 items are all listed, with exact totals.
+    #[test]
+    fn plan_view_lists_every_item_with_totals_issue20() {
+        let items: Vec<ItemProgress> = (0..120)
+            .map(|n| ItemProgress {
+                id: format!("i{n}"),
+                title: format!("item {n}"),
+                status: match n.cmp(&45) {
+                    std::cmp::Ordering::Less => "done",
+                    std::cmp::Ordering::Equal => "running",
+                    std::cmp::Ordering::Greater => "pending",
+                }
+                .into(),
+                phase: (n <= 45).then(|| {
+                    if n < 45 {
+                        "done".into()
+                    } else {
+                        "Testing".into()
+                    }
+                }),
+                commit: (n < 45).then(|| format!("c{n}")),
+                tokens: if n <= 45 { 10 } else { 0 },
+            })
+            .collect();
+        let v = plan_view(&items);
+        assert_eq!(v["items"].as_array().unwrap().len(), 120);
+        assert_eq!(v["items"][119]["title"], "item 119");
+        assert_eq!(v["items"][3]["commit"], "c3");
+        assert_eq!(v["totals"]["total"], 120);
+        assert_eq!(v["totals"]["done"], 45);
+        assert_eq!(v["totals"]["working"], 1);
+        assert_eq!(v["totals"]["pending"], 74);
+        assert_eq!(v["totals"]["tokens"], 460);
+        assert_eq!(
+            v["byPhase"]["Testing"],
+            serde_json::json!({ "done": 0, "total": 1 })
+        );
+        assert_eq!(v["byPhase"]["not started"]["total"], 74);
     }
 }

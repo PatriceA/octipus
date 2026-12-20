@@ -9,12 +9,11 @@
 //! protected call (the module on, level 3-4 carried) on a remote lane is
 //! refused as `assertMayLeave` refuses it.
 //!
-//! Not native yet (the call fails as Node's `run` answers a throw, owner N1
-//! 67921d0e): an approved CLI lane (`allowCliTools`: this backend has no
-//! one-shot CLI completion provider, only the CLI agent worker), and a remote
-//! lane at level 2 (3 with `protection.remoteAtLevel3`), which Node serves
-//! pseudonymized (C6c) and this backend has no pseudonymizer for; it never
-//! sends such a call in the clear.
+//! An approved CLI lane (`allowCliTools`) runs the CLI's one-shot completion
+//! ([`octipus_tools::cli_agent::complete`]) and the answer says `cliTools`. A remote
+//! lane at level 2 (3 with `protection.remoteAtLevel3`) is served
+//! pseudonymized (C6c, [`octipus_tools::pseudonymize`]) with the session's
+//! mapping, and the answer is translated back.
 
 use axum::body::Bytes;
 use axum::http::StatusCode;
@@ -26,7 +25,9 @@ use octipus_models::{Message, Request};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-use super::authz::{Authorized, Host, LIMITS, Out, not_native, run};
+use octipus_tools::pseudonymize::Pseudonyms;
+
+use super::authz::{Authorized, Host, LIMITS, Out, run};
 use super::now_ms;
 use super::tasks::{body_of, invalid};
 use super::validate as v;
@@ -38,7 +39,7 @@ const MODEL_CALLS_PER_MINUTE: f64 = 6.0;
 /// `TOKEN_BUDGET_DEFAULTS.pluginDaily`.
 const PLUGIN_DAILY_DEFAULT: f64 = 10_000_000.0;
 /// `CLI_MODEL_REFUSAL`.
-const CLI_MODEL_REFUSAL: &str = "The \"everyday\" lane runs on a CLI model, an agent with its own tools (shell, files) on the host. A plugin's model calls run there only when its manifest declares model.trustedInput and an admin approved model:cli-tools; otherwise bind an API or local model to the lane";
+pub(super) const CLI_MODEL_REFUSAL: &str = "The \"everyday\" lane runs on a CLI model, an agent with its own tools (shell, files) on the host. A plugin's model calls run there only when its manifest declares model.trustedInput and an admin approved model:cli-tools; otherwise bind an API or local model to the lane";
 
 /// `pluginTokensToday`: today's (UTC) tokens of the user's plugin model calls
 /// and plugin background runs, all packages together.
@@ -123,12 +124,22 @@ type BudgetRow = (
 /// channel's. A budget at its limit is paused (once per period) and its
 /// owner told; one past `warn_ratio` warns once per period.
 // ponytail: spend is summed fresh per call where Node reuses a 30 s cache.
-#[allow(clippy::too_many_lines)] // checkSpend: pause, warn and their notices
 pub(crate) async fn check_spend(
     db: &PgPool,
     user: &str,
     workspace: Option<&str>,
     session: Option<&str>,
+) -> Result<Option<String>, Failure> {
+    check_spend_for_role(db, user, workspace, session, None).await
+}
+
+#[allow(clippy::too_many_lines)] // checkSpend: pause, warn and their notices
+pub(crate) async fn check_spend_for_role(
+    db: &PgPool,
+    user: &str,
+    workspace: Option<&str>,
+    session: Option<&str>,
+    role: Option<&str>,
 ) -> Result<Option<String>, Failure> {
     if !crate::pipeline::workspace::is_uuid(user) {
         return Ok(None);
@@ -138,7 +149,8 @@ pub(crate) async fn check_spend(
     let rows: Vec<BudgetRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH b AS (SELECT b.*, {start} AS start_utc FROM spend_budgets b
             WHERE (b.user_id = $1::uuid AND (b.scope_kind = 'user'
-                    OR (b.scope_kind = 'workspace' AND $2::text IS NOT NULL AND b.scope_ref = lower($2))))
+                    OR (b.scope_kind = 'workspace' AND $2::text IS NOT NULL AND b.scope_ref = lower($2))
+                    OR (b.scope_kind = 'role' AND b.scope_ref = $4::text)))
                OR (b.scope_kind = 'group_channel' AND $3::text IS NOT NULL
                    AND b.scope_ref = (SELECT s.group_channel_id::text FROM sessions s WHERE s.id::text = $3)))
          SELECT b.id::text, b.scope_kind, b.scope_ref, b.period, b.limit_usd::text, b.warn_ratio::float8,
@@ -152,7 +164,7 @@ pub(crate) async fn check_spend(
          FROM b, LATERAL (
            SELECT COALESCE(SUM(c.total_cost), 0)::float8 AS total
            FROM cost_log c
-           LEFT JOIN agents a ON b.scope_kind = 'workspace' AND a.id = c.agent_id
+           LEFT JOIN agents a ON b.scope_kind IN ('workspace', 'role') AND a.id = c.agent_id
            LEFT JOIN sessions s ON b.scope_kind IN ('workspace', 'group_channel') AND s.id = c.session_id
            WHERE c.created_at >= b.start_utc AT TIME ZONE 'UTC'
              AND CASE b.scope_kind
@@ -160,6 +172,7 @@ pub(crate) async fn check_spend(
                  AND b.scope_ref ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
                ELSE c.user_id = b.user_id AND c.funding <> 'sponsor' AND CASE b.scope_kind
                  WHEN 'workspace' THEN COALESCE(a.workspace_id, s.workspace_id)::text = COALESCE(b.scope_ref, '')
+                 WHEN 'role' THEN a.role = b.scope_ref
                  ELSE true END
              END
          ) sp
@@ -168,6 +181,7 @@ pub(crate) async fn check_spend(
     .bind(user)
     .bind(workspace)
     .bind(session.filter(|s| crate::pipeline::workspace::is_uuid(s)))
+    .bind(role)
     .fetch_all(db)
     .await?;
     for (id, kind, scope_ref, period, limit, warn, paused, warned, spent, resets, owner, label) in
@@ -327,6 +341,7 @@ async fn admit(
 }
 
 /// `pluginModelComplete`.
+#[allow(clippy::too_many_lines)] // the lane, protection, then the CLI or API call
 async fn complete(
     host: &Host,
     auth: &Authorized,
@@ -361,16 +376,15 @@ async fn complete(
             "no_model",
         ));
     };
-    if row.provider == "cli" {
-        if !g.model_cli_tools {
-            return Ok(Out::refuse(
-                StatusCode::CONFLICT,
-                CLI_MODEL_REFUSAL,
-                "cli_model",
-            ));
-        }
-        return Err(not_native("model.complete on an approved CLI lane"));
+    if row.provider == "cli" && !g.model_cli_tools {
+        return Ok(Out::refuse(
+            StatusCode::CONFLICT,
+            CLI_MODEL_REFUSAL,
+            "cli_model",
+        ));
     }
+    // `pseudonymsFor`: level 2-3 leaves a remote lane pseudonymized.
+    let mut pseudonyms = None;
     if protection_on(host).await && !crate::routes::voice::speech::runs_locally(&row) {
         // `carriedLevel`: what the package read, or the session holds.
         let level = g
@@ -391,16 +405,21 @@ async fn complete(
             return Ok(out);
         }
         if level >= 2 {
-            return Err(not_native(
-                "model.complete pseudonymized (level 2-3 on a remote lane)",
+            pseudonyms = Some(octipus_tools::pseudonymize::pseudonyms_of(
+                g.session_id.as_deref(),
             ));
         }
     }
+    let out = |t: &str| {
+        pseudonyms
+            .as_ref()
+            .map_or_else(|| t.to_owned(), |p| lock(p).pseudonymize(t))
+    };
     let mut messages = vec![];
     if let Some(s) = system.filter(|s| !s.is_empty()) {
-        messages.push(Message::system(s.to_owned()));
+        messages.push(Message::system(out(s)));
     }
-    messages.push(Message::user(prompt.to_owned()));
+    messages.push(Message::user(out(prompt)));
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let req = Request {
         model: row.model_id.clone(),
@@ -415,13 +434,103 @@ async fn complete(
         user_id: Some(g.user_id.clone()),
         ..Request::default()
     };
-    let done = KeyedProvider::new(&host.state, row.clone())
-        .complete(&req)
-        .await
-        .map_err(|e| Failure::internal(format!("model.complete: {}", e.message)))?;
-    log_usage(&registry, auth, &row, &done).await;
-    let output = crate::pipeline::js_trim(&done.content).to_owned();
+    let cli = row.provider == "cli";
+    let done = if cli {
+        cli_complete(host, &row, system.map(&out).as_deref(), &out(prompt)).await?
+    } else {
+        KeyedProvider::new(&host.state, row.clone())
+            .complete(&req)
+            .await
+            .map_err(|e| Failure::internal(format!("model.complete: {}", e.message)))?
+    };
+    log_usage(&registry, auth, &row, &done, cli).await;
+    let content = pseudonyms
+        .as_ref()
+        .map_or_else(|| done.content.clone(), |p| lock(p).restore(&done.content));
+    let output = crate::pipeline::js_trim(&content).to_owned();
+    if cli {
+        return Ok(
+            Out::ok(json!({ "output": output, "model": row.name, "cliTools": true }))
+                .detail("model", row.name.clone())
+                .detail("cliTools", true),
+        );
+    }
     Ok(Out::ok(json!({ "output": output, "model": row.name })).detail("model", row.name.clone()))
+}
+
+/// An approved CLI lane (`allowCliTools` with `plugin:<name>`): the CLI's
+/// one-shot completion ([`octipus_tools::cli_agent::complete`]), tool-less
+/// where the CLI can be, else in a fresh empty directory.
+async fn cli_complete(
+    host: &Host,
+    row: &octipus_models::registry::ModelConfigRow,
+    system: Option<&str>,
+    prompt: &str,
+) -> Result<octipus_models::Completion, Failure> {
+    use octipus_tools::cli_agent::{complete as one_shot, worker::cli_tool_for};
+    let Some(tool) = cli_tool_for(&row.model_id) else {
+        return Err(Failure::internal(format!(
+            "model.complete: No CLI tool found for model \"{}\"",
+            row.model_id
+        )));
+    };
+    // ponytail: a personal CLI row's owner login (`cliCredentialOwnerFor`) is
+    // not resolved by this backend yet; it is refused, never run on the install's login.
+    if row.owner_user_id.is_some() {
+        return Err(Failure::internal(
+            "model.complete: a personal CLI model cannot answer a plugin call; bind an install CLI or an API model to the lane",
+        ));
+    }
+    let ctx = crate::routes::settings::ctx(&host.state).await?;
+    let Some(binary) = crate::routes::onboarding::summary::cli_binary(&ctx, tool.name).await else {
+        return Err(Failure::internal(format!(
+            "model.complete: CLI tool \"{}\" is not installed on this system",
+            tool.name
+        )));
+    };
+    let process: Vec<(String, String)> = std::env::vars().collect();
+    let tmp = std::env::temp_dir();
+    let started = std::time::Instant::now();
+    let answer = one_shot::complete(one_shot::OneShot {
+        tool,
+        binary: &binary,
+        prompt: one_shot::build_prompt(system, prompt),
+        allow_cli_tools: true,
+        inherit_api_keys: row
+            .metadata
+            .pointer("/cliAgent/inheritApiKeys")
+            .and_then(Value::as_bool)
+            == Some(true),
+        owner: None,
+        process_env: &process,
+        tmp_dir: &tmp,
+        workspace_root: &tmp,
+        timeout: one_shot::COMPLETION_TIMEOUT,
+    })
+    .await
+    .map_err(|e| Failure::internal(format!("model.complete: {e}")))?;
+    Ok(octipus_models::Completion {
+        content: answer.content,
+        tool_calls: vec![],
+        finish_reason: "stop".into(),
+        usage: octipus_models::Usage {
+            input_tokens: answer.input_tokens,
+            output_tokens: answer.output_tokens,
+            total_tokens: answer.input_tokens + answer.output_tokens,
+            available: answer.usage_available,
+            ..Default::default()
+        },
+        model: answer.model.into(),
+        request_id: None,
+        latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        reasoning_content: None,
+        provider_raw: None,
+    })
+}
+
+/// One session's pseudonym mapping, also after a panic elsewhere.
+fn lock(p: &std::sync::Mutex<Pseudonyms>) -> std::sync::MutexGuard<'_, Pseudonyms> {
+    p.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The call's `cost_log` row, tagged `plugin:<name>` (`recordProviderUsage`).
@@ -430,12 +539,16 @@ async fn log_usage(
     auth: &Authorized,
     row: &octipus_models::registry::ModelConfigRow,
     done: &octipus_models::Completion,
+    cli: bool,
 ) {
     let u = &done.usage;
     let g = &auth.grant;
     let mut meta = Map::new();
     meta.insert("plugin".into(), json!(g.plugin));
     meta.insert("tool".into(), json!(g.tool));
+    if cli {
+        meta.insert("cliTools".into(), json!(true));
+    }
     meta.insert("provider".into(), json!(row.provider));
     meta.insert("actualModel".into(), json!(done.model));
     meta.insert("requestId".into(), json!(done.request_id));
