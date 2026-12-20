@@ -1865,3 +1865,156 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
     rig.bot.abort();
     drop(pg);
 }
+
+/// KI #68 review: a reply in the owner's private chat answers the forwarded
+/// background approval it came in for, even when a direct approval is
+/// recorded in that chat while the reply is handled. The bucket is chosen
+/// from prompts recorded by the reply's cutoff, for open approvals and for
+/// late notices alike.
+#[tokio::test]
+async fn forwarded_approvals_keep_their_bucket_at_the_reply_cutoff_issue68() {
+    use crate::approvals::{Ask, Decision, Responder};
+    use tokio_util::sync::CancellationToken;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    super::approvals::forget_all();
+    let sent_with = |needle: &str| {
+        rig.sent.lock().unwrap().iter().any(|(m, b)| {
+            m == "sendMessage"
+                && b["chat_id"] == 42
+                && b["text"].as_str().is_some_and(|t| t.contains(needle))
+        })
+    };
+    let wait_for = |needle: &'static str| async move {
+        for _ in 0..200 {
+            if sent_with(needle) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("{needle:?} was not sent to 42");
+    };
+    let direct = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    let ws = crate::pipeline::workspace::ensure_personal_default(&db, USER)
+        .await
+        .unwrap();
+    let background: String = sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, workspace_id, channel_type, channel_id, title, status)
+         VALUES ($1::uuid, $2::uuid, 'heartbeat', 'heartbeat', 'heartbeat', 'active') RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(&ws)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let state = &rig.state;
+    let ask = |session: String, question: &'static str| {
+        let state = Arc::clone(&rig.state);
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68",
+                summary: "Deploy the release",
+                question,
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_mins(1),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap()
+        })
+    };
+    let id_of = |question: &'static str| async move {
+        sqlx::query_scalar::<_, String>("SELECT id::text FROM agent_approvals WHERE question = $1")
+            .bind(question)
+            .fetch_one(state.db().unwrap())
+            .await
+            .unwrap()
+    };
+    let deny = |question: &'static str| async move {
+        let id = id_of(question).await;
+        let decision = state
+            .approvals
+            .decide(state, &id, Responder::Owner(USER), false, None)
+            .await
+            .unwrap();
+        assert!(matches!(decision, Decision::Resolved(_)), "{question}");
+    };
+    let reply = super::approvals::Reply {
+        user: USER,
+        kind: "telegram",
+        chat: "42",
+        thread: None,
+        text: "yes",
+        has_attachments: false,
+    };
+
+    // Open: the forwarded approval is waiting when the reply comes in; a
+    // direct one is recorded in the same chat while the reply is handled.
+    let forwarded = ask(background.clone(), "Background deploy?");
+    wait_for("Background deploy?").await;
+    let seen = super::approvals::seen();
+    let late_direct = ask(direct.clone(), "Direct deploy?");
+    wait_for("Direct deploy?").await;
+    let shown = super::approvals::newest_shown(state, &reply, seen)
+        .await
+        .unwrap();
+    assert!(shown.is_some(), "the forwarded approval was not chosen");
+    assert!(
+        super::approvals::try_resolve(state, &reply, shown, seen)
+            .await
+            .unwrap()
+    );
+    assert_eq!(forwarded.await.unwrap()["approved"], true);
+    let status = |question: &'static str| async move {
+        sqlx::query_scalar::<_, String>("SELECT status FROM agent_approvals WHERE question = $1")
+            .bind(question)
+            .fetch_one(state.db().unwrap())
+            .await
+            .unwrap()
+    };
+    assert_eq!(status("Direct deploy?").await, "pending");
+    deny("Direct deploy?").await;
+    assert_eq!(late_direct.await.unwrap()["approved"], false);
+    super::approvals::forget_all();
+
+    // Late notice: the forwarded approval was closed in the web app before
+    // the reply came in; a direct one is recorded after it.
+    let forwarded = ask(background, "Background restart?");
+    wait_for("Background restart?").await;
+    deny("Background restart?").await;
+    assert_eq!(forwarded.await.unwrap()["approved"], false);
+    let seen = super::approvals::seen();
+    let late_direct = ask(direct, "Direct restart?");
+    wait_for("Direct restart?").await;
+    assert!(
+        super::approvals::try_resolve(state, &reply, None, seen)
+            .await
+            .unwrap(),
+        "the forwarded approval's late notice was not given"
+    );
+    assert_eq!(status("Direct restart?").await, "pending");
+    deny("Direct restart?").await;
+    assert_eq!(late_direct.await.unwrap()["approved"], false);
+    super::approvals::forget_all();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}

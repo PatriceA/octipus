@@ -599,13 +599,16 @@ pub(crate) struct Reply<'a> {
 }
 
 /// `lookupKey`: this chat's prompts, else the owner-chats bucket when the
-/// reply comes from one of the user's own private chats.
-async fn lookup_key(db: &PgPool, r: &Reply<'_>) -> Result<String, sqlx::Error> {
+/// reply comes from one of the user's own private chats. Only prompts
+/// recorded by `seen` count: a direct approval recorded after the reply came
+/// in must not hide the forwarded one it answers (KI #68).
+async fn lookup_key(db: &PgPool, r: &Reply<'_>, seen: u64) -> Result<String, sqlx::Error> {
     let own = chat_key(r.user, r.kind, r.chat, r.thread);
     let forwarded = chat_key(r.user, r.kind, OWNER_CHATS, None);
     let (has_own, has_forwarded) = {
         let book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
-        (book.contains_key(&own), book.contains_key(&forwarded))
+        let has = |k: &str| book.get(k).is_some_and(|l| l.iter().any(|p| p.seq <= seen));
+        (has(&own), has(&forwarded))
     };
     if has_own || r.thread.is_some() || !has_forwarded {
         return Ok(own);
@@ -690,7 +693,7 @@ pub(crate) async fn try_resolve(
     let (key, entry) = if let Some(Shown { key, entry }) = shown {
         (key, entry)
     } else {
-        let key = lookup_key(db, r).await.map_err(e)?;
+        let key = lookup_key(db, r, seen).await.map_err(e)?;
         if !POSTED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -792,7 +795,7 @@ pub(crate) async fn newest_shown(
     seen: u64,
 ) -> Result<Option<Shown>, String> {
     let db = state.db().map_err(|f| format!("{f:?}"))?;
-    let key = lookup_key(db, r).await.map_err(|e| e.to_string())?;
+    let key = lookup_key(db, r, seen).await.map_err(|e| e.to_string())?;
     if !POSTED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
