@@ -1424,9 +1424,9 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
 
 /// KI #68: an ASK-level permission request of a Telegram session is posted
 /// in its chat and answered by a typed reply there; the waiting agent wakes
-/// with the answer, and the confirmation names the tool. A newer agent
-/// approval in the same chat is answered first. A prompt that cannot be
-/// delivered (chat 77 fails) is denied, so the turn does not hang.
+/// with the answer, and the confirmation names the tool. A CLI question
+/// stays pending until it gets a valid answer or is declined. A prompt
+/// that cannot be delivered is denied so the turn does not hang.
 #[tokio::test]
 async fn permission_prompts_are_answered_by_typed_replies_issue68() {
     use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
@@ -1524,24 +1524,62 @@ async fn permission_prompts_are_answered_by_typed_replies_issue68() {
         "the reply started a turn"
     );
 
-    // Resolved in the web app: forgotten, so the next "no" is not an answer
-    // to it (it goes on as an ordinary message).
+    let question = pm
+        .request_approval(ApprovalRequest {
+            tool_id: octipus_agent::swarm::CLI_QUESTION_TOOL.into(),
+            tool_name: Some("ask".into()),
+            args: json!({ "questions": [{ "question": "Which database?" }] }),
+            ..request(session.clone(), "")
+        })
+        .await
+        .unwrap();
+    wait_for(42, "Which database?").await;
+    let state = &rig.state;
+    let try_reply = |chat: &'static str, text: &'static str, has_attachments| async move {
+        super::permission_prompts::try_resolve_prompt_reply(
+            state,
+            &super::approvals::Reply {
+                user: USER,
+                kind: "telegram",
+                chat,
+                thread: None,
+                text,
+                has_attachments,
+            },
+        )
+        .await
+        .unwrap()
+    };
+    assert!(!try_reply("43", "no", false).await);
+    assert!(!try_reply("42", "no", true).await);
+    assert!(!try_reply("42", "maybe", false).await);
+    reply("yes").await;
+    wait_for(42, "\"yes\" alone does not answer them").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(&question)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "pending");
+    reply("no").await;
+    wait_for(42, "Permission denied for \"ask\".").await;
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
+            .bind(&question)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "denied");
+
+    // Resolution from the web app removes the prompt from the chat too.
     let id = pm
         .request_approval(request(session.clone(), "rm -rf build"))
         .await
         .unwrap();
     wait_for(42, "Command: rm -rf build").await;
     assert!(pm.deny(&id, USER, None).await.unwrap());
-    let before = texts(42).len();
-    let reply_task = tokio::spawn(reply("no"));
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    reply_task.abort();
-    assert!(
-        !texts(42)[before..]
-            .iter()
-            .any(|t| t.contains("Permission denied")),
-        "a prompt resolved elsewhere was answered again"
-    );
+    assert!(!try_reply("42", "no", false).await);
 
     // An undeliverable prompt is denied, not left to stall.
     let failing = super::inbound::resolve_session(&db, USER, "telegram", "77")

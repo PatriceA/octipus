@@ -4753,6 +4753,29 @@ async fn owner_scope_decision_rewrites_acceptance_and_stops_repeat_loops_issue39
             o.meta["scopeDecisions"][&o.ids["A"]]["deferred"],
             json!(["broken"])
         );
+        for (issues, expected) in [
+            (vec![], None),
+            (vec![""], None),
+            (vec!["works"], None),
+            (vec!["BROKEN was reported"], Some(true)),
+            (vec!["broken", "works"], Some(false)),
+            (vec!["broken", ""], Some(false)),
+        ] {
+            let issues: Vec<String> = issues.into_iter().map(str::to_owned).collect();
+            let conflict = octipus_agent::pipeline_scope::conflicting_decision(
+                &pool,
+                &id,
+                &o.ids["A"],
+                &issues,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                conflict.map(|(_, deferred_only)| deferred_only),
+                expected,
+                "{issues:?}"
+            );
+        }
         let log = manager.effects().log.lock().unwrap();
         let qa_runs = log.runs.iter().filter(|r| *r == "QA:A").count();
         // The only failure concerns the deferred criterion: no second loop.

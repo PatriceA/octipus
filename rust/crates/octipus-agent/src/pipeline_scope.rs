@@ -129,7 +129,9 @@ pub async fn conflicting_decision(
         .collect();
     let lower: Vec<String> = issues.iter().map(|i| i.to_lowercase()).collect();
     let deferred_lower: Vec<String> = deferred.iter().map(|c| c.to_lowercase()).collect();
-    let concerns = |i: &str, c: &str| i.contains(c) || c.contains(i);
+    let concerns = |i: &str, c: &str| {
+        !i.trim().is_empty() && !c.trim().is_empty() && (i.contains(c) || c.contains(i))
+    };
     let hits: Vec<&str> = deferred
         .iter()
         .zip(&deferred_lower)

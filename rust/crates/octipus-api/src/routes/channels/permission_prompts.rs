@@ -506,4 +506,20 @@ mod tests {
             "{p}"
         );
     }
+
+    #[test]
+    fn permission_prompt_reply_and_command_boundaries_issue68() {
+        assert_eq!(answer("  YES  ", true), Some(true));
+        assert_eq!(answer("yesman", false), None);
+        assert_eq!(answer("nobody", false), None);
+        assert_eq!(answer("   ", false), None);
+
+        for (length, truncated) in [(119, false), (120, false), (121, true)] {
+            let command = "x".repeat(length);
+            let text = prompt(&event("shell", json!({ "command": command })), "shell");
+            let suffix = if truncated { "…" } else { "" };
+            let expected = format!("Command: {}{suffix}", "x".repeat(length.min(120)));
+            assert_eq!(text.lines().nth(1), Some(expected.as_str()));
+        }
+    }
 }
