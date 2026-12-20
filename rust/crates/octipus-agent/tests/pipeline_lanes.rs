@@ -3521,6 +3521,95 @@ async fn uncertain_record_keeps_its_lane_blocked_until_resolved_issue27() {
     assert!(o.meta.get("coordinatorRequest").is_none());
 }
 
+/// Known issue #27, two lanes: when a sibling lane's pause replaces the one
+/// coordinator request, the first lane's unresolved record still gates that
+/// lane and the whole run, is listed as named, and resolving it unblocks
+/// only that lane.
+#[tokio::test]
+async fn sibling_pause_keeps_the_first_lanes_recovery_gate_issue27() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "Review", "Testing", "QA"];
+    let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
+    // B pauses first; A waits for B's gate, then pauses on its own record.
+    let meta = json!({
+        "maxParallelItems": 2,
+        "uncertainOnce": { "Review:A": true, "Review:B": true },
+        "waitForRecovery": { "Review:A": true }
+    });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(o.lanes["A"]["state"], "blocked");
+    assert_eq!(o.lanes["B"]["state"], "blocked");
+    let (a, b) = (item_id(&o, "A"), item_id(&o, "B"));
+    assert_eq!(
+        o.meta["coordinatorRequest"]["itemId"],
+        a.as_str(),
+        "{}",
+        o.meta
+    );
+    let rid_a = o.meta["coordinatorRequest"]["recoveryRequired"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let rid_b = o.meta["laneRecovery"][&b][0]
+        .as_str()
+        .unwrap_or_else(|| panic!("B's record was not filed: {}", o.meta))
+        .to_owned();
+    assert_ne!(rid_a, rid_b);
+    let records = recovery_records(&pool, &id).await.unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|r| r["id"] == rid_b.as_str() && r["named"] == true),
+        "{records:?}"
+    );
+    let resume = |item: &str| {
+        let (manager, id, item) = (manager.clone(), id.clone(), item.to_owned());
+        async move {
+            manager
+                .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&item))
+                .await
+                .unwrap()
+                .remove(0)
+        }
+    };
+    let r = resume(&b).await;
+    assert!(
+        !r.resumed && r.reason.as_deref().unwrap().contains(&rid_b),
+        "{r:?}"
+    );
+
+    // Resolving B's record unblocks B only.
+    assert!(resolve_recovery(&pool, &id, &rid_b, USER).await.unwrap());
+    let r = resume(&a).await;
+    assert!(
+        !r.resumed && r.reason.as_deref().unwrap().contains(&rid_a),
+        "{r:?}"
+    );
+    let r = resume(&b).await;
+    assert!(r.resumed, "{r:?}");
+    let o = settled(&pool, &id).await;
+    // The resumed walk kept A blocked on its record while B went on.
+    assert_eq!(o.lanes["A"]["state"], "blocked", "{}", o.summary);
+    assert_eq!(o.lanes["B"]["state"], "done", "{}", o.summary);
+    assert_eq!(ran(&manager, "Review:A"), 1, "A ran past its record");
+    // A plain resume neither reviews A's record nor runs A.
+    let r = manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await;
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.lanes["A"]["state"], "blocked", "{r:?} {}", o.summary);
+    assert_eq!(ran(&manager, "Review:A"), 1, "A ran past its record");
+
+    assert!(resolve_recovery(&pool, &id, &rid_a, USER).await.unwrap());
+    let r = resume(&a).await;
+    assert!(r.resumed, "{r:?}");
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+}
+
 /// Known issue #8: an expired decision prompt is shown again on request,
 /// whatever the run's status, without a stage visit or attempt; an answer
 /// given there is recorded and reused when the run goes on. `lane` runs the

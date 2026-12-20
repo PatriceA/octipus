@@ -4740,6 +4740,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
         lane: bool,
     ) -> Result<StepVisit> {
         let db = &self.db;
+        // #27: lanes share one coordinatorRequest, so a sibling lane's pause
+        // replaces it. Each lane's records are also filed under its item,
+        // atomically and before the request, so they keep gating it.
+        if let (Pause::Recovery(_, ids), true, Some(item)) = (&kind, lane, item_id) {
+            control::file_lane_recovery(db, &run.id, item, ids).await?;
+        }
         let (summary, merge) = match kind {
             Pause::Coordinator(action) => (
                 format!("Coordinator action required at \"{}\": {reason}", node.name),
@@ -5615,7 +5621,19 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut running = FuturesUnordered::new();
         let mut in_lane: Vec<(String, LaneSpec)> = Vec::new();
         // Items waiting on an unanswered decision; asked again on resume.
-        let mut blocked: HashMap<String, String> = HashMap::new();
+        // #27: a lane whose filed recovery records are unresolved stays
+        // blocked when the run resumes; `resume_lanes` lifts it once resolved.
+        let mut blocked: HashMap<String, String> = control::lane_recovery_blocks(db, id).await?;
+        for (item, why) in &blocked {
+            // A resume released its hold (`release_holds`); it still waits.
+            save_lane(
+                db,
+                item,
+                json!({ "state": "blocked",
+                "block": { "kind": "paused", "reason": why, "at": now_iso() } }),
+            )
+            .await?;
+        }
         let mut evidence: HashMap<String, String> = HashMap::new();
         let mut reasons: HashMap<String, String> = HashMap::new();
         // #40: when each waiting exclusive item started waiting, and the

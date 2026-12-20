@@ -204,11 +204,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 r#"SELECT id::text, tool_id, tool_name, status, attempt_id,
                         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM tool_actions
                   WHERE user_id = $1 AND session_id = $2 AND pipeline_id = $3 AND reviewed_at IS NULL
-                    AND status IN ('started', 'uncertain', 'completed') ORDER BY created_at"#,
+                    AND status IN ('started', 'uncertain', 'completed') AND NOT (id::text = ANY($4))
+                  ORDER BY created_at"#,
             )
             .bind(user)
             .bind(session)
             .bind(id)
+            // #27: a lane's filed records keep gating that lane until the
+            // coordinator resolves them; a resume review must not ack them.
+            .bind(super::control::lane_filed_ids(&p.metadata))
             .fetch_all(db)
             .await?
             .into_iter()

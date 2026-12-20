@@ -384,14 +384,8 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
 
     /// Why a blocked lane cannot go on yet, `None` when its block is cleared.
     async fn lane_still_blocked(&self, meta: &Value, item: &str) -> Result<Option<String>> {
-        let request = &meta["coordinatorRequest"];
-        if request["itemId"] == item {
-            let open = unresolved(&self.db, &request["recoveryRequired"]).await?;
-            if !open.is_empty() {
-                return Ok(Some(unresolved_reason(&open)));
-            }
-        }
-        Ok(None)
+        let open = unresolved(&self.db, &named_ids(meta, Some(item))).await?;
+        Ok((!open.is_empty()).then(|| unresolved_reason(&open)))
     }
 }
 
@@ -423,9 +417,58 @@ fn ids(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The records gating `item` (`None`: the whole run): the coordinator
+/// request's, when it is that item's, plus those each lane filed under its
+/// item (`laneRecovery`).
+fn named_ids(meta: &Value, item: Option<&str>) -> Vec<String> {
+    let request = &meta["coordinatorRequest"];
+    let mut out = if item.is_none_or(|i| request["itemId"] == i) {
+        ids(&request["recoveryRequired"])
+    } else {
+        Vec::new()
+    };
+    // ponytail: resolved ids stay filed; readers filter by `reviewed_at`.
+    // Prune on resolve if metadata growth ever matters.
+    let filed = &meta["laneRecovery"];
+    let lists: Vec<&Value> = match item {
+        Some(i) => vec![&filed[i]],
+        None => filed
+            .as_object()
+            .map(|m| m.values().collect())
+            .unwrap_or_default(),
+    };
+    for id in lists.into_iter().flat_map(ids) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Files a lane's recovery records under its item in one statement, so
+/// concurrent lanes never overwrite each other's (#27).
+pub(super) async fn file_lane_recovery(
+    db: &PgPool,
+    pipeline_id: &str,
+    item: &str,
+    records: &[String],
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE pipelines SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{laneRecovery}',
+                COALESCE(metadata->'laneRecovery', '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)),
+                updated_at = now()
+          WHERE id = $1::uuid",
+    )
+    .bind(pipeline_id)
+    .bind(item)
+    .bind(json!(records).to_string())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Of the named records, those not reviewed yet.
-async fn unresolved(db: &PgPool, named: &Value) -> Result<Vec<String>> {
-    let named = ids(named);
+async fn unresolved(db: &PgPool, named: &[String]) -> Result<Vec<String>> {
     if named.is_empty() {
         return Ok(Vec::new());
     }
@@ -433,7 +476,7 @@ async fn unresolved(db: &PgPool, named: &Value) -> Result<Vec<String>> {
         "SELECT id::text FROM tool_actions WHERE id::text = ANY($1) AND reviewed_at IS NULL
           ORDER BY created_at",
     )
-    .bind(&named)
+    .bind(named)
     .fetch_all(db)
     .await?)
 }
@@ -445,14 +488,58 @@ fn unresolved_reason(open: &[String]) -> String {
     )
 }
 
+/// Every record a lane filed (#27): only `resolve_tool_action` reviews
+/// them, never a whole-run resume review.
+pub(super) fn lane_filed_ids(meta: &Value) -> Vec<String> {
+    meta["laneRecovery"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .flat_map(ids)
+        .collect()
+}
+
+/// Lanes whose filed recovery records are unresolved, with the reason.
+pub(super) async fn lane_recovery_blocks(
+    db: &PgPool,
+    pipeline_id: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    let meta = get_pipeline(db, pipeline_id)
+        .await?
+        .map(|p| p.metadata)
+        .unwrap_or_default();
+    let mut out = std::collections::HashMap::new();
+    for item in meta["laneRecovery"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.keys())
+    {
+        let open = unresolved(db, &named_ids(&meta, Some(item))).await?;
+        if !open.is_empty() {
+            out.insert(item.clone(), unresolved_reason(&open));
+        }
+    }
+    Ok(out)
+}
+
 /// A resume refuses while a record the coordinator request names is
-/// unresolved.
+/// unresolved. A lane's filed records (#27) gate only that lane: the walk
+/// keeps it blocked (`lane_recovery_blocks`) while its siblings go on.
 pub(super) async fn refuse_unresolved_recovery(
     db: &PgPool,
     pipeline_id: &str,
     meta: &Value,
 ) -> Result<()> {
-    let open = unresolved(db, &meta["coordinatorRequest"]["recoveryRequired"]).await?;
+    let request = &meta["coordinatorRequest"];
+    let lane_filed = request["itemId"]
+        .as_str()
+        .is_some_and(|i| meta["laneRecovery"].get(i).is_some());
+    let named = if lane_filed {
+        Vec::new()
+    } else {
+        ids(&request["recoveryRequired"])
+    };
+    let open = unresolved(db, &named).await?;
     if open.is_empty() {
         Ok(())
     } else {
@@ -485,8 +572,7 @@ pub async fn recovery_records(db: &PgPool, pipeline_id: &str) -> Result<Vec<Valu
     let p = get_pipeline(db, pipeline_id)
         .await?
         .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
-    let request = &p.metadata["coordinatorRequest"];
-    let named = ids(&request["recoveryRequired"]);
+    let named = named_ids(&p.metadata, None);
     let rows: Vec<RecordRow> =
         sqlx::query_as(
             "SELECT id::text, tool_id, tool_name, status, node_key, attempt_id,
@@ -527,7 +613,7 @@ pub async fn resolve_recovery(
     let p = get_pipeline(db, pipeline_id)
         .await?
         .ok_or_else(|| invalid(format!("Pipeline {pipeline_id} not found.")))?;
-    let named = &p.metadata["coordinatorRequest"]["recoveryRequired"];
+    let named = named_ids(&p.metadata, None);
     let updated = sqlx::query(
         "UPDATE tool_actions SET reviewed_at = now(), review_id = $3
           WHERE id::text = $2 AND reviewed_at IS NULL AND (pipeline_id = $1 OR id::text = ANY($4))",
@@ -535,12 +621,13 @@ pub async fn resolve_recovery(
     .bind(pipeline_id)
     .bind(record_id)
     .bind(format!("coordinator:{resolved_by}"))
-    .bind(ids(named))
+    .bind(&named)
     .execute(db)
     .await?
     .rows_affected()
         > 0;
-    if updated && !ids(named).is_empty() && unresolved(db, named).await?.is_empty() {
+    let request = ids(&p.metadata["coordinatorRequest"]["recoveryRequired"]);
+    if updated && !request.is_empty() && unresolved(db, &request).await?.is_empty() {
         sqlx::query(
             "UPDATE pipelines SET metadata = metadata - 'coordinatorRequest', updated_at = now()
               WHERE id = $1::uuid",
