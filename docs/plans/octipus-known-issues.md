@@ -36,7 +36,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 24 | Every plan-item write bumps the visible work plan's revision, even when nothing changed | fixed in `7fadd03d`, `b42ca03e`; tests in `docs/handoffs/ad09077b.md` |
 | 25 | Compose merge keys hide `extends`, env files and build paths from the raw-file guard | fixed in `bff3db26` |
 | 26 | An expired CLI login is reported as "provider quota unavailable" | fixed in `4a99fa47`; tests in `docs/handoffs/ad09077b.md` |
-| 27 | A stage's uncertain-action record cannot be resolved by the coordinator it is handed to | fixed in `87ae3ce6`, `2c7428f8`; tests in `docs/handoffs/ad09077b.md` |
+| 27 | A stage's uncertain-action record cannot be resolved by the coordinator it is handed to | fixed in `87ae3ce6`, `2c7428f8`, `57930a05`; tests in `docs/handoffs/ad09077b.md` |
 | 28 | Ending the chat turn that resumed a pipeline kills the running stage's shell command | fixed in `46c3d9fa`; tests in `docs/handoffs/ad09077b.md` |
 | 29 | A failed swarm child keeps its brief hash, so a refused retry wedges the brief for the session | fixed in `a21ad54a` |
 | 30 | Resuming after an unanswered or rejected plan approval runs every item without sign-off | fixed in `79e4c353` |
@@ -77,7 +77,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 65 | Native tool scopes, hooks and execution environments | fixed in `a4a335f7`, `078f3968`; tests in `docs/handoffs/ad09077b.md` |
 | 66 | Companion, swarm, learning and background agent lifecycle | fixed in `127a6327`, `62b2890f`, `555a54ff`, `db1c2185`, `ad1a2b7a`, `4674a728`; tests in `docs/handoffs/ad09077b.md` |
 | 67 | Plugin host capabilities still refuse supported requests | fixed in `1d20d25f` … `46931401`; tests in `docs/handoffs/ad09077b.md` |
-| 68 | Channel adapter and addressed room-turn parity | fixed in `70e1505f` … `3e4f53a6`, `6ffc955e`, `3d9fad51`; tests in `docs/handoffs/ad09077b.md` |
+| 68 | Channel adapter and addressed room-turn parity | fixed in `70e1505f` … `3e4f53a6`, `6ffc955e`, `3d9fad51`, `b0d02378`; tests in `docs/handoffs/ad09077b.md` |
 | 69 | Notes tool and background embedding gaps | fixed in `b7faa28a`, `4a223391`; tests in `docs/handoffs/ad09077b.md` |
 | 70 | Credential diagnostics and egress address-family semantics | fixed in `077b5540`; tests in `docs/handoffs/ad09077b.md` |
 | 71 | Load-sensitive gate checks still need recurrence evidence | fixed in `f7f79d2c`: `rust/scripts/ki71-stress.sh` runs the five load-sensitive checks side by side 10 times; 10/10 iterations passed in run `20261219T235202Z-750877-23029`; tests in `docs/handoffs/ad09077b.md` |
