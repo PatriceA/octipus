@@ -3473,7 +3473,7 @@ async fn uncertain_record_keeps_its_lane_blocked_until_resolved_issue27() {
     let b = item_id(&o, "B");
     let rid = o.meta["coordinatorRequest"]["recoveryRequired"][0]
         .as_str()
-        .unwrap()
+        .unwrap_or_else(|| panic!("no recovery record named: {} / {}", o.meta, o.summary))
         .to_owned();
     let report = manager
         .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&b))

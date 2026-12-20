@@ -445,20 +445,6 @@ fn unresolved_reason(open: &[String]) -> String {
     )
 }
 
-/// The stage's uncertain actions become the records its coordinator
-/// request waits on (`coordinatorRequest.recoveryRequired`).
-pub(super) async fn require_recovery(db: &PgPool, pipeline_id: &str, ids: &[String]) -> Result<()> {
-    sqlx::query(
-        "UPDATE pipelines SET metadata = jsonb_set(metadata, '{coordinatorRequest,recoveryRequired}', $2::jsonb)
-          WHERE id = $1::uuid AND jsonb_typeof(metadata->'coordinatorRequest') = 'object'",
-    )
-    .bind(pipeline_id)
-    .bind(json!(ids).to_string())
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
 /// A resume refuses while a record the coordinator request names is
 /// unresolved.
 pub(super) async fn refuse_unresolved_recovery(

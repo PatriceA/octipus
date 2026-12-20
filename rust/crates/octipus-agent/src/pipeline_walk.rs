@@ -4212,18 +4212,28 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .map(After::Visit)
         };
         if !counters.uncertain_action_ids.is_empty() {
-            let paused = coordinator(
-                format!(
-                    "Stage ran commands/actions whose outcomes are uncertain. Inspect and resolve recovery records before retrying: {}. Stage report: {}",
-                    counters.uncertain_action_ids.join(", "),
-                    js_tail(raw, 2000)
-                ),
-                "Inspect uncertain actions and their external effects, resolve the named records through resolve_tool_action, then resume the saved stage.",
-            )
-            .await?;
-            // #27: the named records gate the resume, scoped to this run.
-            control::require_recovery(db, &run.id, &counters.uncertain_action_ids).await?;
-            return Ok(paused);
+            let reason = format!(
+                "Stage ran commands/actions whose outcomes are uncertain. Inspect and resolve recovery records before retrying: {}. Stage report: {}",
+                counters.uncertain_action_ids.join(", "),
+                js_tail(raw, 2000)
+            );
+            // #27: the named records gate the resume, scoped to this run;
+            // written with the request, so no reader sees it ungated.
+            return self
+                .pause_for(
+                    run,
+                    node,
+                    Pause::Recovery(
+                        "Inspect uncertain actions and their external effects, resolve the named records through resolve_tool_action, then resume the saved stage.",
+                        &counters.uncertain_action_ids,
+                    ),
+                    &reason,
+                    attempt_id,
+                    item_id,
+                    lane,
+                )
+                .await
+                .map(After::Visit);
         }
         let handoff = parse_structured_handoff(raw);
         let stripped = strip_pipeline_control_blocks(raw);
@@ -4723,7 +4733,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         &self,
         run: &Run<'_>,
         node: &NodeRow,
-        kind: Pause,
+        kind: Pause<'_>,
         reason: &str,
         attempt_id: &str,
         item_id: Option<&str>,
@@ -4735,6 +4745,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 format!("Coordinator action required at \"{}\": {reason}", node.name),
                 json!({ "coordinatorRequest": { "nodeKey": node.node_key, "attemptId": attempt_id,
                     "itemId": item_id, "reason": reason, "action": action } }),
+            ),
+            Pause::Recovery(action, ids) => (
+                format!("Coordinator action required at \"{}\": {reason}", node.name),
+                json!({ "coordinatorRequest": { "nodeKey": node.node_key, "attemptId": attempt_id,
+                    "itemId": item_id, "reason": reason, "action": action, "recoveryRequired": ids } }),
             ),
             Pause::Environment => (
                 format!(
@@ -4788,7 +4803,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
         {
             drop.push("environmentBlock");
         }
-        if meta["coordinatorRequest"]["nodeKey"].as_str() == Some(&node.node_key) {
+        // Stage nodes are shared by every item: a sibling lane finishing the
+        // same stage must not clear another item's request, or its recovery
+        // gate (#27). Node checks the node key only.
+        let request = &meta["coordinatorRequest"];
+        if request["nodeKey"].as_str() == Some(&node.node_key)
+            && request["itemId"]
+                .as_str()
+                .is_none_or(|i| Some(i) == item_id)
+        {
             drop.push("coordinatorRequest");
         }
         let mut provider = meta["stageProviders"][&node.node_key]
@@ -7326,9 +7349,12 @@ enum After {
 
 /// Who must act before a paused attempt can go on.
 #[derive(Clone, Copy)]
-enum Pause {
+enum Pause<'a> {
     /// `pauseForCoordinator`, with the action it asks for.
     Coordinator(&'static str),
+    /// `pauseForCoordinator` on uncertain actions: the request also names
+    /// the recovery records a resume waits on (#27).
+    Recovery(&'static str, &'a [String]),
     /// `pauseForEnvironment`.
     Environment,
 }
