@@ -4480,7 +4480,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
         }
         // Capture the item's text before publishing the decision. An edit
         // triggered by the event must be visible to the withdrawal check.
-        let asked = control::record_open_decision(db, &run.id, &target.id, &record).await?;
+        let (asked, shown) =
+            control::record_open_decision(db, &run.id, &target.id, &record).await?;
         self.post_event(
             run,
             "awaiting_decision",
@@ -4547,8 +4548,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             "decidedBy": run.cfg.user_id,
             "decidedAt": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
         });
-        if !settle_user_decision(db, &run.id, &decision).await? {
-            // #9: refused because the item changed since the prompt.
+        if !settle_user_decision(db, &run.id, &decision, &shown).await? {
+            // #9: refused because the item changed or the prompt was
+            // replaced since it was shown.
             if let Some(why) =
                 control::withdrawal_now(db, &run.id, &target.id, item_id, &asked).await?
             {

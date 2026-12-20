@@ -4082,6 +4082,55 @@ async fn a_lane_answer_to_a_replaced_prompt_is_refused_issue9() {
     check_answer_to_a_replaced_prompt(true).await;
 }
 
+/// Known issue #9, live prompt replaced: a newer question replaces the
+/// prompt shown while the walk waits, and the answer to the shown prompt
+/// arrives. The walk refuses it and the newer question stays open.
+async fn check_live_answer_to_a_replaced_prompt(lane_path: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let items = if lane_path {
+        vec![
+            Item {
+                decide: true,
+                ..item("A", lane(&["a"]))
+            },
+            item("B", lane(&["b"])),
+        ]
+    } else {
+        vec![Item {
+            decide: true,
+            ..item("A", None)
+        }]
+    };
+    let meta = json!({ "maxParallelItems": 2, "decisionReplaceFirst": true });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
+    let open = open_decisions(&o.meta);
+    assert_eq!(open.len(), 1, "{}", o.meta);
+    assert_eq!(open[0]["question"], "a newer question");
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1);
+    assert!(
+        log.implement_inputs["A"]
+            .iter()
+            .all(|i| !i.contains("RECORDED USER DECISION")),
+        "{:?}",
+        log.implement_inputs["A"]
+    );
+}
+
+#[tokio::test]
+async fn a_live_answer_to_a_replaced_prompt_is_refused_issue9() {
+    check_live_answer_to_a_replaced_prompt(false).await;
+}
+
+#[tokio::test]
+async fn a_live_lane_answer_to_a_replaced_prompt_is_refused_issue9() {
+    check_live_answer_to_a_replaced_prompt(true).await;
+}
+
 /// Known issue #9, explicit answer with a skip queued: the run paused on
 /// an expired prompt, a plan edit that skips the item is queued but not
 /// applied yet, and the user answers. The answer is refused, the prompt is

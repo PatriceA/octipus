@@ -661,7 +661,7 @@ pub(super) async fn record_open_decision(
     pipeline_id: &str,
     item: &str,
     record: &Value,
-) -> Result<ItemText> {
+) -> Result<(ItemText, Value)> {
     let asked = item_text(db, item).await?;
     // #9: the prompt is bound to this revision; an answer settles only
     // while the item still has it.
@@ -669,6 +669,7 @@ pub(super) async fn record_open_decision(
     if let Some((_, revision)) = &asked {
         record["itemRevision"] = json!(revision);
     }
+    let shown = record.clone();
     let (db, pipeline_id, item, record) = (
         db.clone(),
         pipeline_id.to_owned(),
@@ -696,7 +697,7 @@ pub(super) async fn record_open_decision(
     })
     .await
     .map_err(|e| invalid(format!("decision update task failed: {e}")))??;
-    Ok(asked)
+    Ok((asked, shown))
 }
 
 /// A run's unanswered decisions: `openDecisions`, plus a `pendingDecision`
@@ -713,17 +714,6 @@ pub fn open_decisions(meta: &Value) -> Vec<Value> {
     }
     out
 }
-
-/// The fields that make an open decision record the prompt a user saw.
-const PROMPT_IDENTITY: [&str; 7] = [
-    "itemId",
-    "blockedItemId",
-    "nodeKey",
-    "attemptId",
-    "question",
-    "options",
-    "itemRevision",
-];
 
 fn pick_decision(meta: &Value, item: Option<&str>) -> Result<Value> {
     let open = open_decisions(meta);
@@ -912,7 +902,7 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
             .map_err(|_| invalid(format!("The decision on {item_id} was already answered.")))?;
         // #9: a prompt replaced while the user answered the one shown.
         if shown.is_some_and(|shown| {
-            PROMPT_IDENTITY
+            crate::pipeline_stops::PROMPT_IDENTITY
                 .iter()
                 .any(|k| shown.get(*k) != record.get(*k))
         }) {

@@ -476,6 +476,7 @@ pub async fn settle_user_decision(
     db: &PgPool,
     pipeline_id: &str,
     decision: &Value,
+    shown: &Value,
 ) -> sqlx::Result<bool> {
     let mut tx = db.begin().await?;
     let row: Option<(String, String)> = sqlx::query_as(
@@ -495,6 +496,16 @@ pub async fn settle_user_decision(
     if ["itemId", "blockedItemId", "nodeKey", "attemptId"]
         .iter()
         .any(|k| pending.get(*k) != decision.get(*k))
+    {
+        return Ok(false);
+    }
+    // #9: the answer is to the prompt shown; a newer question on the same
+    // item replaced it.
+    let open = &meta["openDecisions"][pending["itemId"].as_str().unwrap_or_default()];
+    if [pending, open]
+        .iter()
+        .filter(|r| r.is_object())
+        .any(|r| PROMPT_IDENTITY.iter().any(|k| r.get(*k) != shown.get(*k)))
     {
         return Ok(false);
     }
@@ -518,6 +529,17 @@ pub async fn settle_user_decision(
     tx.commit().await?;
     Ok(true)
 }
+
+/// #9: the fields that make an open decision record the prompt a user saw.
+pub(crate) const PROMPT_IDENTITY: [&str; 7] = [
+    "itemId",
+    "blockedItemId",
+    "nodeKey",
+    "attemptId",
+    "question",
+    "options",
+    "itemRevision",
+];
 
 /// #9: a queued plan edit (`pendingItemEdits`) skips the decision item or
 /// the item blocked on it of `record`.
