@@ -346,7 +346,7 @@ async fn post_details(
         gate,
         closed_at: None,
     };
-    // Queued on failure: recorded by `on_sent` once a retry gets it out.
+    // Queued on failure: recorded by `on_send` when a retry sends it.
     let post = async {
         let (sent, queued) =
             delivery::deliver_durably(db, user, kind, chat, &msg, "approval", true, &meta).await;
@@ -508,19 +508,10 @@ pub(crate) async fn still_wanted(db: &PgPool, meta: &Value) -> Result<bool, sqlx
     Ok(live(db).await?.contains(request))
 }
 
-/// `onSent`: a prompt a retry got out is recorded, so a reply answers it.
-pub(crate) async fn on_sent(
-    db: &PgPool,
-    user: &str,
-    kind: &str,
-    chat: &str,
-    meta: &Value,
-) -> Result<(), sqlx::Error> {
-    let Some(request) = meta["requestId"].as_str() else {
-        return Ok(());
-    };
-    let entry = Posted {
-        request_id: request.to_owned(),
+/// A queued prompt's entry, as `onSent` files it.
+fn queued_entry(kind: &str, chat: &str, meta: &Value) -> Option<Posted> {
+    Some(Posted {
+        request_id: meta["requestId"].as_str()?.to_owned(),
         channel_type: kind.to_owned(),
         channel_id: if meta["ownerChats"] == true {
             OWNER_CHATS.into()
@@ -532,9 +523,30 @@ pub(crate) async fn on_sent(
         options: options_of(meta),
         gate: meta["kind"] != "question",
         closed_at: None,
-    };
-    record(user, entry, &live(db).await?);
+    })
+}
+
+/// `onSent`, moved before the retry's send (see `post_recorded`): a reply
+/// typed while the prompt is in flight finds it recorded. Undo with
+/// `unsent` when the retry did not get it out.
+pub(crate) async fn on_send(
+    db: &PgPool,
+    user: &str,
+    kind: &str,
+    chat: &str,
+    meta: &Value,
+) -> Result<(), sqlx::Error> {
+    if let Some(entry) = queued_entry(kind, chat, meta) {
+        record(user, entry, &live(db).await?);
+    }
     Ok(())
+}
+
+/// Undo `on_send` for a retry that did not get the prompt out.
+pub(crate) fn unsent(user: &str, kind: &str, chat: &str, meta: &Value) {
+    if let Some(entry) = queued_entry(kind, chat, meta) {
+        forget(user, &entry);
+    }
 }
 
 // ── Replies (tryResolveApprovalFromChannel) ──────────────────────────────

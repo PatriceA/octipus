@@ -1313,7 +1313,7 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     super::approvals::forget_all();
     let queued: String = sqlx::query_scalar(
         "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, kind, meta, attempts, next_attempt_at)
-         VALUES ($1::uuid, 'telegram', '42', 'retried prompt', 'approval', $2::jsonb, 1, now() - interval '1 second')
+         VALUES ($1::uuid, 'telegram', '42', 'Approval Required: retried prompt', 'approval', $2::jsonb, 1, now() - interval '1 second')
          RETURNING id::text",
     )
     .bind(USER)
@@ -1332,6 +1332,15 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     );
     assert_eq!(row(&db, &gone).await.2.as_deref(), Some("no longer wanted"));
     assert_eq!(row(&db, &queued).await.0, "sent");
+    // The retry records its prompt before the platform sees it, so a reply
+    // typed while the delivery is in flight answers it (KI #68).
+    assert!(
+        rig.sent.lock().unwrap().iter().any(|(_, b)| b["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("retried prompt"))
+            && b["recordedAtSend"] == true),
+        "the retried prompt was sent before it was recorded"
+    );
     reply("no").await;
     let answer = second.await.unwrap();
     assert_eq!(answer["approved"], false, "{answer}");
