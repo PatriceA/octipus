@@ -57,7 +57,7 @@ use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 use crate::pipeline_stops::{
     StageCounters, apply_item_edits, coordinator_criterion, coordinator_criterion_satisfied,
     decision_declined, js_round, pending_decision, pipeline_budget, provider_reset_at,
-    read_work_plan_steps, recorded_decision, reply_answer, settle_user_decision,
+    read_work_plan_steps, recorded_decision, reply_answer, settle_shown_decision,
     stage_environment_reason, stage_policy_repair_reason,
 };
 use crate::qa_gate::{
@@ -4548,7 +4548,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             "decidedBy": run.cfg.user_id,
             "decidedAt": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
         });
-        if !settle_user_decision(db, &run.id, &decision, &shown).await? {
+        if !settle_shown_decision(db, &run.id, &decision, Some(&shown)).await? {
             // #9: refused because the item changed or the prompt was
             // replaced since it was shown.
             if let Some(why) =

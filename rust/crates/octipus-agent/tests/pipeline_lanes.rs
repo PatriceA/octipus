@@ -773,7 +773,19 @@ impl Fx {
                 if item.decide {
                     let asked = self.log.lock().unwrap().implement_inputs[&title].len();
                     if asked == 1 {
-                        let item_id = &run.item.as_ref().unwrap().0;
+                        let mut item_id = run.item.as_ref().unwrap().0.clone();
+                        // `meta.decisionOn`: the decision is asked on this
+                        // other item, blocking this one (#9).
+                        if let Some(on) = self.meta["decisionOn"].as_str() {
+                            item_id = sqlx::query_scalar(
+                                "SELECT id::text FROM plan_items WHERE pipeline_id = $1::uuid AND title = $2",
+                            )
+                            .bind(&run.pipeline_id)
+                            .bind(on)
+                            .fetch_one(&self.pool)
+                            .await
+                            .unwrap();
+                        }
                         // `meta.decisionNoOptions`: an open question (#11).
                         let options = if self.meta["decisionNoOptions"] == true {
                             String::new()
@@ -1112,6 +1124,16 @@ impl PipelineEffects for Fx {
                                  ELSE jsonb_set(metadata, '{pendingDecision,question}', '\"a newer question\"') END,
                             ARRAY['openDecisions', (SELECT id::text FROM plan_items WHERE title = 'A'), 'question'],
                             '\"a newer question\"')",
+                    )
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+                }
+                // `meta.decisionSkipBlockedFirst`: the skip of the blocked
+                // item A is applied just before the answer arrives (#9).
+                if self.meta["decisionSkipBlockedFirst"] == true {
+                    sqlx::query(
+                        "UPDATE plan_items SET status = 'skipped', updated_at = now() WHERE title = 'A'",
                     )
                     .execute(&self.pool)
                     .await
@@ -4231,6 +4253,93 @@ async fn an_explicit_answer_with_a_queued_skip_is_refused_issue9() {
 #[tokio::test]
 async fn an_explicit_lane_answer_with_a_queued_skip_is_refused_issue9() {
     check_explicit_answer_with_a_queued_skip(true).await;
+}
+
+/// Known issue #9, skip already applied: A asks a decision on the
+/// separate item D, and A's skip is committed (not merely queued) before
+/// the answer arrives, live or explicit. The answer is refused; the
+/// decision item D itself is still open, so only the blocked item's
+/// status shows the prompt is stale.
+async fn check_answer_after_the_blocked_skip(lane_path: bool, explicit: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let (a, d) = if lane_path {
+        (
+            item("A", lane(&["a"])),
+            item("D", Some(json!({ "touches": ["d"], "dependsOn": ["A"] }))),
+        )
+    } else {
+        (
+            item("A", None),
+            item("D", Some(json!({ "dependsOn": ["A"] }))),
+        )
+    };
+    let items = vec![Item { decide: true, ..a }, d];
+    let meta = if explicit {
+        json!({ "maxParallelItems": 2, "decisionOn": "D", "decisionExpires": 1 })
+    } else {
+        json!({ "maxParallelItems": 2, "decisionOn": "D", "decisionSkipBlockedFirst": true })
+    };
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    if explicit {
+        assert_eq!(o.status, "paused", "{}", o.summary);
+        let open = open_decisions(&o.meta);
+        assert_eq!(open.len(), 1, "{}", o.meta);
+        let d = item_id(&o, "D");
+        assert_eq!(open[0]["itemId"], d, "{}", o.meta);
+        assert_eq!(open[0]["blockedItemId"], item_id(&o, "A"), "{}", o.meta);
+        sqlx::query(
+            "UPDATE plan_items SET status = 'skipped', updated_at = now() WHERE title = 'A'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let err = manager
+            .answer_decision(&config(), &id, &specs(&body), &d, "left", USER)
+            .await
+            .expect_err("an answer for a skipped blocked item is refused");
+        assert!(err.to_string().contains("withdrawn"), "{err}");
+    } else {
+        assert_eq!(o.status, "completed", "{}", o.summary);
+        assert_eq!(o.items["A"], "skipped");
+    }
+    let o = outcome(&pool, &id).await;
+    assert!(
+        o.meta.get("userDecisions").is_none(),
+        "the stale answer was applied: {}",
+        o.meta
+    );
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    let log = manager.effects().log.lock().unwrap();
+    assert_eq!(log.decision_asks, 1);
+    assert_eq!(
+        log.implement_inputs["A"].len(),
+        1,
+        "{:?}",
+        log.implement_inputs
+    );
+}
+
+#[tokio::test]
+async fn a_live_answer_after_the_blocked_skip_is_refused_issue9() {
+    check_answer_after_the_blocked_skip(false, false).await;
+}
+
+#[tokio::test]
+async fn a_live_lane_answer_after_the_blocked_skip_is_refused_issue9() {
+    check_answer_after_the_blocked_skip(true, false).await;
+}
+
+#[tokio::test]
+async fn an_explicit_answer_after_the_blocked_skip_is_refused_issue9() {
+    check_answer_after_the_blocked_skip(false, true).await;
+}
+
+#[tokio::test]
+async fn an_explicit_lane_answer_after_the_blocked_skip_is_refused_issue9() {
+    check_answer_after_the_blocked_skip(true, true).await;
 }
 
 /// Known issue #11: a decision without options takes a typed answer. The

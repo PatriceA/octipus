@@ -476,7 +476,20 @@ pub async fn settle_user_decision(
     db: &PgPool,
     pipeline_id: &str,
     decision: &Value,
-    shown: &Value,
+) -> sqlx::Result<bool> {
+    settle_shown_decision(db, pipeline_id, decision, None).await
+}
+
+/// [`settle_user_decision`]; `shown` is the prompt the walker published
+/// (#9): the answer settles only while that same prompt is open.
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn settle_shown_decision(
+    db: &PgPool,
+    pipeline_id: &str,
+    decision: &Value,
+    shown: Option<&Value>,
 ) -> sqlx::Result<bool> {
     let mut tx = db.begin().await?;
     let row: Option<(String, String)> = sqlx::query_as(
@@ -502,11 +515,12 @@ pub async fn settle_user_decision(
     // #9: the answer is to the prompt shown; a newer question on the same
     // item replaced it.
     let open = &meta["openDecisions"][pending["itemId"].as_str().unwrap_or_default()];
-    if [pending, open]
-        .iter()
-        .filter(|r| r.is_object())
-        .any(|r| PROMPT_IDENTITY.iter().any(|k| r.get(*k) != shown.get(*k)))
-    {
+    if shown.is_some_and(|shown| {
+        [pending, open]
+            .iter()
+            .filter(|r| r.is_object())
+            .any(|r| PROMPT_IDENTITY.iter().any(|k| r.get(*k) != shown.get(*k)))
+    }) {
         return Ok(false);
     }
     // #9: the answer is to the prompt as published; an item edited or
@@ -559,8 +573,9 @@ pub(crate) fn skip_queued(meta: &Value, record: &Value) -> bool {
 
 /// #9: the decision item of `record` is still open and reads as it did
 /// when the prompt was published (`itemRevision`; a record written before
-/// revisions existed checks the status only). The share lock keeps an
-/// edit from landing before the caller commits.
+/// revisions existed checks the status only), and the item blocked on it
+/// is not done or skipped either. The share lock keeps an edit or an
+/// applied skip from landing before the caller commits.
 ///
 /// # Errors
 /// A database error.
@@ -569,18 +584,26 @@ pub(crate) async fn decision_item_current(
     pipeline_id: &str,
     record: &Value,
 ) -> sqlx::Result<bool> {
-    // Same revision expression as `control::item_text`.
-    let current: Option<bool> = sqlx::query_scalar(
+    let mut ids: Vec<&str> = ["itemId", "blockedItemId"]
+        .iter()
+        .filter_map(|k| record.get(*k).and_then(Value::as_str))
+        .collect();
+    ids.dedup();
+    // Same revision expression as `control::item_text`; the revision is
+    // the decision item's only.
+    let current: Vec<bool> = sqlx::query_scalar(
         "SELECT status::text NOT IN ('done', 'skipped')
-                AND ($3::text IS NULL OR md5(concat_ws(chr(31), title, detail, acceptance::text)) = $3)
-           FROM plan_items WHERE id::text = $1 AND pipeline_id = $2::uuid FOR SHARE",
+                AND (id::text <> $1 OR $3::text IS NULL
+                     OR md5(concat_ws(chr(31), title, detail, acceptance::text)) = $3)
+           FROM plan_items WHERE id::text = ANY($4) AND pipeline_id = $2::uuid FOR SHARE",
     )
     .bind(record.get("itemId").and_then(Value::as_str))
     .bind(pipeline_id)
     .bind(record.get("itemRevision").and_then(Value::as_str))
-    .fetch_optional(&mut *tx)
+    .bind(&ids)
+    .fetch_all(&mut *tx)
     .await?;
-    Ok(current == Some(true))
+    Ok(!ids.is_empty() && current.len() == ids.len() && current.iter().all(|c| *c))
 }
 
 /// `providerResetAt`: the reset time a quota message names, as an ISO

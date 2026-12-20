@@ -932,7 +932,7 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
             let why = if skipped {
                 "a queued plan edit skips the item"
             } else {
-                "the item changed after the question was asked"
+                "the item, or the item waiting on it, changed after the question was asked"
             };
             return Err(invalid(format!(
                 "The decision on {item_id} was withdrawn: {why}. Resume the run so the stage re-reads it."
