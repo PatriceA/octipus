@@ -1,8 +1,11 @@
 //! Context hooks on a real Postgres (Docker, label `octipus-rust-test=1`,
 //! removed on drop): an eligible start injects the notes index and writes a
 //! `context_turns` row that finishing completes truthfully; a group thread,
-//! a room of another install (content storage off), a space, an email turn
-//! and the recall module off get neither a block nor a record.
+//! a room of another install (content storage off), a space the user is not
+//! a member of, an email turn and the recall module off get neither a block
+//! nor a record. In a space recall searches the space's knowledge (a guest
+//! only their folders); a short follow-up is searched with the previous
+//! typed message when it finds nothing alone.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::type_complexity)]
 
 #[path = "../../tests/common/mod.rs"]
@@ -73,6 +76,7 @@ fn start(session: &str, channel: Option<&str>) -> Start {
         query: "What does the enterprise plan cost per year?".into(),
         role: Some("general".into()),
         channel: channel.map(str::to_owned),
+        follow_up: false,
         access_on_start: false,
     }
 }
@@ -151,8 +155,8 @@ async fn eligible_turns_inject_and_record_and_shared_ones_do_neither() {
     );
     assert_eq!((outcome.as_str(), finished), ("success", true));
 
-    // Others read the reply, nothing may be copied, a space, a forgeable
-    // channel, or the module off: no block, no record.
+    // Others read the reply, nothing may be copied, a space without a
+    // membership, a forgeable channel, or the module off: no block, no record.
     for (session, channel) in [
         (GROUP, None),
         (REMOTE, None),
@@ -173,4 +177,198 @@ async fn eligible_turns_inject_and_record_and_shared_ones_do_neither() {
 
 async fn state_off(db: &PgPool) -> Arc<AppState> {
     state(db, "[]").await
+}
+
+const G: &str = "11111111-1111-4111-8111-0000000000c2";
+const GUEST_SESSION: &str = "33333333-3333-4333-8333-0000000000c5";
+const ROADMAP: &str = "44444444-4444-4444-8444-0000000000c1";
+const SALARY: &str = "44444444-4444-4444-8444-0000000000c2";
+const TEAM: &str = "44444444-4444-4444-8444-0000000000c3";
+
+/// An embedding model that cannot be reached: recall runs, keyword rules only.
+async fn embedding_model(db: &PgPool) {
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('embedder', 'ollama', 'embed-model', 'http://127.0.0.1:9', '{}'::jsonb, true,
+                 ARRAY['embedding'], '{\"embedding\": \"primary\"}')",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+async fn passage(
+    db: &PgPool,
+    n: u8,
+    user: &str,
+    workspace: Option<&str>,
+    note: &str,
+    content: &str,
+) {
+    sqlx::query(
+        "INSERT INTO embeddings (id, user_id, workspace_id, purpose, source_id, content, embedding, model,
+             content_sha256, embedding_version, metadata)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'note', 'note:' || $4, $5, '[1,0,0,0]', 'fake', md5($5),
+                 'fake/4', '{}'::jsonb)",
+    )
+    .bind(format!("00000000-0000-4000-8000-0000000000{n:02}"))
+    .bind(user)
+    .bind(workspace)
+    .bind(note)
+    .bind(content)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// The turn's stored hook records, once its insert is done.
+async fn record(db: &PgPool, turn: &mut super::Turn) -> Value {
+    assert!((&mut turn.recorded).await.unwrap(), "turn recorded");
+    let hooks: String =
+        sqlx::query_scalar("SELECT hooks::text FROM context_turns WHERE id = $1::uuid")
+            .bind(&turn.id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    serde_json::from_str(&hooks).unwrap()
+}
+
+#[tokio::test]
+async fn a_space_session_recalls_the_space_and_a_guest_only_their_folders() {
+    let (_pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    embedding_model(&db).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        r#"INSERT INTO users (id, username, preferences) VALUES ('{G}', 'guest', '{{}}');
+           INSERT INTO workspace_members (workspace_id, user_id, role, scope) VALUES
+             ('{S}', '{U}', 'editor', NULL),
+             ('{S}', '{G}', 'guest', '{{"folders":["Plans"]}}');
+           INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, group_channel_id, context) VALUES
+             ('{GUEST_SESSION}', '{G}', '{S}', 'web', 'c5', 'Guest', NULL, '{{}}');
+           INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
+             ('{ROADMAP}', '{U}', '{S}', 'plans/roadmap', 'Roadmap', 'r', 'x'),
+             ('{SALARY}', '{U}', '{S}', 'hr/salary', 'Salary', 's', 'x');"#
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    passage(
+        &db,
+        1,
+        U,
+        Some(S),
+        ROADMAP,
+        "The enterprise plan costs 4,950 EUR per year on the roadmap.",
+    )
+    .await;
+    passage(
+        &db,
+        2,
+        U,
+        Some(S),
+        SALARY,
+        "The enterprise plan costs 9,999 EUR per year in salary talks.",
+    )
+    .await;
+    // A personal passage never reaches a space's agent.
+    passage(
+        &db,
+        3,
+        U,
+        None,
+        TEAM,
+        "The enterprise plan costs 1,111 EUR per year, personally.",
+    )
+    .await;
+    let state = state(&db, r#"["recall"]"#).await;
+
+    let guest = Start {
+        user_id: G.into(),
+        workspace_id: Some(S.into()),
+        ..start(GUEST_SESSION, Some("web"))
+    };
+    let mut out = context_for_agent_start(&state, guest).await;
+    assert!(out.text.contains("4,950"), "{}", out.text);
+    assert!(
+        !out.text.contains("9,999") && !out.text.contains("1,111"),
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("<notes-index>"), "{}", out.text);
+    let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+    assert_eq!(hooks[0]["status"], "injected", "{hooks}");
+    assert_eq!(hooks[0]["degraded"], "embedding_failed");
+    assert_eq!(
+        (hooks[1]["status"].as_str(), hooks[1]["reason"].as_str()),
+        (Some("skipped"), Some("space"))
+    );
+
+    // A member of the space sees all of its knowledge, still none of their own.
+    let member = Start {
+        workspace_id: Some(S.into()),
+        ..start(SPACE, Some("web"))
+    };
+    let out = context_for_agent_start(&state, member).await;
+    assert!(
+        out.text.contains("4,950") && out.text.contains("9,999"),
+        "{}",
+        out.text
+    );
+    assert!(
+        !out.text.contains("1,111") && !out.text.contains("Team Secret"),
+        "{}",
+        out.text
+    );
+}
+
+#[tokio::test]
+async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
+    let (_pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    embedding_model(&db).await;
+    passage(
+        &db,
+        1,
+        U,
+        None,
+        TEAM,
+        "The team plan costs 1,200 EUR per year.",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO messages (id, session_id, role, content, metadata, created_at) VALUES
+           ('55555555-5555-4555-8555-0000000000c1', $1::uuid, 'user'::message_role,
+            'What does the enterprise plan cost per year?', '{}'::jsonb, now() - interval '1 minute')",
+    )
+    .bind(OWN)
+    .execute(&db)
+    .await
+    .unwrap();
+    let state = state(&db, r#"["recall"]"#).await;
+    let follow_up = |on: bool| Start {
+        query: "And for teams?".into(),
+        follow_up: on,
+        ..start(OWN, Some("web"))
+    };
+
+    // Alone (a worker's brief, or no previous message) it names too little.
+    let mut out = context_for_agent_start(&state, follow_up(false)).await;
+    let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+    assert_eq!(
+        (hooks[0]["status"].as_str(), hooks[0]["reason"].as_str()),
+        (Some("abstained"), Some("nothing_relevant")),
+        "{hooks}"
+    );
+    assert!(!out.text.contains("1,200"));
+
+    // Typed by the user: the slots left go to the search with the previous message.
+    let out = context_for_agent_start(&state, follow_up(true)).await;
+    assert!(out.text.contains("1,200"), "{}", out.text);
+    let mut turn = out.turn.unwrap();
+    let hooks = record(&db, &mut turn).await;
+    assert_eq!(hooks[0]["status"], "injected", "{hooks}");
+    assert_eq!(
+        turn.shown[0].1,
+        "What does the enterprise plan cost per year?\nAnd for teams?"
+    );
 }

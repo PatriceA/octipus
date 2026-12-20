@@ -86,6 +86,7 @@ impl DirectSide {
                 query: content.to_owned(),
                 role: Some("general".into()),
                 channel: None,
+                follow_up: true,
                 access_on_start: false,
             },
         )

@@ -108,7 +108,7 @@ async fn knowledge_scope(
     principal: &Principal,
     scope: &Scope,
 ) -> Result<Result<KnowledgeScope, Reply>, Failure> {
-    use super::spaces::{self, Refusal, Sp};
+    use super::spaces;
 
     let (user, workspace, install) = scope;
     if *install {
@@ -120,31 +120,37 @@ async fn knowledge_scope(
             workspace_id: workspace.clone(),
         }));
     };
-    let guest = match async {
-        let space = Sp::new(state).await?;
-        let member = spaces::require_can(spaces::membership_of(&space, user, id).await?, "read")?;
-        Ok::<_, Refusal>((member.role == "guest").then(|| {
-            GuestKnowledge {
-                folders: member.scope.map_or_else(Vec::new, |scope| scope.folders),
-                files_root: octipus_rag::posix_join(
-                    space
-                        .setting("workspace.rootPath")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    &format!("spaces/{id}/files"),
-                ),
-            }
-        }))
+    match space_scope(state, user, id).await {
+        Ok(scope) => Ok(Ok(scope)),
+        Err(refusal) => spaces::done(Err(refusal)).map(Err),
     }
-    .await
-    {
-        Ok(guest) => guest,
-        Err(refusal) => return spaces::done(Err(refusal)).map(Err),
-    };
-    Ok(Ok(KnowledgeScope::Space {
-        workspace_id: id.clone(),
+}
+
+/// `agentKnowledgeScope` in a space: the space's rows, a guest's only in
+/// their folders. Refused unless `user` is a member who may read.
+pub(crate) async fn space_scope(
+    state: &AppState,
+    user: &str,
+    id: &str,
+) -> Result<KnowledgeScope, super::spaces::Refusal> {
+    use super::spaces::{self, Sp};
+
+    let space = Sp::new(state).await?;
+    let member = spaces::require_can(spaces::membership_of(&space, user, id).await?, "read")?;
+    let guest = (member.role == "guest").then(|| GuestKnowledge {
+        folders: member.scope.map_or_else(Vec::new, |scope| scope.folders),
+        files_root: octipus_rag::posix_join(
+            space
+                .setting("workspace.rootPath")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            &format!("spaces/{id}/files"),
+        ),
+    });
+    Ok(KnowledgeScope::Space {
+        workspace_id: id.to_owned(),
         guest,
-    }))
+    })
 }
 
 fn visible_query(prefix: &str, scope: &KnowledgeScope) -> QueryBuilder<Postgres> {

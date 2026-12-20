@@ -269,14 +269,11 @@ async fn eval(
     }))
 }
 
-pub(crate) fn short(q: &str) -> bool {
+/// `messageTokens`: the message's words, lower case, and its runs of
+/// unspaced script, each as one token.
+fn tokens(q: &str) -> (Vec<String>, Vec<&str>) {
     let spaced = UNSPACED.replace_all(q, " ");
-    let unspaced = UNSPACED
-        .find_iter(q)
-        .map(|m| m.as_str().chars().count())
-        .sum::<usize>();
-    let listed = |word: &str| ACK.split_whitespace().any(|known| known == word);
-    let acknowledgement = ACK_WORDS
+    let words = ACK_WORDS
         .find_iter(&spaced)
         .map(|m| {
             m.as_str()
@@ -285,9 +282,78 @@ pub(crate) fn short(q: &str) -> bool {
                 .trim_end_matches(['.', '\'', '_', '-'])
                 .to_owned()
         })
-        .chain(UNSPACED.find_iter(q).map(|m| m.as_str().to_owned()))
-        .all(|word| listed(&word));
-    acknowledgement || CONTENT_WORDS.find_iter(&spaced).count() + unspaced / 2 < 2
+        .collect();
+    (words, UNSPACED.find_iter(q).map(|m| m.as_str()).collect())
+}
+
+fn listed(word: &str) -> bool {
+    ACK.split_whitespace().any(|known| known == word)
+}
+
+/// `isAcknowledgement`: nothing but "ok", "thanks!", "yes please", "谢谢".
+fn acknowledgement(q: &str) -> bool {
+    let (spaced, unspaced) = tokens(q);
+    (!spaced.is_empty() || !unspaced.is_empty())
+        && spaced.iter().all(|w| listed(w))
+        && unspaced.iter().all(|w| listed(w))
+}
+
+/// `contentWords`: words that can carry meaning; two unspaced characters count as one.
+fn content_words(q: &str) -> usize {
+    let spaced = UNSPACED.replace_all(q, " ");
+    let unspaced = UNSPACED
+        .find_iter(q)
+        .map(|m| m.as_str().chars().count())
+        .sum::<usize>();
+    CONTENT_WORDS.find_iter(&spaced).count() + unspaced / 2
+}
+
+/// `carriesSubject`: a short message names something of its own
+/// ("Enterprise?", "INV-2024-119?", "企业版？"); "and you?" or "why?" do not.
+fn carries_subject(q: &str) -> bool {
+    let (spaced, unspaced) = tokens(q);
+    spaced.iter().any(|w| distinctive(w) && !listed(w))
+        || unspaced
+            .iter()
+            .any(|run| run.chars().count() >= 2 && !listed(run))
+}
+
+/// `skipsShortMessage` without a previous message: what the evaluation
+/// (a question searched alone) skips.
+pub(crate) fn short(q: &str) -> bool {
+    skips_short(q, None)
+}
+
+/// `skipsShortMessage`: a bare acknowledgement is never searched, two
+/// content words or more always, a shorter message only as a follow-up of
+/// an earlier typed one when it names something itself.
+pub(crate) fn skips_short(q: &str, previous: Option<&str>) -> bool {
+    let text = q.trim();
+    if acknowledgement(text) {
+        return true;
+    }
+    if content_words(text) >= 2 {
+        return false;
+    }
+    let previous = previous.map(str::trim).filter(|p| !p.is_empty());
+    !(previous.is_some_and(|p| p != text) && carries_subject(text))
+}
+
+/// `SHORT_QUERY_WORDS`: below this many distinctive words a message is a follow-up.
+const SHORT_QUERY_WORDS: usize = 4;
+
+/// `searchesWithPreviousMessage`: a message too short to carry its own
+/// subject, not a bare acknowledgement and not skipped whatever came before.
+pub(crate) fn searches_with_previous(q: &str) -> bool {
+    let text = q.trim();
+    let distinct = WORDS
+        .find_iter(text)
+        .filter(|m| distinctive(m.as_str()))
+        .count();
+    if distinct >= SHORT_QUERY_WORDS || acknowledgement(text) {
+        return false;
+    }
+    content_words(text) >= 2 || carries_subject(text)
 }
 
 fn distinctive(s: &str) -> bool {
@@ -355,29 +421,41 @@ pub(crate) struct Passage<'a> {
     pub(crate) title: String,
     pub(crate) label: String,
     pub(crate) excerpt: String,
+    /// Found by the follow-up search (the message with the previous one).
+    pub(crate) follow_up: bool,
 }
 
-/// `choosePassages` for one search without a follow-up: the qualified hits
-/// (one per source, after the relative cut, at most `limit`) that fit the
-/// token budget, whether one of them qualified on similarity (the bar
-/// recorded for calibration) and whether any qualified at all.
-pub(crate) fn select<'a>(
-    question: &str,
-    result: &'a AnyTermSearch,
-    config: &Config,
-    threshold: f64,
-) -> (Vec<Passage<'a>>, bool, bool) {
-    let words: HashSet<_> = result
-        .query_lexemes
-        .iter()
-        .filter(|s| distinctive(s))
-        .collect();
-    let ids: Vec<_> = question
+/// `messageIdentifiers`.
+fn identifiers(question: &str) -> Vec<String> {
+    question
         .split_whitespace()
         .map(|s| s.trim_matches(|ch: char| !ch.is_alphanumeric()))
         .filter(|s| identifier(s))
         .map(str::to_lowercase)
-        .collect();
+        .collect()
+}
+
+fn distinctive_lexemes(result: &AnyTermSearch) -> HashSet<&String> {
+    result
+        .query_lexemes
+        .iter()
+        .filter(|s| distinctive(s))
+        .collect()
+}
+
+/// `qualifiedHits`: the candidates of one search that qualify, one per
+/// source, after the relative cut. `own`: for the follow-up search, the
+/// message's own distinctive lexemes, one of which a hit must hold unless it
+/// names the message's identifier.
+fn qualified<'a>(
+    result: &'a AnyTermSearch,
+    ids: &[String],
+    config: &Config,
+    threshold: f64,
+    own: Option<&HashSet<&String>>,
+) -> Vec<(&'a AnyTermCandidate, Vec<&'static str>)> {
+    let words = distinctive_lexemes(result);
+    let own = own.filter(|o| !o.is_empty());
     let mut sources = HashSet::new();
     let mut qualified = Vec::new();
     let mut best: Option<f64> = None;
@@ -395,22 +473,30 @@ pub(crate) fn select<'a>(
             let content = hit.result.content.to_lowercase();
             ids.iter().any(|id| contains_identifier(&content, id))
         };
-        if (sim || coverage || identified) && sources.insert(&hit.result.source_id) {
-            if let Some(cosine) = hit.cosine.filter(|_| sim) {
-                best = Some(best.map_or(cosine, |top| top.max(cosine)));
-            }
-            let by: Vec<&'static str> = [
-                (sim, "similarity"),
-                (coverage, "coverage"),
-                (identified, "identifier"),
-            ]
-            .into_iter()
-            .filter_map(|(on, name)| on.then_some(name))
-            .collect();
-            qualified.push((hit, by));
+        if !(sim || coverage || identified) || sources.contains(&hit.result.source_id) {
+            continue;
         }
+        if let Some(own) = own
+            && !identified
+            && !hit.matched_lexemes.iter().any(|l| own.contains(l))
+        {
+            continue;
+        }
+        sources.insert(&hit.result.source_id);
+        if let Some(cosine) = hit.cosine.filter(|_| sim) {
+            best = Some(best.map_or(cosine, |top| top.max(cosine)));
+        }
+        let by: Vec<&'static str> = [
+            (sim, "similarity"),
+            (coverage, "coverage"),
+            (identified, "identifier"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+        qualified.push((hit, by));
     }
-    let kept: Vec<_> = qualified
+    qualified
         .into_iter()
         .filter(|(hit, by)| {
             !(by.as_slice() == ["similarity"]
@@ -418,13 +504,60 @@ pub(crate) fn select<'a>(
                     .zip(hit.cosine)
                     .is_some_and(|(best, score)| score < best - config.max_gap))
         })
+        .collect()
+}
+
+/// How many passages the message's own search qualifies (before `limit`):
+/// the follow-up search runs only when they leave slots free.
+pub(crate) fn own_hits(question: &str, result: &AnyTermSearch, config: &Config) -> usize {
+    qualified(
+        result,
+        &identifiers(question),
+        config,
+        config.min_similarity,
+        None,
+    )
+    .len()
+}
+
+/// `choosePassages`: the qualified hits (one per source, after the relative
+/// cut, at most `limit`) that fit the token budget, whether one of them
+/// qualified on similarity (the bar recorded for calibration) and whether
+/// any qualified at all. The message's own passages come first; the
+/// follow-up search (`combined`: its query and result) fills the slots
+/// left, with the message's own identifiers, from other sources only.
+pub(crate) fn select<'a>(
+    question: &str,
+    result: &'a AnyTermSearch,
+    combined: Option<(&str, &'a AnyTermSearch)>,
+    config: &Config,
+    threshold: f64,
+) -> (Vec<Passage<'a>>, bool, bool) {
+    let ids = identifiers(question);
+    let own = qualified(result, &ids, config, threshold, None);
+    let added = combined.map_or_else(Vec::new, |(_, search)| {
+        let words = distinctive_lexemes(result);
+        let from_own: HashSet<_> = own.iter().map(|(h, _)| &h.result.source_id).collect();
+        qualified(search, &ids, config, threshold, Some(&words))
+            .into_iter()
+            .filter(|(h, _)| !from_own.contains(&h.result.source_id))
+            .collect()
+    });
+    let kept: Vec<_> = own
+        .into_iter()
+        .map(|h| (h, false))
+        .chain(added.into_iter().map(|h| (h, true)))
         .take(config.limit)
         .collect();
-    let cleared = kept.iter().any(|(_, by)| by.contains(&"similarity"));
+    let cleared = kept.iter().any(|((_, by), _)| by.contains(&"similarity"));
     let qualified = !kept.is_empty();
+    // The window is steered by the message's own words; the previous
+    // message's only for a passage that holds none of them.
+    let terms = query_terms(question);
+    let fallback = combined.map_or_else(Vec::new, |(q, _)| query_terms(q));
     let mut used = estimate_tokens(&format!("{HEAD}{TAIL}"));
     let mut passages = Vec::new();
-    for (hit, qualified_by) in kept {
+    for ((hit, qualified_by), follow_up) in kept {
         let title = title(hit);
         let label = label(hit, &title);
         let room = config
@@ -433,7 +566,7 @@ pub(crate) fn select<'a>(
         if room < 40 {
             break;
         }
-        let excerpt = excerpt(hit, question, config.excerpt_chars, room);
+        let excerpt = excerpt(hit, &terms, &fallback, config.excerpt_chars, room);
         used += estimate_tokens(&format!("{label}\n{excerpt}\n"));
         passages.push(Passage {
             hit,
@@ -441,9 +574,19 @@ pub(crate) fn select<'a>(
             title,
             label,
             excerpt,
+            follow_up,
         });
     }
     (passages, cleared, qualified)
+}
+
+/// `queryTerms`: the query's distinctive words, lower case.
+fn query_terms(query: &str) -> Vec<String> {
+    WORDS
+        .find_iter(query)
+        .map(|m| m.as_str().to_lowercase())
+        .filter(|t| distinctive(t))
+        .collect()
 }
 
 fn score<'a>(
@@ -463,7 +606,7 @@ fn score<'a>(
         .collect();
     let mut rank = None;
     let mut hits = Vec::new();
-    for Passage { hit, title, .. } in select(&c.question, result, config, threshold).0 {
+    for Passage { hit, title, .. } in select(&c.question, result, None, config, threshold).0 {
         let hay = format!(
             "{}\n{}\n{}\n{}\n{}",
             hit.result.metadata["title"].as_str().unwrap_or_default(),
@@ -522,7 +665,14 @@ fn label(hit: &AnyTermCandidate, title: &str) -> String {
         + &age
 }
 
-fn excerpt(hit: &AnyTermCandidate, query: &str, max_chars: usize, tokens: usize) -> String {
+#[allow(clippy::too_many_lines)] // one port of `excerptWindow` + `fitTokens`
+fn excerpt(
+    hit: &AnyTermCandidate,
+    terms: &[String],
+    fallback: &[String],
+    max_chars: usize,
+    tokens: usize,
+) -> String {
     let content = if hit.result.content.is_empty() {
         hit.result.abstract_text.as_deref().unwrap_or_default()
     } else {
@@ -534,11 +684,6 @@ fn excerpt(hit: &AnyTermCandidate, query: &str, max_chars: usize, tokens: usize)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let terms: Vec<_> = WORDS
-        .find_iter(query)
-        .map(|m| m.as_str().to_lowercase())
-        .filter(|t| distinctive(t))
-        .collect();
     let words: Vec<_> = text
         .split(' ')
         .scan(0, |offset, word| {
@@ -547,25 +692,32 @@ fn excerpt(hit: &AnyTermCandidate, query: &str, max_chars: usize, tokens: usize)
             Some(result)
         })
         .collect();
-    let relevant: Vec<_> = words
-        .iter()
-        .filter(|(_, _, word)| {
-            let word = word
-                .trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase();
-            terms.iter().any(|term| {
-                if NUMBERS.is_match(term) {
-                    word == *term
-                } else {
-                    word.starts_with(&utf16_slice(
-                        term,
-                        0,
-                        (utf16_len(term).saturating_sub(3)).max(4),
-                    ))
-                }
+    let matching = |terms: &[String]| -> Vec<_> {
+        words
+            .iter()
+            .filter(|(_, _, word)| {
+                let word = word
+                    .trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase();
+                !word.is_empty()
+                    && terms.iter().any(|term| {
+                        if NUMBERS.is_match(term) {
+                            word == *term
+                        } else {
+                            word.starts_with(&utf16_slice(
+                                term,
+                                0,
+                                (utf16_len(term).saturating_sub(3)).max(4),
+                            ))
+                        }
+                    })
             })
-        })
-        .collect();
+            .collect()
+    };
+    let mut relevant = matching(terms);
+    if relevant.is_empty() && !fallback.is_empty() {
+        relevant = matching(fallback);
+    }
     let len = utf16_len(&text);
     let mut start = 0;
     if len > max_chars

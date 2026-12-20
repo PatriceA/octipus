@@ -584,6 +584,7 @@ async fn run_child(
             query: params.task_brief.clone(),
             role: Some(params.role.to_owned()),
             channel: None,
+            follow_up: false,
             access_on_start: true,
         },
     )

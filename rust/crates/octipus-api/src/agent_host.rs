@@ -644,6 +644,9 @@ async fn root_setup(
                 query: message.clone(),
                 role: Some("general".into()),
                 channel,
+                // ponytail: every root turn here is typed (`TurnPlan` has no
+                // trigger); gate on it if schedules ever reach this path.
+                follow_up: true,
                 access_on_start: false,
             },
         )
