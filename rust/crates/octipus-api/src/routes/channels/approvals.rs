@@ -628,36 +628,58 @@ fn approval_denies(option: &str) -> bool {
     !APPROVE.is_match(o) && DENY.is_match(o)
 }
 
-/// `tryResolveApprovalFromChannel`: answer the approval posted in this chat
-/// (and thread) for this user, if the message is an answer. True when the
-/// message was consumed; a late reply to one that stopped waiting is told so.
-pub(crate) async fn try_resolve(state: &AppState, r: &Reply<'_>) -> Result<bool, String> {
+/// The newest open approval waiting in a chat when a reply came in, with
+/// the bucket it was found in: the reply is bound to it.
+pub(crate) struct Shown {
+    key: String,
+    entry: Posted,
+}
+
+impl Shown {
+    /// When it was recorded (ms).
+    pub(crate) fn at(&self) -> i64 {
+        self.entry.shown_at
+    }
+}
+
+/// `tryResolveApprovalFromChannel`: answer the approval `shown` (from
+/// [`newest_shown`]) posted in this chat (and thread) for this user, if the
+/// message is an answer. Without one, only a closed approval catches the
+/// reply, as a late notice: an approval raised after the reply came in is
+/// never answered by it. True when the message was consumed.
+pub(crate) async fn try_resolve(
+    state: &AppState,
+    r: &Reply<'_>,
+    shown: Option<Shown>,
+) -> Result<bool, String> {
     let e = |e: sqlx::Error| e.to_string();
     let db = state.db().map_err(|f| format!("{f:?}"))?;
     if r.has_attachments {
         return Ok(false);
     }
-    let key = lookup_key(db, r).await.map_err(e)?;
-    if !POSTED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains_key(&key)
-    {
-        return Ok(false);
-    }
-    let live = live(db).await.map_err(e)?;
-    let entry = {
-        let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
-        prune(&mut book, &live, now_ms());
-        let list = book.get(&key).cloned().unwrap_or_default();
-        list.iter()
-            .rev()
-            .find(|p| p.closed_at.is_none())
-            .or_else(|| list.last())
-            .cloned()
-    };
-    let Some(entry) = entry else {
-        return Ok(false);
+    let (key, entry) = if let Some(Shown { key, entry }) = shown {
+        (key, entry)
+    } else {
+        let key = lookup_key(db, r).await.map_err(e)?;
+        if !POSTED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&key)
+        {
+            return Ok(false);
+        }
+        let live = live(db).await.map_err(e)?;
+        let entry = {
+            let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
+            prune(&mut book, &live, now_ms());
+            book.get(&key)
+                .and_then(|l| l.iter().rev().find(|p| p.closed_at.is_some()))
+                .cloned()
+        };
+        let Some(entry) = entry else {
+            return Ok(false);
+        };
+        (key, entry)
     };
     let Some((approved, response, option)) = answer_for(r.text, &entry) else {
         return Ok(false);
@@ -726,9 +748,9 @@ pub(crate) async fn try_resolve(state: &AppState, r: &Reply<'_>) -> Result<bool,
     Ok(true)
 }
 
-/// `newestApprovalPostedAt`: when the newest open approval waiting in this
-/// chat for this user was posted (ms), or 0.
-pub(crate) async fn newest_shown_at(state: &AppState, r: &Reply<'_>) -> Result<i64, String> {
+/// `newestApprovalPostedAt`: the newest open approval waiting in this chat
+/// for this user, if any.
+pub(crate) async fn newest_shown(state: &AppState, r: &Reply<'_>) -> Result<Option<Shown>, String> {
     let db = state.db().map_err(|f| format!("{f:?}"))?;
     let key = lookup_key(db, r).await.map_err(|e| e.to_string())?;
     if !POSTED
@@ -736,15 +758,16 @@ pub(crate) async fn newest_shown_at(state: &AppState, r: &Reply<'_>) -> Result<i
         .unwrap_or_else(PoisonError::into_inner)
         .contains_key(&key)
     {
-        return Ok(0);
+        return Ok(None);
     }
     let live = live(db).await.map_err(|e| e.to_string())?;
     let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
     prune(&mut book, &live, now_ms());
-    Ok(book
+    let entry = book
         .get(&key)
         .and_then(|l| l.iter().rev().find(|p| p.closed_at.is_none()))
-        .map_or(0, |p| p.shown_at))
+        .cloned();
+    Ok(entry.map(|entry| Shown { key, entry }))
 }
 
 /// The answer's confirmation in the chat; a failure is only logged.

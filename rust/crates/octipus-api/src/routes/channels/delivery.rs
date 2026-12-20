@@ -137,6 +137,38 @@ pub(crate) async fn allowed(
     Ok(Err(blocked(&target, reason)))
 }
 
+/// The chat is one of `user`'s own verified private chats now: the chat
+/// itself is a verified identity, or for Teams a stored 1:1 conversation
+/// with one. An approved shared destination does not count.
+pub(crate) async fn owns_chat(
+    db: &PgPool,
+    user: &str,
+    kind: &str,
+    chat: &str,
+) -> Result<bool, sqlx::Error> {
+    let owned = |ext: String| {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM channel_identities WHERE user_id = $1::uuid AND channel_type = $2
+                 AND external_id = $3 AND verified_at IS NOT NULL)",
+        )
+        .bind(user)
+        .bind(kind)
+        .bind(ext)
+        .fetch_one(db)
+    };
+    if kind.is_empty() || chat.is_empty() {
+        return Ok(false);
+    }
+    if kind != "teams" {
+        return owned(chat.to_owned()).await;
+    }
+    teams::ensure_loaded(db).await;
+    match teams::personal_conversation_user(chat) {
+        Some(teams_user) => owned(teams_user).await,
+        None => Ok(false),
+    }
+}
+
 /// `deliver(scope, channelType, channelId, message)`.
 pub(crate) async fn deliver(
     db: &PgPool,

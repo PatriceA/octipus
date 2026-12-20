@@ -4,7 +4,9 @@
 //! came from and answered by a typed yes/no there.
 //!
 //! A reply answers only the newest prompt asked of that user in that chat
-//! (and group thread); in a group thread only a bare yes/no counts. A prompt
+//! (and group thread) when the reply came in; in a group thread only a bare
+//! yes/no counts. A prompt with details goes only to a chat that is still
+//! one of the user's verified private chats. A prompt
 //! resolved by any other route (web app, expiry) is forgotten. A prompt that
 //! cannot be delivered, or one from a group thread whose channel was removed
 //! or paused, is denied so the turn does not hang.
@@ -37,7 +39,7 @@ const RESOLVED_CAP: usize = 1_000;
 
 /// `PendingChannelPermission`.
 #[derive(Debug, Clone)]
-struct Pending {
+pub(super) struct Pending {
     request_id: String,
     channel_type: String,
     channel_id: String,
@@ -189,6 +191,21 @@ async fn forward(
     if recently_resolved(&r.request_id) {
         return Ok(());
     }
+    // The details go only to a chat that is still the user's own: the
+    // session keeps its chat after the binding is revoked or moves to
+    // another user. Such a request is answered in the web app.
+    if group.is_none()
+        && !super::delivery::owns_chat(db, user, &kind, &chat)
+            .await
+            .map_err(e)?
+    {
+        tracing::info!(
+            session,
+            kind,
+            "Permission request not posted in chat: the chat is no longer the user's own; it can be answered in the web app"
+        );
+        return Ok(());
+    }
     let thread = group.as_ref().and(thread);
     let tool_name = [&r.tool_name, &r.action]
         .into_iter()
@@ -328,7 +345,7 @@ fn prompt(r: &PermissionRequestEvent, tool_name: &str) -> String {
 }
 
 /// The newest prompt waiting for this reply's user in its chat (and thread).
-fn newest(r: &Reply<'_>) -> Option<Pending> {
+pub(super) fn newest(r: &Reply<'_>) -> Option<Pending> {
     PENDING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -360,14 +377,16 @@ fn answer(text: &str, group: bool) -> Option<bool> {
     }
 }
 
-/// `tryResolvePermissionFromChannel`: true when the message was consumed.
-/// The prompt is dropped only after a definite result, so a failed approve
-/// leaves it answerable.
-async fn try_resolve(r: &Reply<'_>) -> Result<bool, String> {
+/// `tryResolvePermissionFromChannel` for `pending`, the prompt that was
+/// newest when the reply came in: a prompt posted after it is never
+/// answered by it, and one resolved meanwhile is reported as stale. True
+/// when the message was consumed. The prompt is dropped only after a
+/// definite result, so a failed approve leaves it answerable.
+pub(super) async fn try_resolve(r: &Reply<'_>, pending: Option<Pending>) -> Result<bool, String> {
     if r.has_attachments {
         return Ok(false);
     }
-    let Some(pending) = newest(r) else {
+    let Some(pending) = pending else {
         return Ok(false);
     };
     let Some(approved) = answer(r.text, r.thread.is_some()) else {
@@ -431,19 +450,24 @@ async fn try_resolve(r: &Reply<'_>) -> Result<bool, String> {
 }
 
 /// `tryResolvePromptReply`: a typed yes/no for a prompt posted in this chat,
-/// a permission request or an agent approval. The newer of the two is
-/// answered first, the other only if the reply does not answer that one.
+/// a permission request or an agent approval. Both are chosen once, when
+/// the reply comes in, and each resolver answers only the one chosen. The
+/// newer of the two is answered first, the other only if the reply does not
+/// answer that one.
 pub(crate) async fn try_resolve_prompt_reply(
     state: &AppState,
     r: &Reply<'_>,
 ) -> Result<bool, String> {
-    let permission_at = newest(r).map_or(0, |p| p.posted_at);
-    let approval_first = approvals::newest_shown_at(state, r).await? > permission_at;
-    for approval in [approval_first, !approval_first] {
-        let consumed = if approval {
-            approvals::try_resolve(state, r).await?
+    let permission = newest(r);
+    let approval = approvals::newest_shown(state, r).await?;
+    let approval_first = approval.as_ref().map_or(0, approvals::Shown::at)
+        > permission.as_ref().map_or(0, |p| p.posted_at);
+    let (mut approval, mut permission) = (Some(approval), Some(permission));
+    for first in [approval_first, !approval_first] {
+        let consumed = if first {
+            approvals::try_resolve(state, r, approval.take().flatten()).await?
         } else {
-            try_resolve(r).await?
+            try_resolve(r, permission.take().flatten()).await?
         };
         if consumed {
             return Ok(true);

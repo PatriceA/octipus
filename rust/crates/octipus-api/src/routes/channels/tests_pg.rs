@@ -1605,3 +1605,202 @@ async fn permission_prompts_are_answered_by_typed_replies_issue68() {
     rig.bot.abort();
     drop(pg);
 }
+
+/// KI #68 review: permission details go only to a chat that is still the
+/// user's verified own (not after the binding is revoked or moved to
+/// another user), and a reply is bound to the prompts that were newest when
+/// it came in: a prompt posted later is never answered by it, and one
+/// resolved meanwhile is reported as stale. Both prompt kinds are pending.
+#[tokio::test]
+async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue68() {
+    use crate::approvals::Ask;
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+    use tokio_util::sync::CancellationToken;
+
+    const OTHER: &str = "33333333-3333-4333-8333-333333333333";
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, username, email) VALUES ($1::uuid, 'other', 'o@example.test')",
+    )
+    .bind(OTHER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    super::permission_prompts::forget_all();
+    let pm = rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(db.clone());
+            super::permission_prompts::listen(&rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    let sent_with = |needle: &str| {
+        rig.sent.lock().unwrap().iter().any(|(m, b)| {
+            m == "sendMessage"
+                && b["chat_id"] == 42
+                && b["text"].as_str().is_some_and(|t| t.contains(needle))
+        })
+    };
+    let wait_for = |needle: &'static str| async move {
+        for _ in 0..200 {
+            if sent_with(needle) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("{needle:?} was not sent to 42");
+    };
+    let status = |id: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT status FROM permission_requests WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    let session = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    let request = |command: &str| ApprovalRequest {
+        user_id: USER.into(),
+        agent_id: "agent-68".into(),
+        tool_id: "shell".into(),
+        action: "execute".into(),
+        tool_name: Some("shell".into()),
+        args: json!({ "command": command }),
+        session_id: Some(session.clone()),
+        ..ApprovalRequest::default()
+    };
+    let reply = |text: &'static str| super::approvals::Reply {
+        user: USER,
+        kind: "telegram",
+        chat: "42",
+        thread: None,
+        text,
+        has_attachments: false,
+    };
+    let state = &rig.state;
+
+    // Both kinds pending: an older permission prompt and a newer approval.
+    let first = pm.request_approval(request("ls first")).await.unwrap();
+    wait_for("Command: ls first").await;
+    let approval = {
+        let state = Arc::clone(&rig.state);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-68",
+                summary: "Deploy the release",
+                question: "Ship it?",
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_mins(1),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap()
+        })
+    };
+    wait_for("Ship it?").await;
+    // The reply comes in now; both prompts are chosen at this point.
+    let r = reply("no");
+    let shown = super::approvals::newest_shown(state, &r).await.unwrap();
+    let chosen = super::permission_prompts::newest(&r);
+    assert!(shown.is_some() && chosen.is_some());
+    // A newer permission prompt arrives while the reply is handled, and the
+    // chosen one is resolved in the web app.
+    let later = pm.request_approval(request("rm -rf later")).await.unwrap();
+    wait_for("Command: rm -rf later").await;
+    assert!(pm.approve(&first, USER, None).await.unwrap());
+    // The approval answer goes to the approval shown, not to the new prompt.
+    assert!(
+        super::approvals::try_resolve(state, &r, shown)
+            .await
+            .unwrap()
+    );
+    let answer = approval.await.unwrap();
+    assert_eq!(answer["approved"], false, "{answer}");
+    assert_eq!(status(later.clone()).await, "pending");
+    // The chosen permission prompt was resolved meanwhile: stale, the new
+    // prompt is untouched; with nothing chosen the reply is not consumed.
+    assert!(
+        super::permission_prompts::try_resolve(&r, chosen)
+            .await
+            .unwrap()
+    );
+    wait_for("was already answered elsewhere or has expired").await;
+    assert_eq!(status(later.clone()).await, "pending");
+    assert!(
+        !super::permission_prompts::try_resolve(&r, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !super::approvals::try_resolve(state, &reply("yes"), None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(status(later.clone()).await, "pending");
+    assert!(pm.deny(&later, USER, None).await.unwrap());
+
+    // Revoked: the session keeps chat 42, but it is no longer the user's.
+    sqlx::query("DELETE FROM channel_identities WHERE user_id = $1::uuid AND external_id = '42'")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let revoked = pm
+        .request_approval(request("cat revoked-secret"))
+        .await
+        .unwrap();
+    // Reassigned: chat 42 now belongs to another user.
+    sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+         VALUES ($1::uuid, 'telegram', '42', now())",
+    )
+    .bind(OTHER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let moved = pm
+        .request_approval(request("cat moved-secret"))
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(!sent_with("revoked-secret") && !sent_with("moved-secret"));
+    assert!(!sent_with(
+        "Permission required: the agent wants to use \"shell\".\nCommand: cat"
+    ));
+    // Left to the web app, not denied.
+    assert_eq!(status(revoked.clone()).await, "pending");
+    assert_eq!(status(moved.clone()).await, "pending");
+    assert!(super::permission_prompts::newest(&reply("yes")).is_none());
+    for id in [revoked, moved] {
+        assert!(pm.deny(&id, USER, None).await.unwrap());
+    }
+    super::permission_prompts::forget_all();
+    super::approvals::forget_all();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
