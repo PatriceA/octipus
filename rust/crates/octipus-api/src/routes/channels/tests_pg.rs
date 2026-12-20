@@ -1696,6 +1696,7 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
     // Both kinds pending: an older permission prompt and a newer approval.
     let first = pm.request_approval(request("ls first")).await.unwrap();
     wait_for("Command: ls first").await;
+    let before_approval = super::approvals::seen();
     let approval = {
         let state = Arc::clone(&rig.state);
         let session = session.clone();
@@ -1722,9 +1723,26 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
         })
     };
     wait_for("Ship it?").await;
+    // A reply that came in before the approval was recorded never picks it,
+    // though the choice is made after the database reads.
+    let early = reply("no");
+    assert!(
+        super::approvals::newest_shown(state, &early, before_approval)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !super::approvals::try_resolve(state, &early, None, before_approval)
+            .await
+            .unwrap()
+    );
     // The reply comes in now; both prompts are chosen at this point.
     let r = reply("no");
-    let shown = super::approvals::newest_shown(state, &r).await.unwrap();
+    let seen = super::approvals::seen();
+    let shown = super::approvals::newest_shown(state, &r, seen)
+        .await
+        .unwrap();
     let chosen = super::permission_prompts::newest(&r);
     assert!(shown.is_some() && chosen.is_some());
     // A newer permission prompt arrives while the reply is handled, and the
@@ -1734,7 +1752,7 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
     assert!(pm.approve(&first, USER, None).await.unwrap());
     // The approval answer goes to the approval shown, not to the new prompt.
     assert!(
-        super::approvals::try_resolve(state, &r, shown)
+        super::approvals::try_resolve(state, &r, shown, seen)
             .await
             .unwrap()
     );
@@ -1756,7 +1774,7 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
             .unwrap()
     );
     assert!(
-        !super::approvals::try_resolve(state, &reply("yes"), None)
+        !super::approvals::try_resolve(state, &reply("yes"), None, seen)
             .await
             .unwrap()
     );

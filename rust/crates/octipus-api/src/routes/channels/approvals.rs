@@ -13,6 +13,7 @@
 //! are expired at start.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use serde_json::{Value, json};
@@ -43,9 +44,20 @@ struct Posted {
     closed_at: Option<i64>,
     /// When it was recorded (ms): a reply answers the newest prompt, approval or permission.
     shown_at: i64,
+    /// Record order ([`seen`]): a reply only answers prompts recorded before it came in.
+    seq: u64,
 }
 
 static POSTED: LazyLock<Mutex<HashMap<String, Vec<Posted>>>> = LazyLock::new(Mutex::default);
+/// Last `Posted::seq` handed out.
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// The newest prompt recorded so far: taken when a reply comes in, before
+/// any await, so a prompt recorded while the reply is handled is never
+/// chosen for it (KI #68).
+pub(crate) fn seen() -> u64 {
+    SEQ.load(Ordering::SeqCst)
+}
 
 /// `attended`: the sessions whose chat a user is talking in right now, with
 /// how many messages hold each.
@@ -125,6 +137,7 @@ fn record(user: &str, mut entry: Posted, live: &HashSet<String>) {
         entry.thread.as_deref(),
     );
     let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
+    entry.seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let list = book.entry(key).or_default();
     list.retain(|p| p.request_id != entry.request_id);
     list.push(entry);
@@ -292,6 +305,7 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
             gate,
             closed_at: None,
             shown_at: 0,
+            seq: 0,
         };
         let post = post_without_details(db, user, &kind, &chat, thread.as_deref());
         return post_recorded(db, user, entry, post).await;
@@ -311,6 +325,7 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
                 gate,
                 closed_at: None,
                 shown_at: 0,
+                seq: 0,
             };
             let post = post_without_details(db, user, &kind, &chat, None);
             post_recorded(db, user, entry, post).await?;
@@ -351,6 +366,7 @@ async fn post_details(
         gate,
         closed_at: None,
         shown_at: 0,
+        seq: 0,
     };
     // Queued on failure: recorded by `claim_send` when a retry sends it.
     let post = async {
@@ -443,6 +459,7 @@ async fn forward_to_owner_chats(
                 gate,
                 closed_at: None,
                 shown_at: 0,
+                seq: 0,
             };
             record(user, entry.clone(), &live);
             tried.push(entry);
@@ -523,6 +540,7 @@ fn queued_entry(kind: &str, chat: &str, meta: &Value) -> Option<Posted> {
         gate: meta["kind"] != "question",
         closed_at: None,
         shown_at: 0,
+        seq: 0,
     })
 }
 
@@ -644,13 +662,15 @@ impl Shown {
 
 /// `tryResolveApprovalFromChannel`: answer the approval `shown` (from
 /// [`newest_shown`]) posted in this chat (and thread) for this user, if the
-/// message is an answer. Without one, only a closed approval catches the
-/// reply, as a late notice: an approval raised after the reply came in is
-/// never answered by it. True when the message was consumed.
+/// message is an answer. Without one, only a closed approval recorded by
+/// `seen` (from [`seen`], taken when the reply came in) catches the reply,
+/// as a late notice: an approval raised after the reply came in is never
+/// answered by it. True when the message was consumed.
 pub(crate) async fn try_resolve(
     state: &AppState,
     r: &Reply<'_>,
     shown: Option<Shown>,
+    seen: u64,
 ) -> Result<bool, String> {
     let e = |e: sqlx::Error| e.to_string();
     let db = state.db().map_err(|f| format!("{f:?}"))?;
@@ -673,7 +693,11 @@ pub(crate) async fn try_resolve(
             let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
             prune(&mut book, &live, now_ms());
             book.get(&key)
-                .and_then(|l| l.iter().rev().find(|p| p.closed_at.is_some()))
+                .and_then(|l| {
+                    l.iter()
+                        .rev()
+                        .find(|p| p.closed_at.is_some() && p.seq <= seen)
+                })
                 .cloned()
         };
         let Some(entry) = entry else {
@@ -749,8 +773,14 @@ pub(crate) async fn try_resolve(
 }
 
 /// `newestApprovalPostedAt`: the newest open approval waiting in this chat
-/// for this user, if any.
-pub(crate) async fn newest_shown(state: &AppState, r: &Reply<'_>) -> Result<Option<Shown>, String> {
+/// for this user that was recorded by `seen` (from [`seen`], taken when the
+/// reply came in), if any. The choice is made after the database reads, so
+/// without `seen` an approval recorded during them would be picked.
+pub(crate) async fn newest_shown(
+    state: &AppState,
+    r: &Reply<'_>,
+    seen: u64,
+) -> Result<Option<Shown>, String> {
     let db = state.db().map_err(|f| format!("{f:?}"))?;
     let key = lookup_key(db, r).await.map_err(|e| e.to_string())?;
     if !POSTED
@@ -765,7 +795,11 @@ pub(crate) async fn newest_shown(state: &AppState, r: &Reply<'_>) -> Result<Opti
     prune(&mut book, &live, now_ms());
     let entry = book
         .get(&key)
-        .and_then(|l| l.iter().rev().find(|p| p.closed_at.is_none()))
+        .and_then(|l| {
+            l.iter()
+                .rev()
+                .find(|p| p.closed_at.is_none() && p.seq <= seen)
+        })
         .cloned();
     Ok(entry.map(|entry| Shown { key, entry }))
 }
@@ -819,6 +853,7 @@ mod tests {
             gate,
             closed_at: None,
             shown_at: 0,
+            seq: 0,
         }
     }
 

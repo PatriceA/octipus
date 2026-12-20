@@ -458,14 +458,16 @@ pub(crate) async fn try_resolve_prompt_reply(
     state: &AppState,
     r: &Reply<'_>,
 ) -> Result<bool, String> {
+    // Both chosen as of now, before any await (KI #68).
     let permission = newest(r);
-    let approval = approvals::newest_shown(state, r).await?;
+    let seen = approvals::seen();
+    let approval = approvals::newest_shown(state, r, seen).await?;
     let approval_first = approval.as_ref().map_or(0, approvals::Shown::at)
         > permission.as_ref().map_or(0, |p| p.posted_at);
     let (mut approval, mut permission) = (Some(approval), Some(permission));
     for first in [approval_first, !approval_first] {
         let consumed = if first {
-            approvals::try_resolve(state, r, approval.take().flatten()).await?
+            approvals::try_resolve(state, r, approval.take().flatten(), seen).await?
         } else {
             try_resolve(r, permission.take().flatten()).await?
         };
