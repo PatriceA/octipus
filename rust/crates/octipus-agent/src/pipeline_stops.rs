@@ -681,6 +681,28 @@ mod tests {
     use crate::handoff::HandoffDecision;
 
     #[test]
+    fn queued_skip_withdraws_only_matching_decisions_issue9() {
+        let record = json!({"itemId": "decision", "blockedItemId": "work"});
+        for item in ["decision", "work"] {
+            assert!(skip_queued(
+                &json!({"pendingItemEdits": [{"skip": []}, {"skip": [item]}]}),
+                &record,
+            ));
+        }
+        for meta in [
+            json!({}),
+            json!({"pendingItemEdits": []}),
+            json!({"pendingItemEdits": [{"skip": "decision"}, {"skip": ["other", null]}]}),
+        ] {
+            assert!(!skip_queued(&meta, &record), "{meta}");
+        }
+        assert!(!skip_queued(
+            &json!({"pendingItemEdits": [{"skip": [null]}]}),
+            &json!({"itemId": "decision", "blockedItemId": null}),
+        ));
+    }
+
+    #[test]
     fn coordinator_criteria_name_a_visible_plan_step_and_status() {
         assert!(coordinator_criterion("Visible plan step g01 is done"));
         assert!(coordinator_criterion("update_work_plan marks g3 working"));

@@ -1117,6 +1117,16 @@ impl PipelineEffects for Fx {
                     .await
                     .unwrap();
                 }
+                if self.meta["decisionReplaceOpenOptions"] == true {
+                    sqlx::query(
+                        "UPDATE pipelines SET metadata = jsonb_set(metadata,
+                            ARRAY['openDecisions', (SELECT id::text FROM plan_items WHERE title = 'A'), 'options'],
+                            '[\"up\", \"down\"]')",
+                    )
+                    .execute(&self.pool)
+                    .await
+                    .unwrap();
+                }
                 // `meta.decisionText`: the typed answer (#11).
                 let typed = self.meta["decisionText"].as_str().unwrap_or("left");
                 return Answer {
@@ -4082,10 +4092,10 @@ async fn a_lane_answer_to_a_replaced_prompt_is_refused_issue9() {
     check_answer_to_a_replaced_prompt(true).await;
 }
 
-/// Known issue #9, live prompt replaced: a newer question replaces the
+/// Known issue #9, live prompt replaced: a newer question or option set replaces the
 /// prompt shown while the walk waits, and the answer to the shown prompt
 /// arrives. The walk refuses it and the newer question stays open.
-async fn check_live_answer_to_a_replaced_prompt(lane_path: bool) {
+async fn check_live_answer_to_a_replaced_prompt(lane_path: bool, replace_options: bool) {
     let (_pg, pool) = migrated().await;
     let (_dir, git) = repo();
     let body = ["Implement", "QA"];
@@ -4103,13 +4113,21 @@ async fn check_live_answer_to_a_replaced_prompt(lane_path: bool) {
             ..item("A", None)
         }]
     };
-    let meta = json!({ "maxParallelItems": 2, "decisionReplaceFirst": true });
+    let meta = json!({
+        "maxParallelItems": 2,
+        "decisionReplaceFirst": !replace_options,
+        "decisionReplaceOpenOptions": replace_options,
+    });
     let (manager, id) = walk(&pool, git, items, meta, &body).await;
     let o = outcome(&pool, &id).await;
     assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
     let open = open_decisions(&o.meta);
     assert_eq!(open.len(), 1, "{}", o.meta);
-    assert_eq!(open[0]["question"], "a newer question");
+    if replace_options {
+        assert_eq!(open[0]["options"], json!(["up", "down"]));
+    } else {
+        assert_eq!(open[0]["question"], "a newer question");
+    }
     let log = manager.effects().log.lock().unwrap();
     assert_eq!(log.decision_asks, 1);
     assert!(
@@ -4123,12 +4141,22 @@ async fn check_live_answer_to_a_replaced_prompt(lane_path: bool) {
 
 #[tokio::test]
 async fn a_live_answer_to_a_replaced_prompt_is_refused_issue9() {
-    check_live_answer_to_a_replaced_prompt(false).await;
+    check_live_answer_to_a_replaced_prompt(false, false).await;
 }
 
 #[tokio::test]
 async fn a_live_lane_answer_to_a_replaced_prompt_is_refused_issue9() {
-    check_live_answer_to_a_replaced_prompt(true).await;
+    check_live_answer_to_a_replaced_prompt(true, false).await;
+}
+
+#[tokio::test]
+async fn a_live_answer_to_replaced_open_options_is_refused_issue9() {
+    check_live_answer_to_a_replaced_prompt(false, true).await;
+}
+
+#[tokio::test]
+async fn a_live_lane_answer_to_replaced_open_options_is_refused_issue9() {
+    check_live_answer_to_a_replaced_prompt(true, true).await;
 }
 
 /// Known issue #9, explicit answer with a skip queued: the run paused on
