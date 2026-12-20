@@ -446,6 +446,27 @@ impl Fx {
         if !first {
             return None;
         }
+        if self.meta["waitForRecovery"][&key] == true {
+            // Release the sibling only after the recovery gate is durable.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let ready: bool = sqlx::query_scalar(
+                        "SELECT COALESCE(metadata->'coordinatorRequest'->'recoveryRequired'->>0 <> '', false)
+                         FROM pipelines WHERE id = $1::uuid",
+                    )
+                    .bind(&run.pipeline_id)
+                    .fetch_one(&self.pool)
+                    .await
+                    .unwrap();
+                    if ready {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("sibling did not persist its recovery gate");
+        }
         if self.meta["uncertainOnce"][&key] == true {
             // A shell command the stage worker could not confirm (#27).
             let rid: String = sqlx::query_scalar(
@@ -3465,7 +3486,11 @@ async fn uncertain_record_keeps_its_lane_blocked_until_resolved_issue27() {
     let (_dir, git) = repo();
     let body = ["Implement", "Review", "Testing", "QA"];
     let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
-    let meta = json!({ "maxParallelItems": 2, "uncertainOnce": { "Review:B": true } });
+    let meta = json!({
+        "maxParallelItems": 2,
+        "uncertainOnce": { "Review:B": true },
+        "waitForRecovery": { "Review:A": true }
+    });
     let (manager, id) = walk(&pool, git, items, meta, &body).await;
     let o = outcome(&pool, &id).await;
     assert_eq!(o.status, "paused", "{}", o.summary);

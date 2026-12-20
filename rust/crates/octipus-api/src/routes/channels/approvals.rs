@@ -791,4 +791,26 @@ mod tests {
         prune(&mut book, &HashSet::new(), 1_000 + LATE_REPLY_WINDOW_MS);
         assert!(book.is_empty());
     }
+
+    #[test]
+    fn expiring_a_closed_prompt_preserves_the_pending_prompt_in_the_same_chat() {
+        let closed = entry(false, None, true);
+        let pending = Posted {
+            request_id: "pending".into(),
+            ..entry(false, None, true)
+        };
+        let mut book = HashMap::from([("chat".to_owned(), vec![closed, pending])]);
+        let live = HashSet::from(["pending".to_owned()]);
+        let closed_at = 1_000;
+
+        prune(&mut book, &live, closed_at);
+        prune(&mut book, &live, closed_at + LATE_REPLY_WINDOW_MS - 1);
+        assert_eq!(book["chat"].len(), 2);
+        assert_eq!(book["chat"][0].closed_at, Some(closed_at));
+
+        prune(&mut book, &live, closed_at + LATE_REPLY_WINDOW_MS);
+        assert_eq!(book["chat"].len(), 1);
+        assert_eq!(book["chat"][0].request_id, "pending");
+        assert_eq!(book["chat"][0].closed_at, None);
+    }
 }
