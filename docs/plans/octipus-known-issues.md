@@ -100,6 +100,8 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 88 | The MCP capability path deviation now reaches every recording | deferred: accepted deliberate conformance deviation, wider scope of #79 D-R1-3 (b5fb2e55 W1); nothing to change in Rust |
 | 89 | The backend no longer runs natively on Windows | deferred: user decision of 18 Dec 2026, Windows is supported through WSL2 or Docker only (25b4ec7c); native Windows comes later |
 | 90 | A secret setting's `settings:changed` event carries no value | fixed in `4288d6d0`; tests in `docs/handoffs/ad09077b.md` |
+| 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; belongs with group F1/F5 of KI-C `ad09077b` if that item takes it, otherwise the final summary lists it |
+| 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; host-side mitigation in place, the final summary lists it |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -943,3 +945,21 @@ Before the cutover Node booted the conformance stack, so its own probe wrote the
 **Rust behaviour.** For a key the settings registry marks `isSecret`, `rust/crates/octipus-api/src/routes/settings.rs` publishes only `{"key", "updatedBy"}`, deletes the cache entry `settings:<key>` instead of writing it, and redacts the value in a write error. The settings listener in `rust/crates/octipus-api/src/pipeline/settings.rs` reloads its snapshot from the `settings` table when an event has no value. Stored rows are unchanged (same format and upsert), so existing keys keep working. Test: `tests/soak_boot_workers.rs::artifact_signing_key_is_stored_but_never_published_or_cached`.
 
 **Deliberate deviation.** A Node subscriber on the same database would no longer receive secret values; after the cutover there is none.
+
+
+## 91. The next item does not start after a lane merges while a stale decision is still recorded
+
+**Symptom.** Pipeline `1b1a42d5`, 19 Dec 2026. The known-issues gate (`7b18a5ce`) asked the owner a question and the run paused. The owner answered by editing the plan (`update_pipeline_items`: skip F1–F8 and add KI-C `ad09077b`), and the run was resumed at 10:18 UTC. The gate then passed QA at 10:49:16 UTC and its lane merged into `rust-port` (`4d8a6a07`). After that the run reported `running` with no current item and no new history events for 16 minutes. `get_pipeline_status` still listed the old `pendingDecision` (item `bba0f02f`, the same question), and KI-C stayed queued with "dependency not merged" although its only dependency had merged. A `stop_pipeline` followed by `resume_pipeline` at 11:05 UTC started KI-C immediately.
+
+**Cause (suspected).** Answering a decision through a plan edit plus resume does not clear the recorded `pendingDecision`. The lane scheduler also does not reevaluate queued items after a merge until the next resume.
+
+**Rust requirement.** Settle or withdraw a pending decision when the owner resolves it through a plan edit or a resume (see #9). Reevaluate queued lanes right after every merge, so dependent items start without a manual restart. Regression: a run with a decision answered by a plan edit, whose blocked item then merges, starts the dependent item without a resume and shows no pending decision.
+
+
+## 92. Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap
+
+**Symptom.** Pipeline `1b1a42d5`, 19 Dec 2026. KI-C (`ad09077b`) fanned out eight subagents (`kic-w1` to `kic-w1e`, `kic-w2` to `kic-w4`), each in its own git worktree with its own `rust/target`. Each ran the full workspace build and test gate in parallel. Every `rust/target` reached 130–213 GB (63 test binaries of about 1.4 GB each with full debuginfo, plus about 36 GB of incremental data), all `rust/target` directories together about 1.5 TB. The disk filled to 98 % and 74 GB of RAM were in use; the machine stopped responding and needed a hard reset, which paused the run.
+
+**Cause.** Nothing limits how many worktrees build or run the test gate at once, nothing checks free disk or memory before a build, and worktrees are never cleaned of build output after their branch merges. Host-side mitigation (not part of Octipus): `~/.cargo/config.toml` now sets line-tables-only debuginfo, no incremental builds, 12 jobs, and a global rustc slot limit (`~/.local/bin/rustc-slot`, 12 slots).
+
+**Rust requirement.** Cap concurrent heavy commands (builds, test gates) across all lanes and subagents with a configurable limit. Refuse to start a build when free disk or memory is below a threshold, and report it instead of starting. Delete build output from a subagent or lane worktree once its branch has merged. Regression: with the cap at 2, three subagents starting a gate at once run at most two at a time, and a merged worktree has no build directory left.
