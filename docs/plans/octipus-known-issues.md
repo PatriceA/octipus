@@ -48,7 +48,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 36 | A transient DNS outage fails stages over to a provider whose login is broken, and blocks the lanes | fixed in `fe146cc7`; tests in `docs/handoffs/ad09077b.md` |
 | 37 | The read-only stage check counts byte-identical rewrites of tracked files as edits | fixed in `7f391692`, `e1c43e87`; tests in `docs/handoffs/ad09077b.md` |
 | 38 | TUI resize e2e test flakes: the final-size frame is sometimes never drawn | deferred: TypeScript TUI test flake; TUIs stay unchanged by the port (plan §1, D3), owner is the TUI renderer, not the Rust backend |
-| 39 | QA keeps failing an item against acceptance criteria the owner already waived | fixed in `0583f31a`; tests in `docs/handoffs/ad09077b.md` |
+| 39 | QA keeps failing an item against acceptance criteria the owner already waived | fixed in `0583f31a`, `644187d4`; tests in `docs/handoffs/ad09077b.md` |
 | 40 | An item requeued to run alone starves behind earlier items that start one by one | fixed in `3269e44f`, `f0f8d623`; tests in `docs/handoffs/ad09077b.md` |
 | 41 | Lane footprints with wildcards in the same folder always count as overlapping | fixed in `7fadd03d`; tests in `docs/handoffs/ad09077b.md` |
 | 42 | Lane worktrees lack the repository's installed dependencies | fixed in `2f33651c`; tests in `docs/handoffs/ad09077b.md` |
@@ -77,7 +77,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 65 | Native tool scopes, hooks and execution environments | fixed in `a4a335f7`, `078f3968`; tests in `docs/handoffs/ad09077b.md` |
 | 66 | Companion, swarm, learning and background agent lifecycle | fixed in `127a6327`, `62b2890f`, `555a54ff`, `db1c2185`, `ad1a2b7a`, `4674a728`; tests in `docs/handoffs/ad09077b.md` |
 | 67 | Plugin host capabilities still refuse supported requests | fixed in `1d20d25f` … `46931401`; tests in `docs/handoffs/ad09077b.md` |
-| 68 | Channel adapter and addressed room-turn parity | fixed in `70e1505f` … `3e4f53a6`, `6ffc955e`, `3d9fad51`, `b0d02378`; tests in `docs/handoffs/ad09077b.md` |
+| 68 | Channel adapter and addressed room-turn parity | fixed in `70e1505f` … `3e4f53a6`, `6ffc955e`, `3d9fad51`, `b0d02378`, `94e706b2`; tests in `docs/handoffs/ad09077b.md` |
 | 69 | Notes tool and background embedding gaps | fixed in `b7faa28a`, `4a223391`; tests in `docs/handoffs/ad09077b.md` |
 | 70 | Credential diagnostics and egress address-family semantics | fixed in `077b5540`; tests in `docs/handoffs/ad09077b.md` |
 | 71 | Load-sensitive gate checks still need recurrence evidence | fixed in `f7f79d2c`: `rust/scripts/ki71-stress.sh` runs the five load-sensitive checks side by side 10 times; 10/10 iterations passed in run `20261219T235202Z-750877-23029`; tests in `docs/handoffs/ad09077b.md` |
