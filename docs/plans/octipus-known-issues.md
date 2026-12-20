@@ -36,7 +36,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 24 | Every plan-item write bumps the visible work plan's revision, even when nothing changed | fixed in `7fadd03d`, `b42ca03e`; tests in `docs/handoffs/ad09077b.md` |
 | 25 | Compose merge keys hide `extends`, env files and build paths from the raw-file guard | fixed in `bff3db26` |
 | 26 | An expired CLI login is reported as "provider quota unavailable" | fixed in `4a99fa47`; tests in `docs/handoffs/ad09077b.md` |
-| 27 | A stage's uncertain-action record cannot be resolved by the coordinator it is handed to | fixed in `87ae3ce6`; tests in `docs/handoffs/ad09077b.md` |
+| 27 | A stage's uncertain-action record cannot be resolved by the coordinator it is handed to | fixed in `87ae3ce6`, `2c7428f8`; tests in `docs/handoffs/ad09077b.md` |
 | 28 | Ending the chat turn that resumed a pipeline kills the running stage's shell command | fixed in `46c3d9fa`; tests in `docs/handoffs/ad09077b.md` |
 | 29 | A failed swarm child keeps its brief hash, so a refused retry wedges the brief for the session | fixed in `a21ad54a` |
 | 30 | Resuming after an unanswered or rejected plan approval runs every item without sign-off | fixed in `79e4c353` |
