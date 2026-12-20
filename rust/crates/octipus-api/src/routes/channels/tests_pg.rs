@@ -1613,7 +1613,7 @@ async fn permission_prompts_are_answered_by_typed_replies_issue68() {
 /// resolved meanwhile is reported as stale. Both prompt kinds are pending.
 #[tokio::test]
 async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue68() {
-    use crate::approvals::Ask;
+    use crate::approvals::{Ask, Decision, Responder};
     use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
     use tokio_util::sync::CancellationToken;
 
@@ -1697,7 +1697,7 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
     let first = pm.request_approval(request("ls first")).await.unwrap();
     wait_for("Command: ls first").await;
     let before_approval = super::approvals::seen();
-    let approval = {
+    let ask = |question: &'static str| {
         let state = Arc::clone(&rig.state);
         let session = session.clone();
         tokio::spawn(async move {
@@ -1706,7 +1706,7 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
                 session: &session,
                 agent: "agent-68",
                 summary: "Deploy the release",
-                question: "Ship it?",
+                question,
                 options: None,
                 kind: "gate",
             };
@@ -1722,6 +1722,7 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
                 .unwrap()
         })
     };
+    let approval = ask("Ship it?");
     wait_for("Ship it?").await;
     // A reply that came in before the approval was recorded never picks it,
     // though the choice is made after the database reads.
@@ -1780,6 +1781,48 @@ async fn permission_prompts_need_a_current_binding_and_replies_stay_bound_issue6
     );
     assert_eq!(status(later.clone()).await, "pending");
     assert!(pm.deny(&later, USER, None).await.unwrap());
+
+    // Close two posted approvals through the web decision path. The earlier
+    // reply can acknowledge the first closure only. A later reply still
+    // gets its own late notice, even though neither request is pending.
+    let close = |question: &'static str| async move {
+        let approval = ask(question);
+        wait_for(question).await;
+        let id: String = sqlx::query_scalar(
+            "SELECT id::text FROM agent_approvals WHERE question = $1 AND status = 'pending'",
+        )
+        .bind(question)
+        .fetch_one(state.db().unwrap())
+        .await
+        .unwrap();
+        let decision = state
+            .approvals
+            .decide(state, &id, Responder::Owner(USER), false, None)
+            .await
+            .unwrap();
+        assert!(matches!(decision, Decision::Resolved(_)));
+        assert_eq!(approval.await.unwrap()["approved"], false);
+    };
+    close("Close first in the web app?").await;
+    let seen_first = super::approvals::seen();
+    close("Close second in the web app?").await;
+    let seen_second = super::approvals::seen();
+    let late = reply("yes");
+    assert!(
+        super::approvals::try_resolve(state, &late, None, seen_first)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !super::approvals::try_resolve(state, &late, None, seen_first)
+            .await
+            .unwrap()
+    );
+    assert!(
+        super::approvals::try_resolve(state, &late, None, seen_second)
+            .await
+            .unwrap()
+    );
 
     // Revoked: the session keeps chat 42, but it is no longer the user's.
     sqlx::query("DELETE FROM channel_identities WHERE user_id = $1::uuid AND external_id = '42'")

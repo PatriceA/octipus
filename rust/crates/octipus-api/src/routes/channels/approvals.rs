@@ -105,21 +105,31 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The approvals still waiting (`getPendingApprovals`).
-async fn live(db: &PgPool) -> Result<HashSet<String>, sqlx::Error> {
+struct PendingSnapshot {
+    seen: u64,
+    ids: HashSet<String>,
+}
+
+/// The approvals still waiting (`getPendingApprovals`). A record added while
+/// the read was in flight may be absent from the returned rows.
+async fn live(db: &PgPool) -> Result<PendingSnapshot, sqlx::Error> {
+    let seen = seen();
     let ids: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM agent_approvals WHERE status = 'pending'")
             .fetch_all(db)
             .await?;
-    Ok(ids.into_iter().collect())
+    Ok(PendingSnapshot {
+        seen,
+        ids: ids.into_iter().collect(),
+    })
 }
 
 /// `prune`: close approvals that stopped waiting, drop closed ones past the
 /// late-reply window.
-fn prune(book: &mut HashMap<String, Vec<Posted>>, live: &HashSet<String>, now: i64) {
+fn prune(book: &mut HashMap<String, Vec<Posted>>, live: &PendingSnapshot, now: i64) {
     book.retain(|_, list| {
         for p in list.iter_mut() {
-            if !live.contains(&p.request_id) && p.closed_at.is_none() {
+            if p.seq <= live.seen && p.closed_at.is_none() && !live.ids.contains(&p.request_id) {
                 p.closed_at = Some(now);
             }
         }
@@ -128,7 +138,7 @@ fn prune(book: &mut HashMap<String, Vec<Posted>>, live: &HashSet<String>, now: i
     });
 }
 
-fn record(user: &str, mut entry: Posted, live: &HashSet<String>) {
+fn record(user: &str, mut entry: Posted, live: &PendingSnapshot) {
     entry.shown_at = now_ms();
     let key = chat_key(
         user,
@@ -172,7 +182,7 @@ async fn post_recorded(
     post: impl Future<Output = Result<bool, String>>,
 ) -> Result<(), String> {
     let live = live(db).await.map_err(|e| e.to_string())?;
-    if !live.contains(&entry.request_id) {
+    if !live.ids.contains(&entry.request_id) {
         return Ok(()); // answered in the web app meanwhile
     }
     record(user, entry.clone(), &live);
@@ -442,7 +452,7 @@ async fn forward_to_owner_chats(
             continue;
         }
         let live = live(db).await.map_err(e)?;
-        if !live.contains(request) {
+        if !live.ids.contains(request) {
             break; // answered in the web app meanwhile
         }
         if !matches!(delivery::allowed(db, user, &kind, &chat).await, Ok(Ok(_))) {
@@ -561,7 +571,7 @@ pub(crate) async fn claim_send(
         return Ok(false);
     };
     let live = live(db).await?;
-    if !live.contains(&entry.request_id) {
+    if !live.ids.contains(&entry.request_id) {
         return Ok(false);
     }
     record(user, entry, &live);
@@ -719,7 +729,7 @@ pub(crate) async fn try_resolve(
         )
         .await
         .map_err(|f| format!("{f:?}"))?;
-    // One late notice per chat: a reply to a closed approval also clears the others closed there.
+    // One late notice per chat for approvals already posted when the reply arrived.
     let waiting = {
         let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
         let rest: Vec<Posted> = book
@@ -728,7 +738,7 @@ pub(crate) async fn try_resolve(
             .flatten()
             .filter(|p| {
                 p.request_id != entry.request_id
-                    && (entry.closed_at.is_none() || p.closed_at.is_none())
+                    && (entry.closed_at.is_none() || p.closed_at.is_none() || p.seq > seen)
             })
             .cloned()
             .collect();
@@ -909,9 +919,13 @@ mod tests {
     #[test]
     fn closed_approvals_leave_after_the_late_reply_window() {
         let mut book = HashMap::from([("k".to_owned(), vec![entry(false, None, true)])]);
-        prune(&mut book, &HashSet::new(), 1_000);
+        let live = PendingSnapshot {
+            seen: 0,
+            ids: HashSet::new(),
+        };
+        prune(&mut book, &live, 1_000);
         assert_eq!(book["k"][0].closed_at, Some(1_000));
-        prune(&mut book, &HashSet::new(), 1_000 + LATE_REPLY_WINDOW_MS);
+        prune(&mut book, &live, 1_000 + LATE_REPLY_WINDOW_MS);
         assert!(book.is_empty());
     }
 
@@ -923,7 +937,10 @@ mod tests {
             ..entry(false, None, true)
         };
         let mut book = HashMap::from([("chat".to_owned(), vec![closed, pending])]);
-        let live = HashSet::from(["pending".to_owned()]);
+        let live = PendingSnapshot {
+            seen: 0,
+            ids: HashSet::from(["pending".to_owned()]),
+        };
         let closed_at = 1_000;
 
         prune(&mut book, &live, closed_at);
@@ -935,5 +952,32 @@ mod tests {
         assert_eq!(book["chat"].len(), 1);
         assert_eq!(book["chat"][0].request_id, "pending");
         assert_eq!(book["chat"][0].closed_at, None);
+    }
+
+    #[test]
+    fn pending_snapshot_leaves_approvals_recorded_after_its_cutoff_open_issue68() {
+        let known = Posted {
+            seq: 10,
+            ..entry(false, None, true)
+        };
+        let later = Posted {
+            request_id: "later".into(),
+            seq: 11,
+            ..entry(false, None, true)
+        };
+        let mut book = HashMap::from([("chat".to_owned(), vec![known, later])]);
+        let mut pending = PendingSnapshot {
+            seen: 10,
+            ids: HashSet::new(),
+        };
+
+        prune(&mut book, &pending, 1_000);
+        assert_eq!(book["chat"][0].closed_at, Some(1_000));
+        assert_eq!(book["chat"][1].closed_at, None);
+
+        pending.seen = 11;
+        prune(&mut book, &pending, 1_001);
+        assert_eq!(book["chat"][0].closed_at, Some(1_000));
+        assert_eq!(book["chat"][1].closed_at, Some(1_001));
     }
 }
