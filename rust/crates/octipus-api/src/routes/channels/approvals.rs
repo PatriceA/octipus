@@ -346,7 +346,7 @@ async fn post_details(
         gate,
         closed_at: None,
     };
-    // Queued on failure: recorded by `on_send` when a retry sends it.
+    // Queued on failure: recorded by `claim_send` when a retry sends it.
     let post = async {
         let (sent, queued) =
             delivery::deliver_durably(db, user, kind, chat, &msg, "approval", true, &meta).await;
@@ -500,14 +500,6 @@ async fn post_without_details(
 
 // ── Delivery kind `approval` (registerDeliveryKind) ──────────────────────
 
-/// `stillWanted`: a queued prompt is retried only while its request waits.
-pub(crate) async fn still_wanted(db: &PgPool, meta: &Value) -> Result<bool, sqlx::Error> {
-    let Some(request) = meta["requestId"].as_str() else {
-        return Ok(false);
-    };
-    Ok(live(db).await?.contains(request))
-}
-
 /// A queued prompt's entry, as `onSent` files it.
 fn queued_entry(kind: &str, chat: &str, meta: &Value) -> Option<Posted> {
     Some(Posted {
@@ -526,23 +518,31 @@ fn queued_entry(kind: &str, chat: &str, meta: &Value) -> Option<Posted> {
     })
 }
 
-/// `onSent`, moved before the retry's send (see `post_recorded`): a reply
-/// typed while the prompt is in flight finds it recorded. Undo with
-/// `unsent` when the retry did not get it out.
-pub(crate) async fn on_send(
+/// `stillWanted` + `onSent`, before the retry's send: `false` when nobody
+/// waits for the prompt any more, else the prompt is recorded so a reply
+/// typed while it is in flight finds it. One read of the waiting requests
+/// does both, so no failure can fall between the check and the record and
+/// let the prompt go out unanswerable (KI #68); an error means no send.
+/// Undo with `unsent` when the retry did not get it out.
+pub(crate) async fn claim_send(
     db: &PgPool,
     user: &str,
     kind: &str,
     chat: &str,
     meta: &Value,
-) -> Result<(), sqlx::Error> {
-    if let Some(entry) = queued_entry(kind, chat, meta) {
-        record(user, entry, &live(db).await?);
+) -> Result<bool, sqlx::Error> {
+    let Some(entry) = queued_entry(kind, chat, meta) else {
+        return Ok(false);
+    };
+    let live = live(db).await?;
+    if !live.contains(&entry.request_id) {
+        return Ok(false);
     }
-    Ok(())
+    record(user, entry, &live);
+    Ok(true)
 }
 
-/// Undo `on_send` for a retry that did not get the prompt out.
+/// Undo `claim_send` for a retry that did not get the prompt out.
 pub(crate) fn unsent(user: &str, kind: &str, chat: &str, meta: &Value) {
     if let Some(entry) = queued_entry(kind, chat, meta) {
         forget(user, &entry);

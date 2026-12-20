@@ -1189,7 +1189,8 @@ async fn approvals_reach_an_attended_shared_chat_without_details_issue68() {
 /// linked chat's session is posted there and a typed reply answers it; a
 /// queued `approval` delivery is dropped once nobody waits for it
 /// (`stillWanted`) and, sent on retry, is recorded so a reply in that chat
-/// answers it (`onSent`).
+/// answers it (`onSent`); when the record cannot be made it is requeued,
+/// not sent.
 #[tokio::test]
 async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_their_request() {
     use crate::approvals::Ask;
@@ -1321,6 +1322,35 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     .fetch_one(&db)
     .await
     .unwrap();
+    // The record cannot be made (the waiting requests cannot be read): the
+    // prompt is not sent unanswerable but requeued for the next retry (KI #68).
+    sqlx::query("ALTER TABLE agent_approvals RENAME TO agent_approvals_away")
+        .execute(&db)
+        .await
+        .unwrap();
+    let out = delivery::flush(&db, false).await;
+    sqlx::query("ALTER TABLE agent_approvals_away RENAME TO agent_approvals")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        out.unwrap(),
+        Flushed {
+            retry: 2,
+            ..Flushed::default()
+        }
+    );
+    assert!(
+        !texts(&rig.sent)
+            .iter()
+            .any(|t| t.contains("retried prompt")),
+        "the prompt was sent although it could not be recorded"
+    );
+    assert_eq!(row(&db, &queued).await.0, "pending");
+    sqlx::query("UPDATE channel_deliveries SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'")
+        .execute(&db)
+        .await
+        .unwrap();
     let out = delivery::flush(&db, false).await.unwrap();
     assert_eq!(
         out,

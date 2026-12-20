@@ -360,7 +360,19 @@ async fn attempt(db: &PgPool, row: &Row) -> Result<Outcome, sqlx::Error> {
     }
     // ponytail: kinds are matched here; a registry when a second kind has hooks.
     let approval = row.kind == "approval";
-    if approval && !super::approvals::still_wanted(db, &row.meta).await? {
+    // KI #68: the prompt is recorded before it can be seen, so a reply
+    // typed while the send is in flight answers it. A failed record is an
+    // error here: `flush` requeues the row and nothing is sent.
+    if approval
+        && !super::approvals::claim_send(
+            db,
+            &row.user_id,
+            &row.channel_type,
+            &row.channel_id,
+            &row.meta,
+        )
+        .await?
+    {
         finish(
             db,
             &row.id,
@@ -378,20 +390,6 @@ async fn attempt(db: &PgPool, row: &Row) -> Result<Outcome, sqlx::Error> {
         reply_to: None,
         attachments: Vec::new(),
     };
-    // KI #68: the prompt is recorded before it can be seen, so a reply
-    // typed while the send is in flight answers it.
-    if approval
-        && let Err(err) = super::approvals::on_send(
-            db,
-            &row.user_id,
-            &row.channel_type,
-            &row.channel_id,
-            &row.meta,
-        )
-        .await
-    {
-        tracing::error!(%err, delivery_id = %row.id, kind = row.kind, "Approval prompt could not be recorded before its send");
-    }
     let sent = deliver(db, &row.user_id, &row.channel_type, &row.channel_id, &msg).await;
     if approval && sent.is_err() {
         super::approvals::unsent(&row.user_id, &row.channel_type, &row.channel_id, &row.meta);
