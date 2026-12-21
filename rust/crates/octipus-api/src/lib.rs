@@ -24,6 +24,7 @@ pub mod companion_dispatch;
 mod context_turns;
 pub mod cron;
 pub mod data_host;
+mod document_export;
 mod federation;
 pub mod gateway;
 mod host_schema;
