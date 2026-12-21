@@ -951,6 +951,16 @@ async fn telephony_provider(
         }
         Ok(None)
     };
+    // `voice.phoneNumber` first, the carrier's vault entry after.
+    let phone = c.get("voice.phoneNumber").await?;
+    let from = async |carrier: &str| -> Result<String, Failure> {
+        Ok(match phone.as_str().filter(|n| !n.is_empty()) {
+            Some(n) => n.to_owned(),
+            None => secret(&format!("{carrier}_phone_number"))
+                .await?
+                .unwrap_or_default(),
+        })
+    };
     Ok(match name.as_str() {
         "twilio" => match (
             secret("twilio_account_sid").await?,
@@ -959,16 +969,23 @@ async fn telephony_provider(
             (Some(account_sid), Some(auth_token)) => Some(telephony::Provider::Twilio {
                 account_sid,
                 auth_token,
+                from: from("twilio").await?,
             }),
             _ => None,
         },
         "telnyx" => {
             let api_key = secret("telnyx_api_key").await?;
             let public_key = secret("telnyx_public_key").await?;
-            api_key.map(|api_key| telephony::Provider::Telnyx {
-                api_key,
-                public_key,
-            })
+            let connection_id = secret("telnyx_connection_id").await?.unwrap_or_default();
+            match api_key {
+                Some(api_key) => Some(telephony::Provider::Telnyx {
+                    api_key,
+                    public_key,
+                    from: from("telnyx").await?,
+                    connection_id,
+                }),
+                None => None,
+            }
         }
         "plivo" => match (
             secret("plivo_auth_id").await?,
@@ -977,11 +994,20 @@ async fn telephony_provider(
             (Some(auth_id), Some(auth_token)) => Some(telephony::Provider::Plivo {
                 auth_id,
                 auth_token,
+                from: from("plivo").await?,
             }),
             _ => None,
         },
         _ => None,
     })
+}
+
+/// `getTelephonyProvider()` for the `voice` tool group.
+pub(crate) async fn tool_provider(state: &AppState) -> Result<Option<telephony::Provider>, String> {
+    let c = ctx(state).await.map_err(|e| format!("{e:?}"))?;
+    telephony_provider(state, &c, None)
+        .await
+        .map_err(|e| format!("{e:?}"))
 }
 
 /// `resetTelephonyProvider()` after a telephony secret changed: Rust keeps

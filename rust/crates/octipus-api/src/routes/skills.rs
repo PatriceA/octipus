@@ -483,7 +483,7 @@ pub(crate) async fn all_skills(
 
 /// `getByIds(ids, user)`: database rows ordered by id (`findByIds` /
 /// `findVisibleByIds`), then the mounted ones in the order asked.
-async fn get_by_ids(
+pub(crate) async fn get_by_ids(
     state: &AppState,
     snap: &Snapshot,
     ids: &[&str],
@@ -531,7 +531,7 @@ async fn get_by_ids(
 }
 
 /// `registry.get(id, user)`.
-async fn registry_get(
+pub(crate) async fn registry_get(
     state: &AppState,
     snap: &Snapshot,
     id: &str,

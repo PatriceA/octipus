@@ -421,6 +421,23 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             "spawn_child" => Some(Box::pin(async move { Ok(spawn(caller, args).await) })),
             "collect_children" => Some(Box::pin(async move { Ok(collect(caller, args).await) })),
             "steer_child" => Some(Box::pin(async move { Ok(steer(&caller, &args)) })),
+            "list_skills"
+            | "get_skill"
+            | "update_skill"
+            | "read_skill_resource"
+            | "run_skill_script"
+            | "create_pipeline"
+            | "invoke_recipe"
+            | "list_recipes"
+            | "list_pipeline_templates"
+            | "get_pipeline_status"
+            | "resume_pipeline"
+            | "stop_pipeline" => {
+                let name = name.to_owned();
+                Some(Box::pin(async move {
+                    crate::skill_tools::call(&caller, &name, args).await
+                }))
+            }
             // The root's other meta-tools (meta-tools.ts, work-plan-tools.ts).
             "remember_this" => Some(Box::pin(async move {
                 Ok(crate::meta_tools::remember_this(&caller, &args)
@@ -634,12 +651,24 @@ async fn run_child(
         let joined = format!("{system}\n\n{skills}");
         joined.trim().clone_into(&mut system);
     }
+    let memory = crate::meta_tools::memory_block(
+        &caller.db,
+        &caller.user_id,
+        caller.workspace_id.as_deref(),
+        Some(params.role),
+        &params.task_brief,
+    )
+    .await;
     if can_spawn {
         // `${systemPrompt}\n\n${guidance}`.trim()
         let joined = format!("{system}\n\n{}", role.delegation_guidance);
         joined.trim().clone_into(&mut system);
     }
-    let system = without_off_modules(&system, &modules, &caps_ref);
+    // Enabled plugin packages' sections for this role (static, install-wide).
+    for (_, text) in crate::agent_host::plugin_sections(&state, params.role).await {
+        system.push_str(&text);
+    }
+    let system = without_off_modules(&system, &modules, &caps_ref) + &memory;
     let mut specs: Vec<ToolSpec> = worker_global_tools(&caps_ref)
         .iter()
         .chain(
@@ -947,32 +976,35 @@ impl ChildRun<'_> {
             return fail("agent runtime not ready".into());
         };
         let manager = host.manager();
-        let handle = match manager.spawn(SpawnOptions {
-            id: Some(node.id.clone()),
-            session_id: self.caller.session_id.clone(),
-            user_id: self.caller.user_id.clone(),
-            workspace_id: self.caller.workspace_id.clone(),
-            funding: Some("own".into()),
-            topic: self.topic.clone(),
-            model: self.row.model_id.clone(),
-            role: self.role.to_owned(),
-            parent_agent_id: Some(self.parent_id.clone()),
-            model_name: Some(self.row.name.clone()),
-            delegation_dispatch_id: Some(self.dispatch.to_owned()),
-            // Node's ambient run id: a child's events carry the turn's.
-            run_id: manager
-                .get(&self.parent_id)
-                .and_then(|p| p.context().run_id),
-            origin: Some(octipus_agent::persistence::resolve_agent_origin(
-                Some(&self.parent_id),
-                "user",
-                // ponytail: Node's ambient request channel; a root turn of
-                // another channel (slack, voice) passes it with its item.
-                Some("api"),
-                &octipus_agent::persistence::AmbientOrigin::default(),
-            )),
-            ..SpawnOptions::default()
-        }) {
+        let handle = match host
+            .spawn(SpawnOptions {
+                id: Some(node.id.clone()),
+                session_id: self.caller.session_id.clone(),
+                user_id: self.caller.user_id.clone(),
+                workspace_id: self.caller.workspace_id.clone(),
+                funding: Some("own".into()),
+                topic: self.topic.clone(),
+                model: self.row.model_id.clone(),
+                role: self.role.to_owned(),
+                parent_agent_id: Some(self.parent_id.clone()),
+                model_name: Some(self.row.name.clone()),
+                delegation_dispatch_id: Some(self.dispatch.to_owned()),
+                // Node's ambient run id: a child's events carry the turn's.
+                run_id: manager
+                    .get(&self.parent_id)
+                    .and_then(|p| p.context().run_id),
+                origin: Some(octipus_agent::persistence::resolve_agent_origin(
+                    Some(&self.parent_id),
+                    "user",
+                    // ponytail: Node's ambient request channel; a root turn of
+                    // another channel (slack, voice) passes it with its item.
+                    Some("api"),
+                    &octipus_agent::persistence::AmbientOrigin::default(),
+                )),
+                ..SpawnOptions::default()
+            })
+            .await
+        {
             Ok(h) => h,
             Err(e) => return fail(e.to_string()),
         };
@@ -1303,7 +1335,7 @@ fn trigger_hit(triggers: &str, brief: &str) -> bool {
 }
 
 /// One index line (`buildPromptSummary` of a skill).
-fn skill_line(id: &str, name: &str, description: &str) -> String {
+pub(crate) fn skill_line(id: &str, name: &str, description: &str) -> String {
     let desc = description.split_whitespace().collect::<Vec<_>>().join(" ");
     let desc = if desc.chars().count() > 200 {
         format!("{}…", desc.chars().take(197).collect::<String>())

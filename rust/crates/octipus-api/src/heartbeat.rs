@@ -2320,23 +2320,26 @@ async fn run_worker(
             .map(|t| CatalogTool::spec(&t))
             .collect();
     specs.extend(worker_global_tools(&caps).iter().map(CatalogTool::spec));
-    let handle = match host.manager().spawn(SpawnOptions {
-        session_id: session.into(),
-        user_id: user.into(),
-        workspace_id: workspace.clone(),
-        funding: Some("own".into()),
-        topic: topic.clone(),
-        model: row.model_id.clone(),
-        role: role.into(),
-        model_name: Some(row.name.clone()),
-        origin: Some(octipus_agent::persistence::resolve_agent_origin(
-            None,
-            "heartbeat",
-            Some("heartbeat"),
-            &octipus_agent::persistence::AmbientOrigin::default(),
-        )),
-        ..SpawnOptions::default()
-    }) {
+    let handle = match host
+        .spawn(SpawnOptions {
+            session_id: session.into(),
+            user_id: user.into(),
+            workspace_id: workspace.clone(),
+            funding: Some("own".into()),
+            topic: topic.clone(),
+            model: row.model_id.clone(),
+            role: role.into(),
+            model_name: Some(row.name.clone()),
+            origin: Some(octipus_agent::persistence::resolve_agent_origin(
+                None,
+                "heartbeat",
+                Some("heartbeat"),
+                &octipus_agent::persistence::AmbientOrigin::default(),
+            )),
+            ..SpawnOptions::default()
+        })
+        .await
+    {
         Ok(h) => h,
         Err(e) => return refused(e.to_string()),
     };

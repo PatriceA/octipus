@@ -773,10 +773,14 @@ impl RunHost for Host {
     }
     fn skill_index(
         &self,
-        _role: &str,
-        _native_prefix: Option<&str>,
+        role: &str,
+        native_prefix: Option<&str>,
     ) -> BoxFuture<'_, Result<String, String>> {
-        ok(Ok(String::new()))
+        let (role, native) = (role.to_owned(), native_prefix.map(str::to_owned));
+        Box::pin(async move {
+            let state = self.state.upgrade().ok_or("front shut down")?;
+            crate::skill_tools::role_skill_index(&state, &self.user, &role, native.as_deref()).await
+        })
     }
     fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
         ok(Ok(json!({ "revision": 0, "current": null })))
