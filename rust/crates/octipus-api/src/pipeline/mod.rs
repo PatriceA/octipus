@@ -254,6 +254,12 @@ impl Reply {
         &self.body
     }
 
+    /// Whether the handler answered with an error status (4xx/5xx).
+    #[must_use]
+    pub(crate) fn is_error(&self) -> bool {
+        self.status.is_some_and(|s| s.as_u16() >= 400)
+    }
+
     /// `ctx.set.status = status; return body`.
     #[must_use]
     pub fn status(status: StatusCode, body: Value) -> Self {
