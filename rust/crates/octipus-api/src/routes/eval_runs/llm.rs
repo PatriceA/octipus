@@ -169,6 +169,9 @@ impl Install {
             inherit_api_keys: row.metadata.pointer("/cliAgent/inheritApiKeys")
                 == Some(&serde_json::Value::Bool(true)),
             owner: None,
+            // ponytail: no vault here, so z.ai GLM / Kimi rows run without
+            // their account env; run those through /api/evaluations instead.
+            provider_env: Vec::new(),
             process_env: &process,
             tmp_dir: &tmp,
             workspace_root: &tmp,
