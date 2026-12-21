@@ -147,10 +147,12 @@ export async function testArtifactEngines(runner: TestRunner, _client: APIClient
     const { text } = await request(unrecordedFetch, 'GET', `/a/${PAGE}/embed`);
     check(JSON.stringify(runBundle(embedParts(text).script ?? '')) === '{"sum":"6"}', 'bundle lost');
   });
+  // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- test harness; pageId is the id the server under test returned, the <script> is the artifact body being saved
   await step('PUT /artifacts/:id script with an import', 'PUT', `${A}/${pageId}`, {
     htmlTemplate: "<p id=\"sum\"></p><script>import x from 'y'; document.getElementById('sum').textContent = x;</script>",
   }, is(200));
   await runner.test('PUT /artifacts/:id script that does not parse: saved with a build warning', async () => {
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- test harness; pageId is the id the server under test returned, the <script> is the artifact body being saved
     const { status, data } = await request(unrecordedFetch, 'PUT', `${A}/${pageId}`, {
       htmlTemplate: '<p id="sum"></p><script>let = ;</script>',
     });
