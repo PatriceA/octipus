@@ -2071,16 +2071,6 @@ async fn spawn_agent(
             "Personal heartbeat checks run in the background, not as chat or General turns",
         );
     };
-    if hook
-        .trigger_config
-        .get("pipelineTemplate")
-        .and_then(Value::as_str)
-        .is_some_and(|t| !js::trim(t).is_empty())
-    {
-        return refused(
-            "Role task pipelines (pipelineTemplate) do not run in the Rust backend yet (docs/plans/rust-port-plan.md, item 3d-2)",
-        );
-    }
     if role_topic(db, &role).await.is_none() {
         return refused(format!("Unknown role \"{role}\" on heartbeat hook"));
     }
@@ -2094,6 +2084,16 @@ async fn spawn_agent(
         }
         Err(e) => return refused(e),
     };
+    // A role set to work its tasks through a pipeline template runs one task
+    // per turn as a pipeline run (core/tasks/role-pipelines.ts).
+    if let Some(template) = hook
+        .trigger_config
+        .get("pipelineTemplate")
+        .and_then(Value::as_str)
+        .filter(|t| !js::trim(t).is_empty())
+    {
+        return run_role_pipeline(state, db, hook, &role, template, &session, cancel).await;
+    }
     let workspace: Option<String> =
         sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id = $1::uuid")
             .bind(&session)
@@ -2664,9 +2664,312 @@ async fn run_task(
     result
 }
 
+/// `taskPipelineDescription`: the task as its owner wrote it.
+fn task_pipeline_description(id: &str, title: &str, notes: Option<&str>) -> String {
+    let mut parts = vec![title.trim().to_owned()];
+    if let Some(n) = notes.map(str::trim).filter(|n| !n.is_empty()) {
+        parts.extend([String::new(), n.to_owned()]);
+    }
+    parts.extend([
+        String::new(),
+        format!("(Work-board task {id}. Its owner reads the result in the task's comments.)"),
+    ]);
+    parts.join("\n")
+}
+
+/// `runRoleTaskPipeline`: one heartbeat turn of a pipeline role agent. The
+/// first ready task it can claim runs through the template as an unattended
+/// pipeline run; the run's outcome closes the task (done), or hands it back
+/// to its owner. Awaited by the heartbeat, which keeps the hook's lease.
+// ponytail: Node also records the task's provenance on the hook session
+// (`persistHeartbeatTaskProvenance`); not ported, the run itself is.
+#[allow(clippy::too_many_lines)] // one port of runRoleTaskPipeline
+async fn run_role_pipeline(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    hook: &DueHook,
+    role: &str,
+    template_ref: &str,
+    session: &str,
+    cancel: CancellationToken,
+) -> ActionResult {
+    let user = hook.user_id.as_str();
+    let template_id = match crate::routes::tasks::resolve_template(db, user, template_ref).await {
+        Ok(Ok(id)) => id,
+        Ok(Err(e)) => return refused(e),
+        Err(_) => return refused("pipeline template unreadable"),
+    };
+    let template: String =
+        sqlx::query_scalar("SELECT name FROM pipeline_templates WHERE id = $1::uuid")
+            .bind(&template_id)
+            .fetch_one(db)
+            .await
+            .unwrap_or_else(|_| template_ref.to_owned());
+    let ready = match probe_role_work(db, user, role).await {
+        Ok(r) => r,
+        Err(e) => return refused(e),
+    };
+    // The first ready task this agent can claim; a refused checkout moves on.
+    let mut claimed = None;
+    for t in ready {
+        let r = board(
+            db,
+            user,
+            session,
+            role,
+            "checkout_task",
+            json!({ "id": t.id }),
+        )
+        .await;
+        if matches!(&r, Ok(v) if v.get("error").is_none()) {
+            claimed = Some(t.id);
+            break;
+        }
+    }
+    let Some(task_id) = claimed else {
+        return ActionResult {
+            success: true,
+            data: Some(json!({ "role": role })),
+            error: None,
+        };
+    };
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT title, notes FROM tasks WHERE id = $1::uuid")
+            .bind(&task_id)
+            .fetch_optional(db)
+            .await
+            .unwrap_or(None);
+    let (title, notes) = row.unwrap_or_default();
+    let comment = |body: String| {
+        let (db, user, session, role, id) = (
+            db.clone(),
+            user.to_owned(),
+            session.to_owned(),
+            role.to_owned(),
+            task_id.clone(),
+        );
+        async move {
+            if let Err(e) = board(
+                &db,
+                &user,
+                &session,
+                &role,
+                "add_task_comment",
+                json!({ "id": id, "body": body }),
+            )
+            .await
+            {
+                tracing::warn!(task_id = %id, err = %e, "role pipeline: could not comment on the task");
+            }
+        }
+    };
+    // The claim is renewed while the run lasts (the lease lasts 30 minutes).
+    let lost = cancel.child_token();
+    let renew = {
+        let (db, user, session, role, id, lost) = (
+            db.clone(),
+            user.to_owned(),
+            session.to_owned(),
+            role.to_owned(),
+            task_id.clone(),
+            lost.clone(),
+        );
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_mins(10));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let r = board(
+                    &db,
+                    &user,
+                    &session,
+                    &role,
+                    "checkout_task",
+                    json!({ "id": id }),
+                )
+                .await;
+                if !matches!(&r, Ok(v) if v.get("error").is_none()) {
+                    tracing::error!(task_id = %id, "Role pipeline task checkout lost");
+                    lost.cancel();
+                    return;
+                }
+            }
+        })
+    };
+    // A lost lease or a cancelled turn stops the run.
+    let pipeline_id: Arc<OnceLock<String>> = Arc::default();
+    let watch = {
+        let (state, lost, id) = (Arc::clone(state), lost.clone(), Arc::clone(&pipeline_id));
+        tokio::spawn(async move {
+            lost.cancelled().await;
+            if let (Some(id), Some(host)) = (id.get(), state.agents.get())
+                && let Err(err) = host.pipelines.stop(id, None).await
+            {
+                tracing::error!(%err, pipeline_id = %id, "Heartbeat could not stop pipeline after losing its lease");
+            }
+        })
+    };
+    let description = task_pipeline_description(&task_id, &title, notes.as_deref());
+    let started = {
+        let (pid, lost, template, comment_text) = (
+            Arc::clone(&pipeline_id),
+            lost.clone(),
+            template.clone(),
+            comment,
+        );
+        move |id: &str| {
+            let _ = pid.set(id.to_owned());
+            // Lost before the id was known: the watcher saw no run to stop.
+            if lost.is_cancelled() {
+                let (state, id) = (Arc::clone(state), id.to_owned());
+                tokio::spawn(async move {
+                    if let Some(host) = state.agents.get() {
+                        let _ = host.pipelines.stop(&id, None).await;
+                    }
+                });
+            }
+            let text = format!(
+                "Started pipeline \"{template}\" (run {id}) for this task. You can follow it on the Pipelines page."
+            );
+            tokio::spawn(comment_text(text));
+        }
+    };
+    let ran = crate::routes::pipelines::run_unattended(
+        state,
+        (user, session),
+        (&template_id, &template),
+        (&title, &description),
+        started,
+    )
+    .await;
+    renew.abort();
+    watch.abort();
+    let (mut status, mut summary) = ("failed".to_owned(), String::new());
+    match ran {
+        Ok(id) => {
+            let row: Option<(String, Option<String>)> =
+                sqlx::query_as("SELECT status::text, summary FROM pipelines WHERE id = $1::uuid")
+                    .bind(&id)
+                    .fetch_optional(db)
+                    .await
+                    .unwrap_or(None);
+            if let Some((s, m)) = row {
+                status = s;
+                summary = m.unwrap_or_default();
+            }
+        }
+        Err(e) => summary = e,
+    }
+    let summary = summary.trim().to_owned();
+    let pid = pipeline_id.get().cloned();
+    if status == "completed" {
+        let cut: String = summary.chars().take(4000).collect();
+        let tail = if cut.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{cut}")
+        };
+        comment(format!("Pipeline \"{template}\" finished.{tail}")).await;
+        let done = board(
+            db,
+            user,
+            session,
+            role,
+            "update_task",
+            json!({ "id": task_id, "status": "done" }),
+        )
+        .await;
+        if !matches!(&done, Ok(v) if v.get("error").is_none()) {
+            tracing::warn!(%task_id, "role pipeline: the task could not be closed (taken over meanwhile)");
+        }
+    } else {
+        // Where it stopped, the claim given back and the task handed to its
+        // owner, so the role agent does not start it over.
+        let wher = match status.as_str() {
+            "paused" => "paused",
+            "stopped" => "was stopped",
+            _ => "did not finish",
+        };
+        let run = pid
+            .as_ref()
+            .map(|p| format!(" (run {p})"))
+            .unwrap_or_default();
+        let detail = if summary.is_empty() {
+            ".".to_owned()
+        } else {
+            format!(": {}", summary.chars().take(2000).collect::<String>())
+        };
+        comment(format!("Pipeline \"{template}\"{run} {wher}{detail}\n\nHanded back to you: resume the run on the Pipelines page, or assign the task to the role again to start over.")).await;
+        let _ = board(
+            db,
+            user,
+            session,
+            role,
+            "checkout_task",
+            json!({ "id": task_id, "release": true }),
+        )
+        .await;
+        let _ = board(
+            db,
+            user,
+            session,
+            role,
+            "update_task",
+            json!({ "id": task_id, "assigneeKind": "user", "assigneeRef": user }),
+        )
+        .await;
+        let meta = match &pid {
+            Some(p) => json!({ "taskId": task_id, "pipelineId": p }),
+            None => json!({ "taskId": task_id }),
+        };
+        let short: String = title.chars().take(120).collect();
+        if let Err(err) = notify(
+            db,
+            user,
+            "task_needs_you",
+            &format!("Task needs you: {short}"),
+            &format!("The {template} pipeline {wher}. The task is back on your list."),
+            &meta,
+        )
+        .await
+        {
+            tracing::warn!(%err, "role pipeline: owner not notified");
+        }
+    }
+    // More ready tasks: due now, so the next tick takes the next one.
+    if probe_role_work(db, user, role)
+        .await
+        .is_ok_and(|r| !r.is_empty())
+        && let Err(err) = sqlx::query(
+            "UPDATE hooks SET next_run_at = now(), updated_at = now() WHERE id = $1::uuid",
+        )
+        .bind(&hook.id)
+        .execute(db)
+        .await
+    {
+        tracing::warn!(%err, hook_id = %hook.id, "role pipeline: could not mark the hook due for the next task");
+    }
+    ActionResult {
+        success: true,
+        data: Some(json!({ "role": role, "taskId": task_id, "pipelineId": pid, "status": status })),
+        error: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn role_task_pipeline_describes_the_task_for_its_owner() {
+        assert_eq!(
+            task_pipeline_description("t1", " Ship it ", Some(" notes ")),
+            "Ship it\n\nnotes\n\n(Work-board task t1. Its owner reads the result in the task's comments.)"
+        );
+        assert!(
+            task_pipeline_description("t1", "A", None).starts_with("A\n\n(Work-board task t1.")
+        );
+    }
 
     #[test]
     fn quiet_hours_wrap_midnight_and_equal_bounds_disable() {

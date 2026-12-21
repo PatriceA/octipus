@@ -327,7 +327,25 @@ impl KeyedProvider {
     /// The turn's tools, for a CLI row: its vendor CLI reaches them through
     /// the run's MCP bridge. Ignored by API rows (the loop runs them).
     pub(crate) fn with_cli_turn(mut self, executor: Option<ToolExecutor>, root: bool) -> Self {
-        self.cli = Some(crate::cli_host::CliTurn { executor, root });
+        self.cli = Some(crate::cli_host::CliTurn {
+            executor,
+            root,
+            resume_key: None,
+            worktree: None,
+        });
+        self
+    }
+
+    /// A swarm child's CLI scope: its resume key and its worktree as cwd.
+    pub(crate) fn with_cli_scope(
+        mut self,
+        resume_key: Option<String>,
+        worktree: Option<std::path::PathBuf>,
+    ) -> Self {
+        if let Some(turn) = self.cli.as_mut() {
+            turn.resume_key = resume_key;
+            turn.worktree = worktree;
+        }
         self
     }
 

@@ -43,6 +43,7 @@ mod routes;
 pub mod schedule_actions;
 pub mod schedule_fire;
 mod settings_registry;
+mod swarm_ext;
 mod swarm_host;
 pub use octipus_models::ssrf;
 pub mod task_queue;

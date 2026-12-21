@@ -766,6 +766,73 @@ pub(crate) async fn create(
     )
 }
 
+/// `createAndRunPipeline` for a background caller (a role heartbeat): the
+/// run is unattended and awaited to its end. `on_created` gets the id before
+/// any stage runs.
+///
+/// # Errors
+/// The template or default model is missing, or the run could not start.
+pub(crate) async fn run_unattended(
+    state: &Arc<AppState>,
+    (user, session): (&str, &str),
+    (template_id, template_name): (&str, &str),
+    (title, description): (&str, &str),
+    on_created: impl FnOnce(&str),
+) -> Result<String, String> {
+    let db = state.db().map_err(|f| f.to_string())?;
+    if octipus_models::registry::ModelRegistry::new(db.clone())
+        .get_default_model()
+        .await
+        .map_err(|e| e.to_string())?
+        .is_none()
+    {
+        return Err("No default model configured — bind one on the Models page first".into());
+    }
+    let steps = template_steps(db, user, template_id)
+        .await
+        .map_err(|_| "pipeline template unreadable".to_owned())?
+        .ok_or_else(|| format!("Unknown pipeline template \"{template_name}\""))?;
+    let specs = crate::agent_host::pipeline_effects::template_specs(db, &steps).await?;
+    let workspace_id: Option<String> =
+        sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id = $1::uuid")
+            .bind(session)
+            .fetch_one(db)
+            .await
+            .map_err(|e| e.to_string())?;
+    let sp = Sp::new(state)
+        .await
+        .map_err(|_| "settings unavailable".to_owned())?;
+    #[allow(clippy::cast_possible_truncation)] // a configured token count
+    let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
+    let root: String = uuid::Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(12)
+        .collect();
+    let cfg = RunConfig {
+        root_agent_id: format!("pipeline-api-{root}"),
+        session_id: session.to_owned(),
+        user_id: user.to_owned(),
+        workspace_id,
+        title: title[..js::utf16_to_byte(title, 100)].to_owned(),
+        type_: template_name.to_owned(),
+        description: description.to_owned(),
+        params: Vec::new(),
+        max_retries: None,
+        // Nobody is watching: a step's sign-off waits for the owner.
+        attended: Some(false),
+        default_token_budget: budget,
+        remote: false,
+        space: false,
+    };
+    let walk = walker(state).map_err(|_| "agent runtime not ready".to_owned())?;
+    let (id, _) = Box::pin(walk.create_and_run(&cfg, &specs, on_created))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
 /// `resumeReviewed`'s context for a stored run: its owner, session and
 /// recorded options, attended as its session's channel can prompt.
 async fn resume_config(db: &PgPool, pipeline: &Value, budget: i64) -> Out<RunConfig> {

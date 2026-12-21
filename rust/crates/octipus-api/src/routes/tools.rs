@@ -88,7 +88,7 @@ pub(crate) fn workspace_config(
 }
 
 /// `security.*` the shell reads, with `workspace.*`.
-fn shell_config(service: &std::collections::HashMap<String, Value>) -> ShellConfig {
+pub(crate) fn shell_config(service: &std::collections::HashMap<String, Value>) -> ShellConfig {
     let s = |k: &str| service.get(k).and_then(Value::as_str);
     ShellConfig {
         workspace: workspace_config(service),

@@ -278,8 +278,10 @@ async fn seed(pool: &PgPool, fake: &Fake, root: &std::path::Path) {
     )
     .await;
     sqlx::query(
-        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
-         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true)",
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools, topics, topic_roles)
+         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true,
+                 ARRAY['build', 'everyday', 'verify', 'research'],
+                 '{\"build\": \"primary\", \"everyday\": \"primary\", \"verify\": \"primary\", \"research\": \"primary\"}')",
     )
     .bind(format!("{}/v1", fake.root))
     .bind(

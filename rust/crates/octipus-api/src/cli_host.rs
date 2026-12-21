@@ -49,6 +49,10 @@ type Env = Vec<(String, String)>;
 pub(crate) struct CliTurn {
     pub(crate) executor: Option<ToolExecutor>,
     pub(crate) root: bool,
+    /// A swarm child's `metadata.resumeKey`: its vendor session continues.
+    pub(crate) resume_key: Option<String>,
+    /// A swarm child's worktree (`metadata.worktreePath`): the CLI's cwd.
+    pub(crate) worktree: Option<PathBuf>,
 }
 
 fn fatal(m: impl Into<String>) -> ClassifiedError {
@@ -242,7 +246,7 @@ async fn agent_run(
         model: row.model_id.clone(),
         role: "general".into(),
         root,
-        resume_key: None,
+        resume_key: turn.and_then(|t| t.resume_key.clone()),
         room: false,
         space: None,
         interrupt_ack: INTERRUPT_ACK,
@@ -255,7 +259,7 @@ async fn agent_run(
         context_window_size: u64::try_from(row.context_window.max(0)).unwrap_or(0),
         workspace_cwd: cwd.clone(),
         borrowed_project: false,
-        worktree_cwd: None,
+        worktree_cwd: turn.and_then(|t| t.worktree.clone()),
         images: Vec::new(),
         connection: None,
         prompt_dumps: false,

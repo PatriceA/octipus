@@ -151,6 +151,23 @@ pub fn stage_scope(
     StageScope(agent_id.to_owned())
 }
 
+/// A swarm child's worktree (`inheritedTreeMetadata`): its tools start in
+/// `tree`, as the CLI worker's cwd does. Dropping the guard forgets it.
+pub fn tree_scope(agent_id: &str, tree: &std::path::Path) -> StageScope {
+    let root = std::fs::canonicalize(tree).map_or_else(
+        |_| tree.to_string_lossy().into_owned(),
+        |p| p.to_string_lossy().into_owned(),
+    );
+    let mut meta = Map::new();
+    meta.insert("worktreePath".into(), Value::from(root.clone()));
+    meta.insert("projectPath".into(), Value::from(root));
+    STAGE_SCOPE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(agent_id.to_owned(), meta);
+    StageScope(agent_id.to_owned())
+}
+
 fn stage_metadata(agent_id: &str) -> Map<String, Value> {
     STAGE_SCOPE
         .lock()
@@ -172,6 +189,81 @@ struct Tools {
     /// `context.space`: the turn runs in a shared space (a room turn), so
     /// the approval route takes the space branch for its requester.
     space: Option<octipus_tools::space_route::SpaceScope>,
+}
+
+/// The scorer gate's host for one swarm child (`buildScorerContext`): the
+/// child's caller and tool context (no turn tools are built), the shell
+/// settings and the tree it is judged in. Shared by all its attempts.
+///
+/// # Errors
+/// The settings or the child's execution environment cannot be read.
+pub(crate) async fn scorer_host(
+    state: &Arc<AppState>,
+    turn: Turn,
+    tree: Option<std::path::PathBuf>,
+    can_run_commands: bool,
+    abort: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<octipus_tools::scorers::ToolScorerHost, String> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or("native route without a database")?;
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or("settings unavailable")?;
+    let root = crate::agent_host::workspace_root(
+        &native.db,
+        &crate::agent_host::AgentSettings::read(state).await.root,
+        &turn.user_id,
+        turn.workspace_id.as_deref(),
+    )
+    .await;
+    let tools = runtime_of(state, native, &settings, turn, false, Vec::new()).await?;
+    let agent_id = tools.agent_id();
+    let selected = tools.environment("shell", &agent_id).await?;
+    let t = &tools.turn;
+    let caller = Caller {
+        agent_id: agent_id.clone(),
+        user_id: t.user_id.clone(),
+        session_id: t.session_id.clone(),
+        workspace_id: t.workspace_id.clone(),
+        role: t.role.clone(),
+        root: t.root,
+        // A scorer runs after the child finished: nobody can be asked.
+        attended: Some(false),
+        trigger: t.trigger.clone(),
+        metadata: stage_metadata(&agent_id),
+        companion_maintenance: tools.companion_maintenance().await,
+        flow: Some(tools.flow_mode().await),
+        environment: selected.as_ref().map(|s| s.policy.clone()),
+        environment_now: tools.space.is_none().then(|| tools.environment_lookup()),
+        space: tools.space.clone(),
+    };
+    let flow_guard = !tools.flow_mode().await.off;
+    let ctx = tools.context(agent_id, selected);
+    let root = root.to_string_lossy().into_owned();
+    let scope = octipus_tools::scorers::ScorerScope {
+        caller,
+        host_services: ctx.host_services,
+        ctx,
+        workspace_root: Some(root.clone()),
+        can_run_commands,
+        cwd: None,
+        tree_root: Some(tree.map_or(root, |t| t.to_string_lossy().into_owned())),
+        email: false,
+    };
+    Ok(octipus_tools::scorers::ToolScorerHost::new(
+        native.db.clone(),
+        tools.rules,
+        octipus_tools::scorers::ScorerSettings {
+            shell: crate::routes::tools::shell_config(&settings.service),
+            flow_guard,
+        },
+        scope,
+        abort,
+    ))
 }
 
 /// One headless browser per process (Node's singleton), rebuilt when the
@@ -838,8 +930,20 @@ async fn build_runtime(
     turn: Turn,
     email: bool,
 ) -> Result<Tools, String> {
-    let db = native.db.clone();
     let groups = build_groups(state, native, settings, &turn).await?;
+    runtime_of(state, native, settings, turn, email, groups).await
+}
+
+/// [`Tools`] over `groups`: the turn's workspace segment and space.
+async fn runtime_of(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    settings: &crate::pipeline::settings::Settings,
+    turn: Turn,
+    email: bool,
+    groups: Vec<Arc<dyn ToolGroup>>,
+) -> Result<Tools, String> {
+    let db = native.db.clone();
     // `workspaceSegment`: the personal workspace's stored `files_dir`.
     let segment = match &turn.workspace_id {
         Some(ws) => sqlx::query_scalar::<_, String>(

@@ -1051,7 +1051,7 @@ fn toggle_failed() -> Reply {
 /// `resolveRoleTemplate(user, ref)`: the first of `listRecipes(user)` with
 /// that id or (case-insensitive, trimmed) name, refused when it needs a
 /// parameter no one can fill in for a role agent. `Ok(Err(text))`: the 400.
-async fn resolve_template(
+pub(crate) async fn resolve_template(
     db: &PgPool,
     user: &str,
     wanted: &str,

@@ -205,6 +205,7 @@ pub(crate) mod note_lines;
 mod note_reconcile_pg_tests;
 pub(crate) mod space;
 mod upsert;
+pub(crate) use upsert::resolve_template;
 mod write;
 pub(crate) use upsert::{create, link_note, role_agents, unlink_note, update};
 pub(crate) use write::{
